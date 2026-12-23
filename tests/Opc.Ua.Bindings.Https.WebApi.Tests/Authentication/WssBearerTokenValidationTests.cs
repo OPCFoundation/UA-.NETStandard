@@ -67,6 +67,63 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
         }
 
         [Test]
+        public async Task ValidateWssBearerTokenAsyncFiltersInjectedAuthenticationServicesDuringAuthorizationAsync()
+        {
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
+                configureServices: services =>
+                {
+                    services.AddAuthentication().AddScheme<ReportedTokenOptions, ReportingBearerHandler>(
+                        VerifiedOnlyAuthorizationHandler.Unrelated, options => options.ReportedToken = "unrelated");
+                    services.AddScoped<IAuthorizationHandler, VerifiedOnlyAuthorizationHandler>();
+                    services.AddAuthorizationBuilder().SetDefaultPolicy(
+                        new AuthorizationPolicyBuilder(
+                            WebApiAuthSchemes.Bearer, VerifiedOnlyAuthorizationHandler.Unrelated)
+                            .AddRequirements(new VerifiedOnlyRequirement()).Build());
+                });
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
+            HttpContext context = CreateContext(requestScope.ServiceProvider, token);
+
+            bool ok = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(context, token).ConfigureAwait(false);
+
+            Assert.That(ok, Is.True);
+            Assert.That(context.User.HasClaim(ClaimTypes.NameIdentifier, "member"), Is.True);
+        }
+
+        [Test]
+        public async Task ValidateWssBearerTokenAsyncNamedSelectorSeesTheOriginalUpgradePrincipalAsync()
+        {
+            const string tenantPolicy = "TenantPolicy";
+            const string tenantJwt = "TenantJwt";
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
+                configureServices: services =>
+                {
+                    services.AddAuthentication()
+                        .AddPolicyScheme(tenantPolicy, null, options => options.ForwardDefaultSelector = context =>
+                            context.User.HasClaim("tenant", "expected") ? tenantJwt : null)
+                        .AddJwtBearer(tenantJwt, ConfigureTestJwtValidation);
+                    services.AddAuthorizationBuilder().SetDefaultPolicy(
+                        new AuthorizationPolicyBuilder(tenantPolicy).RequireAuthenticatedUser().Build());
+                });
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
+            HttpContext context = CreateContext(requestScope.ServiceProvider, token);
+            context.User = new ClaimsPrincipal(
+                new ClaimsIdentity([new Claim("tenant", "expected")], "mutual-tls"));
+
+            bool ok = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(context, token).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ok, Is.True);
+                Assert.That(context.User.HasClaim(ClaimTypes.NameIdentifier, "member"), Is.True);
+                Assert.That(context.User.HasClaim("tenant", "expected"), Is.False);
+            });
+        }
+
+        [Test]
         public async Task ValidateWssBearerTokenAsyncReturnsFalseWhenNoBearerSchemeRegisteredAsync()
         {
             // Anonymous-only registration → no JwtBearer scheme to delegate to.
@@ -86,6 +143,46 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             Assert.That(ok, Is.False,
                 "Without a registered OpcUaWebApi.Bearer scheme, the WSS bearer-prefix " +
                 "upgrade must be rejected — the server has no way to validate the credential.");
+        }
+
+        private sealed class WssItemsClaimsTransformation(IHttpContextAccessor accessor) : IClaimsTransformation
+        {
+            private bool m_completed;
+
+            public Task<ClaimsPrincipal> TransformAsync(ClaimsPrincipal principal)
+            {
+                if (!m_completed && accessor.HttpContext is { } context)
+                {
+                    context.Items["claims-transformation"] = "completed";
+                    m_completed = true;
+                }
+                return Task.FromResult(principal);
+            }
+        }
+
+        private sealed class VerifiedOnlyRequirement : IAuthorizationRequirement;
+
+        private sealed class VerifiedOnlyAuthorizationHandler(IAuthenticationService authentication) :
+            AuthorizationHandler<VerifiedOnlyRequirement>
+        {
+            public const string Unrelated = "UnrelatedPolicyTicket";
+
+            protected override async Task HandleRequirementAsync(
+                AuthorizationHandlerContext context,
+                VerifiedOnlyRequirement requirement)
+            {
+                if (context.Resource is not HttpContext request)
+                {
+                    return;
+                }
+                AuthenticateResult result = await authentication.AuthenticateAsync(request, Unrelated)
+                    .ConfigureAwait(false);
+                AuthenticateResult direct = await request.AuthenticateAsync(Unrelated).ConfigureAwait(false);
+                if (!result.Succeeded && !direct.Succeeded)
+                {
+                    context.Succeed(requirement);
+                }
+            }
         }
 
         [Test]
@@ -260,10 +357,16 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             IUserIdentity? resolvedIdentity = identityProvider.Resolve(context);
             Claim? subClaim = context.User.FindFirst(JwtRegisteredClaimNames.Sub)
                 ?? context.User.FindFirst(ClaimTypes.NameIdentifier);
+            AuthenticateResult published = await context.AuthenticateAsync(WebApiAuthSchemes.Bearer)
+                .ConfigureAwait(false);
+            string? publishedToken = await context.GetTokenAsync(WebApiAuthSchemes.Default, "access_token")
+                .ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
                 Assert.That(ok, Is.True);
+                Assert.That(published.Principal, Is.SameAs(context.User));
+                Assert.That(publishedToken, Is.EqualTo(subProtocolToken));
                 Assert.That(subClaim?.Value, Is.EqualTo("bob"),
                     "Validated sub-protocol principal must replace the previously cached header principal.");
                 Assert.That(context.Request.Headers.Authorization.ToString(), Is.EqualTo($"Bearer {subProtocolToken}"));
@@ -301,11 +404,13 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             IUserIdentity? resolvedIdentity = identityProvider.Resolve(context);
             Claim? subClaim = context.User.FindFirst(JwtRegisteredClaimNames.Sub)
                 ?? context.User.FindFirst(ClaimTypes.NameIdentifier);
+            AuthenticateResult published = await context.AuthenticateAsync().ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
                 Assert.That(ok, Is.True,
                     "A valid sub-protocol token must authenticate even after UseAuthentication() cached NoResult.");
+                Assert.That(published.Principal, Is.SameAs(context.User));
                 Assert.That(subClaim?.Value, Is.EqualTo("bob"));
                 Assert.That(context.Request.Headers.Authorization.ToString(), Is.EqualTo($"Bearer {validToken}"),
                     "Validated Bearer header must be published for downstream identity providers.");
@@ -522,6 +627,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                     subProtocolEventInvoked = true;
                     ctx.HttpContext.Response.Headers["X-Leak"] = "leaked";
                     ctx.HttpContext.Request.Headers["X-Mutated"] = "mutated";
+                    ctx.HttpContext.Request.Headers["X-Single-Value"].ToArray()[0] = "mutated";
                     ctx.HttpContext.Items["correlation"] = "overwritten";
                     ctx.HttpContext.Items["extra"] = "leaked";
                     ctx.HttpContext.Items.Remove("header-only");
@@ -539,6 +645,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             HttpContext context = CreateContext(requestScope.ServiceProvider, accessToken: subProtocolToken);
             string originalHeader = $"Bearer {headerToken}";
             context.Request.Headers.Authorization = originalHeader;
+            string[] singleValue = ["original"];
+            context.Request.Headers["X-Single-Value"] = singleValue;
             context.Connection.ClientCertificate = clientCert;
             context.Items["correlation"] = "corr-123";
             context.Items["header-only"] = "preserve on rejection";
@@ -568,6 +676,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 Assert.That(isolatedAsyncCertAfterClear, Is.Null);
                 Assert.That(context.Request.Headers.Authorization.ToString(), Is.EqualTo(originalHeader));
                 Assert.That(context.Request.Headers.ContainsKey("X-Mutated"), Is.False);
+                Assert.That(context.Request.Headers["X-Single-Value"].ToString(), Is.EqualTo("original"));
                 Assert.That(context.Response.Headers.ContainsKey("X-Leak"), Is.False);
                 Assert.That(context.Connection.ClientCertificate, Is.SameAs(clientCert));
                 Assert.That(originalAsyncCert, Is.SameAs(clientCert));
@@ -1120,6 +1229,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 configureServices: services =>
                 {
                     services.AddScoped<IPolicyEvaluator, HostPolicyEvaluator>();
+                    services.AddKeyedSingleton("wss-policy", "approved");
                     services.AddAuthorizationBuilder().SetDefaultPolicy(new AuthorizationPolicyBuilder()
                         .RequireClaim("host-policy", "approved").Build());
                 });
@@ -1272,27 +1382,49 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             });
         }
 
-        [Test]
-        public async Task ValidateWssBearerTokenAsyncRetainsVerifiedJwtItemsThroughAForwardingAliasAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ValidateWssBearerTokenAsyncRetainsCompletedItemsThroughAForwardingAliasAsync(
+            bool customScheme)
         {
             const string rolesKey = "verified-roles";
+            const string custom = "CustomCompanion";
             int callbacks = 0;
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
+            void SetItems(HttpContext context)
+            {
+                callbacks++;
+                context.Items[rolesKey] = new List<string> { "reader" };
+                context.Items.Remove("obsolete");
+            }
             var events = new JwtBearerEvents
             {
                 OnTokenValidated = context =>
                 {
-                    callbacks++;
-                    context.HttpContext.Items[rolesKey] = new List<string> { "reader" };
-                    context.HttpContext.Items.Remove("obsolete");
+                    SetItems(context.HttpContext);
                     return Task.CompletedTask;
                 }
             };
             using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
                 events,
-                configureServices: services => services.AddAuthorizationBuilder().SetDefaultPolicy(
-                    new AuthorizationPolicyBuilder(WebApiAuthSchemes.Default).RequireAuthenticatedUser().Build()));
+                configureOptions: options => options.ForwardAuthenticate = customScheme ? custom : null,
+                configureServices: services =>
+                {
+                    if (customScheme)
+                    {
+                        services.AddAuthentication().AddScheme<ReportedTokenOptions, ReportingBearerHandler>(
+                            custom,
+                            options =>
+                            {
+                                options.ReportedToken = token;
+                                options.UpdateItems = SetItems;
+                            });
+                    }
+                    services.AddScoped<IClaimsTransformation, WssItemsClaimsTransformation>();
+                    services.AddAuthorizationBuilder().SetDefaultPolicy(
+                        new AuthorizationPolicyBuilder(WebApiAuthSchemes.Default).RequireAuthenticatedUser().Build());
+                });
             using IServiceScope requestScope = rootProvider.CreateScope();
-            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
             HttpContext context = CreateContext(requestScope.ServiceProvider, token);
             context.Items["obsolete"] = true;
             WssRequestItemsSnapshot.Capture(context);
@@ -1305,6 +1437,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 Assert.That(ok, Is.True);
                 Assert.That(callbacks, Is.EqualTo(1));
                 Assert.That(context.Items[rolesKey], Is.EqualTo(s_readerOnlyRoles));
+                Assert.That(context.Items["claims-transformation"], Is.EqualTo("completed"));
                 Assert.That(context.Items.ContainsKey("obsolete"), Is.False);
             });
         }
@@ -1996,7 +2129,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 {
                     return AuthenticateResult.Fail("The listener policy did not approve the subject.");
                 }
-                identity.AddClaim(new Claim("host-policy", "approved"));
+                identity.AddClaim(new Claim("host-policy",
+                    context.RequestServices.GetRequiredKeyedService<string>("wss-policy")));
                 if (subject is "cloned" or "changed-clone")
                 {
                     ClaimsIdentity clone = identity.Clone();

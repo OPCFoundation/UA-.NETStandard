@@ -32,7 +32,10 @@ namespace Opc.Ua.Bindings
             context.Features.Set(new WssRequestItemsSnapshot(snapshot));
         }
 
-        private static bool CanShare(KeyValuePair<object, object?> item)
+        /// <summary>
+        /// Checks whether an item can be shared without leaking mutable state.
+        /// </summary>
+        internal static bool CanShare(KeyValuePair<object, object?> item)
         {
             return (item.Key is Type || item.Key.GetType() == typeof(object) || IsImmutable(item.Key)) &&
                 IsImmutable(item.Value);

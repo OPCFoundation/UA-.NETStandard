@@ -613,6 +613,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                             context.HttpContext.Items[grant] = true;
                             Interlocked.Exchange(ref headerGrantPublished, 1);
                         }
+
                         return Task.CompletedTask;
                     }
                 }).ConfigureAwait(false);
@@ -629,6 +630,105 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 Assert.That(socket.HttpStatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
                 Assert.That(socket.State, Is.Not.EqualTo(WebSocketState.Open));
             });
+        }
+
+        [Test]
+        public async Task TokenOpenApiWebSocketUpgradeAcceptsExplicitPreAuthenticationMetadataAsync()
+        {
+            const string tenant = "tenant";
+            await using AuthListener listener = await OpenAuthListenerAsync(
+                "bearer",
+                configureBeforeWebApi: app => app.Use((request, next) =>
+                {
+                    request.Items[tenant] = "west";
+                    request.CaptureWssPreAuthenticationItem(tenant);
+                    return next(request);
+                }),
+                configureListenerServices: services => services.AddAuthorizationBuilder()
+                    .SetDefaultPolicy(new AuthorizationPolicyBuilder().RequireAssertion(authorization =>
+                        authorization.Resource is HttpContext request &&
+                        request.Items.TryGetValue(tenant, out object? value) && value is "west").Build()))
+                .ConfigureAwait(false);
+            string token = CreateJwt(s_jwtSigningKey);
+
+            using ClientWebSocket socket = await listener
+                .ConnectWebSocketAsync(Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + token, authorization: null)
+                .ConfigureAwait(false);
+
+            Assert.That(socket.HttpStatusCode, Is.EqualTo(HttpStatusCode.SwitchingProtocols));
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task TokenOpenApiWebSocketUpgradePublishesOnlyAcceptedResponseEffectsAsync(bool accepted)
+        {
+            var cleanup = new ValidationScopeProbe();
+            await using AuthListener listener = await OpenAuthListenerAsync(
+                "bearer",
+                configureBearer: options => options.Events = new JwtBearerEvents
+                {
+                    OnTokenValidated = context =>
+                    {
+                        HttpResponse response = context.HttpContext.Response;
+                        response.Headers.Append("Set-Cookie", "validation=completed; Secure");
+                        response.OnStarting(() =>
+                        {
+                            response.Headers["X-Test-Validation"] = "completed";
+                            return Task.CompletedTask;
+                        });
+                        response.RegisterForDisposeAsync(cleanup);
+                        if (!accepted)
+                        {
+                            context.Fail("Rejected by the token callback.");
+                        }
+                        return Task.CompletedTask;
+                    }
+                }).ConfigureAwait(false);
+            string token = CreateJwt(s_jwtSigningKey);
+
+            using ClientWebSocket socket = await listener
+                .ConnectWebSocketAsync(Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + token, authorization: null)
+                .ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(socket.HttpStatusCode, Is.EqualTo(
+                    accepted ? HttpStatusCode.SwitchingProtocols : HttpStatusCode.Unauthorized));
+                Assert.That(socket.HttpResponseHeaders?.ContainsKey("Set-Cookie"), Is.EqualTo(accepted));
+                Assert.That(socket.HttpResponseHeaders?.ContainsKey("X-Test-Validation"), Is.EqualTo(accepted));
+            });
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            if (accepted)
+            {
+                Assert.That(cleanup.Disposal.IsCompleted, Is.False);
+                await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, null, timeout.Token).ConfigureAwait(false);
+            }
+            await cleanup.Disposal.WaitAsync(timeout.Token).ConfigureAwait(false);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task ApplicationIdentityMapperCanReadFrameworkAmbientRequestAsync(bool webSocket)
+        {
+            await using AuthListener listener = await OpenAuthListenerAsync(
+                "basic",
+                configureServices: services =>
+                {
+                    services.AddHttpContextAccessor();
+                    services.AddSingleton<ISessionlessIdentityProvider, AmbientIdentityProvider>();
+                },
+                configureListenerServices: services => services.AddHttpContextAccessor()).ConfigureAwait(false);
+
+            if (webSocket)
+            {
+                using ClientWebSocket socket = await listener.ConnectWebSocketAsync(
+                    Profiles.OpcUaWsSubProtocolOpenApi, CreateAuthorizationHeader("basic-valid")).ConfigureAwait(false);
+                Assert.That(socket.HttpStatusCode, Is.EqualTo(HttpStatusCode.SwitchingProtocols));
+            }
+            else
+            {
+                await WarmUpPipelineAsync(listener).ConfigureAwait(false);
+            }
         }
 
         [TestCase(false)]
@@ -1354,6 +1454,18 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
         private sealed class NullIdentityProvider : ISessionlessIdentityProvider
         {
             public IUserIdentity? Resolve(HttpContext context) => null;
+        }
+
+        private sealed class AmbientIdentityProvider(IHttpContextAccessor accessor) : ISessionlessIdentityProvider
+        {
+            public IUserIdentity Resolve(HttpContext context)
+            {
+                if (!ReferenceEquals(context, accessor.HttpContext))
+                {
+                    throw new InvalidOperationException("The application mapper needs the real request context.");
+                }
+                return new UserIdentity("ambient", Encoding.UTF8.GetBytes("unused"));
+            }
         }
 
         private sealed class SameTokenPolicyOptions : AuthenticationSchemeOptions

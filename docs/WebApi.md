@@ -236,7 +236,10 @@ Bearer-prefix upgrades use the listener's configured authentication
 pipeline and policy evaluator. The default policy uses the Bearer scheme
 when it does not name any schemes. When it names schemes, only tickets
 that prove authentication of the same token are available to the policy
-evaluator. The listener resolves the policy for the resulting principal
+evaluator and authorization handlers. After an accepted upgrade,
+authentication and token queries on the request resolve the verified
+companion identity, not a cached header identity. The listener resolves
+the policy for the resulting principal
 and refuses the upgrade if scheme selection cannot stabilize. A different
 credential cannot satisfy the policy. Built-in JWT
 handlers verify the exact token even when Bearer forwards to another
@@ -259,6 +262,20 @@ with other authentication attempts. Mutable baseline values and
 header-only items are not published. The listener enforces the earliest
 verified credential expiry even if the policy principal omits the expiry
 claim.
+Trusted middleware can explicitly opt an immutable item into this
+baseline before authentication:
+
+```csharp
+context.Items["tenant"] = tenantName;
+context.CaptureWssPreAuthenticationItem("tenant");
+```
+
+Accepted callback response headers reach the handshake, except headers
+controlled by the upgrade protocol. Response bodies and status changes
+from scratch requests are not published. Completion callbacks run on
+rejection or when the accepted request ends, including disposal
+callbacks registered during validation.
+
 The built-in accessor keeps its ambient state separate from ASP.NET
 Core's framework accessor and refuses validation if a framework accessor
 still exposes a live request. Hosts with a custom accessor can register
