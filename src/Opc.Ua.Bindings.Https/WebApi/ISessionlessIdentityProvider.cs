@@ -93,6 +93,11 @@ namespace Opc.Ua.Bindings.WebApi
         /// Publishes accepted callback headers after the listener completes its final checks.
         /// </summary>
         internal Func<Task>? PublishHeadersAsync { get; init; }
+
+        /// <summary>
+        /// Restores the original middleware state on rejection or after the WebSocket closes.
+        /// </summary>
+        internal Action? RestoreRequest { get; set; }
     }
 }
 #endif

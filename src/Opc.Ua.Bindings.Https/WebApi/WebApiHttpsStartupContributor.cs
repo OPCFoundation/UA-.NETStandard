@@ -21,6 +21,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Http.Features.Authentication;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -466,13 +467,12 @@ namespace Opc.Ua.Bindings.WebApi
                         "WSS bearer authentication requires an isolated HTTP context accessor. " +
                         "Use the listener-managed accessor or register IWssRequestContextIsolation.");
                 }
-                ambient = isolation.Enter(tokenContext);
-                if (ambient == null)
-                {
-                    throw new InvalidOperationException(
+                IDisposable EnterIsolation() =>
+                    isolation.Enter(tokenContext) ?? throw new InvalidOperationException(
                         "WSS bearer authentication could not isolate the ambient HTTP context. " +
                         "Use the listener-managed accessor for authentication and authorization callbacks.");
-                }
+
+                ambient = EnterIsolation();
 
                 IAuthenticationSchemeProvider? schemes = services.GetService<IAuthenticationSchemeProvider>();
                 if (schemes == null)
@@ -483,11 +483,8 @@ namespace Opc.Ua.Bindings.WebApi
                 void RetainValidationScope()
                 {
                     // Register before any real denial callbacks so their scoped services are still alive.
-                    context.Response.OnCompleted(async () =>
-                    {
-                        using IDisposable? completedAmbient = isolation.Enter(tokenContext);
-                        await CompleteWssValidationAsync(validationResponses, scope).ConfigureAwait(false);
-                    });
+                    context.Response.OnCompleted(() =>
+                        CompleteWssValidationAsync(validationResponses, scope, EnterIsolation));
                     requestOwnsScope = true;
                 }
 
@@ -499,26 +496,18 @@ namespace Opc.Ua.Bindings.WebApi
                     return false;
                 }
 
-                PublishValidatedItems(context, tokenContext);
                 AuthenticationTicket published = CreatePublishedTicket(authorized, accessToken);
-                context.User = published.Principal;
-                context.Request.Headers.Authorization = bearerAuthorization;
-                context.Features.Set(new WssAuthenticationResults(authorized.Tickets, published, published: true));
-                context.Features.Set<IAuthenticateResultFeature>(new WssAuthenticationResultFeature
-                {
-                    AuthenticateResult = AuthenticateResult.Success(published)
-                });
-                context.Features.Set(new ValidatedWssBearerToken(tracker.ExpiresAt)
+                var validation = new ValidatedWssBearerToken(authorized.ExpiresAt)
                 {
                     PublishHeadersAsync = async () =>
                     {
-                        using IDisposable headerScope = isolation.Enter(tokenContext) ??
-                            throw new InvalidOperationException("Could not isolate WSS handshake callbacks.");
+                        using IDisposable headerScope = EnterIsolation();
                         await validationResponses.PublishHeadersAsync(context.Response, authorized.Responses)
                             .ConfigureAwait(false);
                     }
-                });
+                };
                 RetainValidationScope();
+                PublishWssRequest(context, tokenContext, authorized, published, bearerAuthorization, validation);
                 return true;
             }
             finally
@@ -537,10 +526,15 @@ namespace Opc.Ua.Bindings.WebApi
             }
         }
 
-        private static async Task CompleteWssValidationAsync(WssValidationResponses? responses, AsyncServiceScope scope)
+        private static async Task CompleteWssValidationAsync(
+            WssValidationResponses? responses,
+            AsyncServiceScope scope,
+            Func<IDisposable>? enterIsolation = null)
         {
+            IDisposable? ambient = null;
             try
             {
+                ambient = enterIsolation?.Invoke();
                 if (responses != null)
                 {
                     await responses.CompleteAsync().ConfigureAwait(false);
@@ -548,7 +542,10 @@ namespace Opc.Ua.Bindings.WebApi
             }
             finally
             {
-                await scope.DisposeAsync().ConfigureAwait(false);
+                using (ambient)
+                {
+                    await scope.DisposeAsync().ConfigureAwait(false);
+                }
             }
         }
 
@@ -571,6 +568,7 @@ namespace Opc.Ua.Bindings.WebApi
         private sealed record AuthorizedWssAuthentication(
             AuthenticationTicket Ticket,
             Dictionary<string, AuthenticationTicket> Tickets,
+            DateTimeOffset? ExpiresAt,
             WssValidationResponses.ScratchResponse[] Responses);
 
         private static async Task<AuthorizedWssAuthentication?> AuthorizeWssBearerTokenAsync(
@@ -583,10 +581,10 @@ namespace Opc.Ua.Bindings.WebApi
         {
             IServiceProvider services = tokenContext.RequestServices;
             var previousPrincipal = new ClaimsPrincipal(tokenContext.User.Identities.Select(CloneIdentity));
-            VerifiedWssAuthentication? bearer =
-                await schemes.GetSchemeAsync(WebApiAuthSchemes.Bearer).ConfigureAwait(false) != null
-                    ? await tracker.AuthenticateAsync(tokenContext, WebApiAuthSchemes.Bearer).ConfigureAwait(false)
-                    : null;
+            bool hasBearer = await schemes.GetSchemeAsync(WebApiAuthSchemes.Bearer).ConfigureAwait(false) != null;
+            VerifiedWssAuthentication? bearer = hasBearer
+                ? await tracker.AuthenticateAsync(tokenContext, WebApiAuthSchemes.Bearer).ConfigureAwait(false)
+                : null;
             tokenContext.Items = tracker.CreateIsolatedItems();
             bearer?.Items.Apply(tokenContext.Items);
             tokenContext.User = bearer?.Ticket.Principal ?? new ClaimsPrincipal(new ClaimsIdentity());
@@ -611,7 +609,7 @@ namespace Opc.Ua.Bindings.WebApi
                 Dictionary<string, AuthenticationTicket> verified = await AuthenticateWssPolicySchemesAsync(
                     tokenContext, policy, bearerAuthorization, tracker, bearer, previousPrincipal)
                     .ConfigureAwait(false);
-                if (bearer == null && verified.Count == 0 && policy.AuthenticationSchemes.Count == 0)
+                if (!hasBearer && policy.AuthenticationSchemes.Count == 0)
                 {
                     return null;
                 }
@@ -654,10 +652,10 @@ namespace Opc.Ua.Bindings.WebApi
                     .ConfigureAwait(false);
                 if (authorization.Succeeded)
                 {
-                    tracker.ObserveExpiry(authentication.Properties?.ExpiresUtc);
                     return new AuthorizedWssAuthentication(
                         authentication.Ticket!,
                         tracker.GetPublishedTickets(verified),
+                        tracker.GetVerifiedExpiry(verified.Keys, authentication.Properties?.ExpiresUtc),
                         [.. tracker.GetVerifiedResponses(verified.Keys), policyResponse]);
                 }
                 break;
@@ -849,16 +847,25 @@ namespace Opc.Ua.Bindings.WebApi
                 {
                     return Task.FromResult(results.Authenticate(scheme));
                 }
-                if (scheme != null &&
-                    context.Features.Get<WssBearerValidationTracker>() is { IsAuthenticating: true } tracker)
+                if (context.Features.Get<WssBearerValidationTracker>() is { IsAuthenticating: true } tracker)
                 {
                     return tracker.AuthenticatePathAsync(inner, context, scheme);
                 }
                 return inner.AuthenticateAsync(context, scheme);
             }
 
-            public Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) =>
-                inner.ChallengeAsync(context, scheme, properties);
+            public async Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties)
+            {
+                // A listener with multiple schemes can register Bearer without a default challenge.
+                // The implicit WSS policy still has a concrete scheme to challenge.
+                if (scheme == null && context.Features.Get<WssBearerValidationTracker>() != null &&
+                    await context.RequestServices.GetRequiredService<IAuthenticationSchemeProvider>()
+                        .GetDefaultChallengeSchemeAsync().ConfigureAwait(false) == null)
+                {
+                    scheme = WebApiAuthSchemes.Bearer;
+                }
+                await inner.ChallengeAsync(context, scheme, properties).ConfigureAwait(false);
+            }
 
             public Task ForbidAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) =>
                 inner.ForbidAsync(context, scheme, properties);
@@ -871,41 +878,72 @@ namespace Opc.Ua.Bindings.WebApi
                 inner.SignOutAsync(context, scheme, properties);
         }
 
-        private static void PublishValidatedItems(HttpContext context, HttpContext tokenContext)
+        private static void PublishWssRequest(
+            HttpContext context,
+            HttpContext tokenContext,
+            AuthorizedWssAuthentication authorized,
+            AuthenticationTicket ticket,
+            string bearerAuthorization,
+            ValidatedWssBearerToken validation)
         {
-            IDictionary<object, object?>? validatedItems = tokenContext.Features.Get<IItemsFeature>()?.Items;
-            if (ReferenceEquals(context.Items, validatedItems))
-            {
-                return;
-            }
+            // The identity mapper must see the verified request, but the listener may still refuse
+            // the upgrade. Replace the features, not their contents, to preserve the original auth cache.
+            IFeatureCollection features = context.Features;
+            IHttpAuthenticationFeature? originalUser = features.Get<IHttpAuthenticationFeature>();
+            IAuthenticateResultFeature? originalResult = features.Get<IAuthenticateResultFeature>();
+            WssAuthenticationResults? originalTickets = features.Get<WssAuthenticationResults>();
+            IItemsFeature? originalItems = features.Get<IItemsFeature>();
+            ValidatedWssBearerToken? originalValidation = features.Get<ValidatedWssBearerToken>();
+            IHeaderDictionary headers = context.Request.Headers;
+            bool hadHeader = headers.TryGetValue(HeaderNames.Authorization, out StringValues originalHeader);
 
-            IDictionary<object, object?> items = context.Items;
-            bool readOnly = items.IsReadOnly;
-            if (readOnly)
+            var items = new Dictionary<object, object?>(tokenContext.Items);
+            validation.RestoreRequest = () =>
             {
-                items = new Dictionary<object, object?>();
-            }
-            else
-            {
-                items.Clear();
-            }
-            if (validatedItems != null)
-            {
-                foreach (KeyValuePair<object, object?> item in validatedItems)
+                features.Set(originalUser);
+                features.Set(originalResult);
+                features.Set(originalTickets);
+                features.Set(originalItems);
+                features.Set(originalValidation);
+                if (hadHeader)
                 {
-                    items[item.Key] = item.Value;
+                    headers.Authorization = originalHeader;
                 }
-            }
-            if (readOnly)
+                else
+                {
+                    headers.Remove(HeaderNames.Authorization);
+                }
+            };
+            context.Response.OnStarting(() =>
             {
-                context.Items = new ReadOnlyDictionary<object, object?>(items);
-            }
+                // Rejection headers can be observed by upstream middleware before the pipeline unwinds.
+                if (context.Response.StatusCode >= (int)HttpStatusCode.BadRequest)
+                {
+                    validation.RestoreRequest?.Invoke();
+                }
+                return Task.CompletedTask;
+            });
+            features.Set(validation);
+            features.Set<IItemsFeature>(new ItemsFeature
+            {
+                Items = originalItems?.Items.IsReadOnly == true
+                    ? new ReadOnlyDictionary<object, object?>(items)
+                    : items
+            });
+            features.Set<IHttpAuthenticationFeature>(new HttpAuthenticationFeature { User = ticket.Principal });
+            features.Set<IAuthenticateResultFeature>(new WssAuthenticationResultFeature
+            {
+                AuthenticateResult = AuthenticateResult.Success(ticket)
+            });
+            features.Set(new WssAuthenticationResults(authorized.Tickets, ticket, published: true));
+            headers.Authorization = bearerAuthorization;
         }
 
         private sealed record VerifiedWssAuthentication(
             AuthenticationTicket Ticket,
             AuthenticationTicket TrackedTicket,
             string? ForwardedScheme,
+            DateTimeOffset? ExpiresAt,
             WssItemChanges Items,
             WssValidationResponses.ScratchResponse[] Responses);
 
@@ -945,16 +983,22 @@ namespace Opc.Ua.Bindings.WebApi
             private readonly HashSet<string> m_activeSchemes = new(StringComparer.Ordinal);
             private readonly HashSet<string> m_activePaths = new(StringComparer.Ordinal);
             private readonly Dictionary<string, VerifiedWssAuthentication?> m_attempts = new(StringComparer.Ordinal);
-            private int m_jwtObservations;
-            private int m_attempt;
-
-            public DateTimeOffset? ExpiresAt { get; private set; }
+            private bool m_observedJwtHandler;
+            private DateTimeOffset? m_validatedJwtExpiry;
 
             public bool IsAuthenticating { get; private set; }
 
             public Dictionary<object, object?> CreateIsolatedItems() => new(initialItems);
 
             public WssValidationResponses.ScratchResponse BeginResponse() => responses.Begin();
+
+            public DateTimeOffset? GetVerifiedExpiry(IEnumerable<string> schemes, DateTimeOffset? policyExpiry)
+            {
+                return schemes.Select(scheme => m_attempts[scheme]?.ExpiresAt)
+                    .Append(policyExpiry)
+                    .Append(m_validatedJwtExpiry)
+                    .Min();
+            }
 
             public IEnumerable<WssValidationResponses.ScratchResponse> GetVerifiedResponses(IEnumerable<string> schemes)
             {
@@ -982,29 +1026,20 @@ namespace Opc.Ua.Bindings.WebApi
 
             public void LeaveScheme(string scheme) => m_activeSchemes.Remove(scheme);
 
-            public void ObserveJwtHandler() => m_jwtObservations++;
-
-            public void ObserveExpiry(DateTimeOffset? expiry)
-            {
-                if (expiry is { } expires && (ExpiresAt == null || expires < ExpiresAt.Value))
-                {
-                    ExpiresAt = expires;
-                }
-            }
+            public void ObserveJwtHandler() => m_observedJwtHandler = true;
 
             public void RecordValidatedToken(
                 string? token,
                 AuthenticationProperties properties,
-                DateTimeOffset? jwtExpiry,
-                WssItemChanges items,
-                HttpContext context)
+                DateTimeOffset? jwtExpiry)
             {
                 if (string.Equals(token, expectedToken, StringComparison.Ordinal))
                 {
                     // Parameters survive Clone() but are not persisted with a serialized ticket.
-                    properties.Parameters[m_proofKey] = new JwtProof(
-                        m_attempt, items, Deferred: false, GetResponses(context, null), Scheme: null);
-                    ObserveExpiry(jwtExpiry);
+                    properties.Parameters[m_proofKey] = new JwtProof(null);
+                    // The exact JWT's own exp binds every use of that token, including a custom
+                    // policy ticket that omits exp. Scheme-specific ticket deadlines do not.
+                    m_validatedJwtExpiry ??= jwtExpiry;
                 }
             }
 
@@ -1015,9 +1050,6 @@ namespace Opc.Ua.Bindings.WebApi
                     return cached;
                 }
 
-                m_attempt++;
-                context.Items = CreateIsolatedItems();
-                BeginResponse();
                 IsAuthenticating = true;
                 try
                 {
@@ -1033,8 +1065,17 @@ namespace Opc.Ua.Bindings.WebApi
             public async Task<AuthenticateResult> AuthenticatePathAsync(
                 IAuthenticationService authentication,
                 HttpContext context,
-                string scheme)
+                string? scheme)
             {
+                if (scheme == null)
+                {
+                    AuthenticationScheme? defaultScheme = await context.RequestServices
+                        .GetRequiredService<IAuthenticationSchemeProvider>()
+                        .GetDefaultAuthenticateSchemeAsync().ConfigureAwait(false);
+                    scheme = defaultScheme?.Name ??
+                        throw new InvalidOperationException("No default WSS authentication scheme is configured.");
+                }
+
                 if (m_attempts.TryGetValue(scheme, out VerifiedWssAuthentication? cached))
                 {
                     return cached == null
@@ -1048,13 +1089,19 @@ namespace Opc.Ua.Bindings.WebApi
 
                 var previousResponse = context.Features.Get<IHttpResponseFeature>()
                     as WssValidationResponses.ScratchResponse;
-                BeginResponse();
+                IDictionary<object, object?> previousItems = context.Items;
+                bool previousJwtHandler = m_observedJwtHandler;
                 try
                 {
+                    m_observedJwtHandler = false;
+                    context.Items = CreateIsolatedItems();
+                    BeginResponse();
                     return await CompleteAuthenticationPathAsync(authentication, context, scheme).ConfigureAwait(false);
                 }
                 finally
                 {
+                    m_observedJwtHandler = previousJwtHandler;
+                    context.Items = previousItems;
                     m_activePaths.Remove(scheme);
                     if (previousResponse != null)
                     {
@@ -1068,8 +1115,6 @@ namespace Opc.Ua.Bindings.WebApi
                 HttpContext context,
                 string scheme)
             {
-                int observations = m_jwtObservations;
-                var before = new Dictionary<object, object?>(context.Items);
                 AuthenticateResult result = await authentication.AuthenticateAsync(context, scheme)
                     .ConfigureAwait(false);
                 VerifiedWssAuthentication? verified = null;
@@ -1078,15 +1123,21 @@ namespace Opc.Ua.Bindings.WebApi
                     AuthenticationProperties properties = ticket.Properties;
                     JwtProof? proof = properties.GetParameter<JwtProof>(m_proofKey);
                     // Require proof for JWT paths, including cached results. Other handlers attest with access_token.
-                    if (proof != null || (observations == m_jwtObservations &&
+                    if (proof != null || (!m_observedJwtHandler &&
                         string.Equals(
                             properties.GetTokenValue("access_token"), expectedToken, StringComparison.Ordinal)))
                     {
-                        ObserveExpiry(properties.ExpiresUtc);
-                        ObserveExpiry(HttpsTransportListener.GetCredentialExpiry(ticket.Principal));
-                        WssItemChanges changes = GetVerifiedItemChanges(
-                            before, context.Items, proof, out bool deferred);
-                        WssValidationResponses.ScratchResponse[] acceptedResponses = GetResponses(context, proof);
+                        VerifiedWssAuthentication? forwarded = proof?.Scheme is { } target
+                            ? m_attempts.GetValueOrDefault(target)
+                            : null;
+                        DateTimeOffset? expiresAt = new[]
+                        {
+                            forwarded?.ExpiresAt,
+                            properties.ExpiresUtc,
+                            HttpsTransportListener.GetCredentialExpiry(ticket.Principal)
+                        }.Min();
+                        WssItemChanges changes = GetVerifiedItemChanges(context.Items, forwarded);
+                        WssValidationResponses.ScratchResponse[] acceptedResponses = GetResponses(context, forwarded);
                         AuthenticationProperties clean = properties.Clone();
                         clean.Parameters.Remove(m_proofKey);
                         var visibleTicket = new AuthenticationTicket(
@@ -1094,15 +1145,18 @@ namespace Opc.Ua.Bindings.WebApi
                             clean,
                             ticket.AuthenticationScheme);
                         AuthenticationProperties tracked = clean.Clone();
-                        tracked.Parameters[m_proofKey] = new JwtProof(
-                            m_attempt, changes, deferred, acceptedResponses, scheme);
+                        tracked.Parameters[m_proofKey] = new JwtProof(scheme);
                         var trackedTicket = new AuthenticationTicket(
                             new ClaimsPrincipal(ticket.Principal.Identities.Select(CloneIdentity)),
                             tracked,
                             ticket.AuthenticationScheme);
                         verified = new VerifiedWssAuthentication(
-                            visibleTicket, trackedTicket, proof?.Scheme, changes, acceptedResponses);
+                            visibleTicket, trackedTicket, proof?.Scheme, expiresAt, changes, acceptedResponses);
                         result = AuthenticateResult.Success(trackedTicket.Clone());
+                    }
+                    else
+                    {
+                        result = AuthenticateResult.NoResult();
                     }
                 }
                 m_attempts.Add(scheme, verified);
@@ -1110,45 +1164,34 @@ namespace Opc.Ua.Bindings.WebApi
             }
 
             private WssItemChanges GetVerifiedItemChanges(
-                Dictionary<object, object?> before,
                 IDictionary<object, object?> after,
-                JwtProof? proof,
-                out bool deferred)
+                VerifiedWssAuthentication? forwarded)
             {
-                var changes = new WssItemChanges(before, after);
-                deferred = proof != null && (proof.Attempt != m_attempt || proof.Deferred);
-                if (!deferred)
+                var changes = new WssItemChanges(initialItems, after);
+                if (forwarded == null)
                 {
                     return changes;
                 }
 
-                // A forwarding alias may reuse a JWT handler's ticket without invoking its events again.
-                // Replay those items only after the outer path proves the token, never into another handler.
-                var items = new Dictionary<object, object?>(before);
-                proof!.Items.Apply(items);
+                // Only the ticket actually returned through this path can contribute nested state.
+                Dictionary<object, object?> items = CreateIsolatedItems();
+                forwarded.Items.Apply(items);
                 changes.Apply(items);
-                return new WssItemChanges(before, items);
+                return new WssItemChanges(initialItems, items);
             }
 
-            private static WssValidationResponses.ScratchResponse[] GetResponses(HttpContext context, JwtProof? proof)
+            private static WssValidationResponses.ScratchResponse[] GetResponses(
+                HttpContext context,
+                VerifiedWssAuthentication? forwarded)
             {
                 if (context.Features.Get<IHttpResponseFeature>() is not WssValidationResponses.ScratchResponse current)
                 {
-                    return proof?.Responses ?? [];
+                    return forwarded?.Responses ?? [];
                 }
-                if (proof == null)
-                {
-                    return [current];
-                }
-                return proof.Responses.Contains(current) ? proof.Responses : [.. proof.Responses, current];
+                return forwarded == null ? [current] : [.. forwarded.Responses, current];
             }
 
-            private sealed record JwtProof(
-                int Attempt,
-                WssItemChanges Items,
-                bool Deferred,
-                WssValidationResponses.ScratchResponse[] Responses,
-                string? Scheme);
+            private sealed record JwtProof(string? Scheme);
         }
 
         /// <summary>
@@ -1210,7 +1253,6 @@ namespace Opc.Ua.Bindings.WebApi
             private readonly JwtBearerEvents m_inner;
             private readonly WssBearerValidationTracker m_tracker;
             private string? m_selectedToken;
-            private Dictionary<object, object?>? m_initialItems;
 
             public TrackingJwtBearerEvents(JwtBearerEvents inner, WssBearerValidationTracker tracker)
             {
@@ -1230,7 +1272,6 @@ namespace Opc.Ua.Bindings.WebApi
             public override async Task MessageReceived(MessageReceivedContext context)
             {
                 m_tracker.ObserveJwtHandler();
-                m_initialItems = new Dictionary<object, object?>(context.HttpContext.Items);
                 await m_inner.MessageReceived(context).ConfigureAwait(false);
                 if (context.Result != null)
                 {
@@ -1250,19 +1291,15 @@ namespace Opc.Ua.Bindings.WebApi
 
             public override async Task TokenValidated(TokenValidatedContext context)
             {
-                DateTimeOffset? jwtExpiry = context.Properties.ExpiresUtc;
+                DateTime validTo = context.SecurityToken.ValidTo;
+                DateTimeOffset? jwtExpiry = validTo == DateTime.MinValue ? null : new DateTimeOffset(validTo);
                 await m_inner.TokenValidated(context).ConfigureAwait(false);
-                if ((context.Result == null || context.Result.Succeeded) && m_initialItems != null)
+                if (context.Result == null || context.Result.Succeeded)
                 {
                     // A callback can supply shared or read-only properties, including on early Success().
                     AuthenticateResult? earlyResult = context.Result;
                     context.Properties = (earlyResult?.Properties ?? context.Properties).Clone();
-                    m_tracker.RecordValidatedToken(
-                        m_selectedToken,
-                        context.Properties,
-                        jwtExpiry,
-                        new WssItemChanges(m_initialItems, context.HttpContext.Items),
-                        context.HttpContext);
+                    m_tracker.RecordValidatedToken(m_selectedToken, context.Properties, jwtExpiry);
                     if (earlyResult != null)
                     {
                         context.Principal = earlyResult.Principal;

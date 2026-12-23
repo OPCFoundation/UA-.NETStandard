@@ -3,12 +3,18 @@
 
 using System;
 using System.Linq;
+#if NET8_0_OR_GREATER
+using System.Security.Claims;
+#endif
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using NUnit.Framework;
+#if NET8_0_OR_GREATER
+using Opc.Ua.Bindings.WebApi;
+#endif
 using Opc.Ua.Identity;
 using Opc.Ua.Server.Hosting;
 using Opc.Ua.Tests;
@@ -27,6 +33,9 @@ namespace Opc.Ua.Server.Tests
     {
         private const string kGoodAccessToken = "good.jwt.token";
         private static readonly string[] s_engineerRoles = ["Engineer"];
+#if NET8_0_OR_GREATER
+        private static readonly string[] s_wssScopes = ["browse", "read"];
+#endif
         private static readonly byte[] s_clientCertificate = [1, 2, 3, 4];
 
         private Mock<IServerInternal> m_serverMock = null!;
@@ -145,6 +154,64 @@ namespace Opc.Ua.Server.Tests
             Assert.That(
                 context.UserIdentity.GrantedRoleIds.Contains(ObjectIds.WellKnownRole_AuthenticatedUser), Is.True);
         }
+
+#if NET8_0_OR_GREATER
+        [TestCase("roles", "Engineer", "plant", true, true)]
+        [TestCase(ClaimTypes.Role, "Engineer", "other", true, false)]
+        [TestCase("roles", "Junior Engineer", "plant", false, true)]
+        public async Task DefaultWssMapperPreservesClaimsThroughSessionlessRoleMappingAsync(
+            string roleClaim, string role, string group, bool engineer, bool operatorRole)
+        {
+            const string issuer = "https://issuer.example";
+            var request = new Microsoft.AspNetCore.Http.DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(
+                [
+                    new ClaimsIdentity(
+                    [
+                        new Claim("iss", issuer),
+                        new Claim(ClaimTypes.NameIdentifier, "member"),
+                        new Claim("scope", "browse read"),
+                        new Claim(roleClaim, role),
+                        new Claim("groups", group)
+                    ], "Bearer"),
+                    new ClaimsIdentity([new Claim("roles", "Engineer"), new Claim("groups", "plant")])
+                ])
+            };
+            request.Request.Headers.Authorization = $"Bearer {kGoodAccessToken}";
+            request.Features.Set(new ValidatedWssBearerToken(DateTimeOffset.UtcNow.AddMinutes(5)));
+            IUserIdentity? identity = DefaultSessionlessIdentityProvider.Instance.Resolve(request);
+            Assert.That(identity, Is.Not.Null);
+            using var roleManager = new RoleManager();
+            Assert.That(ServiceResult.IsGood(roleManager.AddIdentity(
+                ObjectIds.WellKnownRole_Engineer,
+                new IdentityMappingRuleType
+                {
+                    CriteriaType = IdentityCriteriaType.Role,
+                    Criteria = $"{issuer}/Engineer"
+                })), Is.True);
+            Assert.That(ServiceResult.IsGood(roleManager.AddIdentity(
+                ObjectIds.WellKnownRole_Operator,
+                new IdentityMappingRuleType { CriteriaType = IdentityCriteriaType.GroupId, Criteria = "plant" })),
+                Is.True);
+            m_serverMock.Setup(s => s.RoleManager).Returns(roleManager);
+            using var manager = new SessionManager(m_serverMock.Object, m_config)
+            {
+                SessionlessInvocation = new SessionlessInvocationOptions()
+            };
+
+            OperationContext context = await ValidateAsync(manager, CreateWssChannel(identity!), NodeId.Null)
+                .ConfigureAwait(false);
+
+            IUserIdentity user = context.UserIdentity;
+            Assert.That(user, Is.InstanceOf<RoleBasedIdentity>());
+            Assert.That(user.GrantedRoleIds.Contains(ObjectIds.WellKnownRole_Engineer), Is.EqualTo(engineer));
+            Assert.That(user.GrantedRoleIds.Contains(ObjectIds.WellKnownRole_Operator), Is.EqualTo(operatorRole));
+            Assert.That(JwtClaimSessionlessIdentityProvider.GetSubject(user), Is.EqualTo("member"));
+            Assert.That(JwtClaimSessionlessIdentityProvider.GetScopes(user), Is.EqualTo(s_wssScopes));
+            Assert.That(JwtClaimSessionlessIdentityProvider.GetRoles(user), Is.EqualTo(new[] { role }));
+        }
+#endif
 
         [Test]
         public async Task ExplicitRequestTokenOverridesTheWssDefaultAndMustValidateAsync()

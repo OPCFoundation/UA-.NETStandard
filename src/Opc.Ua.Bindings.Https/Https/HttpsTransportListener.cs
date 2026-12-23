@@ -1719,11 +1719,13 @@ namespace Opc.Ua.Bindings
         {
 #if NET8_0_OR_GREATER
             if (context.WebSockets.IsWebSocketRequest &&
-                context.WebSockets.WebSocketRequestedProtocols.Any(static protocol =>
-                    protocol?.StartsWith(
-                        Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix, StringComparison.Ordinal) == true))
+                IsOpenApiBearerProtocol(SelectWebSocketSubProtocol(context)))
             {
                 WssRequestItemsSnapshot.Capture(context);
+            }
+            else
+            {
+                WebApi.WssHttpContextAccessor.MirrorOrdinaryRequest(context);
             }
 #endif
             CompleteHttpHandshake(context);
@@ -2384,6 +2386,10 @@ namespace Opc.Ua.Bindings
             {
                 m_activeUpgrades.TryRemove(lease, out _);
                 ReleaseUpgradeLease(context, lease);
+#if NET8_0_OR_GREATER
+                // The verified state belongs to the socket, not to middleware resuming after it closes.
+                context.Features.Get<WebApi.ValidatedWssBearerToken>()?.RestoreRequest?.Invoke();
+#endif
             }
         }
 
@@ -2480,7 +2486,7 @@ namespace Opc.Ua.Bindings
                 await AcceptWebSocketOpenApiAsync(context, lease, selected).ConfigureAwait(false);
                 return;
             }
-            if (selected.StartsWith(Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix, StringComparison.Ordinal))
+            if (IsOpenApiBearerProtocol(selected))
             {
                 // Refuse to accept a bearer access token in the WSS
                 // sub-protocol offer over plain HTTP. When the client also
@@ -2996,6 +3002,15 @@ namespace Opc.Ua.Bindings
         }
 
         /// <summary>
+        /// Checks a single WebSocket protocol token, including an empty bearer offer.
+        /// </summary>
+        private static bool IsOpenApiBearerProtocol(string? protocol)
+        {
+            return protocol?.StartsWith(
+                Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix, StringComparison.Ordinal) == true;
+        }
+
+        /// <summary>
         /// Selects a supported subprotocol, using the companion bearer token when OpenAPI is selected.
         /// </summary>
         private static string? SelectWebSocketSubProtocol(HttpContext context)
@@ -3005,8 +3020,7 @@ namespace Opc.Ua.Bindings
             string? openApiBearer = null;
             foreach (string requested in requestedProtocols)
             {
-                if (requested?.StartsWith(
-                    Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix, StringComparison.Ordinal) == true)
+                if (IsOpenApiBearerProtocol(requested))
                 {
                     openApiBearer ??= requested;
                     if (requested.Length == Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix.Length)

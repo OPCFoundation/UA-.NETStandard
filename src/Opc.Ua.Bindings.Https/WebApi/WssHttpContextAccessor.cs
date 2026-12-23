@@ -42,22 +42,21 @@ namespace Opc.Ua.Bindings.WebApi
                         }
                         request.Context = null;
                     }
-                    s_requestContext.Value = null;
-                    if (value != null)
-                    {
-                        // The context factory runs before UseWebSockets. Do not expose a companion
-                        // upgrade to framework accessors captured outside the listener container.
-                        bool mirror = preserveFrameworkContext && s_frameworkAccessor.HttpContext == null &&
-                            !value.Request.Headers.SecWebSocketProtocol.Any(static header =>
-                                header?.Contains(Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix,
-                                    StringComparison.Ordinal) == true);
-                        if (mirror)
-                        {
-                            s_frameworkAccessor.HttpContext = value;
-                        }
-                        s_requestContext.Value = new ContextHolder(value, mirror);
-                    }
+                    s_requestContext.Value = value == null ? null : new ContextHolder(value, preserveFrameworkContext);
                 }
+            }
+        }
+
+        /// <summary>
+        /// Mirrors an ordinary request once WebSocket middleware has determined the upgrade protocol.
+        /// </summary>
+        internal static void MirrorOrdinaryRequest(HttpContext context)
+        {
+            if (s_requestContext.Value is { PreserveFrameworkContext: true } request &&
+                ReferenceEquals(context, request.Context) && s_frameworkAccessor.HttpContext == null)
+            {
+                s_frameworkAccessor.HttpContext = context;
+                request.Mirrored = true;
             }
         }
 
@@ -128,10 +127,11 @@ namespace Opc.Ua.Bindings.WebApi
             }
         }
 
-        private sealed class ContextHolder(HttpContext context, bool mirrored = false)
+        private sealed class ContextHolder(HttpContext context, bool preserve = false)
         {
             public HttpContext? Context { get; set; } = context;
-            public bool Mirrored { get; } = mirrored;
+            public bool PreserveFrameworkContext { get; } = preserve;
+            public bool Mirrored { get; set; }
         }
     }
 }

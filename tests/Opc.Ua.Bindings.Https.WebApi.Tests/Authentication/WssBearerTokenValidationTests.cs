@@ -1021,8 +1021,54 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             });
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task CompletionIsolationFailureStillDisposesValidationScopeAsync(bool throwOnReentry)
+        {
+            var probe = new ValidationDisposalProbe();
+            bool completionInvoked = false;
+            var events = new JwtBearerEvents
+            {
+                OnTokenValidated = context =>
+                {
+                    _ = context.HttpContext.RequestServices.GetRequiredService<ValidationDisposalProbe>();
+                    context.Response.OnCompleted(() =>
+                    {
+                        completionInvoked = true;
+                        return Task.CompletedTask;
+                    });
+                    return Task.CompletedTask;
+                }
+            };
+            using ServiceProvider root = BuildServiceProviderWithBearerAuth(
+                events,
+                configureServices: services =>
+                {
+                    services.AddSingleton<IWssRequestContextIsolation>(new RefuseReentryIsolation(throwOnReentry));
+                    services.AddScoped(_ => probe);
+                });
+            using IServiceScope scope = root.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
+            HttpContext request = CreateContext(scope.ServiceProvider, token);
+            var response = new WssValidationResponses(request);
+            response.Begin();
+
+            bool accepted = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(request, token).ConfigureAwait(false);
+            Assert.That(accepted, Is.True);
+            Assert.That(probe.Disposed, Is.False);
+            AggregateException? error = await Assert.ThrowsAsync<AggregateException>(response.CompleteAsync);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(error!.InnerException, Is.TypeOf<InvalidOperationException>());
+                Assert.That(completionInvoked, Is.False);
+                Assert.That(probe.Disposed, Is.True);
+            });
+        }
+
         [Test]
-        public async Task ValidateWssBearerTokenAsyncDisposesRejectedScopeBeforeReturningAsync()
+        public async Task RejectedBearerScopeIsDisposedAfterTheChallengeCompletesAsync()
         {
             var events = new JwtBearerEvents
             {
@@ -1043,14 +1089,17 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             ClaimsPrincipal originalUser = context.User;
             context.Request.Headers.Authorization = "Bearer original";
             context.Items["identity"] = "original";
+            var response = new WssValidationResponses(context);
+            response.Begin();
 
-            await Assert.ThatAsync(
-                () => WebApiHttpsStartupContributor.ValidateWssBearerTokenAsync(context, token),
-                Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(FailingAsyncDisposable.ErrorMessage))
-                .ConfigureAwait(false);
+            bool accepted = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(context, token).ConfigureAwait(false);
+            AggregateException? error = await Assert.ThrowsAsync<AggregateException>(response.CompleteAsync);
 
             Assert.Multiple(() =>
             {
+                Assert.That(accepted, Is.False);
+                Assert.That(error!.InnerException?.Message, Is.EqualTo(FailingAsyncDisposable.ErrorMessage));
                 Assert.That(context.User, Is.SameAs(originalUser));
                 Assert.That(context.Request.Headers.Authorization.ToString(), Is.EqualTo("Bearer original"));
                 Assert.That(context.Items["identity"], Is.EqualTo("original"));
@@ -1234,6 +1283,77 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             Assert.That(await context.GetTokenAsync("access_token").ConfigureAwait(false), Is.EqualTo(token));
         }
 
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public async Task NestedQueriesDoNotPublishTheirItemsIntoTheOuterSchemeAsync(bool useDefault, bool succeeds)
+        {
+            const string nested = "NestedQuery";
+            bool nestedInvoked = false;
+            bool sawOuterState = false;
+            var events = new JwtBearerEvents
+            {
+                OnTokenValidated = async context =>
+                {
+                    context.HttpContext.Items["outer"] = true;
+                    AuthenticateResult result = await context.HttpContext
+                        .AuthenticateAsync(useDefault ? null : nested).ConfigureAwait(false);
+                    if (result.Succeeded != succeeds)
+                    {
+                        context.Fail("Unexpected result from the nested authentication query.");
+                    }
+                }
+            };
+            using ServiceProvider root = BuildServiceProviderWithBearerAuth(
+                events,
+                configureServices: services =>
+                {
+                    services.AddAuthentication().AddJwtBearer(nested, options =>
+                    {
+                        ConfigureTestJwtValidation(options);
+                        options.Events = new JwtBearerEvents
+                        {
+                            OnMessageReceived = context =>
+                            {
+                                nestedInvoked = true;
+                                sawOuterState = context.HttpContext.Items.ContainsKey("outer");
+                                context.HttpContext.Items.Remove("original");
+                                context.HttpContext.Items["nested"] = true;
+                                if (!succeeds)
+                                {
+                                    context.NoResult();
+                                }
+                                return Task.CompletedTask;
+                            }
+                        };
+                    });
+                    services.PostConfigure<AuthenticationOptions>(
+                        options => options.DefaultAuthenticateScheme = nested);
+                    services.AddAuthorizationBuilder().SetDefaultPolicy(new AuthorizationPolicyBuilder()
+                        .RequireAssertion(authorization => authorization.Resource is HttpContext request &&
+                            request.Items.ContainsKey("outer") && request.Items.ContainsKey("original") &&
+                            !request.Items.ContainsKey("nested")).Build());
+                });
+            using IServiceScope scope = root.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
+            HttpContext request = CreateContext(scope.ServiceProvider, token);
+            request.Items["original"] = true;
+            WssRequestItemsSnapshot.Capture(request);
+
+            bool accepted = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(request, token).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(nestedInvoked, Is.True);
+                Assert.That(sawOuterState, Is.False);
+                Assert.That(accepted, Is.True);
+                Assert.That(request.Items.ContainsKey("nested"), Is.False);
+                Assert.That(request.Items["original"], Is.True);
+                Assert.That(request.Items["outer"], Is.True);
+            });
+        }
+
         [TestCase(true)]
         [TestCase(false)]
         public async Task NestedAuthenticationReturnsAnIndependentPrincipalAsync(bool cached)
@@ -1242,11 +1362,24 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             const string named = "NamedJwt";
             string target = cached ? WebApiAuthSchemes.Bearer : named;
             bool changedNestedIdentity = false;
+            var verifiedEvents = new JwtBearerEvents
+            {
+                OnTokenValidated = context =>
+                {
+                    context.HttpContext.Items["roles"] = new List<string> { "reader" };
+                    return Task.CompletedTask;
+                }
+            };
             using ServiceProvider root = BuildServiceProviderWithBearerAuth(
+                verifiedEvents,
                 configureServices: services =>
                 {
                     services.AddAuthentication()
-                        .AddJwtBearer(named, ConfigureTestJwtValidation)
+                        .AddJwtBearer(named, options =>
+                        {
+                            ConfigureTestJwtValidation(options);
+                            options.Events = verifiedEvents;
+                        })
                         .AddJwtBearer(supplementary, options =>
                         {
                             ConfigureTestJwtValidation(options);
@@ -1258,6 +1391,11 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                                         .ConfigureAwait(false);
                                     var identity = (ClaimsIdentity)nested.Principal!.Identity!;
                                     identity.AddClaim(new Claim("source", "supplementary"));
+                                    if (context.HttpContext.Items.TryGetValue("roles", out object? value) &&
+                                        value is List<string> roles)
+                                    {
+                                        roles.Add("writer");
+                                    }
                                     changedNestedIdentity = true;
                                     context.Fail("Supplementary scheme is not applicable.");
                                 }
@@ -1278,12 +1416,44 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
 
             Assert.That(changedNestedIdentity, Is.True);
             Assert.That(ok, Is.True);
+            Assert.That(request.Items["roles"], Is.EqualTo(s_readerOnlyRoles));
             Assert.That(request.User.HasClaim("source", "supplementary"), Is.False);
             AuthenticateResult first = await request.AuthenticateAsync(target).ConfigureAwait(false);
             ((ClaimsIdentity)first.Principal!.Identity!).AddClaim(new Claim("source", "first-query"));
             AuthenticateResult second = await request.AuthenticateAsync(target).ConfigureAwait(false);
             Assert.That(second.Principal!.HasClaim("source", "first-query"), Is.False);
             Assert.That(request.User.HasClaim("source", "first-query"), Is.False);
+        }
+
+        [Test]
+        public async Task NestedAuthenticationHidesUnverifiedSuccessOnFirstAndCachedQueriesAsync()
+        {
+            const string other = "OtherCredential";
+            var results = new List<AuthenticateResult>();
+            var events = new JwtBearerEvents
+            {
+                OnTokenValidated = async context =>
+                {
+                    results.Add(await context.HttpContext.AuthenticateAsync(other).ConfigureAwait(false));
+                    results.Add(await context.HttpContext.AuthenticateAsync(other).ConfigureAwait(false));
+                }
+            };
+            using ServiceProvider root = BuildServiceProviderWithBearerAuth(
+                events,
+                configureServices: services =>
+                    services.AddAuthentication().AddScheme<ReportedTokenOptions, ReportingBearerHandler>(
+                        other, options => options.ReportedToken = "unrelated"));
+            using IServiceScope scope = root.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
+            HttpContext request = CreateContext(scope.ServiceProvider, token);
+
+            bool accepted = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(request, token).ConfigureAwait(false);
+
+            Assert.That(accepted, Is.True);
+            Assert.That(results, Has.Count.EqualTo(2));
+            Assert.That(results.Select(result => result.None), Is.All.True);
+            Assert.That(results.Select(result => result.Principal), Is.All.Null);
         }
 
         [Test]
@@ -1618,6 +1788,69 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
 
         [TestCase(true)]
         [TestCase(false)]
+        public async Task OnlyFinalPolicyPathsContributeToWssExpiryAsync(bool shortenTicket)
+        {
+            const string target = "FinalJwt";
+            DateTimeOffset jwtExpiry = DateTimeOffset.FromUnixTimeSeconds(
+                DateTimeOffset.UtcNow.AddMinutes(5).ToUnixTimeSeconds());
+            DateTimeOffset? ticketExpiry = shortenTicket ? jwtExpiry.AddMinutes(-2) : null;
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member", jwtExpiry.UtcDateTime);
+            var bootstrap = new JwtBearerEvents
+            {
+                OnTokenValidated = context =>
+                {
+                    context.Properties.ExpiresUtc = DateTimeOffset.UnixEpoch;
+                    return Task.CompletedTask;
+                }
+            };
+            using ServiceProvider root = BuildServiceProviderWithBearerAuth(
+                bootstrap,
+                configureServices: services =>
+                {
+                    services.AddAuthentication()
+                        .AddScheme<ReportedTokenOptions, ReportingBearerHandler>(
+                            SwitchingPolicyProvider.GuestScheme, options =>
+                            {
+                                options.ReportedToken = token;
+                                options.Subject = "guest";
+                                options.ExpiresUtc = DateTimeOffset.UnixEpoch.AddDays(1);
+                            })
+                        .AddPolicyScheme(SwitchingPolicyProvider.ReplacementScheme, null,
+                            options => options.ForwardDefault = target)
+                        .AddJwtBearer(target, options =>
+                        {
+                            ConfigureTestJwtValidation(options);
+                            options.Events = new JwtBearerEvents
+                            {
+                                OnTokenValidated = context =>
+                                {
+                                    context.Properties.ExpiresUtc = ticketExpiry;
+                                    context.Principal = new ClaimsPrincipal(new ClaimsIdentity(
+                                        [new Claim(ClaimTypes.NameIdentifier, "limited")], target));
+                                    return Task.CompletedTask;
+                                }
+                            };
+                        });
+                    services.AddSingleton<IAuthorizationPolicyProvider>(provider =>
+                        new SwitchingPolicyProvider(
+                            provider.GetRequiredService<IOptions<AuthorizationOptions>>(),
+                            provider.GetRequiredService<IHttpContextAccessor>(),
+                            "replacement"));
+                });
+            using IServiceScope scope = root.CreateScope();
+            HttpContext request = CreateContext(scope.ServiceProvider, token);
+
+            bool accepted = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(request, token).ConfigureAwait(false);
+
+            Assert.That(accepted, Is.True);
+            Assert.That(request.User.HasClaim(ClaimTypes.NameIdentifier, "limited"), Is.True);
+            Assert.That(request.Features.Get<ValidatedWssBearerToken>()?.ExpiresAt,
+                Is.EqualTo(ticketExpiry ?? jwtExpiry));
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
         public async Task ValidateWssBearerTokenAsyncReplaysOnlyRetainedSchemeItemsOnPolicyRetryAsync(
             bool requireMarker)
         {
@@ -1839,6 +2072,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 }
                 else
                 {
+                    Assert.That(context.Response.StatusCode, Is.EqualTo((int)HttpStatusCode.Unauthorized));
                     Assert.That(context.User, Is.SameAs(originalUser));
                     Assert.That(context.Request.Headers.Authorization.ToString(), Is.EqualTo("Bearer original"));
                     Assert.That(context.Items["identity"], Is.EqualTo("original"));
@@ -2400,6 +2634,33 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             }
         }
 
+        private sealed class RefuseReentryIsolation(bool throwOnReentry) : IWssRequestContextIsolation
+        {
+            private readonly WssHttpContextAccessor m_accessor = new();
+            private bool m_entered;
+
+            public IDisposable? Enter(HttpContext context)
+            {
+                if (!m_entered)
+                {
+                    m_entered = true;
+                    return m_accessor.Enter(context);
+                }
+                return throwOnReentry ? throw new InvalidOperationException("Re-entry unavailable.") : null;
+            }
+        }
+
+        private sealed class ValidationDisposalProbe : IAsyncDisposable
+        {
+            public bool Disposed { get; private set; }
+
+            public ValueTask DisposeAsync()
+            {
+                Disposed = true;
+                return ValueTask.CompletedTask;
+            }
+        }
+
         private sealed class FailingAsyncDisposable : IAsyncDisposable
         {
             public const string ErrorMessage = "Test scope disposal failed.";
@@ -2413,6 +2674,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
         private sealed class ReportedTokenOptions : AuthenticationSchemeOptions
         {
             public string? ReportedToken { get; set; }
+
+            public DateTimeOffset? ExpiresUtc { get; set; }
 
             public string? Subject { get; set; }
 
@@ -2436,7 +2699,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                     identity.AddClaim(new Claim(ClaimTypes.NameIdentifier, subject));
                 }
                 var principal = new ClaimsPrincipal(identity);
-                var properties = new AuthenticationProperties();
+                var properties = new AuthenticationProperties { ExpiresUtc = Options.ExpiresUtc };
                 if (Options.ReportedToken is { } reportedToken)
                 {
                     properties.StoreTokens([new AuthenticationToken { Name = "access_token", Value = reportedToken }]);

@@ -249,23 +249,28 @@ cannot satisfy the policy. Built-in JWT
 handlers verify the exact token even when Bearer forwards to another
 built-in JWT scheme or `JwtBearerOptions.SaveToken` is disabled. A custom
 handler that does not participate in built-in tracking must report the validated token as
-`access_token` in its authentication ticket. The listener uses the policy
-evaluator's challenge or forbid decision (401 or 403 by default) when a
-policy scheme cannot authenticate or authorization fails.
+`access_token` in its authentication ticket. Both implicit Bearer and
+explicitly named schemes use the configured policy evaluator and
+challenge or forbid handlers (401 or 403 by default).
+
 JWT callbacks can inspect a copy of the principal that authenticated the
 upgrade request. The listener's injected `IHttpContextAccessor` exposes
 the isolated request during callbacks; only the sub-protocol token's
 identity is used for authorization. Scoped services published through
 `HttpContext.Items` on success remain available until the upgrade request
-completes. Each authentication scheme starts with only immutable
-request metadata captured before header authentication. On success,
+completes. Each authentication scheme, including a nested query, starts
+with only immutable request metadata captured before header authentication.
+Only a verified forwarding result contributes nested items. On success,
 the listener publishes that baseline and the verified item updates
 and removals from the final policy's schemes. Policy retries reuse
 the contributions of retained schemes without sharing mutable values
 with other authentication attempts. Mutable baseline values and
-header-only items are not published. The listener enforces the earliest
-verified credential expiry even if the policy principal omits the expiry
-claim.
+header-only items are not published. The validated JWT's own expiry
+applies even if the policy principal omits `exp`. Only the final policy's
+accepted schemes and their forwarding targets can impose a shorter
+ticket lifetime. An unused bootstrap ticket or a scheme dropped on retry
+cannot shorten the socket's lifetime.
+
 Trusted middleware can explicitly opt an immutable item into this
 baseline before authentication:
 
@@ -275,26 +280,37 @@ context.CaptureWssPreAuthenticationItem("tenant");
 ```
 
 Accepted callback response headers reach the handshake only after
-admission, credential expiry and OPC UA identity checks pass. The
-listener does not publish protocol-controlled headers, response bodies
-or status changes from scratch requests. Completion callbacks run in
-reverse registration order across forwarding hops. Scoped services stay
-alive through completion of the accepted request or the denial response.
+admission, credential expiry and OPC UA identity checks pass. The listener
+replays `Response.Cookies` operations through the original response's
+cookie policy, including consent checks. It does not publish protocol-controlled
+headers, response bodies or status changes from scratch requests. On rejection
+or when the socket closes, the listener restores the original principal,
+authorization header, items and authentication features for outer middleware.
+Completion callbacks run in reverse registration order across forwarding
+hops. Scoped services stay alive through completion of the accepted
+request or the denial response.
+If isolation cannot be re-established, completion fails without running
+callbacks against the wrong request, and the validation scope is disposed.
 
-For ordinary HTTPS and plain WSS, an existing framework accessor still
-exposes the current request. The listener keeps bearer-prefix upgrades
-separate and refuses isolated validation if a framework accessor still
-exposes a live request. Hosts with a custom accessor can register
+For HTTPS and upgrades that select another protocol, an existing framework
+accessor still exposes the current request, even if the request includes
+a bearer offer. The listener isolates OpenAPI bearer upgrades and refuses
+validation if a framework accessor still exposes a live request.
+Hosts with a custom accessor can register
 `IWssRequestContextIsolation`; without safe isolation, the listener logs
 the configuration error and refuses the upgrade.
 
 On success, the default identity provider maps the validated token to
-the default OPC UA `UserIdentity` for the WebSocket. A configured custom
+an OPC UA `IUserIdentity` for the WebSocket. A configured custom
 mapper takes precedence; if it supplies no identity or returns an
 anonymous identity, the listener refuses the bearer-prefix upgrade.
 With [session-less invocation](SessionlessInvocation.md) enabled and
 `AcceptAccessTokens` set, the server uses that identity for eligible
-requests without their own authentication token. Only validated WSS
+requests without their own authentication token. The default mapper exposes
+the authenticated issuer, roles and groups through `IIdentityClaims` for
+the server's `Role` and `GroupId` mapping rules. The subject, scopes and
+roles remain available through the JWT projection helpers on
+`OperationContext.UserIdentity` after role mapping. Only validated WSS
 bearer offers use `ClaimTypes.NameIdentifier` as the fallback for a
 mapped `sub` claim. HTTPS and plain OpenAPI upgrades keep their existing
 identity behavior.
@@ -360,9 +376,8 @@ sessionless identity provider. Bindings registered without any
 `AddWebApi*Auth()` call skip the authentication middleware entirely
 to preserve the historical anonymous request flow.
 
-The default `ISessionlessIdentityProvider` is intentionally
-conservative; register a custom implementation to map richer
-claim sets (e.g. JWT role claims → OPC UA roles).
+Outside validated WSS bearer upgrades, the default `ISessionlessIdentityProvider`
+returns no identity. Register a provider to map authenticated HTTPS principals.
 
 ### JWT claim projection (built-in)
 
@@ -378,23 +393,24 @@ services.AddOpcUa()
     .UseJwtClaimIdentityProvider(opt =>
     {
         opt.SubjectClaim = "sub";    // default
-        opt.ScopeClaim = "scope";    // default — space- or comma-separated
+        opt.ScopeClaim = "scope";    // default — space-separated
         opt.RolesClaim = "roles";    // default — also picks up ClaimTypes.Role
         opt.ReturnAnonymousForUnauthenticated = false; // default
-        opt.TransformIdentity = (identity, ctx) => identity; // optional hook
+        opt.TransformIdentity = (ctx, principal, identity) => identity; // optional hook
     });
 ```
 
-The provider builds a `UserIdentity` carrying the raw bearer token as
+The provider builds an `IUserIdentity` carrying the raw bearer token as
 an `IssuedIdentityToken` (`Profiles.JwtUserToken`) so server-side
 authenticators can re-validate the JWT downstream, and exposes a
 projection of the subject / scopes / roles via the static helpers
 `JwtClaimSessionlessIdentityProvider.GetSubject(IUserIdentity)`,
 `GetScopes(IUserIdentity)`, and `GetRoles(IUserIdentity)` for
 role-based-access lookups. Scopes accept either the single
-space-separated OAuth 2.0 form or repeated `scope` claims; roles
-accept comma/semicolon/space-separated values plus
-`ClaimTypes.Role` mappings.
+space-separated OAuth 2.0 form or repeated `scope` claims. The provider
+recognizes both `roles` and `ClaimTypes.Role`. HTTPS also accepts comma-,
+semicolon- or space-separated role values. For WSS bearer upgrades each
+claim is one exact role name: `Junior Engineer` does not grant `Engineer`.
 
 ## Hosting modes
 
