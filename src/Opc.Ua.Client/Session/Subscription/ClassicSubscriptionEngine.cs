@@ -523,8 +523,25 @@ namespace Opc.Ua.Client
             {
                 IReadOnlyList<Subscription> subscriptions =
                     m_context.Subscriptions;
+                var error = new ServiceResult(e);
 
-                if (subscriptions.Count == 0)
+                // Closing the session cancels the publish requests the server
+                // still holds, so their failure is expected. The cancelled
+                // response can also arrive after the close reset the session id.
+                bool sessionClosing =
+                    m_context.Closing ||
+                    m_context.Disposed ||
+                    (error.StatusCode == StatusCodes.BadRequestCancelledByClient &&
+                        (sessionId.IsNull || sessionId != m_context.SessionId));
+
+                if (sessionClosing)
+                {
+                    m_logger.PublishRequestEndedSessionClosing(
+                        requestHeader.RequestHandle,
+                        error.StatusCode,
+                        sessionId);
+                }
+                else if (subscriptions.Count == 0)
                 {
                     m_logger.PublishRequestHandleSubscriptionCountErrorMessage(
                         requestHeader.RequestHandle,
@@ -539,9 +556,6 @@ namespace Opc.Ua.Client
                         e.Message,
                         sessionId);
                 }
-
-                // raise an error event.
-                var error = new ServiceResult(e);
 
                 // raise publish error even for BadNoSubscription
                 // if there are active subscriptions.
@@ -596,6 +610,13 @@ namespace Opc.Ua.Client
                 // try to acknowledge the notifications again in
                 // the next publish.
                 RequeueFailedAcknowledgements(acknowledgementsToSend);
+
+                // nothing more to do if the session is closing: no other
+                // publish is sent and the connection is not recovered.
+                if (sessionClosing)
+                {
+                    return;
+                }
 
                 // don't send another publish for these errors,
                 // or throttle to avoid server overload.
@@ -2417,6 +2438,15 @@ namespace Opc.Ua.Client
         [LoggerMessage(EventId = ClientEventIds.ClassicSubscriptionEngine + 27, Level = LogLevel.Error,
             Message = "Unexpected error sending republish request.")]
         public static partial void UnexpectedErrorSendingRepublishRequest(this ILogger logger, Exception? exception);
+
+        [LoggerMessage(EventId = ClientEventIds.ClassicSubscriptionEngine + 29, Level = LogLevel.Debug,
+            Message = "PUBLISH #{RequestHandle} - Ended with {StatusCode} because the session is closing." +
+                " SessionId={SessionId}")]
+        public static partial void PublishRequestEndedSessionClosing(
+            this ILogger logger,
+            uint requestHandle,
+            StatusCode statusCode,
+            NodeId sessionId);
     }
 
 }

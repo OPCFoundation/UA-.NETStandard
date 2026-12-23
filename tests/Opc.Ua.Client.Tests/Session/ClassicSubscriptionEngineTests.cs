@@ -9,6 +9,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Tests;
@@ -671,6 +672,60 @@ namespace Opc.Ua.Client.Tests
                 0), Times.Once);
             m_mockContext.Verify(c => c.OnKeepAliveError(
                 It.Is<ServiceResult>(result => result.StatusCode == StatusCodes.BadSessionIdInvalid)), Times.Once);
+        }
+
+        /// <summary>
+        /// A Publish that fails because the session closes is expected: it is not logged as an
+        /// error and neither another Publish nor a reconnect is requested (issue 5394).
+        /// </summary>
+        [TestCase(0x802C0000u, true, false, TestName = "PublishFailureWhileClosingIsNotAnError(BadRequestCancelledByClient)")]
+        [TestCase(0x802C0000u, false, true, TestName = "PublishFailureWhileClosingIsNotAnError(CancelledAfterClose)")]
+        [TestCase(0x80790000u, true, false, TestName = "PublishFailureWhileClosingIsNotAnError(BadNoSubscription)")]
+        [TestCase(0x80860000u, true, false, TestName = "PublishFailureWhileClosingIsNotAnError(BadSecureChannelClosed)")]
+        public void PublishFailureWhileClosingIsNotAnError(uint statusCode, bool closing, bool sessionIdReset)
+        {
+            IReadOnlyList<RecordedLogRecord> records = FailPublish(statusCode, closing, sessionIdReset);
+
+            Assert.That(
+                records.Where(r => r.LogLevel >= LogLevel.Warning).Select(r => r.Message),
+                Is.Empty);
+            Assert.That(records.Count(r => r.LogLevel == LogLevel.Debug), Is.EqualTo(1));
+            m_mockContext.Verify(c => c.OnKeepAliveError(It.IsAny<ServiceResult>()), Times.Never);
+        }
+
+        /// <summary>
+        /// A cancelled Publish of a session that stays open is still reported as an error.
+        /// </summary>
+        [Test]
+        public void CancelledPublishOfAnOpenSessionIsLoggedAsError()
+        {
+            IReadOnlyList<RecordedLogRecord> records = FailPublish(
+                0x802C0000u, closing: false, sessionIdReset: false);
+
+            Assert.That(records.Count(r => r.LogLevel == LogLevel.Error), Is.EqualTo(2));
+        }
+
+        private IReadOnlyList<RecordedLogRecord> FailPublish(uint statusCode, bool closing, bool sessionIdReset)
+        {
+            using var logs = new RecordingLoggerProvider(LogLevel.Debug);
+            ITelemetryContext telemetry = DefaultTelemetry.Create(builder => builder
+                .SetMinimumLevel(LogLevel.Debug)
+                .AddProvider(logs));
+            NodeId sessionId = sessionIdReset ? NodeId.Null : new NodeId(1);
+            using var subscription = new Subscription(m_telemetry);
+            m_mockContext.Setup(c => c.Telemetry).Returns(telemetry);
+            m_mockContext.Setup(c => c.Connected).Returns(!sessionIdReset);
+            m_mockContext.Setup(c => c.Closing).Returns(closing);
+            m_mockContext.Setup(c => c.SessionId).Returns(sessionId);
+            m_mockContext.Setup(c => c.Subscriptions).Returns([subscription]);
+            using var engine = new ClassicSubscriptionEngine(m_mockContext.Object);
+
+            InvokeOnPublishComplete(
+                engine,
+                Task.FromException<PublishResponse>(new ServiceResultException(new StatusCode(statusCode))),
+                sessionId,
+                null);
+            return logs.Records;
         }
 
         /// <summary>
