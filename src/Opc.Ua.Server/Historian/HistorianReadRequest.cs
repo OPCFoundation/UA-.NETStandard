@@ -91,7 +91,10 @@ namespace Opc.Ua.Server.Historian
         public required DateTimeUtc EndTime { get; init; }
 
         /// <summary>
-        /// Maximum number of values to return. Zero = unbounded.
+        /// Maximum number of values to return in one page, zero for the provider's own page
+        /// size. A page that leaves values out has to carry a resume token. The framework
+        /// lowers the limit when the response cannot hold more values, also between the
+        /// pages of one read, so it is not a quota of the whole read.
         /// </summary>
         public uint MaxValues { get; init; }
 
@@ -175,7 +178,9 @@ namespace Opc.Ua.Server.Historian
         public required double ProcessingInterval { get; init; }
 
         /// <summary>
-        /// Maximum values returned per page. Zero means no provider limit.
+        /// Maximum values returned per page. Zero means no provider limit. The framework
+        /// lowers the limit when the response cannot hold more values, also between the
+        /// pages of one read.
         /// </summary>
         public uint MaxValues { get; init; }
 

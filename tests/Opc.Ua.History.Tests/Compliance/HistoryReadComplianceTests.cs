@@ -605,16 +605,61 @@ namespace Opc.Ua.History.Tests.Compliance
                 {
                     // timing out is the other correct answer
                 }
-                catch (ServiceResultException e) when (e.StatusCode == StatusCodes.BadResponseTooLarge &&
-                    details is ReadRawModifiedDetails { IsReadModified: true })
-                {
-                    // the server does not page modified values to the message size limit, so a
-                    // read that finishes in time can be too large to send.
-                }
             }
 
             DataValue alive = await ReadValueAsync(VariableIds.Server_ServerStatus_State).ConfigureAwait(false);
             Assert.That(StatusCode.IsGood(alive.StatusCode), Is.True);
+        }
+
+        [Test]
+        [Property("Compliance", "Historical Access Modified Values | 014")]
+        public async Task ReadModifiedOfManyNodesIsPagedToTheMessageSizeLimitAsync()
+        {
+            // The modification logs of 500 nodes do not fit one response. The server returns the
+            // values that fit, and continuation points for the others.
+            string[] types = ["Double", "Float", "Int16", "Int32", "Int64", "UInt16", "UInt32", "UInt64"];
+            HistoryReadValueId[] nodes = Enumerable.Range(0, 500)
+                .Select(i => new HistoryReadValueId { NodeId = Node(types[i % types.Length]) })
+                .ToArray();
+            var details = new ReadRawModifiedDetails { StartTime = Sample(0), EndTime = DateTime.UtcNow, IsReadModified = true };
+
+            HistoryReadResponse response = await ReadAsync(details, TimestampsToReturn.Source, nodes).ConfigureAwait(false);
+
+            HistoryReadResult[] results = response.Results.ToArray()!;
+            Assert.That(
+                results.Select(r => r.StatusCode.CodeBits),
+                Is.All.AnyOf(StatusCodes.Good.CodeBits, StatusCodes.BadNoContinuationPoints.CodeBits));
+            Assert.That(Values(results[0]), Is.Not.Empty);
+
+            // the server keeps the latest continuation points of a session: the last node resumes.
+            int last = Array.FindLastIndex(results, r => !r.ContinuationPoint.IsEmpty);
+            Assert.That(last, Is.GreaterThanOrEqualTo(0), "the values exceed one response");
+            List<(double, HistoryUpdateType)> paged = Log(results[last]);
+            ByteString continuationPoint = results[last].ContinuationPoint;
+            while (!continuationPoint.IsEmpty)
+            {
+                HistoryReadResult next = (await ReadAsync(
+                    details,
+                    TimestampsToReturn.Source,
+                    [new() { NodeId = nodes[last].NodeId, ContinuationPoint = continuationPoint }]).ConfigureAwait(false)).Results[0];
+                Assert.That(StatusCode.IsGood(next.StatusCode), Is.True, next.StatusCode.ToString());
+                paged.AddRange(Log(next));
+                continuationPoint = next.ContinuationPoint;
+            }
+
+            // read alone, the node fits the message size limit in pages of the server's own size.
+            var expected = new List<(double, HistoryUpdateType)>();
+            do
+            {
+                HistoryReadResult next = (await ReadAsync(
+                    details,
+                    TimestampsToReturn.Source,
+                    [new() { NodeId = nodes[last].NodeId, ContinuationPoint = continuationPoint }]).ConfigureAwait(false)).Results[0];
+                expected.AddRange(Log(next));
+                continuationPoint = next.ContinuationPoint;
+            }
+            while (!continuationPoint.IsEmpty);
+            Assert.That(paged, Is.EqualTo(expected));
         }
 
         // ---------------------------------------------------------------- helpers
