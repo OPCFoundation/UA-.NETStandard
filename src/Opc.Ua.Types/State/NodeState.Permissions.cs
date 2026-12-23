@@ -53,9 +53,7 @@ namespace Opc.Ua
             out ArrayOf<RolePermissionType> rolePermissions,
             out ArrayOf<RolePermissionType> userRolePermissions)
         {
-            if (OnReadUserRolePermissions == null &&
-                OnReadAccessRestrictions == null &&
-                HasDefaultAttributeReads)
+            if (HasStoredPermissionReads(ignoreRoleCallback: true))
             {
                 accessRestrictions = AccessRestrictions;
                 rolePermissions = RolePermissions;
@@ -73,6 +71,20 @@ namespace Opc.Ua
             rolePermissions = default;
             userRolePermissions = default;
             return false;
+        }
+
+        /// <summary>
+        /// Whether reads of the permission attributes currently return the stored values: no callback,
+        /// middleware or derived class is involved. Runs no code of the application.
+        /// </summary>
+        /// <param name="ignoreRoleCallback">Whether the caller applies the effect of the
+        /// <see cref="OnReadRolePermissions"/> callback itself.</param>
+        internal bool HasStoredPermissionReads(bool ignoreRoleCallback)
+        {
+            return (ignoreRoleCallback || OnReadRolePermissions == null) &&
+                OnReadUserRolePermissions == null &&
+                OnReadAccessRestrictions == null &&
+                HasDefaultAttributeReads;
         }
 
         /// <summary>

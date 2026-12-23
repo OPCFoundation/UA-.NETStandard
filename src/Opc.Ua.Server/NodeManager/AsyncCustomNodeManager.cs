@@ -12928,27 +12928,34 @@ namespace Opc.Ua.Server
             if (uniqueNodesServiceAttributesCache == null &&
                 (permissionsOnly || RequiresDynamicPermissionReads(target)))
             {
-                // the permissions taken from the node are its live entries: everything that can await
-                // or call the application comes first, so the verdict uses them before anything else runs.
-                resolvedDefaults ??= await NamespaceDefaultPermissionReader.ReadAsync(
-                    Server, systemContext, target.NodeId.NamespaceIndex, cancellationToken).ConfigureAwait(false);
-                if (!StatusCode.IsGood(resolvedDefaults.Value.Status))
+                bool taken = false;
+                if (CanTakePermissionsWithoutRead(target, permissionDefaults.HasValue))
                 {
-                    return new ServiceResult(resolvedDefaults.Value.Status);
-                }
-                if (validateRolePermissions)
-                {
-                    grantedRoleIds = NodeManagerRequestValidation.GetGrantedRoleIds(context);
+                    // the permissions taken from the node are its live entries: everything that can
+                    // await or call the application comes first, so the verdict uses them before
+                    // anything else runs.
+                    resolvedDefaults ??= await NamespaceDefaultPermissionReader.ReadAsync(
+                        Server, systemContext, target.NodeId.NamespaceIndex, cancellationToken).ConfigureAwait(false);
+                    if (!StatusCode.IsGood(resolvedDefaults.Value.Status))
+                    {
+                        return new ServiceResult(resolvedDefaults.Value.Status);
+                    }
+                    if (validateRolePermissions)
+                    {
+                        grantedRoleIds = NodeManagerRequestValidation.GetGrantedRoleIds(context);
+                    }
+
+                    taken = TryGetPermissionsWithoutRead(
+                        target,
+                        resolvedDefaults.Value,
+                        permissionDefaults.HasValue,
+                        out accessRestrictions,
+                        out rolePermissions,
+                        out userRolePermissions,
+                        out grantsSecurityAdmin);
                 }
 
-                if (!TryGetPermissionsWithoutRead(
-                    target,
-                    resolvedDefaults.Value,
-                    permissionDefaults.HasValue,
-                    out accessRestrictions,
-                    out rolePermissions,
-                    out userRolePermissions,
-                    out grantsSecurityAdmin))
+                if (!taken)
                 {
                     // nothing keeps the values beyond this method: read them into the array of
                     // the thread. The read copies the entries and can run callbacks: the defaults and
@@ -13012,6 +13019,18 @@ namespace Opc.Ua.Server
             return validateAccessRestrictions && ServiceResult.IsGood(result)
                 ? NodeManagerRequestValidation.ValidateAccessRestrictions(context, permissions, requestedPermission)
                 : result;
+        }
+
+        /// <summary>
+        /// Whether <see cref="TryGetPermissionsWithoutRead"/> can succeed for a node. Any other node is
+        /// read first: its callbacks run before the namespace defaults and the roles are looked up.
+        /// </summary>
+        private static bool CanTakePermissionsWithoutRead(NodeState target, bool requiresGrant)
+        {
+            return target.HasStoredPermissionReads(ignoreRoleCallback: requiresGrant) &&
+                (!requiresGrant ||
+                    target.OnReadRolePermissions?.Target is
+                        SecurityAdminCallPermissionGrant { HasOriginalCallback: false });
         }
 
         /// <summary>

@@ -171,6 +171,49 @@ namespace Opc.Ua.Server.Tests
                 };
 
             using OperationContext context = setup.CreateContext();
+            int lookups = 0;
+            setup.RolesRequested = () => lookups++;
+            ServiceResult result = await setup.Manager
+                .ValidateRolePermissionsAsync(context, target.NodeId, PermissionType.Browse).ConfigureAwait(false);
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            Assert.That(lookups, Is.EqualTo(1));
+        }
+
+        /// <summary>
+        /// A permission callback may tighten a namespace default that reports no change. A Browse remembers
+        /// the defaults it read, so it must not read them before the callback.
+        /// </summary>
+        [Test]
+        public async Task RoleCheckReadsTheDefaultsAfterThePermissionCallbacksAsync()
+        {
+            await using BrowseSetup setup = await CreateBrowseSetupAsync().ConfigureAwait(false);
+            BaseObjectState target = await setup.AddTargetAsync("Target").ConfigureAwait(false);
+            NodeId grantedRole = s_browserRoleId;
+            var metadata = new NamespaceMetadataState(null);
+            metadata.AddDefaultRolePermissions(setup.Manager.SystemContext);
+            metadata.DefaultRolePermissions!.ValueSource = VariableValueSource.Callback(
+                (NodeCallbackContext _, BaseVariableState _, ref Variant value) =>
+                {
+                    value = Variant.FromStructure(Roles(grantedRole, PermissionType.Browse));
+                    return ServiceResult.Good;
+                });
+            var configuration = new Mock<INamespaceMetadataService>();
+            configuration
+                .Setup(value => value.GetNamespaceMetadataStateAsync(It.IsAny<ushort>(), It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask<NamespaceMetadataState?>(metadata));
+            m_mockServer.Setup(server => server.NamespaceMetadata).Returns(configuration.Object);
+            target.OnReadRolePermissions =
+                (ISystemContext _, NodeState _, ref ArrayOf<RolePermissionType> value) =>
+                {
+                    grantedRole = s_otherRoleId;
+                    value = default;
+                    return ServiceResult.Good;
+                };
+
+            var identity = new Mock<IUserIdentity>();
+            identity.Setup(value => value.GrantedRoleIds).Returns([s_browserRoleId]);
+            using var context = new OperationContext(
+                new RequestHeader(), null, RequestType.Browse, RequestLifetime.None, identity.Object);
             ServiceResult result = await setup.Manager
                 .ValidateRolePermissionsAsync(context, target.NodeId, PermissionType.Browse).ConfigureAwait(false);
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
