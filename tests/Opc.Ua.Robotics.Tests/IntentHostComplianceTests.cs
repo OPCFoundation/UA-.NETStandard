@@ -230,6 +230,7 @@ namespace Opc.Ua.Robotics.Tests
                 {
                     Assert.That(accepted, Is.EqualTo(cancelAll ? 2u : 1u));
                     Assert.That(missionNode.ExecutionState!.Value, Is.EqualTo(ExecutionStateEnum.Cancelling));
+                    Assert.That(missionNode.ActiveStepIds!.Value.Count, Is.EqualTo(1));
                     Assert.That(missionNode.Result?.Value, Is.Null);
                 });
             }
@@ -247,6 +248,7 @@ namespace Opc.Ua.Robotics.Tests
                 Assert.That(result.CompletedSteps, Is.EqualTo(1u));
                 Assert.That(result.FailedStepId, Is.Empty);
                 Assert.That(result.FailedOperation.IsNull, Is.True);
+                Assert.That(missionNode.ActiveStepIds!.Value.IsEmpty, Is.True);
             });
         }
 

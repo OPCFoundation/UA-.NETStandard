@@ -87,6 +87,10 @@ namespace Opc.Ua.Robotics.Tests
                     return false;
                 },
                 "hosted mission terminal completion").ConfigureAwait(false);
+            Assert.That(activeMissionArray,
+                Has.One.Matches<MissionSnapshot>(snapshot =>
+                    snapshot is not null && snapshot.MissionNode == admission.Operation &&
+                    snapshot.ActiveStepIds.Count == 1 && snapshot.ActiveStepIds[0] == "gated"));
 
             ArrayOf<MissionSnapshot> terminalMissions = await controller.ListMissionsAsync().ConfigureAwait(false);
             MissionSnapshot[] terminalMissionArray = terminalMissions.ToArray()!;

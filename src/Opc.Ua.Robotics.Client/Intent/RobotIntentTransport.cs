@@ -761,6 +761,7 @@ namespace Opc.Ua.Robotics.Client.Intent
                 Mission = missionData,
                 ExecutionState = executionState,
                 CurrentStepId = currentStepId,
+                ActiveStepIds = await ReadActiveStepIdsAsync(mission, ct).ConfigureAwait(false),
                 CurrentIntentId = DeriveCurrentIntentId(missionData, currentStepId),
                 ReleasedStepCount = await ReadChildValueOrDefaultAsync(
                     mission, ["ReleasedStepCount"], 0u, ct).ConfigureAwait(false),
@@ -773,23 +774,7 @@ namespace Opc.Ua.Robotics.Client.Intent
 
         private async ValueTask<MissionResultDataType?> ReadMissionResultAsync(NodeId mission, CancellationToken ct)
         {
-            NodeId resultNode = await TranslateAsync(mission, ["Result"], ct).ConfigureAwait(false);
-            if (resultNode.IsNull)
-            {
-                return null;
-            }
-            DataValue value;
-            try
-            {
-                value = await m_session.ReadValueAsync(resultNode, ct).ConfigureAwait(false);
-            }
-            catch (ServiceResultException ex) when (
-                ex.StatusCode == StatusCodes.BadNoData || ex.StatusCode == StatusCodes.BadWaitingForInitialData)
-            {
-                // Older servers can expose an uninitialized Result declaration.
-                return null;
-            }
-            Variant wrapped = value.WrappedValue;
+            Variant wrapped = await ReadOptionalMissionValueAsync(mission, "Result", ct).ConfigureAwait(false);
             if (wrapped.IsNull ||
                 (wrapped.TypeInfo.BuiltInType == BuiltInType.ExtensionObject && wrapped.ValueIsDefaultOrNull))
             {
@@ -808,6 +793,43 @@ namespace Opc.Ua.Robotics.Client.Intent
                 result.EndTime == DateTimeUtc.MinValue
                 ? null
                 : result;
+        }
+
+        private async ValueTask<ArrayOf<string>> ReadActiveStepIdsAsync(NodeId mission, CancellationToken ct)
+        {
+            Variant value = await ReadOptionalMissionValueAsync(mission, "ActiveStepIds", ct).ConfigureAwait(false);
+            if (value.IsNull)
+            {
+                return [];
+            }
+            if (!value.TryGetValue(out ArrayOf<string> ids))
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadTypeMismatch,
+                    "Mission ActiveStepIds did not decode as a String array.");
+            }
+            return ids.IsNull ? [] : ids;
+        }
+
+        private async ValueTask<Variant> ReadOptionalMissionValueAsync(
+            NodeId mission, string member, CancellationToken ct)
+        {
+            NodeId node = await TranslateAsync(mission, [member], ct).ConfigureAwait(false);
+            if (node.IsNull)
+            {
+                return Variant.Null;
+            }
+            try
+            {
+                DataValue value = await m_session.ReadValueAsync(node, ct).ConfigureAwait(false);
+                return value.WrappedValue;
+            }
+            catch (ServiceResultException ex) when (
+                ex.StatusCode == StatusCodes.BadNoData || ex.StatusCode == StatusCodes.BadWaitingForInitialData)
+            {
+                // Older servers can expose declarations without publishing values for them.
+                return Variant.Null;
+            }
         }
 
         private async ValueTask<ArrayOf<RobotIntentNodeLookupEntry>> ReadFrameIdLookupsAsync(

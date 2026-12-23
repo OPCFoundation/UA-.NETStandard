@@ -1885,6 +1885,11 @@ ignores values supplied for those fields on submission and update. The server va
 steps before advancing the revision. A refused update leaves the original horizon and revision
 intact, so a client can correct the update and retry the same revision.
 
+`ActiveStepIds` reports executing or cancelling steps, not queued steps. `CurrentStepId` identifies
+the sole active step, or is empty when there is none. The serial host reports at most one active step.
+The hosted and in-process mission tests cover this serial case of `CTT-RI-Mission-Branching-13`;
+they do not exercise a parallel active-step set.
+
 `HostedMissionRejectsInvalidHorizonBeforeReleasingIt` verifies the server-owned step observations,
 invalid-step refusal and revision preservation over a real Session. It also checks that a waiting
 mission remains the controller's sole `ActiveMission` and that a valid release continues without
