@@ -468,10 +468,30 @@ namespace Opc.Ua.Server.FileSystem
         }
 
         /// <summary>
-        /// Dispatches an admitted mutation to the provider and retires source handles after deletion or movement.
+        /// Applies an admitted mutation within the storage limits of the host.
+        /// </summary>
+        /// <exception cref="ServiceResultException">The mutation would exceed a storage limit.</exception>
+        public static ValueTask ApplyProviderMutationAsync(
+            IFileSystemHost host,
+            FileSystemMutationKind kind,
+            string path,
+            string targetPath,
+            NodeId sourceNodeId,
+            CancellationToken cancellationToken)
+        {
+            return host.StorageQuota.ApplyAsync(
+                kind,
+                path,
+                targetPath,
+                () => MutateProviderAsync(host, kind, path, targetPath, sourceNodeId, cancellationToken),
+                cancellationToken);
+        }
+
+        /// <summary>
+        /// Dispatches a mutation to the provider and retires source handles after deletion or movement.
         /// </summary>
         /// <exception cref="ArgumentOutOfRangeException"></exception>
-        public static async ValueTask ApplyProviderMutationAsync(
+        private static async ValueTask MutateProviderAsync(
             IFileSystemHost host,
             FileSystemMutationKind kind,
             string path,
@@ -636,7 +656,7 @@ namespace Opc.Ua.Server.FileSystem
         /// <summary>
         /// Whether the provider path, or one of its ancestors, has the given path identity.
         /// </summary>
-        private static bool IsSameOrDescendant(IFileSystemProvider provider, string providerPath, string ancestorIdentity)
+        internal static bool IsSameOrDescendant(IFileSystemProvider provider, string providerPath, string ancestorIdentity)
         {
             string current = providerPath.TrimEnd('/');
             while (!string.IsNullOrEmpty(current))
@@ -667,7 +687,7 @@ namespace Opc.Ua.Server.FileSystem
                 StringComparison.Ordinal);
         }
 
-        private static string GetParentPath(string providerPath)
+        internal static string GetParentPath(string providerPath)
         {
             int slash = providerPath.LastIndexOf('/', StringComparison.Ordinal);
             return slash < 0 ? string.Empty : providerPath[..slash];
