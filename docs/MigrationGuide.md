@@ -490,6 +490,13 @@ uses the replacements:
   EventType and the SourceNode. For an item bound to a notifier, that
   notifier's node manager checks the role permissions. The `nodeManager`
   argument of `ReportEventAsync` checks only items that monitor no notifier.
+- **File system storage limits.** A mounted or bound file system now limits
+  the size of a file (256 MiB), its total size (1 GiB) and its number of
+  entries (10,000). Set `MaxFileSize`, `MaxTotalBytes` and
+  `MaxTotalEntries` for larger mounts, or zero for no limit. See
+  [File System Client](FileSystemClient.md). To configure a mount, use
+  `AddFileSystem(provider, configure)`; a `FileSystemNodeManagerFactory` that
+  replaces the registered one in the service collection is no longer used.
 - **Nonce length.** The process-wide minimum nonce length is fixed at 32
   bytes; set `SecurityConfiguration.NonceLength` per application instead.
 - **CRL issuer checks.** Before calling `X509CRL.IsRevoked(certificate)`,
