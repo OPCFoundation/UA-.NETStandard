@@ -426,6 +426,26 @@ namespace Opc.Ua.Gds.Tests
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument), subject);
         }
 
+        [Test]
+        [Property("Compliance", Cu + "SNKPR-005")]
+        public async Task StartNewKeyPairRequestWithNullCharacterInSubjectIsRejectedAsync()
+        {
+            string[] subjects =
+            [
+                "CN=CTT\0Evil",
+                "CN=CTT\0Evil,O=Example",
+                "CN=CTT,O=Example\0Evil",
+                "CN=\"CTT\0Evil\",O=Example"
+            ];
+            for (int ii = 0; ii < subjects.Length; ii++)
+            {
+                CallMethodResult result = await CallNewKeyPairAsync(
+                    Admin, m_serverAppId, NodeId.Null, NodeId.Null, subjects[ii], ["localhost"], "PEM", null)
+                    .ConfigureAwait(false);
+                Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument), "subject " + ii);
+            }
+        }
+
         [TestCase("CN=CTT,O=Example")]
         [TestCase("CN=CTT;O=Example")]
         [TestCase("CN=CTT/O=Example")]

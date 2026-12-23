@@ -2011,7 +2011,8 @@ namespace Opc.Ua.Gds.Server
         /// last one in "CN=A,O=B,CN", "CN=A,O=" and "CN=A,", an unclosed quote, text
         /// around a quoted value, such as "CN="A"B", or an unquoted "=" in a
         /// value, which shows that no delimiter separates two fields, such as
-        /// "CN=A OU=B,O=C". The delimiter is found the way
+        /// "CN=A OU=B,O=C", or a null character, at which Windows would cut off
+        /// the encoded name. The delimiter is found the way
         /// <see cref="X509Utils.ParseDistinguishedName"/> finds it, so
         /// slash-delimited and quoted names are handled alike.
         /// </summary>
@@ -2063,6 +2064,11 @@ namespace Opc.Ua.Gds.Server
             bool closed = false;
             foreach (char ch in subjectName)
             {
+                if (ch == '\0')
+                {
+                    return true;
+                }
+
                 if (quoted)
                 {
                     if (ch == '"')
