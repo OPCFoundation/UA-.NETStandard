@@ -15,6 +15,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
@@ -863,7 +864,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
         }
 
         [Test]
-        public async Task ValidateWssBearerTokenAsyncLeavesRequestUnchangedWhenScopeDisposalFailsAsync()
+        public async Task ValidateWssBearerTokenAsyncDisposesRejectedScopeBeforeReturningAsync()
         {
             var events = new JwtBearerEvents
             {
@@ -871,6 +872,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 {
                     _ = context.HttpContext.RequestServices.GetRequiredService<FailingAsyncDisposable>();
                     context.HttpContext.Items["identity"] = "validated";
+                    context.Fail("Rejected by the token callback.");
                     return Task.CompletedTask;
                 }
             };
@@ -898,6 +900,53 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
         }
 
         [Test]
+        public async Task ValidateWssBearerTokenAsyncIsolatesThePreviousPrincipalForJwtEventsAsync()
+        {
+            var originalIdentity = new ClaimsIdentity([new Claim(ClaimTypes.Name, "client")], "mutual-tls")
+            {
+                Actor = new ClaimsIdentity("issuer"),
+                BootstrapContext = new List<string>()
+            };
+            originalIdentity.FindFirst(ClaimTypes.Name)!.Properties["source"] = "original";
+            var events = new JwtBearerEvents
+            {
+                OnTokenValidated = context =>
+                {
+                    if (context.HttpContext.User.Identity is not ClaimsIdentity { IsAuthenticated: true } copy ||
+                        copy.FindFirst(ClaimTypes.Name) is not { Value: "client" } claim ||
+                        copy.Actor is not { } actor ||
+                        copy.BootstrapContext != null)
+                    {
+                        context.Fail("The previous authentication context was not isolated.");
+                        return Task.CompletedTask;
+                    }
+
+                    claim.Properties["source"] = "isolated";
+                    actor.AddClaim(new Claim("callback", "added"));
+                    return Task.CompletedTask;
+                }
+            };
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(events);
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "alice");
+            HttpContext context = CreateContext(requestScope.ServiceProvider, token);
+            context.User = new ClaimsPrincipal(originalIdentity);
+
+            bool ok = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(context, token).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ok, Is.True);
+                Assert.That(originalIdentity.FindFirst(ClaimTypes.Name)!.Properties["source"], Is.EqualTo("original"));
+                Assert.That(originalIdentity.Actor!.HasClaim("callback", "added"), Is.False);
+                Assert.That(originalIdentity.BootstrapContext, Is.InstanceOf<List<string>>());
+                Assert.That(context.User.FindFirst(ClaimTypes.NameIdentifier)?.Value, Is.EqualTo("alice"));
+                Assert.That(context.User.Identity?.AuthenticationType, Is.Not.EqualTo("mutual-tls"));
+            });
+        }
+
+        [Test]
         public async Task ValidateWssBearerTokenAsyncRejectsSubstitutedJwtBearerHandlerAsync()
         {
             using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
@@ -919,6 +968,99 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             });
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task ValidateWssBearerTokenAsyncHonorsHostAuthenticationOverridesAsync(bool replaceProvider)
+        {
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
+                configureServices: services =>
+                {
+                    if (replaceProvider)
+                    {
+                        services.AddScoped<RejectingJwtBearerHandler>();
+                        services.AddScoped<IAuthenticationHandlerProvider, RejectingAuthenticationHandlerProvider>();
+                    }
+                    else
+                    {
+                        services.AddScoped<IAuthenticationService, RejectingAuthenticationService>();
+                    }
+                });
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "alice");
+            HttpContext context = CreateContext(requestScope.ServiceProvider, token);
+            ClaimsPrincipal originalUser = context.User;
+            context.Request.Headers.Authorization = "Bearer original";
+
+            bool ok = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(context, token).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ok, Is.False);
+                Assert.That(context.User, Is.SameAs(originalUser));
+                Assert.That(context.Request.Headers.Authorization.ToString(), Is.EqualTo("Bearer original"));
+            });
+        }
+
+        [Test]
+        public async Task ValidateWssBearerTokenAsyncRespectsPolicyAuthenticationSchemesAsync()
+        {
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
+                configureServices: services => services.AddAuthorization(options =>
+                    options.DefaultPolicy = new AuthorizationPolicyBuilder(WebApiAuthSchemes.Basic)
+                        .RequireAuthenticatedUser().Build()));
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "alice");
+            HttpContext context = CreateContext(requestScope.ServiceProvider, token);
+
+            bool ok = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(context, token).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ok, Is.False);
+                Assert.That(context.Response.StatusCode, Is.EqualTo((int)HttpStatusCode.Forbidden));
+                Assert.That(context.User.Identity?.IsAuthenticated, Is.False);
+            });
+        }
+
+        [Test]
+        public async Task ValidateWssBearerTokenAsyncAuthorizesOnlyTheSubProtocolPrincipalAsync()
+        {
+            var events = new JwtBearerEvents
+            {
+                OnTokenValidated = context =>
+                {
+                    context.HttpContext.Items["identity"] = "validated";
+                    return Task.CompletedTask;
+                }
+            };
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
+                events,
+                configureServices: services => services.AddAuthorizationBuilder()
+                    .SetDefaultPolicy(new AuthorizationPolicyBuilder().RequireClaim("permission", "allowed").Build()));
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "alice");
+            HttpContext context = CreateContext(requestScope.ServiceProvider, token);
+            var originalUser = new ClaimsPrincipal(
+                new ClaimsIdentity([new Claim("permission", "allowed")], "Existing"));
+            context.User = originalUser;
+            context.Request.Headers.Authorization = "Bearer original";
+            context.Items["identity"] = "original";
+
+            bool ok = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(context, token).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ok, Is.False);
+                Assert.That(context.Response.StatusCode, Is.EqualTo((int)HttpStatusCode.Forbidden));
+                Assert.That(context.User, Is.SameAs(originalUser));
+                Assert.That(context.Request.Headers.Authorization.ToString(), Is.EqualTo("Bearer original"));
+                Assert.That(context.Items["identity"], Is.EqualTo("original"));
+            });
+        }
+
         [TestCase("presented", true, false)]
         [TestCase("different", false, false)]
         [TestCase(null, false, false)]
@@ -934,6 +1076,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             const string forwardedScheme = "CustomForwardTarget";
             var services = new ServiceCollection();
             services.AddLogging();
+            services.AddAuthorization();
             AuthenticationBuilder auth = services.AddAuthentication();
             if (forwarded)
             {
@@ -942,6 +1085,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             auth.AddScheme<ReportedTokenOptions, ReportingBearerHandler>(
                 forwarded ? forwardedScheme : WebApiAuthSchemes.Bearer,
                 options => options.ReportedToken = reportedToken);
+            WebApiHttpsStartupContributor.ConfigureWssBearerTokenTracking(services);
 
             using ServiceProvider rootProvider = services.BuildServiceProvider();
             using IServiceScope requestScope = rootProvider.CreateScope();
@@ -980,33 +1124,38 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             });
         }
 
-        [TestCase(nameof(JwtBearerOptions.ForwardAuthenticate), true)]
-        [TestCase(nameof(JwtBearerOptions.ForwardDefaultSelector), true)]
-        [TestCase(nameof(JwtBearerOptions.ForwardDefault), true)]
-        [TestCase(nameof(JwtBearerOptions.ForwardAuthenticate), false)]
+        [TestCase(nameof(JwtBearerOptions.ForwardAuthenticate), true, false)]
+        [TestCase(nameof(JwtBearerOptions.ForwardDefaultSelector), true, false)]
+        [TestCase(nameof(JwtBearerOptions.ForwardDefault), true, false)]
+        [TestCase(nameof(JwtBearerOptions.ForwardAuthenticate), false, false)]
+        [TestCase(nameof(JwtBearerOptions.ForwardAuthenticate), true, true)]
         public async Task ValidateWssBearerTokenAsyncTracksForwardedJwtWithoutSavedTokenAsync(
             string forwardingOption,
-            bool matchingToken)
+            bool matchingToken,
+            bool throughPolicyScheme)
         {
             const string forwardedScheme = "ForwardedJwt";
+            const string policyScheme = "ForwardedPolicy";
             string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "bob");
             string selectedToken = matchingToken
                 ? token
                 : CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "alice");
             using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
-                configureServices: services => services.AddAuthentication().AddJwtBearer(forwardedScheme, options =>
-                {
-                    ConfigureTestJwtValidation(options);
-                    options.SaveToken = false;
-                    options.Events = new JwtBearerEvents
+                configureServices: services => services.AddAuthentication()
+                    .AddPolicyScheme(policyScheme, null, options => options.ForwardDefault = forwardedScheme)
+                    .AddJwtBearer(forwardedScheme, options =>
                     {
-                        OnMessageReceived = context =>
+                        ConfigureTestJwtValidation(options);
+                        options.SaveToken = false;
+                        options.Events = new JwtBearerEvents
                         {
-                            context.Token = selectedToken;
-                            return Task.CompletedTask;
-                        }
-                    };
-                }),
+                            OnMessageReceived = context =>
+                            {
+                                context.Token = selectedToken;
+                                return Task.CompletedTask;
+                            }
+                        };
+                    }),
                 configureOptions: options =>
                 {
                     // The initial scheme cannot validate this audience; the target must do the work.
@@ -1014,11 +1163,13 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                     switch (forwardingOption)
                     {
                         case nameof(JwtBearerOptions.ForwardAuthenticate):
-                            options.ForwardAuthenticate = forwardedScheme;
+                            options.ForwardAuthenticate = throughPolicyScheme ? policyScheme : forwardedScheme;
                             break;
                         case nameof(JwtBearerOptions.ForwardDefaultSelector):
                             options.ForwardDefaultSelector = context =>
-                                context.Request.Path == "/wss" ? forwardedScheme : null;
+                                context.Request.Path == "/wss" && context.User.HasClaim("tenant", "expected")
+                                    ? forwardedScheme
+                                    : null;
                             break;
                         case nameof(JwtBearerOptions.ForwardDefault):
                             options.ForwardDefault = forwardedScheme;
@@ -1027,6 +1178,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 });
             using IServiceScope requestScope = rootProvider.CreateScope();
             HttpContext context = CreateContext(requestScope.ServiceProvider, token);
+            context.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("tenant", "expected")], "Existing"));
             ClaimsPrincipal originalUser = context.User;
             context.Request.Path = "/wss";
             context.Request.Headers.Authorization = "Bearer original";
@@ -1145,6 +1297,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
         {
             var services = new ServiceCollection();
             services.AddLogging();
+            services.AddAuthorization();
             services.AddOpcUa().AddWebApiBearerAuth(o =>
             {
                 ConfigureTestJwtValidation(o);
@@ -1155,6 +1308,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 configureOptions?.Invoke(o);
             });
             configureServices?.Invoke(services);
+            WebApiHttpsStartupContributor.ConfigureWssBearerTokenTracking(services);
             return services.BuildServiceProvider();
         }
 
@@ -1291,6 +1445,30 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             protected override Task<AuthenticateResult> HandleAuthenticateAsync()
             {
                 return Task.FromResult(AuthenticateResult.Fail("Rejected by the registered JWT handler."));
+            }
+        }
+
+        private sealed class RejectingAuthenticationService(
+            IAuthenticationSchemeProvider schemes,
+            IAuthenticationHandlerProvider handlers,
+            IClaimsTransformation transform,
+            IOptions<AuthenticationOptions> options) : AuthenticationService(schemes, handlers, transform, options)
+        {
+            public override Task<AuthenticateResult> AuthenticateAsync(HttpContext context, string? scheme)
+            {
+                return Task.FromResult(AuthenticateResult.Fail("Rejected by the host authentication service."));
+            }
+        }
+
+        private sealed class RejectingAuthenticationHandlerProvider(
+            RejectingJwtBearerHandler handler) : IAuthenticationHandlerProvider
+        {
+            public async Task<IAuthenticationHandler?> GetHandlerAsync(HttpContext context, string authenticationScheme)
+            {
+                await handler.InitializeAsync(
+                    new AuthenticationScheme(authenticationScheme, null, typeof(RejectingJwtBearerHandler)),
+                    context).ConfigureAwait(false);
+                return handler;
             }
         }
 

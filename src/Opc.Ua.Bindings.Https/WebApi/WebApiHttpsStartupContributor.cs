@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
+using System.Net;
 using System.Net.WebSockets;
 using System.Security.Claims;
 using System.Security.Cryptography.X509Certificates;
@@ -113,6 +114,27 @@ namespace Opc.Ua.Bindings.WebApi
             services.AddAuthorization();
 
             AddApplicationAuthentication(services);
+            ConfigureWssBearerTokenTracking(services);
+        }
+
+        /// <summary>
+        /// Adds exact-token tracking to framework JWT handlers without replacing custom registrations.
+        /// </summary>
+        internal static void ConfigureWssBearerTokenTracking(IServiceCollection services)
+        {
+            for (int i = 0; i < services.Count; i++)
+            {
+                ServiceDescriptor descriptor = services[i];
+                if (!descriptor.IsKeyedService &&
+                    descriptor.ServiceType == typeof(JwtBearerHandler) &&
+                    descriptor.ImplementationType == typeof(JwtBearerHandler))
+                {
+                    services[i] = ServiceDescriptor.Describe(
+                        typeof(JwtBearerHandler),
+                        typeof(TrackingJwtBearerHandler),
+                        descriptor.Lifetime);
+                }
+            }
         }
 
         /// <summary>
@@ -357,8 +379,8 @@ namespace Opc.Ua.Bindings.WebApi
         /// <summary>
         /// Validates the bearer token presented in the WSS
         /// opcua+openapi+{accesstoken} sub-protocol in an isolated request.
-        /// Only successful, exact-token authentication updates the original
-        /// principal, Authorization header and items for the identity provider.
+        /// Publishes the original request's authentication state only after the
+        /// exact token authenticates and satisfies the default authorization policy.
         /// </summary>
         /// <param name="context"></param>
         /// <param name="accessToken"></param>
@@ -373,10 +395,7 @@ namespace Opc.Ua.Bindings.WebApi
             }
             IAuthenticationSchemeProvider schemes = context.RequestServices
                 .GetRequiredService<IAuthenticationSchemeProvider>();
-            AuthenticationScheme? bearerScheme = await schemes
-                .GetSchemeAsync(WebApiAuthSchemes.Bearer)
-                .ConfigureAwait(false);
-            if (bearerScheme == null)
+            if (await schemes.GetSchemeAsync(WebApiAuthSchemes.Bearer).ConfigureAwait(false) == null)
             {
                 return false;
             }
@@ -384,97 +403,74 @@ namespace Opc.Ua.Bindings.WebApi
             // Authenticate in a fresh DI scope and HttpContext so a result cached
             // earlier by UseAuthentication() on the request's scoped
             // IAuthenticationHandlerProvider cannot mask or override accessToken.
-            DefaultHttpContext tokenContext;
-            ClaimsPrincipal? principal;
             AsyncServiceScope scope = context.RequestServices.CreateAsyncScope();
-            await using (scope.ConfigureAwait(false))
+            bool requestOwnsScope = false;
+            try
             {
-                tokenContext = CreateIsolatedTokenContext(
+                IServiceProvider services = scope.ServiceProvider;
+                DefaultHttpContext tokenContext = CreateIsolatedTokenContext(
                     context,
-                    scope.ServiceProvider,
+                    services,
                     bearerAuthorization);
+                var tracker = new WssBearerValidationTracker(accessToken);
+                tokenContext.Features.Set(tracker);
 
-                principal = await AuthenticateIsolatedBearerAsync(
-                    tokenContext,
-                    schemes,
-                    bearerScheme,
-                    accessToken).ConfigureAwait(false);
+                AuthenticateResult result = await services.GetRequiredService<IAuthenticationService>()
+                    .AuthenticateAsync(tokenContext, WebApiAuthSchemes.Bearer)
+                    .ConfigureAwait(false);
+                if (!result.Succeeded ||
+                    result.Ticket is not { } ticket ||
+                    !tracker.Matches(ticket.Properties))
+                {
+                    return false;
+                }
+
+                tokenContext.User = ticket.Principal;
+                tokenContext.Request.Headers.Authorization = bearerAuthorization;
+                if (!await AuthorizeWssBearerTokenAsync(tokenContext, result, ticket.AuthenticationScheme)
+                    .ConfigureAwait(false))
+                {
+                    context.Response.StatusCode = (int)HttpStatusCode.Forbidden;
+                    return false;
+                }
+
+                PublishValidatedItems(context, tokenContext);
+                context.User = ticket.Principal;
+                context.Request.Headers.Authorization = bearerAuthorization;
+
+                // Published items may contain scoped services needed after the validator returns.
+                context.Response.RegisterForDisposeAsync(scope);
+                requestOwnsScope = true;
+                return true;
             }
-            if (principal == null)
+            finally
+            {
+                if (!requestOwnsScope)
+                {
+                    await scope.DisposeAsync().ConfigureAwait(false);
+                }
+            }
+        }
+
+        private static async Task<bool> AuthorizeWssBearerTokenAsync(
+            HttpContext tokenContext,
+            AuthenticateResult authentication,
+            string authenticatedScheme)
+        {
+            IServiceProvider services = tokenContext.RequestServices;
+            AuthorizationPolicy policy = await services.GetRequiredService<IAuthorizationPolicyProvider>()
+                .GetDefaultPolicyAsync().ConfigureAwait(false);
+            // Do not re-authenticate or merge a different identity to satisfy an explicit scheme restriction.
+            if (policy.AuthenticationSchemes.Count != 0 &&
+                !policy.AuthenticationSchemes.Contains(WebApiAuthSchemes.Bearer, StringComparer.Ordinal) &&
+                !policy.AuthenticationSchemes.Contains(authenticatedScheme, StringComparer.Ordinal))
             {
                 return false;
             }
-
-            PublishValidatedItems(context, tokenContext);
-            context.User = principal;
-            context.Request.Headers.Authorization = bearerAuthorization;
-            return true;
-        }
-
-        private static async Task<ClaimsPrincipal?> AuthenticateIsolatedBearerAsync(
-            HttpContext tokenContext,
-            IAuthenticationSchemeProvider schemes,
-            AuthenticationScheme scheme,
-            string accessToken)
-        {
-            IServiceProvider services = tokenContext.RequestServices;
-            HashSet<string>? forwardedSchemes = null;
-            while (true)
-            {
-                if (scheme.HandlerType != typeof(JwtBearerHandler))
-                {
-                    // A nonstandard scheme must explicitly attest to the exact credential it validated.
-                    AuthenticateResult fallbackResult = await services
-                        .GetRequiredService<IAuthenticationService>()
-                        .AuthenticateAsync(tokenContext, scheme.Name)
-                        .ConfigureAwait(false);
-                    return fallbackResult.Succeeded &&
-                        string.Equals(
-                            fallbackResult.Properties?.GetTokenValue("access_token"),
-                            accessToken,
-                            StringComparison.Ordinal)
-                        ? fallbackResult.Principal
-                        : null;
-                }
-
-                // Replacing a registered subclass with the tracking handler could drop its validation checks.
-                if (services.GetService<JwtBearerHandler>() is { } registeredHandler &&
-                    registeredHandler.GetType() != typeof(JwtBearerHandler))
-                {
-                    return null;
-                }
-
-                var tracker = new WssBearerValidationTracker(accessToken);
-                var handler = new TrackingJwtBearerHandler(
-                    services.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>(),
-                    services.GetRequiredService<ILoggerFactory>(),
-                    services.GetRequiredService<UrlEncoder>(),
-                    tracker);
-                await handler.InitializeAsync(scheme, tokenContext).ConfigureAwait(false);
-                // Follow the framework's forwarding choice before authenticating so a stock JWT
-                // target is tracked too, even when it does not save the token.
-                if (handler.GetAuthenticateForwardTarget() is { } target)
-                {
-                    _ = (forwardedSchemes ??= new HashSet<string>(StringComparer.Ordinal)).Add(scheme.Name);
-                    if (forwardedSchemes.Contains(target) ||
-                        await schemes.GetSchemeAsync(target).ConfigureAwait(false) is not { } targetScheme)
-                    {
-                        return null;
-                    }
-                    scheme = targetScheme;
-                    continue;
-                }
-
-                AuthenticateResult result = await handler.AuthenticateTokenAsync().ConfigureAwait(false);
-                if (!result.Succeeded || result.Principal is not { } principal || !tracker.IsMatch)
-                {
-                    return null;
-                }
-                IClaimsTransformation? claimsTransformation = services.GetService<IClaimsTransformation>();
-                return claimsTransformation != null
-                    ? await claimsTransformation.TransformAsync(principal).ConfigureAwait(false)
-                    : principal;
-            }
+            PolicyAuthorizationResult authorization = await services.GetRequiredService<IPolicyEvaluator>()
+                .AuthorizeAsync(policy, authentication, tokenContext, resource: tokenContext)
+                .ConfigureAwait(false);
+            return authorization.Succeeded;
         }
 
         private static void PublishValidatedItems(HttpContext context, HttpContext tokenContext)
@@ -499,46 +495,33 @@ namespace Opc.Ua.Bindings.WebApi
             }
         }
 
-        private sealed class WssBearerValidationTracker
+        private sealed class WssBearerValidationTracker(string expectedToken)
         {
-            private readonly string m_expectedToken;
-            private string? m_selectedToken;
-            private bool m_shortCircuited;
-            private bool m_tokenValidated;
+            private readonly HashSet<string> m_activeSchemes = new(StringComparer.Ordinal);
+            private readonly HashSet<AuthenticationProperties> m_validatedTickets =
+                new(System.Collections.Generic.ReferenceEqualityComparer.Instance);
+            private bool m_observedJwtEvents;
 
-            public WssBearerValidationTracker(string expectedToken)
+            public bool TryEnterScheme(string scheme) => m_activeSchemes.Add(scheme);
+
+            public void LeaveScheme(string scheme) => m_activeSchemes.Remove(scheme);
+
+            public void ObserveJwtEvents() => m_observedJwtEvents = true;
+
+            public void RecordValidatedToken(string? token, AuthenticationProperties properties)
             {
-                m_expectedToken = expectedToken;
-            }
-
-            public bool IsMatch =>
-                !m_shortCircuited &&
-                m_tokenValidated &&
-                string.Equals(m_selectedToken, m_expectedToken, StringComparison.Ordinal);
-
-            public void RecordShortCircuit()
-            {
-                m_shortCircuited = true;
-            }
-
-            public void RecordSelectedToken(MessageReceivedContext context)
-            {
-                // Mirrors JwtBearerHandler.HandleAuthenticateAsync token selection.
-                string? token = context.Token;
-                if (string.IsNullOrEmpty(token))
+                if (string.Equals(token, expectedToken, StringComparison.Ordinal))
                 {
-                    string authorization = context.Request.Headers.Authorization.ToString();
-                    if (authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
-                    {
-                        token = authorization["Bearer ".Length..].Trim();
-                    }
+                    m_validatedTickets.Add(properties);
                 }
-                m_selectedToken = token;
             }
 
-            public void RecordTokenValidated()
+            public bool Matches(AuthenticationProperties properties)
             {
-                m_tokenValidated = true;
+                // Custom handlers without tracked JWT events must attest to the credential in the ticket.
+                return m_observedJwtEvents
+                    ? m_validatedTickets.Contains(properties)
+                    : string.Equals(properties.GetTokenValue("access_token"), expectedToken, StringComparison.Ordinal);
             }
         }
 
@@ -546,28 +529,39 @@ namespace Opc.Ua.Bindings.WebApi
         /// Wraps <see cref="JwtBearerHandler"/> events for a single isolated validation
         /// call without cloning or mutating shared <see cref="JwtBearerOptions"/>.
         /// </summary>
-        private sealed class TrackingJwtBearerHandler : JwtBearerHandler
+        private sealed class TrackingJwtBearerHandler(
+            IOptionsMonitor<JwtBearerOptions> options,
+            ILoggerFactory logger,
+            UrlEncoder encoder) : JwtBearerHandler(options, logger, encoder), IAuthenticationHandler
         {
-            private readonly WssBearerValidationTracker m_tracker;
-
-            public TrackingJwtBearerHandler(
-                IOptionsMonitor<JwtBearerOptions> options,
-                ILoggerFactory logger,
-                UrlEncoder encoder,
-                WssBearerValidationTracker tracker)
-                : base(options, logger, encoder)
+            async Task<AuthenticateResult> IAuthenticationHandler.AuthenticateAsync()
             {
-                m_tracker = tracker;
+                if (Context.Features.Get<WssBearerValidationTracker>() is not { } tracker)
+                {
+                    return await AuthenticateAsync().ConfigureAwait(false);
+                }
+
+                if (!tracker.TryEnterScheme(Scheme.Name))
+                {
+                    return AuthenticateResult.Fail("Circular authentication forwarding for a WSS bearer token.");
+                }
+                try
+                {
+                    return await AuthenticateAsync().ConfigureAwait(false);
+                }
+                finally
+                {
+                    tracker.LeaveScheme(Scheme.Name);
+                }
             }
-
-            public string? GetAuthenticateForwardTarget() => ResolveTarget(Options.ForwardAuthenticate);
-
-            public Task<AuthenticateResult> AuthenticateTokenAsync() => HandleAuthenticateAsync();
 
             protected override async Task InitializeEventsAsync()
             {
                 await base.InitializeEventsAsync().ConfigureAwait(false);
-                Events = new TrackingJwtBearerEvents(Events, m_tracker);
+                if (Context.Features.Get<WssBearerValidationTracker>() is { } tracker)
+                {
+                    Events = new TrackingJwtBearerEvents(Events, tracker);
+                }
             }
         }
 
@@ -575,6 +569,7 @@ namespace Opc.Ua.Bindings.WebApi
         {
             private readonly JwtBearerEvents m_inner;
             private readonly WssBearerValidationTracker m_tracker;
+            private string? m_selectedToken;
 
             public TrackingJwtBearerEvents(JwtBearerEvents inner, WssBearerValidationTracker tracker)
             {
@@ -593,19 +588,33 @@ namespace Opc.Ua.Bindings.WebApi
 
             public override async Task MessageReceived(MessageReceivedContext context)
             {
+                m_tracker.ObserveJwtEvents();
                 await m_inner.MessageReceived(context).ConfigureAwait(false);
                 if (context.Result != null)
                 {
-                    m_tracker.RecordShortCircuit();
                     return;
                 }
-                m_tracker.RecordSelectedToken(context);
+                // Mirrors JwtBearerHandler.HandleAuthenticateAsync token selection.
+                m_selectedToken = context.Token;
+                if (string.IsNullOrEmpty(m_selectedToken))
+                {
+                    string authorization = context.Request.Headers.Authorization.ToString();
+                    if (authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+                    {
+                        m_selectedToken = authorization["Bearer ".Length..].Trim();
+                    }
+                }
             }
 
-            public override Task TokenValidated(TokenValidatedContext context)
+            public override async Task TokenValidated(TokenValidatedContext context)
             {
-                m_tracker.RecordTokenValidated();
-                return m_inner.TokenValidated(context);
+                await m_inner.TokenValidated(context).ConfigureAwait(false);
+                if (context.Result == null || context.Result.Succeeded)
+                {
+                    m_tracker.RecordValidatedToken(
+                        m_selectedToken,
+                        context.Result?.Properties ?? context.Properties);
+                }
             }
         }
 
@@ -617,7 +626,8 @@ namespace Opc.Ua.Bindings.WebApi
             var tokenContext = new DefaultHttpContext
             {
                 RequestServices = requestServices,
-                RequestAborted = context.RequestAborted
+                RequestAborted = context.RequestAborted,
+                User = new ClaimsPrincipal(context.User.Identities.Select(CloneIdentity))
             };
             tokenContext.Request.Method = context.Request.Method;
             tokenContext.Request.Scheme = context.Request.Scheme;
@@ -682,6 +692,17 @@ namespace Opc.Ua.Bindings.WebApi
             }
 
             return tokenContext;
+        }
+
+        private static ClaimsIdentity CloneIdentity(ClaimsIdentity originalIdentity)
+        {
+            ClaimsIdentity clone = originalIdentity.Clone();
+            // ClaimsIdentity.Clone copies bootstrap objects by reference; retain only immutable token text.
+            for (ClaimsIdentity? identity = clone; identity != null; identity = identity.Actor)
+            {
+                identity.BootstrapContext = identity.BootstrapContext as string;
+            }
+            return clone;
         }
 
         /// <summary>

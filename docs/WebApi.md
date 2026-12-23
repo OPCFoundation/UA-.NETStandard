@@ -213,13 +213,20 @@ endpoint description with all of these fields pre-populated.
 > bearer validator the listener fail-closed rejects every
 > bearer-prefix upgrade rather than echo the token back.
 
-For bearer-prefix upgrades, built-in JWT handlers verify the exact
-sub-protocol token, including when Bearer forwards to another built-in JWT
-scheme. This does not depend on `JwtBearerOptions.SaveToken`. A custom
-scheme must report the validated token as `access_token` in its
-authentication ticket. Register custom handlers as explicit schemes rather
-than replacing the `JwtBearerHandler` service; the listener rejects such
-replacements for bearer-prefix upgrades.
+Bearer-prefix upgrades use the listener's configured authentication
+pipeline and evaluate its default authorization policy against the identity
+from the sub-protocol token. If the policy lists authentication schemes,
+it must include the Bearer scheme or the scheme that authenticated its
+forwarded token. Built-in JWT handlers verify the exact token
+even when Bearer forwards to another built-in JWT scheme or
+`JwtBearerOptions.SaveToken` is disabled. A custom handler that does not
+participate in built-in tracking must report the validated token as
+`access_token` in its authentication ticket. Invalid tokens receive 401;
+authenticated identities denied by the policy receive 403.
+JWT callbacks can inspect a copy of the principal that authenticated the
+upgrade request, but only the sub-protocol token's identity is used for
+authorization. Scoped services published through `HttpContext.Items` on
+success remain available until the upgrade request completes.
 
 The persistent WSS client multiplexes requests with connection-local wire
 handles while preserving caller-visible handles. See [Transports](Transports.md)

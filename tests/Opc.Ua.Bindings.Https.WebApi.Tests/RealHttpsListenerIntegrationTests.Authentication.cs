@@ -20,6 +20,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authentication.Certificate;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -375,6 +376,37 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 Is.SameAs(identities.LastIdentity));
         }
 
+        [Test]
+        public async Task TokenOpenApiWebSocketUpgradeKeepsValidationScopeAliveForIdentityResolutionAsync()
+        {
+            var identities = new ValidationScopeIdentityProvider();
+            await using AuthListener listener = await OpenAuthListenerAsync(
+                "bearer",
+                configureServices: services => services.AddSingleton<ISessionlessIdentityProvider>(identities),
+                configureListenerServices: services => services.AddScoped<ValidationScopeProbe>(),
+                configureBearer: options => options.Events = new JwtBearerEvents
+                {
+                    OnTokenValidated = context =>
+                    {
+                        context.HttpContext.Items[typeof(ValidationScopeProbe)] =
+                            context.HttpContext.RequestServices.GetRequiredService<ValidationScopeProbe>();
+                        return Task.CompletedTask;
+                    }
+                }).ConfigureAwait(false);
+
+            string subProtocol = Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + CreateJwt(s_jwtSigningKey);
+            using ClientWebSocket socket = await listener
+                .ConnectWebSocketAsync(subProtocol, authorization: null).ConfigureAwait(false);
+            Assert.That(socket.HttpStatusCode, Is.EqualTo(HttpStatusCode.SwitchingProtocols));
+
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            ValidationScopeProbe probe = await identities.Probe.WaitAsync(timeout.Token).ConfigureAwait(false);
+            Assert.That(probe.Disposal.IsCompleted, Is.False);
+
+            await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, null, timeout.Token).ConfigureAwait(false);
+            await probe.Disposal.WaitAsync(timeout.Token).ConfigureAwait(false);
+        }
+
         [TestCase("bearer", "bearer-bogus")]
         [TestCase("bearer", "bearer-forged")]
         [TestCase("basic", "bearer-valid")]
@@ -463,6 +495,27 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             var issuedTokenHandler = (IssuedIdentityTokenHandler)channelIdentity.TokenHandler;
             Assert.That(issuedTokenHandler.DecryptedTokenData, Is.Not.Null);
             Assert.That(Encoding.UTF8.GetString(issuedTokenHandler.DecryptedTokenData!), Is.EqualTo(bobSubProtocolToken));
+        }
+
+        [TestCase("member", HttpStatusCode.SwitchingProtocols)]
+        [TestCase("guest", HttpStatusCode.Forbidden)]
+        public async Task TokenOpenApiWebSocketUpgradeEnforcesDefaultPolicyAsync(string subject, HttpStatusCode status)
+        {
+            await using AuthListener listener = await OpenAuthListenerAsync(
+                "bearer",
+                configureListenerServices: services => services.AddAuthorizationBuilder()
+                    .SetDefaultPolicy(new AuthorizationPolicyBuilder()
+                        .RequireAuthenticatedUser()
+                        .RequireClaim(ClaimTypes.NameIdentifier, "member")
+                        .Build())).ConfigureAwait(false);
+            string token = CreateJwt(s_jwtSigningKey, subject: subject);
+
+            using ClientWebSocket socket = await listener
+                .ConnectWebSocketAsync(Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + token, authorization: null)
+                .ConfigureAwait(false);
+
+            Assert.That(socket.HttpStatusCode, Is.EqualTo(status));
+            Assert.That(socket.State == WebSocketState.Open, Is.EqualTo(status == HttpStatusCode.SwitchingProtocols));
         }
 
         [TestCase(true)]
@@ -865,7 +918,9 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             Action<IServiceCollection>? configureServices = null,
             Action<WebApiTransportOptions>? configureWebApi = null,
             TimeProvider? timeProvider = null,
-            Action<TransportListenerSettings>? configureSettings = null)
+            Action<TransportListenerSettings>? configureSettings = null,
+            Action<IServiceCollection>? configureListenerServices = null,
+            Action<JwtBearerOptions>? configureBearer = null)
         {
             var services = new ServiceCollection();
             configureServices?.Invoke(services);
@@ -891,6 +946,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                             ValidAudience = kJwtAudience,
                             IssuerSigningKey = new SymmetricSecurityKey(s_jwtSigningKey)
                         };
+                        configureBearer?.Invoke(o);
                     });
                     break;
                 case "bearer-custom-challenge":
@@ -933,7 +989,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 new ServiceProviderOptions { ValidateScopes = true });
             var callback = new StubTransportListenerCallback();
             var factory = new HttpsTransportListenerFactory();
-            var upgrade = new WebSocketUpgradeRecorder();
+            var upgrade = new WebSocketUpgradeRecorder(configureListenerServices);
             factory.StartupContributors.Add(upgrade);
             factory.StartupContributors.Add(provider.GetRequiredService<WebApiHttpsStartupContributor>());
             HttpsTransportListener listener;
@@ -1056,6 +1112,42 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             }
         }
 
+        private sealed class ValidationScopeIdentityProvider : ISessionlessIdentityProvider
+        {
+            private readonly TaskCompletionSource<ValidationScopeProbe> m_probe =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public Task<ValidationScopeProbe> Probe => m_probe.Task;
+
+            public IUserIdentity? Resolve(HttpContext context)
+            {
+                if (context.Items.TryGetValue(typeof(ValidationScopeProbe), out object? value) &&
+                    value is ValidationScopeProbe probe)
+                {
+                    m_probe.TrySetResult(probe);
+                }
+                else
+                {
+                    m_probe.TrySetException(
+                        new InvalidOperationException("The validated request is missing its probe."));
+                }
+                return null;
+            }
+        }
+
+        private sealed class ValidationScopeProbe : IAsyncDisposable
+        {
+            private readonly TaskCompletionSource m_disposal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public Task Disposal => m_disposal.Task;
+
+            public ValueTask DisposeAsync()
+            {
+                m_disposal.TrySetResult();
+                return ValueTask.CompletedTask;
+            }
+        }
+
         private sealed class IdentityProviderRecorder
         {
             public ConcurrentQueue<string?> Users { get; } = new();
@@ -1098,7 +1190,9 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
         /// <summary>
         /// Records incoming upgrade credentials before authentication can modify the headers.
         /// </summary>
-        private sealed class WebSocketUpgradeRecorder : IHttpsListenerStartupContributor
+        private sealed class WebSocketUpgradeRecorder(Action<IServiceCollection>? configureServices) :
+            IHttpsListenerStartupContributor,
+            IHttpsListenerServiceContributor
         {
             /// <summary>
             /// Whether the client supplied an Authorization header on the last upgrade.
@@ -1109,6 +1203,12 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             /// Whether the client supplied a TLS certificate on the last upgrade.
             /// </summary>
             public bool? HasClientCertificate { get; private set; }
+
+            /// <inheritdoc/>
+            public void ConfigureServices(IServiceCollection services, HttpsTransportListener listener)
+            {
+                configureServices?.Invoke(services);
+            }
 
             /// <inheritdoc/>
             public void Configure(IApplicationBuilder appBuilder, HttpsTransportListener listener)

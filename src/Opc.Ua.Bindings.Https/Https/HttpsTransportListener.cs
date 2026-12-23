@@ -1598,8 +1598,9 @@ namespace Opc.Ua.Bindings
         /// against the application's auth scheme (JwtBearer) before
         /// accepting the upgrade. The callback receives the
         /// <see cref="HttpContext"/> and the raw access token; it must
-        /// return <c>true</c> if the token authenticates, <c>false</c>
-        /// otherwise. When no validator is registered the listener
+        /// return <c>true</c> if the token authenticates and is authorized,
+        /// <c>false</c> otherwise (setting status 403 if authorization fails).
+        /// When no validator is registered the listener
         /// fail-closed rejects every bearer-prefix sub-protocol upgrade
         /// (so unconfigured deployments cannot silently accept tokens).
         /// </summary>
@@ -2511,10 +2512,13 @@ namespace Opc.Ua.Bindings
                 }
                 if (!validated)
                 {
+                    bool forbidden = context.Response.StatusCode == (int)HttpStatusCode.Forbidden;
                     await WriteResponseAsync(
                         context.Response,
-                        "HTTPSLISTENER - bearer access token validation failed.",
-                        HttpStatusCode.Unauthorized).ConfigureAwait(false);
+                        forbidden
+                            ? "HTTPSLISTENER - bearer access token is not authorized."
+                            : "HTTPSLISTENER - bearer access token validation failed.",
+                        forbidden ? HttpStatusCode.Forbidden : HttpStatusCode.Unauthorized).ConfigureAwait(false);
                     return;
                 }
                 await AcceptWebSocketOpenApiAsync(context, lease, accessToken).ConfigureAwait(false);
