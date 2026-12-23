@@ -236,7 +236,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             using StandardServer server = CreateServer(sp);
 
             Assert.That(InvokeProtected(server, "CreateSessionManager"), Is.SameAs(sessionManager));
-            (SubscriptionManager created, _) = await server.CreateSubscriptionManagerAsync(
+            (SubscriptionManager created, _) = await server.ComponentResolver.CreateSubscriptionManagerAsync(
                 Mock.Of<IServerInternal>(),
                 new ApplicationConfiguration()).ConfigureAwait(false);
             Assert.That(created, Is.SameAs(subscriptionManager));
@@ -1125,7 +1125,7 @@ namespace Opc.Ua.Server.Tests.Hosting
 
         private static IMonitoredItemQueueFactory CreateQueueFactory(StandardServer server)
         {
-            return server.CreateMonitoredItemQueueFactory(
+            return server.ComponentResolver.CreateMonitoredItemQueueFactory(
                 Mock.Of<IServerInternal>(), new ApplicationConfiguration(), out _);
         }
 
@@ -1134,9 +1134,13 @@ namespace Opc.Ua.Server.Tests.Hosting
             string methodName,
             IServerInternal? serverInternal = null)
         {
+            // the component resolvers live on the server's component resolver, the
+            // startup hooks on the server.
+            bool resolver = methodName.StartsWith("Create", StringComparison.Ordinal);
+            object target = resolver ? server.ComponentResolver : server;
             // the overload with the fewest parameters; a trailing out parameter
             // (the ownership of the created component) is passed a placeholder.
-            MethodInfo method = typeof(StandardServer)
+            MethodInfo method = (resolver ? typeof(ServerComponentResolver) : typeof(StandardServer))
                 .GetMethods(BindingFlags.Instance | BindingFlags.NonPublic)
                 .Where(candidate => candidate.Name == methodName)
                 .OrderBy(candidate => candidate.GetParameters().Length)
@@ -1144,12 +1148,12 @@ namespace Opc.Ua.Server.Tests.Hosting
                 throw new InvalidOperationException("Protected method not found.");
             if (methodName == "OnNodeManagerStarted")
             {
-                return method.Invoke(server, [serverInternal]);
+                return method.Invoke(target, [serverInternal]);
             }
             object?[] arguments = method.GetParameters().Length == 3
                 ? [serverInternal ?? Mock.Of<IServerInternal>(), new ApplicationConfiguration(), false]
                 : [serverInternal ?? Mock.Of<IServerInternal>(), new ApplicationConfiguration()];
-            return method.Invoke(server, arguments);
+            return method.Invoke(target, arguments);
         }
 
         /// <summary>
