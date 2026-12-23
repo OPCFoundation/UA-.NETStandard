@@ -22,7 +22,8 @@ namespace Opc.Ua.Server
             ArrayOf<RolePermissionType> rolePermissions,
             ArrayOf<RolePermissionType> defaultRolePermissions,
             ArrayOf<RolePermissionType> userRolePermissions,
-            ArrayOf<RolePermissionType> defaultUserRolePermissions)
+            ArrayOf<RolePermissionType> defaultUserRolePermissions,
+            bool grantsSecurityAdminBrowseAndCall = false)
         {
             NodeId = nodeId;
             IsPartOfTypeHierarchy = isPartOfTypeHierarchy;
@@ -32,7 +33,13 @@ namespace Opc.Ua.Server
             DefaultRolePermissions = defaultRolePermissions;
             UserRolePermissions = userRolePermissions;
             DefaultUserRolePermissions = defaultUserRolePermissions;
+            GrantsSecurityAdminBrowseAndCall = grantsSecurityAdminBrowseAndCall;
         }
+
+        /// <summary>
+        /// The permissions a configuration grant adds for the SecurityAdmin role.
+        /// </summary>
+        public const PermissionType SecurityAdminGrant = PermissionType.Browse | PermissionType.Call;
 
         /// <summary>
         /// Takes the permission attributes of node metadata.
@@ -73,5 +80,11 @@ namespace Opc.Ua.Server
 
         /// <inheritdoc cref="NodeMetadata.DefaultUserRolePermissions"/>
         public ArrayOf<RolePermissionType> DefaultUserRolePermissions { get; }
+
+        /// <summary>
+        /// Whether <see cref="RolePermissions"/>, when it has entries, also grants
+        /// <see cref="SecurityAdminGrant"/> to SecurityAdmin. The entries themselves do not include it.
+        /// </summary>
+        public bool GrantsSecurityAdminBrowseAndCall { get; }
     }
 }

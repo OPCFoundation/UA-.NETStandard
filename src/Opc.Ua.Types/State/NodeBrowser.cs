@@ -310,6 +310,26 @@ namespace Opc.Ua
         public bool CanProduceDuplicateReferences => m_seenReferences == null;
 
         /// <summary>
+        /// The number of references that have not been returned yet, other than a pushed one.
+        /// </summary>
+        internal int RemainingCount => m_references.Count - m_index;
+
+        /// <summary>
+        /// Makes room for <paramref name="count"/> more references in one step.
+        /// </summary>
+        internal void ReserveCapacity(int count)
+        {
+            int capacity = m_references.Count + count;
+            if (m_references.Capacity < capacity)
+            {
+                m_references.Capacity = capacity;
+            }
+#if NET6_0_OR_GREATER
+            m_seenReferences?.EnsureCapacity(capacity);
+#endif
+        }
+
+        /// <summary>
         /// Ensure unique references are added.
         /// </summary>
         private void AddReference(IReference reference)
