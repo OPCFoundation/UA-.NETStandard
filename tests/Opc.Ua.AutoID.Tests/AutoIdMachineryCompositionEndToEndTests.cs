@@ -125,7 +125,7 @@ namespace Opc.Ua.AutoID.Tests
         public void OneOwnerHostsTheMachineThePumpAndTheReaders()
         {
             var owner = (MachineryNodeManager)m_owner!;
-            IAsyncNodeManager[] managers = [.. owner.Server.NodeManager.AsyncNodeManagers];
+            IAsyncNodeManager[] managers = [.. owner.Context.AddressSpace.Providers];
 
             Assert.Multiple(() =>
             {
@@ -137,7 +137,7 @@ namespace Opc.Ua.AutoID.Tests
                 Assert.That(m_gate!.NodeId.NamespaceIndex, Is.EqualTo(owner.MachineryInstanceNamespaceIndex));
                 Assert.That(m_pump!.NodeId.NamespaceIndex, Is.EqualTo(owner.MachineryInstanceNamespaceIndex));
                 Assert.That(m_press!.NodeId.NamespaceIndex, Is.EqualTo(owner.MachineryInstanceNamespaceIndex));
-                Assert.That(owner.Server.NamespaceUris.ToArray().Count(uri => uri == Di.Namespaces.OpcUaDi),
+                Assert.That(owner.Context.NamespaceUris.ToArray().Count(uri => uri == Di.Namespaces.OpcUaDi),
                     Is.EqualTo(1));
             });
         }

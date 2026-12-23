@@ -228,7 +228,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
 
             InvalidOperationException ex = await Assert.ThrowsAsync<InvalidOperationException>(
                 async () => await factory.CreateAsync(
-                    mockServer.Object,
+                    mockServer.Object.AsNodeProviderContext(),
                     new ApplicationConfiguration(),
                     default).ConfigureAwait(false));
 
@@ -277,7 +277,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
             // does not match the declared URI kUriExtra.
             await Assert.ThatAsync(
                 () => factory.CreateAsync(
-                    mockServer.Object,
+                    mockServer.Object.AsNodeProviderContext(),
                     new ApplicationConfiguration(),
                     default).AsTask(),
                 Throws.TypeOf<InvalidOperationException>()).ConfigureAwait(false);
@@ -311,7 +311,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
                 new RuntimeNodeSetOptions { Sources = [source] });
 
             IAsyncNodeManager manager = await factory.CreateAsync(
-                BuildMockServer().Object,
+                BuildMockServer().Object.AsNodeProviderContext(),
                 new ApplicationConfiguration(),
                 CancellationToken.None).ConfigureAwait(false);
 
@@ -337,7 +337,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
             });
 
             IAsyncNodeManager manager = await factory.CreateAsync(
-                BuildMockServer().Object,
+                BuildMockServer().Object.AsNodeProviderContext(),
                 new ApplicationConfiguration(),
                 CancellationToken.None).ConfigureAwait(false);
 
@@ -362,7 +362,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
             });
 
             IAsyncNodeManager manager = await factory.CreateAsync(
-                BuildMockServer().Object,
+                BuildMockServer().Object.AsNodeProviderContext(),
                 new ApplicationConfiguration(),
                 CancellationToken.None).ConfigureAwait(false);
 
@@ -397,7 +397,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
                 new RuntimeNodeSetOptions { Sources = [source] });
 
             IAsyncNodeManager manager = await factory.CreateAsync(
-                BuildMockServer().Object,
+                BuildMockServer().Object.AsNodeProviderContext(),
                 new ApplicationConfiguration(),
                 CancellationToken.None).ConfigureAwait(false);
 
@@ -424,7 +424,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
             });
 
             IAsyncNodeManager manager = await factory.CreateAsync(
-                BuildMockServer().Object,
+                BuildMockServer().Object.AsNodeProviderContext(),
                 new ApplicationConfiguration(),
                 CancellationToken.None).ConfigureAwait(false);
 
@@ -451,7 +451,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
 
             Assert.That(
                 () => factory.CreateAsync(
-                    BuildMockServer().Object,
+                    BuildMockServer().Object.AsNodeProviderContext(),
                     new ApplicationConfiguration(),
                     default).AsTask(),
                 Throws.InvalidOperationException.With.Message.Contains("infer"));
@@ -474,7 +474,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
 
             Assert.That(
                 () => factory.CreateAsync(
-                    BuildMockServer().Object,
+                    BuildMockServer().Object.AsNodeProviderContext(),
                     new ApplicationConfiguration(),
                     default).AsTask(),
                 Throws.InvalidOperationException);

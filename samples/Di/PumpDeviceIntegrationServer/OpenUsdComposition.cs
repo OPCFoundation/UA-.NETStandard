@@ -76,7 +76,7 @@ namespace Pumps
             }
             try
             {
-                ushort ns = (ushort)Server.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
+                ushort ns = (ushort)Context.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
                 BaseObjectState plant = builder.AddObject("OpenUsdPlant").Node;
                 // Keep DI's Organizes links for navigation. The Many selector follows aggregates.
                 foreach (PumpState pump in m_pumpStates)
@@ -91,7 +91,7 @@ namespace Pumps
                 NodeId pumpTypeId = NodeId.Create(
                     Opc.Ua.Pumps.ObjectTypes.PumpType,
                     Opc.Ua.Pumps.Namespaces.Pumps,
-                    Server.NamespaceUris);
+                    Context.NamespaceUris);
                 // The configured pump set is fixed at startup.
                 _ = plantRep.AddComponentBinding(SystemContext, ns, "ConfiguredPumps",
                     new Guid("a1b2c3d4-0004-4000-8000-000000000001"),
@@ -137,9 +137,9 @@ namespace Pumps
             }
             try
             {
-                ushort ns = (ushort)Server.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
+                ushort ns = (ushort)Context.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
                 NodeState? deviceSet = PredefinedNodes.FindById(NodeId.Create(
-                    Opc.Ua.Di.Objects.DeviceSet, DiNamespaceUri, Server.NamespaceUris));
+                    Opc.Ua.Di.Objects.DeviceSet, DiNamespaceUri, Context.NamespaceUris));
                 if (deviceSet == null)
                 {
                     return;

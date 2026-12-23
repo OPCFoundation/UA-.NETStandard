@@ -412,7 +412,7 @@ namespace Opc.Ua.Server.Tests.Historian
                 ApplicationConfiguration configuration,
                 ILogger logger,
                 params string[] namespaceUris)
-                : base(server, configuration, logger, namespaceUris)
+                : base(server.AsNodeProviderContext(), configuration, logger, namespaceUris)
             {
             }
 
@@ -458,7 +458,7 @@ namespace Opc.Ua.Server.Tests.Historian
                 ApplicationConfiguration configuration,
                 ILogger logger,
                 params string[] namespaceUris)
-                : base(server, configuration, logger, namespaceUris)
+                : base(server.AsNodeProviderContext(), configuration, logger, namespaceUris)
             {
             }
 

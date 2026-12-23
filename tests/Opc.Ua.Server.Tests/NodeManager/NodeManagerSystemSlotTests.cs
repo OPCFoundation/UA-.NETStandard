@@ -114,9 +114,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.SetupGet(value => value.NamespacesUris)
                 .Returns(twoFactories ? [secondUri, firstUri] : [firstUri, firstUri, secondUri]);
-            factory.Setup(value => value.CreateAsync(It.IsAny<IServerInternal>(),
+            factory.Setup(value => value.CreateAsync(It.IsAny<INodeProviderContext>(),
                     It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
-                .Returns((IServerInternal staged, ApplicationConfiguration _, CancellationToken _) =>
+                .Returns((INodeProviderContext staged, ApplicationConfiguration _, CancellationToken _) =>
                 {
                     creationOrder.Add("async");
                     IServerInternal shared = owner!.CurrentInstance;
@@ -142,7 +142,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var secondFactory = new Mock<IAsyncNodeManagerFactory>();
             secondFactory.SetupGet(value => value.NamespacesUris).Returns([firstUri, firstUri]);
             secondFactory.Setup(value => value.CreateAsync(
-                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
+                It.IsAny<INodeProviderContext>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
                 .Returns(() =>
                 {
                     creationOrder.Add("second");
@@ -363,7 +363,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     });
                 var factory = new Mock<IAsyncNodeManagerFactory>();
                 factory.SetupGet(value => value.NamespacesUris).Returns([appUri]);
-                factory.Setup(value => value.CreateAsync(It.IsAny<IServerInternal>(),
+                factory.Setup(value => value.CreateAsync(It.IsAny<INodeProviderContext>(),
                         It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<IAsyncNodeManager>(manager.Object));
                 Registration(
@@ -594,10 +594,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(server.CurrentInstance.IsRunning, Is.False);
                     server.ValidateInitializerRequest(readiness);
                     using var context = new OperationContext(
-                        new RequestHeader(), null, RequestType.Read, RequestLifetime.None)
-                    {
-                        Readiness = readiness.Scope
-                    };
+                        new RequestHeader(), null, RequestType.Read, RequestLifetime.None);
+                    context.Execution.Readiness = readiness.Scope;
                     (ArrayOf<DataValue> values, _) = await server.CurrentInstance.NodeManager.ReadAsync(
                         context, 0, TimestampsToReturn.Both,
                         [new ReadValueId
@@ -610,7 +608,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     var manager = new Mock<IAsyncNodeManager>();
                     manager.Setup(value => value.NamespaceUris).Returns(["urn:Tests:InitialReadiness:Child"]);
                     var factory = new Mock<IAsyncNodeManagerFactory>();
-                    factory.Setup(value => value.CreateAsync(It.IsAny<IServerInternal>(),
+                    factory.Setup(value => value.CreateAsync(It.IsAny<INodeProviderContext>(),
                         It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
                         .ReturnsAsync(manager.Object);
                     LifecycleResult publicationResult1 = await readiness.PublishAsync(
@@ -862,7 +860,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// </summary>
         private sealed class SystemLifetimeServerNodeManager(
             IServerInternal server,
-            ApplicationConfiguration configuration) : ServerNodeManager(server, configuration),
+            ApplicationConfiguration configuration) : ServerNodeManager(server.AsNodeProviderContext(), configuration),
             INodeManagerReadinessInitializer
         {
             /// <summary>

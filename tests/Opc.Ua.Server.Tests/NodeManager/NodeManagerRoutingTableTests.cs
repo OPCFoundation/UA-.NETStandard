@@ -83,7 +83,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             manager.SetupGet(value => value.NamespaceUris).Returns(Array.Empty<string>());
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(value => value.CreateAsync(
-                    It.IsAny<IServerInternal>(),
+                    It.IsAny<INodeProviderContext>(),
                     It.IsAny<ApplicationConfiguration>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<IAsyncNodeManager>(manager.Object));
@@ -317,7 +317,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     manager.SetupGet(value => value.NamespaceUris).Returns(Array.Empty<string>());
                     var factory = new Mock<IAsyncNodeManagerFactory>();
                     factory.Setup(value => value.CreateAsync(
-                            It.IsAny<IServerInternal>(),
+                            It.IsAny<INodeProviderContext>(),
                             It.IsAny<ApplicationConfiguration>(),
                             It.IsAny<CancellationToken>()))
                         .Returns(new ValueTask<IAsyncNodeManager>(manager.Object));
@@ -507,11 +507,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 [prepared], [], _ => BatchNamespaceIndexes,
                 new TypeTable(new NamespaceTable()), (EncodeableFactory)EncodeableFactory.Create());
             using var context = new OperationContext(new RequestHeader(), null, RequestType.Read, RequestLifetime.None);
-            using (context.CaptureRouting(table))
+            using (context.Execution.CaptureRouting(context, table))
             {
                 routes.Reserve();
                 routes.Publish();
-                Assert.That(table.GetDispatchView(context.RoutingSnapshot).NodeManagers, Does.Not.Contain(candidate),
+                Assert.That(table.GetDispatchView(context.Execution.RoutingSnapshot).NodeManagers, Does.Not.Contain(candidate),
                     "An in-flight request must retain the unpublished routing image.");
                 Assert.That(table, Does.Contain(candidate), "Contextless work must use live routes.");
             }
@@ -540,14 +540,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 using var context = new OperationContext(
                     new RequestHeader(), null, RequestType.Read, RequestLifetime.None);
-                context.PinRouting(table);
-                NodeManagerRoutingTable.RoutingSnapshot captured = context.RoutingSnapshot!;
+                context.Execution.PinRouting(table);
+                NodeManagerRoutingTable.RoutingSnapshot captured = context.Execution.RoutingSnapshot!;
                 table.Add(lifecycleManager, AddNamespaceIndexes);
                 if (completeAsynchronously)
                 {
                     await Task.Yield();
                 }
-                Assert.That(context.RoutingSnapshot, Is.SameAs(captured),
+                Assert.That(context.Execution.RoutingSnapshot, Is.SameAs(captured),
                     "The operation must retain its explicit routes.");
                 Assert.That(table.Any(manager => ReferenceEquals(manager, lifecycleManager)), Is.True,
                     "A metadata image must never select dispatch routes.");
@@ -568,8 +568,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             NodeManagerRoutingTable table = CreateTable(out _, out _);
             IAsyncNodeManager added = CreateManager();
             using var context = new OperationContext(new RequestHeader(), null, RequestType.Read, RequestLifetime.None);
-            context.PinRouting(table);
-            using OperationContext.RoutingScope requestRouting = context.CaptureRouting(table);
+            context.Execution.PinRouting(table);
+            using RequestExecutionState.RoutingScope requestRouting = context.Execution.CaptureRouting(context, table);
             var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var published = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             Task<(IAsyncNodeManager[] Routes, NodeManagerRoutingTable.RoutingSnapshot Metadata)> background =
@@ -579,7 +579,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     await published.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
                     using var independent = new OperationContext(
                         new RequestHeader(), null, RequestType.Read, RequestLifetime.None);
-                    return (table.GetDispatchView(independent.RoutingSnapshot).NodeManagers, table.Revision);
+                    return (table.GetDispatchView(independent.Execution.RoutingSnapshot).NodeManagers, table.Revision);
                 }, timeout.Token);
             try
             {
@@ -596,7 +596,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(result.Metadata, Is.SameAs(table.Revision));
                 Assert.That(result.Routes, Does.Contain(added),
                     "The inherited bridge must not select background dispatch routes.");
-                Assert.That(table.GetDispatchView(context.RoutingSnapshot).NodeManagers, Does.Not.Contain(added),
+                Assert.That(table.GetDispatchView(context.Execution.RoutingSnapshot).NodeManagers, Does.Not.Contain(added),
                     "Only the original request explicitly holds its earlier routing view.");
             }
         }
@@ -609,23 +609,23 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             NodeManagerRoutingTable table = CreateTable(out _, out _);
             using var context = new OperationContext(new RequestHeader(), null, RequestType.Read, RequestLifetime.None);
-            context.PinRouting(table);
-            NodeManagerRoutingTable.RoutingSnapshot original = context.RoutingSnapshot!;
+            context.Execution.PinRouting(table);
+            NodeManagerRoutingTable.RoutingSnapshot original = context.Execution.RoutingSnapshot!;
             table.Add(CreateManager(), AddNamespaceIndexes);
-            context.PinRouting(table);
-            Assert.That(context.RoutingSnapshot, Is.SameAs(original), "A later dispatch must not repin the request.");
-            using (context.CaptureRouting(table))
+            context.Execution.PinRouting(table);
+            Assert.That(context.Execution.RoutingSnapshot, Is.SameAs(original), "A later dispatch must not repin the request.");
+            using (context.Execution.CaptureRouting(context, table))
             {
-                Assert.That(context.RoutingSnapshot, Is.SameAs(original));
-                using (context.CaptureRouting(table))
+                Assert.That(context.Execution.RoutingSnapshot, Is.SameAs(original));
+                using (context.Execution.CaptureRouting(context, table))
                 {
-                    Assert.That(context.RoutingSnapshot, Is.SameAs(original));
+                    Assert.That(context.Execution.RoutingSnapshot, Is.SameAs(original));
                 }
-                Assert.That(context.RoutingSnapshot, Is.SameAs(original));
+                Assert.That(context.Execution.RoutingSnapshot, Is.SameAs(original));
             }
-            Assert.That(context.RoutingSnapshot, Is.SameAs(original));
+            Assert.That(context.Execution.RoutingSnapshot, Is.SameAs(original));
             context.Dispose();
-            Assert.That(context.RoutingSnapshot, Is.Null);
+            Assert.That(context.Execution.RoutingSnapshot, Is.Null);
         }
 
         /// <summary>
@@ -645,15 +645,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Task[] calls = Enumerable.Range(0, 16).Select(_ => Task.Run(async () =>
             {
                 await start.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
-                using OperationContext.RoutingScope scope = context.CaptureRouting(table);
-                NodeManagerRoutingTable.RoutingSnapshot captured = context.RoutingSnapshot!;
+                using RequestExecutionState.RoutingScope scope = context.Execution.CaptureRouting(context, table);
+                NodeManagerRoutingTable.RoutingSnapshot captured = context.Execution.RoutingSnapshot!;
                 snapshots.Add(captured);
                 if (Interlocked.Increment(ref count) == 16)
                 {
                     entered.SetResult(true);
                 }
                 await release.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
-                Assert.That(context.RoutingSnapshot, Is.SameAs(captured));
+                Assert.That(context.Execution.RoutingSnapshot, Is.SameAs(captured));
                 scope.Dispose();
                 scope.Dispose();
             }, timeout.Token)).ToArray();
@@ -676,16 +676,16 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
             Assert.That(original.Epoch.ActiveCount, Is.Zero);
             Assert.That(original.Epoch.IsDrained, Is.True);
-            Assert.That(context.RoutingSnapshot, Is.Null);
-            using (context.CaptureRouting(table))
+            Assert.That(context.Execution.RoutingSnapshot, Is.Null);
+            using (context.Execution.CaptureRouting(context, table))
             {
-                Assert.That(context.RoutingSnapshot, Is.SameAs(table.Revision));
+                Assert.That(context.Execution.RoutingSnapshot, Is.SameAs(table.Revision));
                 Assert.That(table.Revision.Epoch.ActiveCount, Is.EqualTo(1));
             }
-            Assert.That(context.RoutingSnapshot, Is.Null);
+            Assert.That(context.Execution.RoutingSnapshot, Is.Null);
             Assert.That(table.Revision.Epoch.ActiveCount, Is.Zero);
-            context.PinRouting(table);
-            Assert.That(context.RoutingSnapshot, Is.SameAs(table.Revision));
+            context.Execution.PinRouting(table);
+            Assert.That(context.Execution.RoutingSnapshot, Is.SameAs(table.Revision));
             Assert.That(table.Revision.Epoch.ActiveCount, Is.EqualTo(1));
             context.Dispose();
             Assert.That(table.Revision.Epoch.ActiveCount, Is.Zero);
@@ -727,19 +727,19 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 cancellation.Cancel();
                 finish.TrySetResult(true);
             }
-            Assert.That(context.RoutingSnapshot, Is.Null);
-            Assert.That(context.HasRoutingPin, Is.False);
+            Assert.That(context.Execution.RoutingSnapshot, Is.Null);
+            Assert.That(context.Execution.HasRoutingPin, Is.False);
             Assert.That(table.Revision.Epoch.ActiveCount, Is.Zero);
-            using (context.CaptureRouting(table))
+            using (context.Execution.CaptureRouting(context, table))
             {
-                Assert.That(context.RoutingSnapshot, Is.SameAs(table.Revision));
+                Assert.That(context.Execution.RoutingSnapshot, Is.SameAs(table.Revision));
             }
             Assert.That(table.Revision.Epoch.ActiveCount, Is.Zero);
 
             async Task FailAsync()
             {
-                using OperationContext.RoutingScope scope = context.CaptureRouting(table);
-                using OperationContext.RoutingScope nested = context.CaptureRouting(table);
+                using RequestExecutionState.RoutingScope scope = context.Execution.CaptureRouting(context, table);
+                using RequestExecutionState.RoutingScope nested = context.Execution.CaptureRouting(context, table);
                 entered.SetResult(true);
                 await finish.Task.WaitAsync(cancellation.Token).ConfigureAwait(false);
                 throw new InvalidOperationException("Borrowed service failed.");
@@ -768,7 +768,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             const int rounds = 5;
             NodeManagerRoutingTable table = CreateTable(out _, out _);
             using var context = new OperationContext(new RequestHeader(), null, RequestType.Read, RequestLifetime.None);
-            context.PinRouting(table);
+            context.Execution.PinRouting(table);
             for (int ii = 0; ii < 3; ii++)
             {
                 MeasureRequestOwnedCaptures(context, table, iterations, out _);
@@ -803,7 +803,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             long started = Stopwatch.GetTimestamp();
             for (int ii = 0; ii < iterations; ii++)
             {
-                context.CaptureRouting(table).Dispose();
+                context.Execution.CaptureRouting(context, table).Dispose();
             }
             elapsed = Stopwatch.GetTimestamp() - started;
             return GC.GetAllocatedBytesForCurrentThread() - before;
@@ -828,7 +828,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     await start.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
                     try
                     {
-                        using OperationContext.RoutingScope scope = context.CaptureRouting(table);
+                        using RequestExecutionState.RoutingScope scope = context.Execution.CaptureRouting(context, table);
                     }
                     catch (ObjectDisposedException) when (dispose)
                     {
@@ -843,17 +843,17 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     }
                     else
                     {
-                        context.PinRouting(table);
+                        context.Execution.PinRouting(table);
                     }
                 }, timeout.Token);
                 start.SetResult(true);
                 await Task.WhenAll(capture, owner).WaitAsync(timeout.Token).ConfigureAwait(false);
                 Assert.That(table.Revision.Epoch.ActiveCount, Is.EqualTo(dispose ? 0 : 1));
                 context.Dispose();
-                Assert.That(context.RoutingSnapshot, Is.Null);
+                Assert.That(context.Execution.RoutingSnapshot, Is.Null);
                 Assert.That(table.Revision.Epoch.ActiveCount, Is.Zero);
-                Assert.That(() => context.CaptureRouting(table), Throws.TypeOf<ObjectDisposedException>());
-                Assert.That(() => context.PinRouting(table), Throws.TypeOf<ObjectDisposedException>());
+                Assert.That(() => context.Execution.CaptureRouting(context, table), Throws.TypeOf<ObjectDisposedException>());
+                Assert.That(() => context.Execution.PinRouting(table), Throws.TypeOf<ObjectDisposedException>());
             }
         }
 
@@ -865,17 +865,17 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             NodeManagerRoutingTable table = CreateTable(out _, out _);
             using var context = new OperationContext(new RequestHeader(), null, RequestType.Read, RequestLifetime.None);
-            context.PinRouting(table);
-            NodeManagerRoutingTable.RoutingSnapshot original = context.RoutingSnapshot!;
+            context.Execution.PinRouting(table);
+            NodeManagerRoutingTable.RoutingSnapshot original = context.Execution.RoutingSnapshot!;
             table.Add(CreateManager(), AddNamespaceIndexes);
-            using (context.CaptureRouting(table))
+            using (context.Execution.CaptureRouting(context, table))
             {
                 context.Dispose();
-                Assert.That(context.RoutingSnapshot, Is.Null);
+                Assert.That(context.Execution.RoutingSnapshot, Is.Null);
             }
-            Assert.That(context.RoutingSnapshot, Is.Null);
+            Assert.That(context.Execution.RoutingSnapshot, Is.Null);
             Assert.That(original.Epoch.ActiveCount, Is.Zero);
-            Assert.That(() => context.CaptureRouting(table), Throws.TypeOf<ObjectDisposedException>());
+            Assert.That(() => context.Execution.CaptureRouting(context, table), Throws.TypeOf<ObjectDisposedException>());
         }
 
         /// <summary>
@@ -907,10 +907,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     return;
                 }
                 installCohort = false;
-                using OperationContext.RoutingScope scope = context!.CaptureRouting(table);
+                using RequestExecutionState.RoutingScope scope = context!.Execution.CaptureRouting(context!, table);
                 if (upgradeBeforeDisposal)
                 {
-                    context.PinRouting(table);
+                    context.Execution.PinRouting(table);
                 }
             }, RequestLifetime.None);
             using (context)
@@ -919,15 +919,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     context.Dispose();
                     Assert.That(snapshot.Epoch.ActiveCount, Is.Zero);
-                    Assert.That(() => context.CaptureRouting(table), Throws.TypeOf<ObjectDisposedException>(),
+                    Assert.That(() => context.Execution.CaptureRouting(context, table), Throws.TypeOf<ObjectDisposedException>(),
                         "A stale ordinary release must revoke the installed cohort, not bypass it.");
                 }
                 else
                 {
-                    context.PinRouting(table);
-                    using (context.CaptureRouting(table))
+                    context.Execution.PinRouting(table);
+                    using (context.Execution.CaptureRouting(context, table))
                     {
-                        Assert.That(context.RoutingSnapshot, Is.SameAs(snapshot));
+                        Assert.That(context.Execution.RoutingSnapshot, Is.SameAs(snapshot));
                         Assert.That(snapshot.Epoch.ActiveCount, Is.EqualTo(1),
                             "A stale ordinary pin must not acquire outside the installed cohort.");
                     }

@@ -238,7 +238,7 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
         private sealed class PortFreeRuntimeOwner : DiNodeManager
         {
             internal PortFreeRuntimeOwner(IServerInternal server, bool loadCommon)
-                : base(server, new ApplicationConfiguration { ApplicationUri = "urn:plastics-runtime-tests:instances" })
+                : base(server.AsNodeProviderContext(), new ApplicationConfiguration { ApplicationUri = "urn:plastics-runtime-tests:instances" })
             {
                 if (loadCommon)
                 {

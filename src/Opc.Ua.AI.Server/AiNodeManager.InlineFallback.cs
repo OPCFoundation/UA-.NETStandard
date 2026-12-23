@@ -204,8 +204,7 @@ namespace Opc.Ua.AI.Server
         private bool IsCurrentFallbackSession(OperationContext operation)
         {
             return HasCurrentInlineIdentity(operation) && operation.Session is { HasExpired: false } session &&
-                Server is IServerInternal host &&
-                SessionManager.ContainsRegisteredSession(host.SessionManager, session);
+                SessionManager.ContainsRegisteredSession(Context.Services.SessionManager, session);
         }
 
         private bool HasExactFallbackLink(DeploymentState primary, DeploymentState target)
@@ -253,7 +252,7 @@ namespace Opc.Ua.AI.Server
             foreach (IReference reference in references)
             {
                 if (reference.IsInverse != inverse ||
-                    (reference.ReferenceTypeId != type && !Server.TypeTree.IsTypeOf(reference.ReferenceTypeId, type)))
+                    (reference.ReferenceTypeId != type && !Context.TypeTree.IsTypeOf(reference.ReferenceTypeId, type)))
                 {
                     continue;
                 }

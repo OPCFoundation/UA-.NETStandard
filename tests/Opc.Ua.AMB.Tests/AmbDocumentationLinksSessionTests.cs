@@ -58,7 +58,7 @@ namespace Opc.Ua.AMB.Tests
                 new Uri(server.EndpointUrl),
                 SecurityPolicies.None).ConfigureAwait(false);
             ushort ns = (ushort)session.NamespaceUris.GetIndex(
-                server.Server.NamespaceUris.GetString(server.Manager.InstanceNamespaceIndex)!);
+                server.Context.NamespaceUris.GetString(server.Manager.InstanceNamespaceIndex)!);
 
             CallMethodResult added = await CallAsync(
                 session,

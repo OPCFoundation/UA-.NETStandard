@@ -49,7 +49,7 @@ namespace Opc.Ua.Server
             {
                 throw new ArgumentNullException(nameof(manager));
             }
-            return context?.RoutingSnapshot is { } snapshot
+            return context?.Execution.RoutingSnapshot is { } snapshot
                 ? snapshot.VisibleNodeManagers
                 : manager.AsyncNodeManagers.ToArrayOf();
         }
@@ -74,7 +74,7 @@ namespace Opc.Ua.Server
             {
                 throw new ArgumentNullException(nameof(owner));
             }
-            if (context?.RoutingSnapshot is not { } snapshot)
+            if (context?.Execution.RoutingSnapshot is not { } snapshot)
             {
                 return source.GetReadImage(owner);
             }

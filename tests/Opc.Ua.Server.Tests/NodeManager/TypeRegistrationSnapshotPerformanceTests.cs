@@ -165,10 +165,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IAsyncNodeManager manager = new Mock<IAsyncNodeManager>().Object;
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(value => value.CreateAsync(
-                    It.IsAny<IServerInternal>(),
+                    It.IsAny<INodeProviderContext>(),
                     It.IsAny<ApplicationConfiguration>(),
                     It.IsAny<CancellationToken>()))
-                .Returns((IServerInternal candidate, ApplicationConfiguration _, CancellationToken _) =>
+                .Returns((INodeProviderContext candidate, ApplicationConfiguration _, CancellationToken _) =>
                 {
                     candidate.TypeTree.AddSubtype(new NodeId(typeId), NodeId.Null);
                     return new ValueTask<IAsyncNodeManager>(manager);

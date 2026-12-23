@@ -476,7 +476,9 @@ in the provider and is exposed with the MachineTool-qualified browse name.
 An absent directory or inadequate materialization limits fail setup.
 
 The provider owns storage and access decisions. Operation flags and
-`MaxEntries`/`MaxDepth` bound the shared directory binding. Anonymous sessions
+`MaxEntries`/`MaxDepth` bound the shared directory binding, and `MaxFileSize`,
+`MaxTotalBytes` and `MaxTotalEntries` bound
+[what clients can store in it](FileSystemClient.md). Anonymous sessions
 cannot modify the bound directory unless
 `FileDirectoryBindingOptions.AllowAnonymousWrite` is set. The runtime owns
 materialized nodes and session-bound file handles, not the application-supplied

@@ -52,7 +52,10 @@ namespace Opc.Ua.AI.Tests
         public static async Task<AINodeManager> CreateAsync(AIServiceDefinition definition)
         {
 #pragma warning disable CA2000 // the caller disposes the node manager
-            var manager = new AINodeManager(CreateServer().Object, null!, definition);
+            var manager = new AINodeManager(
+                CreateServer().Object.AsNodeProviderContext(),
+                null!,
+                definition);
 #pragma warning restore CA2000
 
             await manager

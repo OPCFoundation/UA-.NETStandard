@@ -1041,7 +1041,7 @@ namespace Opc.Ua.WotCon.Tests
             /// <param name="configuration">The application configuration.</param>
             /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
             public ValueTask<Ua.Server.IAsyncNodeManager> CreateAsync(
-                Ua.Server.IServerInternal server,
+                Ua.Server.INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
@@ -1074,7 +1074,7 @@ namespace Opc.Ua.WotCon.Tests
             /// <param name="configuration">The application configuration.</param>
             /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
             public ValueTask<Ua.Server.IAsyncNodeManager> CreateAsync(
-                Ua.Server.IServerInternal server,
+                Ua.Server.INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {

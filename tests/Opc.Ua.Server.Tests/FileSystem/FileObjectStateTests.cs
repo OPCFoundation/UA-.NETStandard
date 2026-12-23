@@ -41,7 +41,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
             Mock<IServerInternal> mockServer = DeterministicServerMock.Create(out _);
             mockServer.Setup(s => s.Telemetry).Returns(m_telemetry);
             var provider = new PhysicalFileSystemProvider(m_root, "TestMount");
-            m_manager = new FileSystemNodeManager(mockServer.Object, new ApplicationConfiguration(), provider);
+            m_manager = new FileSystemNodeManager(mockServer.Object.AsNodeProviderContext(), new ApplicationConfiguration(), provider);
             m_sessionId = new NodeId("file-session", 0);
             m_session = CreateSession(m_sessionId);
             m_context = m_manager.SystemContext.Copy(m_session.Object);

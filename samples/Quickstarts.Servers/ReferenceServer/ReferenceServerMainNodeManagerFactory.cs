@@ -28,7 +28,7 @@ namespace Quickstarts.ReferenceServer
         public IServerNodeManager CreateServerNodeManager()
         {
             return new ReferenceServerSystemNodeManager(
-                m_server, m_applicationConfiguration, m_serverConfigurationOptions);
+                m_server.AsNodeProviderContext(), m_applicationConfiguration, m_serverConfigurationOptions);
         }
 
 

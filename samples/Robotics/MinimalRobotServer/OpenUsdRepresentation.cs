@@ -32,7 +32,7 @@ namespace Robotics
         {
             try
             {
-                ushort ns = (ushort)Server.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
+                ushort ns = (ushort)Context.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
 
                 OpenUsdRootState root = SystemContext.CreateInstanceOfOpenUsdRootType(
                     null!, new QualifiedName("OpenUSD", ns));
@@ -167,7 +167,7 @@ namespace Robotics
                     false,
                     m_openUsdRoot.NodeId)
             };
-            await Server.NodeManager.AddReferencesAsync(
+            await Context.AddressSpace.AddReferencesAsync(
                 Opc.Ua.ObjectIds.Server,
                 references,
                 cancellationToken).ConfigureAwait(false);

@@ -850,7 +850,7 @@ namespace Opc.Ua.Machinery.Tests
 
         private ushort NamespaceIndex(string namespaceUri)
         {
-            return (ushort)m_fixture!.Manager.Server.NamespaceUris.GetIndex(namespaceUri);
+            return (ushort)m_fixture!.Manager.Context.NamespaceUris.GetIndex(namespaceUri);
         }
 
         [Test]
@@ -1180,7 +1180,7 @@ namespace Opc.Ua.Machinery.Tests
                 Is.EqualTo(NodeId.Create(
                     Opc.Ua.Machinery.Result.ObjectTypes.ResultReadyEventType,
                     Opc.Ua.Machinery.Result.Namespaces.MachineryResult,
-                    m_fixture.Manager.Server.NamespaceUris)));
+                    m_fixture.Manager.Context.NamespaceUris)));
             Assert.That(
                 concrete.NodeId.NamespaceIndex,
                 Is.EqualTo(m_fixture.Manager.MachineryInstanceNamespaceIndex));

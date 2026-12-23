@@ -1113,7 +1113,7 @@ namespace Opc.Ua.Machinery.Tests
             var inner = new InMemoryMachineryResultStore();
             var store = new ReadOnlyStore(inner);
             using var manager = new MachineryResultNodeManager(
-                m_fixture!.Server.CurrentInstance,
+                m_fixture!.Server.CurrentInstance.AsNodeProviderContext(),
                 m_fixture.Configuration,
                 new MachineryResultServerOptions
                 {

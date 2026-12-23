@@ -659,7 +659,7 @@ namespace Opc.Ua.LADS.Tests.Server
                 }).ConfigureAwait(false);
             ILadsDevice restored = await second.DeviceAsync().ConfigureAwait(false);
             Assert.That(restored.NodeId.NamespaceIndex, Is.Not.EqualTo(firstIndex));
-            Assert.That(second.Server.NamespaceUris.GetString(restored.NodeId.NamespaceIndex), Is.EqualTo(ownerUri));
+            Assert.That(second.Context.NamespaceUris.GetString(restored.NodeId.NamespaceIndex), Is.EqualTo(ownerUri));
             Assert.That(restored.GetFunctionalUnit(LadsIncubator.UnitName).Programs!.Results[0].RunId,
                 Is.EqualTo(runId));
             Assert.That(restored.OperationCycleCounter, Is.EqualTo(1));

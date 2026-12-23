@@ -47,7 +47,7 @@ namespace Alarms
         {
             // Create an alarm and trigger name - Create a base method for creating the trigger, just provide the name
 
-            m_alarm ??= new AlarmConditionState(m_alarmNodeManager.Server.Telemetry, m_parent);
+            m_alarm ??= new AlarmConditionState(m_alarmNodeManager.Context.Telemetry, m_parent);
 
             AlarmConditionState alarm = GetAlarm();
 

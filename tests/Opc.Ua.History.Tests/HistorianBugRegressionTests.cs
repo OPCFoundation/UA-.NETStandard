@@ -510,12 +510,12 @@ namespace Opc.Ua.History.Tests
 
             /// <inheritdoc/>
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
                 return new ValueTask<IAsyncNodeManager>(
-                    new HistoryRegressionNodeManager(server, configuration, m_streamingProvider, m_retentionClock));
+                    new HistoryRegressionNodeManager(server.GetServer(), configuration, m_streamingProvider, m_retentionClock));
             }
 
             /// <summary>
@@ -538,7 +538,7 @@ namespace Opc.Ua.History.Tests
                 ApplicationConfiguration configuration,
                 StreamingPageProvider streamingProvider,
                 TimeProvider retentionClock)
-                : base(server, configuration, kNamespaceUri)
+                : base(server.AsNodeProviderContext(), configuration, kNamespaceUri)
             {
                 m_streamingProvider = streamingProvider;
                 m_retentionProvider = new InMemoryHistorianProvider(new InMemoryHistorianOptions(), retentionClock);
@@ -1045,13 +1045,13 @@ namespace Opc.Ua.History.Tests
             public ArrayOf<string> NamespacesUris => [namespaceUri];
 
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 return new ValueTask<IAsyncNodeManager>(
-                    new FluentHistorianRegressionNodeManager(server, configuration, namespaceUri, state));
+                    new FluentHistorianRegressionNodeManager(server.GetServer(), configuration, namespaceUri, state));
             }
         }
 
@@ -1062,14 +1062,14 @@ namespace Opc.Ua.History.Tests
             public ArrayOf<string> NamespacesUris => [namespaceUri];
 
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 return new ValueTask<IAsyncNodeManager>(
                     new PlainFluentHistorianRegressionNodeManager(
-                        server, configuration, namespaceUri, state));
+                        server.GetServer(), configuration, namespaceUri, state));
             }
         }
 
@@ -1078,7 +1078,7 @@ namespace Opc.Ua.History.Tests
             ApplicationConfiguration configuration,
             string namespaceUri,
             FluentHistorianManagerState state)
-            : FluentNodeManagerBase(server, configuration, namespaceUri)
+            : FluentNodeManagerBase(server.AsNodeProviderContext(), configuration, namespaceUri)
         {
             protected override ValueTask ConfigureAsync(
                 INodeManagerBuilder builder,
@@ -1097,7 +1097,7 @@ namespace Opc.Ua.History.Tests
             ApplicationConfiguration configuration,
             string namespaceUri,
             FluentHistorianManagerState state)
-            : FluentNodeManagerBase(server, configuration, namespaceUri),
+            : FluentNodeManagerBase(server.AsNodeProviderContext(), configuration, namespaceUri),
                 INodeManagerReadinessNotification,
                 INodeManagerReloadParticipant
         {

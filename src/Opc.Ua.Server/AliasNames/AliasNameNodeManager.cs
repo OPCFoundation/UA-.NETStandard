@@ -72,7 +72,7 @@ namespace Opc.Ua.Server.AliasNames
         /// <param name="options">Optional tunables; defaults applied
         /// when <c>null</c>.</param>
         public AliasNameNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             IAliasNameStore store,
             AliasNameNodeManagerOptions? options = null)

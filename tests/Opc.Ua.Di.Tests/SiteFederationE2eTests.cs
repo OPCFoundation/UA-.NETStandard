@@ -681,7 +681,7 @@ namespace Opc.Ua.Di.Tests
             public ArrayOf<string> NamespacesUris => NamespacesFor(observations);
 
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server, ApplicationConfiguration configuration,
+                INodeProviderContext server, ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
                 return new ValueTask<IAsyncNodeManager>(new RemoteDeviceManager(server, configuration, observations));
@@ -689,7 +689,7 @@ namespace Opc.Ua.Di.Tests
         }
 
         private sealed class RemoteDeviceManager(
-            IServerInternal server, ApplicationConfiguration configuration, DeviceObservations observations) :
+            INodeProviderContext server, ApplicationConfiguration configuration, DeviceObservations observations) :
             FluentNodeManagerBase(server, configuration, NamespacesFor(observations))
         {
             protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
@@ -711,7 +711,7 @@ namespace Opc.Ua.Di.Tests
                 AddressSpaceActivationContext activation,
                 CancellationToken cancellationToken)
             {
-                ushort ns = (ushort)Server.NamespaceUris.GetIndex(OpenUsd.Namespaces.OpenUSD);
+                ushort ns = (ushort)Context.NamespaceUris.GetIndex(OpenUsd.Namespaces.OpenUSD);
                 OpenUsdRootState root = SystemContext.CreateInstanceOfOpenUsdRootType(
                     null!, new QualifiedName("OpenUSD", ns));
                 root.NodeId = new NodeId("FederationRoot", ns);
@@ -769,7 +769,7 @@ namespace Opc.Ua.Di.Tests
             }
 
             private NodeId InNamespace(string name, string uri) =>
-                new(name, (ushort)Server.NamespaceUris.GetIndex(uri));
+                new(name, (ushort)Context.NamespaceUris.GetIndex(uri));
 
             private async Task AddTypeAsync(string uri, string name, NodeId parent, CancellationToken ct)
             {
@@ -914,7 +914,7 @@ namespace Opc.Ua.Di.Tests
                 string name, OpenUsdStageState stage, FolderState registry, ushort ns, bool selected,
                 CancellationToken ct)
             {
-                ushort instances = (ushort)Server.NamespaceUris.GetIndex(ComponentNamespace);
+                ushort instances = (ushort)Context.NamespaceUris.GetIndex(ComponentNamespace);
                 var owner = new BaseObjectState(null)
                 {
                     NodeId = new NodeId(name, instances),

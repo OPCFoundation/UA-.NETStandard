@@ -186,6 +186,8 @@
                     <xs:element name="MaxDurableSubscriptionLifetimeInHours" type="xs:int" minOccurs="0" />
                     <xs:element name="MinTransportErrorDelay" type="xs:int" minOccurs="0" />
                     <xs:element name="MaxTransportErrorDelay" type="xs:int" minOccurs="0" />
+                    <xs:element name="MaxEventQueueMemoryPerSubscription" type="xs:long" minOccurs="0" />
+                    <xs:element name="MaxEventQueueMemory" type="xs:long" minOccurs="0" />
                 </xs:sequence>
             </xs:extension>
         </xs:complexContent>

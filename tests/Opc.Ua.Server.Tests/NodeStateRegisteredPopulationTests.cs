@@ -169,7 +169,7 @@ namespace Opc.Ua.Server.Tests
             }
 
             private PopulationManager(IServerInternal server)
-                : base(server, "urn:memory:registered")
+                : base(server.AsNodeProviderContext(), "urn:memory:registered")
             {
                 TestServer = server;
             }

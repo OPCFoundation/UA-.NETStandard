@@ -655,4 +655,100 @@ namespace Opc.Ua.Core.Security.Tests
         private readonly string[] m_offered;
         private readonly string m_requested;
     }
+
+    /// <summary>
+    /// A server whose SecureChannels are used up makes room for new channels by
+    /// closing channels without a Session. Channels with a Session stay open.
+    /// </summary>
+    [TestFixture]
+    [Category("Conformance")]
+    [Category("Security")]
+    public class SecureChannelLimitComplianceTests : TestFixture
+    {
+        private const int kMaxSessionCount = 5;
+
+        /// <summary>
+        /// One channel more than Sessions, and the two connections the server
+        /// reserves for bootstrap and reconnect.
+        /// </summary>
+        private const int kMaxChannelCount = kMaxSessionCount + 1 + 2;
+
+        protected override void ConfigureServer(ApplicationConfiguration configuration)
+        {
+            configuration.ServerConfiguration!.MaxChannelCount = kMaxChannelCount;
+            configuration.ServerConfiguration.MaxSessionCount = kMaxSessionCount;
+        }
+
+        /// <summary>
+        /// All channels but one have an activated Session. Opening five more
+        /// channels without a Session succeeds, and every Session keeps working
+        /// on the channel it was created on.
+        /// </summary>
+        [TestCase(SecurityPolicies.Basic128Rsa15)]
+        [TestCase(SecurityPolicies.Basic256)]
+        [TestCase(SecurityPolicies.Aes128_Sha256_RsaOaep)]
+        [TestCase(SecurityPolicies.Aes256_Sha256_RsaPss)]
+        [Property("Compliance", "Security Basic 128Rsa15 | 005")]
+        [Property("Compliance", "Security Basic 256 | 005")]
+        [Property("Compliance", "Security Aes128 Sha256 | 005")]
+        [Property("Compliance", "Security Aes256 Sha256 | 005")]
+        public async Task ChannelsWithASessionSurviveNewChannelsAsync(string policyUri)
+        {
+            ArrayOf<EndpointDescription> endpoints = await ClientFixture.GetEndpointsAsync(ServerUrl).ConfigureAwait(false);
+            EndpointDescription endpoint = SecurityTransportComplianceTests.FindEndpoint(
+                endpoints, policyUri, MessageSecurityMode.SignAndEncrypt)!;
+            Assert.That(endpoint, Is.Not.Null, policyUri);
+            var configuration = EndpointConfiguration.Create(ClientFixture.Config);
+            configuration.OperationTimeout = ClientFixture.OperationTimeout;
+
+            var sessions = new List<ISession>();
+            var channels = new List<ITransportChannel>();
+            try
+            {
+                // the fixture has the first Session
+                while (sessions.Count < kMaxSessionCount - 1)
+                {
+                    sessions.Add(await ClientFixture.ConnectAsync(
+                        new ConfiguredEndpoint(null, endpoint, configuration),
+                        new UserIdentity()).ConfigureAwait(false));
+                }
+                Dictionary<NodeId, string> before = GetChannelsOfSessions();
+                Assert.That(before, Has.Count.EqualTo(kMaxSessionCount));
+
+                for (int ii = 0; ii < 1 + 5; ii++)
+                {
+                    channels.Add(await ClientFixture.CreateChannelAsync(
+                        new ConfiguredEndpoint(null, endpoint, configuration),
+                        updateBeforeConnect: false).ConfigureAwait(false));
+                }
+
+                foreach (ISession session in sessions.Append(Session))
+                {
+                    DataValue state = await session.ReadValueAsync(
+                        VariableIds.Server_ServerStatus_State).ConfigureAwait(false);
+                    Assert.That(StatusCode.IsGood(state.StatusCode), Is.True, state.StatusCode.ToString());
+                }
+                // a client that lost its channel would have reconnected on another one
+                Assert.That(GetChannelsOfSessions(), Is.EquivalentTo(before));
+            }
+            finally
+            {
+                foreach (ISession session in sessions)
+                {
+                    await session.CloseAsync(5000, true).ConfigureAwait(false);
+                    session.Dispose();
+                }
+                foreach (ITransportChannel channel in channels)
+                {
+                    channel.Dispose();
+                }
+            }
+        }
+
+        private Dictionary<NodeId, string> GetChannelsOfSessions()
+        {
+            return ReferenceServer.CurrentInstance!.SessionManager.GetSessions()
+                .ToDictionary(session => session.Id, session => session.SecureChannelId);
+        }
+    }
 }

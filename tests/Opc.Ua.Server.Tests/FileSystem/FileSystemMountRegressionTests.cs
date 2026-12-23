@@ -124,6 +124,10 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 ? FileSystemNodeId.BuildDirectory(providerPath, manager.NamespaceIndex)
                 : FileSystemNodeId.BuildFile(providerPath, manager.NamespaceIndex);
             const string TargetPath = "destination/nested/renamed.txt";
+            provider.Setup(p => p.GetEntryAsync("destination/nested", It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<FileSystemEntry?>(new FileSystemEntry(
+                    "destination/nested", "nested", true, 0, true,
+                    new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), string.Empty)));
 
             if (operation == "delete")
             {
@@ -386,7 +390,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
         {
             Mock<IServerInternal> server = DeterministicServerMock.Create(out _);
             server.SetupGet(s => s.Telemetry).Returns(NUnitTelemetryContext.Create());
-            return new FileSystemNodeManager(server.Object, new ApplicationConfiguration(), provider);
+            return new FileSystemNodeManager(server.Object.AsNodeProviderContext(), new ApplicationConfiguration(), provider);
         }
 
         /// <summary>

@@ -2232,7 +2232,7 @@ namespace Opc.Ua.Robotics.Server.Tests
                 IServerInternal server,
                 ApplicationConfiguration configuration)
                 : base(
-                    server,
+                    server.AsNodeProviderContext(),
                     configuration,
                     Opc.Ua.IA.Namespaces.IA,
                     Robotics.Namespaces.Robotics,
@@ -2365,7 +2365,7 @@ namespace Opc.Ua.Robotics.Server.Tests
                 IServerInternal server,
                 ApplicationConfiguration configuration)
                 : base(
-                    server,
+                    server.AsNodeProviderContext(),
                     configuration,
                     Opc.Ua.IA.Namespaces.IA,
                     Robotics.Namespaces.Robotics,
@@ -2396,7 +2396,7 @@ namespace Opc.Ua.Robotics.Server.Tests
                 IServerInternal server,
                 ApplicationConfiguration configuration)
                 : base(
-                    server,
+                    server.AsNodeProviderContext(),
                     configuration,
                     Opc.Ua.IA.Namespaces.IA,
                     Robotics.Namespaces.Robotics,

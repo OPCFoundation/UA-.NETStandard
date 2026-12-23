@@ -69,10 +69,10 @@ namespace Opc.Ua.MachineTool.Server
         /// </summary>
         private ValueTask PublishConformanceAsync(CancellationToken cancellationToken)
         {
-            return m_context.Manager.Server is IConformanceUnitsManagerProvider
+            return m_context.Manager.Context.Services.GetService<IConformanceUnitsManagerProvider>() is
             {
                 ConformanceUnitsManager: { } catalog
-            } && m_context.Manager.Server.CurrentState != ServerState.Shutdown
+            } && m_context.Manager.Context.CurrentState != ServerState.Shutdown
                 ? catalog.PublishAsync(cancellationToken)
                 : default;
         }

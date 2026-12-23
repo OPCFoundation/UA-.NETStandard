@@ -33,7 +33,7 @@ namespace Opc.Ua.Vision.Server
         /// Creates a standalone Vision node manager loading only the
         /// built-in model provider.
         /// </summary>
-        public VisionNodeManager(IServerInternal server, ApplicationConfiguration configuration)
+        public VisionNodeManager(INodeProviderContext server, ApplicationConfiguration configuration)
             : this(
                 server,
                 configuration,
@@ -46,7 +46,7 @@ namespace Opc.Ua.Vision.Server
         /// Creates a Vision node manager with explicit services.
         /// </summary>
         public VisionNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             ArrayOf<IVisionModelProvider> providers,
             VisionServerOptions options,
@@ -136,8 +136,9 @@ namespace Opc.Ua.Vision.Server
             configure(context);
             await context.FlushPendingRegistrationsAsync(cancellationToken).ConfigureAwait(false);
             RefreshServerProfiles();
-            if (Server is IConformanceUnitsManagerProvider { ConformanceUnitsManager: { } catalog } &&
-                Server.CurrentState != ServerState.Shutdown)
+            if (Context.Services.GetService<IConformanceUnitsManagerProvider>()
+                    is { ConformanceUnitsManager: { } catalog } &&
+                Context.CurrentState != ServerState.Shutdown)
             {
                 await catalog.PublishAsync(cancellationToken).ConfigureAwait(false);
             }
@@ -419,7 +420,7 @@ namespace Opc.Ua.Vision.Server
         {
             var browseName = new QualifiedName("Vision", GetVisionNamespaceIndex(SystemContext));
             VisionRootState root = SystemContext.CreateInstanceOfVisionRootType(
-                Server.ServerObject,
+                Context.ServerObject,
                 browseName);
             root.ReferenceTypeId = ReferenceTypeIds.HasComponent;
             root.CreateOrReplaceSensors(SystemContext, null);

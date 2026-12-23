@@ -115,6 +115,7 @@ Every other row concerns servers.
 | A variable has one value source, a method one call binding | sets `OnSimpleReadValue`, `OnReadValue`, `OnWriteValue` (or their `…Async` forms), `OnCallMethod`, `OnCallMethod2[Async]`, or the generated `OnCall` / `OnCallAsync` of a method state | [Variable value sources and method binding](#variable-value-sources-and-method-binding) |
 | Node managers describe their address space in `DefineAddressSpace` and edit it through `AddressSpace` | overrides `CreateAddressSpaceAsync`, `LoadPredefinedNodesAsync` or `AddBehaviourToPredefinedNodeAsync`, calls `AddPredefinedNodeAsync`, `AddNodeAsync`, `CreateNodeAsync` or `DeleteNodeAsync`, or implements `IPredefinedNodeSubtypeReplacer` | [Declarative address space build](migrate/2.1/node-managers.md#declarative-address-space-build-and-the-address-space-editor) |
 | References to nodes of other node managers are declared in an `ExternalReferences` set | implements `IAsyncNodeManager` directly, overrides `AddReferencesAsync` of a node manager, mocks either, or calls `MasterNodeManager.CreateExternalReference` | [References across node managers](migrate/2.1/node-managers.md#references-across-node-managers) |
+| Node managers receive an `INodeProviderContext` instead of `IServerInternal` | implements `IAsyncNodeManagerFactory`, constructs or derives from a node manager, or uses `manager.Server` | [Provider context](migrate/2.1/node-managers.md#provider-context) |
 | One `ServerNodeManager` replaces `CoreNodeManager`, `DiagnosticsNodeManager` and `ConfigurationNodeManager` | subclasses or calls those managers, serves nodes in namespace 1 without registering it, or mocks `IServerInternal` | [One ServerNodeManager](#one-servernodemanager-replaces-the-system-node-managers) |
 | A custom master handle lookup is an explicit opt-in | overrides `MasterNodeManager.GetManagerHandleAsync` | [Custom handle lookup](#custom-handle-lookup-on-the-master-node-manager) |
 | The server `MonitoredItem` is split into data-change and event items | creates, subclasses, implements or mocks server monitored items, or overrides `OnMonitoredItemAttachedAsync` / `OnMonitoredItemDetachedAsync` | [Server monitored items](#server-monitored-items) |
@@ -481,6 +482,13 @@ uses the replacements:
   `IAsyncNodeManager` that wraps another manager no longer shares that
   manager's generation, cleanup or monitored-item ownership through
   `SyncNodeManager`; it is a separate manager.
+- **File system storage limits.** A mounted or bound file system now limits
+  the size of a file (256 MiB), its total size (1 GiB) and its number of
+  entries (10,000). Set `MaxFileSize`, `MaxTotalBytes` and
+  `MaxTotalEntries` for larger mounts, or zero for no limit. See
+  [File System Client](FileSystemClient.md). To configure a mount, use
+  `AddFileSystem(provider, configure)`; a `FileSystemNodeManagerFactory` that
+  replaces the registered one in the service collection is no longer used.
 - **Nonce length.** The process-wide minimum nonce length is fixed at 32
   bytes; set `SecurityConfiguration.NonceLength` per application instead.
 - **CRL issuer checks.** Before calling `X509CRL.IsRevoked(certificate)`,
@@ -508,6 +516,13 @@ uses the replacements:
   no event reports `Bad_NoData` for the node instead of `Bad_NoEntryExists`; the
   result of each event id stays `Bad_NoEntryExists`. A custom
   `IHistorianDataProvider.DeleteRawAsync` should return `Bad_NoData` as well.
+- **Event queue memory.** The events queued for monitored items are limited to
+  64 MB per subscription and 512 MB for the server
+  (`ServerConfiguration.MaxEventQueueMemoryPerSubscription` and
+  `MaxEventQueueMemory`, `0` for no limit). Beyond that, events are discarded
+  and reported as an event queue overflow, even when a queue holds fewer events
+  than its revised queue size. Durable subscriptions are not limited. See
+  [Server scalability](ServerScalability.md#configuration).
 - **XML decoder.** `XmlDecoder.Options` is fixed at construction.
 - **JSON.** `NodeId`, `ExpandedNodeId`, `ExtensionObject` and `Variant` no longer
   carry a `[JsonConstructor]`: it was on the removed `object` constructors.
@@ -653,7 +668,7 @@ and return it from an `IMainNodeManagerFactory`:
 ```csharp
 public sealed class MyServerNodeManager : ServerNodeManager
 {
-    public MyServerNodeManager(IServerInternal server, ApplicationConfiguration configuration)
+    public MyServerNodeManager(INodeProviderContext server, ApplicationConfiguration configuration)
         : base(
               server,
               configuration,
@@ -670,7 +685,7 @@ public sealed class MyMainNodeManagerFactory(ApplicationConfiguration configurat
 {
     public IServerNodeManager CreateServerNodeManager()
     {
-        return new MyServerNodeManager(server, configuration);
+        return new MyServerNodeManager(server.AsNodeProviderContext(), configuration);
     }
 }
 

@@ -51,14 +51,15 @@ namespace Opc.Ua.Vision.Server
         /// <summary>
         /// Applies the advertised and effective server ByteString caps without enlarging the endpoint cap.
         /// </summary>
-        internal static uint BoundInlineClipSize(uint endpointLimit, IServerInternal? server)
+        internal static uint BoundInlineClipSize(
+            uint endpointLimit, ServerObjectState? serverObject, IServiceMessageContext? messageContext)
         {
-            uint advertised = server?.ServerObject?.ServerCapabilities?.MaxByteStringLength?.Value ?? 0;
+            uint advertised = serverObject?.ServerCapabilities?.MaxByteStringLength?.Value ?? 0;
             if (advertised > 0)
             {
                 endpointLimit = Math.Min(endpointLimit, advertised);
             }
-            int encoding = server?.MessageContext?.MaxByteStringLength ?? 0;
+            int encoding = messageContext?.MaxByteStringLength ?? 0;
             return encoding > 0 ? Math.Min(endpointLimit, (uint)encoding) : endpointLimit;
         }
 
@@ -311,7 +312,9 @@ namespace Opc.Ua.Vision.Server
                 {
                     return new GetClipMethodStateResult { ServiceResult = status };
                 }
-                uint inlineLimit = BoundInlineClipSize(clipEndpoint.MaxInlineClipSize?.Value ?? 0, context.Server);
+                IServerInternal? server = context.Server;
+                uint inlineLimit = BoundInlineClipSize(clipEndpoint.MaxInlineClipSize?.Value ?? 0,
+                    server?.ServerObject, server?.MessageContext);
                 bool requestProviderBytes = requestInline && inlineLimit != 0;
                 try
                 {

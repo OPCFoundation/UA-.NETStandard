@@ -15,7 +15,7 @@ namespace Opc.Ua.AI.Server
     public sealed partial class AINodeManager
     {
         private TimeProvider InlineHoldLastClock =>
-            (Server as ITimeProviderProvider)?.TimeProvider ?? TimeProvider.System;
+            Context.TimeProvider;
 
         private IHoldLastInlineInferenceBackend? InlineHoldLastProvider(AIInferenceBinding binding)
         {

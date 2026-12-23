@@ -57,7 +57,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
 
         /// <inheritdoc/>
         public ValueTask<IAsyncNodeManager> CreateAsync(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken = default)
         {
@@ -79,7 +79,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
         /// Creates a generation-local node manager for the configured runtime.
         /// </summary>
         private ProvisionableDeviceNodeManager CreateManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             ProvisionableDeviceNodeManager? predecessor = null)
         {
@@ -218,7 +218,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             /// Creates the namespace-specific manager for one provisionable device.
             /// </summary>
             public ProvisionableDeviceNodeManager(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 IProvisionableDeviceRuntime runtime,
                 IProvisionableDeviceApplicationsProvider? applicationsProvider,
@@ -237,7 +237,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 m_softwareUpdates = softwareUpdates;
                 m_managementConfiguration = configuration;
                 m_predecessor = predecessor;
-                m_calls = new DeviceCalls(this, server, runtime, predecessor?.Singleton);
+                m_calls = new DeviceCalls(this, server.GetServer(), runtime, predecessor?.Singleton);
             }
 
             /// <inheritdoc/>

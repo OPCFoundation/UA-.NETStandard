@@ -62,7 +62,7 @@ namespace Opc.Ua.AI.Server
         /// <param name="definition">Admitted provider and deployment bindings.</param>
         /// <param name="logger">Where diagnostics go.</param>
         public AINodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             AIServiceDefinition definition,
             ILogger<AINodeManager>? logger = null)
@@ -74,7 +74,7 @@ namespace Opc.Ua.AI.Server
         /// Creates the node manager with an optional application-owned local Dataset publication.
         /// </summary>
         public AINodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             AIServiceDefinition definition,
             ILogger<AINodeManager>? logger,
@@ -87,7 +87,7 @@ namespace Opc.Ua.AI.Server
         /// Creates the node manager with an optional application-owned local evaluation report.
         /// </summary>
         public AINodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             AIServiceDefinition definition,
             ILogger<AINodeManager>? logger,
@@ -369,7 +369,7 @@ namespace Opc.Ua.AI.Server
                     return declaration;
                 }
 
-                typeId = Server.TypeTree.FindSuperType(typeId);
+                typeId = Context.TypeTree.FindSuperType(typeId);
             }
 
             return null;

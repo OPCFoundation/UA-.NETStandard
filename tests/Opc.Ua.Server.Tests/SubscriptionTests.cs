@@ -1111,7 +1111,7 @@ namespace Opc.Ua.Server.Tests
                     IList<ServiceResult> errors, CancellationToken _) =>
                 {
                     observed = context;
-                    context.PinRouting(routing);
+                    context.Execution.PinRouting(routing);
                     Assert.That(items, Is.EqualTo([item.Object]));
                     errors[0] = ServiceResult.Good;
                     if (failDelete)
@@ -1134,13 +1134,13 @@ namespace Opc.Ua.Server.Tests
             if (borrowedContext)
             {
                 Assert.That(observed, Is.SameAs(caller));
-                Assert.That(observed!.RoutingSnapshot, Is.SameAs(routing.Revision));
-                Assert.DoesNotThrow(() => observed.PinRouting(routing));
+                Assert.That(observed!.Execution.RoutingSnapshot, Is.SameAs(routing.Revision));
+                Assert.DoesNotThrow(() => observed.Execution.PinRouting(routing));
             }
             else
             {
-                Assert.That(observed!.RoutingSnapshot, Is.Null);
-                Assert.Throws<ObjectDisposedException>(() => observed.PinRouting(routing));
+                Assert.That(observed!.Execution.RoutingSnapshot, Is.Null);
+                Assert.Throws<ObjectDisposedException>(() => observed.Execution.PinRouting(routing));
             }
             item.Verify(value => value.Dispose(), Times.Once);
             Assert.That(subscription.MonitoredItemCount, Is.Zero);
@@ -3191,7 +3191,7 @@ namespace Opc.Ua.Server.Tests
         {
             m_serverMock.SetupGet(server => server.SubscriptionManager).Returns(Mock.Of<ISubscriptionManager>());
             m_serverMock.SetupGet(server => server.MessageContext).Returns(ServiceMessageContext.Create(m_telemetry));
-            using var diagnostics = new ServerNodeManager(m_serverMock.Object,
+            using var diagnostics = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(),
                 new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
                 m_telemetry.CreateLogger<ServerNodeManager>());
             m_serverMock.SetupGet(server => server.ServerNodeManager).Returns(diagnostics);

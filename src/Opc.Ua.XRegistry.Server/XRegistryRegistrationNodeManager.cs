@@ -33,7 +33,7 @@ namespace Opc.Ua.XRegistry.Server
         /// <param name="configuration">The application configuration.</param>
         /// <param name="options">The registry server options.</param>
         public XRegistryRegistrationNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             XRegistryServerOptions options)
             : base(
@@ -135,7 +135,7 @@ namespace Opc.Ua.XRegistry.Server
         private async ValueTask InitializeAddressSpaceLockedAsync(
             CancellationToken cancellationToken)
         {
-            ushort ns = (ushort)Server.NamespaceUris.GetIndex(m_namespaceUri);
+            ushort ns = (ushort)Context.NamespaceUris.GetIndex(m_namespaceUri);
 
             await CreateRegistryRootAsync(ns, cancellationToken).ConfigureAwait(false);
             if (m_eventsEnabled && m_registry is not null)
@@ -395,7 +395,7 @@ namespace Opc.Ua.XRegistry.Server
             string groupId,
             CancellationToken cancellationToken)
         {
-            ushort ns = (ushort)Server.NamespaceUris.GetIndex(m_namespaceUri);
+            ushort ns = (ushort)Context.NamespaceUris.GetIndex(m_namespaceUri);
             GroupState group = SystemContext.CreateInstanceOfGroupType(
                 m_registry!,
                 new QualifiedName(groupId, ns));
@@ -784,7 +784,7 @@ namespace Opc.Ua.XRegistry.Server
             string versionId,
             string xid)
         {
-            ushort ns = (ushort)Server.NamespaceUris.GetIndex(m_namespaceUri);
+            ushort ns = (ushort)Context.NamespaceUris.GetIndex(m_namespaceUri);
             ResourceState resource = SystemContext.CreateInstanceOfResourceType(
                 parent, new QualifiedName(browseName, ns));
             resource.NodeId = new NodeId(m_nextInstanceId++, ns);
@@ -1940,7 +1940,7 @@ namespace Opc.Ua.XRegistry.Server
             m_fastPathReferences.TryGetValue(contentKey, out int references);
             m_fastPathReferences[contentKey] = references + 1;
 
-            ushort ns = (ushort)Server.NamespaceUris.GetIndex(m_namespaceUri);
+            ushort ns = (ushort)Context.NamespaceUris.GetIndex(m_namespaceUri);
             var fastPathNodeId = new NodeId(contentId, ns);
             if (references > 0 && Find(fastPathNodeId) != null)
             {
@@ -1990,7 +1990,7 @@ namespace Opc.Ua.XRegistry.Server
             var contentId = ByteString.FromHexString(contentKey);
             if (!contentId.IsNull)
             {
-                ushort ns = (ushort)Server.NamespaceUris.GetIndex(m_namespaceUri);
+                ushort ns = (ushort)Context.NamespaceUris.GetIndex(m_namespaceUri);
                 if (Find(new NodeId(contentId, ns)) is { } node)
                 {
                     ScheduleNodeDeletionLocked(node);
@@ -3467,7 +3467,7 @@ namespace Opc.Ua.XRegistry.Server
                 throw new ServiceResultException(
                     StatusCodes.BadBrowseNameDuplicated, "A fixed member already uses the attribute name.");
             }
-            ushort ns = (ushort)Server.NamespaceUris.GetIndex(m_namespaceUri);
+            ushort ns = (ushort)Context.NamespaceUris.GetIndex(m_namespaceUri);
             var browseName = new QualifiedName(key, ns);
             if (labels.FindChild(SystemContext, browseName) is PropertyState<string> existing)
             {
@@ -3496,7 +3496,7 @@ namespace Opc.Ua.XRegistry.Server
 
         private bool HasFixedAttributeMemberLocked(AttributesState labels, string key)
         {
-            ushort ns = (ushort)Server.NamespaceUris.GetIndex(m_namespaceUri);
+            ushort ns = (ushort)Context.NamespaceUris.GetIndex(m_namespaceUri);
             BaseInstanceState? existing = labels.FindChild(SystemContext, new QualifiedName(key, ns));
             return existing is not null &&
                 (!m_dynamicAttributes.TryGetValue(existing.NodeId, out PropertyState<string>? attribute) ||
@@ -3517,7 +3517,7 @@ namespace Opc.Ua.XRegistry.Server
 
         private ValueTask<bool> RemoveAttributeLockedAsync(AttributesState labels, string key)
         {
-            ushort ns = (ushort)Server.NamespaceUris.GetIndex(m_namespaceUri);
+            ushort ns = (ushort)Context.NamespaceUris.GetIndex(m_namespaceUri);
             if (labels.FindChild(
                     SystemContext,
                     new QualifiedName(key, ns)) is not PropertyState<string> attribute ||

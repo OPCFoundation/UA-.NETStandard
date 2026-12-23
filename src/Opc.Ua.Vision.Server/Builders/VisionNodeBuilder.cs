@@ -1111,7 +1111,7 @@ namespace Opc.Ua.Vision.Server.Builders
             m_endpoint.CreateOrReplaceLatestClipEnvelope(m_context.Context, null);
             m_endpoint.InlineDeliveryEnabled!.Value = enabled;
             m_endpoint.MaxInlineClipSize!.Value = VisionMethodDispatcher.BoundInlineClipSize(
-                maxInlineClipSize, m_context.Manager.Server);
+                maxInlineClipSize, m_context.Manager.Context.ServerObject, m_context.Manager.Context.MessageContext);
             StatusCode inlineStatus = enabled ? StatusCodes.BadNoDataAvailable : StatusCodes.BadNotSupported;
             m_endpoint.LatestClip!.StatusCode = inlineStatus;
             m_endpoint.LatestClipEnvelope!.StatusCode = inlineStatus;

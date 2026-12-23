@@ -382,7 +382,7 @@ namespace Opc.Ua.AI.Tests
                 .Single(item => item.AsyncFactory is AINodeManagerFactory);
             var server = AIServerTestHarness.CreateServer();
             var manager = (AINodeManager)await registration.AsyncFactory!
-                .CreateAsync(server.Object, null!).ConfigureAwait(false);
+                .CreateAsync(server.Object.AsNodeProviderContext(), null!).ConfigureAwait(false);
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             return manager;
         }

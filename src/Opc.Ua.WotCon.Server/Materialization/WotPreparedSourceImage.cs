@@ -119,10 +119,11 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 return (found, owner);
             }
             using OperationContext? context = readiness is null ? null : new OperationContext(
-                new RequestHeader(), null, RequestType.Browse, RequestLifetime.None)
+                new RequestHeader(), null, RequestType.Browse, RequestLifetime.None);
+            if (context is not null)
             {
-                Readiness = readiness.Scope
-            };
+                context.Execution.Readiness = readiness!.Scope;
+            }
             (NodeHandle? liveHandle, IAsyncNodeManager? liveOwner) = await server.NodeManager
                 .ResolveManagerHandleAsync(context, nodeId, cancellationToken).ConfigureAwait(false);
             return liveOwner is null || m_removed.Contains(liveOwner) ? (null, null) : (liveHandle, liveOwner);
@@ -143,15 +144,15 @@ namespace Opc.Ua.WotCon.Server.Materialization
             /// <param name="configuration">The application configuration.</param>
             /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
             public async ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server, ApplicationConfiguration configuration,
+                INodeProviderContext server, ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
                 if (image.m_server is not null &&
-                    !ReferenceEquals(image.m_server.NodeManager, server.NodeManager))
+                    !ReferenceEquals(image.m_server.NodeManager, server.GetServer().NodeManager))
                 {
                     throw new ArgumentException("The source factories do not share one server.");
                 }
-                image.m_server = server;
+                image.m_server = server.GetServer();
                 IAsyncNodeManager manager = await inner.CreateAsync(server, configuration, cancellationToken)
                     .ConfigureAwait(false);
                 image.m_candidates.Add(manager);
