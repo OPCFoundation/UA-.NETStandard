@@ -3,7 +3,9 @@
 
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.Vision.Client;
 using Opc.Ua.Vision.Perception;
@@ -203,6 +205,64 @@ namespace Opc.Ua.Vision.Tests
                 harness.ClipEndpointNodeId).ConfigureAwait(false);
 
             Assert.That(reading.State, Is.EqualTo(VisionInlineClipState.Available));
+        }
+
+        [TestCase("valid")]
+        [TestCase("digest-algorithm")]
+        [TestCase("digest")]
+        [TestCase("size")]
+        [TestCase("time")]
+        public async Task ReadLatestClipEnvelopeRejectsInconsistentGoodData(string mode)
+        {
+            var harness = new VisionSessionHarness();
+            var node = new NodeId(2450u, 3);
+            harness.AddChild(harness.ClipEndpointNodeId, Perception.BrowseNames.LatestClipEnvelope, node);
+            DateTimeUtc acquisition = new DateTime(2026, 8, 31, 12, 0, 0, DateTimeKind.Utc);
+            var envelope = new VisionClipEnvelopeDataType
+            {
+                Image = new VisionImageReferenceDataType
+                {
+                    AcquisitionId = "fixture",
+                    DigestAlgorithm = mode == "digest-algorithm" ? "unrecognized" : "SHA-256",
+                    Digest = mode == "digest" ? ByteString.From([42]) :
+                        ByteString.From(Convert.FromBase64String("A5BYxvLAy0ksUzsKTRTvd8wPeKvMztUofYShogEc+4E=")),
+                    SizeBytes = mode == "size" ? 4u : 3u,
+                    Timestamp = acquisition
+                },
+                Bytes = ByteString.From([1, 2, 3])
+            };
+            DateTimeUtc timestamp = mode == "time" ? DateTimeUtc.MinValue : acquisition;
+            harness.Session.Setup(s => s.ReadAsync(
+                    It.IsAny<RequestHeader>(), 0, TimestampsToReturn.Both,
+                    It.Is<ArrayOf<ReadValueId>>(nodes => nodes.Count == 1 && nodes[0].NodeId == node),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ReadResponse
+                {
+                    ResponseHeader = new ResponseHeader(),
+                    Results = [new DataValue(Variant.FromStructure(envelope), StatusCodes.Good, timestamp, acquisition)]
+                });
+
+            VisionClipEnvelopeReading reading = await harness.Client.Media(harness.MediaNodeId)
+                .ReadLatestClipEnvelopeAsync(harness.ClipEndpointNodeId).ConfigureAwait(false);
+
+            if (mode == "valid")
+            {
+                Assert.Multiple(() =>
+                {
+                    Assert.That(reading.State, Is.EqualTo(VisionInlineClipState.Available));
+                    Assert.That(reading.Envelope?.Image.AcquisitionId, Is.EqualTo("fixture"));
+                    Assert.That(reading.Envelope?.Bytes, Is.EqualTo(envelope.Bytes));
+                });
+            }
+            else
+            {
+                Assert.Multiple(() =>
+                {
+                    Assert.That(reading.State, Is.EqualTo(VisionInlineClipState.Faulted));
+                    Assert.That(reading.StatusCode, Is.EqualTo(StatusCodes.BadSecurityChecksFailed));
+                    Assert.That(reading.Envelope, Is.Null);
+                });
+            }
         }
 
         [Test]

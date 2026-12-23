@@ -1050,6 +1050,17 @@ invalid envelope reports `Bad_SecurityChecksFailed` without retaining the previo
 Distinct acquisition identifiers remain distinguishable even when the image bytes and timestamps
 are the same.
 
+```csharp
+VisionClipEnvelopeReading reading = await media.ReadLatestClipEnvelopeAsync(clipEndpointId, ct);
+if (reading.Envelope is { } envelope)
+{
+    Console.WriteLine($"Verified acquisition {envelope.Image.AcquisitionId}: {envelope.Bytes.Length} bytes");
+}
+```
+
+The client also checks the envelope's source timestamp. If the read is unavailable or invalid,
+its result has no bytes; inspect `State` and `StatusCode`, or read `LatestClipMetadata` separately.
+
 ```mermaid
 stateDiagram-v2
     [*] --> NotYetAvailable: no acquisition yet
@@ -1161,6 +1172,7 @@ NodeId does not prove those dependencies. OPC 40100 claims remain separate.
 | `CTT-VIS-Endpoint-Config-08`, `-09` | Direct dispatcher tests verify that `SelectEndpoint` validates both local endpoint references before calling the provider or changing either preferred pointer, including a local endpoint with no URI. |
 | `CTT-VIS-Media-Jpeg-02`, `-03` | The hosted test selects the registered JPEG endpoint through `GetClip`, fetches the returned URI over loopback HTTP, and checks the exact JPEG and digest. A controlled provider supplies the timestamp and retained-result fixtures; this does not qualify a deployment's media acquisition or retention. |
 | `CTT-VIS-Media-Jpeg-04` | `GetClipRejectsBothOrNeitherSelectorBeforeCallingProvider` verifies that the dispatcher refuses ambiguous selectors without invoking the provider. The by-reference regression also verifies that unrequested inline bytes are not returned. |
+| `CTT-VIS-Media-Inline-04` | The hosted client reads and verifies the envelope from a `GetClip` acquisition. In-process tests distinguish two acquisitions with identical timestamps and bytes; client tests reject inconsistent descriptors, digests and source timestamps. Subscription and restart scenarios are not covered. |
 | `CTT-VIS-Media-Inline-05`, `-09` | Direct tests distinguish an oversized method response from a published inline overflow, and verify that the variable enable switch does not control method delivery. Transport-specific limits and the full hosted procedures are not covered by these tests. |
 
 ## Using the client libraries

@@ -237,6 +237,47 @@ namespace Opc.Ua.Vision.Client
         }
 
         /// <summary>
+        /// Reads an acquisition's descriptor and bytes together. Returns bytes only if the
+        /// envelope's acquisition identity, size, source timestamp and declared digest verify.
+        /// </summary>
+        /// <param name="clipEndpointNodeId">The clip endpoint to read.</param>
+        /// <param name="cancellationToken">Cancels the operation.</param>
+        /// <exception cref="ArgumentException"><paramref name="clipEndpointNodeId"/> is null.</exception>
+        public async Task<VisionClipEnvelopeReading> ReadLatestClipEnvelopeAsync(
+            NodeId clipEndpointNodeId, CancellationToken cancellationToken = default)
+        {
+            if (clipEndpointNodeId.IsNull)
+            {
+                throw new ArgumentException("Clip endpoint NodeId must not be null.", nameof(clipEndpointNodeId));
+            }
+            NodeId node = await m_operations.ResolveChildAsync(
+                clipEndpointNodeId, Perception.BrowseNames.LatestClipEnvelope, cancellationToken).ConfigureAwait(false);
+            if (node.IsNull)
+            {
+                return new VisionClipEnvelopeReading(
+                    null, StatusCodes.BadNotSupported, VisionInlineClipState.InlineDisabled);
+            }
+            ArrayOf<DataValue> values = await m_operations.ReadValuesAsync([node], cancellationToken)
+                .ConfigureAwait(false);
+            DataValue value = values[0];
+            if (!StatusCode.IsGood(value.StatusCode))
+            {
+                return new VisionClipEnvelopeReading(null, value.StatusCode, ClassifyInlineState(value.StatusCode));
+            }
+            if (!value.WrappedValue.TryGetStructure<VisionClipEnvelopeDataType>(
+                m_operations.Session.MessageContext, out VisionClipEnvelopeDataType? envelope))
+            {
+                return new VisionClipEnvelopeReading(null, StatusCodes.BadTypeMismatch, VisionInlineClipState.Faulted);
+            }
+            if (!VisionClipEnvelopeIntegrity.Matches(envelope) || value.SourceTimestamp != envelope.Image.Timestamp)
+            {
+                return new VisionClipEnvelopeReading(
+                    null, StatusCodes.BadSecurityChecksFailed, VisionInlineClipState.Faulted);
+            }
+            return new VisionClipEnvelopeReading(envelope, value.StatusCode, VisionInlineClipState.Available);
+        }
+
+        /// <summary>
         /// Reads the <c>LatestClipMetadata</c> variable on the clip endpoint. Returns
         /// <c>null</c> when the Server has not published one yet.
         /// </summary>

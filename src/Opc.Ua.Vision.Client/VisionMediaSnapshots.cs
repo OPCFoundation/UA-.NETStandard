@@ -80,6 +80,17 @@ namespace Opc.Ua.Vision.Client
         VisionInlineClipState State);
 
     /// <summary>
+    /// An acquisition envelope read whose bytes are available only after integrity verification.
+    /// </summary>
+    /// <param name="Envelope">The verified descriptor and bytes, or null when unavailable or invalid.</param>
+    /// <param name="StatusCode">The server status or the client's validation error.</param>
+    /// <param name="State">The classified inline availability.</param>
+    public sealed record VisionClipEnvelopeReading(
+        VisionClipEnvelopeDataType? Envelope,
+        StatusCode StatusCode,
+        VisionInlineClipState State);
+
+    /// <summary>
     /// The state of a <c>LatestClip</c> read against an inline-delivery clip endpoint,
     /// derived from §6.4.
     /// </summary>

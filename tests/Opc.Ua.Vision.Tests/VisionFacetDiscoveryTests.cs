@@ -218,7 +218,8 @@ namespace Opc.Ua.Vision.Tests
             {
                 root = context.Root;
                 AddCamera(context, "A", "A", useNamedDi ? null : provider.Object,
-                    rtspVersion: string.Empty, clipUri: clipUri.AbsoluteUri, streamUri: streamUri.AbsoluteUri);
+                    rtspVersion: string.Empty, clipUri: clipUri.AbsoluteUri, streamUri: streamUri.AbsoluteUri,
+                    maxInlineClipSize: (uint)s_clipJpeg.Length);
                 context.Nodes.AddPipeline("NotQualified", pipeline => pipeline
                     .WithPipelineId("not-qualified")
                     .WithDeployment(new NodeId("generated-deployment", context.InstanceNamespaceIndex))
@@ -289,7 +290,8 @@ namespace Opc.Ua.Vision.Tests
                 };
                 provider.Setup(p => p.GetClipAsync(It.IsAny<VisionClipRequest>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync((VisionClipRequest request, CancellationToken _) => new Server.VisionClipResult(
-                        ServiceResult.Good, image, request.Endpoint, default));
+                        ServiceResult.Good, image, request.Endpoint,
+                        request.RequestInline ? ByteString.From(s_clipJpeg) : default));
                 Client.VisionClipResult clip = await media.GetClipAsync(
                     NodeId.Null, resultId, selectorTime, VisionClipFormatEnum.Jpeg, false, ct).ConfigureAwait(false);
                 Assert.That(clip.Image.Uri, Is.EqualTo(clipUri.AbsoluteUri));
@@ -307,8 +309,19 @@ namespace Opc.Ua.Vision.Tests
                 });
                 provider.Verify(p => p.GetClipAsync(
                     It.Is<VisionClipRequest>(request => request.Endpoint == expectedClipEndpoint &&
-                        request.ResultId == resultId && request.Timestamp == selectorTime),
+                        request.ResultId == resultId && request.Timestamp == selectorTime && !request.RequestInline),
                     It.IsAny<CancellationToken>()), Times.Once);
+
+                await media.GetClipAsync(expectedClipEndpoint, resultId, selectorTime, VisionClipFormatEnum.Jpeg,
+                    requestInline: true, ct).ConfigureAwait(false);
+                VisionClipEnvelopeReading reading = await media.ReadLatestClipEnvelopeAsync(expectedClipEndpoint, ct)
+                    .ConfigureAwait(false);
+                Assert.Multiple(() =>
+                {
+                    Assert.That(reading.State, Is.EqualTo(VisionInlineClipState.Available));
+                    Assert.That(reading.Envelope?.Image.AcquisitionId, Is.EqualTo(image.AcquisitionId));
+                    Assert.That(reading.Envelope?.Bytes, Is.EqualTo(ByteString.From(s_clipJpeg)));
+                });
 
                 ByteString token = ByteString.From(new byte[] { 1, 2, 3 });
                 var streamEndpoints = new List<VisionNodeEntry>();
@@ -480,7 +493,8 @@ namespace Opc.Ua.Vision.Tests
             string clipUri = k_clipUri,
             VisionEndpointStateEnum endpointState = VisionEndpointStateEnum.Ready,
             string clipEndpointId = "clip",
-            string streamUri = k_streamUri)
+            string streamUri = k_streamUri,
+            uint maxInlineClipSize = 0)
         {
             context.Nodes.AddImageSensor(browseName, sensor =>
             {
@@ -493,11 +507,17 @@ namespace Opc.Ua.Vision.Tests
                         .WithState(endpointState)
                         .WithProtocol(VisionStreamProtocolEnum.Rtsp)
                         .WithProtocolVersion(rtspVersion))
-                    .AddClipEndpoint("Clip", clip => clip
-                        .WithEndpointId(clipEndpointId)
-                        .WithEndpointUri(clipUri)
-                        .WithState(endpointState)
-                        .WithClipFormat(VisionClipFormatEnum.Jpeg));
+                    .AddClipEndpoint("Clip", clip =>
+                    {
+                        clip.WithEndpointId(clipEndpointId)
+                            .WithEndpointUri(clipUri)
+                            .WithState(endpointState)
+                            .WithClipFormat(VisionClipFormatEnum.Jpeg);
+                        if (maxInlineClipSize > 0)
+                        {
+                            clip.WithInlineDelivery(true, maxInlineClipSize);
+                        }
+                    });
                 if (provider != null)
                 {
                     sensor.UseMediaProvider(provider);
