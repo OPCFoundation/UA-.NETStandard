@@ -755,6 +755,173 @@ namespace Opc.Ua.Server.Tests
             Assert.That(created.RevisedPublishingInterval % 50, Is.Zero);
         }
 
+        /// <summary>
+        /// A transfer, a client delete, the expiry of the lifetime and Publish calls race for
+        /// the same subscription. Whichever wins, the subscription is afterwards either gone
+        /// from every set or owned by exactly one session, and it is counted once.
+        /// </summary>
+        [Test]
+        [CancelAfter(60_000)]
+        public async Task TransferExpiryAndDeleteRacingPublishLeaveOneOutcomeAsync(CancellationToken cancellationToken)
+        {
+            using SubscriptionManager manager = CreateManager(new ServerConfiguration());
+            m_serverMock
+                .Setup(s => s.DeleteSubscriptionAsync(It.IsAny<uint>(), It.IsAny<CancellationToken>()))
+                .Returns(async (uint id, CancellationToken ct) =>
+                {
+                    await manager.DeleteSubscriptionAsync(null!, id, ct).ConfigureAwait(false);
+                });
+            TestSession source = CreateSession();
+            TestSession target = CreateSession();
+
+            // a subscription each keeps the publish queues of both sessions alive.
+            await CreateSubscriptionAsync(manager, source).ConfigureAwait(false);
+            await CreateSubscriptionAsync(manager, target).ConfigureAwait(false);
+            SessionPublishQueue sourceQueue = GetPublishQueue(manager, source.Id);
+            SessionPublishQueue targetQueue = GetPublishQueue(manager, target.Id);
+
+            int transferred = 0;
+            int deleted = 0;
+            for (int round = 0; round < 200; round++)
+            {
+                Subscription subscription = await CreateSubscriptionAsync(manager, source).ConfigureAwait(false);
+                ISubscriptionPublishPipeline pipeline = subscription;
+                bool delete = round % 3 != 0;
+                bool expire = round % 3 != 1;
+                if (expire)
+                {
+                    ExpireOnNextPublishTimer(subscription);
+                }
+
+                using var start = new ManualResetEventSlim();
+                Task Race(Func<Task> action)
+                {
+                    return Task.Run(
+                        async () =>
+                        {
+                            start.Wait(cancellationToken);
+                            await action().ConfigureAwait(false);
+                        },
+                        cancellationToken);
+                }
+
+                void Publish(TestSession session)
+                {
+                    using var context = new OperationContext(session.Session, DiagnosticsMasks.None);
+                    for (int ii = 0; ii < 20; ii++)
+                    {
+                        try
+                        {
+                            _ = pipeline.Publish(context, out _, out _);
+                        }
+                        catch (ServiceResultException)
+                        {
+                            // the session does not own the subscription (any more).
+                        }
+                    }
+                }
+
+                Task[] racing =
+                [
+                    Race(async () =>
+                    {
+                        using var context = new OperationContext(target.Session, DiagnosticsMasks.None);
+                        await manager.TransferSubscriptionsAsync(
+                            context, [subscription.Id], true, cancellationToken).ConfigureAwait(false);
+                    }),
+                    Race(async () =>
+                    {
+                        if (delete)
+                        {
+                            await manager.DeleteSubscriptionAsync(null!, subscription.Id, cancellationToken)
+                                .ConfigureAwait(false);
+                        }
+                    }),
+                    Race(() =>
+                    {
+                        sourceQueue.PublishTimerExpired(sourceQueue.CapturePublishTimerSnapshot());
+                        targetQueue.PublishTimerExpired(targetQueue.CapturePublishTimerSnapshot());
+                        return Task.CompletedTask;
+                    }),
+                    Race(() =>
+                    {
+                        Publish(source);
+                        return Task.CompletedTask;
+                    }),
+                    Race(() =>
+                    {
+                        Publish(target);
+                        return Task.CompletedTask;
+                    })
+                ];
+                start.Set();
+                await Task.WhenAll(racing).ConfigureAwait(false);
+
+                // the deletion of an expired subscription runs in the background.
+                while (manager.TryGetSubscription(subscription.Id, out _)
+                    ? pipeline.IsExpirationClaimed
+                    : !subscription.IsDeleted)
+                {
+                    await Task.Delay(1, cancellationToken).ConfigureAwait(false);
+                }
+
+                int queued = CountQueued(sourceQueue, subscription) + CountQueued(targetQueue, subscription);
+                if (manager.TryGetSubscription(subscription.Id, out _))
+                {
+                    Assert.That(delete, Is.False, "A deleted subscription is still registered.");
+                    Assert.That(subscription.IsDeleted, Is.False);
+                    Assert.That(queued, Is.EqualTo(1), "A live subscription is in the queue of its owner only.");
+                    TestSession owner = ReferenceEquals(subscription.Session, target.Session) ? target : source;
+                    Assert.That(subscription.Session, Is.SameAs(owner.Session));
+                    Assert.That(CountQueued(GetPublishQueue(manager, owner.Id), subscription), Is.EqualTo(1));
+                    transferred++;
+                    StatusCode result = await manager.DeleteSubscriptionAsync(null!, subscription.Id, cancellationToken)
+                        .ConfigureAwait(false);
+                    Assert.That(result, Is.EqualTo(StatusCodes.Good));
+                }
+                else
+                {
+                    Assert.That(queued, Is.Zero, "A deleted subscription is still in a publish queue.");
+                    deleted++;
+                }
+            }
+
+            Assert.That(transferred + deleted, Is.EqualTo(200));
+            await WaitForSubscriptionCountAsync(2, cancellationToken).ConfigureAwait(false);
+        }
+
+        private static int CountQueued(SessionPublishQueue queue, Subscription subscription)
+        {
+            int count = 0;
+            foreach (SessionPublishQueue.QueuedSubscription queued in queue.CapturePublishTimerSnapshot())
+            {
+                if (ReferenceEquals(queued.Subscription, subscription))
+                {
+                    count++;
+                }
+            }
+            return count;
+        }
+
+        /// <summary>
+        /// Waits for the bookkeeping of deletions in the background.
+        /// </summary>
+        private async Task WaitForSubscriptionCountAsync(uint expected, CancellationToken cancellationToken)
+        {
+            for (int ii = 0; ii < 500; ii++)
+            {
+                lock (m_serverDiagnostics)
+                {
+                    if (m_serverDiagnostics.CurrentSubscriptionCount == expected)
+                    {
+                        return;
+                    }
+                }
+                await Task.Delay(10, cancellationToken).ConfigureAwait(false);
+            }
+            Assert.That(m_serverDiagnostics.CurrentSubscriptionCount, Is.EqualTo(expected));
+        }
+
         private void SetupNodeManagerCreate(StatusCode createResult)
         {
             int nextId = 1000;
