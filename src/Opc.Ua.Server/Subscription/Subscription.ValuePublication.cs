@@ -45,13 +45,7 @@ namespace Opc.Ua.Server
             MonitoredValuePublication publication,
             Queue<MonitoredItemNotification> notifications)
         {
-            // only the queue of the publish pass ends up in a message of this subscription.
-            if (!ReferenceEquals(notifications, m_publishDataChanges))
-            {
-                return false;
-            }
-            m_valuePublications.Track(publication, notifications.Count);
-            return true;
+            return m_batch.TrackValuePublication(publication, notifications);
         }
 
         /// <summary>

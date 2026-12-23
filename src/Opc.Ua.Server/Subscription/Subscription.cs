@@ -144,6 +144,8 @@ namespace Opc.Ua.Server
                 NextSequenceNumber = m_messageQueue.NextSequenceNumber
             });
 
+            m_batch = new NotificationBatch(server, m_messageQueue, m_diagnostics, m_valuePublications, m_logger);
+
             //Per OPC UA spec Part 4 Section 5.13.1.2, the server must send a message (notification or keep-alive)
             //at the end of the first publishing cycle to inform the client the subscription is operational
             //So we initialize the keep-alive counter to maxKeepAliveCount to force a message at the end of the first publish cycle
@@ -329,6 +331,7 @@ namespace Opc.Ua.Server
                 NextSequenceNumber = m_messageQueue.NextSequenceNumber
             });
 
+            m_batch = new NotificationBatch(server, m_messageQueue, m_diagnostics, m_valuePublications, m_logger);
             m_cycle = new PublishingCycle(
                 GetTimeProvider(server, timeProvider),
                 m_diagnostics,
@@ -1784,140 +1787,14 @@ namespace Opc.Ua.Server
                 return queuedMessage;
             }
 
-            // the collections are reused by every Publish of the subscription (under m_lock);
-            // the constructed messages copy what they keep.
-            List<NotificationMessage> messages = m_publishMessages;
-            List<RentedNotificationArrays> rentedItemArrays = m_publishRentedItemArrays;
-            messages.Clear();
-            rentedItemArrays.Clear();
+            List<NotificationMessage> messages = m_batch.Messages;
+            m_batch.ClearMessages();
 
             if (m_cycle.PublishingEnabled)
             {
                 DateTime start1 = DateTime.UtcNow;
 
-                // collect notifications to publish.
-                Queue<QueuedEvent> events = m_publishEvents;
-                Queue<MonitoredItemNotification> datachanges = m_publishDataChanges;
-                Queue<DiagnosticInfo> datachangeDiagnostics = m_publishDataChangeDiagnostics;
-                events.Clear();
-                m_valuePublications.AssignMessage(null, datachanges.Count);
-                datachanges.Clear();
-                datachangeDiagnostics.Clear();
-
-                // check for monitored items that are ready to publish.
-                LinkedListNode<IMonitoredItem>? current = m_items.FirstToPublish;
-
-                uint messageBudget = Math.Max(1u, m_messageQueue.MaxMessageCount);
-                uint maxNotificationsPerMonitoredItem =
-                    m_maxNotificationsPerPublish == 0
-                        ? uint.MaxValue
-                        : (uint)Math.Min(uint.MaxValue, (ulong)m_maxNotificationsPerPublish * 3);
-
-                while (current != null && messages.Count < messageBudget)
-                {
-                    IMonitoredItem monitoredItem = current.Value;
-
-                    // A triggering item that is still draining a backlog stays in the publish
-                    // list and is never re-evaluated by the publish timer. Trigger its links
-                    // before its queue is drained, which clears its trigger flag, so every
-                    // notification it reports triggers the linked items (OPC 10000-4
-                    // §5.13.1.6). Linked items that became ready are appended to this pass.
-                    m_items.TriggerLinkedItems(monitoredItem, promoteTriggeredItems: true);
-
-                    LinkedListNode<IMonitoredItem>? next = current.Next;
-
-                    // An item that left REPORTING after it was queued for publishing must
-                    // not report: a DISABLED item never, a SAMPLING item only when
-                    // triggered, and a pending resend does not count for either.
-                    MonitoringMode monitoringMode = monitoredItem.MonitoringMode;
-                    if (monitoringMode == MonitoringMode.Disabled ||
-                        (monitoringMode == MonitoringMode.Sampling && !monitoredItem.IsReadyToPublish))
-                    {
-                        m_items.MoveToCheckList(current);
-                        current = next;
-                        continue;
-                    }
-
-                    bool hasMoreValuesToPublish;
-                    uint notificationLimit = maxNotificationsPerMonitoredItem;
-                    if (m_maxNotificationsPerPublish > 0)
-                    {
-                        // Reserve room for every value before taking it out of its monitored-item queue.
-                        ulong remaining = (((ulong)messageBudget - (uint)messages.Count) * m_maxNotificationsPerPublish) -
-                            (ulong)events.Count -
-                            (ulong)datachanges.Count;
-                        notificationLimit = (uint)Math.Min(notificationLimit, remaining);
-                    }
-
-                    // the item fills the queues for its kind.
-                    hasMoreValuesToPublish = monitoredItem.Publish(
-                        context,
-                        datachanges,
-                        datachangeDiagnostics,
-                        events,
-                        notificationLimit,
-                        m_logger);
-
-                    // if item has more values to publish leave it at the front of the list
-                    // to execute publish in next cycle, no checking needed
-                    // if no more values to publish are left add it to the check list
-                    // to check status on next publish cylce
-                    if (!hasMoreValuesToPublish)
-                    {
-                        m_items.MoveToCheckList(current);
-                    }
-
-                    while (m_maxNotificationsPerPublish > 0 &&
-                        events.Count + datachanges.Count >= m_maxNotificationsPerPublish &&
-                        messages.Count < messageBudget)
-                    {
-                        // construct message.
-                        int eventCount = events.Count;
-                        int dataChangeCount = datachanges.Count;
-
-                        NotificationMessage message = ConstructMessage(
-                            events,
-                            datachanges,
-                            datachangeDiagnostics,
-                            out int notificationCount,
-                            out RentedNotificationArrays rentedItems);
-
-                        // add to list of messages to send.
-                        messages.Add(message);
-                        rentedItemArrays.Add(rentedItems);
-
-                        m_diagnostics.RecordNotifications(
-                            (uint)(dataChangeCount - datachanges.Count),
-                            (uint)(eventCount - events.Count),
-                            (uint)notificationCount);
-                    }
-
-                    current = next;
-                }
-
-                // publish the remaining notifications.
-                while (events.Count + datachanges.Count > 0)
-                {
-                    // construct message.
-                    int eventCount = events.Count;
-                    int dataChangeCount = datachanges.Count;
-
-                    NotificationMessage message = ConstructMessage(
-                        events,
-                        datachanges,
-                        datachangeDiagnostics,
-                        out int notificationCount,
-                        out RentedNotificationArrays rentedItems);
-
-                    // add to list of messages to send.
-                    messages.Add(message);
-                    rentedItemArrays.Add(rentedItems);
-
-                    m_diagnostics.RecordNotifications(
-                        (uint)(dataChangeCount - datachanges.Count),
-                        (uint)(eventCount - events.Count),
-                        (uint)notificationCount);
-                }
+                m_batch.Collect(context, m_items, m_maxNotificationsPerPublish);
 
                 // check for missing notifications.
                 if (!keepAliveIfNoData && messages.Count == 0)
@@ -1970,10 +1847,9 @@ namespace Opc.Ua.Server
                 out moreNotifications,
                 out uint discardedMessageCount,
                 out NotificationMessageLease newLease,
-                rentedItemArrays);
+                m_batch.RentedArrays);
             lease = newLease;
-            messages.Clear();
-            rentedItemArrays.Clear();
+            m_batch.ClearMessages();
             moreNotifications |= m_items.ToPublishCount > 0;
 
             if (discardedMessageCount > 0)
@@ -2007,101 +1883,6 @@ namespace Opc.Ua.Server
             {
                 return ExecuteNotificationOperation(m_messageQueue.AvailableSequenceNumbersForRetransmission);
             }
-        }
-
-        /// <summary>
-        /// Construct a message from the queues.
-        /// </summary>
-        private NotificationMessage ConstructMessage(
-            Queue<QueuedEvent> events,
-            Queue<MonitoredItemNotification> datachanges,
-            Queue<DiagnosticInfo> datachangeDiagnostics,
-            out int notificationCount,
-            out RentedNotificationArrays rented)
-        {
-            notificationCount = 0;
-            EventNotificationBuffer? rentedEvents = null;
-            DataChangeNotificationBuffer? rentedItems = null;
-
-            var message = (NotificationMessage)NotificationMessageActivator.Instance.CreateInstance();
-            message.SequenceNumber = m_messageQueue.AssignSequenceNumber();
-            message.PublishTime = DateTimeUtc.Now;
-
-            m_diagnostics.SetNextSequenceNumber(m_messageQueue.NextSequenceNumber);
-
-            uint notificationLimit = m_maxNotificationsPerPublish == 0
-                ? uint.MaxValue
-                : m_maxNotificationsPerPublish;
-
-            // the counts are known up front, so every list is allocated once at its final size.
-            int eventCount = (int)Math.Min((uint)events.Count, notificationLimit);
-            int dataChangeCount = (int)Math.Min((uint)datachanges.Count, notificationLimit - (uint)eventCount);
-            var notificationData = new ExtensionObject[(eventCount > 0 ? 1 : 0) + (dataChangeCount > 0 ? 1 : 0)];
-            int dataIndex = 0;
-
-            // add events.
-            if (eventCount > 0)
-            {
-                // the buffer is pooled and returned with the payload of the message like the
-                // data change array. The admission stamps stay referenced by the message until
-                // its last owner releases it, so the occurrences it reports keep their EventIds.
-                // A dedicated pool, because every retained message holds one until it is
-                // acknowledged, which is more than ArrayPool.Shared keeps.
-                rentedEvents = EventNotificationBuffer.Rent(eventCount);
-                EventFieldList[] eventList = rentedEvents.Events;
-                object?[] stamps = rentedEvents.Stamps;
-                EventManager? eventManager = m_server.EventManager;
-                for (int ii = 0; ii < eventCount; ii++)
-                {
-                    QueuedEvent queued = events.Dequeue();
-                    eventManager?.AdmitEventFields(queued);
-                    eventList[ii] = queued.Fields;
-                    stamps[ii] = queued.AdmissionStamp;
-                }
-                notificationCount += eventCount;
-                notificationData[dataIndex++] = new ExtensionObject(new EventNotificationList
-                {
-                    Events = new ArrayOf<EventFieldList>(eventList.AsMemory(0, eventCount))
-                });
-            }
-
-            // add datachanges (space permitting).
-            if (dataChangeCount > 0)
-            {
-                // the array is pooled and returned with the payload of the message
-                // (NotificationMessageLease); the message sees an exact-length slice. A
-                // dedicated pool, because every retained message holds one until it is
-                // acknowledged, which is more than ArrayPool.Shared keeps.
-                rentedItems = DataChangeNotificationBuffer.Rent(dataChangeCount);
-                MonitoredItemNotification[] dataChangeList = rentedItems.Items;
-
-                // the diagnostics list is only sent when one of the notifications has one,
-                // which is rare, so it is only allocated then.
-                DiagnosticInfo[]? diagnosticInfos = null;
-                for (int ii = 0; ii < dataChangeCount; ii++)
-                {
-                    dataChangeList[ii] = datachanges.Dequeue();
-
-                    DiagnosticInfo diagnosticInfo = datachangeDiagnostics.Dequeue();
-                    if (diagnosticInfo != null)
-                    {
-                        diagnosticInfos ??= new DiagnosticInfo[dataChangeCount];
-                        diagnosticInfos[ii] = diagnosticInfo;
-                    }
-                }
-                notificationCount += dataChangeCount;
-                m_valuePublications.AssignMessage(message, dataChangeCount);
-
-                var notification = (DataChangeNotification)DataChangeNotificationActivator.Instance.CreateInstance();
-                notification.MonitoredItems = new ArrayOf<MonitoredItemNotification>(
-                    dataChangeList.AsMemory(0, dataChangeCount));
-                notification.DiagnosticInfos = diagnosticInfos.ToArrayOf();
-                notificationData[dataIndex] = new ExtensionObject(notification);
-            }
-
-            message.NotificationData = notificationData;
-            rented = new RentedNotificationArrays(rentedItems, rentedEvents);
-            return message;
         }
 
         /// <summary>
@@ -3626,11 +3407,7 @@ namespace Opc.Ua.Server
 
         /// <summary>The epoch the retained messages belong to.</summary>
         private NotificationEpoch m_notificationEpoch;
-        private readonly List<NotificationMessage> m_publishMessages = [];
-        private readonly List<RentedNotificationArrays> m_publishRentedItemArrays = [];
-        private readonly Queue<QueuedEvent> m_publishEvents = new();
-        private readonly Queue<MonitoredItemNotification> m_publishDataChanges = new();
-        private readonly Queue<DiagnosticInfo> m_publishDataChangeDiagnostics = new();
+        private readonly NotificationBatch m_batch;
         private readonly SubscriptionItemTable m_items;
         private bool m_refreshInProgress;
         private bool m_expired;
