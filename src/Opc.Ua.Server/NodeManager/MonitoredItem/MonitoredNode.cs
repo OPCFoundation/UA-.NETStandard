@@ -1875,7 +1875,9 @@ namespace Opc.Ua.Server
                             evaluation,
                             admittedGeneration: sourceGeneration);
                     }
-                    else
+                    // a custom receiver checks no session at insertion: the event authorized
+                    // for one session must not reach the session it moved to meanwhile.
+                    else if (ReferenceEquals(monitoredItem.Session, admittedSession))
                     {
                         monitoredItem.QueueEvent(target);
                     }

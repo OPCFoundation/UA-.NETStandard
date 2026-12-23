@@ -159,7 +159,8 @@ namespace Opc.Ua.Server
                 {
                     continue;
                 }
-                MonitoredNode2? current = ResolveNotifier(monitoredItem, nodeManager, out bool denied);
+                (MonitoredNode2? current, bool denied) = await ResolveNotifierAsync(
+                    monitoredItem, nodeManager, cancellationToken).ConfigureAwait(false);
                 if (current == null || denied || (notifier != null && !ReferenceEquals(current, notifier)))
                 {
                     single = false;
@@ -187,7 +188,8 @@ namespace Opc.Ua.Server
                 {
                     continue;
                 }
-                MonitoredNode2? current = ResolveNotifier(monitoredItem, nodeManager, out bool denied);
+                (MonitoredNode2? current, bool denied) = await ResolveNotifierAsync(
+                    monitoredItem, nodeManager, cancellationToken).ConfigureAwait(false);
                 if (denied)
                 {
                     continue;
@@ -253,27 +255,29 @@ namespace Opc.Ua.Server
         /// <item>its registration on the notifier it monitors in its own node manager, then in
         /// <paramref name="sourceManager"/>.</item>
         /// </list>
-        /// <paramref name="denied"/> is set when the item is registered on several root
-        /// notifiers and none of them has every access restriction of the others: the event
-        /// is then not delivered rather than checked against the weaker restrictions.
+        /// <c>Denied</c> is set when the item is registered on several root notifiers and none
+        /// of them has every effective access restriction (namespace defaults included) of the
+        /// others: the event is then not delivered rather than checked against the weaker
+        /// restrictions.
         /// </summary>
-        private static MonitoredNode2? ResolveNotifier(
+        private static async ValueTask<(MonitoredNode2? Notifier, bool Denied)> ResolveNotifierAsync(
             IEventMonitoredItem monitoredItem,
             IAsyncNodeManager? sourceManager,
-            out bool denied)
+            CancellationToken cancellationToken)
         {
-            denied = false;
             if (monitoredItem.ManagerHandle?.MonitoredNode is { } linked)
             {
-                return linked;
+                return (linked, false);
             }
             var source = sourceManager as AsyncCustomNodeManager;
             if (source != null && monitoredItem.NodeId == ObjectIds.Server)
             {
-                MonitoredNode2? root = source.FindRootEventNotifier(monitoredItem.Id, out denied);
-                if (root != null || denied)
+                (MonitoredNode2? root, bool ambiguous) = await source
+                    .FindRootEventNotifierAsync(monitoredItem, cancellationToken)
+                    .ConfigureAwait(false);
+                if (root != null || ambiguous)
                 {
-                    return root;
+                    return (root, ambiguous);
                 }
             }
             var owner = monitoredItem.NodeManager as AsyncCustomNodeManager;
@@ -282,7 +286,7 @@ namespace Opc.Ua.Server
             {
                 registered = source.FindEventNotifier(monitoredItem.NodeId, monitoredItem.Id);
             }
-            return registered;
+            return (registered, false);
         }
 
         /// <summary>
@@ -331,7 +335,9 @@ namespace Opc.Ua.Server
                 {
                     concreteItem.QueueEventIfCurrent(admittedSession, admittedAuthorization, e, null, null);
                 }
-                else
+                // a custom receiver checks no session at insertion: the event authorized for
+                // one session must not reach the session it moved to meanwhile.
+                else if (ReferenceEquals(monitoredItem.Session, admittedSession))
                 {
                     monitoredItem.QueueEvent(e);
                 }

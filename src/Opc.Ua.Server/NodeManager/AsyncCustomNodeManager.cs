@@ -9596,37 +9596,77 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The registration of the all-events item <paramref name="monitoredItemId"/> on the
+        /// The registration of the all-events item <paramref name="monitoredItem"/> on the
         /// root notifiers of this node manager: the only one, or the one whose notifier has
-        /// every access restriction of the others. <paramref name="ambiguous"/> is set when
-        /// none has, so no registration covers all restrictions.
+        /// every effective access restriction of the others. A notifier without its own
+        /// AccessRestrictions has the DefaultAccessRestrictions of its namespace, as the
+        /// delivery check applies them. <c>Ambiguous</c> is set when no registration covers
+        /// all restrictions, or when the namespace defaults cannot be read.
         /// </summary>
-        internal MonitoredNode2? FindRootEventNotifier(uint monitoredItemId, out bool ambiguous)
+        internal async ValueTask<(MonitoredNode2? Registration, bool Ambiguous)> FindRootEventNotifierAsync(
+            IEventMonitoredItem monitoredItem,
+            CancellationToken cancellationToken)
         {
-            ambiguous = false;
             List<MonitoredNode2>? registrations = null;
-            AccessRestrictionType all = AccessRestrictionType.None;
             foreach (NodeState root in RootNotifiers.Values)
             {
-                if (FindEventNotifier(root.NodeId, monitoredItemId) is { } registration)
+                if (FindEventNotifier(root.NodeId, monitoredItem.Id) is { } registration)
                 {
                     (registrations ??= []).Add(registration);
-                    all |= registration.Node.AccessRestrictions ?? AccessRestrictionType.None;
                 }
             }
             if (registrations == null)
             {
-                return null;
+                return (null, false);
             }
-            foreach (MonitoredNode2 registration in registrations)
+            if (registrations.Count == 1)
             {
-                if ((registration.Node.AccessRestrictions ?? AccessRestrictionType.None) == all)
+                return (registrations[0], false);
+            }
+            var effective = new AccessRestrictionType[registrations.Count];
+            AccessRestrictionType all = AccessRestrictionType.None;
+            OperationContext? operationContext = null;
+            try
+            {
+                ServerSystemContext? systemContext = null;
+                for (int ii = 0; ii < registrations.Count; ii++)
                 {
-                    return registration;
+                    NodeState node = registrations[ii].Node;
+                    if (node.AccessRestrictions is { } restrictions)
+                    {
+                        effective[ii] = restrictions;
+                    }
+                    else
+                    {
+                        if (monitoredItem.Session is not { } session)
+                        {
+                            return (null, true);
+                        }
+                        operationContext ??= new OperationContext(session, DiagnosticsMasks.None);
+                        systemContext ??= new ServerSystemContext(Server, operationContext);
+                        NamespaceDefaultPermissions defaults = await NamespaceDefaultPermissionReader.ReadAsync(
+                            Server, systemContext, node.NodeId.NamespaceIndex, cancellationToken).ConfigureAwait(false);
+                        if (ServiceResult.IsBad(defaults.Status))
+                        {
+                            return (null, true);
+                        }
+                        effective[ii] = defaults.DefaultAccessRestrictions;
+                    }
+                    all |= effective[ii];
                 }
             }
-            ambiguous = true;
-            return null;
+            finally
+            {
+                operationContext?.Dispose();
+            }
+            for (int ii = 0; ii < registrations.Count; ii++)
+            {
+                if (effective[ii] == all)
+                {
+                    return (registrations[ii], false);
+                }
+            }
+            return (null, true);
         }
 
         /// <summary>

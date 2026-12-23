@@ -364,6 +364,44 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(harness.BobEvents.ToArray(), Is.EqualTo(s_revoked));
         }
 
+        /// <summary>
+        /// Of several root registrations of an all-events item, the one with every effective
+        /// restriction is used: a root without its own AccessRestrictions has its namespace's
+        /// DefaultAccessRestrictions, so a root that explicitly has none does not let an event
+        /// of the encryption-protected namespace through an unencrypted channel.
+        /// </summary>
+        [Test]
+        public async Task MixedRootRegistrationsApplyTheNamespaceDefaultAsync([Values] bool encryptedDefault)
+        {
+            await using var harness = new EventHarness(EntryPoint.EventManagerUnbound);
+            await harness.InitializeAsync().ConfigureAwait(false);
+            harness.UseMixedRootRegistrations(encryptedDefault);
+
+            await harness.DeliverAsync("registered").ConfigureAwait(false);
+
+            Assert.That(harness.AliceEvents.ToArray(), Is.EqualTo(encryptedDefault ? Array.Empty<string>() : s_registered));
+            Assert.That(harness.BobEvents.ToArray(), Is.EqualTo(encryptedDefault ? Array.Empty<string>() : s_registered));
+        }
+
+        /// <summary>
+        /// An item that moves to a session without the role while the role check of a
+        /// delivery runs gets nothing: the approval for the earlier session, whose roles did
+        /// not change, is not queued for the session the item moved to.
+        /// </summary>
+        [Test]
+        public async Task SessionSwitchDuringTheRoleCheckDropsTheEventAsync([Values] bool bound)
+        {
+            await using var harness = new EventHarness(EntryPoint.EventManager);
+            await harness.InitializeAsync().ConfigureAwait(false);
+            await harness.MoveAliceToUnauthorizedSessionDuringHerRoleCheckAsync().ConfigureAwait(false);
+
+            await harness.DeliverThroughCheckingManagerAsync("moved", bound).ConfigureAwait(false);
+
+            Assert.That(harness.AliceEvents, Is.Empty);
+            Assert.That(harness.BobEvents.ToArray(), Is.EqualTo(s_moved));
+        }
+
+        private static readonly string[] s_moved = ["moved"];
         private static readonly string[] s_revoked = ["revoked"];
         private static readonly string[] s_registered = ["registered"];
         private static readonly string[] s_current = ["current"];
@@ -726,6 +764,54 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     SetAliceRole(false);
                     await PublishAsync().ConfigureAwait(false);
                 };
+            }
+
+            /// <summary>
+            /// Moves Alice's receivers to the session of a user without a role once her next
+            /// role check has passed, leaving her roles as they are.
+            /// </summary>
+            public async ValueTask MoveAliceToUnauthorizedSessionDuringHerRoleCheckAsync()
+            {
+                Session carol = (await CreateSessionAsync("carol").ConfigureAwait(false)).Session;
+                m_afterAliceRoleCheck = () =>
+                {
+                    m_receivers[0].Bound.SetupGet(value => value.Session).Returns(carol);
+                    m_receivers[0].Unbound.SetupGet(value => value.Session).Returns(carol);
+                    m_receivers[0].Bound.SetupGet(value => value.EffectiveIdentity).Returns(() => carol.EffectiveIdentity);
+                    m_receivers[0].Unbound.SetupGet(value => value.EffectiveIdentity).Returns(() => carol.EffectiveIdentity);
+                    return Task.CompletedTask;
+                };
+            }
+
+            /// <summary>
+            /// Registers the unbound receivers on two root notifiers: the condition, which has
+            /// no AccessRestrictions of its own and so the namespace default, and a root that
+            /// explicitly has none. The namespace default requires encryption when
+            /// <paramref name="encryptedDefault"/> is set.
+            /// </summary>
+            public void UseMixedRootRegistrations(bool encryptedDefault)
+            {
+                var metadata = new NamespaceMetadataState(null);
+                metadata.AddDefaultAccessRestrictions(m_nodes.SystemContext);
+                metadata.DefaultAccessRestrictions!.Value = (ushort)(encryptedDefault
+                    ? AccessRestrictionType.EncryptionRequired
+                    : AccessRestrictionType.None);
+                DeterministicServerMock.SetNamespaceMetadata(m_server, m_nodes.NamespaceIndex, metadata);
+                var open = new BaseObjectState(null)
+                {
+                    NodeId = new NodeId("OpenRoot", m_nodes.NamespaceIndex),
+                    BrowseName = new QualifiedName("OpenRoot", m_nodes.NamespaceIndex),
+                    EventNotifier = EventNotifiers.SubscribeToEvents,
+                    AccessRestrictions = AccessRestrictionType.None
+                };
+                m_nodes.AddRefreshRoot(open);
+                m_condition!.EventNotifier = EventNotifiers.SubscribeToEvents;
+                foreach ((_, Mock<IEventMonitoredItem> unbound) in m_receivers)
+                {
+                    m_nodes.RegisterEventItem(open, unbound.Object);
+                    m_nodes.RegisterEventItem(m_condition, unbound.Object);
+                }
+                m_useBound = false;
             }
 
             /// <summary>
