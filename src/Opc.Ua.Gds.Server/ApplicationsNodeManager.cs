@@ -129,6 +129,7 @@ namespace Opc.Ua.Gds.Server
                 ?? new GlobalDiscoveryServerConfiguration();
             AliasNameAggregationEnabled =
                 m_globalDiscoveryServerConfiguration.EnableAliasNameAggregation;
+            LdsImport = m_globalDiscoveryServerConfiguration.LdsImport;
 
             // use suitable defaults if no configuration exists.
 
@@ -258,6 +259,8 @@ namespace Opc.Ua.Gds.Server
         public ValueTask OnServerReadyAsync(CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            // First, because it knows which records must not be read for AliasNames.
+            InitializeLdsImport();
             TaskCompletionSource<bool> operation = BeginAliasNameOperation();
             try
             {
@@ -1202,7 +1205,10 @@ namespace Opc.Ua.Gds.Server
 
             try
             {
-                applicationId = m_database.RegisterApplication(application);
+                applicationId = LdsRegistrationImporter.Maintain(
+                    m_database,
+                    application.ApplicationUri,
+                    () => m_database.RegisterApplication(application));
             }
             catch (ArgumentException ex)
             {
@@ -1257,7 +1263,10 @@ namespace Opc.Ua.Gds.Server
 
             try
             {
-                m_database.UpdateApplication(application);
+                LdsRegistrationImporter.Maintain(
+                    m_database,
+                    application.ApplicationUri,
+                    () => m_database.UpdateApplication(application));
             }
             catch (ArgumentException ex)
             {
@@ -1334,7 +1343,14 @@ namespace Opc.Ua.Gds.Server
                     }
                 }
 
-                m_database.UnregisterApplication(applicationId);
+                LdsRegistrationImporter.Maintain(
+                    m_database,
+                    application.ApplicationUri,
+                    () =>
+                    {
+                        m_database.UnregisterApplication(applicationId);
+                        return true;
+                    });
             }
             finally
             {
@@ -1983,15 +1999,43 @@ namespace Opc.Ua.Gds.Server
         }
 
         /// <summary>
-        /// Whether a subject name has a non-empty field without an unquoted
-        /// '=', such as the trailing "CN" in "CN=A,O=B,CN", an unclosed quote,
-        /// or text around a quoted value, such as "CN="A"B". The delimiter is
-        /// found the way <see cref="X509Utils.ParseDistinguishedName"/> finds
-        /// it, so slash-delimited and quoted names are handled alike.
+        /// Quotes the value of a subject name with a single field, such as
+        /// "CN=Acme, Inc.". OPC 10000-12 §7.9.4 separates fields by "/", so any
+        /// other delimiter belongs to the value, but the parser would split at
+        /// it. A name with a "/", such as "CN=A, B/", or with a value that starts
+        /// or ends with "," or ";", such as "CN=A,", is returned unchanged and
+        /// rejected as malformed.
+        /// </summary>
+        private static string QuoteSingleFieldValue(string subjectName)
+        {
+            string[] parts = subjectName.Split('=');
+            if (parts.Length != 2 || parts[1].IndexOfAny(s_quoteOrFieldDelimiter) >= 0)
+            {
+                return subjectName;
+            }
+
+            string value = parts[1].Trim();
+            if (value.Length == 0 || value[0] is ',' or ';' || value[^1] is ',' or ';')
+            {
+                return subjectName;
+            }
+            return parts[0] + "=\"" + value + "\"";
+        }
+
+        /// <summary>
+        /// Whether a subject name has a field without a value, such as the
+        /// last one in "CN=A,O=B,CN", "CN=A,O=" and "CN=A,", an unclosed quote, text
+        /// around a quoted value, such as "CN="A"B", or an unquoted "=" in a
+        /// value, which shows that no delimiter separates two fields, such as
+        /// "CN=A OU=B,O=C", or a null character, at which Windows would cut off
+        /// the encoded name. The delimiter is found the way
+        /// <see cref="X509Utils.ParseDistinguishedName"/> finds it, so
+        /// slash-delimited and quoted names are handled alike.
         /// </summary>
         private static bool IsMalformedSubjectName(string subjectName)
         {
             char delimiter = ',';
+            bool singleField = true;
             bool quoted = false;
             for (int ii = subjectName.Length - 1; ii >= 0; ii--)
             {
@@ -2020,18 +2064,27 @@ namespace Opc.Ua.Gds.Server
                     if (ii >= 0)
                     {
                         delimiter = subjectName[ii];
+                        singleField = false;
+                        if (delimiter is not (',' or ';' or '/' or '+'))
+                        {
+                            return true;
+                        }
                     }
                     break;
                 }
             }
 
             quoted = false;
-            bool hasContent = false;
             bool hasEquals = false;
-            bool valueStarted = false;
+            bool hasValue = false;
             bool closed = false;
             foreach (char ch in subjectName)
             {
+                if (ch == '\0')
+                {
+                    return true;
+                }
+
                 if (quoted)
                 {
                     if (ch == '"')
@@ -2039,18 +2092,23 @@ namespace Opc.Ua.Gds.Server
                         quoted = false;
                         closed = true;
                     }
+                    else if (!char.IsWhiteSpace(ch))
+                    {
+                        hasValue = true;
+                    }
                     continue;
                 }
 
-                if (ch == delimiter)
+                // a delimiter that QuoteSingleFieldValue left unquoted in a name
+                // with a single "=" starts another field, which has no value
+                if (ch == delimiter || (singleField && (ch is '/' or ';')))
                 {
-                    if (hasContent && !hasEquals)
+                    if (!hasValue)
                     {
                         return true;
                     }
-                    hasContent = false;
                     hasEquals = false;
-                    valueStarted = false;
+                    hasValue = false;
                     closed = false;
                     continue;
                 }
@@ -2066,27 +2124,30 @@ namespace Opc.Ua.Gds.Server
                     return true;
                 }
 
-                hasContent = true;
                 if (ch == '"')
                 {
                     // a quote may only open the value
-                    if (!hasEquals || valueStarted)
+                    if (!hasEquals || hasValue)
                     {
                         return true;
                     }
                     quoted = true;
-                    valueStarted = true;
                 }
-                else if (ch == '=' && !hasEquals)
+                else if (ch == '=')
                 {
+                    // a second one belongs to a field without a delimiter
+                    if (hasEquals)
+                    {
+                        return true;
+                    }
                     hasEquals = true;
                 }
                 else if (hasEquals)
                 {
-                    valueStarted = true;
+                    hasValue = true;
                 }
             }
-            return quoted || (hasContent && !hasEquals);
+            return quoted || !hasValue;
         }
 
         /// <summary>
@@ -2141,7 +2202,17 @@ namespace Opc.Ua.Gds.Server
                     field.StartsWith("DC=", StringComparison.Ordinal) ||
                     field.StartsWith("O=", StringComparison.Ordinal);
 
-                builder.Append(field);
+                // the parser removes the quotes from a value with a "+" or ";",
+                // which X.500 encoding would then take for delimiters.
+                int value = field.AsSpan().IndexOf('=') + 1;
+                if (field.IndexOfAny(s_plusOrSemicolon, value) >= 0 && field[value] != '"')
+                {
+                    builder.Append(field, 0, value).Append('"').Append(field, value, field.Length - value).Append('"');
+                }
+                else
+                {
+                    builder.Append(field);
+                }
             }
 
             if (!contextFound &&
@@ -2356,6 +2427,7 @@ namespace Opc.Ua.Gds.Server
                 {
                     // the parser behind GetSubjectName drops fields without a
                     // value, so check the supplied name before it is normalized.
+                    subjectName = QuoteSingleFieldValue(subjectName);
                     if (IsMalformedSubjectName(subjectName))
                     {
                         return result = new ServiceResult(
@@ -3671,6 +3743,7 @@ namespace Opc.Ua.Gds.Server
         /// </remarks>
         public override async ValueTask DeleteAddressSpaceAsync(CancellationToken cancellationToken = default)
         {
+            await StopLdsImportAsync().ConfigureAwait(false);
             await StopAliasNameAggregationAsync().ConfigureAwait(false);
             await base.DeleteAddressSpaceAsync(cancellationToken).ConfigureAwait(false);
         }
@@ -3679,6 +3752,14 @@ namespace Opc.Ua.Gds.Server
         protected override async ValueTask DisposeAsyncCore()
         {
             var failures = new List<Exception>();
+            try
+            {
+                await StopLdsImportAsync().ConfigureAwait(false);
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                failures.Add(error);
+            }
             try
             {
                 await StopAliasNameAggregationAsync().ConfigureAwait(false);
@@ -3773,6 +3854,8 @@ namespace Opc.Ua.Gds.Server
         private Dictionary<NodeId, string> m_certTypeMap = [];
         private IKeyCredentialRequestStore? m_keyCredentialStore;
         private static readonly Dictionary<NodeId, string> s_certificateTypeMap = CreateCertificateTypeMap();
+        private static readonly char[] s_quoteOrFieldDelimiter = ['"', '/'];
+        private static readonly char[] s_plusOrSemicolon = ['+', ';'];
 
         /// <summary>
         /// Gets or sets the key-credential request store used by

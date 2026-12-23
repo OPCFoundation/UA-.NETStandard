@@ -671,7 +671,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 OperationContext context = MonitoredReadAuthorization.GetSubscriberContext(m_item.Object);
                 MonitoredReadInputs inputs = MonitoredReadInputs.Capture(m_session, Node);
                 (_, MonitoredReadVerdict? verdict) = await MonitoredReadVerdict.ValidateAsync(
-                    m_server.Object, Owner, Node, context.GetSystemContext(Owner.SystemContext),
+                    m_server.Object, Owner, Node, context.Execution.GetSystemContext(context, Owner.SystemContext),
                     Attributes.Value, inputs, CancellationToken.None).ConfigureAwait(false);
                 Assert.That(verdict, Is.Not.Null);
                 await using var replacement = new Harness();
@@ -692,7 +692,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 OperationContext context = MonitoredReadAuthorization.GetSubscriberContext(m_item.Object);
                 MonitoredReadInputs inputs = MonitoredReadInputs.Capture(m_session, Node);
                 (_, MonitoredReadVerdict? verdict) = await MonitoredReadVerdict.ValidateAsync(
-                    m_server.Object, Owner, Node, context.GetSystemContext(Owner.SystemContext),
+                    m_server.Object, Owner, Node, context.Execution.GetSystemContext(context, Owner.SystemContext),
                     Attributes.Value, inputs, CancellationToken.None).ConfigureAwait(false);
                 Assert.That(verdict, Is.Not.Null);
                 int hits = 0;

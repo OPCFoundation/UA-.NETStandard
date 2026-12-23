@@ -86,7 +86,7 @@ namespace Opc.Ua.Server
             {
                 return ServiceResult.Good;
             }
-            using OperationContext.RoutingScope requestRouting = CaptureRouting(context);
+            using RequestExecutionState.RoutingScope requestRouting = CaptureRouting(context);
             (NodeHandle? handle, IAsyncNodeManager? source) = await GetManagerHandleAsync(
                 context, state.OriginNodeId.IsNull ? state.NodeId : state.OriginNodeId, cancellationToken)
                 .ConfigureAwait(false);
@@ -166,7 +166,7 @@ namespace Opc.Ua.Server
                         ? ServiceResult.Good
                         : StatusCodes.BadContinuationPointInvalid);
             }
-            SessionContinuationPoints.HistoryFlow requestFlow = context.HistoryFlow;
+            SessionContinuationPoints.HistoryFlow requestFlow = context.Execution.HistoryFlow;
             using SessionContinuationPoints.HistoryReadScope use = await holder.RestoreHistoryReadAsync(
                 node.ContinuationPoint, requestFlow, cancellationToken).ConfigureAwait(false);
             var result = new HistoryReadResult();
