@@ -199,7 +199,7 @@ namespace Opc.Ua.Vision.Client
             ArrayOf<DataValue> values = await m_operations.ReadValuesAsync(
                 toRead, cancellationToken).ConfigureAwait(false);
             int cursor = 0;
-            DataValue latestClip = DataValue.Null;
+            DataValue latestClip = new(Variant.Null, StatusCodes.BadNotSupported);
             if (!nodes[0].IsNull)
             {
                 latestClip = values[cursor++];
@@ -219,21 +219,22 @@ namespace Opc.Ua.Vision.Client
 #pragma warning restore CS8600
             }
             StatusCode statusCode = latestClip.StatusCode;
-            ByteString bytes = ByteString.Empty;
-            VisionInlineClipState state;
             if (StatusCode.IsGood(statusCode))
             {
-                if (latestClip.WrappedValue.TryGetValue(out ByteString candidate))
+                if (!latestClip.WrappedValue.TryGetValue(out ByteString bytes))
                 {
-                    bytes = candidate;
+                    statusCode = StatusCodes.BadTypeMismatch;
                 }
-                state = VisionInlineClipState.Available;
+                else if (bytes.IsEmpty)
+                {
+                    statusCode = StatusCodes.BadNoDataAvailable;
+                }
+                else
+                {
+                    return new VisionInlineClipReading(bytes, metadata, statusCode, VisionInlineClipState.Available);
+                }
             }
-            else
-            {
-                state = ClassifyInlineState(statusCode);
-            }
-            return new VisionInlineClipReading(bytes, metadata, statusCode, state);
+            return new VisionInlineClipReading(ByteString.Empty, metadata, statusCode, ClassifyInlineState(statusCode));
         }
 
         /// <summary>
