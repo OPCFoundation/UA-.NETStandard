@@ -148,10 +148,11 @@ namespace Opc.Ua.Robotics.Tests
         }
 
         /// <summary>
-        /// Verifies that a refused horizon update leaves the live revision available for a valid update.
+        /// Verifies refusal, retry of the same revision, and release with or without an explicit pause.
         /// </summary>
-        [Test]
-        public async Task HostedMissionRejectsInvalidHorizonBeforeReleasingIt()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task HostedMissionRejectsInvalidHorizonBeforeReleasingIt(bool pauseBeforeRelease)
         {
             await using var fixture = new HostedMissionFixture();
             await fixture.StartAsync().ConfigureAwait(false);
@@ -211,14 +212,35 @@ namespace Opc.Ua.Robotics.Tests
                 Assert.That(unchanged.Mission.Steps[1].Operation.IsNull, Is.True);
             });
 
+            if (pauseBeforeRelease)
+            {
+                IntentCommandOutcome pause = await controller.PauseAsync().ConfigureAwait(false);
+                Assert.That(pause.Accepted, Is.True);
+            }
             pending.Intent = new WaitIntentDataType { Duration = 1.0 };
             ClientMissionUpdateOutcome accepted = await controller.UpdateMissionAsync(
                 admission.MissionId, 1, waiting.Mission.Steps).ConfigureAwait(false);
             Assert.That(accepted.Result, Is.EqualTo(MissionUpdateResultEnum.Accepted), accepted.Message.Text);
+            if (pauseBeforeRelease)
+            {
+                MissionSnapshot paused = await controller.Transport.ReadMissionSnapshotAsync(admission.Operation)
+                    .ConfigureAwait(false);
+                Assert.Multiple(() =>
+                {
+                    Assert.That(paused.MissionUpdateId, Is.EqualTo(1));
+                    Assert.That(paused.ExecutionState, Is.EqualTo(ExecutionStateEnum.Suspended));
+                    Assert.That(paused.Mission.Steps[1].Operation.IsNull, Is.True);
+                });
+                IntentCommandOutcome resume = await controller.ResumeAsync().ConfigureAwait(false);
+                Assert.That(resume.Accepted, Is.True);
+            }
             await WaitUntilAsync(
                 async () => (await controller.Transport.ReadMissionSnapshotAsync(admission.Operation)
                     .ConfigureAwait(false)).ExecutionState == ExecutionStateEnum.Succeeded,
                 "hosted mission completing after horizon release").ConfigureAwait(false);
+            MissionSnapshot completed = await controller.Transport.ReadMissionSnapshotAsync(admission.Operation)
+                .ConfigureAwait(false);
+            Assert.That(completed.Mission.Steps[1].Operation.IsNull, Is.False);
         }
 
         private static MissionDataType CreateMission(string missionId)
@@ -426,7 +448,7 @@ namespace Opc.Ua.Robotics.Tests
                         controller
                             .WithOperationalMode(OperationalModeEnum.AutomaticExternal)
                             .WithReady(true)
-                            .Accepts<WaitIntentDataType>(retrySupported: true);
+                            .Accepts<WaitIntentDataType>(pauseSupported: true, retrySupported: true);
                         controller.State.Capabilities!.MissionsSupported!.Value = true;
                         controller.State.Capabilities.MissionHorizonSupported!.Value = true;
                     },

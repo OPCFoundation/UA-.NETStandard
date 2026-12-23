@@ -411,6 +411,13 @@ namespace Opc.Ua.RobotIntent.Server
                     return true;
                 }
                 m_paused = true;
+                foreach (MissionEntry mission in m_missions.Values)
+                {
+                    if (mission.State == ExecutionStateEnum.WaitingForRelease)
+                    {
+                        SetMissionStateLocked(context, mission, ExecutionStateEnum.Suspended);
+                    }
+                }
                 PublishControllerState(context);
                 return true;
             }
@@ -441,6 +448,13 @@ namespace Opc.Ua.RobotIntent.Server
                     return false;
                 }
                 m_paused = false;
+                foreach (MissionEntry mission in m_missions.Values.ToList())
+                {
+                    if (mission.State == ExecutionStateEnum.Suspended)
+                    {
+                        StartNextStepLocked(context, mission, sessionId);
+                    }
+                }
                 PublishControllerState(context);
                 m_pump.Release();
                 return true;
@@ -1084,7 +1098,8 @@ namespace Opc.Ua.RobotIntent.Server
                 }
 
                 int resumeIndex = entry.NextIndex;
-                if (entry.State == ExecutionStateEnum.WaitingForRelease)
+                bool deferred = entry.State is ExecutionStateEnum.WaitingForRelease or ExecutionStateEnum.Suspended;
+                if (deferred)
                 {
                     if (entry.RecoveryTargetId is { } recoveryTargetId)
                     {
@@ -1097,15 +1112,16 @@ namespace Opc.Ua.RobotIntent.Server
                     }
                     else if (!m_options.MissionBranchingSupported || entry.Mission.Transitions.IsEmpty)
                     {
-                        resumeIndex = MissionRules.NextNormalIndex((int)released, steps.Count, recoveryOwners);
+                        int start = Math.Min(resumeIndex, (int)released);
+                        resumeIndex = MissionRules.NextNormalIndex(start, steps.Count, recoveryOwners);
                     }
                 }
 
                 entry.ReplaceSteps(candidate, (int)released, recoveryOwners);
                 entry.Mission.MissionUpdateId = missionUpdateId;
-                if (entry.State == ExecutionStateEnum.WaitingForRelease)
+                entry.NextIndex = resumeIndex;
+                if (deferred && !m_paused)
                 {
-                    entry.NextIndex = resumeIndex;
                     StartNextStepLocked(context, entry, sessionId);
                 }
                 else
@@ -2351,8 +2367,10 @@ namespace Opc.Ua.RobotIntent.Server
                 mission.CurrentStepId = string.Empty;
                 mission.CurrentIntentId = string.Empty;
                 PublishMissionLocked(context, mission);
-                SetMissionStateLocked(context, mission, ExecutionStateEnum.WaitingForRelease);
-                return MissionAdvanceResult.WaitingForRelease;
+                SetMissionStateLocked(context, mission, m_paused
+                    ? ExecutionStateEnum.Suspended
+                    : ExecutionStateEnum.WaitingForRelease);
+                return MissionAdvanceResult.Deferred;
             }
 
             mission.CurrentStepId = step.StepId ?? string.Empty;
@@ -2400,7 +2418,7 @@ namespace Opc.Ua.RobotIntent.Server
                 return MissionAdvanceResult.Refused;
             }
 
-            if (mission.State == ExecutionStateEnum.WaitingForRelease)
+            if (mission.State is ExecutionStateEnum.WaitingForRelease or ExecutionStateEnum.Suspended)
             {
                 SetMissionStateLocked(context, mission, ExecutionStateEnum.Executing);
             }
@@ -3819,7 +3837,7 @@ namespace Opc.Ua.RobotIntent.Server
         private enum MissionAdvanceResult
         {
             Started,
-            WaitingForRelease,
+            Deferred,
             Exhausted,
             Refused
         }
