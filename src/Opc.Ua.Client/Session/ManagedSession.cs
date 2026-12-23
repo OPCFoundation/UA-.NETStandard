@@ -1687,6 +1687,9 @@ namespace Opc.Ua.Client
 
                         ServiceMessageContext identityContext =
                             m_configuration.CreateMessageContext();
+                        MessageSecurityRules.ThrowIfMismatch(
+                            endpoint.Description.SecurityMode,
+                            endpoint.Description.SecurityPolicyUri);
                         string policyUri = endpoint.Description.SecurityPolicyUri ?? SecurityPolicies.None;
                         using CertificateEntry? certificate = policyUri == SecurityPolicies.None
                             ? null

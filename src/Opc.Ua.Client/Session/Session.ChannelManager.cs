@@ -640,6 +640,10 @@ namespace Opc.Ua.Client
                     .ConfigureAwait(false);
             }
 
+            MessageSecurityRules.ThrowIfMismatch(
+                endpoint.Description.SecurityMode,
+                endpoint.Description.SecurityPolicyUri);
+
             // Load the client instance certificate up-front so the
             // manager can incorporate its thumbprint into the
             // ChannelKey and so the channel can be opened with a

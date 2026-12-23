@@ -927,7 +927,8 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Remove unsupported security policies and expand wild cards.
+        /// Remove unsupported security policies and expand wild cards. A policy None
+        /// with a security mode other than None can not be offered and is removed too.
         /// </summary>
         internal void ValidateSecurityPolicies()
         {
@@ -959,7 +960,10 @@ namespace Opc.Ua
                 else if (string.Equals(
                     Ua.SecurityPolicies.Default.GetInfo(securityPolicy.SecurityPolicyUri)?.Uri,
                     securityPolicy.SecurityPolicyUri,
-                    StringComparison.Ordinal))
+                    StringComparison.Ordinal) &&
+                    !MessageSecurityRules.IsMismatch(
+                        securityPolicy.SecurityMode,
+                        securityPolicy.SecurityPolicyUri))
                 {
                     if (newPolicies.Find(s =>
                             s.SecurityMode == securityPolicy.SecurityMode &&

@@ -83,6 +83,9 @@ namespace Opc.Ua.Bindings
                 throw new ArgumentException("Endpoint not specified.", nameof(endpoint));
             }
 
+            // Reject before any certificate is used or anything is sent.
+            MessageSecurityRules.ThrowIfMismatch(endpoint.SecurityMode, endpoint.SecurityPolicyUri);
+
             if (endpoint.SecurityMode != MessageSecurityMode.None)
             {
                 if (clientCertificate == null)
