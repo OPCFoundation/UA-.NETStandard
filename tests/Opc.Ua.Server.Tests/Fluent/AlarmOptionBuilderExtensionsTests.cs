@@ -149,6 +149,40 @@ namespace Opc.Ua.Server.Tests.Fluent
             AssertUnshelved(alarm);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ShelvingAgainWhileTheTimeExpiresStartsANewShelvingAsync(bool oneShot)
+        {
+            using AlarmTestManager manager = CreateShelvable(out AlarmConditionState alarm);
+            TimeSpan duration = oneShot ? TimeSpan.FromHours(1) : TimeSpan.FromMinutes(10);
+            await ShelveAsync(manager, alarm, oneShot ? null : duration);
+            manager.Events.Clear();
+
+            // The timer has found the time to be over; a client is faster to unshelve and shelve again.
+            AlarmConditionTimedUnshelveEventHandler expired = alarm.OnTimedUnshelve!;
+            int calls = 0;
+            alarm.OnTimedUnshelve = (context, condition) =>
+            {
+                if (calls++ == 0)
+                {
+                    condition.OnShelve!(context, condition, false, false, 0);
+                    condition.OnShelve(context, condition, true, oneShot, duration.TotalMilliseconds);
+                }
+                return expired(context, condition);
+            };
+            manager.Clock.Advance(duration);
+
+            Assert.That(calls, Is.EqualTo(1));
+            Assert.That(manager.Events, Is.Empty);
+            Assert.That(alarm.SuppressedOrShelved!.Value, Is.True, "the new shelving goes on");
+            Assert.That(alarm.ShelvingState!.UnshelveTime!.Value, Is.EqualTo(duration.TotalMilliseconds));
+
+            manager.Clock.Advance(duration);
+            Assert.That(calls, Is.EqualTo(2));
+            Assert.That(manager.Events, Has.Count.EqualTo(1));
+            AssertUnshelved(alarm);
+        }
+
         [Test]
         public async Task DisabledAlarmIsUnshelvedWithoutAnEventAsync()
         {

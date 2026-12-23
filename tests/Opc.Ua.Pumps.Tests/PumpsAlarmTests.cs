@@ -648,17 +648,14 @@ namespace Opc.Ua.Pumps.Tests
                 Assert.That(ServiceResult.IsGood(suppression), Is.True, suppression.ToString());
             }
             ServiceResult shelving = await alarm.ShelvingState!.TimedShelve!.CallAsync(
-                m_fixture.Manager.SystemContext, alarm.NodeId, [Variant.From(60_000d)], errors, output);
+                m_fixture.Manager.SystemContext, alarm.NodeId, [Variant.From(1_000d)], errors, output);
             Assert.That(ServiceResult.IsGood(shelving), Is.True, shelving.ToString());
             Assert.That(alarm.ShelvingState.CurrentState!.Id!.Value,
                 Is.EqualTo(Opc.Ua.ObjectIds.ShelvedStateMachineType_TimedShelved));
-            Assert.That(alarm.OnTimedUnshelve, Is.Not.Null);
-            ServiceResult expiration = alarm.OnTimedUnshelve(m_fixture.Manager.SystemContext, alarm);
-            Assert.That(ServiceResult.IsGood(expiration), Is.True, expiration.ToString());
+            Assert.That(() => alarm.ShelvingState.CurrentState.Id.Value,
+                Is.EqualTo(Opc.Ua.ObjectIds.ShelvedStateMachineType_Unshelved).After(30_000, 20));
             Assert.Multiple(() =>
             {
-                Assert.That(alarm.ShelvingState.CurrentState.Id.Value,
-                    Is.EqualTo(Opc.Ua.ObjectIds.ShelvedStateMachineType_Unshelved));
                 Assert.That(alarm.ShelvingState.UnshelveTime!.Value, Is.Zero);
                 Assert.That(alarm.SuppressedState!.Id!.Value, Is.EqualTo(suppressed));
                 Assert.That(alarm.SuppressedOrShelved!.Value, Is.EqualTo(suppressed));

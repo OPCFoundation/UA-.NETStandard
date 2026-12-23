@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Threading;
 using Opc.Ua.Server.Alarms;
 
 namespace Opc.Ua.Server.Fluent
@@ -110,34 +109,26 @@ namespace Opc.Ua.Server.Fluent
             builder.Materialize(alarm.ShelvingState, c => alarm.AddShelvingState(c).ShelvingState);
             builder.Materialize(alarm.MaxTimeShelved, c => alarm.AddMaxTimeShelved(c).MaxTimeShelved).Value =
                 maxTimeShelved.TotalMilliseconds;
-
-            // A client can unshelve the alarm just when its time ends: only one of both changes the state.
-            var shelvingLock = new Lock();
-            alarm.OnShelve = (context, condition, shelving, oneShot, duration) =>
+            alarm.OnShelve = static (context, condition, shelving, oneShot, duration) =>
             {
-                lock (shelvingLock)
+                if (!shelving)
                 {
-                    if (!shelving && !condition.IsShelved)
-                    {
-                        return StatusCodes.BadConditionNotShelved;
-                    }
-                    condition.SetShelvingState(context, shelving, oneShot, duration);
+                    return condition.TryUnshelve(context)
+                        ? ServiceResult.Good
+                        : StatusCodes.BadConditionNotShelved;
                 }
+                condition.SetShelvingState(context, true, oneShot, duration);
                 return ServiceResult.Good;
             };
-            alarm.OnTimedUnshelve = (context, condition) =>
+            alarm.OnTimedUnshelve = static (context, condition) =>
             {
-                lock (shelvingLock)
+                if (!condition.TryEndExpiredShelving(context))
                 {
-                    if (!condition.IsShelved)
-                    {
-                        return ServiceResult.Good;
-                    }
-                    condition.SetShelvingState(context, false, false, 0);
-                    if (condition.AutoReportStateChanges && condition.EnabledState!.Id!.Value)
-                    {
-                        condition.Message!.Value = new LocalizedText("en", "The shelving time expired.");
-                    }
+                    return ServiceResult.Good;
+                }
+                if (condition.AutoReportStateChanges && condition.EnabledState!.Id!.Value)
+                {
+                    condition.Message!.Value = new LocalizedText("en", "The shelving time expired.");
                 }
                 condition.ReportShelvingExpired(context);
                 return ServiceResult.Good;
