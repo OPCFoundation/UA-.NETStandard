@@ -109,6 +109,12 @@ namespace Opc.Ua.Bindings
         public TimeSpan HandshakeTimeout { get; set; } = TimeSpan.FromMinutes(2);
 
         /// <summary>
+        /// Delays the Error message and the close after an invalid message, or <c>null</c>
+        /// to answer and close at once. Set by the listener before it accepts connections.
+        /// </summary>
+        internal TransportErrorDelay? TransportErrorDelay { get; set; }
+
+        /// <summary>
         /// Bounds incomplete-message retention even when the channel lifetime is unset.
         /// Non-positive values use the same default as a newly configured channel,
         /// without changing the lifetime used by other channel operations.

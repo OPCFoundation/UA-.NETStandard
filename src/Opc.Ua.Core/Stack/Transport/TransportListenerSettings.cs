@@ -149,6 +149,26 @@ namespace Opc.Ua
         public TimeSpan HandshakeTimeout { get; set; } = TimeSpan.FromMinutes(2);
 
         /// <summary>
+        /// Gets or sets the shortest time the listener waits before it answers an invalid message with
+        /// an Error message and closes the connection. Must not exceed <see cref="MaxTransportErrorDelay"/>.
+        /// </summary>
+        public TimeSpan MinTransportErrorDelay { get; set; }
+
+        /// <summary>
+        /// Gets or sets the longest time the listener waits before it answers an invalid message with
+        /// an Error message and closes the connection. Zero turns the delay off; ten seconds is the maximum.
+        /// </summary>
+        /// <remarks>
+        /// The listener waits a random time between <see cref="MinTransportErrorDelay"/> and this value, so
+        /// that the response time does not reveal which check failed (OPC 10000-2 §6.3). Waiting connections
+        /// still count against <see cref="MaxChannelCount"/> and are closed early when a new connection needs
+        /// the slot. At most 100 connections of a listener wait at a time; further ones are closed at once.
+        /// Honored by the forward <c>opc.tcp</c> listeners; other transports ignore it.
+        /// </remarks>
+        public TimeSpan MaxTransportErrorDelay { get; set; } =
+            TimeSpan.FromMilliseconds(ServerConfiguration.DefaultMaxTransportErrorDelay);
+
+        /// <summary>
         /// Indicates if Http listener requires mutual TLS
         /// Handled only by HttpsTransportListener
         /// In case true, the client should provide it's own valid TLS certificate to the TLS layer for the connection to succeed.
