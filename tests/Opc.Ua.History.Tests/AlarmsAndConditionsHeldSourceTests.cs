@@ -451,6 +451,10 @@ namespace Opc.Ua.History.Tests
                     await ReadFlagsAsync(alarm).ConfigureAwait(false),
                     Is.EqualTo((false, false, false)),
                     "ActiveState, Retain, SuppressedOrShelved after the alarm is unsuppressed");
+
+                // RefreshEnd follows every event queued before it, so an event of the unsuppressed
+                // alarm has been received once the refresh is complete.
+                await RefreshAsync(probe, alarm).ConfigureAwait(false);
                 Assert.That(
                     EventsOf(probe, alarm, mark).Select(Flags),
                     Is.All.EqualTo((false, false, false)),
