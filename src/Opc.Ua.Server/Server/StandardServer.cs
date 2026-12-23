@@ -104,7 +104,6 @@ namespace Opc.Ua.Server
                 m_discoveryRegistration,
                 m_admission,
                 new ServerReverseConnect(() => IsAcceptingConnections, CreateConnection, TimeProvider, m_logger),
-                m_semaphoreSlim,
                 m_logger);
             m_eventLogger = telemetry.CreateLogger(
                 ServerCompatibilityEventIds.CategoryName);

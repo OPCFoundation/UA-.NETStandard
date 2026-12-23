@@ -191,5 +191,23 @@ namespace Opc.Ua.Server
         {
             ResourceIsolationProvider = null;
         }
+
+        /// <inheritdoc/>
+        Task IServerBootstrapHost.EnterServerLockAsync(CancellationToken cancellationToken)
+        {
+            return m_semaphoreSlim.WaitAsync(cancellationToken);
+        }
+
+        /// <inheritdoc/>
+        void IServerBootstrapHost.ExitServerLock()
+        {
+            m_semaphoreSlim.Release();
+        }
+
+        /// <inheritdoc/>
+        void IServerBootstrapHost.DisposeServerLock()
+        {
+            m_semaphoreSlim.Dispose();
+        }
     }
 }

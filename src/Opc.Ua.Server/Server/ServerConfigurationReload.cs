@@ -33,12 +33,10 @@ namespace Opc.Ua.Server
         /// Creates the configuration hot-reload of a server.
         /// </summary>
         /// <param name="server">The server whose configuration is reloaded.</param>
-        /// <param name="serverLock">The server lock an update is applied under.</param>
         /// <param name="logger">The logger of the server.</param>
-        public ServerConfigurationReload(IServerBootstrapHost server, SemaphoreSlim serverLock, ILogger logger)
+        public ServerConfigurationReload(IServerBootstrapHost server, ILogger logger)
         {
             m_host = server;
-            m_serverLock = serverLock;
             m_logger = logger;
         }
 
@@ -274,7 +272,7 @@ namespace Opc.Ua.Server
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken)
         {
-            await m_serverLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            await m_host.EnterServerLockAsync(cancellationToken).ConfigureAwait(false);
             try
             {
                 // update security configuration.
@@ -315,12 +313,11 @@ namespace Opc.Ua.Server
             }
             finally
             {
-                m_serverLock.Release();
+                m_host.ExitServerLock();
             }
         }
 
         private readonly IServerBootstrapHost m_host;
-        private readonly SemaphoreSlim m_serverLock;
         private readonly ILogger m_logger;
         private readonly Lock m_reloadLock = new();
         private ConfigurationWatcher? m_configurationWatcher;

@@ -216,5 +216,22 @@ namespace Opc.Ua.Server
         /// Detaches the resource isolation provider of the server.
         /// </summary>
         void ClearResourceIsolationProvider();
+
+        /// <summary>
+        /// Enters the server lock that serializes startup, shutdown, configuration
+        /// updates and the service calls that read the server state.
+        /// </summary>
+        /// <param name="cancellationToken">Cancels waiting for the lock.</param>
+        Task EnterServerLockAsync(CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Exits the server lock entered with <see cref="EnterServerLockAsync"/>.
+        /// </summary>
+        void ExitServerLock();
+
+        /// <summary>
+        /// Releases the server lock once the server is disposed.
+        /// </summary>
+        void DisposeServerLock();
     }
 }

@@ -53,7 +53,6 @@ namespace Opc.Ua.Server
         /// <param name="discoveryRegistration">The discovery server registration of the server.</param>
         /// <param name="admission">The session admission of the server.</param>
         /// <param name="reverseConnect">The reverse connect lifecycle of the server.</param>
-        /// <param name="serverLock">The server lock the startup and the reload hold.</param>
         /// <param name="logger">The logger of the server.</param>
         public ServerBootstrapper(
             IServerBootstrapHost host,
@@ -62,7 +61,6 @@ namespace Opc.Ua.Server
             DiscoveryRegistration discoveryRegistration,
             SessionAdmission admission,
             ServerReverseConnect reverseConnect,
-            SemaphoreSlim serverLock,
             ILogger logger)
         {
             m_host = host;
@@ -71,10 +69,9 @@ namespace Opc.Ua.Server
             m_discoveryRegistration = discoveryRegistration;
             m_admission = admission;
             m_reverseConnect = reverseConnect;
-            m_serverLock = serverLock;
             m_logger = logger;
             m_sessionChannelKeepAlive = host.OnSessionChannelKeepAlive;
-            m_configurationReload = new ServerConfigurationReload(host, serverLock, logger);
+            m_configurationReload = new ServerConfigurationReload(host, logger);
         }
 
         /// <summary>
@@ -118,7 +115,7 @@ namespace Opc.Ua.Server
         public async ValueTask StartAsync(ApplicationConfiguration configuration, CancellationToken cancellationToken)
         {
             m_nodeManagerLifecycle.PrepareForStartup();
-            await m_serverLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            await m_host.EnterServerLockAsync(cancellationToken).ConfigureAwait(false);
             // The managers belong to the datastore once registered with it; until then a
             // failed startup must release them itself.
             SessionManager? unregisteredSessionManager = null;
@@ -445,7 +442,7 @@ namespace Opc.Ua.Server
             }
             finally
             {
-                m_serverLock.Release();
+                m_host.ExitServerLock();
             }
 
             try
@@ -722,7 +719,7 @@ namespace Opc.Ua.Server
                     .ConfigureAwait(false);
                 if ((progress.CompletedStages & ShutdownStage.Internals) != 0)
                 {
-                    await m_serverLock.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+                    await m_host.EnterServerLockAsync(CancellationToken.None).ConfigureAwait(false);
                     try
                     {
                         if (ReferenceEquals(m_host.ServerInternal, serverInternal))
@@ -734,7 +731,7 @@ namespace Opc.Ua.Server
                     }
                     finally
                     {
-                        m_serverLock.Release();
+                        m_host.ExitServerLock();
                     }
                 }
             }
@@ -1008,7 +1005,7 @@ namespace Opc.Ua.Server
                 {
                     failures.Add(ex);
                 }
-                RunShutdownStage(failures, m_serverLock.Dispose);
+                RunShutdownStage(failures, m_host.DisposeServerLock);
             }
 
             ThrowShutdownFailures(failures);
@@ -1138,7 +1135,6 @@ namespace Opc.Ua.Server
         private readonly SessionAdmission m_admission;
         private readonly ServerReverseConnect m_reverseConnect;
         private readonly ServerConfigurationReload m_configurationReload;
-        private readonly SemaphoreSlim m_serverLock;
         private readonly ILogger m_logger;
         private readonly SessionEventHandler m_sessionChannelKeepAlive;
     }
