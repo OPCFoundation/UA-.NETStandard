@@ -346,16 +346,30 @@ namespace Opc.Ua.Vision.Tests
                     root.BrowseName.NamespaceIndex, ct).ConfigureAwait(false);
                 Assert.That(versionNode.IsNull, Is.False);
                 string declared = await session.ReadValueAsync<string>(versionNode, ct).ConfigureAwait(false);
-                provider.Setup(p => p.GetStreamAsync(It.IsAny<VisionStreamRequest>(), It.IsAny<CancellationToken>()))
-                    .ReturnsAsync((VisionStreamRequest request, CancellationToken _) => new VisionStreamLease(
-                        ServiceResult.Good,
-                        new VisionStreamSessionDataType
-                        {
-                            Uri = streamUri.AbsoluteUri,
-                            Protocol = VisionStreamProtocolEnum.Rtsp,
-                            SessionToken = token
-                        },
-                        request.Endpoint));
+                ByteString invalidToken = ByteString.From([4, 5, 6]);
+                DateTimeUtc expiry = DateTimeUtc.From(TimeProvider.System.GetUtcNow().AddMinutes(5));
+                provider.SetupSequence(p =>
+                        p.GetStreamAsync(It.IsAny<VisionStreamRequest>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(new VisionStreamLease(ServiceResult.Good, new VisionStreamSessionDataType
+                    {
+                        Uri = streamUri.AbsoluteUri,
+                        Protocol = VisionStreamProtocolEnum.Rtsp,
+                        SessionToken = invalidToken
+                    }, expectedStreamEndpoint))
+                    .ReturnsAsync(new VisionStreamLease(ServiceResult.Good, new VisionStreamSessionDataType
+                    {
+                        Uri = streamUri.AbsoluteUri,
+                        Protocol = VisionStreamProtocolEnum.Rtsp,
+                        SessionToken = token,
+                        ExpiresAt = expiry
+                    }, expectedStreamEndpoint));
+                provider.Setup(p => p.ReleaseStreamAsync(invalidToken, It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(ServiceResult.Good);
+                ServiceResultException? invalidLease = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                    await media.GetStreamLeaseAsync(
+                        expectedStreamEndpoint, string.Empty, VisionStreamProtocolEnum.Rtsp, ct).ConfigureAwait(false));
+                Assert.That(invalidLease!.StatusCode, Is.EqualTo(StatusCodes.BadInternalError));
+                provider.Verify(p => p.ReleaseStreamAsync(invalidToken, It.IsAny<CancellationToken>()), Times.Once);
                 provider.Setup(p => p.ReleaseStreamAsync(token, It.IsAny<CancellationToken>()))
                     .ReturnsAsync(ServiceResult.Good);
                 VisionStreamLeaseResult result = await media.GetStreamLeaseAsync(
@@ -366,6 +380,7 @@ namespace Opc.Ua.Vision.Tests
                 Assert.That(lease.Protocol, Is.EqualTo(VisionStreamProtocolEnum.Rtsp));
                 Assert.That(lease.Uri, Is.EqualTo(streamUri.AbsoluteUri));
                 Assert.That(lease.SessionToken, Is.EqualTo(token));
+                Assert.That(lease.ExpiresAt, Is.EqualTo(expiry));
                 string observedVersion = await ExchangeRtspOptionsAsync(streamListener, new Uri(lease.Uri), ct)
                     .ConfigureAwait(false);
                 Assert.That(observedVersion, Is.EqualTo(string.IsNullOrEmpty(declared) ? "1.0" : declared));

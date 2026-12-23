@@ -106,9 +106,10 @@ namespace Opc.Ua.Vision.Server
                 VisionStreamLease lease = await provider.GetStreamAsync(
                     new VisionStreamRequest(selected.NodeId, profileName, selectedProtocol),
                     context.CancellationToken).ConfigureAwait(false);
-                if (ServiceResult.IsGood(lease.ServiceResult) &&
-                    ((!lease.EndpointOut.IsNull && lease.EndpointOut != selected.NodeId) ||
-                     lease.Session.Protocol != selectedProtocol))
+                string? invalidLease = ServiceResult.IsGood(lease.ServiceResult)
+                    ? GetInvalidLeaseReason(lease, selected.NodeId, selectedProtocol, context.Server)
+                    : null;
+                if (invalidLease != null)
                 {
                     if (!lease.Session.SessionToken.IsEmpty)
                     {
@@ -117,11 +118,10 @@ namespace Opc.Ua.Vision.Server
                         if (ServiceResult.IsBad(cleanup))
                         {
                             throw ServiceResultException.Create(
-                                cleanup.StatusCode, "The provider could not release a mismatched stream lease.");
+                                cleanup.StatusCode, "The provider could not release an invalid stream lease.");
                         }
                     }
-                    throw ServiceResultException.Create(
-                        StatusCodes.BadInternalError, "The provider did not lease the selected endpoint and protocol.");
+                    throw new ServiceResultException(StatusCodes.BadInternalError, invalidLease);
                 }
                 return new GetStreamEndpointMethodStateResult
                 {
@@ -144,6 +144,19 @@ namespace Opc.Ua.Vision.Server
                     ServiceResult = StatusCodes.BadInternalError
                 };
             }
+        }
+
+        private static string? GetInvalidLeaseReason(
+            VisionStreamLease lease, NodeId endpoint, VisionStreamProtocolEnum protocol, IServerInternal? server)
+        {
+            if ((!lease.EndpointOut.IsNull && lease.EndpointOut != endpoint) || lease.Session.Protocol != protocol)
+            {
+                return "The provider did not lease the selected endpoint and protocol.";
+            }
+            TimeProvider clock = (server as ITimeProviderProvider)?.TimeProvider ?? TimeProvider.System;
+            return lease.Session.ExpiresAt <= DateTimeUtc.From(clock.GetUtcNow())
+                ? "The provider did not supply a future stream lease expiry."
+                : null;
         }
 
         private ReleaseStreamEndpointMethodStateMethodCallHandler CreateReleaseStreamEndpointHandler(NodeId sensorNodeId)

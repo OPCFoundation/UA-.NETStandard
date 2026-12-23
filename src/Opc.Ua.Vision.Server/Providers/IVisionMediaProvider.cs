@@ -23,10 +23,14 @@ namespace Opc.Ua.Vision.Server
         /// profile.
         /// </summary>
         /// <returns>
-        /// A session descriptor with a URI, expiry time and a per-session
+        /// A session descriptor with a URI, future expiry time and a per-session
         /// token the caller uses in
         /// <see cref="ReleaseStreamAsync"/>.
         /// </returns>
+        /// <remarks>
+        /// The provider owns the out-of-band session and must expire it at the
+        /// returned time even if the caller never invokes <see cref="ReleaseStreamAsync"/>.
+        /// </remarks>
         ValueTask<VisionStreamLease> GetStreamAsync(
             VisionStreamRequest request,
             CancellationToken cancellationToken);
