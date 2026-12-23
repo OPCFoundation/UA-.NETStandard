@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System.Globalization;
 using Opc.Ua.AI.Client;
 using Opc.Ua.Client;
 using Ai = Opc.Ua.AI;
@@ -574,7 +575,8 @@ namespace Opc.Ua.Aot.Tests
             await Assert.That(safety[0].Category).IsEqualTo("policy");
             await Assert.That(safety[0].Severity).IsEqualTo(Ai.SafetySeverityEnum.High);
             await Assert.That(safety[0].Filtered).IsTrue();
-            await Assert.That(safety[0].Detail).IsEqualTo("blocked");
+            string? detail = Convert.ToString(safety[0].Detail, CultureInfo.InvariantCulture);
+            await Assert.That(detail).IsEqualTo("blocked");
         }
 
         private static async Task AssertInvokeArgumentsAsync(
