@@ -304,11 +304,13 @@ namespace Opc.Ua.Vision.Server
         public PipelineRegistration(
             string browseName,
             NodeId nodeId,
-            InferencePipelineState pipeline)
+            InferencePipelineState pipeline,
+            IAddressSpaceEditor? addressSpace = null)
         {
             BrowseName = browseName;
             NodeId = nodeId;
             Pipeline = pipeline;
+            m_addressSpace = addressSpace;
         }
 
         public string BrowseName { get; }
@@ -330,6 +332,31 @@ namespace Opc.Ua.Vision.Server
         /// The owned reconciliation publisher, when enabled for this pipeline.
         /// </summary>
         internal VisionReconciliationPublisher? Reconciliation { get; set; }
+
+        /// <summary>
+        /// Checks for a currently registered result retained under this pipeline's own Results folder.
+        /// </summary>
+        internal bool HasRetainedResult(ISystemContext context, string resultId)
+        {
+            if (m_addressSpace == null || Pipeline.Results is not { } results)
+            {
+                return false;
+            }
+            var children = new List<BaseInstanceState>();
+            results.GetChildren(context, children);
+            foreach (BaseInstanceState child in children)
+            {
+                if (child is VisionResultState result &&
+                    string.Equals(result.ResultId?.Value, resultId, StringComparison.Ordinal) &&
+                    ReferenceEquals(m_addressSpace.Find(result.NodeId), result))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private readonly IAddressSpaceEditor? m_addressSpace;
     }
 
     /// <summary>

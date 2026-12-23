@@ -1407,6 +1407,10 @@ Reconciliation uses `SubmitInspectionResult`, which does not take a `Purpose` ar
 array (§9.5). `SubmitInspectionResult` accepts measurements when available and returns
 the reconciliation NodeId from a supporting server.
 
+Corrections, reconciliations, and linked image submissions must identify a retained result
+in the same pipeline. Unknown, evicted, and other-pipeline results return `Bad_NotFound`.
+`SubmitImageReference` can also submit an unassociated image with an empty result identifier.
+
 > **Reporting an empty scene, and retracting a false positive.**
 > `SubmitDetections` takes a `SceneIsEmpty` flag and `SubmitCorrection`
 > a `RetractAll` flag. They exist because an empty observation is a real

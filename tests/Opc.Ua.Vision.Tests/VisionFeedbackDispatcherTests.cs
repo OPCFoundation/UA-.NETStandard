@@ -496,7 +496,9 @@ namespace Opc.Ua.Vision.Tests
                     pipeline.WithPipelineId("feedback").UseFeedbackSink(sink.Object));
                 var children = new List<BaseInstanceState>();
                 context.Root.Pipelines!.GetChildren(context.Context, children);
-                return children.OfType<InferencePipelineState>().Single().Feedback!;
+                InferencePipelineState pipeline = children.OfType<InferencePipelineState>().Single();
+                VisionSignedWireFixture.AddRetainedInspectionResult(context, pipeline, resultId);
+                return pipeline.Feedback!;
             }, async (session, nodes, ct) =>
             {
                 DataValue advertised = await session.ReadValueAsync(nodes.MaxInlineFeedbackImageSize!.NodeId, ct)
@@ -591,7 +593,8 @@ namespace Opc.Ua.Vision.Tests
                 var registration = new PipelineRegistration(
                     "pipe",
                     PipelineNodeId,
-                    pipeline)
+                    pipeline,
+                    TestCallContext.CreateRetainedResults(pipeline, "r-1", "r-42", "result-1"))
                 {
                     FeedbackSink = feedbackSink
                 };

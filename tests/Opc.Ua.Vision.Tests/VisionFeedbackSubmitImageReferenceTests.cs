@@ -146,7 +146,8 @@ namespace Opc.Ua.Vision.Tests
                 var registration = new PipelineRegistration(
                     "pipe",
                     PipelineNodeId,
-                    pipeline)
+                    pipeline,
+                    TestCallContext.CreateRetainedResults(pipeline, "r-1", "img-42"))
                 {
                     FeedbackSink = feedbackSink
                 };

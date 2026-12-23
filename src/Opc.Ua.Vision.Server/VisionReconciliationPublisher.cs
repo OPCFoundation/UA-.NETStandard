@@ -14,7 +14,7 @@ namespace Opc.Ua.Vision.Server
     /// Publishes immutable reconciliation records for one pipeline and retains them in acceptance order.
     /// </summary>
     internal sealed class VisionReconciliationPublisher(
-        InferencePipelineState pipeline,
+        PipelineRegistration pipeline,
         FolderState records,
         IVisionInspectionReconciliationSink authorizer,
         uint capacity,
@@ -121,7 +121,7 @@ namespace Opc.Ua.Vision.Server
             ArrayOf<VisionCharacteristicDataType> characteristics,
             CancellationToken ct)
         {
-            if (!HasRetainedResult(context, resultId))
+            if (!pipeline.HasRetainedResult(context, resultId))
             {
                 return new SubmitInspectionResultMethodStateResult { ServiceResult = StatusCodes.BadNotFound };
             }
@@ -171,22 +171,6 @@ namespace Opc.Ua.Vision.Server
                 ServiceResult = ServiceResult.Good,
                 Reconciliation = published.NodeId
             };
-        }
-
-        private bool HasRetainedResult(ISystemContext context, string resultId)
-        {
-            var children = new List<BaseInstanceState>();
-            pipeline.Results?.GetChildren(context, children);
-            foreach (BaseInstanceState child in children)
-            {
-                if (child is VisionResultState result &&
-                    string.Equals(result.ResultId?.Value, resultId, StringComparison.Ordinal) &&
-                    ReferenceEquals(addressSpace.Find(result.NodeId), result))
-                {
-                    return true;
-                }
-            }
-            return false;
         }
 
         private static void SetReadOnly(BaseVariableState variable)
