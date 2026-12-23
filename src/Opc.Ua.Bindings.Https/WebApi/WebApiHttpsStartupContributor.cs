@@ -355,15 +355,9 @@ namespace Opc.Ua.Bindings.WebApi
 
         /// <summary>
         /// Validates the bearer token presented in the WSS
-        /// opcua+openapi+{accesstoken} sub-protocol using the registered
-        /// JwtBearer authentication scheme options and events (via a
-        /// per-call tracking <see cref="JwtBearerHandler"/> wrapper so
-        /// the exact validated token is verified independently of
-        /// <see cref="JwtBearerOptions.SaveToken"/>). Returns true only
-        /// when the token authenticates; on success the resolved
-        /// ClaimsPrincipal is published on HttpContext.User so downstream
-        /// code (upstream-identity plumbing) can route it through the
-        /// ISessionlessIdentityProvider hook.
+        /// opcua+openapi+{accesstoken} sub-protocol in an isolated request.
+        /// Only successful, exact-token authentication updates the original
+        /// principal, Authorization header and items for the identity provider.
         /// </summary>
         /// <param name="context"></param>
         /// <param name="accessToken"></param>
@@ -397,56 +391,102 @@ namespace Opc.Ua.Bindings.WebApi
                     scope.ServiceProvider,
                     bearerAuthorization);
 
-                if (bearerScheme.HandlerType != typeof(JwtBearerHandler))
+                ClaimsPrincipal? principal = await AuthenticateIsolatedBearerAsync(
+                    tokenContext,
+                    schemes,
+                    bearerScheme,
+                    accessToken).ConfigureAwait(false);
+                if (principal == null)
                 {
-                    // Non-standard handler: delegate through IAuthenticationService and
-                    // fail closed unless the handler explicitly recorded the matching token.
-                    IAuthenticationService authService = scope.ServiceProvider
-                        .GetRequiredService<IAuthenticationService>();
-                    AuthenticateResult fallbackResult = await authService
-                        .AuthenticateAsync(tokenContext, WebApiAuthSchemes.Bearer)
-                        .ConfigureAwait(false);
-                    if (fallbackResult.Succeeded &&
-                        fallbackResult.Principal != null &&
-                        string.Equals(
-                            fallbackResult.Properties?.GetTokenValue("access_token"),
-                            accessToken,
-                            StringComparison.Ordinal))
-                    {
-                        context.User = fallbackResult.Principal;
-                        context.Request.Headers.Authorization = bearerAuthorization;
-                        return true;
-                    }
                     return false;
                 }
 
-                // Track the exact token passed into JwtBearer validation independently of
-                // SaveToken and early ctx.Success() returns from OnTokenValidated.
-                // Note: calling the handler directly also ensures a forwarded scheme cannot
-                // bypass per-call event tracking.
+                PublishValidatedItems(context, tokenContext);
+                context.User = principal;
+                context.Request.Headers.Authorization = bearerAuthorization;
+                return true;
+            }
+        }
+
+        private static async Task<ClaimsPrincipal?> AuthenticateIsolatedBearerAsync(
+            HttpContext tokenContext,
+            IAuthenticationSchemeProvider schemes,
+            AuthenticationScheme scheme,
+            string accessToken)
+        {
+            IServiceProvider services = tokenContext.RequestServices;
+            HashSet<string>? forwardedSchemes = null;
+            while (true)
+            {
+                if (scheme.HandlerType != typeof(JwtBearerHandler))
+                {
+                    // A nonstandard scheme must explicitly attest to the exact credential it validated.
+                    AuthenticateResult fallbackResult = await services
+                        .GetRequiredService<IAuthenticationService>()
+                        .AuthenticateAsync(tokenContext, scheme.Name)
+                        .ConfigureAwait(false);
+                    return fallbackResult.Succeeded &&
+                        string.Equals(
+                            fallbackResult.Properties?.GetTokenValue("access_token"),
+                            accessToken,
+                            StringComparison.Ordinal)
+                        ? fallbackResult.Principal
+                        : null;
+                }
+
+                // Replacing a registered subclass with the tracking handler could drop its validation checks.
+                if (services.GetService<JwtBearerHandler>() is { } registeredHandler &&
+                    registeredHandler.GetType() != typeof(JwtBearerHandler))
+                {
+                    return null;
+                }
+
                 var tracker = new WssBearerValidationTracker(accessToken);
                 var handler = new TrackingJwtBearerHandler(
-                    scope.ServiceProvider.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>(),
-                    scope.ServiceProvider.GetRequiredService<ILoggerFactory>(),
-                    scope.ServiceProvider.GetRequiredService<UrlEncoder>(),
+                    services.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>(),
+                    services.GetRequiredService<ILoggerFactory>(),
+                    services.GetRequiredService<UrlEncoder>(),
                     tracker);
-                await handler.InitializeAsync(bearerScheme, tokenContext).ConfigureAwait(false);
-                AuthenticateResult result = await handler.AuthenticateAsync().ConfigureAwait(false);
-                if (result.Succeeded && result.Principal != null && tracker.IsMatch)
+                await handler.InitializeAsync(scheme, tokenContext).ConfigureAwait(false);
+                // Follow the framework's forwarding choice before authenticating so a stock JWT
+                // target is tracked too, even when it does not save the token.
+                if (handler.GetAuthenticateForwardTarget() is { } target)
                 {
-                    IClaimsTransformation? claimsTransformation =
-                        scope.ServiceProvider.GetService<IClaimsTransformation>();
-                    ClaimsPrincipal principal = claimsTransformation != null
-                        ? await claimsTransformation.TransformAsync(result.Principal).ConfigureAwait(false)
-                        : result.Principal;
-                    // Publish both the validated principal and the validated Bearer header
-                    // so downstream ISessionlessIdentityProvider (such as
-                    // JwtClaimSessionlessIdentityProvider) recovers the same raw JWT.
-                    context.User = principal;
-                    context.Request.Headers.Authorization = bearerAuthorization;
-                    return true;
+                    _ = (forwardedSchemes ??= new HashSet<string>(StringComparer.Ordinal)).Add(scheme.Name);
+                    if (forwardedSchemes.Contains(target) ||
+                        await schemes.GetSchemeAsync(target).ConfigureAwait(false) is not { } targetScheme)
+                    {
+                        return null;
+                    }
+                    scheme = targetScheme;
+                    continue;
                 }
-                return false;
+
+                AuthenticateResult result = await handler.AuthenticateTokenAsync().ConfigureAwait(false);
+                if (!result.Succeeded || result.Principal is not { } principal || !tracker.IsMatch)
+                {
+                    return null;
+                }
+                IClaimsTransformation? claimsTransformation = services.GetService<IClaimsTransformation>();
+                return claimsTransformation != null
+                    ? await claimsTransformation.TransformAsync(principal).ConfigureAwait(false)
+                    : principal;
+            }
+        }
+
+        private static void PublishValidatedItems(HttpContext context, HttpContext tokenContext)
+        {
+            if (tokenContext.Features.Get<IItemsFeature>()?.Items is not { } validatedItems ||
+                ReferenceEquals(context.Items, validatedItems))
+            {
+                return;
+            }
+
+            IDictionary<object, object?> items = context.Items;
+            items.Clear();
+            foreach (KeyValuePair<object, object?> item in validatedItems)
+            {
+                items[item.Key] = item.Value;
             }
         }
 
@@ -510,6 +550,10 @@ namespace Opc.Ua.Bindings.WebApi
             {
                 m_tracker = tracker;
             }
+
+            public string? GetAuthenticateForwardTarget() => ResolveTarget(Options.ForwardAuthenticate);
+
+            public Task<AuthenticateResult> AuthenticateTokenAsync() => HandleAuthenticateAsync();
 
             protected override async Task InitializeEventsAsync()
             {
