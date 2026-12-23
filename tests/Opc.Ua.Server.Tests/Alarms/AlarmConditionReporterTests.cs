@@ -45,13 +45,16 @@ namespace Opc.Ua.Server.Tests.Alarms
         public async Task TimeNeverGoesBackBehindANewerEventAsync()
         {
             using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
-            await using var reporter = new AlarmConditionReporter(manager.SystemContext, alarm);
+            await using var reporter = new AlarmConditionReporter(
+                manager.SystemContext, alarm, new AlarmReporterOptions { TimeProvider = manager.Clock });
+            // The fake clock is behind the time the alarm was created with.
+            alarm.Time!.Value = DateTimeUtc.MinValue;
             DateTimeUtc cause = manager.Clock.GetUtcNow();
             await reporter.ApplyAsync(High with { Time = cause });
 
             // Another event of the alarm is newer than the cause of the next transition.
             manager.Clock.Advance(TimeSpan.FromSeconds(2));
-            alarm.Time!.Value = manager.Clock.GetUtcNow();
+            alarm.Time.Value = manager.Clock.GetUtcNow();
             manager.Clock.Advance(TimeSpan.FromSeconds(1));
             await reporter.ApplyAsync(Normal with { Time = cause });
 
