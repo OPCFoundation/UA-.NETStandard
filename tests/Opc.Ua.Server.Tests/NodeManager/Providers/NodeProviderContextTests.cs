@@ -65,7 +65,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         [Test]
-        public void InMemoryManagerNeedsAContextOfItsHost()
+        public void ManagerNeedsAContextOfItsHost()
         {
             Assert.That(
                 () => new TreeNodeManager(null!, new ApplicationConfiguration(), ContextTestServer.FirstNamespaceUri),
@@ -89,7 +89,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         public void ContextExposesTheServerSurfaceProvidersUse()
         {
             IServerInternal server = m_server.CurrentInstance;
-            INodeProviderContext context = m_server.First.Context;
+            INodeProviderContext context = server.AsNodeProviderContext();
             Assert.Multiple(() =>
             {
                 Assert.That(context.NamespaceUris, Is.SameAs(server.NamespaceUris));
@@ -122,7 +122,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         public void GetServiceReturnsCapabilitiesButNotTheServer()
         {
             IServerInternal server = m_server.CurrentInstance;
-            INodeProviderContext context = m_server.First.Context;
+            INodeProviderContext context = server.AsNodeProviderContext();
             Assert.Multiple(() =>
             {
                 Assert.That(context.Services.GetService<IHistorianRegistryProvider>(), Is.SameAs(server));
