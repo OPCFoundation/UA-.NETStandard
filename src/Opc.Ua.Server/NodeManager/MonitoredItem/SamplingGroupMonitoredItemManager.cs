@@ -393,10 +393,11 @@ namespace Opc.Ua.Server
                             m_nodeManager, node, subscriber, monitoredItem.AttributeId, cancellationToken)
                             .ConfigureAwait(false);
                     }
-                    if (ServiceResult.IsBad(authorization))
-                    {
-                        initialValue = DataValue.FromStatusCode(authorization.StatusCode);
-                    }
+                    initialValue = ServiceResult.IsBad(authorization)
+                        ? DataValue.FromStatusCode(authorization.StatusCode)
+                        : await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
+                            m_nodeManager, operation, node.NodeId, monitoredItem.AttributeId, initialValue,
+                            cancellationToken).ConfigureAwait(false);
                 }
 
                 if (MonitoredItemFastPath.TryGetNative(monitoredItem, out DataChangeMonitoredItem? concreteItem) &&

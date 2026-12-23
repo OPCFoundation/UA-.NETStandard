@@ -45,7 +45,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 folder.UserRolePermissions = Notifier.UserRolePermissions;
                 folder.AccessRestrictions = Notifier.AccessRestrictions;
                 Notifier.AddChild(folder);
-                await manager.AddPredefinedNodeAsync(folder, cancellationToken).ConfigureAwait(false);
+                await manager.AddressSpace.AddNodeAsync(folder, cancellationToken).ConfigureAwait(false);
             }
             var descriptor = new WoTEventBindingState(folder);
             descriptor.Create(m_context,
@@ -76,7 +76,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             method.AccessRestrictions = Notifier.AccessRestrictions;
             m_context.AssignInstanceChildNodeIds(descriptor);
             folder.AddChild(descriptor);
-            await manager.AddPredefinedNodeAsync(descriptor, cancellationToken).ConfigureAwait(false);
+            await manager.AddressSpace.AddNodeAsync(descriptor, cancellationToken).ConfigureAwait(false);
             builder.Node(method.NodeId).OnCall((context, call) =>
                 new ValueTask<ServiceResult>(call.Complete(GetProvenance(call.InputArguments, context.CancellationToken))));
             m_descriptor = descriptor;
@@ -94,7 +94,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         retainedName, new LocalizedText("Retained event bindings"), assignNodeIds: false);
                     retainedFolder.ReferenceTypeId = Ua.ReferenceTypeIds.Organizes;
                     folder.AddChild(retainedFolder);
-                    await manager.AddPredefinedNodeAsync(retainedFolder, cancellationToken).ConfigureAwait(false);
+                    await manager.AddressSpace.AddNodeAsync(retainedFolder, cancellationToken).ConfigureAwait(false);
                 }
                 for (int index = 0; index < retained.Count; index++)
                 {
@@ -187,7 +187,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 m_descriptorAliases.Add(new WeakReference<WoTEventBindingState>(alias));
             }
             folder.AddChild(alias);
-            await manager.AddPredefinedNodeAsync(alias, cancellationToken).ConfigureAwait(false);
+            await manager.AddressSpace.AddNodeAsync(alias, cancellationToken).ConfigureAwait(false);
             builder.Node(alias.GetEventProvenance!.NodeId).OnCall((context, call) =>
                 new ValueTask<ServiceResult>(call.Complete(GetProvenance(call.InputArguments, context.CancellationToken))));
         }

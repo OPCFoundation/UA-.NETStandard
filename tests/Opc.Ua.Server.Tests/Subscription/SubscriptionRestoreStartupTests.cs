@@ -308,7 +308,7 @@ namespace Opc.Ua.Server.Tests
                 return base.ShutdownAsync(cancellationToken);
             }
 
-            protected override ValueTask<ISubscription> RestoreSubscriptionAsync(
+            protected override ValueTask<Subscription> RestoreSubscriptionAsync(
                 IStoredSubscription storedSubscription,
                 CancellationToken cancellationToken = default)
             {

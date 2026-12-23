@@ -295,28 +295,22 @@ namespace Opc.Ua.CranesHoists.Tests
             }
 
             /// <inheritdoc/>
-            protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-                ISystemContext context,
-                CancellationToken cancellationToken = default)
+            protected override NodeStateCollection CreatePredefinedNodes(ISystemContext context)
             {
-                cancellationToken.ThrowIfCancellationRequested();
                 var nodes = new NodeStateCollection();
                 new CranesHoistsModelProvider().AddPredefinedNodes(nodes, context);
-                return new ValueTask<NodeStateCollection>(nodes);
+                return nodes;
             }
 
             /// <inheritdoc/>
-            protected override ValueTask<NodeState> AddBehaviourToPredefinedNodeAsync(
-                ISystemContext context,
-                NodeState predefinedNode,
-                CancellationToken cancellationToken = default)
+            protected override void OnPredefinedNodeAdded(ISystemContext context, NodeState node)
             {
-                if (predefinedNode.NodeId.NamespaceIndex == context.NamespaceUris.GetIndex(InstanceNamespace))
+                if (node.NodeId.NamespaceIndex == context.NamespaceUris.GetIndex(InstanceNamespace))
                 {
-                    Counts.TryGetValue(predefinedNode.NodeId, out int count);
-                    Counts[predefinedNode.NodeId] = count + 1;
+                    Counts.TryGetValue(node.NodeId, out int count);
+                    Counts[node.NodeId] = count + 1;
                 }
-                return base.AddBehaviourToPredefinedNodeAsync(context, predefinedNode, cancellationToken);
+                base.OnPredefinedNodeAdded(context, node);
             }
 
             private int m_nextId;

@@ -334,7 +334,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Mock<IAsyncNodeManager> candidate = NodeManagerLifecycleChangeSetCleanupTests.CreateManager(
                 "urn:test:native:preparation-cleanup");
             candidate.Setup(value => value.CreateAddressSpaceAsync(
-                It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
+                It.IsAny<ExternalReferences>(),
                 It.IsAny<CancellationToken>())).Throws(preparationFailure);
             candidate.Setup(value => value.DeleteAddressSpaceAsync(
                 It.IsAny<CancellationToken>())).Throws(cleanupFailure);
@@ -345,7 +345,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(observed!.Flatten().InnerExceptions, Does.Contain(preparationFailure));
             Assert.That(observed.Flatten().InnerExceptions, Does.Contain(cleanupFailure));
             candidate.Verify(value => value.CreateAddressSpaceAsync(
-                It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
+                It.IsAny<ExternalReferences>(),
                 It.IsAny<CancellationToken>()), Times.Once);
             candidate.Verify(value => value.DeleteAddressSpaceAsync(It.IsAny<CancellationToken>()), Times.Once);
             Assert.That(harness.Lifecycle.HasPendingShutdownCleanup, Is.True);

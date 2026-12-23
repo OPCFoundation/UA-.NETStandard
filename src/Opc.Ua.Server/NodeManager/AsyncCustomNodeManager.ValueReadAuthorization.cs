@@ -537,6 +537,92 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Applies <see cref="UserWriteMaskPermissions.RestrictAsync"/> to the value of a monitored
+        /// UserWriteMask, so a notification reports the same mask as a Read of the subscriber. The
+        /// value of any other attribute is returned unchanged.
+        /// </summary>
+        public static ValueTask<DataValue> RestrictUserWriteMaskAsync(
+            IAsyncNodeManager manager,
+            OperationContext context,
+            NodeId nodeId,
+            uint attributeId,
+            DataValue value,
+            CancellationToken cancellationToken)
+        {
+            return attributeId == Attributes.UserWriteMask
+                ? RestrictAsync(manager, context, nodeId, value, cancellationToken)
+                : new ValueTask<DataValue>(value);
+
+            // static, so the closure of the permission check is not allocated for other attributes.
+            static async ValueTask<DataValue> RestrictAsync(
+                IAsyncNodeManager manager,
+                OperationContext context,
+                NodeId nodeId,
+                DataValue value,
+                CancellationToken cancellationToken)
+            {
+                if (!StatusCode.IsGood(value.StatusCode) ||
+                    !value.WrappedValue.TryGetValue(out uint userWriteMask))
+                {
+                    return value;
+                }
+                uint restricted = await UserWriteMaskPermissions.RestrictAsync(
+                    userWriteMask,
+                    permission => ValidateWritePermissionAsync(
+                        manager, context, nodeId, permission, cancellationToken)).ConfigureAwait(false);
+                return restricted == userWriteMask
+                    ? value
+                    : value.WithWrappedValue(Variant.From(restricted));
+            }
+        }
+
+        /// <summary>
+        /// Validates the role permissions and the AccessRestrictions of a node for a write permission,
+        /// like the service dispatcher does for a Read of the UserWriteMask. Type hierarchy nodes stay
+        /// readable regardless of their AccessRestrictions, but are not writable.
+        /// </summary>
+        private static async ValueTask<ServiceResult> ValidateWritePermissionAsync(
+            IAsyncNodeManager manager,
+            OperationContext context,
+            NodeId nodeId,
+            PermissionType permission,
+            CancellationToken cancellationToken)
+        {
+            ServiceResult roles = await manager.ValidateRolePermissionsAsync(
+                context, nodeId, permission, cancellationToken).ConfigureAwait(false);
+            if (!ServiceResult.IsGood(roles))
+            {
+                return roles;
+            }
+            NodeHandle? handle = await manager.GetManagerHandleAsync(nodeId, cancellationToken).ConfigureAwait(false);
+            if (handle == null)
+            {
+                return roles;
+            }
+            if (manager is AsyncCustomNodeManager custom)
+            {
+                (bool handled, ServiceResult? result) = await custom.TryValidatePermissionsAsync(
+                    context,
+                    handle,
+                    permission,
+                    null,
+                    permissionsOnly: true,
+                    logger: null,
+                    validateAccessRestrictions: true,
+                    cancellationToken).ConfigureAwait(false);
+                if (handled)
+                {
+                    return result!;
+                }
+            }
+            NodeMetadata? metadata = await manager.GetNodeMetadataAsync(
+                context, handle, BrowseResultMask.All, cancellationToken).ConfigureAwait(false);
+            return metadata == null
+                ? roles
+                : NodeManagerRequestValidation.ValidateAccessRestrictions(context, metadata, permission);
+        }
+
+        /// <summary>
         /// Revalidates restrictions and optional asynchronous policy without caching a subscriber-dependent result.
         /// </summary>
         public static async ValueTask<ServiceResult> ValidateAsync(

@@ -626,19 +626,49 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="server">The server internals.</param>
         /// <param name="configuration">The configuration.</param>
-        /// <param name="owned"><c>false</c> for a registered instance, which the
-        /// caller keeps and the server never disposes.</param>
-        private ISubscriptionManager CreateSubscriptionManager(
+        /// <returns>The subscription manager, and <c>false</c> as <c>Owned</c> for a
+        /// registered instance, which the caller keeps and the server never disposes.</returns>
+        /// <exception cref="ServiceResultException">
+        /// <see cref="StatusCodes.BadConfigurationError"/> when the registered subscription
+        /// manager does not derive from <see cref="SubscriptionManager"/>.
+        /// </exception>
+        internal async ValueTask<(SubscriptionManager Manager, bool Owned)> CreateSubscriptionManagerAsync(
             IServerInternal server,
-            ApplicationConfiguration configuration,
-            out bool owned)
+            ApplicationConfiguration configuration)
         {
-            if (ResolveComponent<ISubscriptionManager>(server, configuration, out owned) is { } manager)
+            ISubscriptionManager? manager = ResolveComponent<ISubscriptionManager>(
+                server,
+                configuration,
+                out bool owned);
+            if (manager is null)
             {
-                return manager;
+                return (new SubscriptionManager(server, configuration), true);
             }
-            owned = true;
-            return new SubscriptionManager(server, configuration);
+
+            // The runtime runs every subscription through the SubscriptionManager that created
+            // it; a manager of another type is a configuration error, refused at startup.
+            if (SubscriptionManager.Resolve(manager) is not { } subscriptionManager)
+            {
+                if (owned)
+                {
+                    // ISubscriptionManager is not IDisposable: a factory can return a manager
+                    // that is only asynchronously disposable.
+                    if (manager is IDisposable disposable)
+                    {
+                        disposable.Dispose();
+                    }
+                    else if (manager is IAsyncDisposable asyncDisposable)
+                    {
+                        await asyncDisposable.DisposeAsync().ConfigureAwait(false);
+                    }
+                }
+                throw ServiceResultException.Create(
+                    StatusCodes.BadConfigurationError,
+                    "The subscription manager {0} does not derive from SubscriptionManager; " +
+                    "custom ISubscriptionManager implementations are not supported.",
+                    manager.GetType().FullName ?? manager.GetType().Name);
+            }
+            return (subscriptionManager, owned);
         }
 
         /// <summary>

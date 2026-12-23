@@ -234,7 +234,7 @@ namespace Opc.Ua.GranulateDrying.Tests
                 drying.AddPredefinedNodes(nodes, owner.SystemContext);
                 foreach (NodeState node in nodes)
                 {
-                    await owner.AddPredefinedNodeAsync(node).ConfigureAwait(false);
+                    await owner.AddressSpace.AddNodeAsync(node).ConfigureAwait(false);
                 }
                 return owner;
             }

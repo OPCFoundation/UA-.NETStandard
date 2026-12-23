@@ -865,14 +865,6 @@ namespace Opc.Ua.Server
                 => m_server.ReportAuditEvent(context, e);
 
             /// <inheritdoc/>
-            public void ConditionRefresh(OperationContext context, uint subscriptionId)
-                => m_server.ConditionRefresh(context, subscriptionId);
-
-            /// <inheritdoc/>
-            public void ConditionRefresh2(OperationContext context, uint subscriptionId, uint monitoredItemId)
-                => m_server.ConditionRefresh2(context, subscriptionId, monitoredItemId);
-
-            /// <inheritdoc/>
             public void UpdateServerStatus(Action<ServerStatusValue> action) => m_server.UpdateServerStatus(action);
 
             /// <inheritdoc/>
@@ -917,6 +909,32 @@ namespace Opc.Ua.Server
                     if (m_preparedExternalReferences is { } references)
                     {
                         AddPreparedReference(references, reference, target);
+                    }
+                    return true;
+                }
+            }
+
+            /// <summary>
+            /// Drops one external reference that is not published yet.
+            /// </summary>
+            /// <returns>False when the candidate is no longer staging.</returns>
+            internal bool TryDiscardStagedReference(
+                AsyncCustomNodeManager owner,
+                LocalReference reference,
+                out bool discarded)
+            {
+                lock (m_externalReferencesLock)
+                {
+                    discarded = false;
+                    if (!IsStaging)
+                    {
+                        return false;
+                    }
+                    discarded = m_stagedNodeReferences.RemoveAll(entry =>
+                        ReferenceEquals(entry.Owner, owner) && SameReference(entry.Reference, reference)) != 0;
+                    if (m_preparedExternalReferences is { } references)
+                    {
+                        discarded |= RemovePreparedReference(references, reference);
                     }
                     return true;
                 }
@@ -1326,14 +1344,15 @@ namespace Opc.Ua.Server
             /// <summary>
             /// Removes one staged contribution from the prepared and captured sets.
             /// </summary>
-            private void RemovePreparedReference(
+            private bool RemovePreparedReference(
                 Dictionary<NodeId, IList<IReference>> references,
                 LocalReference reference)
             {
                 if (!references.TryGetValue(reference.SourceId, out IList<IReference>? sourceReferences))
                 {
-                    return;
+                    return false;
                 }
+                bool removed = false;
                 for (int index = sourceReferences.Count - 1; index >= 0; index--)
                 {
                     IReference existing = sourceReferences[index];
@@ -1341,8 +1360,10 @@ namespace Opc.Ua.Server
                     {
                         sourceReferences.RemoveAt(index);
                         RemoveCapturedReference(reference.SourceId, existing);
+                        removed = true;
                     }
                 }
+                return removed;
             }
 
             /// <summary>

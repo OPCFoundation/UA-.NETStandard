@@ -886,7 +886,7 @@ namespace Opc.Ua.PackML.Tests
                 DisplayName = new LocalizedText("PackMLParent"),
                 TypeDefinitionId = Ua.ObjectTypeIds.BaseObjectType
             };
-            await owner.AddPredefinedNodeAsync(parent, ct).ConfigureAwait(false);
+            await owner.AddressSpace.AddNodeAsync(parent, ct).ConfigureAwait(false);
             await using var runtime = new PackMLRuntime(owner);
             Unit unit = await runtime.AddUnitAsync(
                 new QualifiedName("ChildUnit", namespaceIndex),
@@ -959,9 +959,9 @@ namespace Opc.Ua.PackML.Tests
             Assert.That(owner.Find(firstId), Is.SameAs(first.Node));
             Assert.That(owner.Find(first.ModeDataType.NodeId), Is.SameAs(first.ModeDataType));
             await Assert.ThatAsync(async () => await first.RefreshAsync(ct), Throws.TypeOf<ObjectDisposedException>());
-            Assert.That(await owner.DeleteNodeAsync(owner.SystemContext, firstId, ct).ConfigureAwait(false), Is.True);
+            Assert.That(await owner.AddressSpace.RemoveNodeAsync(firstId, ct).ConfigureAwait(false), Is.True);
             Assert.That(
-                await owner.DeleteNodeAsync(owner.SystemContext, first.ModeDataType.NodeId, ct).ConfigureAwait(false),
+                await owner.AddressSpace.RemoveNodeAsync(first.ModeDataType.NodeId, ct).ConfigureAwait(false),
                 Is.True);
             await Assert.ThatAsync(async () =>
             {
@@ -991,15 +991,15 @@ namespace Opc.Ua.PackML.Tests
             Assert.That(afterReplacement.Count(id => id == secondId), Is.EqualTo(1));
 
             await replacementRuntime.DisposeAsync().ConfigureAwait(false);
-            Assert.That(await owner.DeleteNodeAsync(owner.SystemContext, firstId, ct).ConfigureAwait(false), Is.True);
+            Assert.That(await owner.AddressSpace.RemoveNodeAsync(firstId, ct).ConfigureAwait(false), Is.True);
             Assert.That(
-                await owner.DeleteNodeAsync(owner.SystemContext, replacement.ModeDataType.NodeId, ct)
+                await owner.AddressSpace.RemoveNodeAsync(replacement.ModeDataType.NodeId, ct)
                     .ConfigureAwait(false),
                 Is.True);
             await secondRuntime.DisposeAsync().ConfigureAwait(false);
-            Assert.That(await owner.DeleteNodeAsync(owner.SystemContext, secondId, ct).ConfigureAwait(false), Is.True);
+            Assert.That(await owner.AddressSpace.RemoveNodeAsync(secondId, ct).ConfigureAwait(false), Is.True);
             Assert.That(
-                await owner.DeleteNodeAsync(owner.SystemContext, second.ModeDataType.NodeId, ct).ConfigureAwait(false),
+                await owner.AddressSpace.RemoveNodeAsync(second.ModeDataType.NodeId, ct).ConfigureAwait(false),
                 Is.True);
             asyncProvider.Verify(provider => provider.DisposeAsync(), Times.Never);
             syncProvider.Verify(provider => provider.Dispose(), Times.Never);
@@ -1027,7 +1027,7 @@ namespace Opc.Ua.PackML.Tests
                 NodeId = childId,
                 BrowseName = new QualifiedName("ExistingNode", name.NamespaceIndex)
             };
-            await m_manager.AddPredefinedNodeAsync(existing, ct).ConfigureAwait(false);
+            await m_manager.AddressSpace.AddNodeAsync(existing, ct).ConfigureAwait(false);
             try
             {
                 var provider = new Mock<IPackMLEquipmentProvider>(MockBehavior.Strict);
@@ -1048,7 +1048,7 @@ namespace Opc.Ua.PackML.Tests
             }
             finally
             {
-                await m_manager.DeleteNodeAsync(m_manager.SystemContext, childId, CancellationToken.None)
+                await m_manager.AddressSpace.RemoveNodeAsync(childId, CancellationToken.None)
                     .ConfigureAwait(false);
             }
         }
@@ -1099,8 +1099,8 @@ namespace Opc.Ua.PackML.Tests
             Assert.That(owner.Find(unitId), Is.SameAs(original.Node));
             Assert.That(owner.Find(modeId), Is.SameAs(original.ModeDataType));
 
-            Assert.That(await owner.DeleteNodeAsync(owner.SystemContext, unitId, ct).ConfigureAwait(false), Is.True);
-            Assert.That(await owner.DeleteNodeAsync(owner.SystemContext, modeId, ct).ConfigureAwait(false), Is.True);
+            Assert.That(await owner.AddressSpace.RemoveNodeAsync(unitId, ct).ConfigureAwait(false), Is.True);
+            Assert.That(await owner.AddressSpace.RemoveNodeAsync(modeId, ct).ConfigureAwait(false), Is.True);
             Unit reused = await overlappingRuntime.AddUnitAsync(name, new EquipmentProvider(), cancellationToken: ct)
                 .ConfigureAwait(false);
             Assert.That(reused.Node, Is.Not.SameAs(original.Node));
@@ -1111,9 +1111,9 @@ namespace Opc.Ua.PackML.Tests
             Assert.That(afterReuse.Count(id => id == unitId), Is.EqualTo(1));
 
             await overlappingRuntime.DisposeAsync().ConfigureAwait(false);
-            Assert.That(await owner.DeleteNodeAsync(owner.SystemContext, unitId, ct).ConfigureAwait(false), Is.True);
+            Assert.That(await owner.AddressSpace.RemoveNodeAsync(unitId, ct).ConfigureAwait(false), Is.True);
             Assert.That(
-                await owner.DeleteNodeAsync(owner.SystemContext, reused.ModeDataType.NodeId, ct).ConfigureAwait(false),
+                await owner.AddressSpace.RemoveNodeAsync(reused.ModeDataType.NodeId, ct).ConfigureAwait(false),
                 Is.True);
             conflicting.VerifyNoOtherCalls();
         }
@@ -1183,11 +1183,11 @@ namespace Opc.Ua.PackML.Tests
             Assert.That(stoppedRuntime.ConformanceUnits.ToList(), Is.EquivalentTo(expected));
             Assert.That(m_composed.Find(stoppedUnit.Node.NodeId), Is.SameAs(stoppedUnit.Node));
             Assert.That(
-                await m_composed.DeleteNodeAsync(m_composed.SystemContext, stoppedUnit.Node.NodeId, ct)
+                await m_composed.AddressSpace.RemoveNodeAsync(stoppedUnit.Node.NodeId, ct)
                     .ConfigureAwait(false),
                 Is.True);
             Assert.That(
-                await m_composed.DeleteNodeAsync(m_composed.SystemContext, stoppedUnit.ModeDataType.NodeId, ct)
+                await m_composed.AddressSpace.RemoveNodeAsync(stoppedUnit.ModeDataType.NodeId, ct)
                     .ConfigureAwait(false),
                 Is.True);
             includeRuntime = false;
@@ -1461,7 +1461,7 @@ namespace Opc.Ua.PackML.Tests
                 SuperTypeId = m_client.BaseObjectTypeId
             };
             vendorType.AddReference(Ua.ReferenceTypeIds.HasSubtype, true, m_client.BaseObjectTypeId);
-            await m_manager.AddPredefinedNodeAsync(vendorType);
+            await m_manager.AddressSpace.AddNodeAsync(vendorType);
             m_unit.Node.TypeDefinitionId = vendorType.NodeId;
             ArrayOf<Client.PackMLUnit> units = await m_client.DiscoverAsync();
             Client.PackMLUnit found = units.Span.ToArray().Single(unit => unit.NodeId == m_unit.Node.NodeId);
@@ -1492,7 +1492,7 @@ namespace Opc.Ua.PackML.Tests
                 DisplayName = new LocalizedText("Line"),
                 TypeDefinitionId = Ua.ObjectTypeIds.BaseObjectType
             };
-            await m_manager.AddPredefinedNodeAsync(parent);
+            await m_manager.AddressSpace.AddNodeAsync(parent);
             Unit child = await m_manager.Runtime.AddUnitAsync(
                 new QualifiedName("Filler", m_manager.InstanceNamespaceIndex), new EquipmentProvider(), parent: parent);
             Assert.That(child.Node.Parent, Is.SameAs(parent));
@@ -1533,7 +1533,7 @@ namespace Opc.Ua.PackML.Tests
             parent.AddChild(existing);
             parent.AddNotifier(m_composed.SystemContext, Ua.ReferenceTypeIds.HasEventSource, false, existing);
             parent.AddReference(Ua.ReferenceTypeIds.Organizes, false, existing.NodeId);
-            await m_composed.AddPredefinedNodeAsync(parent, ct).ConfigureAwait(false);
+            await m_composed.AddressSpace.AddNodeAsync(parent, ct).ConfigureAwait(false);
 
             var childrenBefore = new List<BaseInstanceState>();
             var notifiersBefore = new List<NodeState.Notifier>();
@@ -1598,7 +1598,7 @@ namespace Opc.Ua.PackML.Tests
                 DisplayName = new LocalizedText("OwnedLine"),
                 TypeDefinitionId = Ua.ObjectTypeIds.BaseObjectType
             };
-            await m_composed.AddPredefinedNodeAsync(parent, ct).ConfigureAwait(false);
+            await m_composed.AddressSpace.AddNodeAsync(parent, ct).ConfigureAwait(false);
             var impostor = new BaseObjectState(null)
             {
                 NodeId = parent.NodeId,
@@ -1629,10 +1629,10 @@ namespace Opc.Ua.PackML.Tests
         }
 
         /// <summary>
-        /// Validates external-reference ownership before modifying the target.
+        /// Validates the ends of an editor reference to another manager before modifying the target.
         /// </summary>
         [Test]
-        public async Task ExternalReferenceHelperRejectsInvalidOwnership()
+        public async Task ExternalReferenceRejectsInvalidEnds()
         {
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
@@ -1644,34 +1644,27 @@ namespace Opc.Ua.PackML.Tests
                 DisplayName = new LocalizedText("ReferenceTarget"),
                 TypeDefinitionId = Ua.ObjectTypeIds.BaseObjectType
             };
-            await m_composed.AddPredefinedNodeAsync(target, ct).ConfigureAwait(false);
+            await m_composed.AddressSpace.AddNodeAsync(target, ct).ConfigureAwait(false);
 
-            ArgumentException? wrongTarget = await Assert.ThrowsAsync<ArgumentException>(
-                async () => await m_composed.AddExternalReferenceAsync(
-                    m_unit.Node, Ua.ObjectIds.ObjectsFolder, Ua.ReferenceTypeIds.Organizes, false, ct)
+            ServiceResultException? foreignTarget = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await m_composed.AddressSpace.AddReferenceAsync(
+                    Ua.ObjectIds.ObjectsFolder, Ua.ReferenceTypeIds.Organizes, false, m_unit.Node.NodeId, ct)
                     .ConfigureAwait(false)).ConfigureAwait(false);
-            ArgumentException? localSource = await Assert.ThrowsAsync<ArgumentException>(
-                async () => await m_composed.AddExternalReferenceAsync(
-                    target, target.NodeId, Ua.ReferenceTypeIds.Organizes, false, ct)
+            await Assert.ThrowsAsync<ArgumentException>(
+                async () => await m_composed.AddressSpace.AddReferenceAsync(
+                    NodeId.Null, Ua.ReferenceTypeIds.Organizes, false, target.NodeId, ct)
                     .ConfigureAwait(false)).ConfigureAwait(false);
-            ArgumentException? missingSource = await Assert.ThrowsAsync<ArgumentException>(
-                async () => await m_composed.AddExternalReferenceAsync(
-                    target, NodeId.Null, Ua.ReferenceTypeIds.Organizes, false, ct)
-                    .ConfigureAwait(false)).ConfigureAwait(false);
-            ArgumentException? missingType = await Assert.ThrowsAsync<ArgumentException>(
-                async () => await m_composed.AddExternalReferenceAsync(
-                    target, Ua.ObjectIds.ObjectsFolder, NodeId.Null, false, ct)
+            await Assert.ThrowsAsync<ArgumentException>(
+                async () => await m_composed.AddressSpace.AddReferenceAsync(
+                    Ua.ObjectIds.ObjectsFolder, NodeId.Null, false, target.NodeId, ct)
                     .ConfigureAwait(false)).ConfigureAwait(false);
             var unknownSource = new NodeId("UnknownReferenceSource", namespaceIndex);
             ServiceResultException? unknown = await Assert.ThrowsAsync<ServiceResultException>(
-                async () => await m_composed.AddExternalReferenceAsync(
-                    target, unknownSource, Ua.ReferenceTypeIds.Organizes, false, ct)
+                async () => await m_composed.AddressSpace.AddReferenceAsync(
+                    unknownSource, Ua.ReferenceTypeIds.Organizes, false, target.NodeId, ct)
                     .ConfigureAwait(false)).ConfigureAwait(false);
 
-            Assert.That(wrongTarget!.ParamName, Is.EqualTo("target"));
-            Assert.That(localSource!.ParamName, Is.EqualTo("sourceId"));
-            Assert.That(missingSource!.ParamName, Is.EqualTo("sourceId"));
-            Assert.That(missingType!.ParamName, Is.EqualTo("referenceTypeId"));
+            Assert.That(foreignTarget!.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadNodeIdUnknown));
             Assert.That(unknown!.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadNodeIdUnknown));
             Assert.That(target.ReferenceExists(
                 Ua.ReferenceTypeIds.Organizes, true, Ua.ObjectIds.ObjectsFolder), Is.False);
@@ -1699,45 +1692,31 @@ namespace Opc.Ua.PackML.Tests
                 DisplayName = new LocalizedText("ReferenceFromNodeTarget"),
                 TypeDefinitionId = Ua.ObjectTypeIds.BaseObjectType
             };
-            await m_composed.AddPredefinedNodeAsync(target, ct).ConfigureAwait(false);
-            var impostor = new BaseObjectState(null) { NodeId = target.NodeId };
+            await m_composed.AddressSpace.AddNodeAsync(target, ct).ConfigureAwait(false);
             var unknownSource = new NodeId("UnknownReferenceFromNodeSource", namespaceIndex);
 
-            ArgumentNullException? missingTarget = await Assert.ThrowsAsync<ArgumentNullException>(
-                async () => await m_composed.AddReferenceFromNodeAsync(
-                    null!, localSource.NodeId, Ua.ReferenceTypeIds.Organizes, isInverse, ct)
+            await Assert.ThrowsAsync<ArgumentException>(
+                async () => await m_composed.AddressSpace.AddReferenceAsync(
+                    localSource.NodeId, Ua.ReferenceTypeIds.Organizes, isInverse, NodeId.Null, ct)
                     .ConfigureAwait(false)).ConfigureAwait(false);
-            ArgumentException? wrongTarget = await Assert.ThrowsAsync<ArgumentException>(
-                async () => await m_composed.AddReferenceFromNodeAsync(
-                    impostor, localSource.NodeId, Ua.ReferenceTypeIds.Organizes, isInverse, ct)
+            await Assert.ThrowsAsync<ArgumentException>(
+                async () => await m_composed.AddressSpace.AddReferenceAsync(
+                    NodeId.Null, Ua.ReferenceTypeIds.Organizes, isInverse, target.NodeId, ct)
                     .ConfigureAwait(false)).ConfigureAwait(false);
-            ArgumentException? foreignTarget = await Assert.ThrowsAsync<ArgumentException>(
-                async () => await m_composed.AddReferenceFromNodeAsync(
-                    m_unit.Node, localSource.NodeId, Ua.ReferenceTypeIds.Organizes, isInverse, ct)
-                    .ConfigureAwait(false)).ConfigureAwait(false);
-            ArgumentException? missingSource = await Assert.ThrowsAsync<ArgumentException>(
-                async () => await m_composed.AddReferenceFromNodeAsync(
-                    target, NodeId.Null, Ua.ReferenceTypeIds.Organizes, isInverse, ct)
-                    .ConfigureAwait(false)).ConfigureAwait(false);
-            ArgumentException? missingType = await Assert.ThrowsAsync<ArgumentException>(
-                async () => await m_composed.AddReferenceFromNodeAsync(
-                    target, localSource.NodeId, NodeId.Null, isInverse, ct)
+            await Assert.ThrowsAsync<ArgumentException>(
+                async () => await m_composed.AddressSpace.AddReferenceAsync(
+                    localSource.NodeId, NodeId.Null, isInverse, target.NodeId, ct)
                     .ConfigureAwait(false)).ConfigureAwait(false);
             ServiceResultException? unknown = await Assert.ThrowsAsync<ServiceResultException>(
-                async () => await m_composed.AddReferenceFromNodeAsync(
-                    target, unknownSource, Ua.ReferenceTypeIds.Organizes, isInverse, ct)
+                async () => await m_composed.AddressSpace.AddReferenceAsync(
+                    unknownSource, Ua.ReferenceTypeIds.Organizes, isInverse, target.NodeId, ct)
                     .ConfigureAwait(false)).ConfigureAwait(false);
             await Assert.ThatAsync(
-                async () => await m_composed.AddReferenceFromNodeAsync(
-                    target, localSource.NodeId, Ua.ReferenceTypeIds.Organizes, isInverse,
+                async () => await m_composed.AddressSpace.AddReferenceAsync(
+                    localSource.NodeId, Ua.ReferenceTypeIds.Organizes, isInverse, target.NodeId,
                     new CancellationToken(canceled: true)).ConfigureAwait(false),
                 Throws.InstanceOf<OperationCanceledException>()).ConfigureAwait(false);
 
-            Assert.That(missingTarget!.ParamName, Is.EqualTo("target"));
-            Assert.That(wrongTarget!.ParamName, Is.EqualTo("target"));
-            Assert.That(foreignTarget!.ParamName, Is.EqualTo("target"));
-            Assert.That(missingSource!.ParamName, Is.EqualTo("sourceId"));
-            Assert.That(missingType!.ParamName, Is.EqualTo("referenceTypeId"));
             Assert.That(unknown!.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadNodeIdUnknown));
             Assert.That(target.ReferenceExists(
                 Ua.ReferenceTypeIds.Organizes, !isInverse, localSource.NodeId), Is.False);
@@ -1748,12 +1727,12 @@ namespace Opc.Ua.PackML.Tests
                 ?? throw new InvalidOperationException("The server node manager is unavailable.");
             NodeState externalSource = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
-            await m_composed.AddReferenceFromNodeAsync(
-                target, localSource.NodeId, Ua.ReferenceTypeIds.Organizes, isInverse, ct).ConfigureAwait(false);
-            await m_composed.AddReferenceFromNodeAsync(
-                target, externalSource.NodeId, Ua.ReferenceTypeIds.Organizes, isInverse, ct).ConfigureAwait(false);
-            await m_composed.AddReferenceFromNodeAsync(
-                target, localSource.NodeId, Ua.ReferenceTypeIds.Organizes, isInverse, ct).ConfigureAwait(false);
+            await m_composed.AddressSpace.AddReferenceAsync(
+                localSource.NodeId, Ua.ReferenceTypeIds.Organizes, isInverse, target.NodeId, ct).ConfigureAwait(false);
+            await m_composed.AddressSpace.AddReferenceAsync(
+                externalSource.NodeId, Ua.ReferenceTypeIds.Organizes, isInverse, target.NodeId, ct).ConfigureAwait(false);
+            await m_composed.AddressSpace.AddReferenceAsync(
+                localSource.NodeId, Ua.ReferenceTypeIds.Organizes, isInverse, target.NodeId, ct).ConfigureAwait(false);
 
             Assert.That(target.ReferenceExists(
                 Ua.ReferenceTypeIds.Organizes, !isInverse, localSource.NodeId), Is.True);
@@ -1771,7 +1750,7 @@ namespace Opc.Ua.PackML.Tests
                     reference.IsInverse == isInverse &&
                     reference.TargetId == target.NodeId),
                 Is.EqualTo(1));
-            Assert.That(await m_composed.DeleteNodeAsync(m_composed.SystemContext, target.NodeId, ct)
+            Assert.That(await m_composed.AddressSpace.RemoveNodeAsync(target.NodeId, ct)
                 .ConfigureAwait(false), Is.True);
             Assert.That(localSource.ReferenceExists(
                 Ua.ReferenceTypeIds.Organizes, isInverse, target.NodeId), Is.False);
@@ -1789,7 +1768,7 @@ namespace Opc.Ua.PackML.Tests
                 DisplayName = new LocalizedText("FailingLine"),
                 TypeDefinitionId = Ua.ObjectTypeIds.BaseObjectType
             };
-            await m_manager.AddPredefinedNodeAsync(parent);
+            await m_manager.AddressSpace.AddNodeAsync(parent);
             var notificationError = new InvalidOperationException("Parent subscriber failed.");
             parent.OnStateChangedAsync = async (_, _, _, _) =>
             {
@@ -1829,7 +1808,7 @@ namespace Opc.Ua.PackML.Tests
                 DisplayName = new LocalizedText("GatedLine"),
                 TypeDefinitionId = Ua.ObjectTypeIds.BaseObjectType
             };
-            await m_manager.AddPredefinedNodeAsync(parent);
+            await m_manager.AddressSpace.AddNodeAsync(parent);
             TaskCompletionSource<bool> entered = PackMLTestSupport.Signal();
             TaskCompletionSource<bool> release = PackMLTestSupport.Signal();
             var notificationError = new InvalidOperationException("Parent subscriber failed.");
@@ -1875,7 +1854,7 @@ namespace Opc.Ua.PackML.Tests
                 DisplayName = new LocalizedText("RollbackDrain"),
                 TypeDefinitionId = Ua.ObjectTypeIds.BaseObjectType
             };
-            await m_manager.AddPredefinedNodeAsync(parent);
+            await m_manager.AddressSpace.AddNodeAsync(parent);
             var parentEntered = PackMLTestSupport.Signal();
             var parentRelease = PackMLTestSupport.Signal();
             var providerEntered = PackMLTestSupport.Signal();
@@ -1968,7 +1947,7 @@ namespace Opc.Ua.PackML.Tests
                 DisplayName = new LocalizedText("DisposeReentry"),
                 TypeDefinitionId = Ua.ObjectTypeIds.BaseObjectType
             };
-            await m_manager.AddPredefinedNodeAsync(parent);
+            await m_manager.AddressSpace.AddNodeAsync(parent);
             InvalidOperationException? rejection = null;
             parent.OnStateChangedAsync = async (_, _, _, _) =>
             {
@@ -2062,7 +2041,7 @@ namespace Opc.Ua.PackML.Tests
                 DisplayName = new LocalizedText("PendingDispose"),
                 TypeDefinitionId = Ua.ObjectTypeIds.BaseObjectType
             };
-            await m_manager.AddPredefinedNodeAsync(parent);
+            await m_manager.AddressSpace.AddNodeAsync(parent);
             var parentEntered = PackMLTestSupport.Signal();
             var parentRelease = PackMLTestSupport.Signal();
             parent.OnStateChangedAsync = async (_, _, _, _) =>
@@ -2126,7 +2105,7 @@ namespace Opc.Ua.PackML.Tests
                 DisplayName = new LocalizedText(lineName),
                 TypeDefinitionId = Ua.ObjectTypeIds.BaseObjectType
             };
-            await m_manager.AddPredefinedNodeAsync(parent);
+            await m_manager.AddressSpace.AddNodeAsync(parent);
             TaskCompletionSource<bool> entered = PackMLTestSupport.Signal();
             TaskCompletionSource<bool> release = PackMLTestSupport.Signal();
             var notificationError = new InvalidOperationException("Parent subscriber failed.");
@@ -2537,7 +2516,7 @@ namespace Opc.Ua.PackML.Tests
                 await runtime.DisposeAsync().ConfigureAwait(false);
             }
 
-            Assert.That(await m_composed.DeleteNodeAsync(m_composed.SystemContext, unit.Node.NodeId, ct)
+            Assert.That(await m_composed.AddressSpace.RemoveNodeAsync(unit.Node.NodeId, ct)
                 .ConfigureAwait(false), Is.True);
 
             Assert.That(m_composed.Find(unit.Node.NodeId), Is.Null);
@@ -2643,11 +2622,10 @@ namespace Opc.Ua.PackML.Tests
 
                 await candidate.Runtime.DisposeAsync().ConfigureAwait(false);
                 Assert.That(
-                    await candidate.DeleteNodeAsync(candidate.SystemContext, unitId, ct).ConfigureAwait(false),
+                    await candidate.AddressSpace.RemoveNodeAsync(unitId, ct).ConfigureAwait(false),
                     Is.True);
                 Assert.That(
-                    await candidate.DeleteNodeAsync(
-                        candidate.SystemContext, candidate.CreatedUnit.ModeDataType.NodeId, ct)
+                    await candidate.AddressSpace.RemoveNodeAsync(candidate.CreatedUnit.ModeDataType.NodeId, ct)
                         .ConfigureAwait(false),
                     Is.True);
                 Assert.That(localFolder.ReferenceExists(Ua.ReferenceTypeIds.Organizes, false, unitId), Is.False);
@@ -2718,11 +2696,10 @@ namespace Opc.Ua.PackML.Tests
 
             await firstManager.Runtime.DisposeAsync().ConfigureAwait(false);
             Assert.That(
-                await firstManager.DeleteNodeAsync(firstManager.SystemContext, firstUnitId, ct).ConfigureAwait(false),
+                await firstManager.AddressSpace.RemoveNodeAsync(firstUnitId, ct).ConfigureAwait(false),
                 Is.True);
             Assert.That(
-                await firstManager.DeleteNodeAsync(
-                    firstManager.SystemContext, firstManager.CreatedUnit.ModeDataType.NodeId, ct)
+                await firstManager.AddressSpace.RemoveNodeAsync(firstManager.CreatedUnit.ModeDataType.NodeId, ct)
                     .ConfigureAwait(false),
                 Is.True);
             foreach (NodeState folder in new[] { servingFolder, firstFolder, secondFolder })
@@ -2936,13 +2913,13 @@ namespace Opc.Ua.PackML.Tests
                 {
                     mirrorRegistration = await PublishMirrorAsync().ConfigureAwait(false);
                 }
-                await m_composed.AddPredefinedNodeAsync(probe, ct).ConfigureAwait(false);
+                await m_composed.AddressSpace.AddNodeAsync(probe, ct).ConfigureAwait(false);
                 Assert.That(servingFolder.ReferenceExists(
                     Ua.ReferenceTypeIds.Organizes, false, probe.NodeId), Is.False);
                 Assert.That(probe.ReferenceExists(Ua.ReferenceTypeIds.Organizes, true, folderId), Is.False);
 
-                await m_composed.AddExternalReferenceAsync(
-                    probe, folderId, Ua.ReferenceTypeIds.Organizes, false, ct).ConfigureAwait(false);
+                await m_composed.AddressSpace.AddReferenceAsync(
+                    folderId, Ua.ReferenceTypeIds.Organizes, false, probe.NodeId, ct).ConfigureAwait(false);
                 Assert.That(servingFolder.ReferenceExists(
                     Ua.ReferenceTypeIds.Organizes, false, probe.NodeId), Is.True);
                 Assert.That(probe.ReferenceExists(Ua.ReferenceTypeIds.Organizes, true, folderId), Is.True);
@@ -2962,7 +2939,7 @@ namespace Opc.Ua.PackML.Tests
                 Assert.That(mirrorFolder.ReferenceExists(
                     Ua.ReferenceTypeIds.Organizes, false, probe.NodeId), Is.True);
 
-                Assert.That(await m_composed.DeleteNodeAsync(m_composed.SystemContext, probe.NodeId, ct)
+                Assert.That(await m_composed.AddressSpace.RemoveNodeAsync(probe.NodeId, ct)
                     .ConfigureAwait(false), Is.True);
                 Assert.That(servingFolder.ReferenceExists(
                     Ua.ReferenceTypeIds.Organizes, false, probe.NodeId), Is.False);
@@ -2978,7 +2955,7 @@ namespace Opc.Ua.PackML.Tests
                 {
                     if (ReferenceEquals(m_composed.Find(probe.NodeId), probe))
                     {
-                        await m_composed.DeleteNodeAsync(m_composed.SystemContext, probe.NodeId, cleanup.Token)
+                        await m_composed.AddressSpace.RemoveNodeAsync(probe.NodeId, cleanup.Token)
                             .ConfigureAwait(false);
                     }
                 }
@@ -3038,7 +3015,7 @@ namespace Opc.Ua.PackML.Tests
                     TypeDefinitionId = Ua.ObjectTypeIds.BaseObjectType,
                     EventNotifier = EventNotifiers.SubscribeToEvents
                 };
-                await candidate.AddPredefinedNodeAsync(lateRoot, ct).ConfigureAwait(false);
+                await candidate.AddressSpace.AddNodeAsync(lateRoot, ct).ConfigureAwait(false);
 
                 LifecycleResult committed = await prepared.CommitAsync(async token =>
                 {
@@ -3235,9 +3212,9 @@ namespace Opc.Ua.PackML.Tests
             NodeId modeId = candidate.CreatedUnit.ModeDataType.NodeId;
 
             await candidate.Runtime.DisposeAsync().ConfigureAwait(false);
-            Assert.That(await candidate.DeleteNodeAsync(candidate.SystemContext, unitId, ct).ConfigureAwait(false),
+            Assert.That(await candidate.AddressSpace.RemoveNodeAsync(unitId, ct).ConfigureAwait(false),
                 Is.True);
-            Assert.That(await candidate.DeleteNodeAsync(candidate.SystemContext, modeId, ct).ConfigureAwait(false),
+            Assert.That(await candidate.AddressSpace.RemoveNodeAsync(modeId, ct).ConfigureAwait(false),
                 Is.True);
             LifecycleResult committed = await prepared.CommitAsync(_ => default, ct).ConfigureAwait(false);
             Assert.That(committed.CleanupFailure, Is.Null);
@@ -3312,8 +3289,8 @@ namespace Opc.Ua.PackML.Tests
                 ?? throw new InvalidOperationException("The candidate manager was not created.");
             Unit unit = candidate.CreatedUnit;
             var missingSource = new NodeId("MissingPreparedSource", candidate.NamespaceIndexes[0]);
-            await candidate.AddExternalReferenceAsync(
-                unit.Node, missingSource, Ua.ReferenceTypeIds.Organizes, false, ct).ConfigureAwait(false);
+            await candidate.AddressSpace.AddReferenceAsync(
+                missingSource, Ua.ReferenceTypeIds.Organizes, false, unit.Node.NodeId, ct).ConfigureAwait(false);
             bool decided = false;
 
             ServiceResultException? failure = await Assert.ThrowsAsync<ServiceResultException>(
@@ -3354,11 +3331,11 @@ namespace Opc.Ua.PackML.Tests
             PreparedPackMLManager candidate = factory.Manager
                 ?? throw new InvalidOperationException("The candidate manager was not created.");
             NodeState target = candidate.CreatedUnit.Node;
-            await candidate.AddExternalReferenceAsync(
-                target, Ua.ObjectIds.ObjectsFolder, Ua.ReferenceTypeIds.HasComponent, isInverse, ct)
+            await candidate.AddressSpace.AddReferenceAsync(
+                Ua.ObjectIds.ObjectsFolder, Ua.ReferenceTypeIds.HasComponent, isInverse, target.NodeId, ct)
                 .ConfigureAwait(false);
-            await candidate.AddExternalReferenceAsync(
-                target, Ua.ObjectIds.ObjectsFolder, Ua.ReferenceTypeIds.HasComponent, isInverse, ct)
+            await candidate.AddressSpace.AddReferenceAsync(
+                Ua.ObjectIds.ObjectsFolder, Ua.ReferenceTypeIds.HasComponent, isInverse, target.NodeId, ct)
                 .ConfigureAwait(false);
             Assert.That(target.ReferenceExists(
                 Ua.ReferenceTypeIds.HasComponent, !isInverse, Ua.ObjectIds.ObjectsFolder), Is.True);
@@ -3467,9 +3444,9 @@ namespace Opc.Ua.PackML.Tests
             Assert.That(unit.Node.OnReportEventAsync, Is.Not.Null);
 
             await (addedAfterPublication ? addedRuntime : candidate.Runtime).DisposeAsync().ConfigureAwait(false);
-            Assert.That(await candidate.DeleteNodeAsync(candidate.SystemContext, unitId, ct).ConfigureAwait(false),
+            Assert.That(await candidate.AddressSpace.RemoveNodeAsync(unitId, ct).ConfigureAwait(false),
                 Is.True);
-            Assert.That(await candidate.DeleteNodeAsync(candidate.SystemContext, modeId, ct).ConfigureAwait(false),
+            Assert.That(await candidate.AddressSpace.RemoveNodeAsync(modeId, ct).ConfigureAwait(false),
                 Is.True);
 
             Assert.That(candidate.Find(unitId), Is.Null);
@@ -3523,9 +3500,9 @@ namespace Opc.Ua.PackML.Tests
                     Ua.ReferenceTypeIds.HasNotifier, true, Ua.ObjectIds.Server);
             }
 
-            Assert.That(await candidate.DeleteNodeAsync(candidate.SystemContext, unitId, ct).ConfigureAwait(false),
+            Assert.That(await candidate.AddressSpace.RemoveNodeAsync(unitId, ct).ConfigureAwait(false),
                 Is.True);
-            Assert.That(await candidate.DeleteNodeAsync(candidate.SystemContext, modeId, ct).ConfigureAwait(false),
+            Assert.That(await candidate.AddressSpace.RemoveNodeAsync(modeId, ct).ConfigureAwait(false),
                 Is.True);
             AssertPackMLExternalReferences(objects, enumeration, unitId, modeId, expected: false);
             Assert.That(candidate.Server.ServerObject.ReferenceExists(
@@ -3614,9 +3591,9 @@ namespace Opc.Ua.PackML.Tests
                 using (ExecutionContext.SuppressFlow())
                 {
                     deletion = Task.Run(async () =>
-                        await candidate.DeleteNodeAsync(candidate.SystemContext, unitId, token)
+                        await candidate.AddressSpace.RemoveNodeAsync(unitId, token)
                             .ConfigureAwait(false) &&
-                        await candidate.DeleteNodeAsync(candidate.SystemContext, modeId, token)
+                        await candidate.AddressSpace.RemoveNodeAsync(modeId, token)
                             .ConfigureAwait(false), token);
                 }
                 Assert.That(
@@ -3737,9 +3714,9 @@ namespace Opc.Ua.PackML.Tests
                 using (ExecutionContext.SuppressFlow())
                 {
                     deletion = Task.Run(async () =>
-                        await candidate.DeleteNodeAsync(candidate.SystemContext, unitId, token)
+                        await candidate.AddressSpace.RemoveNodeAsync(unitId, token)
                             .ConfigureAwait(false) &&
-                        await candidate.DeleteNodeAsync(candidate.SystemContext, modeId, token)
+                        await candidate.AddressSpace.RemoveNodeAsync(modeId, token)
                             .ConfigureAwait(false), token);
                 }
                 Assert.That(
@@ -3871,7 +3848,7 @@ namespace Opc.Ua.PackML.Tests
                     using (ExecutionContext.SuppressFlow())
                     {
                         deletion = Task.Run(async () =>
-                            await probe.DeleteNodeAsync(probe.SystemContext, probeId, token)
+                            await probe.AddressSpace.RemoveNodeAsync(probeId, token)
                                 .ConfigureAwait(false), token);
                     }
                     InvalidOperationException? failure = null;
@@ -3936,7 +3913,7 @@ namespace Opc.Ua.PackML.Tests
                 using (ExecutionContext.SuppressFlow())
                 {
                     deletion = Task.Run(async () =>
-                        await probe.DeleteNodeAsync(probe.SystemContext, probeId, token)
+                        await probe.AddressSpace.RemoveNodeAsync(probeId, token)
                             .ConfigureAwait(false), token);
                 }
                 Assert.That(
@@ -4012,7 +3989,7 @@ namespace Opc.Ua.PackML.Tests
                     using (ExecutionContext.SuppressFlow())
                     {
                         deletion = Task.Run(async () =>
-                            await firstProbe.DeleteNodeAsync(firstProbe.SystemContext, firstProbe.ProbeId, token)
+                            await firstProbe.AddressSpace.RemoveNodeAsync(firstProbe.ProbeId, token)
                                 .ConfigureAwait(false), token);
                     }
                     Assert.That(await deletion.WaitAsync(token).ConfigureAwait(false), Is.True);
@@ -4047,7 +4024,7 @@ namespace Opc.Ua.PackML.Tests
                 using (ExecutionContext.SuppressFlow())
                 {
                     secondDeletion = Task.Run(async () =>
-                        await secondProbe.DeleteNodeAsync(secondProbe.SystemContext, secondProbe.ProbeId, ct)
+                        await secondProbe.AddressSpace.RemoveNodeAsync(secondProbe.ProbeId, ct)
                             .ConfigureAwait(false), ct);
                 }
                 Assert.That(await secondDeletion.WaitAsync(ct).ConfigureAwait(false), Is.True);
@@ -4144,7 +4121,7 @@ namespace Opc.Ua.PackML.Tests
                     using (ExecutionContext.SuppressFlow())
                     {
                         deletion = Task.Run(async () =>
-                            await firstProbe.DeleteNodeAsync(firstProbe.SystemContext, firstProbe.ProbeId, token)
+                            await firstProbe.AddressSpace.RemoveNodeAsync(firstProbe.ProbeId, token)
                                 .ConfigureAwait(false), token);
                     }
                     InvalidOperationException failure = await reserved.Task.WaitAsync(token).ConfigureAwait(false);
@@ -4163,9 +4140,9 @@ namespace Opc.Ua.PackML.Tests
                     DisplayName = new LocalizedText("Probe"),
                     TypeDefinitionId = Ua.ObjectTypeIds.BaseObjectType
                 };
-                await firstProbe.AddPredefinedNodeAsync(replacement, ct).ConfigureAwait(false);
-                await firstProbe.AddExternalReferenceAsync(
-                    replacement, source.NodeId, Ua.ReferenceTypeIds.Organizes, false, ct).ConfigureAwait(false);
+                await firstProbe.AddressSpace.AddNodeAsync(replacement, ct).ConfigureAwait(false);
+                await firstProbe.AddressSpace.AddReferenceAsync(
+                    source.NodeId, Ua.ReferenceTypeIds.Organizes, false, replacement.NodeId, ct).ConfigureAwait(false);
                 Assert.That(firstProbe.Find(firstProbe.ProbeId), Is.SameAs(replacement));
                 Assert.That(replacement, Is.Not.SameAs(original));
                 Assert.That(replacement.ReferenceExists(
@@ -4185,8 +4162,7 @@ namespace Opc.Ua.PackML.Tests
                     using (ExecutionContext.SuppressFlow())
                     {
                         sentinelDeletion = Task.Run(async () =>
-                            await sentinelProbe.DeleteNodeAsync(
-                                sentinelProbe.SystemContext, sentinelProbe.ProbeId, token).ConfigureAwait(false),
+                            await sentinelProbe.AddressSpace.RemoveNodeAsync(sentinelProbe.ProbeId, token).ConfigureAwait(false),
                             token);
                     }
                     Assert.That(await sentinelDeletion.WaitAsync(token).ConfigureAwait(false), Is.True);
@@ -4266,16 +4242,16 @@ namespace Opc.Ua.PackML.Tests
                 if (target == probe.ProbeId && Interlocked.Increment(ref calls) == 1)
                 {
                     Assert.That(probe.Find(probe.ProbeId), Is.Null);
-                    await probe.AddPredefinedNodeAsync(replacement, token).ConfigureAwait(false);
-                    await probe.AddReferenceFromNodeAsync(
-                        replacement, source.NodeId, Ua.ReferenceTypeIds.Organizes, false, token)
+                    await probe.AddressSpace.AddNodeAsync(replacement, token).ConfigureAwait(false);
+                    await probe.AddressSpace.AddReferenceAsync(
+                        source.NodeId, Ua.ReferenceTypeIds.Organizes, false, replacement.NodeId, token)
                         .ConfigureAwait(false);
                     added.TrySetResult(true);
                 }
             };
             try
             {
-                Assert.That(await probe.DeleteNodeAsync(probe.SystemContext, probe.ProbeId, ct)
+                Assert.That(await probe.AddressSpace.RemoveNodeAsync(probe.ProbeId, ct)
                     .ConfigureAwait(false), Is.True);
                 Assert.That(added.Task.IsCompleted, Is.True);
                 Assert.That(probe.Find(probe.ProbeId), Is.SameAs(replacement));
@@ -4388,12 +4364,12 @@ namespace Opc.Ua.PackML.Tests
                     using (ExecutionContext.SuppressFlow())
                     {
                         deletion = Task.Run(async () =>
-                            await firstProbe.DeleteNodeAsync(firstProbe.SystemContext, firstProbe.ProbeId, token)
+                            await firstProbe.AddressSpace.RemoveNodeAsync(firstProbe.ProbeId, token)
                                 .ConfigureAwait(false), token);
                     }
                     await entered.Task.WaitAsync(token).ConfigureAwait(false);
                     Assert.That(firstProbe.Find(firstProbe.ProbeId), Is.Null);
-                    await firstProbe.AddPredefinedNodeAsync(replacement, token).ConfigureAwait(false);
+                    await firstProbe.AddressSpace.AddNodeAsync(replacement, token).ConfigureAwait(false);
                     Assert.That(firstProbe.Find(firstProbe.ProbeId), Is.SameAs(replacement));
                     Assert.That(replacement, Is.Not.SameAs(original));
                     Assert.That(replacement.AddReferenceIfMissing(
@@ -4407,15 +4383,14 @@ namespace Opc.Ua.PackML.Tests
                     using (ExecutionContext.SuppressFlow())
                     {
                         sentinelDeletion = Task.Run(async () =>
-                            await sentinelProbe.DeleteNodeAsync(
-                                sentinelProbe.SystemContext, sentinelProbe.ProbeId, token).ConfigureAwait(false),
+                            await sentinelProbe.AddressSpace.RemoveNodeAsync(sentinelProbe.ProbeId, token).ConfigureAwait(false),
                             token);
                     }
                     Assert.That(await sentinelDeletion.WaitAsync(token).ConfigureAwait(false), Is.True);
                 }, ct).ConfigureAwait(false);
                 Assert.That(decided.CleanupFailure, Is.Null);
-                await firstProbe.AddReferenceFromNodeAsync(
-                    replacement, source.NodeId, Ua.ReferenceTypeIds.Organizes, false, ct).ConfigureAwait(false);
+                await firstProbe.AddressSpace.AddReferenceAsync(
+                    source.NodeId, Ua.ReferenceTypeIds.Organizes, false, replacement.NodeId, ct).ConfigureAwait(false);
                 await sentinelRemoved.Task.WaitAsync(ct).ConfigureAwait(false);
                 await RetirePackMLManagerAsync(lifecycle, decided, ct).ConfigureAwait(false);
                 Assert.Multiple(() =>
@@ -4514,7 +4489,7 @@ namespace Opc.Ua.PackML.Tests
                 if (target == firstProbe.ProbeId && Interlocked.CompareExchange(ref armed, 2, 1) == 1)
                 {
                     Assert.That(firstProbe.Find(firstProbe.ProbeId), Is.Null);
-                    await firstProbe.AddPredefinedNodeAsync(replacement, token).ConfigureAwait(false);
+                    await firstProbe.AddressSpace.AddNodeAsync(replacement, token).ConfigureAwait(false);
                     Assert.That(replacement.AddReferenceIfMissing(
                         Ua.ReferenceTypeIds.Organizes, true, source.NodeId), Is.True);
                     replaced.TrySetResult(true);
@@ -4539,7 +4514,7 @@ namespace Opc.Ua.PackML.Tests
                     using (ExecutionContext.SuppressFlow())
                     {
                         deletion = Task.Run(async () =>
-                            await firstProbe.DeleteNodeAsync(firstProbe.SystemContext, firstProbe.ProbeId, token)
+                            await firstProbe.AddressSpace.RemoveNodeAsync(firstProbe.ProbeId, token)
                                 .ConfigureAwait(false), token);
                     }
                     Assert.That(await deletion.WaitAsync(token).ConfigureAwait(false), Is.True);
@@ -4551,8 +4526,7 @@ namespace Opc.Ua.PackML.Tests
                     using (ExecutionContext.SuppressFlow())
                     {
                         sentinelDeletion = Task.Run(async () =>
-                            await sentinelProbe.DeleteNodeAsync(
-                                sentinelProbe.SystemContext, sentinelProbe.ProbeId, token).ConfigureAwait(false),
+                            await sentinelProbe.AddressSpace.RemoveNodeAsync(sentinelProbe.ProbeId, token).ConfigureAwait(false),
                             token);
                     }
                     Assert.That(await sentinelDeletion.WaitAsync(token).ConfigureAwait(false), Is.True);
@@ -4620,7 +4594,7 @@ namespace Opc.Ua.PackML.Tests
                 TypeDefinitionId = Ua.ObjectTypeIds.BaseObjectType
             };
             ServiceResultException conflict = (await Assert.ThrowsAsync<ServiceResultException>(
-                async () => await candidate.AddPredefinedNodeAsync(replacement, ct).ConfigureAwait(false))
+                async () => await candidate.AddressSpace.AddNodeAsync(replacement, ct).ConfigureAwait(false))
                 .ConfigureAwait(false))!;
             Assert.That(conflict.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadNodeIdExists));
             Assert.That(candidate.Find(original.NodeId), Is.SameAs(original));
@@ -4749,7 +4723,7 @@ namespace Opc.Ua.PackML.Tests
                 DisplayName = new LocalizedText(name),
                 TypeDefinitionId = Ua.ObjectTypeIds.FolderType
             };
-            await m_composed.AddPredefinedNodeAsync(source, ct).ConfigureAwait(false);
+            await m_composed.AddressSpace.AddNodeAsync(source, ct).ConfigureAwait(false);
             return source;
         }
 
@@ -5203,11 +5177,17 @@ namespace Opc.Ua.PackML.Tests
             public NodeId ProbeId => new("Probe", NamespaceIndexes[0]);
 
             /// <inheritdoc/>
-            public override async ValueTask CreateAddressSpaceAsync(
-                IDictionary<NodeId, IList<IReference>> externalReferences,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
             {
-                await base.CreateAddressSpaceAsync(externalReferences, cancellationToken).ConfigureAwait(false);
+                base.DefineAddressSpace(definition);
+                definition.Configure((_, ct) => AddProbeAsync(ct));
+            }
+
+            /// <summary>
+            /// Adds the probe (and the local copy of the source, if requested) and its reference.
+            /// </summary>
+            private async ValueTask AddProbeAsync(CancellationToken cancellationToken)
+            {
                 if (m_duplicateSource)
                 {
                     var source = new FolderState(null)
@@ -5217,7 +5197,7 @@ namespace Opc.Ua.PackML.Tests
                         DisplayName = new LocalizedText("Source"),
                         TypeDefinitionId = Ua.ObjectTypeIds.FolderType
                     };
-                    await AddPredefinedNodeAsync(source, cancellationToken).ConfigureAwait(false);
+                    await AddressSpace.AddNodeAsync(source, cancellationToken).ConfigureAwait(false);
                 }
                 var probe = new BaseObjectState(null)
                 {
@@ -5226,20 +5206,10 @@ namespace Opc.Ua.PackML.Tests
                     DisplayName = new LocalizedText("Probe"),
                     TypeDefinitionId = Ua.ObjectTypeIds.BaseObjectType
                 };
-                await AddPredefinedNodeAsync(probe, cancellationToken).ConfigureAwait(false);
-                if (m_duplicateSource)
-                {
-                    await AddReferenceFromNodeAsync(
-                        probe, m_sourceId, Ua.ReferenceTypeIds.Organizes, false, cancellationToken)
-                        .ConfigureAwait(false);
-                }
-                else
-                {
-                    await AddExternalReferenceAsync(
-                        probe, m_sourceId, Ua.ReferenceTypeIds.Organizes, false, cancellationToken)
-                        .ConfigureAwait(false);
-                }
-                await AddReverseReferencesAsync(externalReferences, cancellationToken).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(probe, cancellationToken).ConfigureAwait(false);
+                await AddressSpace.AddReferenceAsync(
+                    m_sourceId, Ua.ReferenceTypeIds.Organizes, false, probe.NodeId, cancellationToken)
+                    .ConfigureAwait(false);
             }
 
             private readonly NodeId m_sourceId;
@@ -5357,11 +5327,17 @@ namespace Opc.Ua.PackML.Tests
             public NodeId FailedModeId { get; private set; }
 
             /// <inheritdoc/>
-            public override async ValueTask CreateAddressSpaceAsync(
-                IDictionary<NodeId, IList<IReference>> externalReferences,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
             {
-                await base.CreateAddressSpaceAsync(externalReferences, cancellationToken).ConfigureAwait(false);
+                base.DefineAddressSpace(definition);
+                definition.Configure((_, ct) => ComposeAsync(ct));
+            }
+
+            /// <summary>
+            /// Composes the units (after an injected failure, if requested).
+            /// </summary>
+            private async ValueTask ComposeAsync(CancellationToken cancellationToken)
+            {
                 if (m_duplicateFolder)
                 {
                     var folder = new FolderState(null)
@@ -5373,7 +5349,7 @@ namespace Opc.Ua.PackML.Tests
                         DisplayName = new LocalizedText(BrowseNames.PackMLObjects),
                         TypeDefinitionId = Ua.ObjectTypeIds.FolderType
                     };
-                    await AddPredefinedNodeAsync(folder, cancellationToken).ConfigureAwait(false);
+                    await AddressSpace.AddNodeAsync(folder, cancellationToken).ConfigureAwait(false);
                 }
                 if (m_failFirstUnit)
                 {
@@ -5397,7 +5373,6 @@ namespace Opc.Ua.PackML.Tests
                     new QualifiedName(m_failServingUnit ? "ReplacementUnit" : "PreparedUnit", NamespaceIndexes[0]),
                     new EquipmentProvider(),
                     cancellationToken: cancellationToken).ConfigureAwait(false);
-                await AddReverseReferencesAsync(externalReferences, cancellationToken).ConfigureAwait(false);
             }
 
             /// <inheritdoc/>
@@ -5415,8 +5390,8 @@ namespace Opc.Ua.PackML.Tests
                 await Runtime.DisposeAsync().ConfigureAwait(false);
                 if (UnitToDeleteOnRetirement is { } unit)
                 {
-                    await DeleteNodeAsync(SystemContext, unit.Node.NodeId, cancellationToken).ConfigureAwait(false);
-                    await DeleteNodeAsync(SystemContext, unit.ModeDataType.NodeId, cancellationToken)
+                    await AddressSpace.RemoveNodeAsync(unit.Node.NodeId, cancellationToken).ConfigureAwait(false);
+                    await AddressSpace.RemoveNodeAsync(unit.ModeDataType.NodeId, cancellationToken)
                         .ConfigureAwait(false);
                 }
                 await base.DeleteAddressSpaceAsync(cancellationToken).ConfigureAwait(false);

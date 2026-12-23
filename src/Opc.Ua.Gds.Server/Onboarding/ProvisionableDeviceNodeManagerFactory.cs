@@ -225,7 +225,11 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 IProvisionableDeviceSecurity? security,
                 IProvisionableDeviceSoftwareUpdatePolicy? softwareUpdates,
                 ProvisionableDeviceNodeManager? predecessor)
-                : base(server, configuration, server.Telemetry.CreateLogger<ProvisionableDeviceNodeManager>())
+                : base(
+                    server,
+                    configuration,
+                    server.Telemetry.CreateLogger<ProvisionableDeviceNodeManager>(),
+                    NamespaceUri)
             {
                 m_runtime = runtime;
                 m_applicationsProvider = applicationsProvider;
@@ -234,7 +238,6 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 m_managementConfiguration = configuration;
                 m_predecessor = predecessor;
                 m_calls = new DeviceCalls(this, server, runtime, predecessor?.Singleton);
-                NamespaceUris = [NamespaceUri];
             }
 
             /// <inheritdoc/>
@@ -247,22 +250,26 @@ namespace Opc.Ua.Gds.Server.Onboarding
             }
 
             /// <inheritdoc/>
-            protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-                ISystemContext context,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                ProvisionableDeviceState device = CreateProvisionableDevice(context, m_calls);
-                m_device = device;
-                return new ValueTask<NodeStateCollection>([device]);
+                base.DefineAddressSpace(definition);
+                definition
+                    .AddNodes(CreatePredefinedNodes)
+                    .Configure(ConfigureDeviceAsync);
             }
 
-            /// <inheritdoc/>
-            public override async ValueTask CreateAddressSpaceAsync(
-                IDictionary<NodeId, IList<IReference>> externalReferences,
-                CancellationToken cancellationToken = default)
+            private NodeStateCollection CreatePredefinedNodes(ISystemContext context)
             {
-                await base.CreateAddressSpaceAsync(externalReferences, cancellationToken).ConfigureAwait(false);
+                ProvisionableDeviceState device = CreateProvisionableDevice(context, m_calls);
+                m_device = device;
+                return [device];
+            }
+
+            private async ValueTask ConfigureDeviceAsync(
+                AddressSpaceActivationContext activation,
+                CancellationToken cancellationToken)
+            {
+                IDictionary<NodeId, IList<IReference>> externalReferences = activation.ExternalReferences;
                 ProvisionableDeviceState device = m_device ??
                     throw new ServiceResultException(StatusCodes.BadConfigurationError);
                 AddExternalReference(
@@ -469,7 +476,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
                         binding = new ApplicationConfigurationPushBinding(
                             predecessor, SystemContext, node, this, m_calls.IsServing, m_calls.Enter, m_calls.Exit);
                     }
-                    await AddPredefinedNodeAsync(node, cancellationToken).ConfigureAwait(false);
+                    await AddressSpace.AddNodeAsync(node, cancellationToken).ConfigureAwait(false);
                     node.AddReference(ReferenceTypeIds.HasComponent, true, device.NodeId);
                     if (!externalReferences.TryGetValue(device.NodeId, out IList<IReference>? references))
                     {

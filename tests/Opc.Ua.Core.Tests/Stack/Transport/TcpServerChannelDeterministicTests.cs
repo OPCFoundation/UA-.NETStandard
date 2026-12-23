@@ -296,6 +296,159 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 Is.EqualTo((uint)StatusCodes.BadTcpMessageTypeInvalid));
         }
 
+        /// <summary>
+        /// The connection left the channel table with the fault, so the listener must count it
+        /// through the delay until the socket is closed, also while the Error message is sent.
+        /// </summary>
+        [Test]
+        public async Task DelayedCloseIsCountedUntilTheTransportClosesAsync()
+        {
+            var time = new FakeTimeProvider();
+            var second = TimeSpan.FromSeconds(1);
+            var delay = new TransportErrorDelay(second, second, time);
+            m_quotas.TransportErrorDelay = delay;
+            var transport = new GatedSendByteTransport();
+            using TestServerChannel channel = BuildChannel(CreateListenerMock(), time);
+            channel.SetTransport(transport);
+            channel.CurrentState = TcpChannelState.Opening;
+
+            await channel.FeedIncomingMessageAsync(
+                TcpMessageType.Hello, new ArraySegment<byte>([])).ConfigureAwait(false);
+            Assert.That(delay.PendingCloses, Is.EqualTo(1));
+            Assert.That(transport.SendStarted.IsCompleted, Is.False);
+
+            time.Advance(second);
+            Assert.That(await CompletesWithinAsync(transport.SendStarted, 30).ConfigureAwait(false), Is.True);
+            Assert.That(transport.Closed.IsCompleted, Is.False);
+            Assert.That(delay.PendingCloses, Is.EqualTo(1), "the socket is open while the Error message is sent");
+
+            transport.ReleaseSend();
+            Assert.That(await CompletesWithinAsync(transport.Closed, 30).ConfigureAwait(false), Is.True);
+            Assert.That(
+                await CompletesWithinAsync(WaitForNoPendingCloseAsync(delay), 30).ConfigureAwait(false), Is.True);
+        }
+
+        /// <summary>
+        /// A channel kept for a reconnect leaves the channel table when it is reclaimed, and its
+        /// socket is not a pending close. It must close at once, also when the delay elapsed
+        /// and the peer does not read the Error message.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ReclaimedKeptChannelClosesItsTransportAtOnceAsync(bool delayElapsed)
+        {
+            var time = new FakeTimeProvider();
+            var second = TimeSpan.FromSeconds(1);
+            var delay = new TransportErrorDelay(second, second, time);
+            m_quotas.TransportErrorDelay = delay;
+            var transport = new GatedSendByteTransport();
+            using TestServerChannel channel = BuildChannel(CreateListenerMock(), time);
+            channel.SetTransport(transport);
+            channel.CurrentState = TcpChannelState.Open;
+
+            await channel.FeedIncomingMessageAsync(
+                TcpMessageType.Hello, new ArraySegment<byte>([])).ConfigureAwait(false);
+            Assert.That(channel.CurrentState, Is.EqualTo(TcpChannelState.Faulted));
+            Assert.That(delay.PendingCloses, Is.Zero, "the channel is kept for a reconnect");
+
+            if (delayElapsed)
+            {
+                time.Advance(second);
+                Assert.That(
+                    await CompletesWithinAsync(transport.SendStarted, 30).ConfigureAwait(false),
+                    Is.True,
+                    "the Error message is being sent");
+            }
+            Assert.That(transport.Closed.IsCompleted, Is.False);
+
+            channel.IdleCleanup();
+
+            Assert.That(transport.Closed.IsCompleted, Is.True, "the reclaimed socket is closed at once");
+            transport.ReleaseSend();
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task DelayEndsWhenTheErrorMessageCannotBeSentAsync(bool allocationFails)
+        {
+            var time = new FakeTimeProvider();
+            var delay = new TransportErrorDelay(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), time);
+            m_quotas.TransportErrorDelay = delay;
+            var transport = new GatedSendByteTransport();
+            TestServerChannel? faulted = null;
+            var buffers = new Mock<IBufferManager>();
+            buffers.SetupGet(b => b.MaxSuggestedBufferSize).Returns(TcpMessageLimits.MaxBufferSize);
+            buffers.Setup(b => b.GetSuggestedBufferSize(It.IsAny<int>())).Returns((int size) => size);
+            buffers.Setup(b => b.TakeBuffer(It.IsAny<int>(), It.IsAny<string>()))
+                .Returns((int size, string _) =>
+                {
+                    Assert.That(delay.PendingCloses, Is.EqualTo(1));
+                    if (allocationFails)
+                    {
+                        throw new ServiceResultException(StatusCodes.BadTcpNotEnoughResources);
+                    }
+                    // a concurrent dispose takes the transport away before the send.
+                    faulted!.Dispose();
+                    return new byte[size];
+                });
+            using TestServerChannel channel = BuildChannel(
+                CreateListenerMock(), time, new BufferManager(buffers.Object));
+            faulted = channel;
+            channel.SetTransport(transport);
+            channel.CurrentState = TcpChannelState.Opening;
+
+            try
+            {
+                await channel.FeedIncomingMessageAsync(
+                    TcpMessageType.Hello, new ArraySegment<byte>([])).ConfigureAwait(false);
+            }
+            catch (ServiceResultException sre) when (!allocationFails)
+            {
+                Assert.That(sre.StatusCode, Is.EqualTo(StatusCodes.BadConnectionClosed));
+            }
+
+            Assert.That(delay.PendingCloses, Is.Zero);
+            Assert.That(
+                await CompletesWithinAsync(transport.Closed, 30).ConfigureAwait(false),
+                Is.True,
+                "the transport closes without waiting for the delay");
+            Assert.That(transport.SendStarted.IsCompleted, Is.False);
+        }
+
+        /// <summary>
+        /// A concurrent dispose closes the transport after the fault read it and before the
+        /// delay is set. The delay must end, or the listener counts a closed connection.
+        /// </summary>
+        [Test]
+        public async Task DelayEndsWhenTheChannelIsDisposedBeforeItIsSetAsync()
+        {
+            TestServerChannel? faulted = null;
+            var time = new TimerCallbackTimeProvider(() => faulted!.Dispose());
+            var delay = new TransportErrorDelay(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1), time);
+            m_quotas.TransportErrorDelay = delay;
+            var transport = new GatedSendByteTransport();
+            using TestServerChannel channel = BuildChannel(CreateListenerMock());
+            faulted = channel;
+            channel.SetTransport(transport);
+            channel.CurrentState = TcpChannelState.Opening;
+
+            await channel.FeedIncomingMessageAsync(
+                TcpMessageType.Hello, new ArraySegment<byte>([])).ConfigureAwait(false);
+
+            Assert.That(time.TimerCreated, Is.True, "the delay started");
+            Assert.That(transport.Closed.IsCompleted, Is.True);
+            Assert.That(delay.PendingCloses, Is.Zero, "a closed connection is not counted");
+            Assert.That(transport.SendStarted.IsCompleted, Is.False);
+        }
+
+        private static async Task WaitForNoPendingCloseAsync(TransportErrorDelay delay)
+        {
+            while (delay.PendingCloses != 0)
+            {
+                await Task.Delay(10).ConfigureAwait(false);
+            }
+        }
+
         [Test]
         public async Task FaultClosesTheTransportWhenTheErrorMessageNeverCompletesAsync()
         {
@@ -658,12 +811,13 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
 
         private TestServerChannel BuildChannel(
             Mock<ITcpChannelListener> listenerMock,
-            FakeTimeProvider? timeProvider = null)
+            FakeTimeProvider? timeProvider = null,
+            BufferManager? bufferManager = null)
         {
             return new TestServerChannel(
                 contextId: "server-det",
                 listener: listenerMock.Object,
-                bufferManager: m_buffers,
+                bufferManager: bufferManager ?? m_buffers,
                 quotas: m_quotas,
                 endpoints: [],
                 telemetry: m_telemetry,
@@ -764,6 +918,32 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             X509Certificate2 x509 = request.CreateSelfSigned(
                 DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
             return Certificate.From(x509);
+        }
+
+        /// <summary>
+        /// Runs a callback when a timer is created.
+        /// </summary>
+        private sealed class TimerCallbackTimeProvider : FakeTimeProvider
+        {
+            public TimerCallbackTimeProvider(Action onCreateTimer)
+            {
+                m_onCreateTimer = onCreateTimer;
+            }
+
+            public bool TimerCreated { get; private set; }
+
+            public override ITimer CreateTimer(
+                TimerCallback callback,
+                object? state,
+                TimeSpan dueTime,
+                TimeSpan period)
+            {
+                TimerCreated = true;
+                m_onCreateTimer();
+                return base.CreateTimer(callback, state, dueTime, period);
+            }
+
+            private readonly Action m_onCreateTimer;
         }
 
         private sealed class TestServerChannel : TcpServerChannel

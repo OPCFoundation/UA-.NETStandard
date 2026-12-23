@@ -396,12 +396,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     Mock<IAsyncNodeManager> candidate = CreateLifecycleNodeManager(kSecondModelNamespaceUri);
                     candidate.Setup(value => value.CreateAddressSpaceAsync(
-                        It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()))
-                        .Callback((IDictionary<NodeId, IList<IReference>> references, CancellationToken _) =>
+                        It.IsAny<ExternalReferences>(), It.IsAny<CancellationToken>()))
+                        .Callback((ExternalReferences references, CancellationToken _) =>
                         {
                             candidateGenerations.Add(Generations.GetOrCreate(candidate.Object));
-                            references.Add(source,
-                                [new NodeStateReference(ReferenceTypeIds.HasComponent, false, new NodeId(9912))]);
+                            references.Map.Add(source, [new NodeStateReference(ReferenceTypeIds.HasComponent, false, new NodeId(9912))]);
                         })
                         .Returns(default(ValueTask));
                     candidates.Add(candidate.Object);
@@ -543,10 +542,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 .Returns((NodeId _, CancellationToken token) => ResolveAsync(token));
             Mock<IAsyncNodeManager> candidate = CreateLifecycleNodeManager(kSecondModelNamespaceUri);
             candidate.Setup(value => value.CreateAddressSpaceAsync(
-                It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()))
-                .Callback((IDictionary<NodeId, IList<IReference>> references, CancellationToken _) =>
-                    references.Add(source,
-                        [new NodeStateReference(ReferenceTypeIds.HasComponent, false, new NodeId(9912))]))
+                It.IsAny<ExternalReferences>(), It.IsAny<CancellationToken>()))
+                .Callback((ExternalReferences references, CancellationToken _) =>
+                    references.Map.Add(source, [new NodeStateReference(ReferenceTypeIds.HasComponent, false, new NodeId(9912))]))
                 .Returns(default(ValueTask));
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(value => value.CreateAsync(
@@ -855,8 +853,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 CreateOptions(kModelNamespaceUri, kFirstRegistrationValue));
             Mock<IAsyncNodeManager> candidate = CreateLifecycleNodeManager(kModelNamespaceUri);
             candidate.Setup(value => value.CreateAddressSpaceAsync(
-                It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()))
-                .Returns((IDictionary<NodeId, IList<IReference>> _, CancellationToken token) =>
+                It.IsAny<ExternalReferences>(), It.IsAny<CancellationToken>()))
+                .Returns((ExternalReferences _, CancellationToken token) =>
                     WaitForReleaseAsync(token));
             var delayedFactory = new Mock<IAsyncNodeManagerFactory>();
             int factoryCalls = 0;
@@ -961,10 +959,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var source = new NodeId(9911, (ushort)ownerNamespaceIndex);
             Mock<IAsyncNodeManager> candidate = CreateLifecycleNodeManager(kSecondModelNamespaceUri);
             candidate.Setup(value => value.CreateAddressSpaceAsync(
-                It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()))
-                .Callback((IDictionary<NodeId, IList<IReference>> references, CancellationToken _) =>
-                    references.Add(source,
-                        [new NodeStateReference(ReferenceTypeIds.HasComponent, false, new NodeId(9912))]))
+                It.IsAny<ExternalReferences>(), It.IsAny<CancellationToken>()))
+                .Callback((ExternalReferences references, CancellationToken _) =>
+                    references.Map.Add(source, [new NodeStateReference(ReferenceTypeIds.HasComponent, false, new NodeId(9912))]))
                 .Returns(default(ValueTask));
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(value => value.CreateAsync(
@@ -1034,7 +1031,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()),
                 Times.Once);
             candidate.Verify(value => value.CreateAddressSpaceAsync(
-                It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()), Times.Once);
+                It.IsAny<ExternalReferences>(), It.IsAny<CancellationToken>()), Times.Once);
             candidate.Verify(value => value.DeleteAddressSpaceAsync(It.IsAny<CancellationToken>()), Times.Once);
             GC.KeepAlive(snapshot);
             GC.KeepAlive(nestedMarker);
@@ -1111,10 +1108,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             Mock<IAsyncNodeManager> candidate = CreateLifecycleNodeManager(kSecondModelNamespaceUri);
             candidate.Setup(value => value.CreateAddressSpaceAsync(
-                It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()))
-                .Callback((IDictionary<NodeId, IList<IReference>> references, CancellationToken _) =>
-                    references.Add(source,
-                        [new NodeStateReference(ReferenceTypeIds.HasComponent, false, new NodeId(9914))]))
+                It.IsAny<ExternalReferences>(), It.IsAny<CancellationToken>()))
+                .Callback((ExternalReferences references, CancellationToken _) =>
+                    references.Map.Add(source, [new NodeStateReference(ReferenceTypeIds.HasComponent, false, new NodeId(9914))]))
                 .Returns(default(ValueTask));
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(value => value.CreateAsync(
