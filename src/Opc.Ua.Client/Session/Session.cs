@@ -4660,6 +4660,9 @@ namespace Opc.Ua.Client
             await AcquireIdentityUpdateLockAsync(ct).ConfigureAwait(false);
             try
             {
+                MessageSecurityRules.ThrowIfMismatch(
+                    m_endpoint.Description.SecurityMode,
+                    m_endpoint.Description.SecurityPolicyUri);
                 string policy = m_endpoint.Description.SecurityPolicyUri ?? SecurityPolicies.None;
                 CertificateEntry? replacement = policy == SecurityPolicies.None
                     ? null

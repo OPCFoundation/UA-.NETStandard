@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Client.TestFramework;
+using Opc.Ua.Identity;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.Client.Tests
@@ -23,6 +24,18 @@ namespace Opc.Ua.Client.Tests
     {
         private const string kTcpUrl = "opc.tcp://localhost:4840";
         private const string kHttpsUrl = "https://localhost:4843";
+
+        /// <summary>
+        /// The client entry points that load the client certificate.
+        /// </summary>
+        public enum CertificateEntryPoint
+        {
+            DefaultFactory,
+            ChannelManagerFactory,
+            SessionWithChannelManager,
+            ManagedSessionIdentityProvider,
+            ReloadCertificate
+        }
 
         [Test]
         public void SelectEndpointNeverReturnsMismatch(
@@ -109,6 +122,57 @@ namespace Opc.Ua.Client.Tests
             ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
                 async () => await session.ReconnectAsync(null, null, CancellationToken.None)
                     .ConfigureAwait(false)).ConfigureAwait(false))!;
+
+            Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadSecurityChecksFailed));
+            Assert.That(exception.Message, Does.Contain("security policy other than None"));
+            VerifyNothingSent(session);
+        }
+
+        /// <summary>
+        /// Every entry that loads the client certificate itself rejects the
+        /// mismatch first. No certificate is configured here, so a later check
+        /// would surface as BadConfigurationError.
+        /// </summary>
+        [Test]
+        public async Task CertificateLoadingEntriesRejectEveryNonePolicyFormAsync(
+            [Values] CertificateEntryPoint entryPoint,
+            [Values(null, "", "None", SecurityPolicies.None)] string? policy)
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var configuration = new ApplicationConfiguration(telemetry)
+            {
+                ClientConfiguration = new ClientConfiguration()
+            };
+            EndpointDescription description = CreateEndpoint(
+                kTcpUrl, MessageSecurityMode.SignAndEncrypt, SecurityPolicies.None);
+            description.SecurityPolicyUri = policy;
+            var endpoint = new ConfiguredEndpoint(null!, description);
+            var manager = new Mock<IClientChannelManager>(MockBehavior.Strict);
+            using SessionMock session = CreateSession(kTcpUrl, MessageSecurityMode.SignAndEncrypt, true);
+            session.ConfiguredEndpoint.Description.SecurityPolicyUri = policy;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            CancellationToken ct = timeout.Token;
+
+            ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
+                () => entryPoint switch
+                {
+                    CertificateEntryPoint.DefaultFactory => new DefaultSessionFactory(telemetry)
+                        .CreateChannelAsync(configuration, null, endpoint, false, false, ct),
+                    CertificateEntryPoint.ChannelManagerFactory =>
+                        new ChannelManagerSessionFactory(manager.Object, telemetry)
+                            .CreateChannelAsync(configuration, null, endpoint, false, false, ct),
+                    CertificateEntryPoint.SessionWithChannelManager => Session.CreateAsync(
+                        manager.Object, configuration, endpoint, updateBeforeConnect: false, ct: ct),
+                    CertificateEntryPoint.ManagedSessionIdentityProvider => Client.ManagedSession.CreateAsync(
+                        configuration,
+                        endpoint,
+                        new DefaultSessionFactory(telemetry),
+                        reconnectPolicy: new ReconnectPolicy { MaxRetries = 1, InitialDelay = TimeSpan.Zero },
+                        identityProvider: new Mock<IClientIdentityProvider>().Object,
+                        updateBeforeConnect: false,
+                        ct: ct),
+                    _ => session.ReloadInstanceCertificateAsync(ct)
+                }).ConfigureAwait(false))!;
 
             Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadSecurityChecksFailed));
             Assert.That(exception.Message, Does.Contain("security policy other than None"));
