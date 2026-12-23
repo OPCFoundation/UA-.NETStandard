@@ -3,7 +3,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -73,481 +72,39 @@ namespace Opc.Ua.Server
             for (int ii = 0; ii < subscriptionIds.Count; ii++)
             {
                 var result = new TransferResult();
+                DiagnosticInfo? diagnosticInfo = null;
                 try
                 {
-                    // find subscription.
-                    if (!m_registry.TryGet(subscriptionIds[ii], out ISubscriptionPublishPipeline? subscription))
-                    {
-                        result.StatusCode = StatusCodes.BadSubscriptionIdInvalid;
-                        results.Add(result);
-                        if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                        {
-                            diagnosticInfos.Add(null!);
-                        }
-                        continue;
-                    }
-
-                    subscription.UpdateDiagnostics(
-                        diagnostics => diagnostics.TransferRequestCount++);
-
-                    ISession ownerSession = null!;
-                    SessionPublishQueue? sourcePublishQueue = null;
-                    SessionPublishQueue.SubscriptionTransferClaim? sourceQueueClaim = null;
-                    bool sourceIsAbandoned = false;
-                    bool sourceRemoved = false;
-                    bool transferStarted = false;
-                    Subscription.PreparedSessionTransfer? preparedTransfer = null;
-                    SessionPublishQueue? destinationPublishQueue = null;
-                    bool destinationAdded = false;
-                    string? sourceApplicationUri = null;
-                    SubscriptionRegistry.Transfer? inFlight = null;
-
-                    // Phase 1, under the registry gate: validate and reserve the
-                    // source. A transfer of the same subscription that is still in
-                    // flight completes first, so this one sees its outcome.
-                    uint subscriptionId = subscriptionIds[ii];
-                    await m_registry.EnterAfterTransfersAsync(
-                        (id, _) => id == subscriptionId,
+                    result.StatusCode = await TransferAsync(
+                        context,
+                        subscriptionIds[ii],
+                        sendInitialValues,
+                        result,
                         cancellationToken).ConfigureAwait(false);
-                    try
-                    {
-                        if (!m_registry.TryGet(
-                                subscriptionIds[ii],
-                                out ISubscriptionPublishPipeline? currentSubscription) ||
-                            !ReferenceEquals(currentSubscription, subscription) ||
-                            subscription.IsExpirationClaimed)
-                        {
-                            // An expiry-claimed subscription is gone for every caller,
-                            // including its owner, even before cleanup removes it.
-                            result.StatusCode = StatusCodes.BadSubscriptionIdInvalid;
-                            results.Add(result);
-                            if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                            {
-                                diagnosticInfos.Add(null!);
-                            }
-                            continue;
-                        }
-
-                        // Re-check under the gate: SessionClosingAsync of the
-                        // destination removes its publish and status queues under the
-                        // same gate, so a closing destination must not get them back.
-                        if (context.Session.IsClosing)
-                        {
-                            throw new ServiceResultException(StatusCodes.BadSessionClosed);
-                        }
-
-                        // check if new and old sessions are different
-                        ownerSession = subscription.Session;
-                        if (ownerSession != null &&
-                            !ownerSession.Id.IsNull &&
-                            ownerSession.Id == context.Session.Id)
-                        {
-                            result.StatusCode = StatusCodes.BadNothingToDo;
-                            results.Add(result);
-                            if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                            {
-                                diagnosticInfos.Add(null!);
-                            }
-                            continue;
-                        }
-
-                        // Validate that the old and new Sessions represent the same
-                        // ClientUserId. Issued tokens may be refreshed while preserving
-                        // the authenticated owner, so raw token equality is not sufficient.
-                        bool validIdentity = subscription.IsTransferIdentityCompatible(context.Session);
-
-                        // Test if anonymous user is using a secure session using Sign or SignAndEncrypt
-                        if (validIdentity &&
-                            subscription.EffectiveIdentity.TokenType == UserTokenType.Anonymous)
-                        {
-                            MessageSecurityMode securityMode = context!.ChannelContext!
-                                .EndpointDescription!
-                                .SecurityMode;
-                            validIdentity = securityMode
-                                is MessageSecurityMode.Sign
-                                or MessageSecurityMode.SignAndEncrypt;
-                        }
-
-                        // continue if identity check failed
-                        if (!validIdentity)
-                        {
-                            result.StatusCode = StatusCodes.BadUserAccessDenied;
-                            results.Add(result);
-                            if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                            {
-                                diagnosticInfos.Add(null!);
-                            }
-                            continue;
-                        }
-
-                        // the owner is replaced by the transfer, so capture the source client now.
-                        sourceApplicationUri = subscription.OwnerClientApplicationUri
-                            ?? ownerSession?.ClientApplicationUri;
-
-                        // Claim the exact current source before any fallible monitored-item
-                        // callback can run. Lock order is registry gate, then queue lock,
-                        // then subscription lock; rollback follows the same order.
-                        if (ownerSession != null)
-                        {
-                            if (!m_registry.TryGetPublishQueue(
-                                    ownerSession.Id,
-                                    out sourcePublishQueue) ||
-                                sourcePublishQueue == null)
-                            {
-                                result.StatusCode = StatusCodes.BadSubscriptionIdInvalid;
-                                results.Add(result);
-                                if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                                {
-                                    diagnosticInfos.Add(null!);
-                                }
-                                continue;
-                            }
-
-                            if (!sourcePublishQueue.TryClaimForTransfer(
-                                    subscription,
-                                    ownerSession,
-                                    out sourceQueueClaim))
-                            {
-                                result.StatusCode = StatusCodes.BadSubscriptionIdInvalid;
-                                results.Add(result);
-                                if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                                {
-                                    diagnosticInfos.Add(null!);
-                                }
-                                continue;
-                            }
-                            sourceRemoved = true;
-                            transferStarted = true;
-                        }
-                        else if (m_registry.ContainsAbandoned(subscription))
-                        {
-                            sourceIsAbandoned = true;
-                            if (!subscription.TryBeginTransfer(null))
-                            {
-                                result.StatusCode = StatusCodes.BadSubscriptionIdInvalid;
-                                results.Add(result);
-                                if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                                {
-                                    diagnosticInfos.Add(null!);
-                                }
-                                continue;
-                            }
-                            transferStarted = true;
-                            sourceRemoved = m_registry.TryRemoveAbandoned(subscription);
-                            if (!sourceRemoved)
-                            {
-                                subscription.AbortTransfer(null);
-                                result.StatusCode = StatusCodes.BadSubscriptionIdInvalid;
-                                results.Add(result);
-                                if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                                {
-                                    diagnosticInfos.Add(null!);
-                                }
-                                continue;
-                            }
-                        }
-                        else if (m_registry.ContainsAbandoned(subscription.Id))
-                        {
-                            result.StatusCode = StatusCodes.BadSubscriptionIdInvalid;
-                            results.Add(result);
-                            if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                            {
-                                diagnosticInfos.Add(null!);
-                            }
-                            continue;
-                        }
-                        else
-                        {
-                            if (!subscription.TryBeginTransfer(null))
-                            {
-                                result.StatusCode = StatusCodes.BadSubscriptionIdInvalid;
-                                results.Add(result);
-                                if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                                {
-                                    diagnosticInfos.Add(null!);
-                                }
-                                continue;
-                            }
-                            transferStarted = true;
-                        }
-
-                        inFlight = m_registry.BeginTransfer(
-                            subscription.Id,
-                            ownerSession?.Id ?? NodeId.Null,
-                            context.SessionId);
-                    }
-                    finally
-                    {
-                        m_registry.Exit();
-                    }
-
-                    try
-                    {
-                        // Phase 2, without the registry gate: the reservation taken
-                        // above keeps the subscription from expiring or being
-                        // transferred again, and closing either session or deleting the
-                        // subscription waits for the transfer to end, so the publish
-                        // sweep and unrelated requests are not stalled by a slow
-                        // monitored item transfer.
-                        Exception? transferError = null;
-                        try
-                        {
-                            preparedTransfer = await subscription
-                                .PrepareSessionTransferAsync(
-                                    context,
-                                    ownerSession,
-                                    sendInitialValues,
-                                    cancellationToken)
-                                .ConfigureAwait(false);
-                        }
-                        catch (Exception e)
-                        {
-                            transferError = e;
-                        }
-
-                        // Phase 3, under the registry gate: commit. Not cancellable,
-                        // a prepared transfer must be committed or rolled back.
-                        if (transferError == null)
-                        {
-                            await m_registry.EnterAsync(CancellationToken.None).ConfigureAwait(false);
-                            try
-                            {
-                                preparedTransfer!.CommitOwnership();
-
-                                // add to queue in new session, create queue if necessary
-                                destinationPublishQueue = m_registry.GetOrAddPublishQueue(
-                                    context.Session,
-                                    m_createPublishQueue);
-                                destinationPublishQueue.Add(subscription);
-                                destinationAdded = true;
-                                preparedTransfer.CommitMonitoredItemEffects();
-
-                                // Create the destination status queue under the gate,
-                                // ordered with SessionClosingAsync removing it. After the
-                                // last fallible commit step, so a rolled-back transfer never
-                                // loses filtered messages, and before CompleteTransfer
-                                // releases the reservation: from then on the sweep may
-                                // expire the subscription and queue its BadTimeout here,
-                                // which this filter must not drop.
-                                m_statusMessages.AdoptSubscription(context.SessionId, subscription.Id);
-
-                                subscription.CompleteTransfer(context.Session);
-                                if (sourceQueueClaim != null)
-                                {
-                                    sourcePublishQueue!.CompleteTransferClaim(sourceQueueClaim);
-                                }
-                                preparedTransfer.Complete();
-                            }
-                            catch (Exception e)
-                            {
-                                transferError = e;
-                                if (destinationAdded && destinationPublishQueue != null)
-                                {
-                                    destinationPublishQueue.TryRemoveForTransfer(subscription);
-                                }
-                            }
-                            finally
-                            {
-                                m_registry.Exit();
-                            }
-                        }
-
-                        if (transferError != null)
-                        {
-                            var rollbackErrors = new List<Exception>();
-                            if (preparedTransfer != null)
-                            {
-                                try
-                                {
-                                    await preparedTransfer.RollbackAsync(CancellationToken.None)
-                                        .ConfigureAwait(false);
-                                }
-                                catch (Exception rollbackError)
-                                {
-                                    rollbackErrors.Add(rollbackError);
-                                }
-                            }
-
-                            await m_registry.EnterAsync(CancellationToken.None).ConfigureAwait(false);
-                            try
-                            {
-                                if (preparedTransfer == null &&
-                                    !ReferenceEquals(subscription.Session, ownerSession) &&
-                                    !subscription.TryRestoreSessionAfterFailedTransfer(
-                                        context.Session,
-                                        ownerSession))
-                                {
-                                    rollbackErrors.Add(
-                                        new ServiceResultException(
-                                            StatusCodes.BadSubscriptionIdInvalid,
-                                            "Subscription ownership could not be restored."));
-                                }
-
-                                // Release the transfer reservation before the source queue entry
-                                // is restored: restoring the claim can hand the subscription to a
-                                // parked Publish whose continuation would otherwise still see the
-                                // transfer in progress and fault with Bad_SubscriptionIdInvalid.
-                                if (transferStarted)
-                                {
-                                    subscription.AbortTransfer(ownerSession);
-                                }
-
-                                if (sourceQueueClaim != null &&
-                                    !sourcePublishQueue!.RestoreTransferClaim(sourceQueueClaim))
-                                {
-                                    rollbackErrors.Add(
-                                        new ServiceResultException(
-                                            StatusCodes.BadSubscriptionIdInvalid,
-                                            "Subscription source queue could not be restored."));
-                                }
-                                else if (sourceQueueClaim == null &&
-                                    sourceRemoved &&
-                                    sourcePublishQueue != null)
-                                {
-                                    sourcePublishQueue.Add(subscription);
-                                }
-                                else if (sourceRemoved &&
-                                    sourceIsAbandoned &&
-                                    !m_registry.TryAddAbandoned(subscription))
-                                {
-                                    rollbackErrors.Add(
-                                        new ServiceResultException(
-                                            StatusCodes.BadSubscriptionIdInvalid,
-                                            "Abandoned subscription source could not be restored."));
-                                }
-                            }
-                            finally
-                            {
-                                m_registry.Exit();
-                            }
-
-                            if (rollbackErrors.Count > 0)
-                            {
-                                rollbackErrors.Insert(0, transferError);
-                                throw new AggregateException(rollbackErrors);
-                            }
-                            ExceptionDispatchInfo.Capture(transferError).Throw();
-                        }
-                    }
-                    finally
-                    {
-                        m_registry.EndTransfer(inFlight);
-                    }
-
-                    // the monitored items move with the subscription (Part 5 12.13).
-                    int monitoredItemCount = subscription.MonitoredItemCount;
-                    Opc.Ua.Server.Session.Resolve(context.Session)?.UpdateDiagnostics(
-                        diagnostics =>
-                        {
-                            diagnostics.CurrentSubscriptionsCount++;
-                            diagnostics.AddCurrentMonitoredItems(monitoredItemCount);
-                        });
-
-                    // raise subscription event.
-                    m_raiseTransferred(subscription);
-                    result.StatusCode = StatusCodes.Good;
-
-                    // Notify old session with Good_SubscriptionTransferred.
-                    if (ownerSession != null)
-                    {
-                        Opc.Ua.Server.Session.Resolve(ownerSession)?.UpdateDiagnostics(
-                            diagnostics =>
-                            {
-                                diagnostics.CurrentSubscriptionsCount--;
-                                diagnostics.AddCurrentMonitoredItems(-monitoredItemCount);
-                            });
-
-                        // queue the Good_SubscriptionTransferred message
-                        bool statusQueued = m_statusMessages.TryQueueTransferred(
-                            ownerSession.Id,
-                            subscription);
-
-                        await m_registry.EnterAsync(cancellationToken).ConfigureAwait(false);
-                        try
-                        {
-                            // trigger publish response to return status immediately
-                            if (m_registry.TryGetPublishQueue(
-                                    ownerSession.Id,
-                                    out SessionPublishQueue? ownerPublishQueue) &&
-                                ownerPublishQueue != null)
-                            {
-                                if (statusQueued)
-                                {
-                                    // queue the status message
-                                    bool success = ownerPublishQueue.TryPublishCustomStatus(
-                                        StatusCodes.GoodSubscriptionTransferred);
-                                    if (!success)
-                                    {
-                                        m_logger.FailedToQueueGoodSubscriptionTransferredForSessionId(
-                                            ownerSession.Id,
-                                            subscription.Id);
-                                    }
-                                }
-
-                                // check to remove queued requests if no subscriptions are active
-                                ownerPublishQueue.RemoveQueuedRequests();
-                            }
-                        }
-                        finally
-                        {
-                            m_registry.Exit();
-                        }
-                    }
-
-                    // Return the sequence numbers that are available for retransmission.
-                    result.AvailableSequenceNumbers = subscription
-                        .AvailableSequenceNumbersForRetransmission();
-
-                    // Part 5 12.15: a transfer to a session of another client
-                    // application counts as a transfer to an alternate client.
-                    bool sameClient = string.Equals(
-                        sourceApplicationUri,
-                        context.Session!.ClientApplicationUri,
-                        StringComparison.Ordinal);
-                    subscription.UpdateDiagnostics(
-                        diagnostics =>
-                        {
-                            if (sameClient)
-                            {
-                                diagnostics.TransferredToSameClientCount++;
-                            }
-                            else
-                            {
-                                diagnostics.TransferredToAltClientCount++;
-                            }
-                        });
-
-                    // save results.
-                    results.Add(result);
-                    if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                    {
-                        diagnosticInfos.Add(null!);
-                    }
-
-                    m_logger.TransferredSubscriptionIdSubscriptionIdToSessionId(subscription.Id, context.Session!.Id);
                 }
                 catch (Exception e)
                 {
                     result.StatusCode = e is ServiceResultException serviceResultException
                         ? serviceResultException.StatusCode
                         : StatusCodes.BadUnexpectedError;
-                    if (results.Count == ii)
+                    if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
                     {
-                        results.Add(result);
-                    }
-                    if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0 &&
-                        diagnosticInfos.Count == ii)
-                    {
-                        diagnosticInfos.Add(
-                            new DiagnosticInfo(
-                                e,
-                                context.DiagnosticsMask,
-                                false,
-                                context.StringTable,
-                                m_logger));
+                        diagnosticInfo = new DiagnosticInfo(
+                            e,
+                            context.DiagnosticsMask,
+                            false,
+                            context.StringTable,
+                            m_logger);
                     }
                 }
+
+                results.Add(result);
+                if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
+                {
+                    diagnosticInfos.Add(diagnosticInfo!);
+                }
             }
+
             for (int i = 0; i < results.Count; i++)
             {
                 m_server.ReportAuditTransferSubscriptionEvent(
@@ -562,6 +119,423 @@ namespace Opc.Ua.Server
                 DiagnosticInfos = diagnosticInfos
             };
         }
+
+        /// <summary>
+        /// Attaches one subscription to the session of the request.
+        /// </summary>
+        /// <returns>Good, or the status code the transfer is rejected with.</returns>
+        private async ValueTask<StatusCode> TransferAsync(
+            OperationContext context,
+            uint subscriptionId,
+            bool sendInitialValues,
+            TransferResult result,
+            CancellationToken cancellationToken)
+        {
+            if (!m_registry.TryGet(subscriptionId, out ISubscriptionPublishPipeline? subscription))
+            {
+                return StatusCodes.BadSubscriptionIdInvalid;
+            }
+
+            subscription.UpdateDiagnostics(diagnostics => diagnostics.TransferRequestCount++);
+
+            // Phase 1, under the registry gate: validate and reserve the source. A transfer
+            // of the same subscription that is still in flight completes first, so this one
+            // sees its outcome.
+            Reservation? reservation;
+            await m_registry.EnterAfterTransfersAsync(
+                (id, _) => id == subscriptionId,
+                cancellationToken).ConfigureAwait(false);
+            try
+            {
+                StatusCode rejected = ReserveNoLock(context, subscription, out reservation);
+                if (reservation == null)
+                {
+                    return rejected;
+                }
+            }
+            finally
+            {
+                m_registry.Exit();
+            }
+
+            try
+            {
+                Subscription.PreparedSessionTransfer? prepared = null;
+                try
+                {
+                    // Phase 2, without the registry gate: the reservation keeps the
+                    // subscription from expiring or being transferred again, and closing
+                    // either session or deleting the subscription waits for the transfer to
+                    // end, so the publish sweep and unrelated requests are not stalled by a
+                    // slow monitored item transfer.
+                    prepared = await subscription
+                        .PrepareSessionTransferAsync(
+                            context,
+                            reservation.OwnerSession,
+                            sendInitialValues,
+                            cancellationToken)
+                        .ConfigureAwait(false);
+
+                    // Phase 3, under the registry gate.
+                    await CommitAsync(context, reservation, prepared).ConfigureAwait(false);
+                }
+                catch (Exception transferError)
+                {
+                    await RollbackAsync(context, reservation, prepared, transferError).ConfigureAwait(false);
+                    throw;
+                }
+            }
+            finally
+            {
+                m_registry.EndTransfer(reservation.Transfer);
+            }
+
+            // the monitored items move with the subscription (Part 5 12.13).
+            int monitoredItemCount = subscription.MonitoredItemCount;
+            Session.Resolve(context.Session)?.UpdateDiagnostics(
+                diagnostics =>
+                {
+                    diagnostics.CurrentSubscriptionsCount++;
+                    diagnostics.AddCurrentMonitoredItems(monitoredItemCount);
+                });
+
+            // raise subscription event.
+            m_raiseTransferred(subscription);
+
+            if (reservation.OwnerSession != null)
+            {
+                await NotifySourceSessionAsync(
+                    reservation.OwnerSession,
+                    subscription,
+                    monitoredItemCount,
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            // Return the sequence numbers that are available for retransmission.
+            result.AvailableSequenceNumbers = subscription.AvailableSequenceNumbersForRetransmission();
+
+            // Part 5 12.15: a transfer to a session of another client
+            // application counts as a transfer to an alternate client.
+            bool sameClient = string.Equals(
+                reservation.SourceApplicationUri,
+                context.Session.ClientApplicationUri,
+                StringComparison.Ordinal);
+            subscription.UpdateDiagnostics(
+                diagnostics =>
+                {
+                    if (sameClient)
+                    {
+                        diagnostics.TransferredToSameClientCount++;
+                    }
+                    else
+                    {
+                        diagnostics.TransferredToAltClientCount++;
+                    }
+                });
+
+            m_logger.TransferredSubscriptionIdSubscriptionIdToSessionId(subscription.Id, context.Session.Id);
+            return StatusCodes.Good;
+        }
+
+        /// <summary>
+        /// Validates a transfer and reserves its source. The caller holds the registry gate.
+        /// </summary>
+        /// <returns>
+        /// Good and a reservation, or the status code the transfer is rejected with.
+        /// </returns>
+        /// <exception cref="ServiceResultException">The destination session is closing.</exception>
+        private StatusCode ReserveNoLock(
+            OperationContext context,
+            ISubscriptionPublishPipeline subscription,
+            out Reservation? reservation)
+        {
+            reservation = null;
+
+            // An expiry-claimed subscription is gone for every caller, including its owner,
+            // even before cleanup removes it.
+            if (!m_registry.Contains(subscription) || subscription.IsExpirationClaimed)
+            {
+                return StatusCodes.BadSubscriptionIdInvalid;
+            }
+
+            // Re-check under the gate: SessionClosingAsync of the destination removes its
+            // publish and status queues under the same gate, so a closing destination must
+            // not get them back.
+            if (context.Session.IsClosing)
+            {
+                throw new ServiceResultException(StatusCodes.BadSessionClosed);
+            }
+
+            // check if new and old sessions are different
+            ISession? ownerSession = subscription.Session;
+            if (ownerSession != null &&
+                !ownerSession.Id.IsNull &&
+                ownerSession.Id == context.Session.Id)
+            {
+                return StatusCodes.BadNothingToDo;
+            }
+
+            if (!IsTransferAllowed(context, subscription))
+            {
+                return StatusCodes.BadUserAccessDenied;
+            }
+
+            // the owner is replaced by the transfer, so capture the source client now.
+            string? sourceApplicationUri = subscription.OwnerClientApplicationUri
+                ?? ownerSession?.ClientApplicationUri;
+
+            // Claim the exact current source before any fallible monitored-item callback can
+            // run. Lock order is registry gate, then queue lock, then subscription lock;
+            // rollback follows the same order.
+            SessionPublishQueue? sourceQueue = null;
+            SessionPublishQueue.SubscriptionTransferClaim? sourceQueueClaim = null;
+            bool sourceIsAbandoned = false;
+            if (ownerSession != null)
+            {
+                if (!m_registry.TryGetPublishQueue(ownerSession.Id, out sourceQueue) ||
+                    !sourceQueue.TryClaimForTransfer(subscription, ownerSession, out sourceQueueClaim))
+                {
+                    return StatusCodes.BadSubscriptionIdInvalid;
+                }
+            }
+            else
+            {
+                sourceIsAbandoned = m_registry.ContainsAbandoned(subscription);
+                if ((!sourceIsAbandoned && m_registry.ContainsAbandoned(subscription.Id)) ||
+                    !subscription.TryBeginTransfer(null))
+                {
+                    return StatusCodes.BadSubscriptionIdInvalid;
+                }
+                if (sourceIsAbandoned && !m_registry.TryRemoveAbandoned(subscription))
+                {
+                    subscription.AbortTransfer(null);
+                    return StatusCodes.BadSubscriptionIdInvalid;
+                }
+            }
+
+            reservation = new Reservation(
+                subscription,
+                ownerSession,
+                sourceApplicationUri,
+                sourceQueue,
+                sourceQueueClaim,
+                sourceIsAbandoned,
+                m_registry.BeginTransfer(
+                    subscription.Id,
+                    ownerSession?.Id ?? NodeId.Null,
+                    context.SessionId));
+            return StatusCodes.Good;
+        }
+
+        /// <summary>
+        /// Checks that the session of the request may take the subscription over.
+        /// </summary>
+        private static bool IsTransferAllowed(
+            OperationContext context,
+            ISubscriptionPublishPipeline subscription)
+        {
+            // Validate that the old and new Sessions represent the same
+            // ClientUserId. Issued tokens may be refreshed while preserving
+            // the authenticated owner, so raw token equality is not sufficient.
+            if (!subscription.IsTransferIdentityCompatible(context.Session))
+            {
+                return false;
+            }
+
+            // Test if anonymous user is using a secure session using Sign or SignAndEncrypt
+            return subscription.EffectiveIdentity.TokenType != UserTokenType.Anonymous ||
+                context.ChannelContext!.EndpointDescription!.SecurityMode
+                    is MessageSecurityMode.Sign
+                    or MessageSecurityMode.SignAndEncrypt;
+        }
+
+        /// <summary>
+        /// Moves a prepared subscription to the session of the request. Not cancellable, a
+        /// prepared transfer must be committed or rolled back.
+        /// </summary>
+        private async ValueTask CommitAsync(
+            OperationContext context,
+            Reservation reservation,
+            Subscription.PreparedSessionTransfer prepared)
+        {
+            ISubscriptionPublishPipeline subscription = reservation.Subscription;
+            SessionPublishQueue? destinationQueue = null;
+
+            await m_registry.EnterAsync(CancellationToken.None).ConfigureAwait(false);
+            try
+            {
+                prepared.CommitOwnership();
+
+                // add to queue in new session, create queue if necessary
+                SessionPublishQueue queue = m_registry.GetOrAddPublishQueue(
+                    context.Session,
+                    m_createPublishQueue);
+                queue.Add(subscription);
+                destinationQueue = queue;
+                prepared.CommitMonitoredItemEffects();
+
+                // Create the destination status queue under the gate, ordered with
+                // SessionClosingAsync removing it. After the last fallible commit step, so a
+                // rolled-back transfer never loses filtered messages, and before
+                // CompleteTransfer releases the reservation: from then on the sweep may
+                // expire the subscription and queue its BadTimeout here, which this filter
+                // must not drop.
+                m_statusMessages.AdoptSubscription(context.SessionId, subscription.Id);
+
+                subscription.CompleteTransfer(context.Session);
+                if (reservation.SourceQueueClaim != null)
+                {
+                    reservation.SourceQueue!.CompleteTransferClaim(reservation.SourceQueueClaim);
+                }
+                prepared.Complete();
+            }
+            catch
+            {
+                destinationQueue?.TryRemoveForTransfer(subscription);
+                throw;
+            }
+            finally
+            {
+                m_registry.Exit();
+            }
+        }
+
+        /// <summary>
+        /// Returns the subscription of a failed transfer to its source.
+        /// </summary>
+        /// <exception cref="AggregateException">The source could not be restored. The first
+        /// inner exception is <paramref name="transferError"/>.</exception>
+        private async ValueTask RollbackAsync(
+            OperationContext context,
+            Reservation reservation,
+            Subscription.PreparedSessionTransfer? prepared,
+            Exception transferError)
+        {
+            ISubscriptionPublishPipeline subscription = reservation.Subscription;
+            ISession? ownerSession = reservation.OwnerSession;
+            var errors = new List<Exception> { transferError };
+
+            if (prepared != null)
+            {
+                try
+                {
+                    await prepared.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception rollbackError)
+                {
+                    errors.Add(rollbackError);
+                }
+            }
+
+            await m_registry.EnterAsync(CancellationToken.None).ConfigureAwait(false);
+            try
+            {
+                if (prepared == null &&
+                    !ReferenceEquals(subscription.Session, ownerSession) &&
+                    !subscription.TryRestoreSessionAfterFailedTransfer(context.Session, ownerSession))
+                {
+                    errors.Add(
+                        new ServiceResultException(
+                            StatusCodes.BadSubscriptionIdInvalid,
+                            "Subscription ownership could not be restored."));
+                }
+
+                // Release the transfer reservation before the source queue entry is restored:
+                // restoring the claim can hand the subscription to a parked Publish whose
+                // continuation would otherwise still see the transfer in progress and fault
+                // with Bad_SubscriptionIdInvalid.
+                subscription.AbortTransfer(ownerSession);
+
+                if (reservation.SourceQueueClaim != null)
+                {
+                    if (!reservation.SourceQueue!.RestoreTransferClaim(reservation.SourceQueueClaim))
+                    {
+                        errors.Add(
+                            new ServiceResultException(
+                                StatusCodes.BadSubscriptionIdInvalid,
+                                "Subscription source queue could not be restored."));
+                    }
+                }
+                else if (reservation.SourceIsAbandoned && !m_registry.TryAddAbandoned(subscription))
+                {
+                    errors.Add(
+                        new ServiceResultException(
+                            StatusCodes.BadSubscriptionIdInvalid,
+                            "Abandoned subscription source could not be restored."));
+                }
+            }
+            finally
+            {
+                m_registry.Exit();
+            }
+
+            if (errors.Count > 1)
+            {
+                throw new AggregateException(errors);
+            }
+        }
+
+        /// <summary>
+        /// Notifies the old session with Good_SubscriptionTransferred.
+        /// </summary>
+        private async ValueTask NotifySourceSessionAsync(
+            ISession ownerSession,
+            ISubscriptionPublishPipeline subscription,
+            int monitoredItemCount,
+            CancellationToken cancellationToken)
+        {
+            Session.Resolve(ownerSession)?.UpdateDiagnostics(
+                diagnostics =>
+                {
+                    diagnostics.CurrentSubscriptionsCount--;
+                    diagnostics.AddCurrentMonitoredItems(-monitoredItemCount);
+                });
+
+            // queue the Good_SubscriptionTransferred message
+            bool statusQueued = m_statusMessages.TryQueueTransferred(ownerSession.Id, subscription);
+
+            await m_registry.EnterAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                // trigger publish response to return status immediately
+                if (m_registry.TryGetPublishQueue(ownerSession.Id, out SessionPublishQueue? ownerQueue))
+                {
+                    if (statusQueued &&
+                        !ownerQueue.TryPublishCustomStatus(StatusCodes.GoodSubscriptionTransferred))
+                    {
+                        m_logger.FailedToQueueGoodSubscriptionTransferredForSessionId(
+                            ownerSession.Id,
+                            subscription.Id);
+                    }
+
+                    // check to remove queued requests if no subscriptions are active
+                    ownerQueue.RemoveQueuedRequests();
+                }
+            }
+            finally
+            {
+                m_registry.Exit();
+            }
+        }
+
+        /// <summary>
+        /// The reserved source of a transfer, which a failed transfer restores.
+        /// </summary>
+        /// <param name="Subscription">The subscription.</param>
+        /// <param name="OwnerSession">The session that owns it, if any.</param>
+        /// <param name="SourceApplicationUri">The client application that owns it, if known.</param>
+        /// <param name="SourceQueue">The publish queue of <paramref name="OwnerSession"/>.</param>
+        /// <param name="SourceQueueClaim">The entry claimed from <paramref name="SourceQueue"/>.</param>
+        /// <param name="SourceIsAbandoned">Whether it was removed from the abandoned set.</param>
+        /// <param name="Transfer">The transfer registered as in flight.</param>
+        private sealed record Reservation(
+            ISubscriptionPublishPipeline Subscription,
+            ISession? OwnerSession,
+            string? SourceApplicationUri,
+            SessionPublishQueue? SourceQueue,
+            SessionPublishQueue.SubscriptionTransferClaim? SourceQueueClaim,
+            bool SourceIsAbandoned,
+            SubscriptionRegistry.Transfer Transfer);
 
         private readonly IServerInternal m_server;
         private readonly SubscriptionRegistry m_registry;
