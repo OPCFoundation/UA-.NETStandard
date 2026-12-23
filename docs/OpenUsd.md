@@ -220,6 +220,8 @@ Property and template naming apply only to static local `Many`, not to `One`, Dy
 When a stage advertises a `RootLayerDigest`, the connector verifies it (constant-time) before authoring any opinions,
 and refuses to compose on a mismatch. Served asset closures (`FetchServedAssetsAsync`) are streamed through the Part 5
 `FileType`, digest-verified fail-closed, and cached under sanitized relative paths (path-traversal is defended).
+Distinct served assets that use the same relative identifier are read separately before sharing a cached copy.
+The connector refuses conflicting bytes or layer kinds instead of silently selecting the first asset.
 
 ## Dependency injection
 

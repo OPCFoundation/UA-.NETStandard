@@ -64,9 +64,9 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             return m_space.AddObject(facility, "Representations");
         }
 
-        private NodeId AddRepresentation(string name = "Robot")
+        private NodeId AddRepresentation(string name = "Robot", NodeId registry = default)
         {
-            NodeId rep = m_space.AddObject(AddRegistry(), name, RepresentationTypeId);
+            NodeId rep = m_space.AddObject(registry.IsNull ? AddRegistry() : registry, name, RepresentationTypeId);
             m_space.AddVariable(rep, "PrimPath", new Variant("/World/" + name));
             return rep;
         }
@@ -202,16 +202,41 @@ namespace Opc.Ua.OpenUsd.Client.Tests
         public async Task FetchServedAssetsDeduplicatesLayersSharedAcrossRepresentationsAsync()
         {
             byte[] content = Encoding.UTF8.GetBytes("#usda 1.0");
-            NodeId shared = AddStage(AddRepresentation("A"));
-            NodeId assets = m_space.AddObject(shared, "Assets");
-            AddAsset(assets, "shared.usda", content, digest: Sha256Of(content));
-            AddAsset(assets, "shared.usda", content, digest: Sha256Of(content));
+            NodeId registry = AddRegistry();
+            NodeId first = m_space.AddObject(AddStage(AddRepresentation("A", registry)), "Assets");
+            NodeId second = m_space.AddObject(AddStage(AddRepresentation("B", registry)), "Assets");
+            AddAsset(first, "shared.usda", content, digest: Sha256Of(content));
+            AddAsset(second, "shared.usda", content, digest: Sha256Of(content));
             OpenUsdConnector connector = Connector();
 
             List<OpenUsdConnector.FetchedAsset> fetched =
                 await connector.FetchServedAssetsAsync(m_cacheDir, CancellationToken.None);
 
             Assert.That(fetched, Has.Count.EqualTo(1));
+            Assert.That(m_space.CloseCount, Is.EqualTo(2), "Each distinct served asset must be read and verified.");
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task FetchServedAssetsRefusesConflictingLayersWithTheSameIdentifierAsync(bool differentKindOnly)
+        {
+            byte[] firstLayer = Encoding.UTF8.GetBytes("#usda 1.0\ndef Xform \"First\" {}\n");
+            byte[] secondLayer = differentKindOnly
+                ? firstLayer
+                : Encoding.UTF8.GetBytes("#usda 1.0\ndef Xform \"Second\" {}\n");
+            NodeId registry = AddRegistry();
+            NodeId first = m_space.AddObject(AddStage(AddRepresentation("A", registry)), "Assets");
+            NodeId second = m_space.AddObject(AddStage(AddRepresentation("B", registry)), "Assets");
+            AddAsset(first, "shared.usda", firstLayer, digest: Sha256Of(firstLayer));
+            AddAsset(second, "shared.usda", secondLayer,
+                differentKindOnly ? OpenUsdAssetKind.RootLayer : OpenUsdAssetKind.SubLayer, Sha256Of(secondLayer));
+            OpenUsdConnector connector = Connector();
+
+            InvalidOperationException? error = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                await connector.FetchServedAssetsAsync(m_cacheDir, CancellationToken.None));
+
+            Assert.That(error!.Message, Does.Contain("shared.usda").And.Contain("conflicting"));
+            Assert.That(m_space.CloseCount, Is.EqualTo(2));
         }
 
         [Test]

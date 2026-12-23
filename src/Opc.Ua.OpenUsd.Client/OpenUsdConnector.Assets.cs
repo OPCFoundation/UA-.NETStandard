@@ -39,13 +39,16 @@ namespace Opc.Ua.OpenUsd.Client
         /// Fetches every served stage-asset closure into <paramref name="cacheDir"/>,
         /// verifying each layer's digest (fail-closed) and preserving relative
         /// <c>AssetIdentifier</c> paths. Returns the fetched assets (empty when no stage
-        /// advertises an <c>Assets</c> facility). Layers are de-duplicated by identifier
-        /// across representations that share a stage.
+        /// advertises an <c>Assets</c> facility). Distinct assets with the same identifier
+        /// share a cache file only if their bytes and layer kind agree.
         /// </summary>
         public async Task<List<FetchedAsset>> FetchServedAssetsAsync(string cacheDir, CancellationToken ct)
         {
             var result = new List<FetchedAsset>();
-            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var seenAssets = new HashSet<NodeId>();
+            var cached =
+                new Dictionary<string, (FetchedAsset Asset, ByteString Digest, OpenUsdDigestAlgorithm Algorithm)>(
+                    StringComparer.Ordinal);
             long totalBytes = 0;
             Directory.CreateDirectory(cacheDir);
 
@@ -64,19 +67,20 @@ namespace Opc.Ua.OpenUsd.Client
                 foreach ((NodeId assetId, NodeId typeDef) in
                     await ChildrenWithTypeAsync(assetsFolder, ct).ConfigureAwait(false))
                 {
-                    if (assetId.IsNull || typeDef != m_assetTypeId)
+                    if (assetId.IsNull || typeDef != m_assetTypeId || !seenAssets.Add(assetId))
                     {
                         continue;
                     }
                     Dictionary<string, NodeId> ap = await ChildrenByNameAsync(assetId, ct).ConfigureAwait(false);
                     string? identifier = await ReadStringAsync(ap, "AssetIdentifier", ct).ConfigureAwait(false);
-                    if (string.IsNullOrEmpty(identifier) || !seen.Add(identifier!))
+                    if (string.IsNullOrEmpty(identifier))
                     {
                         continue;
                     }
-                    int kind = await ReadInt32Async(ap, "AssetKind", ct).ConfigureAwait(false);
+                    var kind = (OpenUsdAssetKind)await ReadInt32Async(ap, "AssetKind", ct).ConfigureAwait(false);
                     ByteString digest = await ReadByteStringAsync(ap, "Digest", ct).ConfigureAwait(false);
-                    int alg = await ReadInt32Async(ap, "DigestAlgorithm", ct).ConfigureAwait(false);
+                    var algorithm =
+                        (OpenUsdDigestAlgorithm)await ReadInt32Async(ap, "DigestAlgorithm", ct).ConfigureAwait(false);
 
                     // The asset node itself is the Part 5 file (OpenUsdAssetType : FileType):
                     // stream its bytes through its own Open/Read/Close children.
@@ -91,18 +95,34 @@ namespace Opc.Ua.OpenUsd.Client
 
                     // §5.15: the connector verifies each digest and shall not silently mix
                     // unverified delivered bytes into the stage.
-                    bool verified = VerifyDeliveredAsset(
-                        identifier!, bytes, digest, (OpenUsdDigestAlgorithm)alg, m_options.RequireAssetDigests);
+                    bool verified =
+                        VerifyDeliveredAsset(identifier!, bytes, digest, algorithm, m_options.RequireAssetDigests);
+                    if (cached.TryGetValue(identifier!, out var previous))
+                    {
+                        if (previous.Asset.Kind != kind ||
+                            !VerifyBytesDigest(bytes, previous.Digest, previous.Algorithm))
+                        {
+                            throw new InvalidOperationException(
+                                $"Served asset '{identifier}' has conflicting contents or layer kinds.");
+                        }
+                        previous.Asset.DigestVerified &= verified;
+                        continue;
+                    }
 
                     string localPath = WriteAssetToCache(cacheDir, identifier!, bytes);
-                    result.Add(new FetchedAsset
+                    var asset = new FetchedAsset
                     {
                         Identifier = identifier!,
-                        Kind = (OpenUsdAssetKind)kind,
+                        Kind = kind,
                         LocalPath = localPath,
                         Length = bytes.Length,
                         DigestVerified = verified
-                    });
+                    };
+                    cached.Add(identifier!, verified
+                        ? (asset, digest.Copy(), algorithm)
+                        : (asset, ByteString.From(ComputeBytesDigest(bytes, OpenUsdDigestAlgorithm.Sha256)),
+                            OpenUsdDigestAlgorithm.Sha256));
+                    result.Add(asset);
                 }
             }
             return result;
@@ -258,18 +278,7 @@ namespace Opc.Ua.OpenUsd.Client
 
         private static bool VerifyBytesDigest(byte[] bytes, ByteString digest, OpenUsdDigestAlgorithm alg)
         {
-            byte[] computed;
-#pragma warning disable CA1850 // Prefer static HashData (net48/netstandard2.0 compatibility)
-            using (System.Security.Cryptography.HashAlgorithm h = alg switch
-            {
-                OpenUsdDigestAlgorithm.Sha384 => System.Security.Cryptography.SHA384.Create(),
-                OpenUsdDigestAlgorithm.Sha512 => System.Security.Cryptography.SHA512.Create(),
-                _ => System.Security.Cryptography.SHA256.Create()
-            })
-            {
-                computed = h.ComputeHash(bytes);
-            }
-#pragma warning restore CA1850
+            byte[] computed = ComputeBytesDigest(bytes, alg);
             ReadOnlySpan<byte> expected = digest.Span;
             if (computed.Length != expected.Length)
             {
@@ -281,6 +290,19 @@ namespace Opc.Ua.OpenUsd.Client
                 diff |= computed[i] ^ expected[i];
             }
             return diff == 0;
+        }
+
+        private static byte[] ComputeBytesDigest(byte[] bytes, OpenUsdDigestAlgorithm alg)
+        {
+#pragma warning disable CA1850 // Prefer static HashData (net48/netstandard2.0 compatibility)
+            using System.Security.Cryptography.HashAlgorithm hash = alg switch
+            {
+                OpenUsdDigestAlgorithm.Sha384 => System.Security.Cryptography.SHA384.Create(),
+                OpenUsdDigestAlgorithm.Sha512 => System.Security.Cryptography.SHA512.Create(),
+                _ => System.Security.Cryptography.SHA256.Create()
+            };
+            return hash.ComputeHash(bytes);
+#pragma warning restore CA1850
         }
 
         // Writes a fetched layer to the cache at its (sanitised) relative identifier so
