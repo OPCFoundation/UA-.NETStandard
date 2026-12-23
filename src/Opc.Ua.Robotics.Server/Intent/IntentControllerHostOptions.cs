@@ -1046,6 +1046,7 @@ namespace Opc.Ua.RobotIntent.Server
         public static Check ValidateTransitions(
             ArrayOf<MissionStepDataType> steps,
             ArrayOf<MissionTransitionDataType> transitions,
+            NamespaceTable namespaceUris,
             out Dictionary<int, int> recoveryOwners)
         {
             var indices = new Dictionary<string, int>(steps.Count, StringComparer.Ordinal);
@@ -1152,6 +1153,11 @@ namespace Opc.Ua.RobotIntent.Server
                 else
                 {
                     divergence[from] = edge.DivergenceKind;
+                }
+                Check condition = MissionConditionProfile.Validate(edge.Condition, namespaceUris);
+                if (!condition.Ok)
+                {
+                    return Check.Fail($"Transitions[{ii}] has an invalid condition: {condition.Message}");
                 }
                 AddEdge(from, to);
             }
