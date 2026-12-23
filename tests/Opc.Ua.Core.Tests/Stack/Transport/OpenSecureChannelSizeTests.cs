@@ -52,11 +52,11 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             await using var server = new Server(securityPolicyUri, keySize);
             await server.StartAsync().ConfigureAwait(false);
 
-            (string type, uint status) = await server.ExchangeAsync(
-                server.CreateRepeatedBlockMessage(kMaxChunkSize)).ConfigureAwait(false);
+            byte[] answer = await server.ExchangeAsync(
+                server.CreateRepeatedBlockMessage(kMaxChunkSize),
+                TestContext.CurrentContext.CancellationToken).ConfigureAwait(false);
 
-            Assert.That(type, Is.EqualTo("ERR"));
-            Assert.That(status, Is.EqualTo((uint)StatusCodes.BadSecurityChecksFailed));
+            AssertSecurityChecksFailed(answer);
             Assert.That(server.DecryptCount, Is.Zero, "the private key was used for an oversized message");
         }
 
@@ -79,10 +79,18 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             await using var server = new Server(securityPolicyUri, keySize);
             await server.StartAsync().ConfigureAwait(false);
 
-            (string type, uint status) = await server.ExchangeAsync(
-                server.CreateRequest(auditEntryIdLength)).ConfigureAwait(false);
+            byte[] answer = await server.ExchangeAsync(
+                server.CreateRequest(auditEntryIdLength),
+                TestContext.CurrentContext.CancellationToken).ConfigureAwait(false);
 
-            Assert.That(type, Is.EqualTo("OPN"), $"status 0x{status:X8}");
+            Assert.That(GetMessageType(answer), Is.EqualTo("OPN"));
+            // a ServiceFault is sent as an OPN message too.
+            IServiceResponse response = server.DecodeResponse(answer);
+            Assert.That(
+                response,
+                Is.InstanceOf<OpenSecureChannelResponse>(),
+                $"{response.ResponseHeader.ServiceResult}");
+            Assert.That(response.ResponseHeader.ServiceResult, Is.EqualTo((StatusCode)StatusCodes.Good));
             Assert.That(server.DecryptCount, Is.GreaterThan(0));
         }
 
@@ -97,11 +105,11 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             await using var server = new Server(SecurityPolicies.Basic256Sha256, 2048);
             await server.StartAsync().ConfigureAwait(false);
 
-            (string type, uint status) = await server.ExchangeAsync(
-                server.CreateRequest(4096)).ConfigureAwait(false);
+            byte[] answer = await server.ExchangeAsync(
+                server.CreateRequest(4096),
+                TestContext.CurrentContext.CancellationToken).ConfigureAwait(false);
 
-            Assert.That(type, Is.EqualTo("ERR"));
-            Assert.That(status, Is.EqualTo((uint)StatusCodes.BadSecurityChecksFailed));
+            AssertSecurityChecksFailed(answer);
             Assert.That(server.DecryptCount, Is.Zero);
         }
 
@@ -109,81 +117,58 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         [CancelAfter(60000)]
         public async Task ClientRejectsResponseThatFillsTheChunkBeforeDecryptingAsync()
         {
-            const string securityPolicyUri = SecurityPolicies.Basic256Sha256;
-            using Certificate serverCertificate = CreateCertificate("CN=server", 2048);
-            using Certificate clientCertificate = CreateCertificate("CN=client", 2048);
-            using var clientKey = new CountingRsa(clientCertificate.GetRSAPrivateKey()!);
-            using Certificate countingClient =
-                clientCertificate.CopyWithDetachedPrivateKey(clientKey, ownsPrivateKey: false);
-            using var clientChain = new CertificateCollection();
-            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            using var peer = new ClientPeer(SecurityPolicies.Basic256Sha256, 2048);
+            using UaSCUaBinaryTransportChannel channel = peer.CreateChannel();
+            CancellationToken ct = TestContext.CurrentContext.CancellationToken;
 
-            var listener = new TcpListener(IPAddress.Loopback, 0);
-            listener.Start();
-            try
-            {
-                var url = new Uri($"opc.tcp://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}");
-                Task peer = AnswerWithOversizedResponseAsync(
-                    listener, securityPolicyUri, serverCertificate, clientCertificate);
-                EndpointConfiguration configuration = CreateConfiguration();
-                using var channel = new UaSCUaBinaryTransportChannel(new TcpByteTransportFactory(telemetry), telemetry)
-                {
-                    OperationTimeout = 10000
-                };
+            Task answer = peer.AnswerAsync(_ => peer.CreateRepeatedBlockMessage(kMaxChunkSize), ct);
 
-                Assert.That(
-                    async () => await channel.OpenAsync(
-                        url,
-                        new TransportChannelSettings
-                        {
-                            Description = CreateEndpoint(url, securityPolicyUri, serverCertificate),
-                            Configuration = configuration,
-                            ClientCertificate = countingClient,
-                            ClientCertificateChain = clientChain,
-                            ServerCertificate = serverCertificate,
-                            CertificateValidator = CreateValidator(),
-                            NamespaceUris = new NamespaceTable(),
-                            Factory = EncodeableFactory.Create()
-                        },
-                        CancellationToken.None).ConfigureAwait(false),
-                    Throws.InstanceOf<ServiceResultException>()
-                        .With.Property(nameof(ServiceResultException.StatusCode))
-                        .EqualTo((StatusCode)StatusCodes.BadSecurityChecksFailed));
-                await peer.ConfigureAwait(false);
-                Assert.That(clientKey.DecryptCount, Is.Zero, "the private key was used for an oversized message");
-            }
-            finally
-            {
-                listener.Stop();
-            }
+            Assert.That(
+                async () => await peer.OpenAsync(channel, ct).ConfigureAwait(false),
+                Throws.InstanceOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo((StatusCode)StatusCodes.BadSecurityChecksFailed));
+            peer.Release();
+            await answer.ConfigureAwait(false);
+            Assert.That(peer.DecryptCount, Is.Zero, "the private key was used for an oversized message");
         }
 
-        private static async Task AnswerWithOversizedResponseAsync(
-            TcpListener listener,
-            string securityPolicyUri,
-            Certificate serverCertificate,
-            Certificate clientCertificate)
+        /// <summary>
+        /// A client allows more optional fields than a server, because a
+        /// response can carry diagnostics.
+        /// </summary>
+        [Test]
+        [CancelAfter(60000)]
+        public async Task ClientAcceptsResponseWithLongDiagnosticsAsync(
+            [Values(
+                SecurityPolicies.Basic256Sha256,
+                SecurityPolicies.Aes256_Sha256_RsaPss)] string securityPolicyUri,
+            [Values(2048, 4096)] int keySize)
         {
-            using TcpClient peer = await listener.AcceptTcpClientAsync().ConfigureAwait(false);
-            NetworkStream stream = peer.GetStream();
-            await ReadMessageAsync(stream).ConfigureAwait(false);
-            using (var acknowledge = new MemoryStream())
-            using (var writer = new BinaryWriter(acknowledge))
-            {
-                writer.Write(Encoding.ASCII.GetBytes("ACKF"));
-                writer.Write(28);
-                writer.Write(0);
-                writer.Write(kMaxChunkSize);
-                writer.Write(kMaxChunkSize);
-                writer.Write(0);
-                writer.Write(0);
-                await WriteAsync(stream, acknowledge.ToArray()).ConfigureAwait(false);
-            }
-            await ReadMessageAsync(stream).ConfigureAwait(false);
-            await WriteAsync(
-                stream,
-                CreateRepeatedBlockMessage(
-                    securityPolicyUri, serverCertificate, clientCertificate, kMaxChunkSize)).ConfigureAwait(false);
+            using var peer = new ClientPeer(securityPolicyUri, keySize);
+            using UaSCUaBinaryTransportChannel channel = peer.CreateChannel();
+            CancellationToken ct = TestContext.CurrentContext.CancellationToken;
+
+            Task answer = peer.AnswerAsync(request => peer.CreateResponse(request, 8192), ct);
+
+            await peer.OpenAsync(channel, ct).ConfigureAwait(false);
+            Assert.That(peer.DecryptCount, Is.GreaterThan(0));
+            await channel.CloseAsync(ct).ConfigureAwait(false);
+            peer.Release();
+            await answer.ConfigureAwait(false);
+        }
+
+        private static void AssertSecurityChecksFailed(byte[] answer)
+        {
+            Assert.That(GetMessageType(answer), Is.EqualTo("ERR"));
+            Assert.That(
+                BinaryPrimitives.ReadUInt32LittleEndian(answer.AsSpan(8)),
+                Is.EqualTo((uint)StatusCodes.BadSecurityChecksFailed));
+        }
+
+        private static string GetMessageType(byte[] message)
+        {
+            return Encoding.ASCII.GetString(message, 0, 3);
         }
 
         private static byte[] CreateRepeatedBlockMessage(
@@ -195,10 +180,11 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             using RSA key = receiver.GetRSAPublicKey()!;
             RSAEncryptionPadding padding = GetPadding(securityPolicyUri, out int overhead);
             byte[] block = key.Encrypt(new byte[(key.KeySize / 8) - overhead], padding);
-            int headerSize = CreateHeader(securityPolicyUri, sender, receiver, 0).Length;
+            int headerSize = CreateHeader(securityPolicyUri, sender, receiver, 0, 0).Length;
             int count = (maxChunkSize - headerSize) / block.Length;
             using var message = new MemoryStream();
-            byte[] header = CreateHeader(securityPolicyUri, sender, receiver, headerSize + (count * block.Length));
+            byte[] header = CreateHeader(
+                securityPolicyUri, sender, receiver, 0, headerSize + (count * block.Length));
             message.Write(header, 0, header.Length);
             for (int ii = 0; ii < count; ii++)
             {
@@ -207,10 +193,101 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             return message.ToArray();
         }
 
+        /// <summary>
+        /// Signs and encrypts an encoded OpenSecureChannel message.
+        /// </summary>
+        private static byte[] CreateSignedMessage(
+            string securityPolicyUri,
+            Certificate sender,
+            Certificate receiver,
+            uint channelId,
+            uint requestId,
+            byte[] body)
+        {
+            using RSA signingKey = sender.GetRSAPrivateKey()!;
+            using RSA encryptingKey = receiver.GetRSAPublicKey()!;
+            RSAEncryptionPadding padding = GetPadding(securityPolicyUri, out int overhead);
+            int cipherBlock = encryptingKey.KeySize / 8;
+            int plainBlock = cipherBlock - overhead;
+            int sizeFields = encryptingKey.KeySize > 2048 ? 2 : 1;
+            int signatureSize = signingKey.KeySize / 8;
+            int unpadded = 8 + body.Length + sizeFields + signatureSize;
+            int blocks = (unpadded + plainBlock - 1) / plainBlock;
+            int paddingCount = (blocks * plainBlock) - unpadded;
+            int headerSize = CreateHeader(securityPolicyUri, sender, receiver, channelId, 0).Length;
+
+            using var plain = new MemoryStream();
+            using var writer = new BinaryWriter(plain);
+            writer.Write(CreateHeader(
+                securityPolicyUri,
+                sender,
+                receiver,
+                channelId,
+                headerSize + (blocks * cipherBlock)));
+            writer.Write(1u);
+            writer.Write(requestId);
+            writer.Write(body);
+            for (int ii = 0; ii <= paddingCount; ii++)
+            {
+                writer.Write((byte)paddingCount);
+            }
+            if (sizeFields == 2)
+            {
+                writer.Write((byte)(paddingCount >> 8));
+            }
+            writer.Flush();
+            writer.Write(signingKey.SignData(
+                plain.ToArray(),
+                securityPolicyUri == SecurityPolicies.Basic128Rsa15
+                    ? HashAlgorithmName.SHA1
+                    : HashAlgorithmName.SHA256,
+                securityPolicyUri == SecurityPolicies.Aes256_Sha256_RsaPss
+                    ? RSASignaturePadding.Pss
+                    : RSASignaturePadding.Pkcs1));
+            writer.Flush();
+
+            byte[] plainText = plain.ToArray();
+            using var message = new MemoryStream();
+            message.Write(plainText, 0, headerSize);
+            byte[] input = new byte[plainBlock];
+            for (int ii = 0; ii < blocks; ii++)
+            {
+                Array.Copy(plainText, headerSize + (ii * plainBlock), input, 0, plainBlock);
+                message.Write(encryptingKey.Encrypt(input, padding), 0, cipherBlock);
+            }
+            return message.ToArray();
+        }
+
+        /// <summary>
+        /// Returns the plain text of an OpenSecureChannel message: the sequence
+        /// header, the body, the padding and the signature, which is not verified.
+        /// </summary>
+        private static byte[] DecryptMessage(string securityPolicyUri, Certificate receiver, byte[] message)
+        {
+            // the policy URI, the sender certificate and the receiver thumbprint.
+            int offset = 12;
+            for (int ii = 0; ii < 3; ii++)
+            {
+                offset += 4 + BinaryPrimitives.ReadInt32LittleEndian(message.AsSpan(offset));
+            }
+
+            using RSA key = receiver.GetRSAPrivateKey()!;
+            RSAEncryptionPadding padding = GetPadding(securityPolicyUri, out _);
+            int blockSize = key.KeySize / 8;
+            using var plain = new MemoryStream();
+            for (; offset < message.Length; offset += blockSize)
+            {
+                byte[] block = key.Decrypt(message.AsSpan(offset, blockSize).ToArray(), padding);
+                plain.Write(block, 0, block.Length);
+            }
+            return plain.ToArray();
+        }
+
         private static byte[] CreateHeader(
             string securityPolicyUri,
             Certificate sender,
             Certificate receiver,
+            uint channelId,
             int messageSize)
         {
             using var stream = new MemoryStream();
@@ -219,7 +296,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             byte[] thumbprint = CoreUtils.FromHexString(receiver.Thumbprint);
             writer.Write(Encoding.ASCII.GetBytes("OPNF"));
             writer.Write(messageSize);
-            writer.Write(0);
+            writer.Write(channelId);
             writer.Write(uri.Length);
             writer.Write(uri);
             writer.Write(sender.RawData.Length);
@@ -379,11 +456,13 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
 
             /// <summary>
             /// Opens a connection, sends one OpenSecureChannel message and
-            /// returns the message type and error code of the answer.
+            /// returns the answer.
             /// </summary>
-            public async Task<(string Type, uint Status)> ExchangeAsync(byte[] message)
+            public async Task<byte[]> ExchangeAsync(byte[] message, CancellationToken ct)
             {
                 using var client = new TcpClient();
+                // NetworkStream does not observe a token on .NET Framework.
+                using CancellationTokenRegistration registration = ct.Register(client.Dispose);
                 await client.ConnectAsync(IPAddress.Loopback, m_url.Port).ConfigureAwait(false);
                 NetworkStream stream = client.GetStream();
                 byte[] url = Encoding.UTF8.GetBytes(m_url.ToString());
@@ -402,12 +481,10 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                     await WriteAsync(stream, hello.ToArray()).ConfigureAwait(false);
                 }
                 byte[] acknowledge = await ReadMessageAsync(stream).ConfigureAwait(false);
-                Assert.That(Encoding.ASCII.GetString(acknowledge, 0, 3), Is.EqualTo("ACK"));
+                Assert.That(GetMessageType(acknowledge), Is.EqualTo("ACK"));
 
                 await WriteAsync(stream, message).ConfigureAwait(false);
-                byte[] answer = await ReadMessageAsync(stream).ConfigureAwait(false);
-                string type = Encoding.ASCII.GetString(answer, 0, 3);
-                return (type, type == "ERR" ? BinaryPrimitives.ReadUInt32LittleEndian(answer.AsSpan(8)) : 0u);
+                return await ReadMessageAsync(stream).ConfigureAwait(false);
             }
 
             /// <summary>
@@ -436,62 +513,24 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                         },
                         RequestType = SecurityTokenRequestType.Issue,
                         SecurityMode = MessageSecurityMode.SignAndEncrypt,
-                        ClientNonce = Nonce.CreateNonce(policy.SecureChannelNonceLength).Data!.ToByteString(),
+                        ClientNonce = Nonce.CreateNonce(policy).Data!.ToByteString(),
                         RequestedLifetime = 60000
                     },
                     ServiceMessageContext.CreateEmpty(m_telemetry));
 
-                using RSA signingKey = m_clientCertificate.GetRSAPrivateKey()!;
-                using RSA encryptingKey = m_certificate.GetRSAPublicKey()!;
-                RSAEncryptionPadding padding = GetPadding(m_securityPolicyUri, out int overhead);
-                int cipherBlock = encryptingKey.KeySize / 8;
-                int plainBlock = cipherBlock - overhead;
-                int sizeFields = encryptingKey.KeySize > 2048 ? 2 : 1;
-                int signatureSize = signingKey.KeySize / 8;
-                int unpadded = 8 + body.Length + sizeFields + signatureSize;
-                int blocks = (unpadded + plainBlock - 1) / plainBlock;
-                int paddingCount = (blocks * plainBlock) - unpadded;
-                int headerSize = CreateHeader(m_securityPolicyUri, m_clientCertificate, m_certificate, 0).Length;
+                return CreateSignedMessage(
+                    m_securityPolicyUri, m_clientCertificate, m_certificate, 0, 1, body);
+            }
 
-                using var plain = new MemoryStream();
-                using var writer = new BinaryWriter(plain);
-                writer.Write(CreateHeader(
-                    m_securityPolicyUri,
-                    m_clientCertificate,
-                    m_certificate,
-                    headerSize + (blocks * cipherBlock)));
-                writer.Write(1);
-                writer.Write(1);
-                writer.Write(body);
-                for (int ii = 0; ii <= paddingCount; ii++)
-                {
-                    writer.Write((byte)paddingCount);
-                }
-                if (sizeFields == 2)
-                {
-                    writer.Write((byte)(paddingCount >> 8));
-                }
-                writer.Flush();
-                writer.Write(signingKey.SignData(
-                    plain.ToArray(),
-                    m_securityPolicyUri == SecurityPolicies.Basic128Rsa15
-                        ? HashAlgorithmName.SHA1
-                        : HashAlgorithmName.SHA256,
-                    m_securityPolicyUri == SecurityPolicies.Aes256_Sha256_RsaPss
-                        ? RSASignaturePadding.Pss
-                        : RSASignaturePadding.Pkcs1));
-                writer.Flush();
-
-                byte[] plainText = plain.ToArray();
-                using var message = new MemoryStream();
-                message.Write(plainText, 0, headerSize);
-                byte[] input = new byte[plainBlock];
-                for (int ii = 0; ii < blocks; ii++)
-                {
-                    Array.Copy(plainText, headerSize + (ii * plainBlock), input, 0, plainBlock);
-                    message.Write(encryptingKey.Encrypt(input, padding), 0, cipherBlock);
-                }
-                return message.ToArray();
+            /// <summary>
+            /// Decrypts and decodes the answer to an OpenSecureChannel request.
+            /// </summary>
+            public IServiceResponse DecodeResponse(byte[] message)
+            {
+                byte[] plainText = DecryptMessage(m_securityPolicyUri, m_clientCertificate, message);
+                return BinaryDecoder.DecodeMessage<IServiceResponse>(
+                    plainText.AsSpan(8).ToArray(),
+                    ServiceMessageContext.Create(m_telemetry));
             }
 
             public async ValueTask DisposeAsync()
@@ -528,6 +567,157 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             private readonly CountingRsa m_key;
             private readonly TcpTransportListener m_listener;
             private readonly Uri m_url;
+        }
+
+        /// <summary>
+        /// A raw peer that answers the OpenSecureChannel request of a client
+        /// channel whose private key counts its decryptions.
+        /// </summary>
+        private sealed class ClientPeer : IDisposable
+        {
+            public ClientPeer(string securityPolicyUri, int keySize)
+            {
+                m_telemetry = NUnitTelemetryContext.Create();
+                m_securityPolicyUri = securityPolicyUri;
+                m_serverCertificate = CreateCertificate("CN=server", keySize);
+                m_clientCertificate = CreateCertificate("CN=client", keySize);
+                m_clientKey = new CountingRsa(m_clientCertificate.GetRSAPrivateKey()!);
+                m_countingClient = m_clientCertificate.CopyWithDetachedPrivateKey(m_clientKey, ownsPrivateKey: false);
+                m_listener = new TcpListener(IPAddress.Loopback, 0);
+                m_listener.Start();
+                m_url = new Uri($"opc.tcp://127.0.0.1:{((IPEndPoint)m_listener.LocalEndpoint).Port}");
+            }
+
+            public int DecryptCount => m_clientKey.DecryptCount;
+
+            public UaSCUaBinaryTransportChannel CreateChannel()
+            {
+                return new UaSCUaBinaryTransportChannel(new TcpByteTransportFactory(m_telemetry), m_telemetry)
+                {
+                    OperationTimeout = 10000
+                };
+            }
+
+            public async Task OpenAsync(UaSCUaBinaryTransportChannel channel, CancellationToken ct)
+            {
+                await channel.OpenAsync(
+                    m_url,
+                    new TransportChannelSettings
+                    {
+                        Description = CreateEndpoint(m_url, m_securityPolicyUri, m_serverCertificate),
+                        Configuration = CreateConfiguration(),
+                        ClientCertificate = m_countingClient,
+                        ClientCertificateChain = m_clientChain,
+                        ServerCertificate = m_serverCertificate,
+                        CertificateValidator = CreateValidator(),
+                        NamespaceUris = new NamespaceTable(),
+                        Factory = EncodeableFactory.Create()
+                    },
+                    ct).ConfigureAwait(false);
+            }
+
+            /// <summary>
+            /// Accepts one connection, answers its OpenSecureChannel request and
+            /// keeps the connection open until <see cref="Release"/>.
+            /// </summary>
+            public async Task AnswerAsync(Func<byte[], byte[]> createResponse, CancellationToken ct)
+            {
+                // The socket calls do not observe a token on .NET Framework.
+                using CancellationTokenRegistration listening = ct.Register(m_listener.Stop);
+#pragma warning disable CA2016 // the overload with a token is not available on .NET Framework
+                using TcpClient peer = await m_listener.AcceptTcpClientAsync().ConfigureAwait(false);
+#pragma warning restore CA2016
+                using CancellationTokenRegistration connected = ct.Register(peer.Dispose);
+                NetworkStream stream = peer.GetStream();
+                await ReadMessageAsync(stream).ConfigureAwait(false);
+                using (var acknowledge = new MemoryStream())
+                using (var writer = new BinaryWriter(acknowledge))
+                {
+                    writer.Write(Encoding.ASCII.GetBytes("ACKF"));
+                    writer.Write(28);
+                    writer.Write(0);
+                    writer.Write(kMaxChunkSize);
+                    writer.Write(kMaxChunkSize);
+                    writer.Write(0);
+                    writer.Write(0);
+                    await WriteAsync(stream, acknowledge.ToArray()).ConfigureAwait(false);
+                }
+                byte[] request = await ReadMessageAsync(stream).ConfigureAwait(false);
+                await WriteAsync(stream, createResponse(request)).ConfigureAwait(false);
+                await m_released.Task.ConfigureAwait(false);
+            }
+
+            public void Release()
+            {
+                m_released.TrySetResult(true);
+            }
+
+            /// <summary>
+            /// A message of valid cipher text blocks without a valid signature.
+            /// </summary>
+            public byte[] CreateRepeatedBlockMessage(int maxChunkSize)
+            {
+                return OpenSecureChannelSizeTests.CreateRepeatedBlockMessage(
+                    m_securityPolicyUri, m_serverCertificate, m_clientCertificate, maxChunkSize);
+            }
+
+            /// <summary>
+            /// A correctly signed and encrypted response with diagnostics.
+            /// </summary>
+            public byte[] CreateResponse(byte[] request, int additionalInfoLength)
+            {
+                SecurityPolicyInfo policy = SecurityPolicies.Default.GetInfo(m_securityPolicyUri)!;
+                byte[] requestText = DecryptMessage(m_securityPolicyUri, m_serverCertificate, request);
+                uint requestId = BinaryPrimitives.ReadUInt32LittleEndian(requestText.AsSpan(4));
+                byte[] body = BinaryEncoder.EncodeMessage(
+                    new OpenSecureChannelResponse
+                    {
+                        ResponseHeader = new ResponseHeader
+                        {
+                            Timestamp = DateTime.UtcNow,
+                            ServiceDiagnostics = new DiagnosticInfo
+                            {
+                                AdditionalInfo = new string('a', additionalInfoLength)
+                            }
+                        },
+                        SecurityToken = new ChannelSecurityToken
+                        {
+                            ChannelId = 1,
+                            TokenId = 1,
+                            CreatedAt = DateTime.UtcNow,
+                            RevisedLifetime = 60000
+                        },
+                        ServerNonce = Nonce.CreateNonce(policy).Data!.ToByteString()
+                    },
+                    ServiceMessageContext.CreateEmpty(m_telemetry));
+                return CreateSignedMessage(
+                    m_securityPolicyUri, m_serverCertificate, m_clientCertificate, 1, requestId, body);
+            }
+
+            public void Dispose()
+            {
+                Release();
+                m_listener.Stop();
+                m_countingClient.Dispose();
+                m_clientKey.Dispose();
+                m_clientCertificate.Dispose();
+                m_serverCertificate.Dispose();
+                m_clientChain.Dispose();
+            }
+
+            private readonly ITelemetryContext m_telemetry;
+            private readonly string m_securityPolicyUri;
+            private readonly Certificate m_serverCertificate;
+            private readonly Certificate m_clientCertificate;
+            private readonly Certificate m_countingClient;
+            private readonly CertificateCollection m_clientChain = [];
+            private readonly CountingRsa m_clientKey;
+#pragma warning disable CA2213 // stopped in Dispose; TcpListener is not disposable on .NET Framework
+            private readonly TcpListener m_listener;
+#pragma warning restore CA2213
+            private readonly Uri m_url;
+            private readonly TaskCompletionSource<bool> m_released =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
 
         /// <summary>
