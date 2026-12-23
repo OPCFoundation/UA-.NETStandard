@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server;
 using Opc.Ua.Vision.Perception;
 using Opc.Ua.Vision.Server;
 
@@ -192,8 +193,9 @@ namespace Opc.Ua.Vision.Tests
             });
         }
 
-        [Test]
-        public async Task OversizeClipKeepsAUsableReferenceAndMarksThePublishedInlineValueOverflow()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task OversizeClipKeepsAUsableReferenceAndMarksThePublishedInlineValueOverflow(bool useServerLimit)
         {
             byte[] payload = new byte[8192];
             var mediaProvider = new Mock<IVisionMediaProvider>();
@@ -210,8 +212,9 @@ namespace Opc.Ua.Vision.Tests
                     default,
                     ByteString.From(payload)));
             var harness = new MediaHarness(
-                sensorId: 104, endpointId: 504, inlineDeliveryEnabled: true, maxInlineClipSize: 4096,
-                mediaProvider.Object);
+                sensorId: 104, endpointId: 504, inlineDeliveryEnabled: true,
+                maxInlineClipSize: useServerLimit ? 16384u : 4096u, mediaProvider.Object,
+                serverInlineLimit: useServerLimit ? 4096 : 0);
 
             GetClipMethodStateResult result = await harness.InvokeGetClip(
                 endpoint: harness.EndpointNodeId,
@@ -505,8 +508,10 @@ namespace Opc.Ua.Vision.Tests
                 uint endpointId,
                 bool inlineDeliveryEnabled,
                 uint maxInlineClipSize,
-                IVisionMediaProvider? mediaProvider)
+                IVisionMediaProvider? mediaProvider,
+                int serverInlineLimit = 0)
             {
+                m_context = CreateContext(serverInlineLimit);
                 SensorNodeId = new NodeId(sensorId, 4);
                 EndpointNodeId = new NodeId(endpointId, 4);
                 var sensor = new VisionSensorState(null);
@@ -584,7 +589,7 @@ namespace Opc.Ua.Vision.Tests
                 NodeId endpoint, string resultId, bool requestInline, DateTimeUtc timestamp = default)
             {
                 return await m_getClip!(
-                    new NodeCallbackContext(Mock.Of<ISystemContext>(context => context.NamespaceUris == s_namespaces)),
+                    new NodeCallbackContext(m_context),
                     Media.GetClip!,
                     SensorNodeId,
                     endpoint,
@@ -594,7 +599,27 @@ namespace Opc.Ua.Vision.Tests
                     requestInline).ConfigureAwait(false);
             }
 
+            private static ISystemContext CreateContext(int serverInlineLimit)
+            {
+                if (serverInlineLimit == 0)
+                {
+                    return Mock.Of<ISystemContext>(context => context.NamespaceUris == s_namespaces);
+                }
+                ITelemetryContext telemetry = Opc.Ua.Tests.NUnitTelemetryContext.Create();
+                ServiceMessageContext message = ServiceMessageContext.Create(telemetry);
+                message.MaxByteStringLength = serverInlineLimit;
+                var server = new Mock<IServerInternal>();
+                server.SetupGet(s => s.Telemetry).Returns(telemetry);
+                server.SetupGet(s => s.NamespaceUris).Returns(s_namespaces);
+                server.SetupGet(s => s.ServerUris).Returns(message.ServerUris);
+                server.SetupGet(s => s.TypeTree).Returns(new TypeTable(s_namespaces));
+                server.SetupGet(s => s.Factory).Returns(message.Factory);
+                server.SetupGet(s => s.MessageContext).Returns(message);
+                return new ServerSystemContext(server.Object);
+            }
+
             private readonly VisionRegistry m_registry;
+            private readonly ISystemContext m_context;
             private readonly GetClipMethodStateMethodCallHandler? m_getClip;
             private static readonly NamespaceTable s_namespaces =
                 new([Namespaces.OpcUa, "urn:test:1", "urn:test:2", "urn:test:3", "urn:test:4"]);
