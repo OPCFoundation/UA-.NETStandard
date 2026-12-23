@@ -466,18 +466,6 @@ namespace Alarms
                         CultureInfo.InvariantCulture, "The alarm is Shelved due to TimedShelve of {0}", duration));
                 return shelve(context, state, shelving, oneShot, duration);
             };
-            alarm.OnTimedUnshelve = (context, state) =>
-            {
-                state.SetShelvingState(context, false, false, 0);
-                if (state.ActiveState!.Id!.Value)
-                {
-                    // The operator has to look at an alarm again that is still active.
-                    state.SetAcknowledgedState(context, false);
-                    state.SetConfirmedState(context, false);
-                }
-                Report(state, "The timed shelving period expired.");
-                return ServiceResult.Good;
-            };
             return alarmBuilder;
         }
 

@@ -232,6 +232,12 @@ methods: `WithConfirm`, `WithShelving`, `WithSuppression`, `WithOutOfService`,
 `WithSuppression`, `WithOutOfService` or `WithSilence` if only the server changes
 the state.
 
+`WithShelving` also ends the shelving when its time is over. Then the alarm reports
+one event with the state `Unshelved`, as after a call of `Unshelve`. This includes a
+one-shot shelving that reaches `MaxTimeShelved`. A disabled alarm is unshelved
+without an event. Like the events of the condition methods, this one needs
+`AutoReportStateChanges`, which every `Evaluate` method sets.
+
 ### Reporting a transition
 
 `AlarmConditionReporter` is the step the evaluations share. Use it when your code

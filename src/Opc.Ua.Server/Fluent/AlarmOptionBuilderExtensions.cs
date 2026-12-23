@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Threading;
 using Opc.Ua.Server.Alarms;
 
 namespace Opc.Ua.Server.Fluent
@@ -83,6 +84,11 @@ namespace Opc.Ua.Server.Fluent
         /// <summary>
         /// Lets clients shelve the alarm, once or for a time.
         /// </summary>
+        /// <remarks>
+        /// The alarm is unshelved when the requested time or <paramref name="maxTimeShelved"/> is over. This is
+        /// reported as one event under the conditions that apply to the Unshelve method: the alarm is enabled
+        /// and <see cref="ConditionState.AutoReportStateChanges"/> is set, which every evaluation does.
+        /// </remarks>
         /// <typeparam name="TState">The alarm type.</typeparam>
         /// <param name="builder">The alarm.</param>
         /// <param name="maxTimeShelved">The longest time the alarm stays shelved.</param>
@@ -104,14 +110,36 @@ namespace Opc.Ua.Server.Fluent
             builder.Materialize(alarm.ShelvingState, c => alarm.AddShelvingState(c).ShelvingState);
             builder.Materialize(alarm.MaxTimeShelved, c => alarm.AddMaxTimeShelved(c).MaxTimeShelved).Value =
                 maxTimeShelved.TotalMilliseconds;
-            alarm.OnShelve = static (context, condition, shelving, oneShot, duration) =>
+
+            // A client can unshelve the alarm just when its time ends: only one of both changes the state.
+            var shelvingLock = new Lock();
+            alarm.OnShelve = (context, condition, shelving, oneShot, duration) =>
             {
-                condition.SetShelvingState(context, shelving, oneShot, duration);
+                lock (shelvingLock)
+                {
+                    if (!shelving && !condition.IsShelved)
+                    {
+                        return StatusCodes.BadConditionNotShelved;
+                    }
+                    condition.SetShelvingState(context, shelving, oneShot, duration);
+                }
                 return ServiceResult.Good;
             };
-            alarm.OnTimedUnshelve = static (context, condition) =>
+            alarm.OnTimedUnshelve = (context, condition) =>
             {
-                condition.SetShelvingState(context, false, false, 0);
+                lock (shelvingLock)
+                {
+                    if (!condition.IsShelved)
+                    {
+                        return ServiceResult.Good;
+                    }
+                    condition.SetShelvingState(context, false, false, 0);
+                    if (condition.AutoReportStateChanges && condition.EnabledState!.Id!.Value)
+                    {
+                        condition.Message!.Value = new LocalizedText("en", "The shelving time expired.");
+                    }
+                }
+                condition.ReportShelvingExpired(context);
                 return ServiceResult.Good;
             };
             alarm.SetShelvingState(context, false, false, 0);

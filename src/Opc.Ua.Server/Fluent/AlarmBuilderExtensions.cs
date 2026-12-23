@@ -46,6 +46,9 @@ namespace Opc.Ua.Server.Fluent
             }
             m_released = true;
 
+            // No shelving time ends after the alarm is gone.
+            (m_alarm as AlarmConditionState)?.StopShelvingTimers();
+
             // A failure here must not cost us the rest of the cleanup, but it must not
             // vanish either: the engine promises to aggregate release failures, and an
             // operator otherwise gets no sign that teardown left registration state

@@ -69,6 +69,138 @@ namespace Opc.Ua.Server.Tests.Fluent
             Assert.That(alarm.SuppressedOrShelved.Value, Is.False);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task EndOfTheShelvingTimeIsReportedOnceAsync(bool oneShot)
+        {
+            using AlarmTestManager manager = CreateShelvable(out AlarmConditionState alarm);
+            manager.Clock.Advance(TimeSpan.FromMinutes(1));
+            TimeSpan duration = oneShot ? TimeSpan.FromHours(1) : TimeSpan.FromMinutes(10);
+            await ShelveAsync(manager, alarm, oneShot ? null : duration);
+            manager.Events.Clear();
+            ByteString shelvedEventId = alarm.EventId!.Value;
+
+            manager.Clock.Advance(duration - TimeSpan.FromSeconds(1));
+            Assert.That(manager.Events, Is.Empty);
+            Assert.That(alarm.SuppressedOrShelved!.Value, Is.True);
+
+            manager.Clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.That(manager.Events, Has.Count.EqualTo(1));
+            Assert.That(manager.Events[0].EventId, Is.Not.EqualTo(shelvedEventId));
+            Assert.That(manager.Events[0].EventId, Is.EqualTo(alarm.EventId.Value));
+            Assert.That(manager.Events[0].Time, Is.EqualTo(alarm.Time!.Value));
+            Assert.That(manager.Events[0].Message, Is.EqualTo("The shelving time expired."));
+            Assert.That(manager.Events[0].States, Is.EqualTo("trunk FT-F"), "shelving leaves the other states alone");
+            AssertUnshelved(alarm);
+            Assert.That(alarm.SuppressedOrShelved.Value, Is.False);
+
+            manager.Clock.Advance(TimeSpan.FromHours(2));
+            Assert.That(manager.Events, Has.Count.EqualTo(1));
+        }
+
+        [Test]
+        public async Task ActiveAlarmKeepsItsStateWhenTheShelvingTimeEndsAsync()
+        {
+            using AlarmTestManager manager = CreateShelvable(out AlarmConditionState alarm);
+            alarm.SetActiveState(manager.SystemContext, true);
+            alarm.SetAcknowledgedState(manager.SystemContext, false);
+            await ShelveAsync(manager, alarm, TimeSpan.FromMinutes(10));
+
+            manager.Clock.Advance(TimeSpan.FromMinutes(10));
+
+            Assert.That(manager.ReportedStates, Is.EqualTo("trunk TF-T, trunk TF-T"));
+        }
+
+        [Test]
+        public async Task ManualUnshelveIsNotReportedAgainAsync()
+        {
+            using AlarmTestManager manager = CreateShelvable(out AlarmConditionState alarm);
+            await ShelveAsync(manager, alarm, TimeSpan.FromMinutes(10));
+            Assert.That(await CallAsync(manager, alarm, alarm.ShelvingState!.Unshelve), Is.EqualTo(Good));
+            Assert.That(manager.Events, Has.Count.EqualTo(2));
+
+            manager.Clock.Advance(TimeSpan.FromHours(2));
+            Assert.That(manager.Events, Has.Count.EqualTo(2));
+
+            // The timer and the client are at the same point: the second one finds the work done.
+            ServiceResult late = alarm.OnTimedUnshelve(manager.SystemContext, alarm);
+            Assert.That(late.StatusCode, Is.EqualTo(Good));
+            ServiceResult second = alarm.OnShelve(manager.SystemContext, alarm, false, false, 0);
+            Assert.That(second.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadConditionNotShelved));
+            Assert.That(manager.Events, Has.Count.EqualTo(2));
+        }
+
+        [Test]
+        public async Task ShelvingAgainStartsTheTimeAgainAsync()
+        {
+            using AlarmTestManager manager = CreateShelvable(out AlarmConditionState alarm);
+            await ShelveAsync(manager, alarm, TimeSpan.FromMinutes(10));
+            manager.Clock.Advance(TimeSpan.FromMinutes(6));
+            Assert.That(await CallAsync(manager, alarm, alarm.ShelvingState!.Unshelve), Is.EqualTo(Good));
+            await ShelveAsync(manager, alarm, TimeSpan.FromMinutes(10));
+            manager.Events.Clear();
+
+            manager.Clock.Advance(TimeSpan.FromMinutes(9));
+            Assert.That(manager.Events, Is.Empty);
+            Assert.That(alarm.SuppressedOrShelved!.Value, Is.True);
+
+            manager.Clock.Advance(TimeSpan.FromMinutes(1));
+            Assert.That(manager.Events, Has.Count.EqualTo(1));
+            AssertUnshelved(alarm);
+        }
+
+        [Test]
+        public async Task DisabledAlarmIsUnshelvedWithoutAnEventAsync()
+        {
+            using AlarmTestManager manager = CreateShelvable(out AlarmConditionState alarm);
+            await ShelveAsync(manager, alarm, TimeSpan.FromMinutes(10));
+            alarm.SetEnableState(manager.SystemContext, false);
+            manager.Events.Clear();
+
+            manager.Clock.Advance(TimeSpan.FromMinutes(10));
+
+            Assert.That(manager.Events, Is.Empty);
+            AssertUnshelved(alarm);
+        }
+
+        [Test]
+        public async Task SuppressedAlarmStaysSuppressedWhenTheShelvingTimeEndsAsync()
+        {
+            using AlarmTestManager manager = CreateShelvable(out AlarmConditionState alarm);
+            alarm.AddSuppressedState(manager.SystemContext);
+            alarm.SetSuppressedState(manager.SystemContext, true);
+            await ShelveAsync(manager, alarm, TimeSpan.FromMinutes(10));
+            manager.Events.Clear();
+
+            manager.Clock.Advance(TimeSpan.FromMinutes(10));
+
+            Assert.That(manager.Events, Has.Count.EqualTo(1));
+            AssertUnshelved(alarm);
+            Assert.That(alarm.SuppressedOrShelved!.Value, Is.True);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task NothingIsReportedAfterTheEndOfTheNodeManagerAsync(bool deleteAddressSpace)
+        {
+            AlarmTestManager manager = CreateShelvable(out AlarmConditionState alarm);
+            await manager.StartAsync();
+            await ShelveAsync(manager, alarm, TimeSpan.FromMinutes(10));
+            if (deleteAddressSpace)
+            {
+                await manager.DeleteAddressSpaceAsync();
+            }
+            manager.Dispose();
+            manager.Events.Clear();
+            int changes = 0;
+            alarm.StateChanged += (_, _, _) => changes++;
+
+            manager.Clock.Advance(TimeSpan.FromHours(2));
+
+            Assert.That(manager.Events, Is.Empty);
+            Assert.That(changes, Is.Zero, "the timers are stopped");
+        }
+
         [Test]
         public async Task SuppressionMethodsWorkAsync()
         {
@@ -176,6 +308,49 @@ namespace Opc.Ua.Server.Tests.Fluent
         {
             return manager.Builder.Node(manager.Root.NodeId)
                 .CreateExclusiveLimitAlarm(new QualifiedName("Alarm", 1));
+        }
+
+        /// <summary>
+        /// Creates a manager with an alarm whose shelving time runs on the clock of the manager.
+        /// </summary>
+        private static AlarmTestManager CreateShelvable(out AlarmConditionState alarm)
+        {
+            var manager = new AlarmTestManager(new FakeTimeProvider());
+            var types = (TypeTable)manager.Server.TypeTree;
+            types.AddSubtype(DataTypeIds.Double, NodeId.Null);
+            types.AddSubtype(DataTypeIds.Duration, DataTypeIds.Double);
+            alarm = manager.Builder.Node(manager.Root.NodeId)
+                .CreateAlarm(
+                    new QualifiedName("Alarm", 1),
+                    parent => new AlarmConditionState(manager.Server.Telemetry, parent, manager.Clock))
+                .WithShelving(TimeSpan.FromHours(1))
+                .Alarm;
+            alarm.AutoReportStateChanges = true;
+            alarm.SetAreEventsMonitored(manager.SystemContext, true, false);
+            alarm.SetActiveState(manager.SystemContext, false);
+            alarm.SetAcknowledgedState(manager.SystemContext, true);
+            return manager;
+        }
+
+        private static async Task ShelveAsync(AlarmTestManager manager, AlarmConditionState alarm, TimeSpan? time)
+        {
+            ShelvedStateMachineState shelving = alarm.ShelvingState!;
+            MethodState method = time == null ? shelving.OneShotShelve! : shelving.TimedShelve!;
+            ArrayOf<Variant> arguments = time == null ? [] : [new Variant(time.Value.TotalMilliseconds)];
+            var errors = new List<ServiceResult>();
+            ServiceResult result = await method.CallAsync(
+                manager.SystemContext, alarm.NodeId, arguments, errors, new List<Variant>());
+            Assert.That(result.StatusCode, Is.EqualTo(Good));
+            Assert.That(errors.TrueForAll(ServiceResult.IsGood), Is.True);
+            Assert.That(alarm.SuppressedOrShelved!.Value, Is.True);
+        }
+
+        private static void AssertUnshelved(AlarmConditionState alarm)
+        {
+            Assert.That(
+                alarm.ShelvingState!.CurrentState!.Id!.Value,
+                Is.EqualTo(ObjectIds.ShelvedStateMachineType_Unshelved));
+            Assert.That(alarm.ShelvingState.UnshelveTime!.Value, Is.Zero);
         }
 
         private static async Task<StatusCode> CallAsync(

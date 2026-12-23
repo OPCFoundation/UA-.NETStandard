@@ -78,11 +78,36 @@ namespace Opc.Ua
         protected override void OnAfterDelete(ISystemContext context)
         {
             base.OnAfterDelete(context);
+            StopShelvingTimers();
+        }
 
+        /// <summary>
+        /// Whether the alarm is shelved, once or for a time.
+        /// </summary>
+        internal bool IsShelved =>
+            ShelvingState?.CurrentState?.Id is { } state &&
+            !state.Value.IsNull &&
+            state.Value != ObjectIds.ShelvedStateMachineType_Unshelved;
+
+        /// <summary>
+        /// Stops the shelving timers of an alarm that is no longer in use. A callback that is already waiting
+        /// for its execution does nothing.
+        /// </summary>
+        internal void StopShelvingTimers()
+        {
+            m_shelveTime = 0;
             m_unshelveTimer?.Dispose();
             m_unshelveTimer = null;
             m_updateUnshelveTimer?.Dispose();
             m_updateUnshelveTimer = null;
+        }
+
+        /// <summary>
+        /// Reports that the shelving time ended, in the same way as the Unshelve method reports its change.
+        /// </summary>
+        internal void ReportShelvingExpired(ISystemContext context)
+        {
+            ReportStateChange(context, false);
         }
 
         /// <summary>
@@ -456,14 +481,8 @@ namespace Opc.Ua
             double shelvingTime)
         {
             ShelvedStateMachineState shelvingState = ShelvingState!; // null check above
-            m_unshelveTimer?.Dispose();
-            m_unshelveTimer = null;
-
-            m_updateUnshelveTimer?.Dispose();
-            m_updateUnshelveTimer = null;
-
+            StopShelvingTimers();
             UnshelveTime = DateTime.MinValue;
-            m_shelveTime = 0;
 
             if (!shelved)
             {
@@ -1026,16 +1045,19 @@ namespace Opc.Ua
         {
             try
             {
-                // shelve times beyond the maximum timer due time are re-armed until reached.
-                if (m_shelveTime > 0)
+                // the alarm was unshelved or deleted while this callback was waiting.
+                if (m_shelveTime <= 0)
                 {
-                    double remaining = m_shelveTime -
-                        m_timeProvider.GetElapsedTime(m_shelveStartTimestamp).TotalMilliseconds;
-                    if (remaining >= 1 && m_unshelveTimer is { } timer)
-                    {
-                        timer.Change(GetUnshelveTimerDueTime(remaining), Timeout.InfiniteTimeSpan);
-                        return;
-                    }
+                    return;
+                }
+
+                // shelve times beyond the maximum timer due time are re-armed until reached.
+                double remaining = m_shelveTime -
+                    m_timeProvider.GetElapsedTime(m_shelveStartTimestamp).TotalMilliseconds;
+                if (remaining >= 1 && m_unshelveTimer is { } timer)
+                {
+                    timer.Change(GetUnshelveTimerDueTime(remaining), Timeout.InfiniteTimeSpan);
+                    return;
                 }
 
                 OnTimedUnshelve?.Invoke((ISystemContext)state!, this); // Timer state is the system context passed at construction
