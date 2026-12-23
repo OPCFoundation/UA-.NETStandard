@@ -1222,6 +1222,20 @@ namespace Opc.Ua.Vision.Server.Builders
             if (m_pipeline.Feedback is VisionFeedbackState feedback)
             {
                 m_dispatcher.AttachFeedbackMethods(m_pipeline.NodeId, feedback);
+                if (m_feedbackSink is IVisionInspectionReconciliationSink reconciliationSink &&
+                    feedback is
+                    {
+                        Reconciliations: { } records,
+                        MaxRetainedReconciliations: { } limit,
+                        SubmitInspectionResult: { } submit
+                    })
+                {
+                    registration.Reconciliation = new VisionReconciliationPublisher(
+                        m_pipeline, records, reconciliationSink, limit.Value,
+                        m_context.Manager.AddressSpace, m_context.Manager.Context.TimeProvider);
+                    m_registry.AdoptResource(registration.Reconciliation);
+                    submit.OnCall = registration.Reconciliation.SubmitAsync;
+                }
             }
         }
 
@@ -1259,6 +1273,27 @@ namespace Opc.Ua.Vision.Server.Builders
                     context, context.CreateVisionFeedbackType_SubmitCorrection(feedback, forInstance: true));
                 feedback.CreateOrReplaceSubmitImageReference(
                     context, context.CreateVisionFeedbackType_SubmitImageReference(feedback, forInstance: true));
+                IVisionInspectionReconciliationSink? reconciliationSink =
+                    m_feedbackSink as IVisionInspectionReconciliationSink;
+                uint capacity = reconciliationSink?.MaxRetainedReconciliations ?? 0;
+                if (reconciliationSink != null && capacity > 0)
+                {
+                    if (m_pipeline.Results == null)
+                    {
+                        FolderState results = m_pipeline.CreateOrReplaceResults(context, null);
+                        results.ReferenceTypeId = ReferenceTypeIds.HasComponent;
+                        results.TypeDefinitionId = ObjectTypeIds.FolderType;
+                    }
+                    FolderState records = feedback.CreateOrReplaceReconciliations(context, null);
+                    records.ReferenceTypeId = ReferenceTypeIds.HasComponent;
+                    records.TypeDefinitionId = ObjectTypeIds.FolderType;
+                    PropertyState<uint> limit = feedback.CreateOrReplaceMaxRetainedReconciliations(context, null);
+                    limit.Value = capacity;
+                    limit.AccessLevel = AccessLevels.CurrentRead;
+                    limit.UserAccessLevel = AccessLevels.CurrentRead;
+                    feedback.CreateOrReplaceSubmitInspectionResult(
+                        context, context.CreateVisionFeedbackType_SubmitInspectionResult(feedback, forInstance: true));
+                }
             }
         }
 

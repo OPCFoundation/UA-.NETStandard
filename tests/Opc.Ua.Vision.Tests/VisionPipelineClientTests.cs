@@ -276,26 +276,13 @@ namespace Opc.Ua.Vision.Tests
             Assert.That(ex!.ParamName, Is.EqualTo("resultId"));
         }
 
-        [Test]
-        public async Task SubmitInspectionResultRejectsEmptyCharacteristics()
-        {
-            VisionFeedbackClient feedback = await BuildFeedbackAsync().ConfigureAwait(false);
-
-            ArgumentException? ex = await Assert.ThrowsAsync<ArgumentException>(async () =>
-                await feedback.SubmitInspectionResultAsync(
-                    "r-1",
-                    VisionResultEvaluationEnum.Ok,
-                    []).ConfigureAwait(false));
-
-            Assert.That(ex!.ParamName, Is.EqualTo("characteristics"));
-        }
-
         /// <summary>
         /// CTT-VIS-Feedback-16 response shape: a successful remote call returns a reconciliation NodeId.
         /// </summary>
-        [TestCase(true)]
-        [TestCase(false)]
-        public async Task SubmitInspectionResultRequiresAReconciliationNodeId(bool hasRecord)
+        [TestCase(true, true)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public async Task SubmitInspectionResultRequiresAReconciliationNodeId(bool hasRecord, bool hasMeasurements)
         {
             var harness = new VisionSessionHarness();
             harness.ConfigureVisionFolders();
@@ -305,8 +292,9 @@ namespace Opc.Ua.Vision.Tests
             harness.ConfigureCall(StatusCodes.Good, Variant.From(hasRecord ? record : NodeId.Null));
             VisionFeedbackClient? feedback = await harness.Client.Pipeline(harness.PipelineNodeId)
                 .OpenFeedbackAsync().ConfigureAwait(false);
-            ArrayOf<VisionCharacteristicDataType> observations =
-                [new() { CharacteristicId = "fixture/12", Name = new LocalizedText("fr-CA", "Diametre") }];
+            ArrayOf<VisionCharacteristicDataType> observations = hasMeasurements
+                ? [new() { CharacteristicId = "fixture/12", Name = new LocalizedText("fr-CA", "Diametre") }]
+                : [];
             if (hasRecord)
             {
                 Assert.That(await feedback!.SubmitInspectionResultAsync(

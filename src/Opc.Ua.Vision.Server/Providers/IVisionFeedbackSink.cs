@@ -45,6 +45,23 @@ namespace Opc.Ua.Vision.Server
     }
 
     /// <summary>
+    /// Enables retained inspection reconciliations on a pipeline's feedback object.
+    /// </summary>
+    public interface IVisionInspectionReconciliationSink : IVisionFeedbackSink
+    {
+        /// <summary>
+        /// Gets the maximum number of retained reconciliation records. Zero disables the Method.
+        /// </summary>
+        uint MaxRetainedReconciliations { get; }
+
+        /// <summary>
+        /// Authorizes this caller to reconcile results in the pipeline, independently of other feedback Methods.
+        /// The server checks whether the result is retained in the pipeline only after authorization succeeds.
+        /// </summary>
+        ValueTask<ServiceResult> AuthorizeReconciliationAsync(NodeCallbackContext context, NodeId pipelineId);
+    }
+
+    /// <summary>
     /// Input to
     /// <see cref="IVisionFeedbackSink.SubmitDetectionsAsync"/>.
     /// </summary>

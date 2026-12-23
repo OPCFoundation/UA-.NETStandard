@@ -118,7 +118,7 @@ namespace Opc.Ua.Vision.Client
         /// The overall evaluation.
         /// </param>
         /// <param name="characteristics">
-        /// The measured characteristics; must be non-empty.
+        /// The measured characteristics, if available.
         /// </param>
         /// <param name="cancellationToken">
         /// Cancels the operation.
@@ -140,12 +140,6 @@ namespace Opc.Ua.Vision.Client
             {
                 throw new ArgumentException(
                     "ResultId must be non-empty.", nameof(resultId));
-            }
-            if (characteristics.Count == 0)
-            {
-                throw new ArgumentException(
-                    "At least one characteristic must be supplied.",
-                    nameof(characteristics));
             }
             NodeId reconciliation = await m_proxy.SubmitInspectionResultAsync(
                 resultId, evaluation, characteristics, cancellationToken).ConfigureAwait(false);

@@ -252,7 +252,7 @@ namespace Opc.Ua.Vision.Server
                 var handle = new MachineVisionAssetHandle(m_context, State, m_clock);
                 if (m_context is VisionBuildContext vision)
                 {
-                    vision.Registry.AdoptMachineVisionResource(handle);
+                    vision.Registry.AdoptResource(handle);
                 }
                 return handle;
             }
