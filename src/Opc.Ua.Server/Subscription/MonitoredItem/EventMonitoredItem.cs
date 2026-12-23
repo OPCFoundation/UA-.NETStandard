@@ -1203,8 +1203,20 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Charges the queue to the budget of the subscription. The subscription is assigned
-        /// after the item and its queue were created, so this happens with the first event.
+        /// The item receives events before it is assigned to its subscription. They are
+        /// charged here, because no other event may follow.
+        /// </summary>
+        private protected override void OnSubscriptionAssignedLocked()
+        {
+            if (!m_isDisposed && m_eventQueueHandler != null)
+            {
+                UseEventQueueBudget(EventFilter?.SelectClauses.Count ?? 0);
+            }
+        }
+
+        /// <summary>
+        /// Charges the queue to the budget of the subscription. This happens when the item is
+        /// assigned to the subscription, or with the first event of a queue created later.
         /// </summary>
         /// <param name="fieldCount">The number of fields of an event.</param>
         private void UseEventQueueBudget(int fieldCount)

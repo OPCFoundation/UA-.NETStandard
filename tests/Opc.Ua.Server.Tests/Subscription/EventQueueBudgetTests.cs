@@ -421,6 +421,65 @@ namespace Opc.Ua.Server.Tests
             Assert.That(server.Reserved, Is.Zero);
         }
 
+        /// <summary>
+        /// A reservation made while the budget of the subscription returns spare blocks keeps
+        /// the memory of the server that backs it.
+        /// </summary>
+        [Test]
+        public void ReservationWhileSpareBlocksAreReturnedStaysCovered()
+        {
+            const long block = EventQueueBudget.kParentBlock;
+            var server = new EventQueueBudget(8 * block);
+            var budget = new EventQueueBudget(8 * block, server);
+            Assert.That(budget.TryReserve(8 * block), Is.True);
+
+            bool reserved = false;
+            budget.ReturningSpareBlocks = () => reserved = budget.TryReserve(5 * block);
+            budget.Release(8 * block);
+
+            Assert.That(reserved, Is.True);
+            Assert.That(budget.Reserved, Is.EqualTo(5 * block));
+            Assert.That(server.Reserved, Is.GreaterThanOrEqualTo(5 * block));
+
+            budget.ReturningSpareBlocks = null;
+            budget.Release(5 * block);
+            budget.Close();
+            Assert.That(server.Reserved, Is.Zero);
+        }
+
+        /// <summary>
+        /// Events queued before the item is assigned to its subscription are charged by the
+        /// assignment. Those the budget has no room for are reported as an overflow.
+        /// </summary>
+        [Test]
+        public async Task EventsQueuedBeforeTheAssignmentAreChargedAsync([Values(true, false)] bool discardOldest)
+        {
+            long cost = EventQueueLease.GetCost(16);
+            Subscription subscription = await CreateSubscriptionAsync(CreateManager(new ServerConfiguration
+            {
+                MaxEventQueueMemoryPerSubscription = 20 * cost
+            })).ConfigureAwait(false);
+            BaseEventState[] first = [];
+            BaseEventState[] second = [];
+
+            EventMonitoredItem fits = AddItem(
+                subscription, 16, 1000, discardOldest, beforeAssignment: item => first = Fill(item, 15));
+            Assert.That(subscription.EventQueueBudget.Reserved, Is.EqualTo(15 * cost));
+
+            EventMonitoredItem overflows = AddItem(
+                subscription, 16, 1000, discardOldest, beforeAssignment: item => second = Fill(item, 50));
+            Assert.That(subscription.EventQueueBudget.Reserved, Is.EqualTo(20 * cost));
+            Assert.That(overflows.ItemsInQueue, Is.EqualTo(5));
+
+            Assert.That(Publish(fits), Is.EqualTo(first));
+            List<object?> published = Publish(overflows);
+            Assert.That(published, Has.Count.EqualTo(6));
+            Assert.That(published[discardOldest ? 0 : 5], Is.InstanceOf<EventQueueOverflowEventState>());
+            Assert.That(
+                published.Where(handle => handle is not EventQueueOverflowEventState),
+                Is.EqualTo(discardOldest ? second.Skip(45) : second.Take(5)));
+        }
+
         private static BaseEventState[] Fill(EventMonitoredItem item, int count)
         {
             var events = new BaseEventState[count];
@@ -473,7 +532,8 @@ namespace Opc.Ua.Server.Tests
             int selectClauses,
             uint queueSize,
             bool discardOldest,
-            int severity = 0)
+            int severity = 0,
+            Action<EventMonitoredItem>? beforeAssignment = null)
         {
             var filter = new EventFilter
             {
@@ -529,6 +589,7 @@ namespace Opc.Ua.Server.Tests
                 queueSize,
                 discardOldest,
                 0);
+            beforeAssignment?.Invoke(item);
             item.SubscriptionCallback = subscription;
             m_disposables.Add(item);
 

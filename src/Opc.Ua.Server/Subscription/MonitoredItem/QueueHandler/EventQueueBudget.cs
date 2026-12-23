@@ -56,24 +56,12 @@ namespace Opc.Ua.Server
         public bool TryReserve(long bytes)
         {
             long reserved = Interlocked.Add(ref m_reserved, bytes);
-            if (reserved <= m_limit && (reserved <= Volatile.Read(ref m_covered) || Cover(force: false)))
+            if (reserved <= m_limit && (reserved <= Volatile.Read(ref m_covered) || Cover()))
             {
                 return true;
             }
             Interlocked.Add(ref m_reserved, -bytes);
             return false;
-        }
-
-        /// <summary>
-        /// Reserves memory that is in use already, even when that exceeds the budget.
-        /// </summary>
-        /// <param name="bytes">The number of bytes to reserve.</param>
-        public void ForceReserve(long bytes)
-        {
-            if (Interlocked.Add(ref m_reserved, bytes) > Volatile.Read(ref m_covered))
-            {
-                Cover(force: true);
-            }
         }
 
         /// <summary>
@@ -130,7 +118,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Draws enough blocks from the parent budget to cover everything reserved.
         /// </summary>
-        private bool Cover(bool force)
+        private bool Cover()
         {
             lock (m_lock)
             {
@@ -144,11 +132,7 @@ namespace Opc.Ua.Server
                     return true;
                 }
                 long block = (missing + kParentBlock - 1) / kParentBlock * kParentBlock;
-                if (force)
-                {
-                    m_parent!.ForceReserve(block);
-                }
-                else if (!m_parent!.TryReserve(block))
+                if (!m_parent!.TryReserve(block))
                 {
                     return false;
                 }
@@ -170,13 +154,37 @@ namespace Opc.Ua.Server
                 // draw from the parent every time.
                 long spare = m_covered - Math.Max(Volatile.Read(ref m_reserved), m_guaranteed) - kParentBlock;
                 long blocks = spare / kParentBlock * kParentBlock;
+                if (blocks <= 0)
+                {
+                    return;
+                }
+                ReturningSpareBlocks?.Invoke();
+
+                // TryReserve does not take the lock: it adds to m_reserved, then reads
+                // m_covered. Lowering m_covered before m_reserved is read again means that a
+                // concurrent reservation either sees the lower value and waits in Cover, or is
+                // seen here and keeps its blocks. Both sides need the full fence.
+                long lowered = m_covered - blocks;
+                Interlocked.Exchange(ref m_covered, lowered);
+                long missing = Interlocked.Read(ref m_reserved) - lowered;
+                if (missing > 0)
+                {
+                    long kept = Math.Min(blocks, (missing + kParentBlock - 1) / kParentBlock * kParentBlock);
+                    Volatile.Write(ref m_covered, lowered + kept);
+                    blocks -= kept;
+                }
                 if (blocks > 0)
                 {
-                    Volatile.Write(ref m_covered, m_covered - blocks);
                     m_parent!.Release(blocks);
                 }
             }
         }
+
+        /// <summary>
+        /// Invoked after the number of blocks to return was calculated. Lets a test reserve
+        /// memory at that point.
+        /// </summary>
+        internal Action? ReturningSpareBlocks { get; set; }
 
         /// <summary>
         /// The number of bytes drawn from the parent budget at once.

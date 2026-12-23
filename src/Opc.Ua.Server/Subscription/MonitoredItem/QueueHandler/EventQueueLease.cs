@@ -77,17 +77,22 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Charges events that are in the queue already, e.g. of a restored queue.
+        /// Charges events that are in the queue already.
         /// </summary>
         /// <param name="count">The number of queued events.</param>
         /// <param name="cost">The estimated cost of one of them.</param>
-        public void AddExisting(int count, long cost)
+        /// <returns>False when the budget has no room for them; nothing is charged then.</returns>
+        public bool TryAddExisting(int count, long cost)
         {
             long total = count * cost;
-            Budget.ForceReserve(total);
+            if (!Budget.TryReserve(total))
+            {
+                return false;
+            }
             m_reserved += total;
             Used += total;
             m_maxCost = Math.Max(m_maxCost, cost);
+            return true;
         }
 
         /// <summary>

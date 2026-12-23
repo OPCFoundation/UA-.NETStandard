@@ -1458,8 +1458,16 @@ namespace Opc.Ua.Server
                     // Published for the lock-free Session/EffectiveIdentity reads.
                     Volatile.Write(ref m_subscription, value);
                     EnsureNotificationAuthorizationLocked();
+                    OnSubscriptionAssignedLocked();
                 }
             }
+        }
+
+        /// <summary>
+        /// Called with the item lock held after <see cref="SubscriptionCallback"/> was assigned.
+        /// </summary>
+        private protected virtual void OnSubscriptionAssignedLocked()
+        {
         }
 
         /// <inheritdoc/>

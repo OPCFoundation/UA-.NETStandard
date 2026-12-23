@@ -299,8 +299,8 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Charges the memory of the queued events to <paramref name="budget"/> from now on,
-        /// including the events queued already. A durable queue is not charged: its factory
-        /// decides how much of it is kept in memory.
+        /// including the events queued already; those the budget has no room for are discarded.
+        /// A durable queue is not charged: its factory decides how much of it is kept in memory.
         /// </summary>
         /// <param name="budget">The budget of the subscription.</param>
         /// <param name="fieldCount">The number of fields of an event of this queue.</param>
@@ -315,8 +315,50 @@ namespace Opc.Ua.Server
             int queued = m_eventQueue.ItemsInQueue;
             if (queued > 0)
             {
-                m_lease.AddExisting(queued, EventQueueLease.GetCost(fieldCount));
+                ChargeQueuedEvents(queued, EventQueueLease.GetCost(fieldCount));
             }
+        }
+
+        /// <summary>
+        /// Charges the events queued before the queue had a budget. Without room for all of
+        /// them the queue overflows: it keeps the newest events with discardOldest TRUE, else
+        /// the oldest.
+        /// </summary>
+        private void ChargeQueuedEvents(int queued, long cost)
+        {
+            int kept = queued;
+            while (kept > 0 && !m_lease!.TryAddExisting(kept, cost))
+            {
+                kept--;
+            }
+            if (kept == queued)
+            {
+                return;
+            }
+            if (m_lease!.Budget.TryBeginExhaustionReport())
+            {
+                m_logger.EventQueueMemoryExhausted(m_eventQueue.MonitoredItemId, m_lease.Budget.Reserved);
+            }
+
+            // passes every event through the queue once, which keeps the order.
+            int first = m_discardOldest ? queued - kept : 0;
+            for (int ii = 0; ii < queued && m_eventQueue.Dequeue(out QueuedEvent fields); ii++)
+            {
+                if (ii >= first && ii < first + kept)
+                {
+                    m_eventQueue.Enqueue(fields);
+                }
+                else
+                {
+                    TrackDiscardedEvent(fields.Handle);
+                }
+            }
+            RemovePendingTransforms(queued - kept, m_discardOldest);
+            if (!m_discardOldest)
+            {
+                m_overflowPositions.RemoveAll(position => position > kept);
+            }
+            ReportDiscardedEvents(queued - kept);
         }
 
         /// <summary>
