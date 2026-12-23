@@ -12923,16 +12923,21 @@ namespace Opc.Ua.Server
             bool grantsSecurityAdmin = false;
             Variant[]? scratch = null;
             NamespaceDefaultPermissions? resolvedDefaults = permissionDefaults;
+            ArrayOf<NodeId>? grantedRoleIds = null;
             if (uniqueNodesServiceAttributesCache == null &&
                 (permissionsOnly || RequiresDynamicPermissionReads(target)))
             {
-                // the permissions taken from the node are its live entries: everything that can
-                // await comes first, so the verdict uses them before anything else runs.
+                // the permissions taken from the node are its live entries: everything that can await
+                // or call the application comes first, so the verdict uses them before anything else runs.
                 resolvedDefaults ??= await NamespaceDefaultPermissionReader.ReadAsync(
                     Server, systemContext, target.NodeId.NamespaceIndex, cancellationToken).ConfigureAwait(false);
                 if (!StatusCode.IsGood(resolvedDefaults.Value.Status))
                 {
                     return new ServiceResult(resolvedDefaults.Value.Status);
+                }
+                if (validateRolePermissions)
+                {
+                    grantedRoleIds = NodeManagerRequestValidation.GetGrantedRoleIds(context);
                 }
 
                 if (!TryGetPermissionsWithoutRead(
@@ -12999,7 +13004,7 @@ namespace Opc.Ua.Server
 
             ServiceResult result = validateRolePermissions
                 ? NodeManagerRequestValidation.ValidateRolePermissions(
-                    Server, context, permissions, requestedPermission, logger, describeDenial)
+                    Server, context, permissions, requestedPermission, logger, describeDenial, grantedRoleIds)
                 : ServiceResult.Good;
             return validateAccessRestrictions && ServiceResult.IsGood(result)
                 ? NodeManagerRequestValidation.ValidateAccessRestrictions(context, permissions, requestedPermission)

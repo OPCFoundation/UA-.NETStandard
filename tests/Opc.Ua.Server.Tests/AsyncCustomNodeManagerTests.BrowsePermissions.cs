@@ -128,6 +128,33 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// The identity of the application may change the permissions of the node when it is asked for the
+        /// roles of the user.
+        /// </summary>
+        [Test]
+        public async Task RoleCheckDoesNotMixPermissionsFromBeforeAndAfterTheRoleLookupAsync()
+        {
+            await using BrowseSetup setup = await CreateBrowseSetupAsync().ConfigureAwait(false);
+            BaseObjectState target = await setup.AddTargetAsync("Target").ConfigureAwait(false);
+            target.RolePermissions = Roles(s_browserRoleId, PermissionType.Browse);
+            target.UserRolePermissions = Roles(s_browserRoleId, PermissionType.Read);
+            using OperationContext context = setup.CreateContext();
+            int lookups = 0;
+            setup.RolesRequested = () =>
+            {
+                // neither the permissions before, between nor after these changes grant Browse.
+                lookups++;
+                target.RolePermissions = Roles(s_browserRoleId, PermissionType.Read);
+                target.UserRolePermissions[0].Permissions = (uint)PermissionType.Browse;
+            };
+
+            ServiceResult result = await setup.Manager
+                .ValidateRolePermissionsAsync(context, target.NodeId, PermissionType.Browse).ConfigureAwait(false);
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            Assert.That(lookups, Is.EqualTo(1));
+        }
+
+        /// <summary>
         /// The reverse order: defaults from before a change must not be used for a node that lost its own
         /// permissions after it.
         /// </summary>
@@ -518,7 +545,11 @@ namespace Opc.Ua.Server.Tests
                 Manager = manager;
                 m_parent = parent;
                 var identity = new Mock<IUserIdentity>();
-                identity.Setup(value => value.GrantedRoleIds).Returns(() => GrantedRoles);
+                identity.Setup(value => value.GrantedRoleIds).Returns(() =>
+                {
+                    RolesRequested?.Invoke();
+                    return GrantedRoles;
+                });
                 m_session.Setup(value => value.Id).Returns(new NodeId("BrowsePermissionSession", 0));
                 m_session.Setup(value => value.EffectiveIdentity).Returns(identity.Object);
                 m_session.Setup(value => value.Identity).Returns(identity.Object);
@@ -534,6 +565,8 @@ namespace Opc.Ua.Server.Tests
             public BaseObjectState Parent => m_parent;
 
             public ArrayOf<NodeId> GrantedRoles { get; set; } = [s_browserRoleId];
+
+            public Action? RolesRequested { get; set; }
 
             public OperationContext CreateContext()
             {

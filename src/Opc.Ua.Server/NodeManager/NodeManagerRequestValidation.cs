@@ -348,9 +348,10 @@ namespace Opc.Ua.Server
             ArrayOf<RolePermissionType> serverDefault,
             PermissionType requestedPermission,
             ILogger? logger,
-            bool describeDenial)
+            bool describeDenial,
+            ArrayOf<NodeId>? resolvedRoleIds)
         {
-            ArrayOf<NodeId> grantedRoleIds = context?.UserIdentity?.GrantedRoleIds ?? default;
+            ArrayOf<NodeId> grantedRoleIds = resolvedRoleIds ?? GetGrantedRoleIds(context);
             if (grantedRoleIds.IsEmpty)
             {
                 logger?.CurrentUserHasNoGrantedRole();
@@ -406,7 +407,16 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Validates the role permissions
+        /// The roles granted to the caller. An identity of the application can run any code here.
+        /// </summary>
+        internal static ArrayOf<NodeId> GetGrantedRoleIds(OperationContext? context)
+        {
+            return context?.UserIdentity?.GrantedRoleIds ?? default;
+        }
+
+        /// <summary>
+        /// Validates the role permissions. A caller whose <paramref name="nodeMetadata"/> holds live
+        /// entries of a node passes <paramref name="resolvedRoleIds"/>, read before it took the entries.
         /// </summary>
         internal static ServiceResult ValidateRolePermissions(
             IServerInternal? server,
@@ -414,7 +424,8 @@ namespace Opc.Ua.Server
             in PermissionMetadata nodeMetadata,
             PermissionType requestedPermission,
             ILogger? logger = null,
-            bool describeDenial = true)
+            bool describeDenial = true,
+            ArrayOf<NodeId>? resolvedRoleIds = null)
         {
             if (requestedPermission == PermissionType.None)
             {
@@ -470,10 +481,11 @@ namespace Opc.Ua.Server
                 // this is the check of every node a server without configured permissions
                 // serves: the few entries are compared directly, without the lookups below.
                 return ValidateServerDefault(
-                    context, nodeMetadata.NodeId, serverDefault, requestedPermission, logger, describeDenial);
+                    context, nodeMetadata.NodeId, serverDefault, requestedPermission, logger, describeDenial,
+                    resolvedRoleIds);
             }
 
-            ArrayOf<NodeId> currentRoleIds = context?.UserIdentity?.GrantedRoleIds ?? default;
+            ArrayOf<NodeId> currentRoleIds = resolvedRoleIds ?? GetGrantedRoleIds(context);
             if (currentRoleIds.IsEmpty)
             {
                 logger?.CurrentUserHasNoGrantedRole();
