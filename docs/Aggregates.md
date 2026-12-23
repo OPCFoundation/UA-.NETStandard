@@ -113,6 +113,10 @@ Annotations written after the read do not change a reported count:
 | `PercentDataGood` | `100` | Minimum % of Good data in an interval for the interval `StatusCode` to be Good. |
 | `UseSlopedExtrapolation` | `false` | Stepped (hold-last) vs sloped extrapolation past the last value. Ignored for Simple Bounds. |
 
+If `PercentDataGood` equals 100 - `PercentDataBad` (for example 90/10 or 50/50), only the `PercentDataGood`
+calculation is used (Part 13 §4.2.1.2): an interval that holds some Good data but less than `PercentDataGood` is
+`Uncertain_DataSubNormal`, not Bad.
+
 For processed history reads, `AggregateConfiguration.UseServerCapabilitiesDefaults = true` selects
 the node's `HistorianNodeCapabilities.DefaultAggregateConfiguration`, matching its advertised
 `HistoricalDataConfiguration` object. The dispatcher snapshots those defaults for the request;
