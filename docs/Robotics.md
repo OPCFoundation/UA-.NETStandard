@@ -1891,9 +1891,15 @@ for `CTT-RI-Mission-Horizon-05`, `-11`, and `-14`: the fixture does not independ
 state or the `ActiveMissions` array.
 
 The generated `UpdateMission` method takes the complete proposed `Transitions` array.
-The current host accepts step-only revisions and rejects modifications to a branching
-mission's graph. The high-level step-update helper sends an empty transition array, so
-it is suitable for sequential missions, not for updating a mission with a stored graph.
+With branching enabled, any transition touching a released step must retain its definition and
+relative order. An update may revise an unconditional graph in the unreleased horizon without
+changing a branch already selected for execution. Conditional graph revisions are not yet supported.
+The high-level step-update helper sends an empty transition array, so it remains suitable for
+sequential missions only.
+
+`HorizonGraphRevisionPreservesTheBaseAndPendingBranch` gives partial evidence for
+`CTT-RI-Mission-Horizon-08` and `-10`: it checks reordered or added protected transitions, a
+removed protected target, and a valid horizon edit. It does not execute the full wire procedures.
 
 When `MissionBranchingSupported` is false, the server neither validates nor stores submitted
 `Transitions`. It still validates the steps and executes them sequentially.

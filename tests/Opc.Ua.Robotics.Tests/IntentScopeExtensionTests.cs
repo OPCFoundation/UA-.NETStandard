@@ -1183,6 +1183,63 @@ namespace Opc.Ua.Robotics.Tests
             });
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task HorizonGraphRevisionPreservesTheBaseAndPendingBranch(bool tryConflictsFirst)
+        {
+            IntentControllerHostOptions options = Options();
+            options.MissionHorizonSupported = true;
+            using IntentControllerHost host = NewHost(options);
+            MissionStepDataType entry = Step("entry", 1);
+            MissionStepDataType baseEnd = Step("base-end", 2);
+            MissionStepDataType route = Step("route", 3);
+            MissionStepDataType oldEnd = Step("old", 4);
+            MissionStepDataType unused = Step("unused", 5);
+            route.Released = false;
+            oldEnd.Released = false;
+            unused.Released = false;
+            MissionTransitionDataType begin = Transition("entry", "base-end");
+            MissionTransitionDataType wait = Transition("base-end", "route");
+            MissionTransitionDataType oldEdge = Transition("route", "old");
+            ArrayOf<MissionTransitionDataType> originalTransitions = [begin, wait, oldEdge];
+            MissionAdmission admission = host.SubmitMission(m_context, null, new MissionDataType
+            {
+                MissionId = "revise-graph",
+                Steps = [entry, baseEnd, route, oldEnd, unused],
+                Transitions = originalTransitions
+            });
+
+            Assert.That(admission.Accepted, Is.True, admission.Message);
+            await WaitAsync(() => MissionReached(ExecutionStateEnum.WaitingForRelease)).ConfigureAwait(false);
+            if (tryConflictsFirst)
+            {
+                ArrayOf<MissionStepDataType> unchanged = [entry, baseEnd, route, oldEnd, unused];
+                MissionUpdateOutcome reordered = host.UpdateMission(m_context, null, admission.MissionId, 1,
+                    unchanged, [wait, begin, oldEdge]);
+                MissionUpdateOutcome added = host.UpdateMission(m_context, null, admission.MissionId, 1,
+                    unchanged, [begin, wait, oldEdge, Transition("unused", "base-end")]);
+                MissionUpdateOutcome missingTarget = host.UpdateMission(m_context, null, admission.MissionId, 1,
+                    [entry, baseEnd, oldEnd, unused], [begin, wait, oldEdge]);
+                MissionObjectState waiting = m_executor.Added.OfType<MissionObjectState>().Single();
+                Assert.Multiple(() =>
+                {
+                    Assert.That(reordered.Result, Is.EqualTo(MissionUpdateResultEnum.BaseConflict));
+                    Assert.That(added.Result, Is.EqualTo(MissionUpdateResultEnum.BaseConflict));
+                    Assert.That(missingTarget.Result, Is.EqualTo(MissionUpdateResultEnum.Rejected));
+                    Assert.That(waiting.MissionUpdateId!.Value, Is.Zero);
+                    Assert.That(waiting.Mission!.Value!.Transitions, Is.EqualTo(originalTransitions));
+                });
+            }
+
+            MissionUpdateOutcome update = host.UpdateMission(m_context, null, admission.MissionId, 1,
+                [entry, baseEnd, Step("unused", 3), Step("route", 4), Step("new", 5)],
+                [Transition("entry", "base-end"), Transition("base-end", "route"), Transition("route", "new")]);
+
+            Assert.That(update.Result, Is.EqualTo(MissionUpdateResultEnum.Accepted), update.Message);
+            await WaitAsync(() => MissionReached(ExecutionStateEnum.Succeeded)).ConfigureAwait(false);
+            Assert.That(m_executor.Started, Is.EqualTo(["entry", "base-end", "route", "new"]));
+        }
+
         [Test]
         public async Task CompensatePolicyRunsFallbackAndEndsMission()
         {

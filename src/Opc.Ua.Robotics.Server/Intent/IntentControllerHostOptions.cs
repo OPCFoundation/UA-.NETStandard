@@ -1199,6 +1199,80 @@ namespace Opc.Ua.RobotIntent.Server
         }
 
         /// <summary>
+        /// Selects the ordered subsequence whose source or target touches the committed base.
+        /// </summary>
+        public static ArrayOf<MissionTransitionDataType> ProtectedTransitions(
+            ArrayOf<MissionTransitionDataType> transitions,
+            HashSet<string> baseIds)
+        {
+            if (transitions.IsEmpty || baseIds.Count == 0)
+            {
+                return [];
+            }
+            var protectedTransitions = new List<MissionTransitionDataType>();
+            foreach (MissionTransitionDataType edge in transitions)
+            {
+                if (edge != null &&
+                    (baseIds.Contains(edge.FromStepId ?? string.Empty) ||
+                     baseIds.Contains(edge.ToStepId ?? string.Empty)))
+                {
+                    protectedTransitions.Add(edge);
+                }
+            }
+            return [.. protectedTransitions];
+        }
+
+        /// <summary>
+        /// Compares transition definitions in their decision order.
+        /// </summary>
+        public static bool TransitionsEqual(
+            ArrayOf<MissionTransitionDataType> left,
+            ArrayOf<MissionTransitionDataType> right)
+        {
+            if (left.Count != right.Count)
+            {
+                return false;
+            }
+            for (int ii = 0; ii < left.Count; ii++)
+            {
+                if (left[ii]?.IsEqual(right[ii]) != true)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Checks preserved references even when the controller no longer evaluates the stored graph.
+        /// </summary>
+        public static Check ValidateTransitionReferences(
+            ArrayOf<MissionStepDataType> steps,
+            ArrayOf<MissionTransitionDataType> transitions)
+        {
+            if (transitions.IsEmpty)
+            {
+                return Check.Pass;
+            }
+            var stepIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (MissionStepDataType step in steps)
+            {
+                stepIds.Add(step.StepId ?? string.Empty);
+            }
+            foreach (MissionTransitionDataType edge in transitions)
+            {
+                if (!stepIds.Contains(edge.FromStepId ?? string.Empty) ||
+                    !stepIds.Contains(edge.ToStepId ?? string.Empty))
+                {
+                    return Check.Fail(
+                        $"A preserved transition from '{edge.FromStepId}' to '{edge.ToStepId}' " +
+                        "would lose a referenced step.");
+                }
+            }
+            return Check.Pass;
+        }
+
+        /// <summary>
         /// The first transition out of a step whose condition holds.
         /// </summary>
         /// <remarks>
