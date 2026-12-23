@@ -169,6 +169,11 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                     Assert.That(definitions.First().Value, Is.InstanceOf<EnumDefinition>());
                     Assert.That(definitions.First().Key, Is.EqualTo(localTypeId));
                 }
+                else if (typeof(OptionSet).IsAssignableFrom(type))
+                {
+                    // Part 3 5.8.3: a subtype of OptionSet is described by an EnumDefinition.
+                    Assert.That(definitions[localTypeId], Is.InstanceOf<EnumDefinition>());
+                }
                 else
                 {
                     Assert.That(definitions[localTypeId], Is.InstanceOf<StructureDefinition>());

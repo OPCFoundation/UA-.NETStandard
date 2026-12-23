@@ -71,7 +71,7 @@ namespace Opc.Ua.MachineTool.Tests
                 IsAbstract = false,
                 IsPartOfTypeHierarchy = true
             };
-            await fixture.Context.Manager.AddPredefinedNodeAsync(type).ConfigureAwait(false);
+            await fixture.Context.Manager.AddressSpace.AddNodeAsync(type).ConfigureAwait(false);
             MachineComponentsState? original = null;
             MachineToolBuilder<MachineToolState> builder = fixture.Context.AddMachineTool("VendorComponents",
                 (context, parent, name) =>

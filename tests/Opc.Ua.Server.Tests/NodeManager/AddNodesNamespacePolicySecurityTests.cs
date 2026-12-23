@@ -428,7 +428,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// </summary>
             public async Task InitializeAsync()
             {
-                await Owner.AddNodeAsync(Owner.SystemContext, NodeId.Null, Parent).ConfigureAwait(false);
+                await Owner.AddressSpace.AddNodeAsync(Parent, new AddNodeOptions { NodeIds = NodeIdAssignment.Assign }).ConfigureAwait(false);
             }
 
             /// <summary>

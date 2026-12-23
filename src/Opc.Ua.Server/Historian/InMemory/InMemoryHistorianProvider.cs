@@ -661,14 +661,14 @@ namespace Opc.Ua.Server.Historian.InMemory
             if (!m_archives.TryGetValue(nodeId, out NodeArchive? archive))
             {
                 return new ValueTask<HistorianUpdateOutcome<DataValue>>(
-                    CreateOutcome<DataValue>([StatusCodes.GoodNoData]));
+                    CreateOutcome<DataValue>([StatusCodes.BadNoData]));
             }
             lock (archive.Sync)
             {
                 if (archive.IsRemoved)
                 {
                     return new ValueTask<HistorianUpdateOutcome<DataValue>>(
-                        CreateOutcome<DataValue>([StatusCodes.GoodNoData]));
+                        CreateOutcome<DataValue>([StatusCodes.BadNoData]));
                 }
 
                 var start = startTime.ToDateTime();
@@ -716,7 +716,7 @@ namespace Opc.Ua.Server.Historian.InMemory
 
                 return new ValueTask<HistorianUpdateOutcome<DataValue>>(
                     CreateOutcome(
-                        [removed > 0 ? StatusCodes.Good : StatusCodes.GoodNoData],
+                        [removed > 0 ? StatusCodes.Good : StatusCodes.BadNoData],
                         oldValues));
             }
         }

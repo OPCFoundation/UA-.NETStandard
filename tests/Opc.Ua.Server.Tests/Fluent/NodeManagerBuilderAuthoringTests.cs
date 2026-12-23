@@ -1061,9 +1061,9 @@ namespace Opc.Ua.Server.Tests.Fluent
         }
 
         /// <summary>
-        /// A hand-written fluent manager that reproduces the order the
-        /// source-generated <c>CreateAddressSpaceAsync</c> uses: Configure,
-        /// register authored nodes, complete configure, seal.
+        /// A hand-written fluent manager whose <c>BuildAsync</c> runs the
+        /// activation: Configure, register authored nodes, publish references,
+        /// seal.
         /// </summary>
         private sealed class AuthoringTestManager : FluentNodeManagerBase
         {
@@ -1081,17 +1081,23 @@ namespace Opc.Ua.Server.Tests.Fluent
 
             public async Task BuildAsync()
             {
-                var externalReferences = new Dictionary<NodeId, IList<IReference>>();
-                m_builder = CreateFluentBuilder(TestNamespaceIndex);
-                m_configure(m_builder);
-                await RegisterAuthoredNodesAsync(m_builder).ConfigureAwait(false);
-                await CompleteConfigureAsync(externalReferences).ConfigureAwait(false);
-                await m_builder.SealAsync();
+                // the activation runs Configure, registers the authored nodes,
+                // publishes references and seals.
+                await CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
+            }
+
+            protected override ValueTask ConfigureAsync(
+                INodeManagerBuilder builder,
+                CancellationToken cancellationToken)
+            {
+                m_builder = (NodeManagerBuilder)builder;
+                m_configure(builder);
+                return default;
             }
 
             public ValueTask RegisterAgainAsync()
             {
-                return RegisterAuthoredNodesAsync(m_builder!, CancellationToken.None);
+                return RegisterBuilderAsync(m_builder!, CancellationToken.None);
             }
 
             public NodeManagerBuilder CreateBuilder()
@@ -1112,8 +1118,20 @@ namespace Opc.Ua.Server.Tests.Fluent
 
             public ValueTask RegisterAsync(NodeManagerBuilder builder)
             {
-                return RegisterAuthoredNodesAsync(builder, CancellationToken.None);
+                return RegisterBuilderAsync(builder, CancellationToken.None);
             }
+
+            private ValueTask RegisterBuilderAsync(NodeManagerBuilder builder, CancellationToken cancellationToken)
+            {
+                return builder.RegisterAuthoredNodesAsync(RegisterRootAsync, cancellationToken);
+            }
+
+            private async ValueTask RegisterRootAsync(NodeState node, CancellationToken cancellationToken)
+            {
+                await RegisterSubtreeAsync(SystemContext, node, PredefinedNodeRegistration.TopLevel, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
             public void SeedPredefinedNode(NodeId nodeId)
             {
                 PredefinedNodes[nodeId] = new BaseObjectState(null)

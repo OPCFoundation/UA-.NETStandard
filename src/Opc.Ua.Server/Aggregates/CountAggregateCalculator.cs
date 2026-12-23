@@ -370,6 +370,7 @@ namespace Opc.Ua.Server
             List<SubRegion>? regions = GetRegionsInValueSet(values, false, true);
 
             double duration = 0;
+            bool hasGoodState = false;
 
             for (int ii = 0; ii < regions!.Count; ii++)
             {
@@ -377,6 +378,8 @@ namespace Opc.Ua.Server
                 {
                     continue;
                 }
+
+                hasGoodState = true;
 
                 if (isNonZero)
                 {
@@ -402,7 +405,8 @@ namespace Opc.Ua.Server
             // the status regions follow the interpolation of the variable: with sloped
             // interpolation a region ending in a Bad or Uncertain value (including the simple
             // end bound) is Uncertain (Part 13 §5.4.3.2.2).
-            value = value.WithStatus(GetTimeBasedStatusCode(slice, values, value.StatusCode));
+            value = value.WithStatus(
+                GetTimeBasedStatusCode(slice, values, value.StatusCode, hasGoodState));
             value = value.WithStatus(value.StatusCode.WithAggregateBits(AggregateBits.Calculated));
 
             // return result.
@@ -437,6 +441,7 @@ namespace Opc.Ua.Server
 
             // count the transitions.
             int count = 0;
+            bool hasNonBadValue = false;
 
             for (int ii = 0; ii < values.Count; ii++)
             {
@@ -444,6 +449,8 @@ namespace Opc.Ua.Server
                 {
                     continue;
                 }
+
+                hasNonBadValue = true;
 
                 Variant nextValue = values[ii].WrappedValue;
                 if (!hasLastValue || lastValue != nextValue)
@@ -461,7 +468,8 @@ namespace Opc.Ua.Server
                 StatusCodes.Good,
                 GetTimestamp(slice),
                 GetTimestamp(slice));
-            value = value.WithStatus(GetValueBasedStatusCode(slice, values, value.StatusCode));
+            value = value.WithStatus(
+                GetValueBasedStatusCode(slice, values, value.StatusCode, false, hasNonBadValue));
 
             // like Count, a Bad result carries no value and no aggregate bits.
             if (!StatusCode.IsBad(value.StatusCode))

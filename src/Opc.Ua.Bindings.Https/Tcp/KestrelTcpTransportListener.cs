@@ -168,7 +168,8 @@ namespace Opc.Ua.Bindings
                 SecurityPolicyRegistry = settings.SecurityPolicyRegistry,
                 SessionBindingProvider = settings.SessionBindingProvider,
                 ResourceIsolationProvider = settings.ResourceIsolationProvider,
-                HandshakeTimeout = settings.HandshakeTimeout
+                HandshakeTimeout = settings.HandshakeTimeout,
+                TransportErrorDelay = TransportErrorDelay.Create(settings)
             };
             if (configuration != null)
             {
@@ -323,6 +324,7 @@ namespace Opc.Ua.Bindings
             {
                 Logger.KestrelTcpAdmissionStopFailed(ex);
             }
+            m_quotas?.TransportErrorDelay?.Stop();
             IHost? host = m_host;
             m_host = null;
             if (host != null)
@@ -646,7 +648,9 @@ namespace Opc.Ua.Bindings
                     {
                         return false;
                     }
-                    channelCount = m_channels.Count + m_pendingAccepts;
+                    // connections waiting for their delayed close still hold a socket.
+                    channelCount = m_channels.Count + m_pendingAccepts +
+                        (m_quotas?.TransportErrorDelay?.PendingCloses ?? 0);
                     if (m_maxChannelCount <= 0 || channelCount < m_maxChannelCount)
                     {
                         m_pendingAccepts++;
@@ -704,6 +708,10 @@ namespace Opc.Ua.Bindings
                     return false;
                 }
                 candidates = [.. channels.Values.Select(entry => entry.Channel)];
+            }
+            if (m_quotas?.TransportErrorDelay?.TryCloseOldest(sharedCapacityOnly) == true)
+            {
+                return true;
             }
             foreach (TcpListenerChannel candidate in candidates
                 .OrderBy(channel => channel.HoldsPartialMessage)

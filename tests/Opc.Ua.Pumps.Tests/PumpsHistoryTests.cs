@@ -438,7 +438,7 @@ namespace Opc.Ua.Pumps.Tests
                 };
                 variable.AddChild(annotations);
                 variable.AddReference(ReferenceTypeIds.HasProperty, false, annotations.NodeId);
-                await m_fixture.Manager.AddPredefinedNodeAsync(variable, CancellationToken.None);
+                await m_fixture.Manager.AddressSpace.AddNodeAsync(variable, CancellationToken.None);
             }
             var originalReferences = new List<IReference>();
             variable.GetReferences(m_fixture.Manager.SystemContext, originalReferences);

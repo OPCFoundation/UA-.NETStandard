@@ -528,7 +528,7 @@ namespace Robotics
                     }
                     m_logger.GripperToolMounted();
                     await Task.Delay(12000).ConfigureAwait(false);
-                    _ = await Manager.DeleteNodeAsync(SystemContext, toolId).ConfigureAwait(false);
+                    _ = await Manager.AddressSpace.RemoveNodeAsync(toolId).ConfigureAwait(false);
                     m_logger.DetachedGripperTool(toolId);
                     await Task.Delay(6000).ConfigureAwait(false);
                 }
@@ -559,11 +559,10 @@ namespace Robotics
                 s_robots[0].PrimPath + ToolSuffix,
                 usdNs);
 
-            NodeId newId = await Manager.AddNodeAsync(
-                SystemContext,
-                m_r1NodeId,
+            NodeId newId = (await Manager.AddressSpace.AddNodeAsync(
                 tool,
-                CancellationToken.None).ConfigureAwait(false);
+                new AddNodeOptions { ParentId = m_r1NodeId, NodeIds = NodeIdAssignment.Assign },
+                CancellationToken.None).ConfigureAwait(false)).NodeId;
             m_logger.AttachedGripperTool(newId);
             return newId;
         }
@@ -755,10 +754,9 @@ namespace Robotics
             foreach (OpenUsdLiveBindingState binding in bindings)
             {
                 runtime.Representation.RemoveChild(binding);
-                _ = await Manager.AddNodeAsync(
-                    SystemContext,
-                    runtime.Representation.NodeId,
+                _ = await Manager.AddressSpace.AddNodeAsync(
                     binding,
+                    new AddNodeOptions { ParentId = runtime.Representation.NodeId, NodeIds = NodeIdAssignment.Assign },
                     context.CancellationToken).ConfigureAwait(false);
             }
         }

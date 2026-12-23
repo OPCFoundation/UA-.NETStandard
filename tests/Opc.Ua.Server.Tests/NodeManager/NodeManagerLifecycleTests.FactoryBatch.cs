@@ -357,7 +357,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             int namespaceCount = server.NamespaceUris.Count;
             Mock<IAsyncNodeManager> manager = CreateLifecycleNodeManager(kModelNamespaceUri);
             manager.Setup(value => value.CreateAddressSpaceAsync(
-                    It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()))
+                    It.IsAny<ExternalReferences>(), It.IsAny<CancellationToken>()))
                 .Callback(() =>
                 {
                     server.NodeManager.RegisterNamespaceManager(discoveredUri, manager.Object);
@@ -419,7 +419,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             int namespaceCount = server.NamespaceUris.Count;
             Mock<IAsyncNodeManager> manager = CreateLifecycleNodeManager(kModelNamespaceUri);
             manager.Setup(value => value.CreateAddressSpaceAsync(
-                    It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()))
+                    It.IsAny<ExternalReferences>(), It.IsAny<CancellationToken>()))
                 .Callback(() =>
                 {
                     server.NodeManager.RegisterNamespaceManager(discoveredUri, manager.Object);

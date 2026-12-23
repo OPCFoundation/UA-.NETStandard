@@ -84,7 +84,7 @@ namespace Robotics
                 UsdAssetDelivery.AttachStageAssets(SystemContext, m_cellStage, ns, servedAssets, "robots");
 
                 SystemContext.AssignInstanceChildNodeIds(root);
-                await Manager.AddPredefinedNodeAsync(root, cancellationToken)
+                await Manager.AddressSpace.AddNodeAsync(root, cancellationToken)
                     .ConfigureAwait(false);
 
                 m_openUsdRoot = root;

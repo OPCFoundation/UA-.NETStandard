@@ -539,9 +539,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// <inheritdoc/>
             public override bool AllowNodeManagement => true;
 
-            public ValueTask RegisterAsync(NodeState node)
+            public async ValueTask RegisterAsync(NodeState node)
             {
-                return AddPredefinedNodeAsync(node);
+                await AddressSpace.AddNodeAsync(node).ConfigureAwait(false);
             }
         }
     }

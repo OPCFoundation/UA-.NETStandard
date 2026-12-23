@@ -730,8 +730,7 @@ namespace Opc.Ua.MachineTool.Server
                 if (ReferenceEquals(m_context.Manager.FindPredefinedNode(NodeId), State))
                 {
                     m_context.MachinesFolder.RemoveChild(State);
-                    await m_context.Manager.DeleteNodeAsync(
-                        m_context.Manager.SystemContext, NodeId, CancellationToken.None).ConfigureAwait(false);
+                    await m_context.Manager.AddressSpace.RemoveNodeAsync(NodeId, CancellationToken.None).ConfigureAwait(false);
                 }
             }
             catch (Exception error)

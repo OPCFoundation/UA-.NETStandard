@@ -1264,7 +1264,7 @@ namespace Opc.Ua.WotCon.Tests
 
             public async Task StartAsync()
             {
-                IDictionary<NodeId, IList<IReference>> externalReferences =
+                Dictionary<NodeId, IList<IReference>> externalReferences =
                     new Dictionary<NodeId, IList<IReference>>();
                 await Manager.CreateAddressSpaceAsync(externalReferences).ConfigureAwait(false);
             }

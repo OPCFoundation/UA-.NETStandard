@@ -114,11 +114,10 @@ namespace Opc.Ua.AMB.Tests
                     ExpandedNodeId.ToNodeId(nodeId, Server.NamespaceUris));
             }
 
-            protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-                ISystemContext context,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
             {
-                return new ValueTask<NodeStateCollection>(new NodeStateCollection().AddOpcUaAMB(context));
+                base.DefineAddressSpace(definition);
+                definition.AddNodes(context => new NodeStateCollection().AddOpcUaAMB(context));
             }
         }
 

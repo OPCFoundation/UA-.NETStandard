@@ -443,7 +443,7 @@ namespace Opc.Ua.WotCon.Server.Assets
                     (node is not BaseInstanceState instance || instance.Parent is null ||
                      ReferenceEquals(instance.Parent, entry.Asset)))
                 {
-                    await m_manager.AddPredefinedNodeAsync(node, ct).ConfigureAwait(false);
+                    await m_manager.AddressSpace.AddNodeAsync(node, ct).ConfigureAwait(false);
                 }
             }
             entry.NativeGraph = graph;
@@ -574,7 +574,7 @@ namespace Opc.Ua.WotCon.Server.Assets
                 if (!ReferenceEquals(node, graph.Root) &&
                     m_manager.FindPredefinedNode<NodeState>(node.NodeId) is not null)
                 {
-                    await m_manager.DeleteNodeAsync(m_manager.SystemContext, node.NodeId, ct).ConfigureAwait(false);
+                    await m_manager.AddressSpace.RemoveNodeAsync(node.NodeId, ct).ConfigureAwait(false);
                     if (node is BaseInstanceState instance && ReferenceEquals(instance.Parent, entry.Asset))
                     {
                         entry.Asset.RemoveChild(instance);

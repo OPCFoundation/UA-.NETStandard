@@ -16,6 +16,7 @@ to integrate with web-based tooling.
   - [Committed session bindings](#committed-session-bindings)
   - [Incomplete-message resource limits](#incomplete-message-resource-limits)
   - [Responses to a peer that stops reading](#responses-to-a-peer-that-stops-reading)
+  - [Delayed answer to an invalid message](#delayed-answer-to-an-invalid-message)
 - [Assembly layout](#assembly-layout)
 - [Server-side configuration](#server-side-configuration)
   - [Security configuration](#security-configuration)
@@ -217,6 +218,35 @@ Pending reverse-connect handoffs retain their existing admission deadline.
 Hello negotiation also updates TCP and WebSocket receive-buffer sizes. The
 Kestrel pipe transport rents for the actual chunk size instead of the listener
 maximum, avoiding unnecessary retained capacity for small chunks.
+
+### Delayed answer to an invalid message
+
+After an invalid message (malformed bytes, a message out of order, or a failed
+security check) the `opc.tcp` listeners wait a random time before they send the
+Error message and close the connection, so that the response time does not tell
+the peer which check failed (OPC 10000-2 §6.3). No thread and no lock is held
+while the listener waits. The raw-socket and the Kestrel listener both do this;
+the WebSocket and reverse-connect listeners do not.
+
+| `ServerConfiguration` | `TransportListenerSettings` | Default |
+| --- | --- | --- |
+| `MinTransportErrorDelay` (ms) | `MinTransportErrorDelay` | 0 |
+| `MaxTransportErrorDelay` (ms) | `MaxTransportErrorDelay` | 500 ms |
+
+`MaxTransportErrorDelay = 0` turns the delay off. The largest value is ten
+seconds, and the minimum must not exceed the maximum; otherwise the listener
+does not open.
+
+The delay does not let a peer hold more sockets than before:
+
+* A waiting connection still counts against `MaxChannelCount` and keeps its
+  connection reservation until its socket is closed. When a new connection needs the slot, the connection
+  that has waited longest is closed at once, without its Error message.
+* At most 100 connections of a listener wait at a time, also when
+  `MaxChannelCount` is 0. Further connections get their Error message and are
+  closed at once.
+* Connections closed for lack of resources (`BadTcpNotEnoughResources`) never
+  wait, and stopping the listener closes the waiting connections.
 
 ## Assembly layout
 

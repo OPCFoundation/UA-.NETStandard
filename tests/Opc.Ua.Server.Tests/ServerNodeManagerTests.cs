@@ -168,7 +168,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task SetSubscriptionDurableCallsSubscriptionManagerAsync()
+        public async Task SetSubscriptionDurableNeedsTheRuntimeSubscriptionManagerAsync()
         {
             var config = new ApplicationConfiguration
             {
@@ -179,14 +179,6 @@ namespace Opc.Ua.Server.Tests
             };
             SetupServerMock();
 
-            uint mockRevisedLifetime = 50;
-            m_subscriptionManagerMock.Setup(m => m.SetSubscriptionDurable(
-                It.IsAny<ISystemContext>(),
-                1234u,
-                100u,
-                out mockRevisedLifetime))
-                .Returns(StatusCodes.Good);
-
             using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
@@ -194,16 +186,15 @@ namespace Opc.Ua.Server.Tests
             SetSubscriptionDurableMethodState setSubscriptionDurable =
                 manager.FindPredefinedNode<SetSubscriptionDurableMethodState>(MethodIds.Server_SetSubscriptionDurable);
 
-            SetSubscriptionDurableMethodStateResult result = await setSubscriptionDurable.OnCall!(
-                new NodeCallbackContext(manager.SystemContext),
-                setSubscriptionDurable,
-                ObjectIds.Server,
-                1234,
-                100).ConfigureAwait(false);
-
-            Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
-            Assert.That(result.RevisedLifetimeInHours, Is.EqualTo(50));
-            m_subscriptionManagerMock.Verify(m => m.SetSubscriptionDurable(It.IsAny<ISystemContext>(), 1234, 100, out It.Ref<uint>.IsAny), Times.Once);
+            // The service runs on SubscriptionManager; a subscription manager view cannot run it.
+            ServiceResultException? exception = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await setSubscriptionDurable.OnCall!(
+                    new NodeCallbackContext(manager.SystemContext),
+                    setSubscriptionDurable,
+                    ObjectIds.Server,
+                    1234,
+                    100).ConfigureAwait(false)).ConfigureAwait(false);
+            Assert.That(exception!.StatusCode, Is.EqualTo(StatusCodes.BadInternalError));
         }
 
         [Test]
@@ -284,7 +275,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
-        public async Task ResendDataValidatesAccessAndCallsResendDataAsync()
+        public async Task ResendDataValidatesAccessBeforeTheSubscriptionManagerAsync()
         {
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
@@ -292,7 +283,6 @@ namespace Opc.Ua.Server.Tests
             var subMock = new Mock<ISubscription>();
             subMock.Setup(s => s.Id).Returns(1234);
             subMock.Setup(s => s.SessionId).Returns(new NodeId(1, 1));
-            subMock.Setup(s => s.ResendData(It.IsAny<OperationContext>()));
 
             ISubscription outSub = subMock.Object;
             m_subscriptionManagerMock.Setup(m => m.TryGetSubscription(It.IsAny<uint>(), out outSub!)).Returns(true);
@@ -315,18 +305,19 @@ namespace Opc.Ua.Server.Tests
             ArrayOf<Variant> inputs = [new Variant(1234u)];
             var outputs = new List<Variant>();
 
-            ServiceResult result = await resendData.InvokeOnCallAsync(
-                sysContext,
-                ObjectIds.Server,
-                inputs,
-                outputs).ConfigureAwait(false);
-
-            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
-            subMock.Verify(s => s.ResendData(opContext), Times.Once);
+            // The access check passed; the resend runs on SubscriptionManager, which a
+            // subscription manager view is not.
+            ServiceResultException? exception = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await resendData.InvokeOnCallAsync(
+                    sysContext,
+                    ObjectIds.Server,
+                    inputs,
+                    outputs).ConfigureAwait(false)).ConfigureAwait(false);
+            Assert.That(exception!.StatusCode, Is.EqualTo(StatusCodes.BadInternalError));
 
             // Test bad access denied
             sessionMock.Setup(s => s.Id).Returns(new NodeId(2, 1));
-            result = await resendData.InvokeOnCallAsync(
+            ServiceResult result = await resendData.InvokeOnCallAsync(
                 sysContext,
                 ObjectIds.Server,
                 inputs,

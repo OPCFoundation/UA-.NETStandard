@@ -84,7 +84,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             server.Setup(s => s.ServerNodeManager).Returns(manager);
             server.Setup(s => s.Diagnostics).Returns(manager.Diagnostics);
             server.Setup(s => s.Capabilities).Returns(manager.Capabilities);
-            server.Setup(s => s.FindNodeManagers<IPredefinedNodeSubtypeReplacer>()).Returns([manager]);
+            server.Setup(s => s.FindNodeManagers<IAddressSpaceEditorProvider>()).Returns([manager]);
             // The real manager hosts no server configuration; the permissive mock stands in for it
             // where startup tasks look the server configuration up through the server node manager.
             server.Setup(s => s.FindNodeManagers<IServerNodeManager>())

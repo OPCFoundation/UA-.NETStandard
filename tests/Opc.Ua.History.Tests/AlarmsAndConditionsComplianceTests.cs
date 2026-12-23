@@ -1003,9 +1003,8 @@ namespace Opc.Ua.History.Tests
         // ---------------------------------------------------------------
         /// <summary>
         /// OneShotShelved to TimedShelved (Part 9 §5.8.10, transition
-        /// OneShotShelvedToTimedShelved). The alarm instances expose no
-        /// ShelvingState node, so the methods are called on the Condition (as the
-        /// CTT does) and the state is read from the events.
+        /// OneShotShelvedToTimedShelved). The methods are called on the Condition
+        /// (as the CTT does) and the state is read from the events.
         /// </summary>
         [Test]
         [Property("Compliance", "A & C Shelving | 015")]
