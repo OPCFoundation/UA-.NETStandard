@@ -1268,6 +1268,13 @@ namespace Opc.Ua.Vision.Server.Builders
                 feedback.CreateOrReplaceMaxInlineFeedbackImageSize(context, null).Value = inlineLimit == uint.MaxValue
                     ? (uint)DefaultEncodingLimits.MaxByteStringLength
                     : inlineLimit;
+                if (m_context.OverlayEnabled is { } overlayEnabled)
+                {
+                    PropertyState<bool> overlay = feedback.CreateOrReplaceOverlayEnabled(context, null);
+                    overlay.Value = overlayEnabled;
+                    overlay.AccessLevel = AccessLevels.CurrentRead;
+                    overlay.UserAccessLevel = AccessLevels.CurrentRead;
+                }
                 feedback.CreateOrReplaceSubmitDetections(
                     context, context.CreateVisionFeedbackType_SubmitDetections(feedback, forInstance: true));
                 feedback.CreateOrReplaceSubmitCorrection(

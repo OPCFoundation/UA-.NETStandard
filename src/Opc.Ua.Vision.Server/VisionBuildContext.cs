@@ -38,6 +38,7 @@ namespace Opc.Ua.Vision.Server
             Context = manager.SystemContext;
             CancellationToken = cancellationToken;
             MaxInlineFeedbackImageSize = options.MaxInlineFeedbackImageSize;
+            OverlayEnabled = options.OverlayEnabled;
             m_services = services;
             int instanceIndex = Context.NamespaceUris.GetIndex(options.InstanceNamespaceUri);
             if (instanceIndex < 0)
@@ -81,6 +82,11 @@ namespace Opc.Ua.Vision.Server
         /// The configured inline image cap for feedback objects built in this context.
         /// </summary>
         internal uint? MaxInlineFeedbackImageSize { get; }
+
+        /// <summary>
+        /// The configured initial overlay state for feedback objects built in this context.
+        /// </summary>
+        internal bool? OverlayEnabled { get; }
 
         internal VisionRegistry Registry { get; }
 

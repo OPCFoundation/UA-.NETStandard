@@ -469,6 +469,70 @@ namespace Opc.Ua.Vision.Tests
             sink.VerifyNoOtherCalls();
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        [Category("Integration")]
+        [NonParallelizable]
+        public async Task SignedOverlayCallsFollowThePublishedRuntimeSetting(bool machineryOwner)
+        {
+            var sink = new Mock<IVisionFeedbackSink>(MockBehavior.Strict);
+            sink.Setup(s => s.SubmitDetectionsAsync(
+                    It.IsAny<VisionSubmitDetectionsRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ServiceResult.Good);
+            sink.Setup(s => s.SubmitImageReferenceAsync(
+                    It.IsAny<VisionSubmitImageReferenceRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ServiceResult.Good);
+            var frame = new VisionImageReferenceDataType { Uri = "https://example.test/overlay-frame" };
+            const VisionFeedbackPurposeEnum overlay = VisionFeedbackPurposeEnum.Overlay;
+            const VisionFeedbackPurposeEnum trigger = VisionFeedbackPurposeEnum.Trigger;
+
+            await VisionSignedWireFixture.WithSessionAsync(context =>
+            {
+                context.Nodes.AddPipeline("OverlayPipeline", pipeline =>
+                    pipeline.WithPipelineId("overlay").UseFeedbackSink(sink.Object));
+                var children = new List<BaseInstanceState>();
+                context.Root.Pipelines!.GetChildren(context.Context, children);
+                return children.OfType<InferencePipelineState>().Single().Feedback!;
+            }, async (session, nodes, ct) =>
+            {
+                PropertyState<bool> setting = nodes.OverlayEnabled!;
+                NodeId settingNodeId = setting.NodeId;
+                DataValue disabled = await session.ReadValueAsync(settingNodeId, ct).ConfigureAwait(false);
+                Assert.That(disabled.WrappedValue.TryGetValue(out bool enabled), Is.True);
+                Assert.That(enabled, Is.False);
+                var feedback = new VisionFeedbackTypeClient(session, nodes.NodeId, NUnitTelemetryContext.Create());
+                ServiceResultException? detections = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                    await feedback.SubmitDetectionsAsync(overlay, [], frame, default, true, ct)
+                        .ConfigureAwait(false)).ConfigureAwait(false);
+                ServiceResultException? image = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                    await feedback.SubmitImageReferenceAsync(overlay, frame, string.Empty, ct).ConfigureAwait(false))
+                    .ConfigureAwait(false);
+                Assert.That(detections!.StatusCode, Is.EqualTo(StatusCodes.BadNotSupported));
+                Assert.That(image!.StatusCode, Is.EqualTo(StatusCodes.BadNotSupported));
+
+                await feedback.SubmitDetectionsAsync(trigger, [], frame, default, true, ct).ConfigureAwait(false);
+                await feedback.SubmitImageReferenceAsync(trigger, frame, string.Empty, ct).ConfigureAwait(false);
+                setting.Value = true;
+                DataValue nowEnabled = await session.ReadValueAsync(settingNodeId, ct).ConfigureAwait(false);
+                Assert.That(nowEnabled.WrappedValue.TryGetValue(out enabled), Is.True);
+                Assert.That(enabled, Is.True);
+                await feedback.SubmitDetectionsAsync(overlay, [], frame, default, true, ct).ConfigureAwait(false);
+                await feedback.SubmitImageReferenceAsync(overlay, frame, string.Empty, ct).ConfigureAwait(false);
+            }, options => options.OverlayEnabled = false, AnonymousAccess.Unrestricted, machineryOwner)
+                .ConfigureAwait(false);
+
+            foreach (VisionFeedbackPurposeEnum purpose in new[] { trigger, overlay })
+            {
+                sink.Verify(s => s.SubmitDetectionsAsync(
+                    It.Is<VisionSubmitDetectionsRequest>(request => request.Purpose == purpose),
+                    It.IsAny<CancellationToken>()), Times.Once);
+                sink.Verify(s => s.SubmitImageReferenceAsync(
+                    It.Is<VisionSubmitImageReferenceRequest>(request => request.Purpose == purpose),
+                    It.IsAny<CancellationToken>()), Times.Once);
+            }
+            sink.VerifyNoOtherCalls();
+        }
+
         [Test]
         [Category("Integration")]
         [NonParallelizable]

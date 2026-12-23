@@ -95,6 +95,7 @@ namespace Microsoft.Extensions.DependencyInjection
                     MachineVisionParts = selected.MachineVisionParts,
                     SpecificationVersion = selected.SpecificationVersion,
                     MaxInlineFeedbackImageSize = selected.MaxInlineFeedbackImageSize,
+                    OverlayEnabled = selected.OverlayEnabled,
 
                     InstanceNamespaceUri =
                         machinery.Context.NamespaceUris.GetString(machinery.InstanceNamespaceIndex) ??

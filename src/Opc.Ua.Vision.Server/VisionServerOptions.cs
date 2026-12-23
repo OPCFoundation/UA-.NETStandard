@@ -43,6 +43,12 @@ namespace Opc.Ua.Vision.Server
         public uint? MaxInlineFeedbackImageSize { get; set; }
 
         /// <summary>
+        /// Gets or sets the initial overlay state of feedback objects. Null leaves
+        /// the property undeclared and the feedback sink decides whether to accept overlays.
+        /// </summary>
+        public bool? OverlayEnabled { get; set; }
+
+        /// <summary>
         /// Gets or sets the released OPC 40100 models to serve in addition to the Perception model.
         /// Existing applications retain their address space unless they explicitly enable a part.
         /// </summary>
