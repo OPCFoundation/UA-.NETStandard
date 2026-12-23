@@ -97,7 +97,10 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Combines the session and authorization a permission verdict was computed for with
         /// the admission of the request: without an admission the verdict's are used; with
-        /// one, the verdict must be for the same session and authorization epoch.
+        /// one, the verdict must be for the same session and authorization epoch. Either way
+        /// the authorization must still be current: a receiver that is not an
+        /// <see cref="EventMonitoredItem"/> has no admission check of its own when queuing, so
+        /// a revocation during the permission check must not let a stale approval through.
         /// </summary>
         public static bool TryAdmit(
             EventDeliveryAdmission? admission,
@@ -110,12 +113,18 @@ namespace Opc.Ua.Server
             {
                 admittedSession = session;
                 admittedAuthorization = authorization;
-                return true;
             }
-            admittedSession = admission.Session;
-            admittedAuthorization = admission.Authorization;
-            return ReferenceEquals(admission.Session, session) &&
-                ReferenceEquals(admission.Authorization, authorization);
+            else
+            {
+                admittedSession = admission.Session;
+                admittedAuthorization = admission.Authorization;
+                if (!ReferenceEquals(admission.Session, session) ||
+                    !ReferenceEquals(admission.Authorization, authorization))
+                {
+                    return false;
+                }
+            }
+            return NotificationAuthorization.IsCurrent(admittedSession, admittedAuthorization);
         }
 
         /// <summary>
@@ -150,8 +159,8 @@ namespace Opc.Ua.Server
                 {
                     continue;
                 }
-                MonitoredNode2? current = GetNotifier(monitoredItem, nodeManager);
-                if (current == null || (notifier != null && !ReferenceEquals(current, notifier)))
+                MonitoredNode2? current = ResolveNotifier(monitoredItem, nodeManager, out bool denied);
+                if (current == null || denied || (notifier != null && !ReferenceEquals(current, notifier)))
                 {
                     single = false;
                     break;
@@ -178,7 +187,11 @@ namespace Opc.Ua.Server
                 {
                     continue;
                 }
-                MonitoredNode2? current = GetNotifier(monitoredItem, nodeManager);
+                MonitoredNode2? current = ResolveNotifier(monitoredItem, nodeManager, out bool denied);
+                if (denied)
+                {
+                    continue;
+                }
                 if (current == null)
                 {
                     await DeliverUnboundAsync(server, nodeManager, e, monitoredItem, null, cancellationToken)
@@ -230,15 +243,46 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The <see cref="MonitoredNode2"/> the item is registered on: the one its handle
-        /// names, else its registration on the notifier it monitors in
-        /// <paramref name="nodeManager"/> (items linked through
-        /// <see cref="IMonitoredItemManager.SubscribeToEvents"/> have no handle link).
+        /// The <see cref="MonitoredNode2"/> registration that checks an event of
+        /// <paramref name="sourceManager"/> for the item (items linked through
+        /// <see cref="IMonitoredItemManager.SubscribeToEvents"/> have no handle link):
+        /// <list type="number">
+        /// <item>the one the item's handle links;</item>
+        /// <item>for an item that monitors all events, its registration on the root notifiers
+        /// of <paramref name="sourceManager"/>, which own the event;</item>
+        /// <item>its registration on the notifier it monitors in its own node manager, then in
+        /// <paramref name="sourceManager"/>.</item>
+        /// </list>
+        /// <paramref name="denied"/> is set when the item is registered on several root
+        /// notifiers and none of them has every access restriction of the others: the event
+        /// is then not delivered rather than checked against the weaker restrictions.
         /// </summary>
-        private static MonitoredNode2? GetNotifier(IEventMonitoredItem monitoredItem, IAsyncNodeManager? nodeManager)
+        private static MonitoredNode2? ResolveNotifier(
+            IEventMonitoredItem monitoredItem,
+            IAsyncNodeManager? sourceManager,
+            out bool denied)
         {
-            return monitoredItem.ManagerHandle?.MonitoredNode ??
-                (nodeManager as AsyncCustomNodeManager)?.FindEventNotifier(monitoredItem.NodeId, monitoredItem.Id);
+            denied = false;
+            if (monitoredItem.ManagerHandle?.MonitoredNode is { } linked)
+            {
+                return linked;
+            }
+            var source = sourceManager as AsyncCustomNodeManager;
+            if (source != null && monitoredItem.NodeId == ObjectIds.Server)
+            {
+                MonitoredNode2? root = source.FindRootEventNotifier(monitoredItem.Id, out denied);
+                if (root != null || denied)
+                {
+                    return root;
+                }
+            }
+            var owner = monitoredItem.NodeManager as AsyncCustomNodeManager;
+            MonitoredNode2? registered = owner?.FindEventNotifier(monitoredItem.NodeId, monitoredItem.Id);
+            if (registered == null && source != null && !ReferenceEquals(source, owner))
+            {
+                registered = source.FindEventNotifier(monitoredItem.NodeId, monitoredItem.Id);
+            }
+            return registered;
         }
 
         /// <summary>

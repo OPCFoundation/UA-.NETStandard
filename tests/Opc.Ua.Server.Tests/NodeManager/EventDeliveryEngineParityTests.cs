@@ -303,6 +303,68 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
         }
 
+        /// <summary>
+        /// An item that monitors all events and is registered only on the root notifiers of
+        /// the source manager is checked against that root registration by the EventManager
+        /// helper, not delivered as unbound.
+        /// </summary>
+        [Test]
+        public async Task AllEventsItemUsesTheSourceManagerRootRegistrationAsync([Values] bool restricted)
+        {
+            await using var harness = new EventHarness(EntryPoint.EventManagerUnbound);
+            await harness.InitializeAsync().ConfigureAwait(false);
+            harness.UseNodeManagerRegistrations(onServer: false);
+            if (restricted)
+            {
+                harness.RestrictRegisteredNotifiers();
+            }
+
+            await harness.DeliverAsync("registered").ConfigureAwait(false);
+
+            Assert.That(harness.AliceEvents.ToArray(), Is.EqualTo(restricted ? Array.Empty<string>() : s_registered));
+            Assert.That(harness.BobEvents.ToArray(), Is.EqualTo(restricted ? Array.Empty<string>() : s_registered));
+        }
+
+        /// <summary>
+        /// An item registered on its notifier in another node manager than the one that
+        /// reports the event is checked against the registration in its own manager.
+        /// </summary>
+        [Test]
+        public async Task ItemRegisteredInItsOwnManagerUsesThatRegistrationAsync([Values] bool restricted)
+        {
+            await using var harness = new EventHarness(EntryPoint.EventManagerUnbound);
+            await harness.InitializeAsync().ConfigureAwait(false);
+            harness.UseOtherManagerRegistrations();
+            if (restricted)
+            {
+                harness.Notifier.AccessRestrictions = AccessRestrictionType.EncryptionRequired;
+            }
+
+            await harness.DeliverAsync("registered").ConfigureAwait(false);
+
+            Assert.That(harness.AliceEvents.ToArray(), Is.EqualTo(restricted ? Array.Empty<string>() : s_registered));
+            Assert.That(harness.BobEvents.ToArray(), Is.EqualTo(restricted ? Array.Empty<string>() : s_registered));
+        }
+
+        /// <summary>
+        /// A role revoked while the role check of a delivery is still running stops that
+        /// delivery: the approval of the earlier authorization is not queued, also for
+        /// receivers that are not native event items.
+        /// </summary>
+        [Test]
+        public async Task RevocationDuringTheRoleCheckDropsTheEventAsync([Values] bool bound)
+        {
+            await using var harness = new EventHarness(EntryPoint.EventManager);
+            await harness.InitializeAsync().ConfigureAwait(false);
+            harness.RevokeAliceDuringHerRoleCheck();
+
+            await harness.DeliverThroughCheckingManagerAsync("revoked", bound).ConfigureAwait(false);
+
+            Assert.That(harness.AliceEvents, Is.Empty);
+            Assert.That(harness.BobEvents.ToArray(), Is.EqualTo(s_revoked));
+        }
+
+        private static readonly string[] s_revoked = ["revoked"];
         private static readonly string[] s_registered = ["registered"];
         private static readonly string[] s_current = ["current"];
         private static readonly string[] s_granted = ["granted"];
@@ -389,6 +451,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 m_server.SetupGet(value => value.Diagnostics).Returns(diagnostics.Object);
                 m_sessions = new SessionManager(m_server.Object, configuration);
                 m_server.SetupGet(value => value.SessionManager).Returns(m_sessions);
+                m_configuration = configuration;
                 m_nodes = new RefreshNodeManager(
                     m_server.Object, configuration, NullLogger.Instance, DeterministicServerMock.TestNamespaceUri);
                 Mock.Get(m_server.Object.NodeManager)
@@ -433,8 +496,16 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 m_deliveryManager = new Mock<IAsyncNodeManager>();
                 m_deliveryManager.Setup(value => value.ValidateEventRolePermissionsAsync(
                         It.IsAny<IEventMonitoredItem>(), It.IsAny<IFilterTarget>(), It.IsAny<CancellationToken>()))
-                    .Returns((IEventMonitoredItem item, IFilterTarget target, CancellationToken ct) =>
-                        m_nodes.ValidateEventRolePermissionsAsync(item, target, ct));
+                    .Returns(async (IEventMonitoredItem item, IFilterTarget target, CancellationToken ct) =>
+                    {
+                        ServiceResult result = await m_nodes.ValidateEventRolePermissionsAsync(item, target, ct)
+                            .ConfigureAwait(false);
+                        if (item.Id == 1 && Interlocked.Exchange(ref m_afterAliceRoleCheck, null) is { } hook)
+                        {
+                            await hook().ConfigureAwait(false);
+                        }
+                        return result;
+                    });
                 m_monitored = new MonitoredNode2(m_deliveryManager.Object, m_server.Object, Notifier);
                 m_certificate = CertificateBuilder.Create("CN=Event Delivery Parity").SetRSAKeySize(2048).CreateForRSA();
                 var endpoint = new EndpointDescription
@@ -612,17 +683,61 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// Links the unbound receivers to the notifier through the node manager's event
             /// registration, and uses them instead of the bound ones for condition refresh.
             /// </summary>
-            public void UseNodeManagerRegistrations()
+            public void UseNodeManagerRegistrations(bool onServer = true)
             {
                 // a Server subscription is linked to the Server object and to each root notifier.
                 Notifier.EventNotifier = EventNotifiers.SubscribeToEvents;
                 m_condition!.EventNotifier = EventNotifiers.SubscribeToEvents;
                 foreach ((_, Mock<IEventMonitoredItem> unbound) in m_receivers)
                 {
-                    m_nodes.RegisterEventItem(Notifier, unbound.Object);
+                    if (onServer)
+                    {
+                        m_nodes.RegisterEventItem(Notifier, unbound.Object);
+                    }
                     m_nodes.RegisterEventItem(m_condition, unbound.Object);
                 }
                 m_useBound = false;
+            }
+
+            /// <summary>
+            /// Links the unbound receivers to the notifier in a second node manager that owns
+            /// them, so the reporting node manager holds no registration of them.
+            /// </summary>
+            public void UseOtherManagerRegistrations()
+            {
+                m_other = new RefreshNodeManager(
+                    m_server.Object, m_configuration, NullLogger.Instance, DeterministicServerMock.TestNamespaceUri);
+                Notifier.EventNotifier = EventNotifiers.SubscribeToEvents;
+                foreach ((_, Mock<IEventMonitoredItem> unbound) in m_receivers)
+                {
+                    m_other.RegisterEventItem(Notifier, unbound.Object);
+                    unbound.SetupGet(value => value.NodeManager).Returns(m_other);
+                }
+                m_useBound = false;
+            }
+
+            /// <summary>
+            /// Revokes Alice's role, and reconciles it, once her next role check has passed.
+            /// </summary>
+            public void RevokeAliceDuringHerRoleCheck()
+            {
+                m_afterAliceRoleCheck = async () =>
+                {
+                    SetAliceRole(false);
+                    await PublishAsync().ConfigureAwait(false);
+                };
+            }
+
+            /// <summary>
+            /// Delivers through the engine with the node manager whose role check can revoke
+            /// during the check.
+            /// </summary>
+            public async ValueTask DeliverThroughCheckingManagerAsync(string message, bool bound)
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                await EventDeliveryEngine.DeliverAsync(
+                    m_server.Object, m_deliveryManager.Object, CreateEvent(message, false), Receivers(bound),
+                    timeout.Token).ConfigureAwait(false);
             }
 
             /// <summary>
@@ -728,6 +843,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     await m_sessions.CloseSessionAsync(session.Id).ConfigureAwait(false);
                 }
                 await m_nodes.DisposeAsync().ConfigureAwait(false);
+                if (m_other != null)
+                {
+                    await m_other.DisposeAsync().ConfigureAwait(false);
+                }
                 m_sessions.Dispose();
                 m_roles.Dispose();
                 m_certificate.Dispose();
@@ -857,6 +976,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             private readonly Certificate m_certificate;
             private readonly SecureChannelContext m_channel;
             private readonly List<(Mock<IEventMonitoredItem> Bound, Mock<IEventMonitoredItem> Unbound)> m_receivers = [];
+            private readonly ApplicationConfiguration m_configuration;
+            private RefreshNodeManager? m_other;
+            private Func<Task>? m_afterAliceRoleCheck;
             private EntryPoint m_entryPoint;
             private bool m_useBound = true;
             private ConditionState? m_condition;

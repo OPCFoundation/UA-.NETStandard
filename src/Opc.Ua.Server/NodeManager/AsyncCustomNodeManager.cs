@@ -9596,6 +9596,40 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// The registration of the all-events item <paramref name="monitoredItemId"/> on the
+        /// root notifiers of this node manager: the only one, or the one whose notifier has
+        /// every access restriction of the others. <paramref name="ambiguous"/> is set when
+        /// none has, so no registration covers all restrictions.
+        /// </summary>
+        internal MonitoredNode2? FindRootEventNotifier(uint monitoredItemId, out bool ambiguous)
+        {
+            ambiguous = false;
+            List<MonitoredNode2>? registrations = null;
+            AccessRestrictionType all = AccessRestrictionType.None;
+            foreach (NodeState root in RootNotifiers.Values)
+            {
+                if (FindEventNotifier(root.NodeId, monitoredItemId) is { } registration)
+                {
+                    (registrations ??= []).Add(registration);
+                    all |= registration.Node.AccessRestrictions ?? AccessRestrictionType.None;
+                }
+            }
+            if (registrations == null)
+            {
+                return null;
+            }
+            foreach (MonitoredNode2 registration in registrations)
+            {
+                if ((registration.Node.AccessRestrictions ?? AccessRestrictionType.None) == all)
+                {
+                    return registration;
+                }
+            }
+            ambiguous = true;
+            return null;
+        }
+
+        /// <summary>
         /// The <see cref="MonitoredNode2"/> of the notifier <paramref name="notifierId"/> when
         /// the event item <paramref name="monitoredItemId"/> is registered on it, otherwise null.
         /// </summary>
