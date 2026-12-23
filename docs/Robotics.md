@@ -1874,6 +1874,10 @@ greater than the mission's current value so two updates that crossed in flight a
 the later one wins and the earlier is rejected with `Outdated` rather than applied out of order. An
 update is applied **atomically**.
 
+When the next step is unreleased, the mission reports `WaitingForRelease` (Part 10 `Running`)
+without creating an operation for that step. An accepted update that releases the next step lets
+the mission submit it for execution.
+
 The generated `UpdateMission` method takes the complete proposed `Transitions` array.
 The current host accepts step-only revisions and rejects modifications to a branching
 mission's graph. The high-level step-update helper sends an empty transition array, so

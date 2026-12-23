@@ -306,7 +306,6 @@ namespace Opc.Ua.Robotics.Tests
             harness.Executor.Gate = gate;
 
             MissionStepDataType step = Step("s1", 1);
-            step.Released = true;
             MissionAdmission admission = harness.Host.SubmitMission(m_context, null, Mission(step));
             try
             {
@@ -399,6 +398,7 @@ namespace Opc.Ua.Robotics.Tests
             {
                 StepId = id,
                 SequenceId = sequence,
+                Released = true,
                 Intent = intent
             };
         }

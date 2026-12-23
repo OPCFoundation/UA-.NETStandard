@@ -1081,6 +1081,21 @@ namespace Opc.Ua.Robotics.Tests
                 });
             Assert.That(admission.Accepted, Is.True);
 
+            MissionObjectState node = FindMissionNode(admission.Operation)!;
+            m_executor.Gate.Release();
+            for (int attempt = 0;
+                attempt < 200 && node.ExecutionState!.Value == ExecutionStateEnum.Executing;
+                attempt++)
+            {
+                await Task.Delay(10).ConfigureAwait(false);
+            }
+            Assert.That(node.ExecutionState!.Value, Is.EqualTo(ExecutionStateEnum.WaitingForRelease));
+            Assert.That(node.CurrentStepId!.Value, Is.Empty);
+            MissionDataType waiting = node.Mission?.Value ??
+                throw new AssertionException("The waiting mission must publish its steps.");
+            Assert.That(waiting.Steps[1].Operation.IsNull, Is.True,
+                "The horizon must not create an operation before the step is released.");
+
             MissionUpdateOutcome update = m_host.UpdateMission(
                 m_context,
                 null,
@@ -1107,11 +1122,10 @@ namespace Opc.Ua.Robotics.Tests
                 Is.EqualTo(MissionUpdateResultEnum.Accepted),
                 update.Message);
 
-            m_executor.Gate.Release(2);
+            m_executor.Gate.Release();
             await WaitForCompletion(admission.Operation).ConfigureAwait(false);
 
-            MissionObjectState? node = FindMissionNode(admission.Operation);
-            MissionDataType published = node?.Mission?.Value is MissionDataType value
+            MissionDataType published = node.Mission?.Value is MissionDataType value
                 ? value
                 : new MissionDataType();
             Assert.Multiple(() =>

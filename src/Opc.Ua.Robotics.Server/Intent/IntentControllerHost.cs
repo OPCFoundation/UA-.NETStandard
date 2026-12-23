@@ -1034,7 +1034,14 @@ namespace Opc.Ua.RobotIntent.Server
                 }
                 entry.ReplaceSteps([.. merged], (int)released);
                 entry.Mission.MissionUpdateId = missionUpdateId;
-                PublishMissionLocked(context, entry);
+                if (entry.State == ExecutionStateEnum.WaitingForRelease)
+                {
+                    StartNextStepLocked(context, entry, sessionId);
+                }
+                else
+                {
+                    PublishMissionLocked(context, entry);
+                }
                 return new MissionUpdateOutcome(MissionUpdateResultEnum.Accepted, null);
             }
         }
@@ -2262,6 +2269,15 @@ namespace Opc.Ua.RobotIntent.Server
                 return MissionAdvanceResult.Exhausted;
             }
 
+            if (!step.Released)
+            {
+                mission.CurrentStepId = string.Empty;
+                mission.CurrentIntentId = string.Empty;
+                PublishMissionLocked(context, mission);
+                SetMissionStateLocked(context, mission, ExecutionStateEnum.WaitingForRelease);
+                return MissionAdvanceResult.WaitingForRelease;
+            }
+
             mission.CurrentStepId = step.StepId ?? string.Empty;
             IntentDataType? stepIntent = step.Intent;
             if (stepIntent == null)
@@ -2303,6 +2319,10 @@ namespace Opc.Ua.RobotIntent.Server
                 return MissionAdvanceResult.Refused;
             }
 
+            if (mission.State == ExecutionStateEnum.WaitingForRelease)
+            {
+                SetMissionStateLocked(context, mission, ExecutionStateEnum.Executing);
+            }
             mission.CurrentIntentId = admission.IntentId;
             stepIntent.IntentId = admission.IntentId;
             if (m_intents.TryGetValue(admission.IntentId, out IntentEntry? entry))
@@ -3713,6 +3733,7 @@ namespace Opc.Ua.RobotIntent.Server
         private enum MissionAdvanceResult
         {
             Started,
+            WaitingForRelease,
             Exhausted,
             Refused
         }

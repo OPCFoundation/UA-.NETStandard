@@ -239,6 +239,7 @@ namespace Opc.Ua.Robotics.Tests
             {
                 StepId = id,
                 SequenceId = sequence,
+                Released = true,
                 Intent = intent
             };
         }
