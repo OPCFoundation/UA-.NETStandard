@@ -369,7 +369,7 @@ namespace Opc.Ua.Server
             {
                 lock (m_lock)
                 {
-                    EndValuePublications();
+                    m_valuePublications.End();
                     foreach (IMonitoredItem monitoredItem in m_items.RemoveAll())
                     {
                         monitoredItem.Dispose();
@@ -848,7 +848,7 @@ namespace Opc.Ua.Server
             // publicly callable method fails fast with Bad_SubscriptionIdInvalid instead of
             // operating on a subscription that is being torn down.
             Volatile.Write(ref m_deleted, 1);
-            EndValuePublications();
+            m_valuePublications.End();
 
             try
             {
@@ -1278,7 +1278,7 @@ namespace Opc.Ua.Server
                     m_subscription.ExecuteNotificationOperation(() =>
                     {
                         m_subscription.Session = m_destinationSession;
-                        m_subscription.EndValuePublications(StatusCodes.BadInvalidState);
+                        m_subscription.m_valuePublications.End(StatusCodes.BadInvalidState);
                     });
                 }
 
@@ -1471,7 +1471,7 @@ namespace Opc.Ua.Server
                         m_diagnostics.RelinkNode(closingSession.Id, default);
                     }
                     Session = null!;
-                    EndValuePublications();
+                    m_valuePublications.End();
                 });
             }
 
@@ -1691,7 +1691,7 @@ namespace Opc.Ua.Server
             lock (m_lock)
             {
                 m_expired = true;
-                EndValuePublications();
+                m_valuePublications.End();
 
                 message = (NotificationMessage)NotificationMessageActivator.Instance.CreateInstance();
                 message.SequenceNumber = m_messageQueue.AssignSequenceNumber();
@@ -1800,7 +1800,7 @@ namespace Opc.Ua.Server
                 Queue<MonitoredItemNotification> datachanges = m_publishDataChanges;
                 Queue<DiagnosticInfo> datachangeDiagnostics = m_publishDataChangeDiagnostics;
                 events.Clear();
-                AdvanceDataChangeOrdinal(null, datachanges.Count);
+                m_valuePublications.AssignMessage(null, datachanges.Count);
                 datachanges.Clear();
                 datachangeDiagnostics.Clear();
 
@@ -2090,7 +2090,7 @@ namespace Opc.Ua.Server
                     }
                 }
                 notificationCount += dataChangeCount;
-                AdvanceDataChangeOrdinal(message, dataChangeCount);
+                m_valuePublications.AssignMessage(message, dataChangeCount);
 
                 var notification = (DataChangeNotification)DataChangeNotificationActivator.Instance.CreateInstance();
                 notification.MonitoredItems = new ArrayOf<MonitoredItemNotification>(
