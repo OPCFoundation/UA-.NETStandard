@@ -3397,6 +3397,22 @@ namespace Opc.Ua.Server
             }
         }
 
+        /// <summary>
+        /// Guards the owner session, the transfer, expiry and refresh flags, and the state of
+        /// the collaborators that have no lock of their own: <see cref="SubscriptionItemTable"/>
+        /// with its <see cref="TriggeringLinkTable"/> and <see cref="MonitoredItemClaims"/>,
+        /// <see cref="PublishingCycle"/>, <see cref="NotificationBatch"/>,
+        /// <see cref="SubscriptionOwnerIdentity"/> and <see cref="SentMessageQueue"/>.
+        /// </summary>
+        /// <remarks>
+        /// <see cref="SubscriptionRegistry"/> records the locks that are taken before this one.
+        /// Taken after it are, in this order, the notification boundary of the session, the lock
+        /// of a monitored item, and the ready intake lock of <see cref="SubscriptionItemTable"/>.
+        /// The lock of <see cref="SubscriptionDiagnosticsRecorder"/> is a leaf that may be taken
+        /// under any of them. A monitored item calls back under its own lock, so what it calls
+        /// (the ready signal, the diagnostics, <see cref="ValuePublicationTracker"/>) must not
+        /// take this lock.
+        /// </remarks>
         private readonly Lock m_lock = new();
         private readonly SubscriptionDiagnosticsRecorder m_diagnostics;
         private readonly IServerInternal m_server;
