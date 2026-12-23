@@ -100,11 +100,11 @@ namespace Opc.Ua.Server.FileSystem
         /// that would create an entry beyond the limit.
         /// </summary>
         /// <param name="path">The provider path of the file.</param>
-        /// <param name="truncate">Whether the provider erases the existing content.</param>
+        /// <param name="mode">Whether the provider keeps, erases or appends to existing content.</param>
         /// <param name="open">Opens the provider stream; the caller owns the stream.</param>
         /// <param name="ct">Cancels waiting for running mutations of the mount.</param>
         public async ValueTask<(ServiceResult Result, FileWriter? Writer)> OpenWriterAsync(
-            string path, bool truncate, Func<ValueTask<Stream>> open, CancellationToken ct)
+            string path, FileWriteMode mode, Func<ValueTask<Stream>> open, CancellationToken ct)
         {
             FileWriter writer;
             if (!IsEnabled)
@@ -134,7 +134,8 @@ namespace Opc.Ua.Server.FileSystem
             try
             {
                 Stream stream = await open().ConfigureAwait(false);
-                SynchronizeLength(writer, stream, truncate);
+                SynchronizeLength(writer, stream, erased: mode == FileWriteMode.Truncate);
+                writer.Position = mode == FileWriteMode.Append ? writer.Length : 0;
             }
             catch
             {
@@ -170,7 +171,22 @@ namespace Opc.Ua.Server.FileSystem
             {
                 return ServiceResult.Good;
             }
-            long length = (stream.CanSeek ? stream.Position : writer.Length) + count;
+            bool canSeek = stream.CanSeek;
+            long end = (canSeek ? stream.Position : writer.Position) + count;
+            ServiceResult result = await ExtendAsync(writer, end, ct).ConfigureAwait(false);
+            if (!canSeek && ServiceResult.IsGood(result))
+            {
+                // Also after a failed write, whose position is unknown.
+                writer.Position = end;
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// Reserves the bytes by which a file grows to the given length, if it grows.
+        /// </summary>
+        private async ValueTask<ServiceResult> ExtendAsync(FileWriter writer, long length, CancellationToken ct)
+        {
             if (length <= writer.Length)
             {
                 return ServiceResult.Good;
@@ -736,6 +752,12 @@ namespace Opc.Ua.Server.FileSystem
             /// Guarded by the lock of the quota.
             /// </summary>
             public bool Held { get; set; }
+
+            /// <summary>
+            /// Gets or sets where the next write starts in a stream that cannot seek. Only the
+            /// operation that owns the stream uses it.
+            /// </summary>
+            public long Position { get; set; }
 
             /// <summary>
             /// Gets or sets the length counted for the file.

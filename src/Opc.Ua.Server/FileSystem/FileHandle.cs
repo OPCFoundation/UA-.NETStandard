@@ -289,7 +289,7 @@ namespace Opc.Ua.Server.FileSystem
                 {
                     (error, pending.Writer) = await StorageQuota.OpenWriterAsync(
                         ProviderPath,
-                        (mode & 4) != 0,
+                        GetWriteMode(mode),
                         async () => stream = await OpenProviderAsync(mode, linked.Token).ConfigureAwait(false),
                         linked.Token).ConfigureAwait(false);
                     if (ServiceResult.IsBad(error))

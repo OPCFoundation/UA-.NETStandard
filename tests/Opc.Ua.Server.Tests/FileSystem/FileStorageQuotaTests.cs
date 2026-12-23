@@ -644,6 +644,66 @@ namespace Opc.Ua.Server.Tests.FileSystem
             Assert.That(refused.StatusCode, Is.EqualTo(StatusCodes.BadResourceUnavailable));
         }
 
+        /// <summary>
+        /// Overwriting existing content adds no bytes when the provider's stream cannot seek; only
+        /// what is written beyond the end of the file counts.
+        /// </summary>
+        [Test]
+        public async Task OverwriteOfAStreamThatCannotSeekAddsNoBytesAsync()
+        {
+            m_manager.MaxFileSize = 1000;
+            m_manager.MaxTotalBytes = 1000;
+            using var stream = new ForwardOnlyStream();
+            m_provider.Setup(p => p.OpenWriteAsync(
+                    "a/x.bin", FileWriteMode.OpenOrCreate, It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask<Stream>(stream));
+            FileObjectState file = CreateFile("a/x.bin");
+
+            uint handle = await OpenAsync(file, 0x02).ConfigureAwait(false);
+            ServiceResult first = await WriteAsync(file, handle, 400).ConfigureAwait(false);
+            ServiceResult tooMuch = await WriteAsync(file, handle, 601).ConfigureAwait(false);
+            ServiceResult second = await WriteAsync(file, handle, 600).ConfigureAwait(false);
+            ServiceResult beyond = await WriteAsync(file, handle, 1).ConfigureAwait(false);
+            await CloseAsync(file, handle).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(first.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(tooMuch.StatusCode, Is.EqualTo(StatusCodes.BadResourceUnavailable));
+                Assert.That(second.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(beyond.StatusCode, Is.EqualTo(StatusCodes.BadResourceUnavailable));
+            });
+        }
+
+        /// <summary>
+        /// Appending counts on top of the existing content when the provider's stream cannot seek.
+        /// </summary>
+        [Test]
+        public async Task AppendToAStreamThatCannotSeekCountsFromTheEndAsync()
+        {
+            m_manager.MaxFileSize = 1200;
+            using var stream = new ForwardOnlyStream();
+            m_provider.Setup(p => p.OpenWriteAsync(
+                    "a/x.bin", FileWriteMode.Append, It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask<Stream>(stream));
+            FileObjectState file = CreateFile("a/x.bin");
+
+            uint handle = await OpenAsync(file, 0x0A).ConfigureAwait(false);
+            ServiceResult tooMuch = await WriteAsync(file, handle, 201).ConfigureAwait(false);
+            ServiceResult first = await WriteAsync(file, handle, 100).ConfigureAwait(false);
+            ServiceResult second = await WriteAsync(file, handle, 100).ConfigureAwait(false);
+            ServiceResult beyond = await WriteAsync(file, handle, 1).ConfigureAwait(false);
+            await CloseAsync(file, handle).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(tooMuch.StatusCode, Is.EqualTo(StatusCodes.BadResourceUnavailable));
+                Assert.That(first.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(second.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(beyond.StatusCode, Is.EqualTo(StatusCodes.BadResourceUnavailable));
+            });
+        }
+
         private void ForwardToPhysicalProvider()
         {
             m_provider.SetupGet(p => p.MountName).Returns("Quota");
@@ -812,7 +872,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
         }
 
         /// <summary>
-        /// A memory stream that cannot seek.
+        /// A write stream that cannot seek and does not reveal its length.
         /// </summary>
         private sealed class ForwardOnlyStream : MemoryStream
         {
