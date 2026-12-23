@@ -72,7 +72,10 @@ namespace Opc.Ua.MachineTool.Server
                 AllowMoveOrCopy = options.AllowMoveOrCopy,
                 AllowAnonymousWrite = options.AllowAnonymousWrite,
                 MaxEntries = options.MaxEntries,
-                MaxDepth = options.MaxDepth
+                MaxDepth = options.MaxDepth,
+                MaxFileSize = options.MaxFileSize,
+                MaxTotalBytes = options.MaxTotalBytes,
+                MaxTotalEntries = options.MaxTotalEntries
             };
             return this;
         }
