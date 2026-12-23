@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Server.Tests.NodeManager;
 
 namespace Opc.Ua.Server.Tests
@@ -282,9 +283,10 @@ namespace Opc.Ua.Server.Tests
                     return new(release.Task);
                 }),
                 discardOldest: discardOldest);
-            var subscription = new Mock<ISubscription>();
-            Mock<ISubscriptionPublishPipeline> pipeline = subscription.As<ISubscriptionPublishPipeline>();
-            item.SubscriptionCallback = subscription.Object;
+            // items report the overflow only to a subscription the server runs.
+            using Session session = TestSessions.Create(m_server.Object);
+            using var subscription = new Subscription(m_server.Object, session, 2, 1000, 10, 5, 0, 0, true, 10);
+            item.SubscriptionCallback = subscription;
             item.QueueValue(Raw(500), ServiceResult.Good);
             item.QueueValue(Raw(1500), ServiceResult.Good);
             await reading.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
@@ -306,7 +308,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(
                 values.FindAll(v => v.StatusCode.Overflow).Select(v => v.SourceTimestamp),
                 Is.EqualTo(new[] { s_start.AddMilliseconds(overflow * 1000) }));
-            pipeline.Verify(value => value.QueueOverflowHandler(), Times.Exactly(15));
+            Assert.That(subscription.Diagnostics.MonitoringQueueOverflowCount, Is.EqualTo(15u));
         }
 
         /// <summary>
