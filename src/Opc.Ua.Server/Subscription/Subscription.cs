@@ -95,8 +95,7 @@ namespace Opc.Ua.Server
         {
             Id = subscriptionId;
             Session = session ?? throw new ArgumentNullException(nameof(session));
-            m_notificationSession = session;
-            m_notificationAuthorization = NotificationAuthorization.Capture(session);
+            m_notificationEpoch = NotificationEpoch.Capture(session);
             m_owner = new SubscriptionOwnerIdentity(session);
             m_server = server ?? throw new ArgumentNullException(nameof(server));
             m_logger = server.Telemetry.CreateLogger<Subscription>();
@@ -1492,13 +1491,8 @@ namespace Opc.Ua.Server
                 return;
             }
 
-            NotificationAuthorization? authorization = NotificationAuthorization.Capture(session);
-            bool sameSession = ReferenceEquals(m_notificationSession, session);
-            bool sameAuthorization = ReferenceEquals(m_notificationAuthorization, authorization) ||
-                (m_notificationAuthorization != null &&
-                    authorization != null &&
-                    m_notificationAuthorization.IsEquivalentTo(authorization, sameSession));
-            if (m_notificationSession != null && !sameAuthorization)
+            var epoch = NotificationEpoch.Capture(session);
+            if (m_notificationEpoch.IsReplacedBy(epoch))
             {
                 m_messageQueue.InvalidateAuthorization();
                 foreach (IMonitoredItem item in m_items.Items)
@@ -1507,8 +1501,7 @@ namespace Opc.Ua.Server
                 }
                 m_diagnostics.SetUnacknowledgedMessageCount(0);
             }
-            m_notificationSession = session;
-            m_notificationAuthorization = authorization;
+            m_notificationEpoch = epoch;
         }
 
         /// <summary>
@@ -3631,11 +3624,8 @@ namespace Opc.Ua.Server
         private uint m_maxNotificationsPerPublish;
         private readonly SentMessageQueue m_messageQueue;
 
-        /// <summary>The Session whose notification epoch the retained messages belong to.</summary>
-        private ISession? m_notificationSession;
-
-        /// <summary>The authorization epoch of the retained messages.</summary>
-        private NotificationAuthorization? m_notificationAuthorization;
+        /// <summary>The epoch the retained messages belong to.</summary>
+        private NotificationEpoch m_notificationEpoch;
         private readonly List<NotificationMessage> m_publishMessages = [];
         private readonly List<RentedNotificationArrays> m_publishRentedItemArrays = [];
         private readonly Queue<QueuedEvent> m_publishEvents = new();
