@@ -56,21 +56,20 @@ namespace Opc.Ua.XRegistry.Server
         /// Materializes the federated resource proxy with its <c>ExternalReference</c>,
         /// <c>ResourceUrl</c> and trusted origin metadata after provider verification.
         /// </summary>
-        /// <param name="externalReferences">External reference sink (unused).</param>
+        /// <param name="activation">The activation.</param>
         /// <param name="cancellationToken">Cancels address-space creation.</param>
         /// <exception cref="ServiceResultException">
         /// The provider cannot verify the configured logical Resource.
         /// </exception>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        private async ValueTask InitializeProxyAsync(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
             await m_operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
                 await XRegistryNodeManagerStartup.RunAsync(
-                    externalReferences,
                     InitializeAddressSpaceAsync,
                     DeleteProxyAsync,
                     cancellationToken).ConfigureAwait(false);
@@ -149,16 +148,13 @@ namespace Opc.Ua.XRegistry.Server
         /// Loads the source-generated xRegistry companion model. The model is compiled into the
         /// assembly by the OPC UA model source generator, so no NodeSet2 XML is parsed at runtime.
         /// </summary>
-        /// <param name="context">The system context.</param>
-        /// <param name="cancellationToken">Cancels model loading.</param>
-        /// <returns>The predefined nodes of the xRegistry base model.</returns>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
+        /// <param name="definition">The definition builder.</param>
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            return new ValueTask<NodeStateCollection>(
-                new NodeStateCollection().AddOpcUaXRegistry(context));
+            base.DefineAddressSpace(definition);
+            definition
+                .AddNodes(static context => new NodeStateCollection().AddOpcUaXRegistry(context))
+                .Configure(InitializeProxyAsync);
         }
 
         /// <inheritdoc/>
@@ -178,7 +174,6 @@ namespace Opc.Ua.XRegistry.Server
         }
 
         private async ValueTask InitializeAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
             CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -194,8 +189,6 @@ namespace Opc.Ua.XRegistry.Server
                 cancellationToken.ThrowIfCancellationRequested();
                 Server.ServerUris.GetIndexOrAppend(m_target!.ServerUri);
             }
-            await base.CreateAddressSpaceAsync(externalReferences, cancellationToken)
-                .ConfigureAwait(false);
 
             if (!m_publishProxy)
             {
@@ -230,7 +223,7 @@ namespace Opc.Ua.XRegistry.Server
             proxy.Format!.Value = m_federatedFormat;
             proxy.Epoch!.Value = 1;
 
-            await AddPredefinedNodeAsync(proxy, cancellationToken)
+            await AddressSpace.AddNodeAsync(proxy, cancellationToken)
                 .ConfigureAwait(false);
             m_proxy = proxy;
         }

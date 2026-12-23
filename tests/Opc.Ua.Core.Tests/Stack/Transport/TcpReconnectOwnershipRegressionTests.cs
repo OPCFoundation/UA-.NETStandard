@@ -107,6 +107,84 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         }
 
         /// <summary>
+        /// Verifies that the Error message held back or still being sent on the dropped transport does
+        /// not postpone the close of the transport that replaced it: once the channel is gone, the
+        /// listener does not count that socket.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ErrorMessageOfTheDroppedTransportDoesNotHoldTheNewOneOpenAsync(bool delayElapsed)
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var context = ServiceMessageContext.Create(telemetry);
+            var buffers = new BufferManager("reconnect-error", 65536, telemetry);
+            var time = new FakeTimeProvider();
+            var second = TimeSpan.FromSeconds(1);
+            var quotas = new ChannelQuotas(context)
+            {
+                TransportErrorDelay = new TransportErrorDelay(second, second, time)
+            };
+            var listener = new Mock<ITcpChannelListener>();
+            listener.SetupGet(value => value.EndpointUrl).Returns(new Uri("opc.tcp://localhost:4840"));
+
+            // The peer does not read from the dropped transport, so its send never completes.
+            TaskCompletionSource<bool> errorSent = Signal();
+            TaskCompletionSource<bool> blocked = Signal();
+            int droppedCloses = 0;
+            var dropped = new Mock<IUaSCByteTransport>();
+            dropped.Setup(value => value.Close()).Callback(() => Interlocked.Increment(ref droppedCloses));
+            dropped.Setup(value => value.SendChunkAsync(It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>()))
+                .Returns((ReadOnlyMemory<byte> _, CancellationToken _) =>
+                {
+                    errorSent.TrySetResult(true);
+                    return new ValueTask(blocked.Task);
+                });
+            int closes = 0;
+            var transport = new Mock<IUaSCByteTransport>();
+            transport.Setup(value => value.Close()).Callback(() => Interlocked.Increment(ref closes));
+
+            using var target = new HandoffChannel(listener.Object, buffers, quotas, telemetry);
+            using var temporary = new HandoffChannel(listener.Object, buffers, quotas, telemetry);
+            target.Attach(1, dropped.Object);
+            target.CurrentState = TcpChannelState.Open;
+            temporary.Attach(2, transport.Object);
+            temporary.CurrentState = TcpChannelState.Opening;
+            listener.Setup(value => value.ReconnectToExistingChannel(
+                    temporary, transport.Object, 77, 5, 1, It.IsAny<Certificate>(),
+                    It.IsAny<ChannelToken>(), It.IsAny<OpenSecureChannelRequest>()))
+                .Callback<TcpListenerChannel, IUaSCByteTransport, uint, uint, uint, Certificate, ChannelToken, OpenSecureChannelRequest>(
+                    (_, adopted, requestId, sequence, _, certificate, token, request) =>
+                        target.Reconnect(adopted, requestId, sequence, certificate, token, request))
+                .Returns(true);
+            try
+            {
+                byte[] hello = buffers.TakeBuffer(8, "unexpected-hello");
+                BitConverter.GetBytes(TcpMessageType.Hello).CopyTo(hello, 0);
+                BitConverter.GetBytes(8).CopyTo(hello, 4);
+                await target.FeedAsync(new ArraySegment<byte>(hello, 0, 8)).ConfigureAwait(false);
+                Assert.That(target.CurrentState, Is.EqualTo(TcpChannelState.Faulted));
+                if (delayElapsed)
+                {
+                    time.Advance(second);
+                    await errorSent.Task.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                }
+
+                await temporary.FeedAsync(CreateRenewChunk(buffers, context)).ConfigureAwait(false);
+                Assert.That(target.CurrentState, Is.EqualTo(TcpChannelState.Open));
+                Assert.That(droppedCloses, Is.EqualTo(1));
+                Assert.That(closes, Is.Zero);
+
+                target.Dispose();
+                Assert.That(closes, Is.EqualTo(1), "The new transport closes at once.");
+                Assert.That(errorSent.Task.IsCompleted, Is.EqualTo(delayElapsed));
+            }
+            finally
+            {
+                blocked.TrySetResult(true);
+            }
+        }
+
+        /// <summary>
         /// Verifies a replacement receive loop starts immediately and ignores the previous transport's late failure.
         /// </summary>
         [Test]

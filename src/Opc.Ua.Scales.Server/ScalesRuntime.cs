@@ -447,7 +447,7 @@ namespace Opc.Ua.Scales.Server
                         NamespaceIndices,
                         m_options,
                         Register,
-                        (nodeId, ct) => Manager.DeleteNodeAsync(Manager.SystemContext, nodeId, ct),
+                        (nodeId, ct) => Manager.AddressSpace.RemoveNodeAsync(nodeId, ct),
                         Manager.Server.TypeTree.IsTypeOf,
                         m_lockService,
                         m_scalesLogger,
@@ -575,7 +575,7 @@ namespace Opc.Ua.Scales.Server
             {
                 throw new ObjectDisposedException(nameof(ScalesRuntime));
             }
-            Manager.AddNode(node);
+            Manager.AddressSpace.AddNode(node);
         }
 
         /// <summary>
@@ -599,7 +599,7 @@ namespace Opc.Ua.Scales.Server
                     // notifier before a client can subscribe to it.
                     node.EventNotifier |= EventNotifiers.SubscribeToEvents;
                     WireNestedNotifiers(node, node);
-                    await Manager.AddPredefinedNodeAsync(node, cancellationToken).ConfigureAwait(false);
+                    await Manager.AddressSpace.AddNodeAsync(node, cancellationToken).ConfigureAwait(false);
                     await Manager.RegisterRootNotifierAsync(node, cancellationToken).ConfigureAwait(false);
                     if (PublishedForTest != null)
                     {
@@ -651,7 +651,7 @@ namespace Opc.Ua.Scales.Server
                 // same NodeId that belongs to someone else is left alone.
                 if (ReferenceEquals(Manager.FindPredefinedNode(node.NodeId), node))
                 {
-                    await Manager.DeleteNodeAsync(Manager.SystemContext, node.NodeId, CancellationToken.None)
+                    await Manager.AddressSpace.RemoveNodeAsync(node.NodeId, CancellationToken.None)
                         .ConfigureAwait(false);
                 }
             }

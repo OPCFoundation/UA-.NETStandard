@@ -692,32 +692,30 @@ namespace Opc.Ua.Di.Tests
             IServerInternal server, ApplicationConfiguration configuration, DeviceObservations observations) :
             FluentNodeManagerBase(server, configuration, NamespacesFor(observations))
         {
-            protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-                ISystemContext context, CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+            {
+                base.DefineAddressSpace(definition);
+                definition.AddNodes(CreatePredefinedNodes);
+                definition.Configure(ConfigureRemoteDeviceAsync);
+            }
+
+            private static NodeStateCollection CreatePredefinedNodes(ISystemContext context)
             {
                 var nodes = new NodeStateCollection();
                 nodes.AddOpcUaXRegistry(context);
                 nodes.AddOpcUaOpenUsd(context);
-                return new ValueTask<NodeStateCollection>(nodes);
+                return nodes;
             }
 
-            public override async ValueTask CreateAddressSpaceAsync(
-                IDictionary<NodeId, IList<IReference>> externalReferences,
-                CancellationToken cancellationToken = default)
+            private async ValueTask ConfigureRemoteDeviceAsync(
+                AddressSpaceActivationContext activation,
+                CancellationToken cancellationToken)
             {
-                await LoadPredefinedNodesAsync(SystemContext, externalReferences, cancellationToken)
-                    .ConfigureAwait(false);
                 ushort ns = (ushort)Server.NamespaceUris.GetIndex(OpenUsd.Namespaces.OpenUSD);
                 OpenUsdRootState root = SystemContext.CreateInstanceOfOpenUsdRootType(
                     null!, new QualifiedName("OpenUSD", ns));
                 root.NodeId = new NodeId("FederationRoot", ns);
                 root.AddReference(Ua.ReferenceTypeIds.HasComponent, true, Ua.ObjectIds.Server);
-                if (!externalReferences.TryGetValue(Ua.ObjectIds.Server, out IList<IReference>? references))
-                {
-                    references = new List<IReference>();
-                    externalReferences.Add(Ua.ObjectIds.Server, references);
-                }
-                references.Add(new NodeStateReference(Ua.ReferenceTypeIds.HasComponent, false, root.NodeId));
                 FolderState registry = root.Representations ??
                     root.CreateOrReplaceRepresentations(SystemContext, null!);
                 FolderState stages = root.Stages ?? root.CreateOrReplaceStages(SystemContext, null!);
@@ -746,7 +744,7 @@ namespace Opc.Ua.Di.Tests
                     await AddOwnerAsync("Other", stage, registry, ns, selected: false, cancellationToken)
                         .ConfigureAwait(false);
                 }
-                await AddPredefinedNodeAsync(root, cancellationToken).ConfigureAwait(false);
+                await activation.Editor.AddNodeAsync(root, cancellationToken).ConfigureAwait(false);
             }
 
             public override async ValueTask ReadAsync(
@@ -791,7 +789,7 @@ namespace Opc.Ua.Di.Tests
                         return ServiceResult.Good;
                     };
                 }
-                await AddPredefinedNodeAsync(type, ct).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(type, ct).ConfigureAwait(false);
             }
 
             private async Task AddDescriptorAsync(
@@ -909,7 +907,7 @@ namespace Opc.Ua.Di.Tests
                     }
                 }
                 rep.RegisterInDiscovery(registry);
-                await AddPredefinedNodeAsync(site, ct).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(site, ct).ConfigureAwait(false);
             }
 
             private async Task AddOwnerAsync(
@@ -954,7 +952,7 @@ namespace Opc.Ua.Di.Tests
                 owner.AddChild(signal);
                 if (selected && observations.Scenario == "missing representation")
                 {
-                    await AddPredefinedNodeAsync(owner, ct).ConfigureAwait(false);
+                    await AddressSpace.AddNodeAsync(owner, ct).ConfigureAwait(false);
                     return;
                 }
                 string prim = "/" + name;
@@ -1005,7 +1003,7 @@ namespace Opc.Ua.Di.Tests
                     }
                     alternative.RegisterInDiscovery(registry);
                 }
-                await AddPredefinedNodeAsync(owner, ct).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(owner, ct).ConfigureAwait(false);
             }
         }
     }

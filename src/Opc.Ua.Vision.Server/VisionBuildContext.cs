@@ -153,15 +153,16 @@ namespace Opc.Ua.Vision.Server
                 NormalizeInstanceMetadata(node);
                 if (Manager.FindPredefinedNode<NodeState>(node.NodeId) == null)
                 {
-                    await Manager.AddPredefinedNodeAsync(node, cancellationToken).ConfigureAwait(false);
+                    await Manager.AddressSpace.AddNodeAsync(node, cancellationToken).ConfigureAwait(false);
                 }
             }
             foreach ((VisionSensorState sensor, NodeId frameId, NodeId referenceTypeId) in m_pendingMounts)
             {
                 if (Manager.FindPredefinedNode<CoordinateFrameState>(frameId) != null)
                 {
-                    await Manager.AddReferenceFromNodeAsync(
-                        sensor, frameId, referenceTypeId, isInverse: true, cancellationToken).ConfigureAwait(false);
+                    await Manager.AddressSpace.AddReferenceAsync(
+                        frameId, referenceTypeId, isInverse: true, sensor.NodeId, cancellationToken)
+                        .ConfigureAwait(false);
                 }
             }
             m_pendingMounts.Clear();

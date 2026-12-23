@@ -383,7 +383,9 @@ namespace Opc.Ua.Machinery.Server.Results
                 slot.AttachFile(file);
                 m_transfer.AddChild(file);
             }
-            await m_manager.AddPredefinedNodeAsync(file, cancellationToken).ConfigureAwait(false);
+            await m_manager.AddressSpace.AddNodeAsync(
+                file, new AddNodeOptions { EmitModelChange = false }, cancellationToken)
+                .ConfigureAwait(false);
         }
 
         /// <summary>

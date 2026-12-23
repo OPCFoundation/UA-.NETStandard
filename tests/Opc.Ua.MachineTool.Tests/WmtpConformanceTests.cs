@@ -305,8 +305,7 @@ namespace Opc.Ua.MachineTool.Tests
                 .ConfigureAwait(false);
             Assert.That((await connection.ReadAsync().ConfigureAwait(false)).Profiles,
                 Does.Contain(kPrefix + "WMTPBasicServerFacet"));
-            await fixture.Context.Manager.DeleteNodeAsync(
-                fixture.Context.Manager.SystemContext, peripheral.NodeId, CancellationToken.None).ConfigureAwait(false);
+            await fixture.Context.Manager.AddressSpace.RemoveNodeAsync(peripheral.NodeId, CancellationToken.None).ConfigureAwait(false);
             Assert.That(peripheral.ServerProfiles.IsEmpty, Is.True);
             Assert.That((await connection.ReadAsync().ConfigureAwait(false)).Profiles, Is.Empty);
         }

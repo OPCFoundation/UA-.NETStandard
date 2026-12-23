@@ -671,10 +671,9 @@ namespace Robotics
             foreach (OpenUsdLiveBindingState binding in bindings)
             {
                 runtime.Representation.RemoveChild(binding);
-                _ = await Manager.AddNodeAsync(
-                    SystemContext,
-                    runtime.Representation.NodeId,
+                _ = await Manager.AddressSpace.AddNodeAsync(
                     binding,
+                    new AddNodeOptions { ParentId = runtime.Representation.NodeId, NodeIds = NodeIdAssignment.Assign },
                     context.CancellationToken).ConfigureAwait(false);
             }
         }

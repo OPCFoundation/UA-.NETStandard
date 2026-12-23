@@ -53,7 +53,6 @@ namespace Opc.Ua.Server.FileSystem
             Provider = provider ?? throw new ArgumentNullException(nameof(provider));
             SystemContext.SystemHandle = this;
 
-            NamespaceUris = [BuildNamespaceUri(provider)];
             NamespaceIndex = base.NamespaceIndex;
         }
 
@@ -316,23 +315,24 @@ namespace Opc.Ua.Server.FileSystem
         }
 
         /// <inheritdoc/>
-        public override ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
-            lock (m_lock)
+            base.DefineAddressSpace(definition);
+            // The mount root is virtual: only the FileSystem object's forward
+            // reference to it is published.
+            definition.Configure((activation, _) =>
             {
-                if (!externalReferences.TryGetValue(ObjectIds.FileSystem,
-                    out IList<IReference>? references))
+                lock (m_lock)
                 {
-                    externalReferences[ObjectIds.FileSystem] = references = [];
+                    AddExternalReference(
+                        ObjectIds.FileSystem,
+                        ReferenceTypeIds.HasComponent,
+                        false,
+                        FileSystemNodeId.BuildRoot(NamespaceIndex),
+                        activation.ExternalReferences);
                 }
-                NodeId rootId = FileSystemNodeId.BuildRoot(NamespaceIndex);
-                references.Add(new NodeStateReference(
-                    ReferenceTypeIds.HasComponent, false, rootId));
-            }
-
-            return default;
+                return default;
+            });
         }
 
         /// <inheritdoc/>

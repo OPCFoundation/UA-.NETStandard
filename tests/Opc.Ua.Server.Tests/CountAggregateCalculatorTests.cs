@@ -176,10 +176,11 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Verifies that AnnotationCount counts every supplied annotation value.
+        /// Verifies that AnnotationCount does not count data values, which are not annotations
+        /// (Part 13 §5.4.3.20).
         /// </summary>
         [Test]
-        public void AnnotationCountReturnsCountOfAllValues()
+        public void AnnotationCountDoesNotCountDataValues()
         {
             var startTime = new DateTimeUtc(2024, 1, 1, 0, 0, 0);
             DateTimeUtc firstValueTime = startTime.AddMilliseconds(500);
@@ -194,14 +195,14 @@ namespace Opc.Ua.Server.Tests
             Assert.That(result.IsNull, Is.False);
             Assert.That(result.WrappedValue.IsNull, Is.False);
             int count = (int)(double)result.WrappedValue.ConvertToDouble();
-            Assert.That(count, Is.GreaterThan(0));
+            Assert.That(count, Is.Zero);
         }
 
         /// <summary>
-        /// Verifies that AnnotationCount includes values with bad quality.
+        /// Verifies that AnnotationCount does not count data values whatever their quality.
         /// </summary>
         [Test]
-        public void AnnotationCountIncludesBadValues()
+        public void AnnotationCountIgnoresQualityOfDataValues()
         {
             var startTime = new DateTimeUtc(2024, 1, 1, 0, 0, 0);
             DateTimeUtc firstValueTime = startTime.AddMilliseconds(500);
@@ -231,7 +232,8 @@ namespace Opc.Ua.Server.Tests
             Assert.That(countResult.IsNull, Is.False);
             int annotationCount = (int)(double)annotationResult.WrappedValue.ConvertToDouble();
             int goodCount = (int)(double)countResult.WrappedValue.ConvertToDouble();
-            Assert.That(annotationCount, Is.GreaterThanOrEqualTo(goodCount));
+            Assert.That(annotationCount, Is.Zero);
+            Assert.That(goodCount, Is.EqualTo(4));
         }
 
         /// <summary>

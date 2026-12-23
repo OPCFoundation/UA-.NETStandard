@@ -232,7 +232,7 @@ namespace Opc.Ua.AI.Server
                 InferenceModelIdentity identity = target.CopyIdentity();
                 string browseName = FormattableString.Invariant($"AnsweringModel_{m_answeringModels.Count + 1}");
                 ModelState node = CreateModel(target.Model, browseName, identity);
-                AddPredefinedNodeSynchronously(node);
+                AddressSpace.AddNode(node, new AddNodeOptions { EmitModelChange = false });
 
                 model = new RetainedInferenceModel(deploymentNodeId, target.DeploymentId, node.NodeId, identity);
                 m_answeringModels.Add(key, model);

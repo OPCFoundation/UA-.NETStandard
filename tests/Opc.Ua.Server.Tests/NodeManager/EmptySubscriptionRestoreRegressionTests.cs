@@ -85,7 +85,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 IList<ISubscription> subscriptions = manager.GetSubscriptions();
                 Assert.That(subscriptions, Has.Count.EqualTo(1));
                 ISubscription subscription = subscriptions[0];
-                IStoredSubscription persisted = subscription.ToStorableSubscription();
+                IStoredSubscription persisted = ((Subscription)subscription).ToStorableSubscription();
                 Assert.Multiple(() =>
                 {
                     Assert.That(subscription.Id, Is.EqualTo(41));

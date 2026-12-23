@@ -87,7 +87,7 @@ namespace Robotics
                 AllowReadOnlyAssetCalls(assets);
 
                 SystemContext.AssignInstanceChildNodeIds(root);
-                await Manager.AddPredefinedNodeAsync(root, cancellationToken)
+                await Manager.AddressSpace.AddNodeAsync(root, cancellationToken)
                     .ConfigureAwait(false);
 
                 m_openUsdRoot = root;

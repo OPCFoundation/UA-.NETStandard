@@ -47,7 +47,7 @@ namespace Opc.Ua.Server
                     }
                     if (AttributeId != Attributes.Value ||
                         AggregateFilter != null ||
-                        m_subscription is not Subscription subscription)
+                        Subscription.Resolve(m_subscription) is not { } subscription)
                     {
                         throw new NotSupportedException(
                             "Final-value observation requires a non-aggregate Value item " +

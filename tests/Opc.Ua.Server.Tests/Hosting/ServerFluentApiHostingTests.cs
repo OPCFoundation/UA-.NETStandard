@@ -217,7 +217,7 @@ namespace Opc.Ua.Server.Tests.Hosting
         /// hooks.
         /// </summary>
         [Test]
-        public void AddSessionAndSubscriptionManagersFeedStandardServerHooks()
+        public async Task AddSessionAndSubscriptionManagersFeedStandardServerHooksAsync()
         {
             var sessionServer = new Mock<IServerInternal>();
             sessionServer.SetupGet(s => s.Telemetry).Returns(NUnitTelemetryContext.Create(isServer: true));
@@ -225,16 +225,21 @@ namespace Opc.Ua.Server.Tests.Hosting
             using var sessionManager = new SessionManager(
                 sessionServer.Object,
                 new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() });
-            Mock<ISubscriptionManager> subscriptionManager = new(MockBehavior.Strict);
+            using var subscriptionManager = new SubscriptionManager(
+                sessionServer.Object,
+                new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() });
             using ServiceProvider sp = CreateServerBuilder()
                 .AddSessionManager((_, _, _) => sessionManager)
-                .AddSubscriptionManager((_, _, _) => subscriptionManager.Object)
+                .AddSubscriptionManager((_, _, _) => subscriptionManager)
                 .Services.BuildServiceProvider();
 
             using StandardServer server = CreateServer(sp);
 
             Assert.That(InvokeProtected(server, "CreateSessionManager"), Is.SameAs(sessionManager));
-            Assert.That(InvokeProtected(server, "CreateSubscriptionManager"), Is.SameAs(subscriptionManager.Object));
+            (SubscriptionManager created, _) = await server.ComponentResolver.CreateSubscriptionManagerAsync(
+                Mock.Of<IServerInternal>(),
+                new ApplicationConfiguration()).ConfigureAwait(false);
+            Assert.That(created, Is.SameAs(subscriptionManager));
         }
 
         /// <summary>
@@ -1006,8 +1011,7 @@ namespace Opc.Ua.Server.Tests.Hosting
                 Throws.ArgumentNullException);
             Assert.That(() => ((IOpcUaServerBuilder)null!).AddSessionManager((_, _, _) => null!),
                 Throws.ArgumentNullException);
-            Assert.That(() => ((IOpcUaServerBuilder)null!).AddSubscriptionManager(
-                    (_, _, _) => Mock.Of<ISubscriptionManager>()),
+            Assert.That(() => ((IOpcUaServerBuilder)null!).AddSubscriptionManager((_, _, _) => null!),
                 Throws.ArgumentNullException);
             Assert.That(() => ((IOpcUaServerBuilder)null!).AddHistorian(historian.Object),
                 Throws.ArgumentNullException);
@@ -1121,7 +1125,7 @@ namespace Opc.Ua.Server.Tests.Hosting
 
         private static IMonitoredItemQueueFactory CreateQueueFactory(StandardServer server)
         {
-            return server.CreateMonitoredItemQueueFactory(
+            return server.ComponentResolver.CreateMonitoredItemQueueFactory(
                 Mock.Of<IServerInternal>(), new ApplicationConfiguration(), out _);
         }
 
@@ -1130,9 +1134,13 @@ namespace Opc.Ua.Server.Tests.Hosting
             string methodName,
             IServerInternal? serverInternal = null)
         {
+            // the component resolvers live on the server's component resolver, the
+            // startup hooks on the server.
+            bool resolver = methodName.StartsWith("Create", StringComparison.Ordinal);
+            object target = resolver ? server.ComponentResolver : server;
             // the overload with the fewest parameters; a trailing out parameter
             // (the ownership of the created component) is passed a placeholder.
-            MethodInfo method = typeof(StandardServer)
+            MethodInfo method = (resolver ? typeof(ServerComponentResolver) : typeof(StandardServer))
                 .GetMethods(BindingFlags.Instance | BindingFlags.NonPublic)
                 .Where(candidate => candidate.Name == methodName)
                 .OrderBy(candidate => candidate.GetParameters().Length)
@@ -1140,12 +1148,12 @@ namespace Opc.Ua.Server.Tests.Hosting
                 throw new InvalidOperationException("Protected method not found.");
             if (methodName == "OnNodeManagerStarted")
             {
-                return method.Invoke(server, [serverInternal]);
+                return method.Invoke(target, [serverInternal]);
             }
             object?[] arguments = method.GetParameters().Length == 3
                 ? [serverInternal ?? Mock.Of<IServerInternal>(), new ApplicationConfiguration(), false]
                 : [serverInternal ?? Mock.Of<IServerInternal>(), new ApplicationConfiguration()];
-            return method.Invoke(server, arguments);
+            return method.Invoke(target, arguments);
         }
 
         /// <summary>
@@ -1484,9 +1492,15 @@ namespace Opc.Ua.Server.Tests.Hosting
             /// <summary>
             /// Creates and registers the historizing double variable with current-read and history-read access.
             /// </summary>
-            public override async ValueTask CreateAddressSpaceAsync(
-                IDictionary<NodeId, IList<IReference>> externalReferences,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+            {
+                base.DefineAddressSpace(definition);
+                definition.Configure(AddHistorizedVariableAsync);
+            }
+
+            private async ValueTask AddHistorizedVariableAsync(
+                AddressSpaceActivationContext activation,
+                CancellationToken cancellationToken)
             {
                 var variable = new BaseDataVariableState(null);
                 variable.CreateAsPredefinedNode(SystemContext, cancellationToken);
@@ -1502,11 +1516,7 @@ namespace Opc.Ua.Server.Tests.Hosting
                 variable.Historizing = true;
                 Variable = variable;
 
-                await AddPredefinedNodeAsync(
-                    SystemContext,
-                    variable,
-                    PredefinedNodeRegistration.TopLevel,
-                    cancellationToken).ConfigureAwait(false);
+                await activation.Editor.AddNodeAsync(variable, cancellationToken).ConfigureAwait(false);
             }
         }
 

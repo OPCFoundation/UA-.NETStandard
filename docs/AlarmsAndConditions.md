@@ -176,7 +176,8 @@ alarm* (Part 9 §4.8). The semantics:
 - `SetActiveState(context, true)` — also sets `LatchedState = true`.
 - `SetActiveState(context, false)` — `ActiveState` reflects the real
   process state, but `LatchedState` stays `true`.
-- `Reset` (server-side method, auto-wired) — clears `LatchedState`.
+- `Reset` (server-side method, auto-wired) — clears `LatchedState` and
+  recalculates `Retain`.
   `Reset` accepts the request only when the alarm is enabled, inactive, and
   acknowledged, and when it is confirmed if `ConfirmedState` is present.
   Otherwise, it returns `Bad_InvalidState`.

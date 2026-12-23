@@ -1366,7 +1366,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                 throw originalFailure;
             };
             Task transition = deleteNode
-                ? manager.DeleteNodeAsync(manager.SystemContext, source.NodeId).AsTask()
+                ? manager.AddressSpace.RemoveNodeAsync(source.NodeId).AsTask()
                 : lifecycle.ReleaseSourceAsync(item).AsTask();
             var independentItem = new Mock<IEventMonitoredItem>();
             independentItem.SetupGet(value => value.Id).Returns(38);
@@ -1840,11 +1840,15 @@ namespace Opc.Ua.Server.Tests.Fluent
                 return SubscribeToEventsAsync(SystemContext, source, item, unsubscribe, null, ct);
             }
 
-            public ValueTask<NodeId> AddPublic(
+            public async ValueTask<NodeId> AddPublic(
                 BaseInstanceState node,
                 CancellationToken cancellationToken = default)
             {
-                return AddNodeAsync(SystemContext, default, node, cancellationToken);
+                NodeState added = await AddressSpace.AddNodeAsync(
+                    node,
+                    new AddNodeOptions { NodeIds = NodeIdAssignment.Assign },
+                    cancellationToken).ConfigureAwait(false);
+                return added.NodeId;
             }
 
             protected override async ValueTask OnSubscribeToEventsAsync(

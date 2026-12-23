@@ -147,8 +147,8 @@ namespace Opc.Ua.AI.Tests
                     var replacement = (ModelState)original.Clone();
                     replacement.DisplayName = new LocalizedText("LocalReplacement");
                     await Assert.ThatAsync(async () =>
-                        await producer.ReplacePredefinedInstanceSubtypeAsync(
-                            producer.SystemContext, original, replacement, null, null, ct),
+                        await producer.AddressSpace.ReplaceInstanceAsync(
+                            original, replacement, cancellationToken: ct),
                         Throws.TypeOf<ServiceResultException>().With.Property(
                             nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadInvalidState));
                     Assert.That(producer.FindPredefinedNode<NodeState>(modelId), Is.SameAs(original));
@@ -157,14 +157,14 @@ namespace Opc.Ua.AI.Tests
                     AssertProducerSlot(host.Lifecycle, slot, fixture.Manager);
 
                     await Assert.ThatAsync(async () =>
-                        await producer.DeleteNodeAsync(producer.SystemContext, modelId, ct),
+                        await producer.AddressSpace.RemoveNodeAsync(modelId, ct),
                         Throws.TypeOf<ServiceResultException>().With.Property(
                             nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadInvalidState));
                     await AssertModelTypeAsync(session, modelId, ct).ConfigureAwait(false);
                     NodeId modelsFolder = await fixture.Client.Operations.ResolveChildAsync(
                         producer.RootId, BrowseNames.Models, ct).ConfigureAwait(false);
                     await Assert.ThatAsync(async () =>
-                        await producer.DeleteNodeAsync(producer.SystemContext, modelsFolder, ct),
+                        await producer.AddressSpace.RemoveNodeAsync(modelsFolder, ct),
                         Throws.TypeOf<ServiceResultException>().With.Property(
                             nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadInvalidState));
                     await AssertModelTypeAsync(session, modelId, ct).ConfigureAwait(false);
@@ -176,8 +176,8 @@ namespace Opc.Ua.AI.Tests
                     AssertIdentity(after!.CopyIdentity(), answer.ModelUsedIdentity);
 
                     hold.Dispose();
-                    await producer.ReplacePredefinedInstanceSubtypeAsync(
-                        producer.SystemContext, original, replacement, null, null, ct).ConfigureAwait(false);
+                    await producer.AddressSpace.ReplaceInstanceAsync(original, replacement, cancellationToken: ct)
+                        .ConfigureAwait(false);
                     Assert.That(producer.FindPredefinedNode<ModelState>(modelId), Is.SameAs(replacement));
                     await AssertModelTypeAsync(session, modelId, ct).ConfigureAwait(false);
                 }

@@ -10,6 +10,7 @@ using Microsoft.Extensions.Logging;
 using Opc.Ua;
 using Opc.Ua.OpenUsd;
 using Opc.Ua.OpenUsd.Server;
+using Opc.Ua.Server;
 using ReferenceTypeIds = Opc.Ua.ReferenceTypeIds;
 
 namespace Robotics.IntentEnabledRobot
@@ -58,7 +59,7 @@ namespace Robotics.IntentEnabledRobot
                 root.AddReference(ReferenceTypeIds.HasComponent, true, Opc.Ua.ObjectIds.Server);
                 UsdAssetDelivery.AttachStageAssets(SystemContext, m_cellStage, ns, servedAssets, "intent-robots");
                 SystemContext.AssignInstanceChildNodeIds(root);
-                await Manager.AddPredefinedNodeAsync(root, cancellationToken).ConfigureAwait(false);
+                await Manager.AddressSpace.AddNodeAsync(root, cancellationToken).ConfigureAwait(false);
 
                 m_openUsdRoot = root;
                 await LinkOpenUsdRootToServerAsync(cancellationToken).ConfigureAwait(false);
@@ -134,10 +135,9 @@ namespace Robotics.IntentEnabledRobot
             foreach (OpenUsdRepresentationState representation in representations)
             {
                 OrganiseRepresentation(representation);
-                _ = await Manager.AddNodeAsync(
-                    SystemContext,
-                    representation.Parent!.NodeId,
+                _ = await Manager.AddressSpace.AddNodeAsync(
                     representation,
+                    new AddNodeOptions { ParentId = representation.Parent!.NodeId, NodeIds = NodeIdAssignment.Assign },
                     cancellationToken).ConfigureAwait(false);
             }
             m_logger.MaterialisedRepresentations(representations.Count, LocationNodes.Count);

@@ -16143,7 +16143,7 @@
             </Column>
             <Column column="1">
              <ItemData role="0" rolename="DisplayRole">
-              <Value type="10" typename="QString" data="ns=10;s=Alarms.AnalogSource"/>
+              <Value type="10" typename="QString" data="ns=10;s=Alarms.RateSource"/>
              </ItemData>
              <ChildRows size="0"/>
             </Column>
@@ -16363,7 +16363,7 @@
             </Column>
             <Column column="1">
              <ItemData role="0" rolename="DisplayRole">
-              <Value type="10" typename="QString" data="ns=10;s=Alarms.AnalogSource"/>
+              <Value type="10" typename="QString" data="ns=10;s=Alarms.RateSource"/>
              </ItemData>
              <ChildRows size="0"/>
             </Column>

@@ -90,7 +90,7 @@ namespace Opc.Ua.Vision.Tests
 
                 NodeId deleted = explicitMount ? frame : sensor;
                 NodeId remaining = explicitMount ? sensor : frame;
-                Assert.That(await nodes.Manager.DeleteNodeAsync(nodes.Manager.SystemContext, deleted, ct)
+                Assert.That(await nodes.Manager.AddressSpace.RemoveNodeAsync(deleted, ct)
                     .ConfigureAwait(false), Is.True);
                 browser.BrowseDirection = explicitMount ? BrowseDirection.Forward : BrowseDirection.Inverse;
                 ArrayOf<ReferenceDescription> afterDeletion = await browser.BrowseAsync(remaining, ct)

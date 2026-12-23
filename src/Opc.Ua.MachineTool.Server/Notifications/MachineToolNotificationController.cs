@@ -97,7 +97,7 @@ namespace Opc.Ua.MachineTool.Server
                 IsAbstract = false,
                 IsPartOfTypeHierarchy = true
             };
-            await m_context.Manager.AddPredefinedNodeAsync(m_messageType, cancellationToken).ConfigureAwait(false);
+            await m_context.Manager.AddressSpace.AddNodeAsync(m_messageType, cancellationToken).ConfigureAwait(false);
             await ApplyAsync(snapshot, cancellationToken).ConfigureAwait(false);
         }
 
@@ -229,7 +229,7 @@ namespace Opc.Ua.MachineTool.Server
                 {
                     foreach (AlertBinding binding in staged)
                     {
-                        await m_context.Manager.AddPredefinedNodeAsync(binding.State, cancellationToken)
+                        await m_context.Manager.AddressSpace.AddNodeAsync(binding.State, cancellationToken)
                             .ConfigureAwait(false);
                     }
                 }
@@ -458,7 +458,7 @@ namespace Opc.Ua.MachineTool.Server
         {
             if (ReferenceEquals(m_context.Manager.FindPredefinedNode(node.NodeId), node))
             {
-                await m_context.Manager.DeleteNodeAsync(m_context.Manager.SystemContext, node.NodeId,
+                await m_context.Manager.AddressSpace.RemoveNodeAsync(node.NodeId,
                     CancellationToken.None).ConfigureAwait(false);
             }
             ReleaseReservations(node);
