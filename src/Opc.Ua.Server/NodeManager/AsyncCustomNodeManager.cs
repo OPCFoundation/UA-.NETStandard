@@ -12951,11 +12951,13 @@ namespace Opc.Ua.Server
                     out grantsSecurityAdmin))
                 {
                     // nothing keeps the values beyond this method: read them into the array of
-                    // the thread. The read copies the entries; the defaults are read after it.
+                    // the thread. The read copies the entries and can run callbacks: the defaults and
+                    // the roles of the user are read after it.
                     values = scratch = t_validationValues ?? new Variant[3];
                     t_validationValues = null;
                     ReadValidationAttributes(systemContext, target, ref values, permissionDefaults);
                     resolvedDefaults = permissionDefaults;
+                    grantedRoleIds = null;
                 }
             }
 

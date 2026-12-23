@@ -155,6 +155,28 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// A permission callback may revoke a role of the user: the check uses the roles after it.
+        /// </summary>
+        [Test]
+        public async Task RoleCheckUsesTheRolesAfterThePermissionCallbacksAsync()
+        {
+            await using BrowseSetup setup = await CreateBrowseSetupAsync().ConfigureAwait(false);
+            BaseObjectState target = await setup.AddTargetAsync("Target").ConfigureAwait(false);
+            target.OnReadRolePermissions =
+                (ISystemContext _, NodeState _, ref ArrayOf<RolePermissionType> value) =>
+                {
+                    setup.GrantedRoles = [s_otherRoleId];
+                    value = Roles(s_browserRoleId, PermissionType.Browse);
+                    return ServiceResult.Good;
+                };
+
+            using OperationContext context = setup.CreateContext();
+            ServiceResult result = await setup.Manager
+                .ValidateRolePermissionsAsync(context, target.NodeId, PermissionType.Browse).ConfigureAwait(false);
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+        }
+
+        /// <summary>
         /// The reverse order: defaults from before a change must not be used for a node that lost its own
         /// permissions after it.
         /// </summary>
