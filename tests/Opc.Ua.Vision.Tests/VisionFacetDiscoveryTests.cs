@@ -192,6 +192,10 @@ namespace Opc.Ua.Vision.Tests
             clipListener.Start();
             int clipPort = ((IPEndPoint)clipListener.LocalEndpoint).Port;
             var clipUri = new Uri(FormattableString.Invariant($"http://127.0.0.1:{clipPort}/clip.jpg"));
+            var streamListener = new TcpListener(IPAddress.Loopback, 0);
+            streamListener.Start();
+            int streamPort = ((IPEndPoint)streamListener.LocalEndpoint).Port;
+            var streamUri = new Uri(FormattableString.Invariant($"rtsp://127.0.0.1:{streamPort}/stream"));
             DateTimeUtc acquisition = new DateTime(2026, 8, 31, 12, 0, 0, DateTimeKind.Utc);
             string resultId = useNamedDi ? "retained-result" : string.Empty;
             DateTimeUtc selectorTime = useNamedDi ? DateTimeUtc.MinValue : acquisition;
@@ -214,7 +218,7 @@ namespace Opc.Ua.Vision.Tests
             {
                 root = context.Root;
                 AddCamera(context, "A", "A", useNamedDi ? null : provider.Object,
-                    rtspVersion: string.Empty, clipUri: clipUri.AbsoluteUri);
+                    rtspVersion: string.Empty, clipUri: clipUri.AbsoluteUri, streamUri: streamUri.AbsoluteUri);
                 context.Nodes.AddPipeline("NotQualified", pipeline => pipeline
                     .WithPipelineId("not-qualified")
                     .WithDeployment(new NodeId("generated-deployment", context.InstanceNamespaceIndex))
@@ -307,27 +311,43 @@ namespace Opc.Ua.Vision.Tests
                     It.IsAny<CancellationToken>()), Times.Once);
 
                 ByteString token = ByteString.From(new byte[] { 1, 2, 3 });
+                var streamEndpoints = new List<VisionNodeEntry>();
+                await foreach (VisionNodeEntry endpoint in media.EnumerateStreamEndpointsAsync(ct).ConfigureAwait(false))
+                {
+                    streamEndpoints.Add(endpoint);
+                }
+                NodeId expectedStreamEndpoint = streamEndpoints.Single().NodeId;
+                NodeId versionNode = await client.Operations.ResolveChildAsync(expectedStreamEndpoint, "ProtocolVersion",
+                    root.BrowseName.NamespaceIndex, ct).ConfigureAwait(false);
+                Assert.That(versionNode.IsNull, Is.False);
+                string declared = await session.ReadValueAsync<string>(versionNode, ct).ConfigureAwait(false);
                 provider.Setup(p => p.GetStreamAsync(It.IsAny<VisionStreamRequest>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync((VisionStreamRequest request, CancellationToken _) => new VisionStreamLease(
                         ServiceResult.Good,
                         new VisionStreamSessionDataType
                         {
-                            Uri = k_streamUri,
+                            Uri = streamUri.AbsoluteUri,
                             Protocol = VisionStreamProtocolEnum.Rtsp,
                             SessionToken = token
                         },
                         request.Endpoint));
                 provider.Setup(p => p.ReleaseStreamAsync(token, It.IsAny<CancellationToken>()))
                     .ReturnsAsync(ServiceResult.Good);
-                VisionStreamSessionDataType lease = await media.GetStreamEndpointAsync(
-                    NodeId.Null, string.Empty, VisionStreamProtocolEnum.Rtsp, ct).ConfigureAwait(false);
-                Assert.That(lease.Uri, Is.EqualTo(k_streamUri));
+                var proxy = new VisionMediaManagementTypeClient(session, media.MediaNodeId, client.Operations.Telemetry);
+                (VisionStreamSessionDataType lease, NodeId selectedStreamEndpoint) = await proxy.GetStreamEndpointAsync(
+                    expectedStreamEndpoint, string.Empty, VisionStreamProtocolEnum.Rtsp, ct).ConfigureAwait(false);
+                Assert.That(selectedStreamEndpoint, Is.EqualTo(expectedStreamEndpoint));
+                Assert.That(lease.Uri, Is.EqualTo(streamUri.AbsoluteUri));
                 Assert.That(lease.SessionToken, Is.EqualTo(token));
+                string observedVersion = await ExchangeRtspOptionsAsync(streamListener, new Uri(lease.Uri), ct)
+                    .ConfigureAwait(false);
+                Assert.That(observedVersion, Is.EqualTo(string.IsNullOrEmpty(declared) ? "1.0" : declared));
                 await media.ReleaseStreamEndpointAsync(lease.SessionToken, ct).ConfigureAwait(false);
                 provider.Verify(p => p.ReleaseStreamAsync(token, It.IsAny<CancellationToken>()), Times.Once);
             }
             finally
             {
+                streamListener.Stop();
                 clipListener.Stop();
                 await host.StopAsync(CancellationToken.None).ConfigureAwait(false);
                 if (Directory.Exists(pki))
@@ -335,6 +355,40 @@ namespace Opc.Ua.Vision.Tests
                     Directory.Delete(pki, true);
                 }
             }
+        }
+
+        private static async Task<string> ExchangeRtspOptionsAsync(
+            TcpListener listener, Uri uri, CancellationToken cancellationToken)
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            CancellationToken ct = timeout.Token;
+            using var client = new TcpClient();
+#if NET8_0_OR_GREATER
+            await client.ConnectAsync(IPAddress.Loopback, uri.Port, ct).ConfigureAwait(false);
+#else
+            await client.ConnectAsync(IPAddress.Loopback, uri.Port)
+                .WaitAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+#endif
+            using TcpClient peer = await AcceptLoopbackAsync(listener, ct).ConfigureAwait(false);
+            using NetworkStream request = client.GetStream();
+            using NetworkStream response = peer.GetStream();
+            using var reader = new StreamReader(response, Encoding.ASCII, false, 1024, true);
+            using var reply = new StreamReader(request, Encoding.ASCII, false, 1024, true);
+            await WriteLoopbackAsync(request,
+                Encoding.ASCII.GetBytes($"OPTIONS {uri.AbsoluteUri} RTSP/1.0\r\nCSeq: 1\r\n\r\n"), ct)
+                .ConfigureAwait(false);
+            Assert.That(await ReadHeaderLineAsync(reader, ct).ConfigureAwait(false),
+                Is.EqualTo($"OPTIONS {uri.AbsoluteUri} RTSP/1.0"));
+            Assert.That(await ReadHeaderLineAsync(reader, ct).ConfigureAwait(false), Is.EqualTo("CSeq: 1"));
+            Assert.That(await ReadHeaderLineAsync(reader, ct).ConfigureAwait(false), Is.Empty);
+            await WriteLoopbackAsync(response, Encoding.ASCII.GetBytes(
+                "RTSP/1.0 200 OK\r\nCSeq: 1\r\nPublic: OPTIONS\r\n\r\n"), ct).ConfigureAwait(false);
+            string? status = await ReadHeaderLineAsync(reply, ct).ConfigureAwait(false);
+            Assert.That(status, Is.Not.Null.And.StartsWith("RTSP/").And.EndsWith(" 200 OK"));
+            Assert.That(await ReadHeaderLineAsync(reply, ct).ConfigureAwait(false), Is.EqualTo("CSeq: 1"));
+            int statusCodeOffset = status.AsSpan().IndexOf(' ');
+            return status!.Substring("RTSP/".Length, statusCodeOffset - "RTSP/".Length);
         }
 
         private static async Task<byte[]> FetchLoopbackClipAsync(
@@ -347,12 +401,7 @@ namespace Opc.Ua.Vision.Tests
             Task<HttpResponseMessage> fetch = http.GetAsync(uri, ct);
             try
             {
-#if NET8_0_OR_GREATER
-                using TcpClient peer = await listener.AcceptTcpClientAsync(ct).ConfigureAwait(false);
-#else
-                using TcpClient peer = await listener.AcceptTcpClientAsync().WaitAsync(TimeSpan.FromSeconds(10), ct)
-                    .ConfigureAwait(false);
-#endif
+                using TcpClient peer = await AcceptLoopbackAsync(listener, ct).ConfigureAwait(false);
                 using NetworkStream stream = peer.GetStream();
                 using var reader = new StreamReader(stream, Encoding.ASCII, false, 1024, true);
                 string? request = await ReadHeaderLineAsync(reader, ct).ConfigureAwait(false);
@@ -366,13 +415,8 @@ namespace Opc.Ua.Vision.Tests
                 Assert.That(line, Is.Not.Null, "The request must end its headers before closing.");
                 byte[] header = Encoding.ASCII.GetBytes(FormattableString.Invariant(
                     $"HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: {s_clipJpeg.Length}\r\n\r\n"));
-#if NET8_0_OR_GREATER
-                await stream.WriteAsync(header, ct).ConfigureAwait(false);
-                await stream.WriteAsync(s_clipJpeg, ct).ConfigureAwait(false);
-#else
-                await stream.WriteAsync(header, 0, header.Length, ct).ConfigureAwait(false);
-                await stream.WriteAsync(s_clipJpeg, 0, s_clipJpeg.Length, ct).ConfigureAwait(false);
-#endif
+                await WriteLoopbackAsync(stream, header, ct).ConfigureAwait(false);
+                await WriteLoopbackAsync(stream, s_clipJpeg, ct).ConfigureAwait(false);
                 using HttpResponseMessage response = await fetch.ConfigureAwait(false);
                 response.EnsureSuccessStatusCode();
                 Assert.That(response.Content.Headers.ContentType?.MediaType, Is.EqualTo("image/jpeg"));
@@ -386,6 +430,24 @@ namespace Opc.Ua.Vision.Tests
             {
                 timeout.Cancel();
             }
+        }
+
+        private static async ValueTask<TcpClient> AcceptLoopbackAsync(TcpListener listener, CancellationToken ct)
+        {
+#if NET8_0_OR_GREATER
+            return await listener.AcceptTcpClientAsync(ct).ConfigureAwait(false);
+#else
+            return await listener.AcceptTcpClientAsync().WaitAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+#endif
+        }
+
+        private static async ValueTask WriteLoopbackAsync(NetworkStream stream, byte[] bytes, CancellationToken ct)
+        {
+#if NET8_0_OR_GREATER
+            await stream.WriteAsync(bytes, ct).ConfigureAwait(false);
+#else
+            await stream.WriteAsync(bytes, 0, bytes.Length, ct).ConfigureAwait(false);
+#endif
         }
 
         private static async ValueTask<string?> ReadHeaderLineAsync(StreamReader reader, CancellationToken ct)
@@ -415,7 +477,8 @@ namespace Opc.Ua.Vision.Tests
             string rtspVersion = "1.0",
             string clipUri = k_clipUri,
             VisionEndpointStateEnum endpointState = VisionEndpointStateEnum.Ready,
-            string clipEndpointId = "clip")
+            string clipEndpointId = "clip",
+            string streamUri = k_streamUri)
         {
             context.Nodes.AddImageSensor(browseName, sensor =>
             {
@@ -424,7 +487,7 @@ namespace Opc.Ua.Vision.Tests
                     .WithModality(VisionSensorModalityEnum.Area2D)
                     .AddStreamEndpoint("Stream", stream => stream
                         .WithEndpointId("stream")
-                        .WithEndpointUri(k_streamUri)
+                        .WithEndpointUri(streamUri)
                         .WithState(endpointState)
                         .WithProtocol(VisionStreamProtocolEnum.Rtsp)
                         .WithProtocolVersion(rtspVersion))
