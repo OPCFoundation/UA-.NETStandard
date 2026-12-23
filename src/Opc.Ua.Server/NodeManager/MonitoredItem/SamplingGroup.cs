@@ -774,7 +774,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private ServerSystemContext GetSampleSystemContext(OperationContext context)
         {
-            return context.GetSystemContext(
+            return context.Execution.GetSystemContext(context,
                 (m_nodeManager as AsyncCustomNodeManager)?.SystemContext ?? m_systemContextTemplate);
         }
 

@@ -39,7 +39,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 if (ownership == 1)
                 {
-                    using OperationContext.RoutingScope borrowed = ((IRequestRouting)master).CaptureRequest(context);
+                    using RequestExecutionState.RoutingScope borrowed = ((IRequestRouting)master).CaptureRequest(context);
                     ((IRequestRouting)master).PinRequest(context);
                 }
                 else if (ownership == 2)
@@ -64,17 +64,17 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 if (ownership == 0)
                 {
                     await publication.Retired.WaitAsync(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
-                    Assert.That(context.HasRoutingPin, Is.False);
-                    Assert.That(context.RoutingSnapshot, Is.Null);
+                    Assert.That(context.Execution.HasRoutingPin, Is.False);
+                    Assert.That(context.Execution.RoutingSnapshot, Is.Null);
                     Assert.That(await ReadContextValueAsync(master, context, nodeId, ct).ConfigureAwait(false),
                         Is.EqualTo(kSecondRegistrationValue));
-                    Assert.That(context.HasRoutingPin, Is.False);
-                    Assert.That(context.RoutingSnapshot, Is.Null);
+                    Assert.That(context.Execution.HasRoutingPin, Is.False);
+                    Assert.That(context.Execution.RoutingSnapshot, Is.Null);
                 }
                 else
                 {
                     Assert.That(publication.Retired.IsCompleted, Is.False);
-                    Assert.That(context.HasRoutingPin, Is.True);
+                    Assert.That(context.Execution.HasRoutingPin, Is.True);
                     context.Dispose();
                     await publication.Retired.WaitAsync(ct).ConfigureAwait(false);
                 }
@@ -113,17 +113,17 @@ namespace Opc.Ua.Server.Tests.NodeManager
             NodeManagerRegistration current = RequireRegistration(publicationResult2.Registrations[0]);
             using var context = new OperationContext(
                 new RequestHeader(), null, RequestType.Read, RequestLifetime.None);
-            OperationContext.RoutingScope outer = routing.CaptureRequest(context);
-            NodeManagerRoutingTable.RoutingSnapshot captured = context.RoutingSnapshot!;
+            RequestExecutionState.RoutingScope outer = routing.CaptureRequest(context);
+            NodeManagerRoutingTable.RoutingSnapshot captured = context.Execution.RoutingSnapshot!;
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             Task overlapping = Task.Run(async () =>
             {
-                using OperationContext.RoutingScope scope = routing.CaptureRequest(context);
+                using RequestExecutionState.RoutingScope scope = routing.CaptureRequest(context);
                 entered.SetResult(true);
                 await release.Task.WaitAsync(ct).ConfigureAwait(false);
-                Assert.That(context.RoutingSnapshot, Is.SameAs(captured));
-                Assert.That(context.RoutingPinMatchesSnapshot, Is.True);
+                Assert.That(context.Execution.RoutingSnapshot, Is.SameAs(captured));
+                Assert.That(context.Execution.RoutingPinMatchesSnapshot, Is.True);
             }, ct);
             LifecycleResult? publication = null;
             try
@@ -131,7 +131,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 await entered.Task.WaitAsync(ct).ConfigureAwait(false);
                 outer.Dispose();
                 outer.Dispose();
-                Assert.That(context.RoutingSnapshot, Is.SameAs(captured));
+                Assert.That(context.Execution.RoutingSnapshot, Is.SameAs(captured));
                 await using ILifecycleWriter exactWriter2 = await Capture(
                     m_server.NodeManagerLifecycle, current).BeginAsync(ct).ConfigureAwait(false);
                 await using (IPreparedChanges replacement = await exactWriter2.PrepareAsync(
@@ -148,18 +148,18 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var nodeId = new NodeId(kValueNodeId, ns);
                 Assert.That(await ReadContextValueAsync(master, context, nodeId, ct).ConfigureAwait(false),
                     Is.EqualTo(kFirstRegistrationValue), "Nested dispatch must use the still-admitted old view.");
-                Assert.That(context.RoutingSnapshot, Is.SameAs(captured));
+                Assert.That(context.Execution.RoutingSnapshot, Is.SameAs(captured));
                 if (upgrade)
                 {
                     routing.PinRequest(context);
-                    Assert.That(context.RoutingSnapshot, Is.SameAs(captured));
+                    Assert.That(context.Execution.RoutingSnapshot, Is.SameAs(captured));
                 }
                 if (dispose)
                 {
                     context.Dispose();
                     Assert.That(() => routing.CaptureRequest(context), Throws.TypeOf<ObjectDisposedException>());
                     Assert.That(() => routing.PinRequest(context), Throws.TypeOf<ObjectDisposedException>());
-                    Assert.That(context.RoutingSnapshot, Is.SameAs(captured));
+                    Assert.That(context.Execution.RoutingSnapshot, Is.SameAs(captured));
                     Assert.That(publication.Retired.IsCompleted, Is.False);
                 }
                 release.SetResult(true);
@@ -167,18 +167,18 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 if (upgrade && !dispose)
                 {
                     Assert.That(publication.Retired.IsCompleted, Is.False);
-                    Assert.That(context.RoutingSnapshot, Is.SameAs(captured));
+                    Assert.That(context.Execution.RoutingSnapshot, Is.SameAs(captured));
                     context.Dispose();
                 }
                 await publication.Retired.WaitAsync(ct).ConfigureAwait(false);
                 Assert.That(captured.Epoch.ActiveCount, Is.Zero);
-                Assert.That(context.HasRoutingPin, Is.False);
-                Assert.That(context.RoutingSnapshot, Is.Null);
+                Assert.That(context.Execution.HasRoutingPin, Is.False);
+                Assert.That(context.Execution.RoutingSnapshot, Is.Null);
                 if (!upgrade && !dispose)
                 {
                     Assert.That(await ReadContextValueAsync(master, context, nodeId, ct).ConfigureAwait(false),
                         Is.EqualTo(kSecondRegistrationValue));
-                    Assert.That(context.RoutingSnapshot, Is.Null);
+                    Assert.That(context.Execution.RoutingSnapshot, Is.Null);
                 }
             }
             finally
@@ -221,7 +221,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     new RequestHeader(), null, RequestType.Call, RequestLifetime.None))
                 {
                     routing.PinRequest(context);
-                    NodeManagerRoutingTable.RoutingSnapshot captured = context.RoutingSnapshot!;
+                    NodeManagerRoutingTable.RoutingSnapshot captured = context.Execution.RoutingSnapshot!;
                     LifecycleResult publicationResult3 = await CommitChangeAsync(
                         m_server.NodeManagerLifecycle, LifecycleChange.Add(
                         new RuntimeNodeSetNodeManagerFactory(
@@ -236,7 +236,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     using (Assert.EnterMultipleScope())
                     {
                         Assert.That(materialized, Is.True);
-                        Assert.That(context.RoutingSnapshot, Is.SameAs(captured));
+                        Assert.That(context.Execution.RoutingSnapshot, Is.SameAs(captured));
                         Assert.That(((IDynamicNodeManagerBatchHost)master).RoutingRevision, Is.Not.SameAs(captured));
                     }
                 }
@@ -268,7 +268,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 new RequestHeader(), null, RequestType.Call, RequestLifetime.None))
             {
                 routing.PinRequest(context);
-                NodeManagerRoutingTable.RoutingSnapshot captured = context.RoutingSnapshot!;
+                NodeManagerRoutingTable.RoutingSnapshot captured = context.Execution.RoutingSnapshot!;
                 bool known = await master.IsNodeMaterializedAsync(ObjectIds.ObjectsFolder, timeout.Token)
                     .ConfigureAwait(false);
                 bool unknown = await master.IsNodeMaterializedAsync(
@@ -278,7 +278,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     Assert.That(known, Is.True);
                     Assert.That(unknown, Is.False);
-                    Assert.That(context.RoutingSnapshot, Is.SameAs(captured));
+                    Assert.That(context.Execution.RoutingSnapshot, Is.SameAs(captured));
                 }
             }
         }
@@ -334,7 +334,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(
-                    context.RoutingSnapshot!.VisibleNodeManagers,
+                    context.Execution.RoutingSnapshot!.VisibleNodeManagers,
                     registerBeforePin ? Does.Contain(proxy.Object) : Does.Not.Contain(proxy.Object));
                 Assert.That(master.LookupCount, Is.EqualTo(1));
                 Assert.That(handle, registerAfterPin ? Is.Null : Is.SameAs(master.LookupHandle));

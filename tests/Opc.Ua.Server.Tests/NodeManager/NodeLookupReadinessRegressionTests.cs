@@ -52,7 +52,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     new RequestHeader(), null, RequestType.Read, RequestLifetime.None);
                 var routing = (IRequestRouting)master;
                 routing.PinRequest(context);
-                NodeManagerRoutingTable.RoutingSnapshot captured = context.RoutingSnapshot!;
+                NodeManagerRoutingTable.RoutingSnapshot captured = context.Execution.RoutingSnapshot!;
                 manager.Invocations.Clear();
                 using (NodeManagerReadinessScope? readiness = initializer
                     ? new NodeManagerReadinessScope(server.Object, generation)
@@ -62,7 +62,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         .ConfigureAwait(false);
                     Assert.That(unbound.handle, Is.Null);
                     Assert.That(unbound.nodeManager, Is.Null);
-                    context.Readiness = readiness;
+                    context.Execution.Readiness = readiness;
                     Task<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> lookup;
                     using (ExecutionContext.SuppressFlow())
                     {
@@ -80,7 +80,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(liveHandle, Is.Null);
                     Assert.That(liveOwner, Is.Null);
                     Assert.That(materialized, Is.False);
-                    Assert.That(context.RoutingSnapshot, Is.SameAs(captured));
+                    Assert.That(context.Execution.RoutingSnapshot, Is.SameAs(captured));
                     manager.Verify(value => value.GetManagerHandleAsync(nodeId, It.IsAny<CancellationToken>()),
                         Times.Exactly(initializer ? 1 : 0));
                 }
@@ -95,7 +95,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(await master.IsNodeMaterializedAsync(nodeId).ConfigureAwait(false), Is.True);
                 Assert.That(await master.IsNodeMaterializedAsync(new NodeId("UnknownLookup", 1))
                     .ConfigureAwait(false), Is.False);
-                Assert.That(context.RoutingSnapshot, Is.SameAs(captured));
+                Assert.That(context.Execution.RoutingSnapshot, Is.SameAs(captured));
                 (NodeHandle? readyHandle, IAsyncNodeManager? readyOwner) =
                     await routing.GetManagerHandleAsync(context, nodeId, CancellationToken.None)
                         .ConfigureAwait(false);

@@ -1123,7 +1123,7 @@ namespace Opc.Ua.Server.Tests
                 bool certificateErrorAccepted = false)
             {
                 OperationContext context = CreateContext(RequestType.CreateSession);
-                context.ClientCertificateErrorAccepted = certificateErrorAccepted;
+                context.Execution.ClientCertificateErrorAccepted = certificateErrorAccepted;
                 // The session owns the client certificate once created; a rejected
                 // CreateSession leaves it with the caller.
                 Certificate clientCertificate = m_certificate.AddRef();
