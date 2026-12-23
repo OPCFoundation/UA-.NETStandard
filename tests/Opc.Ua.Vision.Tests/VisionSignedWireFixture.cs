@@ -14,8 +14,10 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using NUnit.Framework;
 using Opc.Ua.Client;
+using Opc.Ua.Server;
 using Opc.Ua.Server.Hosting;
 using Opc.Ua.Vision.Client;
+using Opc.Ua.Vision.Perception;
 using Opc.Ua.Vision.Server;
 using Opc.Ua.Vision.Server.Hosting;
 
@@ -113,6 +115,26 @@ namespace Opc.Ua.Vision.Tests
             int index = session.NamespaceUris.GetIndex("http://opcfoundation.org/UA/Vision/");
             Assert.That(index, Is.GreaterThan(0));
             return checked((ushort)index);
+        }
+
+        /// <summary>
+        /// Seeds a retained result in the pipeline's startup address space.
+        /// </summary>
+        internal static InspectionResultState AddRetainedInspectionResult(
+            IVisionBuildContext context, InferencePipelineState pipeline, string id)
+        {
+            FolderState folder = pipeline.Results ?? pipeline.CreateOrReplaceResults(context.Context, null);
+            folder.ReferenceTypeId = ReferenceTypeIds.HasComponent;
+            folder.TypeDefinitionId = ObjectTypeIds.FolderType;
+            var name = new QualifiedName(id, context.InstanceNamespaceIndex);
+            InspectionResultState result = context.Context.CreateInstanceOfInspectionResultType(folder, name);
+            result.ReferenceTypeId = ReferenceTypeIds.Organizes;
+            result.ResultId!.Value = id;
+            result.CreateOrReplaceEvaluation(context.Context, null).Value = VisionResultEvaluationEnum.Ok;
+            result.NodeId = context.Context.RequireNodeIdFactory().New(context.Context, result);
+            context.Context.AssignInstanceChildNodeIds(result, result.NodeId);
+            folder.AddChild(result);
+            return result;
         }
 
         private static async Task<VisionClient> ConnectWhenListeningAsync(

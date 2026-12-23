@@ -1211,7 +1211,8 @@ namespace Opc.Ua.Vision.Server.Builders
             var registration = new PipelineRegistration(
                 m_browseName,
                 m_pipeline.NodeId,
-                m_pipeline)
+                m_pipeline,
+                m_context.Manager.AddressSpace)
             {
                 InferenceProvider = m_inferenceProvider,
                 IsOnServer = m_inferenceOnServer,
@@ -1231,7 +1232,7 @@ namespace Opc.Ua.Vision.Server.Builders
                     })
                 {
                     registration.Reconciliation = new VisionReconciliationPublisher(
-                        m_pipeline, records, reconciliationSink, limit.Value,
+                        registration, records, reconciliationSink, limit.Value,
                         m_context.Manager.AddressSpace, m_context.Manager.Context.TimeProvider);
                     m_registry.AdoptResource(registration.Reconciliation);
                     submit.OnCall = registration.Reconciliation.SubmitAsync;

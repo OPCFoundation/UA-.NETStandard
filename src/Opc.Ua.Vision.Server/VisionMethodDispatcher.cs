@@ -576,8 +576,8 @@ namespace Opc.Ua.Vision.Server
                     return new SubmitCorrectionMethodStateResult { ServiceResult = StatusCodes.BadNotSupported };
                 }
                 CancellationToken ct = context.CancellationToken;
-                IVisionFeedbackSink? sink = ResolveFeedbackSink(pipelineNodeId);
-                if (sink == null)
+                if (!m_registry.TryGetPipeline(pipelineNodeId, out PipelineRegistration? pipeline) ||
+                    pipeline is not { FeedbackSink: { } sink })
                 {
                     m_logger.FeedbackSinkMissing(pipelineNodeId);
                     return new SubmitCorrectionMethodStateResult
@@ -625,6 +625,10 @@ namespace Opc.Ua.Vision.Server
                     {
                         ServiceResult = StatusCodes.BadInvalidArgument
                     };
+                }
+                if (!pipeline.HasRetainedResult(context.SystemContext, resultId))
+                {
+                    return new SubmitCorrectionMethodStateResult { ServiceResult = StatusCodes.BadNotFound };
                 }
                 try
                 {
@@ -678,14 +682,19 @@ namespace Opc.Ua.Vision.Server
                     return new SubmitImageReferenceMethodStateResult { ServiceResult = StatusCodes.BadNotSupported };
                 }
                 CancellationToken ct = context.CancellationToken;
-                IVisionFeedbackSink? sink = ResolveFeedbackSink(pipelineNodeId);
-                if (sink == null)
+                if (!m_registry.TryGetPipeline(pipelineNodeId, out PipelineRegistration? pipeline) ||
+                    pipeline is not { FeedbackSink: { } sink })
                 {
                     m_logger.FeedbackSinkMissing(pipelineNodeId);
                     return new SubmitImageReferenceMethodStateResult
                     {
                         ServiceResult = StatusCodes.BadNotSupported
                     };
+                }
+                if (!string.IsNullOrEmpty(resultId) &&
+                    !pipeline.HasRetainedResult(context.SystemContext, resultId))
+                {
+                    return new SubmitImageReferenceMethodStateResult { ServiceResult = StatusCodes.BadNotFound };
                 }
                 try
                 {
