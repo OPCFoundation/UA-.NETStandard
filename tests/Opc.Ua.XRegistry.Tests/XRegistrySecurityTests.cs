@@ -838,8 +838,8 @@ namespace Opc.Ua.XRegistry.Tests
             };
             Mock<IServerInternal> server = XRegistryServerTestHarness.CreateServer(options.RegistryNamespaceUri);
             AsyncCustomNodeManager owner = seeded
-                ? new XRegistryFastPathNodeManager(server.Object, null!, options)
-                : new XRegistryRegistrationNodeManager(server.Object, null!, options);
+                ? new XRegistryFastPathNodeManager(server.Object.AsNodeProviderContext(), null!, options)
+                : new XRegistryRegistrationNodeManager(server.Object.AsNodeProviderContext(), null!, options);
             try
             {
                 await owner.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
@@ -924,7 +924,7 @@ namespace Opc.Ua.XRegistry.Tests
 
             Mock<IServerInternal> server =
                 XRegistryServerTestHarness.CreateServer(options.RegistryNamespaceUri);
-            var nm = new XRegistryRegistrationNodeManager(server.Object, null!, options);
+            var nm = new XRegistryRegistrationNodeManager(server.Object.AsNodeProviderContext(), null!, options);
             await nm.CreateAddressSpaceAsync(
                 new Dictionary<NodeId, IList<IReference>>(),
                 CancellationToken.None).ConfigureAwait(false);

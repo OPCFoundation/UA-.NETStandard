@@ -54,7 +54,7 @@ namespace Opc.Ua.Gds.Server
         /// Creates a new instance.
         /// </summary>
         public StubManagedApplicationsNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration)
             : base(
                   server,
@@ -115,7 +115,7 @@ namespace Opc.Ua.Gds.Server
         /// applications and persist their configuration data.
         /// </param>
         public DefaultManagedApplicationsNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             IConfigurationDataStore dataStore)
             : base(
@@ -132,7 +132,7 @@ namespace Opc.Ua.Gds.Server
         /// Creates a node manager backed by independent application runtimes with real push handlers.
         /// </summary>
         public DefaultManagedApplicationsNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             IManagedApplicationPushProvider pushProvider)
             : base(

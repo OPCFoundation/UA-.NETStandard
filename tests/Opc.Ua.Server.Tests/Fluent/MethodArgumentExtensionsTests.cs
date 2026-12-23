@@ -288,7 +288,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         private sealed class RecordingNodeManager : AsyncCustomNodeManager
         {
             public RecordingNodeManager(IServerInternal server)
-                : base(server, NullLogger.Instance, DeterministicServerMock.TestNamespaceUri)
+                : base(server.AsNodeProviderContext(), NullLogger.Instance, DeterministicServerMock.TestNamespaceUri)
             {
             }
 

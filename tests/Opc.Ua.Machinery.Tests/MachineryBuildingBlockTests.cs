@@ -256,7 +256,7 @@ namespace Opc.Ua.Machinery.Tests
                 }
                 var nodeId = ExpandedNodeId.ToNodeId(
                     reference.TargetId,
-                    m_fixture!.Manager.Server.NamespaceUris);
+                    m_fixture!.Manager.Context.NamespaceUris);
                 NodeState? target = m_fixture.Manager.FindPredefinedNode(nodeId);
                 if (target != null)
                 {
@@ -268,7 +268,7 @@ namespace Opc.Ua.Machinery.Tests
 
         private ushort NamespaceIndex(string namespaceUri)
         {
-            return (ushort)m_fixture!.Manager.Server.NamespaceUris.GetIndex(namespaceUri);
+            return (ushort)m_fixture!.Manager.Context.NamespaceUris.GetIndex(namespaceUri);
         }
 
         private MachineryServerFixture? m_fixture;

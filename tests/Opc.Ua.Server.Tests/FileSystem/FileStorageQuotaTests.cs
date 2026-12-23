@@ -34,7 +34,8 @@ namespace Opc.Ua.Server.Tests.FileSystem
             ForwardToPhysicalProvider();
             Mock<IServerInternal> server = DeterministicServerMock.Create(out m_queues, m_time);
             server.SetupGet(s => s.Telemetry).Returns(NUnitTelemetryContext.Create());
-            m_manager = new FileSystemNodeManager(server.Object, new ApplicationConfiguration(), m_provider.Object);
+            m_manager = new FileSystemNodeManager(
+                server.Object.AsNodeProviderContext(), new ApplicationConfiguration(), m_provider.Object);
             m_manager.SystemContext.SessionId = new NodeId(100, 1);
         }
 
@@ -70,7 +71,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 MaxTotalEntries = 3
             };
             await using var created = (FileSystemNodeManager)await factory
-                .CreateAsync(m_manager.Server, new ApplicationConfiguration()).ConfigureAwait(false);
+                .CreateAsync(m_manager.Context, new ApplicationConfiguration()).ConfigureAwait(false);
             Assert.Multiple(() =>
             {
                 Assert.That(created.MaxFileSize, Is.EqualTo(1));

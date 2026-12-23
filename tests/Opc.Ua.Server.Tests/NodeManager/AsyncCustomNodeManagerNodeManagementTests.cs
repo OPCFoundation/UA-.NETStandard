@@ -2276,7 +2276,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 ApplicationConfiguration configuration,
                 ILogger logger,
                 params string[] namespaceUris)
-                : base(server, configuration, logger, namespaceUris)
+                : base(server.AsNodeProviderContext(), configuration, logger, namespaceUris)
             {
             }
 

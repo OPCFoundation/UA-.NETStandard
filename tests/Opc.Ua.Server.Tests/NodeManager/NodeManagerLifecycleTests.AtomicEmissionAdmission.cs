@@ -30,7 +30,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Mock<IAsyncNodeManager> manager = CreateLifecycleNodeManager(kModelNamespaceUri);
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(value => value.CreateAsync(
-                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
+                It.IsAny<INodeProviderContext>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<IAsyncNodeManager>(manager.Object));
             LifecycleResult added = await lifecycle.ApplyAsync(
                 [LifecycleChange.Add(factory.Object)], timeout.Token).ConfigureAwait(false);

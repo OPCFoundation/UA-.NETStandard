@@ -5,7 +5,7 @@
 
 2.1 completes issue
 [#4735](https://github.com/OPCFoundation/UA-.NETStandard/issues/4735) for
-node managers. Six breaking changes come together:
+node managers. Seven breaking changes come together:
 
 1. The synchronous node manager API, deprecated in 2.0.3 (`UA0031`, see
    [`../2.0.3/node-managers.md`](../2.0.3/node-managers.md)), is removed.
@@ -31,6 +31,8 @@ node managers. Six breaking changes come together:
 6. A manager declares the references it needs on nodes of other managers in an
    `ExternalReferences` set of its own instead of a dictionary all managers
    share. See [References across node managers](#references-across-node-managers).
+7. A node manager receives an `INodeProviderContext` instead of `IServerInternal`.
+   See [Provider context](#provider-context).
 
 Node managers that derive from `AsyncCustomNodeManager`, `FluentNodeManagerBase`
 or the `[NodeManager]` source generator and only override per-node hooks
@@ -55,6 +57,7 @@ moves to `DefineAddressSpace` and the editor. The runtime helpers remain as
 - [Monitoring, value I/O and write concurrency](#monitoring-value-io-and-write-concurrency)
 - [Declarative address space build and the address space editor](#declarative-address-space-build-and-the-address-space-editor)
 - [References across node managers](#references-across-node-managers)
+- [Provider context](#provider-context)
 - [Behaviour changes](#behaviour-changes)
 
 ## Removed synchronous API
@@ -650,6 +653,44 @@ in turn, so a manager could read or change what the managers before it had
 added. Each manager now gets an empty set tagged with it as `Publisher`.
 `MasterNodeManager.GetDeclaredReferences(manager)` returns what a manager
 declared.
+
+## Provider context
+
+Part of issue
+[#4735](https://github.com/OPCFoundation/UA-.NETStandard/issues/4735). A node
+manager no longer receives the whole server. It receives an
+`INodeProviderContext` with the server tables, telemetry, the clock, event
+reporting, the other providers (`AddressSpace`) and the typed server services
+(`Services`). See [Provider context](../../NodeManagers.md#provider-context).
+
+| 2.0 / earlier 2.1 previews | 2.1 |
+| --- | --- |
+| `IAsyncNodeManagerFactory.CreateAsync(IServerInternal server, ApplicationConfiguration configuration, ...)` | `CreateAsync(INodeProviderContext server, ApplicationConfiguration configuration, ...)` |
+| `AsyncCustomNodeManager(IServerInternal server, ...)` (also `FluentNodeManagerBase`, generated and companion managers) | `AsyncCustomNodeManager(INodeProviderContext server, ...)`; the generated constructors take `INodeProviderContext` |
+| `manager.Server` (`IServerInternal`) | `manager.Context` (`INodeProviderContext`) |
+| `Server.NamespaceUris`, `TypeTree`, `ServerUris`, `Factory`, `MessageContext`, `Telemetry`, `ServerObject`, `ReportEvent(Async)`, audit events | same names on `Context` |
+| `Server.NodeManager.AddReferencesAsync` / `DeleteReferencesAsync` / `RemoveReferencesAsync` | `Context.AddressSpace.AddReferencesAsync` / `DeleteReferencesAsync` / `RemoveReferencesAsync` |
+| `Server.NodeManager.GetManagerHandleAsync`, `FindNodeInAddressSpaceAsync`, `AsyncNodeManagers`, `RegisterNamespaceManagerAsync` | `Context.AddressSpace.ResolveAsync`, `FindNodeAsync`, `Providers`, `RegisterNamespaceAsync` |
+| `Server.NodeManager.BrowseAsync` / `ReadAsync` / `WriteAsync` / `CallAsync` (internal calls) | `Context.AddressSpace.BrowseAsync` / `ReadAsync` / `WriteAsync` / `CallAsync` |
+| `Server.ServerNodeManager`, `Diagnostics`, `Capabilities`, `ServerConfiguration`, `NamespaceMetadata`, `RoleManager`, `IdentityRegistry`, `UserManagement`, `AggregateManager`, `ResourceManager`, `SessionManager` | `Context.Services.…` |
+| `Server is IHistorianRegistryProvider registry` (and other capability casts) | `Context.Services.GetService<IHistorianRegistryProvider>()` |
+| `(server as ITimeProviderProvider)?.TimeProvider ?? TimeProvider.System` | `Context.TimeProvider` |
+| `new ServerSystemContext(Server, operationContext)` | `Context.DefaultSystemContext.Copy(operationContext)` |
+| `new HistorianBuilder(Server)` | `new HistorianBuilder(Context)` |
+| `ServerMethodActionHandler(IMasterNodeManager, ...)` (PubSub) | `ServerMethodActionHandler(IAddressSpaceDirectory, ...)` |
+
+Hosts and tests create a context from a server with
+`NodeProviderContext.Create(server)` or `server.AsNodeProviderContext()`.
+
+Two leftovers of the old signature still compile and fail at run time:
+
+- a cast of the context to a capability interface of the server, such as
+  `(IHistorianRegistryProvider)server` or `server as ITimeProviderProvider`. Use
+  `Services.GetService<T>()` and `TimeProvider`.
+- a Moq setup or `Returns` delegate of `CreateAsync` typed for `IServerInternal`.
+
+The 2.0 classes of the migration package (`CustomNodeManager2` and the others)
+keep their `IServerInternal` constructors and an obsolete `Server` property.
 
 ## Behaviour changes
 

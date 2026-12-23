@@ -154,7 +154,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         private sealed class ClockedManager : FluentNodeManagerBase
         {
             public ClockedManager(TimeProvider clock)
-                : base(CreateMockServer(clock), TestNamespaceUri)
+                : base(CreateMockServer(clock).AsNodeProviderContext(), TestNamespaceUri)
             {
             }
 

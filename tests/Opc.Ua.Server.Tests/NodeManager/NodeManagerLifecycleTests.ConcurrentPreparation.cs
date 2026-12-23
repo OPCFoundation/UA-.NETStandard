@@ -690,7 +690,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 .Returns((NodeId nodeId, CancellationToken token) => probeAsync(nodeId, token));
             var ownerFactory = new Mock<IAsyncNodeManagerFactory>();
             ownerFactory.Setup(value => value.CreateAsync(
-                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
+                It.IsAny<INodeProviderContext>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(owner.Object);
             await lifecycle.ApplyAsync([LifecycleChange.Add(ownerFactory.Object)], cancellationToken)
                 .ConfigureAwait(false);
@@ -705,7 +705,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 .Returns(default(ValueTask));
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(value => value.CreateAsync(
-                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
+                It.IsAny<INodeProviderContext>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(candidate.Object);
             IPreparedChanges starved = await lifecycle.PrepareAsync(
                 [LifecycleChange.Add(factory.Object)], cancellationToken).ConfigureAwait(false);

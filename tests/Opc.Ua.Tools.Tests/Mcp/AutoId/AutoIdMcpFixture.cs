@@ -138,7 +138,7 @@ namespace Opc.Ua.Tools.Tests.Mcp.AutoId
             public ArrayOf<string> NamespacesUris => m_inner.NamespacesUris;
 
             public async ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {

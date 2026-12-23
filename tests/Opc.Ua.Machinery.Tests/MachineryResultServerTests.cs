@@ -35,7 +35,7 @@ namespace Opc.Ua.Machinery.Tests
 
             m_store = new InMemoryMachineryResultStore();
             m_manager = new MachineryResultNodeManager(
-                server.CurrentInstance,
+                server.CurrentInstance.AsNodeProviderContext(),
                 m_fixture.Config,
                 new MachineryResultServerOptions(),
                 m_store);

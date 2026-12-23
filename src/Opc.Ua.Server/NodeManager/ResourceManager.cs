@@ -410,7 +410,7 @@ namespace Opc.Ua.Server
             defaultText = defaultText.WithTranslationInfo(info);
             bool isMultilanguageRequested =
                 preferredLocales.Count > 0 &&
-                preferredLocales[0]?.ToLowerInvariant() is "mul" or "qst";
+                LocalizedTextFormatAndTranslation.IsMultiLanguageRequest(preferredLocales[0]);
 
             // check for exact match.
             if (preferredLocales.Count > 0)
@@ -435,7 +435,7 @@ namespace Opc.Ua.Server
 
                 if (string.Equals(preferredLocales[0], info.Locale, StringComparison.OrdinalIgnoreCase))
                 {
-                    return new LocalizedText(info);
+                    return defaultText.SelectDefault(info);
                 }
             }
 
@@ -508,12 +508,12 @@ namespace Opc.Ua.Server
                 if (translatedText == null)
                 {
                     return preferredLocales.Count > 0 && defaultText.Translations == null && info.Text != null
-                        ? new LocalizedText(info)
+                        ? defaultText.SelectDefault(info)
                         : defaultText.FilterByPreferredLocales(preferredLocales);
                 }
 
                 // construct translated localized text.
-                return new LocalizedText(locale, translatedText, info);
+                return defaultText.SelectTranslation(locale, translatedText, info);
             }
         }
 

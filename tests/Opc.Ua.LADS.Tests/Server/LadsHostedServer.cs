@@ -47,7 +47,10 @@ namespace Opc.Ua.LADS.Tests.Server
         /// <summary>
         /// Gets the server.
         /// </summary>
-        public IServerInternal Server => m_server ?? throw new InvalidOperationException("Not started.");
+        /// <summary>The endpoint the server listens on.</summary>
+        public string EndpointUrl { get; private set; } = string.Empty;
+
+        public INodeProviderContext Context => m_server ?? throw new InvalidOperationException("Not started.");
 
         /// <summary>
         /// Builds and starts a server.
@@ -86,10 +89,11 @@ namespace Opc.Ua.LADS.Tests.Server
             IHostedService hostedService = provider.GetServices<IHostedService>().Single();
             await hostedService.StartAsync(CancellationToken.None).ConfigureAwait(false);
             var server = new LadsHostedServer(provider, hostedService);
+            server.EndpointUrl = endpointUrl;
             try
             {
                 ILadsDevice device = await server.DeviceAsync(deviceName).ConfigureAwait(false);
-                server.m_server = ((LadsDevice)device).Runtime.Manager.Server;
+                server.m_server = ((LadsDevice)device).Runtime.Manager.Context;
             }
             catch (OperationCanceledException)
             {
@@ -101,7 +105,7 @@ namespace Opc.Ua.LADS.Tests.Server
                 throw;
             }
             var watch = Stopwatch.StartNew();
-            while (!server.Server.IsRunning)
+            while (!server.Context.IsRunning)
             {
                 if (watch.Elapsed > TimeSpan.FromSeconds(90))
                 {
@@ -142,7 +146,7 @@ namespace Opc.Ua.LADS.Tests.Server
         /// </summary>
         public NodeId ToNodeId(ExpandedNodeId nodeId)
         {
-            return ExpandedNodeId.ToNodeId(nodeId, Server.NamespaceUris);
+            return ExpandedNodeId.ToNodeId(nodeId, Context.NamespaceUris);
         }
 
         /// <summary>
@@ -154,7 +158,7 @@ namespace Opc.Ua.LADS.Tests.Server
             BrowseDirection direction = BrowseDirection.Forward)
         {
             using OperationContext context = CreateContext(RequestType.Browse);
-            (ArrayOf<BrowseResult> results, _) = await Server.NodeManager.BrowseAsync(
+            (ArrayOf<BrowseResult> results, _) = await Context.AddressSpace.BrowseAsync(
                 context,
                 new ViewDescription(),
                 0,
@@ -209,7 +213,7 @@ namespace Opc.Ua.LADS.Tests.Server
         public async Task<DataValue> ReadAsync(NodeId nodeId, uint attributeId = Attributes.Value)
         {
             using OperationContext context = CreateContext(RequestType.Read);
-            (ArrayOf<DataValue> values, _) = await Server.NodeManager.ReadAsync(
+            (ArrayOf<DataValue> values, _) = await Context.AddressSpace.ReadAsync(
                 context,
                 0,
                 TimestampsToReturn.Both,
@@ -224,7 +228,7 @@ namespace Opc.Ua.LADS.Tests.Server
         public async Task<CallMethodResult> CallAsync(NodeId objectId, NodeId methodId, params Variant[] arguments)
         {
             using OperationContext context = CreateContext(RequestType.Call);
-            (ArrayOf<CallMethodResult> results, _) = await Server.NodeManager.CallAsync(
+            (ArrayOf<CallMethodResult> results, _) = await Context.AddressSpace.CallAsync(
                 context,
                 [
                     new CallMethodRequest
@@ -296,6 +300,6 @@ namespace Opc.Ua.LADS.Tests.Server
         }
 
         private readonly IHostedService m_hostedService;
-        private IServerInternal? m_server;
+        private INodeProviderContext? m_server;
     }
 }

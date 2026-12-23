@@ -19,7 +19,7 @@ namespace MemoryBuffer
     {
         /// <inheritdoc/>
         public ValueTask<IAsyncNodeManager> CreateAsync(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken = default)
         {
@@ -50,7 +50,7 @@ namespace MemoryBuffer
         /// Initializes the node manager.
         /// </summary>
         public MemoryBufferNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             string[] namespaceUris)
             : base(
@@ -90,13 +90,13 @@ namespace MemoryBuffer
             AddressSpaceActivationContext activation,
             CancellationToken cancellationToken)
         {
-            ushort namespaceIndex = Server.NamespaceUris
+            ushort namespaceIndex = Context.NamespaceUris
                 .GetIndexOrAppend(Namespaces.MemoryBuffer);
 
             BaseInstanceState root = FindPredefinedNode<BaseInstanceState>(
                 new NodeId(Objects.MemoryBuffers, namespaceIndex))!;
 
-            namespaceIndex = Server.NamespaceUris
+            namespaceIndex = Context.NamespaceUris
                 .GetIndexOrAppend(Namespaces.MemoryBuffer + "/Instance");
 
             // the buffers live in the instance namespace, so their
@@ -125,7 +125,7 @@ namespace MemoryBuffer
                     true);
 
                 bufferNode.CreateBuffer(instance.DataType, instance.TagCount);
-                bufferNode.InitializeMonitoring(Server);
+                bufferNode.InitializeMonitoring(Context);
 
                 // link to root.
                 root.AddChild(bufferNode);

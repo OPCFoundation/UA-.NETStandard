@@ -379,7 +379,7 @@ namespace Opc.Ua.Gds.Tests.Hosting
             {
                 StandardServer server = await fixture.StartAsync().ConfigureAwait(false);
                 manager = new ApplicationsNodeManager(
-                    server.CurrentInstance, fixture.Config, database,
+                    server.CurrentInstance.AsNodeProviderContext(), fixture.Config, database,
                     new StubCertificateRequest(), certificateGroup)
                 {
                     AliasNameAggregationEnabled = true,

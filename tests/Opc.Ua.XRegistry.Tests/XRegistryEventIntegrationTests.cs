@@ -266,7 +266,7 @@ namespace Opc.Ua.XRegistry.Tests
             public XRegistryRegistrationNodeManager? Manager { get; private set; }
 
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {

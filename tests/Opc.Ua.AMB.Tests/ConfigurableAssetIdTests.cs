@@ -348,7 +348,7 @@ namespace Opc.Ua.AMB.Tests
                             context.CancellationToken).ConfigureAwait(false);
                     })).ConfigureAwait(false);
 
-            ushort di = (ushort)server.Server.NamespaceUris.GetIndex(Opc.Ua.Di.Namespaces.OpcUaDi);
+            ushort di = (ushort)server.Context.NamespaceUris.GetIndex(Opc.Ua.Di.Namespaces.OpcUaDi);
             BaseInstanceState? property = machine!.FindChildWithQualifiedName(
                 server.Manager.SystemContext,
                 new QualifiedName("AssetId", di));

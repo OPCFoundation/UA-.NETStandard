@@ -140,6 +140,21 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Returns the namespace defaults of <paramref name="namespaceIndex"/> when
+        /// <see cref="ReadAsync"/> would return remembered values: without awaiting and without
+        /// running a callback of the default properties.
+        /// </summary>
+        public static bool TryGetRemembered(
+            IServerInternal server,
+            ServerSystemContext callerContext,
+            ushort namespaceIndex,
+            out NamespaceDefaultPermissions permissions)
+        {
+            return TryGetCached(
+                callerContext.OperationContext, server.NamespaceMetadata, namespaceIndex, out permissions);
+        }
+
+        /// <summary>
         /// Reads the namespace defaults of <paramref name="namespaceIndex"/> without awaiting.
         /// When the metadata node cannot be resolved without an asynchronous lookup the result
         /// is <see cref="StatusCodes.BadWouldBlock"/>, never an unrestricted default.

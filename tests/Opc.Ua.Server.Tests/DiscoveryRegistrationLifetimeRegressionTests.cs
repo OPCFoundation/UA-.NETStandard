@@ -436,12 +436,12 @@ namespace Opc.Ua.Server.Tests
 
             /// <inheritdoc/>
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
                 return new ValueTask<IAsyncNodeManager>(new ReadinessNodeManager(
-                    server,
+                    server.GetServer(),
                     configuration,
                     readiness));
             }
@@ -459,7 +459,7 @@ namespace Opc.Ua.Server.Tests
                 IServerInternal server,
                 ApplicationConfiguration configuration,
                 ReadinessGate readiness)
-                : base(server, configuration, "urn:tests:discovery-readiness")
+                : base(server.AsNodeProviderContext(), configuration, "urn:tests:discovery-readiness")
             {
                 m_readiness = readiness;
             }

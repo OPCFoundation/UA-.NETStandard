@@ -184,7 +184,7 @@ namespace Pumps
         {
             try
             {
-                ushort ns = (ushort)Server.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
+                ushort ns = (ushort)Context.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
 
                 OpenUsdRootState root = SystemContext.CreateInstanceOfOpenUsdRootType(
                     null!, new QualifiedName("OpenUSD", ns));
@@ -313,7 +313,7 @@ namespace Pumps
             {
                 return;
             }
-            ushort ns = (ushort)Server.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
+            ushort ns = (ushort)Context.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
             string primPath = PumpPrimPathFor(pump);
             var twin = new PumpTwin(primPath, pumpNumber);
 

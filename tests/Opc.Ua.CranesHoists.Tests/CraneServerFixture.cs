@@ -164,7 +164,7 @@ namespace Opc.Ua.CranesHoists.Tests
 
             /// <inheritdoc/>
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
@@ -263,7 +263,7 @@ namespace Opc.Ua.CranesHoists.Tests
             /// <summary>
             /// Uses the same dependency closure as the stock owners.
             /// </summary>
-            internal CountingManager(IServerInternal server, ApplicationConfiguration configuration)
+            internal CountingManager(INodeProviderContext server, ApplicationConfiguration configuration)
                 : base(server, configuration,
                     Opc.Ua.IA.Namespaces.IA,
                     Machinery.Namespaces.Machinery,

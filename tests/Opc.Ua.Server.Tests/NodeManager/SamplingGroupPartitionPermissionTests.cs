@@ -351,7 +351,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 ILogger logger,
                 Harness harness,
                 params string[] namespaceUris)
-                : base(server, configuration, logger, namespaceUris)
+                : base(server.AsNodeProviderContext(), configuration, logger, namespaceUris)
             {
                 m_harness = harness;
             }

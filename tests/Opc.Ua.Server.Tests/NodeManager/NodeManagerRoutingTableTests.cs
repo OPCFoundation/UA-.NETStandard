@@ -83,7 +83,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             manager.SetupGet(value => value.NamespaceUris).Returns(Array.Empty<string>());
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(value => value.CreateAsync(
-                    It.IsAny<IServerInternal>(),
+                    It.IsAny<INodeProviderContext>(),
                     It.IsAny<ApplicationConfiguration>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<IAsyncNodeManager>(manager.Object));
@@ -317,7 +317,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     manager.SetupGet(value => value.NamespaceUris).Returns(Array.Empty<string>());
                     var factory = new Mock<IAsyncNodeManagerFactory>();
                     factory.Setup(value => value.CreateAsync(
-                            It.IsAny<IServerInternal>(),
+                            It.IsAny<INodeProviderContext>(),
                             It.IsAny<ApplicationConfiguration>(),
                             It.IsAny<CancellationToken>()))
                         .Returns(new ValueTask<IAsyncNodeManager>(manager.Object));

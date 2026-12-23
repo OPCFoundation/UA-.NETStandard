@@ -75,14 +75,14 @@ namespace Opc.Ua.SourceGeneration
                     /// generated signature does not carry, to change which
                     /// namespaces the manager owns, or to change their order.
                     /// </summary>
-                    /// <param name="server">The hosting server.</param>
+                    /// <param name="server">The context the hosting server created for the manager.</param>
                     /// <param name="configuration">The application configuration.</param>
                     /// <param name="namespaceUris">
                     /// The namespace URIs to report, in order. <c>null</c> adopts
                     /// <see cref="DefaultNamespaceUris"/>.
                     /// </param>
                     protected {{Tokens.NodeManagerClassName}}(
-                        global::Opc.Ua.Server.IServerInternal server,
+                        global::Opc.Ua.Server.INodeProviderContext server,
                         global::Opc.Ua.ApplicationConfiguration configuration,
                         string[]? namespaceUris)
                         : base(
@@ -199,10 +199,10 @@ namespace Opc.Ua.SourceGeneration
             /// Initializes a new <see cref="{{Tokens.NodeManagerClassName}}"/>
             /// owning <see cref="DefaultNamespaceUris"/>.
             /// </summary>
-            /// <param name="server">The hosting server.</param>
+            /// <param name="server">The context the hosting server created for the manager.</param>
             /// <param name="configuration">The application configuration.</param>
             public {{Tokens.NodeManagerClassName}}(
-                global::Opc.Ua.Server.IServerInternal server,
+                global::Opc.Ua.Server.INodeProviderContext server,
                 global::Opc.Ua.ApplicationConfiguration configuration)
                 : this(server, configuration, null)
             {
@@ -231,7 +231,7 @@ namespace Opc.Ua.SourceGeneration
 
                     /// <inheritdoc/>
                     public virtual global::System.Threading.Tasks.ValueTask<global::Opc.Ua.Server.IAsyncNodeManager> CreateAsync(
-                        global::Opc.Ua.Server.IServerInternal server,
+                        global::Opc.Ua.Server.INodeProviderContext server,
                         global::Opc.Ua.ApplicationConfiguration configuration,
                         global::System.Threading.CancellationToken cancellationToken = default)
                     {

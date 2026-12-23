@@ -266,7 +266,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
             bool registerWithServerRegistry)
         {
             return new AliasNameNodeManager(
-                mockServer.Object,
+                mockServer.Object.AsNodeProviderContext(),
                 m_configuration,
                 store,
                 new AliasNameNodeManagerOptions

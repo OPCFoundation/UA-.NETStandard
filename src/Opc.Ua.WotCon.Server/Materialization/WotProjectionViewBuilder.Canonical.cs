@@ -663,14 +663,14 @@ namespace Opc.Ua.WotCon.Server.Materialization
             /// <param name="configuration">The application configuration.</param>
             /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (m_previous?.NodeManager is WotProjectionViewNodeManager previous)
                 {
-                    previous.ValidateCanonicalServer(server);
+                    previous.ValidateCanonicalServer(server.GetServer());
                 }
                 // Ownership transfers to the lifecycle through the returned factory result.
                 // TODO: Remove when CA2000 recognizes ValueTask factory ownership transfer.

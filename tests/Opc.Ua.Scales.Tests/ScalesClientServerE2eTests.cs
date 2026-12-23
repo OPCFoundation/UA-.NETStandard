@@ -533,7 +533,7 @@ namespace Opc.Ua.Scales.Tests
         [Test]
         public async Task CompanionsShareOneOwnerAndAmbKeepsTheirNativeNodesAsync()
         {
-            Assert.That(m_runtime.Manager.Server.NodeManager.AsyncNodeManagers.Count(
+            Assert.That(m_runtime.Manager.Context.AddressSpace.Providers.Count(
                 manager => manager is DiNodeManager), Is.EqualTo(1));
             if (!m_composed)
             {
@@ -565,7 +565,7 @@ namespace Opc.Ua.Scales.Tests
             ];
             foreach (string uri in modelUris)
             {
-                Assert.That(owner.Server.NodeManager.AsyncNodeManagers.Count(manager =>
+                Assert.That(owner.Context.AddressSpace.Providers.Count(manager =>
                     manager.NamespaceUris != null && manager.NamespaceUris.Contains(uri)), Is.EqualTo(1), uri);
             }
 
@@ -729,7 +729,7 @@ namespace Opc.Ua.Scales.Tests
                         lateScale = await m_runtime.CreateScaleAsync(
                             new QualifiedName("LateScale", m_runtime.InstanceNamespaceIndex), ScaleKind.Simple,
                             builder => ScalesNodeManagerTests.FullScale(builder, "LATE"), parent, timeout.Token);
-                        Assert.That(m_runtime.Manager.Server.ServerObject.ReferenceExists(
+                        Assert.That(m_runtime.Manager.Context.ServerObject.ReferenceExists(
                             Opc.Ua.ReferenceTypeIds.HasNotifier, false, lateScale.NodeId), Is.True);
                         lateScale.Notifications.RaiseEvent(
                             ScaleNotificationId.LabelFault, new LocalizedText("late scale"), EventSeverity.Low);
@@ -737,7 +737,7 @@ namespace Opc.Ua.Scales.Tests
                         {
                             latePump = await m_pumps.CreatePumpAsync(
                                 new QualifiedName("LatePump", m_pumps.InstanceNamespaceIndex), parent, timeout.Token);
-                            Assert.That(m_runtime.Manager.Server.ServerObject.ReferenceExists(
+                            Assert.That(m_runtime.Manager.Context.ServerObject.ReferenceExists(
                                 Opc.Ua.ReferenceTypeIds.HasNotifier, false, latePump.NodeId), Is.True);
                             var occurrence = new BaseEventState(null);
                             occurrence.Initialize(m_pumps.SystemContext, latePump.Pump,

@@ -52,7 +52,7 @@ namespace Opc.Ua.Extrusion.Tests
                 ? [new ExtrusionModelProvider(), new MachineryModelProvider(MachineryParts.BuildingBlocks),
                     new ExtrusionModelProvider()]
                 : [new MachineryModelProvider(MachineryParts.BuildingBlocks)];
-            Manager = new MachineryNodeManager(server.CurrentInstance, m_server.Config, providers,
+            Manager = new MachineryNodeManager(server.CurrentInstance.AsNodeProviderContext(), m_server.Config, providers,
                 new MachineryServerOptions
                 {
                     Parts = MachineryParts.BuildingBlocks,

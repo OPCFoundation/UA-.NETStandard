@@ -306,7 +306,7 @@ namespace Opc.Ua.Di.Server.Builders
             group.TypeDefinitionId = NodeId.Create(
                 Opc.Ua.Di.ObjectTypes.FunctionalGroupType,
                 DiNodeManager.DiNamespaceUri,
-                builder.Manager.Server.NamespaceUris);
+                builder.Manager.Context.NamespaceUris);
             group.ReferenceTypeId = Opc.Ua.Types.ReferenceTypeIds.HasComponent;
             group.ModellingRuleId = NodeId.Null;
 
@@ -322,7 +322,7 @@ namespace Opc.Ua.Di.Server.Builders
             return NodeId.Create(
                 Opc.Ua.Di.ReferenceTypes.ConnectsTo,
                 DiNodeManager.DiNamespaceUri,
-                builder.Manager.Server.NamespaceUris);
+                builder.Manager.Context.NamespaceUris);
         }
     }
 }

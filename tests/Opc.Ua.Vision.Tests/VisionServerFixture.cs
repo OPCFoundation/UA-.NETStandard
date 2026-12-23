@@ -52,7 +52,7 @@ namespace Opc.Ua.Vision.Tests
                 ? [new VisionModelProvider(parts), new VisionMachineryStandaloneModelProvider()]
                 : [new VisionModelProvider(parts)];
             Manager = new VisionNodeManager(
-                Server.CurrentInstance,
+                Server.CurrentInstance.AsNodeProviderContext(),
                 m_fixture.Config,
                 providers,
                 new VisionServerOptions { MachineVisionParts = parts });

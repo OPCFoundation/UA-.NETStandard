@@ -276,7 +276,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
             provider.Setup(p => p.OpenReadAsync("data.bin", It.IsAny<CancellationToken>())).ReturnsAsync(stream);
             provider.Setup(p => p.EnumerateAsync(string.Empty, It.IsAny<CancellationToken>()))
                 .Returns((string _, CancellationToken ct) => EnumerateAsync(ct));
-            var manager = new FileSystemNodeManager(server.Object, new ApplicationConfiguration(), provider.Object);
+            var manager = new FileSystemNodeManager(server.Object.AsNodeProviderContext(), new ApplicationConfiguration(), provider.Object);
             manager.SystemContext.SessionId = new NodeId("read-regression-session", 0);
             return manager;
         }

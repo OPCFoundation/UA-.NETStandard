@@ -528,11 +528,11 @@ namespace Opc.Ua.WotCon.Tests
             /// <param name="configuration">The application configuration.</param>
             /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server, ApplicationConfiguration configuration,
+                INodeProviderContext server, ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
                 return new ValueTask<IAsyncNodeManager>(
-                    new RejectingPeerNodeManager(server, configuration, status, throws, checkpoint));
+                    new RejectingPeerNodeManager(server.GetServer(), configuration, status, throws, checkpoint));
             }
         }
 
@@ -560,7 +560,7 @@ namespace Opc.Ua.WotCon.Tests
             /// <param name="configuration">The application configuration.</param>
             /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server, ApplicationConfiguration configuration,
+                INodeProviderContext server, ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -587,7 +587,7 @@ namespace Opc.Ua.WotCon.Tests
             public RejectingPeerNodeManager(
                 IServerInternal server, ApplicationConfiguration configuration, StatusCode status, bool throws,
                 NativeReferenceRetirementCheckpoint? checkpoint = null)
-                : base(server, configuration, server.Telemetry.CreateLogger<RejectingPeerNodeManager>(),
+                : base(server.AsNodeProviderContext(), configuration, server.Telemetry.CreateLogger<RejectingPeerNodeManager>(),
                     RejectingPeerNamespaceUri)
             {
                 m_status = status;

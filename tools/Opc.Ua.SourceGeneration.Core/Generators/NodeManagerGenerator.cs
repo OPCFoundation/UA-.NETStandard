@@ -56,7 +56,7 @@ namespace Opc.Ua.SourceGeneration
 
         /// <summary>
         /// When <c>false</c> the public
-        /// <c>(IServerInternal, ApplicationConfiguration)</c> constructor
+        /// <c>(INodeProviderContext, ApplicationConfiguration)</c> constructor
         /// is not emitted; only the <c>protected</c> constructor taking
         /// the namespace URI array is. Defaults to <c>true</c>.
         /// </summary>
@@ -115,7 +115,7 @@ namespace Opc.Ua.SourceGeneration
             {
                 m_logger?.LogWarning(
                     "Node manager '{ClassName}' suppresses the public " +
-                    "(IServerInternal, ApplicationConfiguration) constructor, so no " +
+                    "(INodeProviderContext, ApplicationConfiguration) constructor, so no " +
                     "'{FactoryName}' is generated. Set GenerateFactory=false to " +
                     "silence this, or allow the default constructor.",
                     targetClass,

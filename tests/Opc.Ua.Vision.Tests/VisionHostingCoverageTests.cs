@@ -124,7 +124,7 @@ namespace Opc.Ua.Vision.Tests
                 Is.EqualTo(ownsDi));
 
             await using var manager = (VisionNodeManager)await factory.CreateAsync(
-                fixture.Server.CurrentInstance, fixture.Configuration).ConfigureAwait(false);
+                fixture.Server.CurrentInstance.AsNodeProviderContext(), fixture.Configuration).ConfigureAwait(false);
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
 
             Assert.Multiple(() =>
@@ -143,7 +143,7 @@ namespace Opc.Ua.Vision.Tests
             if (!ownsDi)
             {
                 await using var diOwner = (DiNodeManager)await provider.GetRequiredService<DiNodeManagerFactory>()
-                    .CreateAsync(fixture.Server.CurrentInstance, fixture.Configuration).ConfigureAwait(false);
+                    .CreateAsync(fixture.Server.CurrentInstance.AsNodeProviderContext(), fixture.Configuration).ConfigureAwait(false);
                 await diOwner.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
                 Assert.That(neutral.Calls, Is.EqualTo(1));
                 Assert.That(neutral.BuiltInNodesLoaded, Is.True);
@@ -373,7 +373,7 @@ namespace Opc.Ua.Vision.Tests
             var factory = new VisionNodeManagerFactory();
 
             IAsyncNodeManager manager = await factory.CreateAsync(
-                fixture.Server.CurrentInstance,
+                fixture.Server.CurrentInstance.AsNodeProviderContext(),
                 fixture.Configuration,
                 CancellationToken.None).ConfigureAwait(false);
             try
@@ -405,7 +405,7 @@ namespace Opc.Ua.Vision.Tests
                 .GetRequiredService<VisionHostedNodeManagerFactory>();
 
             IAsyncNodeManager manager = await factory.CreateAsync(
-                fixture.Server.CurrentInstance,
+                fixture.Server.CurrentInstance.AsNodeProviderContext(),
                 fixture.Configuration,
                 CancellationToken.None).ConfigureAwait(false);
             try
@@ -596,7 +596,7 @@ namespace Opc.Ua.Vision.Tests
         {
             public CustomNodeManager2Stub(
                 IServerInternal server, ApplicationConfiguration configuration)
-                : base(server, configuration, server.Telemetry.CreateLogger<CustomNodeManager2Stub>(),
+                : base(server.AsNodeProviderContext(), configuration, server.Telemetry.CreateLogger<CustomNodeManager2Stub>(),
                     s_stringValues1)
             {
             }

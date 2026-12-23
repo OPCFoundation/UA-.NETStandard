@@ -4306,7 +4306,10 @@ namespace Opc.Ua
                 referenceTypeId = default;
             }
 
-            var children = new List<BaseInstanceState>();
+            // the list is used by this call only: a thread keeps one for its next browse. It is
+            // taken for the call, so a nested browse gets its own.
+            List<BaseInstanceState> children = t_browseChildren ?? [];
+            t_browseChildren = null;
 
             bool childrenRequired = referenceTypeId.IsNull;
 
@@ -4324,6 +4327,13 @@ namespace Opc.Ua
             if (childrenRequired)
             {
                 GetChildren(context, children);
+                // reserve room when most children match; a filter usually leaves few of them.
+                if (browser.BrowseName.IsNull &&
+                    (referenceTypeId.IsNull || referenceTypeId == ReferenceTypeIds.HierarchicalReferences))
+                {
+                    browser.ReserveCapacity(
+                        Math.Min(children.Count + kReservedReferences, kMaxReservedReferences));
+                }
             }
 
             // add children.
@@ -4340,6 +4350,12 @@ namespace Opc.Ua
                 {
                     browser.Add(instance.ReferenceTypeId, false, instance);
                 }
+            }
+
+            if (children.Capacity <= kMaxRetainedChildren)
+            {
+                children.Clear();
+                t_browseChildren = children;
             }
 
             List<Notifier>? notifiers = null;
@@ -4463,6 +4479,28 @@ namespace Opc.Ua
                 browser.Add(reference);
             }
         }
+
+        /// <summary>
+        /// Room reserved in a browser for the references that are not children, such as the type
+        /// definition and the parent.
+        /// </summary>
+        private const int kReservedReferences = 4;
+
+        /// <summary>
+        /// The most references a browser gets room for before they are known to be returned.
+        /// </summary>
+        private const int kMaxReservedReferences = 64;
+
+        /// <summary>
+        /// The largest list of children a thread keeps for its next browse.
+        /// </summary>
+        private const int kMaxRetainedChildren = 256;
+
+        /// <summary>
+        /// The empty children list of the last <see cref="PopulateBrowser"/> call of the thread.
+        /// </summary>
+        [ThreadStatic]
+        private static List<BaseInstanceState>? t_browseChildren;
 
         /// <summary>
         /// Reads the values for a set of attributes.

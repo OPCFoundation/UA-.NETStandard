@@ -660,7 +660,7 @@ namespace Opc.Ua.Server.Tests.StateMachines
         /// Supplies fluent simulation ownership for tests that use the server's injected clock.
         /// </summary>
         private sealed class SimulationManager(IServerInternal server)
-            : FluentNodeManagerBase(server, "urn:state-lifetime-regression")
+            : FluentNodeManagerBase(server.AsNodeProviderContext(), "urn:state-lifetime-regression")
         {
         }
 

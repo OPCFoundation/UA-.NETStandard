@@ -205,7 +205,7 @@ namespace Opc.Ua.AMB.Tests
                 NodeId = vendorClass,
                 BrowseName = new QualifiedName("VendorInspectionConditionClass", device.NodeId.NamespaceIndex),
                 DisplayName = new LocalizedText("Vendor inspection"),
-                SuperTypeId = AmbConditionClass.Inspection.GetTypeId(server.Server.NamespaceUris)
+                SuperTypeId = AmbConditionClass.Inspection.GetTypeId(server.Context.NamespaceUris)
             });
             ConditionState maintenanceCondition = await server.FindNodeAsync<ConditionState>(
                 asset.Maintenance!.Activities[0].NodeId).ConfigureAwait(false);
@@ -351,7 +351,7 @@ namespace Opc.Ua.AMB.Tests
             var handle = (AssetHandle)asset;
             var registry = new Mock<IHistorianProviderRegistry>(MockBehavior.Strict);
             IHistorianNodeBindingRegistry actual =
-                (IHistorianNodeBindingRegistry)((IHistorianRegistryProvider)server.Server).HistorianRegistry;
+                (IHistorianNodeBindingRegistry)server.Context.Services.GetService<IHistorianRegistryProvider>()!.HistorianRegistry;
             Assert.That(actual.TryRegisterForNode(device.DeviceHealth!, provider, out IDisposable? health), Is.True);
             Assert.That(actual.TryRegisterForNode(device, provider, out IDisposable? events), Is.True);
             var healthFailure = new InvalidOperationException("Raw release failed after cleanup.");
@@ -382,12 +382,12 @@ namespace Opc.Ua.AMB.Tests
                 .Setup(value => value.TryRegisterForNode(device, provider, out eventRegistration))
                 .Returns(true);
             var host = new Mock<IServerInternal>();
-            host.SetupGet(value => value.Telemetry).Returns(server.Server.Telemetry);
-            host.SetupGet(value => value.NamespaceUris).Returns(server.Server.NamespaceUris);
-            host.SetupGet(value => value.TypeTree).Returns(server.Server.TypeTree);
+            host.SetupGet(value => value.Telemetry).Returns(server.Context.Telemetry);
+            host.SetupGet(value => value.NamespaceUris).Returns(server.Context.NamespaceUris);
+            host.SetupGet(value => value.TypeTree).Returns(server.Context.TypeTree);
             host.As<IHistorianRegistryProvider>().SetupGet(value => value.HistorianRegistry).Returns(registry.Object);
             AssetHistoryBinding binding = (await AssetHistoryBinding.CreateAsync(
-                handle, host.Object, new AssetHistoryOptions(provider), CancellationToken.None)
+                handle, host.Object.AsNodeProviderContext(), new AssetHistoryOptions(provider), CancellationToken.None)
                 .ConfigureAwait(false))!;
             handle.History = binding;
             Task firstDisposal = binding.DisposeAsync().AsTask();
@@ -485,7 +485,7 @@ namespace Opc.Ua.AMB.Tests
             var handle = (AssetHandle)asset;
             var registry = new Mock<IHistorianProviderRegistry>(MockBehavior.Strict);
             IHistorianNodeBindingRegistry actual =
-                (IHistorianNodeBindingRegistry)((IHistorianRegistryProvider)server.Server).HistorianRegistry;
+                (IHistorianNodeBindingRegistry)server.Context.Services.GetService<IHistorianRegistryProvider>()!.HistorianRegistry;
             Assert.That(actual.TryRegisterForNode(device.DeviceHealth!, provider, out IDisposable? health), Is.True);
             Assert.That(actual.TryRegisterForNode(device, provider, out IDisposable? events), Is.True);
             var releaseStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -511,12 +511,12 @@ namespace Opc.Ua.AMB.Tests
                 .Setup(value => value.TryRegisterForNode(device, provider, out eventRegistration))
                 .Returns(true);
             var host = new Mock<IServerInternal>();
-            host.SetupGet(value => value.Telemetry).Returns(server.Server.Telemetry);
-            host.SetupGet(value => value.NamespaceUris).Returns(server.Server.NamespaceUris);
-            host.SetupGet(value => value.TypeTree).Returns(server.Server.TypeTree);
+            host.SetupGet(value => value.Telemetry).Returns(server.Context.Telemetry);
+            host.SetupGet(value => value.NamespaceUris).Returns(server.Context.NamespaceUris);
+            host.SetupGet(value => value.TypeTree).Returns(server.Context.TypeTree);
             host.As<IHistorianRegistryProvider>().SetupGet(value => value.HistorianRegistry).Returns(registry.Object);
             handle.History = (await AssetHistoryBinding.CreateAsync(
-                handle, host.Object, new AssetHistoryOptions(provider), CancellationToken.None)
+                handle, host.Object.AsNodeProviderContext(), new AssetHistoryOptions(provider), CancellationToken.None)
                 .ConfigureAwait(false))!;
             await asset.Health!.SetDeviceHealthAsync(DeviceHealthEnumeration.FAILURE).ConfigureAwait(false);
             DateTimeUtc timestamp = device.DeviceHealth!.Timestamp;
@@ -594,7 +594,7 @@ namespace Opc.Ua.AMB.Tests
             ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await AssetHistoryBinding.CreateAsync(
                     (AssetHandle)asset,
-                    server.Server,
+                    server.Context,
                     new AssetHistoryOptions(provider.Object, kind),
                     CancellationToken.None).ConfigureAwait(false));
             Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
@@ -621,13 +621,13 @@ namespace Opc.Ua.AMB.Tests
             byte originalNotifier = device.EventNotifier;
             ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await AssetHistoryBinding.CreateAsync(
-                    (AssetHandle)asset, server.Server, new AssetHistoryOptions(provider, kind),
+                    (AssetHandle)asset, server.Context, new AssetHistoryOptions(provider, kind),
                     CancellationToken.None).ConfigureAwait(false));
             Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
             Assert.That(device.DeviceHealth.Historizing, Is.EqualTo(kind == AssetHistoryKinds.DeviceHealth));
             Assert.That(device.EventNotifier, Is.EqualTo(originalNotifier));
             Assert.That(
-                ((IHistorianRegistryProvider)server.Server).HistorianRegistry.Resolve(asset.NodeId),
+                server.Context.Services.GetService<IHistorianRegistryProvider>()!.HistorianRegistry.Resolve(asset.NodeId),
                 Is.Null);
         }
 
@@ -647,7 +647,7 @@ namespace Opc.Ua.AMB.Tests
             await using AmbHostedServer scope = server;
             ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await AssetHistoryBinding.CreateAsync(
-                    (AssetHandle)asset, server.Server,
+                    (AssetHandle)asset, server.Context,
                     new AssetHistoryOptions(provider, AssetHistoryKinds.MaintenanceEvents),
                     CancellationToken.None).ConfigureAwait(false));
             Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
@@ -820,14 +820,14 @@ namespace Opc.Ua.AMB.Tests
                 });
             ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await AssetHistoryBinding.CreateAsync(
-                    (AssetHandle)asset, server.Server, new AssetHistoryOptions(provider.Object),
+                    (AssetHandle)asset, server.Context, new AssetHistoryOptions(provider.Object),
                     CancellationToken.None).ConfigureAwait(false));
             Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
             Assert.That(device.DeviceHealth.Historizing, Is.False);
             Assert.That(device.DeviceHealth.AccessLevel, Is.EqualTo(original));
             Assert.That(device.EventNotifier & EventNotifiers.HistoryRead, Is.Zero);
             Assert.That(
-                ((IHistorianRegistryProvider)server.Server).HistorianRegistry.Resolve(device.DeviceHealth.NodeId),
+                server.Context.Services.GetService<IHistorianRegistryProvider>()!.HistorianRegistry.Resolve(device.DeviceHealth.NodeId),
                 Is.Null);
             Assert.That(
                 device.DeviceHealth.FindChild(handle.Context, new QualifiedName(Ua.BrowseNames.HAConfiguration)),
@@ -886,12 +886,12 @@ namespace Opc.Ua.AMB.Tests
                         "Failure", AssetHealthAlarmKind.Failure, AmbConditionClass.ConnectionFailure))
                     .ConfigureAwait(false);
             await using AmbHostedServer scope = server;
-            IHistorianProviderRegistry registry = ((IHistorianRegistryProvider)server.Server).HistorianRegistry;
+            IHistorianProviderRegistry registry = server.Context.Services.GetService<IHistorianRegistryProvider>()!.HistorianRegistry;
             NodeId node = kind == AssetHistoryKinds.DeviceHealth ? device.DeviceHealth!.NodeId : asset.NodeId;
             registry.RegisterForNode(node, previous);
             ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await AssetHistoryBinding.CreateAsync(
-                    (AssetHandle)asset, server.Server, new AssetHistoryOptions(provider, kind),
+                    (AssetHandle)asset, server.Context, new AssetHistoryOptions(provider, kind),
                     CancellationToken.None).ConfigureAwait(false));
             Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
             Assert.That(registry.Resolve(node), Is.SameAs(previous));
@@ -919,9 +919,9 @@ namespace Opc.Ua.AMB.Tests
                     .ConfigureAwait(false);
             await using AmbHostedServer scope = server;
             AssetHistoryBinding binding = (await AssetHistoryBinding.CreateAsync(
-                (AssetHandle)asset, server.Server, new AssetHistoryOptions(provider, kind),
+                (AssetHandle)asset, server.Context, new AssetHistoryOptions(provider, kind),
                 CancellationToken.None).ConfigureAwait(false))!;
-            IHistorianProviderRegistry registry = ((IHistorianRegistryProvider)server.Server).HistorianRegistry;
+            IHistorianProviderRegistry registry = server.Context.Services.GetService<IHistorianRegistryProvider>()!.HistorianRegistry;
             NodeId node = kind == AssetHistoryKinds.DeviceHealth ? device.DeviceHealth!.NodeId : asset.NodeId;
             NodeState parent = kind == AssetHistoryKinds.DeviceHealth ? device.DeviceHealth! : device;
             BaseInstanceState configuration = parent.FindChild(
@@ -1008,7 +1008,7 @@ namespace Opc.Ua.AMB.Tests
             first.Register(parent.NodeId, initial);
             second.Register(parent.NodeId, changed);
             handle.History = (await AssetHistoryBinding.CreateAsync(
-                handle, server.Server, new AssetHistoryOptions(first, kind), CancellationToken.None)
+                handle, server.Context, new AssetHistoryOptions(first, kind), CancellationToken.None)
                 .ConfigureAwait(false))!;
             BaseInstanceState configuration = parent.FindChild(
                 handle.Context, new QualifiedName(Ua.BrowseNames.HAConfiguration))!;
@@ -1041,7 +1041,7 @@ namespace Opc.Ua.AMB.Tests
                 Assert.That((await server.ReadAsync(id, Attributes.NodeClass).ConfigureAwait(false)).StatusCode,
                     Is.EqualTo(StatusCodes.BadNodeIdUnknown));
             }
-            Assert.That(((IHistorianRegistryProvider)server.Server).HistorianRegistry.Resolve(parent.NodeId),
+            Assert.That(server.Context.Services.GetService<IHistorianRegistryProvider>()!.HistorianRegistry.Resolve(parent.NodeId),
                 Is.Null);
             Assert.That((await server.ReadAsync(device.NodeId, Attributes.NodeClass).ConfigureAwait(false)).StatusCode,
                 Is.EqualTo(StatusCodes.Good));
@@ -1057,7 +1057,7 @@ namespace Opc.Ua.AMB.Tests
             BaseInstanceState nextConfiguration = parent.FindChild(
                 handle.Context, new QualifiedName(Ua.BrowseNames.HAConfiguration))!;
             Assert.That(nextConfiguration, Is.Not.SameAs(configuration));
-            Assert.That(((IHistorianRegistryProvider)server.Server).HistorianRegistry.Resolve(parent.NodeId),
+            Assert.That(server.Context.Services.GetService<IHistorianRegistryProvider>()!.HistorianRegistry.Resolve(parent.NodeId),
                 Is.SameAs(second));
             if (nextConfiguration is HistoricalDataConfigurationState data)
             {
@@ -1121,7 +1121,7 @@ namespace Opc.Ua.AMB.Tests
 
             InvalidOperationException? failure = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
                 await AssetHistoryBinding.CreateAsync(
-                    handle, server.Server, new AssetHistoryOptions(provider, kind), CancellationToken.None)
+                    handle, server.Context, new AssetHistoryOptions(provider, kind), CancellationToken.None)
                     .ConfigureAwait(false));
 
             Assert.That(failure, Is.SameAs(registrationFailure));
@@ -1145,7 +1145,7 @@ namespace Opc.Ua.AMB.Tests
             Assert.That(device.DeviceHealth!.FindChild(
                 original.Context, new QualifiedName(Ua.BrowseNames.Annotations)),
                 Is.Null);
-            Assert.That(((IHistorianRegistryProvider)server.Server).HistorianRegistry.Resolve(parent.NodeId), Is.Null);
+            Assert.That(server.Context.Services.GetService<IHistorianRegistryProvider>()!.HistorianRegistry.Resolve(parent.NodeId), Is.Null);
             Assert.That((await server.ReadAsync(parent.NodeId, Attributes.NodeClass).ConfigureAwait(false)).StatusCode,
                 Is.EqualTo(StatusCodes.Good));
             if (kind == AssetHistoryKinds.DeviceHealth)
@@ -1269,7 +1269,7 @@ namespace Opc.Ua.AMB.Tests
             AssetNodes.Register(handle, parent);
             ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await AssetHistoryBinding.CreateAsync(
-                    handle, server.Server, new AssetHistoryOptions(provider, kind), CancellationToken.None)
+                    handle, server.Context, new AssetHistoryOptions(provider, kind), CancellationToken.None)
                     .ConfigureAwait(false));
 
             Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
@@ -1302,7 +1302,7 @@ namespace Opc.Ua.AMB.Tests
             Assert.That(
                 await provider.GetCapabilitiesAsync(parent.NodeId, CancellationToken.None).ConfigureAwait(false),
                 Is.SameAs(capabilities));
-            Assert.That(((IHistorianRegistryProvider)server.Server).HistorianRegistry.Resolve(parent.NodeId), Is.Null);
+            Assert.That(server.Context.Services.GetService<IHistorianRegistryProvider>()!.HistorianRegistry.Resolve(parent.NodeId), Is.Null);
         }
 
         [TestCase(AssetHistoryKinds.DeviceHealth)]
@@ -1334,12 +1334,12 @@ namespace Opc.Ua.AMB.Tests
             Dictionary<NodeId, DataValue> originalValues = ConfigurationValues(configuration, handle.Context);
             AssetNodes.Register(handle, parent);
             AssetHistoryBinding binding = (await AssetHistoryBinding.CreateAsync(
-                handle, server.Server, new AssetHistoryOptions(provider, kind), CancellationToken.None)
+                handle, server.Context, new AssetHistoryOptions(provider, kind), CancellationToken.None)
                 .ConfigureAwait(false))!;
             await using (binding.ConfigureAwait(false))
             {
                 Assert.That(binding.Kinds, Is.EqualTo(kind));
-                Assert.That(((IHistorianRegistryProvider)server.Server).HistorianRegistry.Resolve(parent.NodeId),
+                Assert.That(server.Context.Services.GetService<IHistorianRegistryProvider>()!.HistorianRegistry.Resolve(parent.NodeId),
                     Is.SameAs(provider));
                 Assert.That(
                     parent.FindChild(handle.Context, new QualifiedName(Ua.BrowseNames.HAConfiguration)),
@@ -1349,7 +1349,7 @@ namespace Opc.Ua.AMB.Tests
                     await provider.GetCapabilitiesAsync(parent.NodeId, CancellationToken.None).ConfigureAwait(false),
                     Is.SameAs(capabilities));
             }
-            Assert.That(((IHistorianRegistryProvider)server.Server).HistorianRegistry.Resolve(parent.NodeId), Is.Null);
+            Assert.That(server.Context.Services.GetService<IHistorianRegistryProvider>()!.HistorianRegistry.Resolve(parent.NodeId), Is.Null);
             Assert.That(parent.FindChild(handle.Context, new QualifiedName(Ua.BrowseNames.HAConfiguration)),
                 Is.SameAs(configuration));
             Assert.That(ConfigurationValues(configuration, handle.Context), Is.EqualTo(originalValues));
@@ -1386,7 +1386,7 @@ namespace Opc.Ua.AMB.Tests
 
             ServiceResultException? failure = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                 await AssetHistoryBinding.CreateAsync(
-                    handle, host.Object, new AssetHistoryOptions(provider.Object, kind), CancellationToken.None)
+                    handle, host.Object.AsNodeProviderContext(), new AssetHistoryOptions(provider.Object, kind), CancellationToken.None)
                     .ConfigureAwait(false));
 
             Assert.That(failure!.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
@@ -1427,7 +1427,7 @@ namespace Opc.Ua.AMB.Tests
 
             AggregateException? error = await Assert.ThrowsAsync<AggregateException>(async () =>
                 await AssetHistoryBinding.CreateAsync(
-                    (AssetHandle)asset, host.Object,
+                    (AssetHandle)asset, host.Object.AsNodeProviderContext(),
                     new AssetHistoryOptions(provider.Object, AssetHistoryKinds.DeviceHealth),
                     CancellationToken.None).ConfigureAwait(false));
 
@@ -1463,7 +1463,7 @@ namespace Opc.Ua.AMB.Tests
             if (compatible)
             {
                 await using AssetHistoryBinding binding = (await AssetHistoryBinding.CreateAsync(
-                    (AssetHandle)asset, server.Server, new AssetHistoryOptions(provider, kind),
+                    (AssetHandle)asset, server.Context, new AssetHistoryOptions(provider, kind),
                     CancellationToken.None).ConfigureAwait(false))!;
                 Assert.That(binding.Kinds, Is.EqualTo(kind));
                 Assert.That(
@@ -1474,7 +1474,7 @@ namespace Opc.Ua.AMB.Tests
             {
                 ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
                     await AssetHistoryBinding.CreateAsync(
-                        (AssetHandle)asset, server.Server, new AssetHistoryOptions(provider, kind),
+                        (AssetHandle)asset, server.Context, new AssetHistoryOptions(provider, kind),
                         CancellationToken.None).ConfigureAwait(false));
                 Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
                 Assert.That(device.DeviceHealth!.Historizing, Is.False);
@@ -1484,7 +1484,7 @@ namespace Opc.Ua.AMB.Tests
                 await provider.GetCapabilitiesAsync(node, CancellationToken.None).ConfigureAwait(false),
                 Is.SameAs(capabilities));
             Assert.That(
-                ((IHistorianRegistryProvider)server.Server).HistorianRegistry.Resolve(node), Is.Null);
+                server.Context.Services.GetService<IHistorianRegistryProvider>()!.HistorianRegistry.Resolve(node), Is.Null);
         }
 
         [TestCase(false)]
@@ -1508,7 +1508,7 @@ namespace Opc.Ua.AMB.Tests
                 Stepped = !original.Stepped,
                 StartOfArchive = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)
             };
-            await using var historian = new HistorianBuilder(server.Server);
+            await using var historian = new HistorianBuilder(server.Context);
             historian.UseProvider(provider);
             if (events)
             {
@@ -1541,19 +1541,19 @@ namespace Opc.Ua.AMB.Tests
                     builder => builder.WithDeviceHealth()).ConfigureAwait(false);
             await using AmbHostedServer scope = server;
             AssetHistoryBinding first = (await AssetHistoryBinding.CreateAsync(
-                (AssetHandle)asset, server.Server,
+                (AssetHandle)asset, server.Context,
                 new AssetHistoryOptions(firstProvider, AssetHistoryKinds.DeviceHealth),
                 CancellationToken.None).ConfigureAwait(false))!;
             await first.DisposeAsync().ConfigureAwait(false);
             Assert.That(device.DeviceHealth!.Historizing, Is.False);
             await using AssetHistoryBinding second = (await AssetHistoryBinding.CreateAsync(
-                (AssetHandle)asset, server.Server,
+                (AssetHandle)asset, server.Context,
                 new AssetHistoryOptions(secondProvider, AssetHistoryKinds.DeviceHealth),
                 CancellationToken.None).ConfigureAwait(false))!;
             await first.DisposeAsync().ConfigureAwait(false);
             Assert.That(device.DeviceHealth.Historizing, Is.True);
             Assert.That(
-                ((IHistorianRegistryProvider)server.Server).HistorianRegistry.Resolve(device.DeviceHealth.NodeId),
+                server.Context.Services.GetService<IHistorianRegistryProvider>()!.HistorianRegistry.Resolve(device.DeviceHealth.NodeId),
                 Is.SameAs(secondProvider));
             Assert.That(first.Kinds, Is.EqualTo(AssetHistoryKinds.None));
             Assert.That(second.Kinds, Is.EqualTo(AssetHistoryKinds.DeviceHealth));
@@ -1625,7 +1625,7 @@ namespace Opc.Ua.AMB.Tests
             Task<AssetHistoryBinding?> creation = Task.Run(async () =>
             {
                 ValueTask<AssetHistoryBinding?> pending = AssetHistoryBinding.CreateAsync(
-                    handle, server.Server,
+                    handle, server.Context,
                     new AssetHistoryOptions(provider.Object, AssetHistoryKinds.DeviceHealth), cancellation.Token);
                 returned.TrySetResult(true);
                 return await pending.ConfigureAwait(false);
@@ -1693,7 +1693,7 @@ namespace Opc.Ua.AMB.Tests
                     Assert.That(health.Timestamp, Is.EqualTo(originalTimestamp));
                     Assert.That(health.Historizing, Is.False);
                     Assert.That(
-                        ((IHistorianRegistryProvider)server.Server).HistorianRegistry.Resolve(health.NodeId), Is.Null);
+                        server.Context.Services.GetService<IHistorianRegistryProvider>()!.HistorianRegistry.Resolve(health.NodeId), Is.Null);
                     Assert.That(
                         health.FindChild(handle.Context, new QualifiedName(Ua.BrowseNames.HAConfiguration)), Is.Null);
                 }
@@ -1763,7 +1763,7 @@ namespace Opc.Ua.AMB.Tests
             Task<AssetHistoryBinding?> creation = Task.Run(async () =>
             {
                 ValueTask<AssetHistoryBinding?> pending = AssetHistoryBinding.CreateAsync(
-                    handle, server.Server, new AssetHistoryOptions(provider, AssetHistoryKinds.HealthEvents),
+                    handle, server.Context, new AssetHistoryOptions(provider, AssetHistoryKinds.HealthEvents),
                     cancellation.Token);
                 returned.TrySetResult(true);
                 return await pending.ConfigureAwait(false);
@@ -1822,7 +1822,7 @@ namespace Opc.Ua.AMB.Tests
                     }
                     Assert.That(handle.Asset.EventNotifier & EventNotifiers.HistoryRead, Is.Zero);
                     Assert.That(
-                        ((IHistorianRegistryProvider)server.Server).HistorianRegistry.Resolve(handle.NodeId), Is.Null);
+                        server.Context.Services.GetService<IHistorianRegistryProvider>()!.HistorianRegistry.Resolve(handle.NodeId), Is.Null);
                     Assert.That(
                         handle.Asset.FindChild(handle.Context, new QualifiedName(Ua.BrowseNames.HAConfiguration)),
                         Is.Null);
@@ -2035,7 +2035,7 @@ namespace Opc.Ua.AMB.Tests
                 Is.EqualTo(new[] { (StatusCode)StatusCodes.GoodEntryInserted }),
                 "Part 11 reports a successful history insert as GoodEntryInserted");
             await using AssetHistoryBinding binding = (await AssetHistoryBinding.CreateAsync(
-                handle, server.Server, new AssetHistoryOptions(provider.Object, AssetHistoryKinds.DeviceHealth),
+                handle, server.Context, new AssetHistoryOptions(provider.Object, AssetHistoryKinds.DeviceHealth),
                 CancellationToken.None).ConfigureAwait(false))!;
             Assert.That(device.DeviceHealth.Timestamp, Is.EqualTo(currentTimestamp));
             Assert.That(device.DeviceHealth.Timestamp, Is.Not.EqualTo((DateTimeUtc)archivedTimestamp));
@@ -2074,7 +2074,7 @@ namespace Opc.Ua.AMB.Tests
                 Is.EqualTo(new[] { (StatusCode)StatusCodes.GoodEntryInserted }));
 
             await using AssetHistoryBinding binding = (await AssetHistoryBinding.CreateAsync(
-                handle, server.Server, new AssetHistoryOptions(provider.Object, AssetHistoryKinds.DeviceHealth),
+                handle, server.Context, new AssetHistoryOptions(provider.Object, AssetHistoryKinds.DeviceHealth),
                 CancellationToken.None).ConfigureAwait(false))!;
 
             Assert.That(health.Timestamp, Is.EqualTo(currentTimestamp));

@@ -200,7 +200,7 @@ namespace Vision.VisualInspectionCell
 
         private static (NodeId Deployment, NodeId LearningJob) ResolveAIBindings(IVisionBuildContext context)
         {
-            if (context.Manager.Server.NodeManager.AsyncNodeManagers.OfType<AINodeManager>().FirstOrDefault() is { } ai)
+            if (context.Manager.Context.AddressSpace.Providers.OfType<AINodeManager>().FirstOrDefault() is { } ai)
             {
                 return (ai.PrimaryDeploymentId, ai.LearningJobId);
             }

@@ -187,7 +187,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// </summary>
             public ClosingServerNodeManager(IServerInternal server, ApplicationConfiguration configuration)
                 : base(
-                      server,
+                      server.AsNodeProviderContext(),
                       configuration,
                       NullLogger.Instance,
                       timeProvider: null,

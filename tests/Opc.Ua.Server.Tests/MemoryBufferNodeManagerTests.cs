@@ -304,7 +304,7 @@ namespace Opc.Ua.Server.Tests
         public async Task DisposeStopsBufferScanAsync()
         {
             var manager = new MemoryBufferNodeManager(
-                m_server.CurrentInstance,
+                m_server.CurrentInstance.AsNodeProviderContext(),
                 m_fixture.Config,
                 [
                     global::MemoryBuffer.Namespaces.MemoryBuffer,

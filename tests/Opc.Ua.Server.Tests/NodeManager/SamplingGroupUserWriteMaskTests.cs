@@ -30,7 +30,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
             using MonitoredItemQueueFactory queueLease = queues;
             var owner = new TestNodeManager(
-                server.Object,
+                server.Object.AsNodeProviderContext(),
                 new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
                 NullLogger.Instance,
                 DeterministicServerMock.TestNamespaceUri);
@@ -118,7 +118,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         private delegate void QueueValueCallback(in DataValue value, ServiceResult? error);
 
         private sealed class TestNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             ILogger logger,
             params string[] namespaceUris)

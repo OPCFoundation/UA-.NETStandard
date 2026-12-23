@@ -28,7 +28,7 @@ namespace Opc.Ua.Pumps.Server
         /// <summary>
         /// Creates a standalone manager with default options.
         /// </summary>
-        public PumpsNodeManager(IServerInternal server, ApplicationConfiguration configuration)
+        public PumpsNodeManager(INodeProviderContext server, ApplicationConfiguration configuration)
             : this(server, configuration, postSetupRunner: null, options: null)
         {
         }
@@ -37,7 +37,7 @@ namespace Opc.Ua.Pumps.Server
         /// Creates a standalone manager with explicit options.
         /// </summary>
         public PumpsNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             PumpsServerOptions options)
             : this(server, configuration, null, new OptionsWrapper<PumpsServerOptions>(
@@ -49,7 +49,7 @@ namespace Opc.Ua.Pumps.Server
         /// Creates a manager participating in the DI post-setup pipeline.
         /// </summary>
         public PumpsNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             IDiPostSetupRunner? postSetupRunner,
             IOptions<PumpsServerOptions>? options = null)
@@ -61,7 +61,7 @@ namespace Opc.Ua.Pumps.Server
         /// Creates a Pumps owner with additional DI companion models.
         /// </summary>
         public PumpsNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             IDiPostSetupRunner? postSetupRunner,
             IOptions<PumpsServerOptions>? options,

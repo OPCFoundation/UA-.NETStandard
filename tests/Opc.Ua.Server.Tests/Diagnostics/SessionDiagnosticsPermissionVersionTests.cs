@@ -28,7 +28,7 @@ namespace Opc.Ua.Server.Tests.Diagnostics
         {
             Mock<IServerInternal> server = CreateServerMock();
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
-            using var manager = new ServerNodeManager(server.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(server.Object.AsNodeProviderContext(), config, NullLogger.Instance);
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>())
                 .ConfigureAwait(false);
             Assert.That(manager.Diagnostics.DiagnosticsEnabled, Is.True);
@@ -74,7 +74,7 @@ namespace Opc.Ua.Server.Tests.Diagnostics
         {
             Mock<IServerInternal> server = CreateServerMock();
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
-            using var manager = new ServerNodeManager(server.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(server.Object.AsNodeProviderContext(), config, NullLogger.Instance);
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>())
                 .ConfigureAwait(false);
 
@@ -160,7 +160,7 @@ namespace Opc.Ua.Server.Tests.Diagnostics
         {
             Mock<IServerInternal> server = CreateServerMock();
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
-            using var manager = new ServerNodeManager(server.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(server.Object.AsNodeProviderContext(), config, NullLogger.Instance);
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>())
                 .ConfigureAwait(false);
 

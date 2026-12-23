@@ -620,7 +620,7 @@ namespace Opc.Ua.PADIM.Server
         private bool SupportsNanoEmbeddedProfile()
         {
             BaseVariableState? profileArray =
-                Manager.Server.ServerNodeManager.FindPredefinedNode<BaseVariableState>(
+                Manager.Context.Services.ServerNodeManager.FindPredefinedNode<BaseVariableState>(
                     Opc.Ua.VariableIds.Server_ServerCapabilities_ServerProfileArray);
             if (profileArray == null ||
                 !profileArray.Value.TryGetValue(out ArrayOf<string> profiles) ||

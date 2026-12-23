@@ -71,7 +71,7 @@ namespace Opc.Ua.Server
             ApplicationConfiguration configuration,
             ILogger logger,
             TimeProvider? timeProvider)
-            : base(server, configuration, logger, timeProvider)
+            : base(server.AsNodeProviderContext(), configuration, logger, timeProvider)
         {
         }
 
@@ -95,9 +95,16 @@ namespace Opc.Ua.Server
             TimeProvider? timeProvider,
             AliasNameServerOptions? aliasNameOptions,
             PushConfigurationDependencies? pushConfiguration)
-            : base(server, configuration, logger, timeProvider, aliasNameOptions, pushConfiguration)
+            : base(server.AsNodeProviderContext(), configuration, logger, timeProvider, aliasNameOptions, pushConfiguration)
         {
         }
+
+        /// <summary>
+        /// The server the node manager runs in.
+        /// </summary>
+        [Obsolete(MigrationShim.Removed + "Use Context, the INodeProviderContext of the node manager." +
+            MigrationShim.NodeManagerGuide)]
+        public new IServerInternal Server => base.Server;
 
         /// <summary>
         /// Whether the server diagnostics are enabled.

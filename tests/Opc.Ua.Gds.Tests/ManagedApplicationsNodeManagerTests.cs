@@ -40,7 +40,7 @@ namespace Opc.Ua.Gds.Tests
             });
 
             using var nodeManager = new DefaultManagedApplicationsNodeManager(
-                ReferenceServer.CurrentInstance,
+                ReferenceServer.CurrentInstance.AsNodeProviderContext(),
                 ServerFixture.Config,
                 store);
             await nodeManager

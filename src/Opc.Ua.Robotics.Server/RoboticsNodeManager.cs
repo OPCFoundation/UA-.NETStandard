@@ -29,7 +29,7 @@ namespace Opc.Ua.Robotics.Server
         /// Creates a stock manager with default options and the built-in provider.
         /// </summary>
         public RoboticsNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration)
             : this(
                 server,
@@ -43,7 +43,7 @@ namespace Opc.Ua.Robotics.Server
         /// Creates a stock manager with explicitly supplied providers and options.
         /// </summary>
         public RoboticsNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             ArrayOf<IRoboticsModelProvider> providers,
             RoboticsServerOptions options,
@@ -75,7 +75,7 @@ namespace Opc.Ua.Robotics.Server
         {
             get
             {
-                int namespaceIndex = Server.NamespaceUris.GetIndex(
+                int namespaceIndex = Context.NamespaceUris.GetIndex(
                     m_options.InstanceNamespaceUri);
                 if (namespaceIndex < 0)
                 {

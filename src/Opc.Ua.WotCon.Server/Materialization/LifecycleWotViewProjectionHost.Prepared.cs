@@ -248,7 +248,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             /// <param name="configuration">The application configuration.</param>
             /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
             public async ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server, ApplicationConfiguration configuration,
+                INodeProviderContext server, ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
                 if (m_sources is null || m_created is not null || m_disposed != 0)
@@ -257,7 +257,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 }
                 if (previous?.Registration.NodeManager is WotProjectionViewNodeManager old)
                 {
-                    old.ValidateCanonicalServer(server);
+                    old.ValidateCanonicalServer(server.GetServer());
                 }
                 NamespaceTable namespaces = server.NamespaceUris;
                 if (recovered is not null)
@@ -333,7 +333,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 foreach (NodeId nodeId in sourceIds)
                 {
                     (NodeHandle? handle, IAsyncNodeManager? source) = await m_sources
-                        .FindAsync(server, nodeId, cancellationToken).ConfigureAwait(false);
+                        .FindAsync(server.GetServer(), nodeId, cancellationToken).ConfigureAwait(false);
                     if (handle is null || source is null)
                     {
                         if (!retainedFacts.TryGetValue(nodeId, out CanonicalViewSource? fact))

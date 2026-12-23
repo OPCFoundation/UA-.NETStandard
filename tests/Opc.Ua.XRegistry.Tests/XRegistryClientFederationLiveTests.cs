@@ -507,7 +507,7 @@ namespace Opc.Ua.XRegistry.Tests
             public ArrayOf<string> NamespacesUris => [XRegistryWellKnown.XRegistryNamespaceUri];
 
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
@@ -532,13 +532,13 @@ namespace Opc.Ua.XRegistry.Tests
             public XRegistryLogicalProjectionNodeManager? Manager { get; private set; }
 
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 Manager = new XRegistryLogicalProjectionNodeManager(
-                    server, configuration, m_groupId, m_resourceId);
+                    server.GetServer(), configuration, m_groupId, m_resourceId);
                 return new ValueTask<IAsyncNodeManager>(Manager);
             }
 

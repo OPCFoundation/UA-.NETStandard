@@ -33,7 +33,7 @@ namespace Opc.Ua.Di.Tests
             try
             {
                 StandardServer server = await fixture.StartAsync().ConfigureAwait(false);
-                manager = new PumpNodeManager(server.CurrentInstance, fixture.Config);
+                manager = new PumpNodeManager(server.CurrentInstance.AsNodeProviderContext(), fixture.Config);
                 var externalReferences = new Dictionary<NodeId, IList<IReference>>();
                 await manager.CreateAddressSpaceAsync(externalReferences).ConfigureAwait(false);
                 await manager.OnServerReadyAsync().ConfigureAwait(false);
@@ -116,7 +116,7 @@ namespace Opc.Ua.Di.Tests
                         reference is not null && reference.NodeId == new ExpandedNodeId(pump.NodeId) &&
                         ExpandedNodeId.ToNodeId(
                             reference.ReferenceTypeId,
-                            manager.Server.NamespaceUris) ==
+                            manager.Context.NamespaceUris) ==
                         Opc.Ua.Types.ReferenceTypeIds.Organizes));
             Assert.That(
                 deviceSetReferences,
@@ -125,7 +125,7 @@ namespace Opc.Ua.Di.Tests
                         reference is not null && reference.NodeId == new ExpandedNodeId(pump.NodeId) &&
                         ExpandedNodeId.ToNodeId(
                             reference.ReferenceTypeId,
-                            manager.Server.NamespaceUris) ==
+                            manager.Context.NamespaceUris) ==
                         Opc.Ua.Types.ReferenceTypeIds.HasComponent));
         }
 

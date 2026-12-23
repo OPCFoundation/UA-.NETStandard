@@ -545,11 +545,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(value => value.CreateAsync(
-                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
-                .Returns((IServerInternal server, ApplicationConfiguration configuration, CancellationToken _) =>
+                It.IsAny<INodeProviderContext>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
+                .Returns((INodeProviderContext server, ApplicationConfiguration configuration, CancellationToken _) =>
                 {
                     var manager = new ReadinessLifecycleNodeManager(
-                        server, configuration, m_logger, kGeneration1Value);
+                        server.GetServer(), configuration, m_logger, kGeneration1Value);
                     configure(manager);
                     return new ValueTask<IAsyncNodeManager>(manager);
                 });

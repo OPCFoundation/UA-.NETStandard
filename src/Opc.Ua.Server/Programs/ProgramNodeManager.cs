@@ -28,7 +28,7 @@ namespace Opc.Ua.Server.Programs
         /// Only types listed in <paramref name="addNodesTypes"/> accept the AddNodes service.
         /// </summary>
         public ProgramNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             ArrayOf<ProgramDefinition> definitions,
             string instanceNamespaceUri = DefaultInstanceNamespaceUri,
@@ -40,7 +40,7 @@ namespace Opc.Ua.Server.Programs
             m_definitions = definitions.Span.ToArray();
             m_addNodesTypes = addNodesTypes.Span.ToArray();
             m_modelLoader = modelLoader;
-            m_timeProvider = (server as ITimeProviderProvider)?.TimeProvider ?? TimeProvider.System;
+            m_timeProvider = server.TimeProvider;
             m_programLogger = server.Telemetry.CreateLogger<ProgramNodeManager>();
             m_autoDeletion = ProcessAutoDeletionAsync();
         }

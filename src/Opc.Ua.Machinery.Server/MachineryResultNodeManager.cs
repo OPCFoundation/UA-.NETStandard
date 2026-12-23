@@ -123,7 +123,7 @@ namespace Opc.Ua.Machinery.Server
         /// Creates a stand-alone result node manager.
         /// </summary>
         public MachineryResultNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             MachineryResultServerOptions options,
             IMachineryResultStore store)
@@ -144,7 +144,7 @@ namespace Opc.Ua.Machinery.Server
         /// Gets the application-owned instance namespace index.
         /// </summary>
         public ushort InstanceNamespaceIndex =>
-            (ushort)Server.NamespaceUris.GetIndex(m_options.InstanceNamespaceUri);
+            (ushort)Context.NamespaceUris.GetIndex(m_options.InstanceNamespaceUri);
 
         /// <summary>
         /// Gets the published result-management object, or

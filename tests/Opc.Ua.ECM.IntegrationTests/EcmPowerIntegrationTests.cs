@@ -52,8 +52,8 @@ namespace Opc.Ua.ECM.IntegrationTests
                 factory.SetupGet(value => value.NamespacesUris)
                     .Returns(new EcmNodeManagerFactory().NamespacesUris);
                 factory.Setup(value => value.CreateAsync(
-                    It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
-                    .Returns((IServerInternal instance, ApplicationConfiguration config, CancellationToken _) =>
+                    It.IsAny<INodeProviderContext>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
+                    .Returns((INodeProviderContext instance, ApplicationConfiguration config, CancellationToken _) =>
                     {
                         m_manager = new EcmNodeManager(instance, config);
                         return new ValueTask<IAsyncNodeManager>(m_manager);

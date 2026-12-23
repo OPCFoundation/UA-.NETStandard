@@ -34,7 +34,7 @@ namespace Quickstarts.ReferenceServer
         /// <param name="configuration">The application configuration.</param>
         /// <param name="samplingPolicy">Which monitored items the shared sampler polls.</param>
         public ReferenceNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             ValueSamplingPolicy samplingPolicy = ValueSamplingPolicy.Auto)
             : base(
@@ -141,7 +141,7 @@ namespace Quickstarts.ReferenceServer
             {
                 m_historyInitialization ??= EnableHistoryArchivingAsync(cancellationToken);
                 await m_historyInitialization.ConfigureAwait(false);
-                await Server.Capabilities.UpdateServerEventNotifierAsync(cancellationToken)
+                await Context.Services.Capabilities.UpdateServerEventNotifierAsync(cancellationToken)
                     .ConfigureAwait(false);
             }
             finally
@@ -332,7 +332,7 @@ namespace Quickstarts.ReferenceServer
         private void ResetRandomGenerator(int seed, int boundaryValueFrequency = 0)
         {
             m_randomSource = new RandomSource(seed);
-            m_generator = new DataGenerator(m_randomSource, Server.Telemetry)
+            m_generator = new DataGenerator(m_randomSource, Context.Telemetry)
             {
                 BoundaryValueFrequency = boundaryValueFrequency
             };
@@ -357,7 +357,7 @@ namespace Quickstarts.ReferenceServer
             // (< XmlElement, i.e. BuiltInType value 16). The DataGenerator can
             // return any BuiltInType, so keep retrying until it produces an
             // acceptable one alongside the existing null-value retry.
-            bool isVariantDataType = TypeInfo.GetBuiltInType(variable.DataType, Server.TypeTree) ==
+            bool isVariantDataType = TypeInfo.GetBuiltInType(variable.DataType, Context.TypeTree) ==
                 BuiltInType.Variant;
 
             Variant value = default;
@@ -371,7 +371,7 @@ namespace Quickstarts.ReferenceServer
                     variable.DataType,
                     variable.ValueRank,
                     dimensions,
-                    Server.TypeTree);
+                    Context.TypeTree);
             }
 
             // The CTT (Monitor Value Change V2 020.js) skips a ByteString array
@@ -684,7 +684,7 @@ namespace Quickstarts.ReferenceServer
             // server capabilities (HistoryServerCapabilities) reflect what the
             // provider supports. The dispatcher will still prefer the
             // per-node-manager override returned by GetHistorianProvider.
-            if (Server is IHistorianRegistryProvider registry)
+            if (Context.Services.GetService<IHistorianRegistryProvider>() is { } registry)
             {
                 registry.HistorianRegistry.RegisterDefault(m_historian);
             }
@@ -717,7 +717,7 @@ namespace Quickstarts.ReferenceServer
             // "HA Profile > NodeDoesNotSupportServerTimestamp" slot).
             HistorianNodeCapabilities noServerTimestampCapabilities =
                 capabilities with { ServerTimestampSupported = false };
-            var historianBuilder = new HistorianBuilder(Server);
+            var historianBuilder = new HistorianBuilder(Context);
             historianBuilder.UseProvider(m_historian);
 
             try
@@ -853,7 +853,7 @@ namespace Quickstarts.ReferenceServer
                 StartOfOnlineArchive = startOfArchive
             };
 
-            EventHistorianBuilder ??= new HistorianBuilder(Server);
+            EventHistorianBuilder ??= new HistorianBuilder(Context);
             RegisterNodeResource(notifier, EventHistorianBuilder);
             EventHistorianBuilder.UseProvider(m_historian!);
             HistoricalEventConfigurationState? configuration =
@@ -891,7 +891,7 @@ namespace Quickstarts.ReferenceServer
                 null,
                 RequestType.HistoryUpdate,
                 RequestLifetime.None);
-            var systemContext = new ServerSystemContext(Server, operationContext);
+            var systemContext = Context.DefaultSystemContext.Copy(operationContext);
             var historianContext = new HistorianOperationContext(
                 systemContext,
                 operationContext,
@@ -988,7 +988,7 @@ namespace Quickstarts.ReferenceServer
                 RequestType.HistoryUpdate,
                 RequestLifetime.None);
             var historianContext = new HistorianOperationContext(
-                new ServerSystemContext(Server, operationContext),
+                Context.DefaultSystemContext.Copy(operationContext),
                 operationContext,
                 variable,
                 HistoryUpdateType.Insert);
@@ -1162,7 +1162,7 @@ namespace Quickstarts.ReferenceServer
                     serverTimestamp: now.AddSeconds(-(ii * 10))));
             }
             using var opContext = new OperationContext(new RequestHeader(), null, RequestType.HistoryUpdate, RequestLifetime.None);
-            var systemContext = new ServerSystemContext(Server, opContext);
+            var systemContext = Context.DefaultSystemContext.Copy(opContext);
             var historianContext = new HistorianOperationContext(systemContext, opContext, null, HistoryUpdateType.Insert);
             _ = await m_historian!.InsertAsync(historianContext, nodeId, seed, cancellationToken).ConfigureAwait(false);
         }

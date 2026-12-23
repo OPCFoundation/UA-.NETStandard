@@ -52,17 +52,17 @@ namespace Opc.Ua.AMB.Tests
             const string targetUri = "urn:localhost:AmbRemoteTarget";
             await using Plant source = await Plant.StartAsync("AmbRemoteSource", null).ConfigureAwait(false);
             await using Plant target = await Plant.StartAsync("AmbRemoteTarget", null).ConfigureAwait(false);
-            uint targetIndex = source.Server.Server.ServerUris.GetIndexOrAppend(targetUri);
-            uint sourceIndex = target.Server.Server.ServerUris.GetIndexOrAppend(sourceUri);
+            uint targetIndex = source.Server.Context.ServerUris.GetIndexOrAppend(targetUri);
+            uint sourceIndex = target.Server.Context.ServerUris.GetIndexOrAppend(sourceUri);
             NodeState sourceMotor = await source.Server.FindNodeAsync<NodeState>(source.Motor!.NodeId)
                 .ConfigureAwait(false);
             NodeState targetMotor = await target.Server.FindNodeAsync<NodeState>(target.Motor!.NodeId)
                 .ConfigureAwait(false);
             ExpandedNodeId remotePump = NodeId.ToExpandedNodeId(
-                target.Pump!.NodeId, target.Server.Server.NamespaceUris).WithServerIndex(targetIndex);
+                target.Pump!.NodeId, target.Server.Context.NamespaceUris).WithServerIndex(targetIndex);
             sourceMotor.AddReference(Ua.ReferenceTypeIds.HasComponent, false, remotePump);
             targetMotor.AddReference(Ua.ReferenceTypeIds.HasComponent, false, NodeId.ToExpandedNodeId(
-                source.Pump!.NodeId, source.Server.Server.NamespaceUris).WithServerIndex(sourceIndex));
+                source.Pump!.NodeId, source.Server.Context.NamespaceUris).WithServerIndex(sourceIndex));
             await using Connection local = await Connection.OpenAsync(source.Server, "remote-source")
                 .ConfigureAwait(false);
             await using Connection remote = await Connection.OpenAsync(target.Server, "remote-target")

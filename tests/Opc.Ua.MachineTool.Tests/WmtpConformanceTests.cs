@@ -325,8 +325,8 @@ namespace Opc.Ua.MachineTool.Tests
         /// </summary>
         private static ValueTask PublishAsync(WmtpTestFixture fixture)
         {
-            return fixture.Context.Manager.Server is
-                IConformanceUnitsManagerProvider { ConformanceUnitsManager: { } catalog }
+            return fixture.Context.Manager.Context.Services.GetService<IConformanceUnitsManagerProvider>() is
+                { ConformanceUnitsManager: { } catalog }
                 ? catalog.PublishAsync()
                 : throw new InvalidOperationException("The fixture requires the standard conformance catalog.");
         }

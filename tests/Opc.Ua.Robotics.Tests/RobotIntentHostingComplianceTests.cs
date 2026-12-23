@@ -514,7 +514,7 @@ namespace Opc.Ua.Robotics.Tests
                         existingServerProfiles.ToArrayOf();
                 }
                 Manager = new RobotIntentNodeManager(
-                    Server.CurrentInstance,
+                    Server.CurrentInstance.AsNodeProviderContext(),
                     m_fixture.Config,
                     new IRobotIntentModelProvider[] { new RobotIntentModelProvider() },
                     new RobotIntentServerOptions(),

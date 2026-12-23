@@ -94,7 +94,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// Creates an isolated asynchronous manager.
             /// </summary>
             public AsyncIdentityManager(IServerInternal server)
-                : base(server, NullLogger.Instance, DeterministicServerMock.TestNamespaceUri)
+                : base(server.AsNodeProviderContext(), NullLogger.Instance, DeterministicServerMock.TestNamespaceUri)
             {
             }
 

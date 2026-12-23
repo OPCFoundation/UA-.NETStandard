@@ -31,6 +31,16 @@ namespace Opc.Ua.Server.Historian
         private static readonly Lock s_providerCaptureLock = new();
 
         /// <summary>
+        /// Creates a new builder bound to the server that hosts a provider.
+        /// </summary>
+        /// <param name="context">The context the host created for the provider.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="context"/> is <c>null</c>.</exception>
+        public HistorianBuilder(INodeProviderContext context)
+            : this((context ?? throw new ArgumentNullException(nameof(context))).GetServer())
+        {
+        }
+
+        /// <summary>
         /// Creates a new builder bound to the supplied server.
         /// </summary>
         public HistorianBuilder(IServerInternal server)

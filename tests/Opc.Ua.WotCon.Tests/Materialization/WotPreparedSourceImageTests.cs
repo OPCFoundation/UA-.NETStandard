@@ -69,7 +69,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             /// Creates an equal-valued source.
             /// </summary>
             public EqualSourceNodeManager(IServerInternal server)
-                : base(server, "urn:test:equal-source")
+                : base(server.AsNodeProviderContext(), "urn:test:equal-source")
             {
             }
 

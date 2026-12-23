@@ -218,7 +218,7 @@ namespace Opc.Ua.GranulateDrying.Tests
             server.SetupGet(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
             var models = new MachineryModelProvider(MachineryParts.BuildingBlocks);
             var drying = new GranulateDryingModelProvider();
-            var owner = new MachineryNodeManager(server.Object, new ApplicationConfiguration
+            var owner = new MachineryNodeManager(server.Object.AsNodeProviderContext(), new ApplicationConfiguration
             {
                 ApplicationUri = "urn:gdd-security:instances",
                 ServerConfiguration = new ServerConfiguration()

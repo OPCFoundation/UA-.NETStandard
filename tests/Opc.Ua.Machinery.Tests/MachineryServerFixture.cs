@@ -52,7 +52,7 @@ namespace Opc.Ua.Machinery.Tests
             Server = await m_fixture.StartAsync().ConfigureAwait(false);
 
             Manager = new MachineryNodeManager(
-                Server.CurrentInstance,
+                Server.CurrentInstance.AsNodeProviderContext(),
                 m_fixture.Config,
                 Options);
             var externalReferences = new Dictionary<NodeId, IList<IReference>>();

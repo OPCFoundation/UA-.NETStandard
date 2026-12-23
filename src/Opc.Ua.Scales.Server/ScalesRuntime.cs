@@ -437,9 +437,9 @@ namespace Opc.Ua.Scales.Server
                     {
                         return m_services;
                     }
-                    if (!m_lockAttached && Manager.Server.SessionManager != null)
+                    if (!m_lockAttached && Manager.Context.Services.SessionManager != null)
                     {
-                        m_lockService.AttachToSessionManager(Manager.Server.SessionManager);
+                        m_lockService.AttachToSessionManager(Manager.Context.Services.SessionManager);
                         m_lockAttached = true;
                     }
                     services = new ScaleRuntimeServices(
@@ -448,7 +448,7 @@ namespace Opc.Ua.Scales.Server
                         m_options,
                         Register,
                         (nodeId, ct) => Manager.AddressSpace.RemoveNodeAsync(nodeId, ct),
-                        Manager.Server.TypeTree.IsTypeOf,
+                        Manager.Context.TypeTree.IsTypeOf,
                         m_lockService,
                         m_scalesLogger,
                         m_stopping.Token);

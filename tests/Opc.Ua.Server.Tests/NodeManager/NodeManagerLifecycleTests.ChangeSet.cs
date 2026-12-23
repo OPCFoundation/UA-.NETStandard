@@ -775,7 +775,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 .SetupGet(value => value.ExpectedRegistration)
                 .Returns(RequireRegistration(unrelated.Registrations[0]));
             boundFactory.Setup(value => value.CreateAsync(
-                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
+                It.IsAny<INodeProviderContext>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(RequireLifecycleValue(candidate));
             await Assert.ThatAsync(async () =>
             {
@@ -786,7 +786,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             },
                 Throws.ArgumentException.With.Message.Contains("exact addition or replacement")).ConfigureAwait(false);
             boundFactory.Verify(value => value.CreateAsync(
-                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()),
+                It.IsAny<INodeProviderContext>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()),
                 Times.Never);
             await unrelated.DisposeAsync().ConfigureAwait(false);
             Assert.That(unrelated.IsCommitted, Is.False);
@@ -1201,7 +1201,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             int calls = 0;
             var reuseFactory = new Mock<IAsyncNodeManagerFactory>();
             reuseFactory.Setup(value => value.CreateAsync(
-                    It.IsAny<IServerInternal>(),
+                    It.IsAny<INodeProviderContext>(),
                     It.IsAny<ApplicationConfiguration>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(() =>
@@ -2059,10 +2059,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(value => value.CreateAsync(
-                    It.IsAny<IServerInternal>(),
+                    It.IsAny<INodeProviderContext>(),
                     It.IsAny<ApplicationConfiguration>(),
                     It.IsAny<CancellationToken>()))
-                .Returns((IServerInternal _, ApplicationConfiguration _, CancellationToken _) =>
+                .Returns((INodeProviderContext _, ApplicationConfiguration _, CancellationToken _) =>
                 {
                     created?.Invoke();
                     return new ValueTask<IAsyncNodeManager>(manager.Object);
@@ -2085,7 +2085,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             /// <inheritdoc/>
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
@@ -2125,7 +2125,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             /// <inheritdoc/>
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
