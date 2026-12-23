@@ -690,10 +690,11 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
             await using RemoteModelTestSession fixture =
                 await RemoteModelTestSession.CreateAsync(emptyFactory: true).ConfigureAwait(false);
             fixture.RegistryHierarchy();
-            Assert.That(
-                fixture.Context.Factory.ContainsEncodeableType(XRegistry.DataTypeIds.RegistryCapabilitiesDataType),
-                Is.False);
+#if XREGISTRY_CLOUD436_REGISTRATION
+            var capabilities = new XRegistry.CapabilitiesDataType
+#else
             var capabilities = new XRegistry.RegistryCapabilitiesDataType
+#endif
             {
                 Flags = ["epoch", "filter"],
                 Mutable = ["entities"],
@@ -701,6 +702,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
                 StickyVersions = false,
                 SpecVersions = ["1.0"]
             };
+            Assert.That(fixture.Context.Factory.ContainsEncodeableType(capabilities.TypeId), Is.False);
             byte[] encoded;
             using (var encoder = new BinaryEncoder(fixture.Context))
             {
@@ -713,7 +715,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
             {
                 Assert.That(request.NodeId, Is.EqualTo(valueNode));
                 Assert.That(
-                    fixture.Context.Factory.ContainsEncodeableType(XRegistry.DataTypeIds.RegistryCapabilitiesDataType),
+                    fixture.Context.Factory.ContainsEncodeableType(capabilities.TypeId),
                     Is.True,
                     "Registration must precede decoding the incoming service value.");
                 using var decoder = new BinaryDecoder(encoded, fixture.Context);

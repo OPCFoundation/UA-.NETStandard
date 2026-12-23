@@ -64,9 +64,10 @@ try
         Console.WriteLine(
             $"  {resource.ResourceId}: {resource.Phase}/{resource.Outcome} " +
             $"({resource.LoadState})");
-        if (!string.IsNullOrWhiteSpace(resource.Message))
+        string? message = Convert.ToString(resource.Message, CultureInfo.InvariantCulture);
+        if (!string.IsNullOrWhiteSpace(message))
         {
-            Console.WriteLine($"    Message: {resource.Message}");
+            Console.WriteLine($"    Message: {message}");
         }
     }
 
