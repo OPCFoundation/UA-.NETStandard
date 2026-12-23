@@ -13,6 +13,7 @@ using Opc.Ua.AI.Client;
 using Opc.Ua.AI.Inference;
 using Opc.Ua.AI.Server;
 using Opc.Ua.Client;
+using Opc.Ua.Server.TestFramework;
 using IServerContext = Opc.Ua.Server.IServerContext;
 using IServerInternal = Opc.Ua.Server.IServerInternal;
 
@@ -110,8 +111,8 @@ namespace Opc.Ua.AI.Tests
                 var serverSession = ((IServerInternal)server).SessionManager.GetSessions()
                     .Single(candidate => candidate.Id == session.SessionId);
                 IUserIdentity original = serverSession.EffectiveIdentity;
-                await RefuseAsync(() => serverSession.RefreshEffectiveIdentity(new UserIdentity()),
-                    () => serverSession.RefreshEffectiveIdentity(original)).ConfigureAwait(false);
+                await RefuseAsync(() => TestSessions.RefreshEffectiveIdentity(serverSession, new UserIdentity()),
+                    () => TestSessions.RefreshEffectiveIdentity(serverSession, original)).ConfigureAwait(false);
 
                 foreach (DeploymentState node in new[] { fixture.Primary, fixture.Target })
                 {

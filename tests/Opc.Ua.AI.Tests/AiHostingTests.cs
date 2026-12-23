@@ -14,6 +14,7 @@ using NUnit.Framework;
 using Opc.Ua.AI.Inference;
 using Opc.Ua.AI.Server;
 using Opc.Ua.AI.Server.Hosting;
+using Opc.Ua.Server;
 using Opc.Ua.Server.Fluent;
 using Opc.Ua.Server.Hosting;
 

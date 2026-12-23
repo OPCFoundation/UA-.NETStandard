@@ -12,6 +12,7 @@ using NUnit.Framework;
 using Opc.Ua.AI.Client;
 using Opc.Ua.AI.Server;
 using Opc.Ua.Client;
+using Opc.Ua.Server.TestFramework;
 using IServerContext = Opc.Ua.Server.IServerContext;
 using IServerInternal = Opc.Ua.Server.IServerInternal;
 using Ua = Opc.Ua;
@@ -150,14 +151,14 @@ namespace Opc.Ua.AI.Tests
                 var liveOwner = ((IServerInternal)server).SessionManager.GetSessions()
                     .Single(session => session.Id == owner.SessionId);
                 IUserIdentity original = liveOwner.EffectiveIdentity;
-                liveOwner.RefreshEffectiveIdentity(new UserIdentity());
+                TestSessions.RefreshEffectiveIdentity(liveOwner, new UserIdentity());
                 try
                 {
                     await AssertDeniedAsync(owner).ConfigureAwait(false);
                 }
                 finally
                 {
-                    liveOwner.RefreshEffectiveIdentity(original);
+                    TestSessions.RefreshEffectiveIdentity(liveOwner, original);
                 }
 
                 await AssertDatasetStartupRefusedAsync(publication, StatusCodes.BadInvalidState,
