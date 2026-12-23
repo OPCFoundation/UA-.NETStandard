@@ -94,7 +94,7 @@ namespace Opc.Ua.XRegistry.Tests
             using var ownedTelemetry = telemetry as IDisposable;
             ServiceMessageContext context = ServiceMessageContext.CreateEmpty(telemetry);
             context.NamespaceUris.Append(kNamespace);
-            context.Factory.Builder.AddOpcUaXRegistry().Commit();
+            context.Factory.EnsureXRegistryTypes();
             byte[] binary = CoreUtils.FromHexString(hex.Replace(" ", string.Empty, StringComparison.Ordinal));
             var fromBinary = new T();
             Assert.That(fromBinary.TypeId, Is.EqualTo(new ExpandedNodeId(dataTypeId, kNamespace)));
