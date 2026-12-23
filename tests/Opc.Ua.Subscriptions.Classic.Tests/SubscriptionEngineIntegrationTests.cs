@@ -2,11 +2,14 @@
 // SPDX-License-Identifier: MIT
 
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using NUnit.Framework;
 using Opc.Ua.Client;
 using Opc.Ua.Client.TestFramework;
+using Opc.Ua.Tests;
 
 #pragma warning disable CS0618 // tests exercise the obsolete classic API
 
@@ -82,6 +85,54 @@ namespace Opc.Ua.Subscriptions.Classic.Tests
             TestContext.Out.WriteLine(
                 "SubscriptionEngineFactory type: {0}",
                 factory.GetType().Name);
+        }
+
+        /// <summary>
+        /// Closing a session cancels the Publish the server still holds; that is not logged as
+        /// an error (issue 5394).
+        /// </summary>
+        [Test]
+        [CancelAfter(30_000)]
+        public async Task ClosingSessionWithOutstandingPublishLogsNoErrorAsync(CancellationToken ct)
+        {
+            using var logs = new RecordingLoggerProvider(LogLevel.Debug);
+            ITelemetryContext telemetry = DefaultTelemetry.Create(builder => builder
+                .SetMinimumLevel(LogLevel.Debug)
+                .AddProvider(logs));
+            await using var fixture = new ClientFixture(telemetry);
+            fixture.UseSubscriptionEngineFactory(ClassicSubscriptionEngineFactory.Instance);
+            await fixture.LoadClientConfigurationAsync(PkiRoot).ConfigureAwait(false);
+
+            using ISession session = await fixture
+                .ConnectAsync(ServerUrl, SecurityPolicies.None).ConfigureAwait(false);
+            session.PublishRequestCancelDelayOnCloseSession = 0;
+            using var subscription = new TestableSubscription(telemetry)
+            {
+                PublishingInterval = 500,
+                KeepAliveCount = 10,
+                LifetimeCount = 100,
+                PublishingEnabled = true
+            };
+            Assert.That(session.AddSubscription(subscription), Is.True);
+            await subscription.CreateAsync(ct).ConfigureAwait(false);
+
+            // The first keep-alive is sent after one interval; the next Publish is then held.
+            await Task.Delay(1500, ct).ConfigureAwait(false);
+            Assert.That(session.OutstandingRequestCount, Is.GreaterThan(0));
+
+            StatusCode result = await session.CloseAsync(true, ct).ConfigureAwait(false);
+
+            Assert.That(result, Is.EqualTo(StatusCodes.Good));
+            string? category = typeof(ClassicSubscriptionEngine).FullName;
+            Assert.That(
+                () => logs.Records.Where(r => r.CategoryName == category).Select(r => r.Message).ToList(),
+                Has.Some.Contains("BadRequestCancelledByClient").After(5000, 50),
+                "The cancelled Publish completes.");
+            Assert.That(
+                logs.Records
+                    .Where(r => r.CategoryName == category && r.LogLevel >= LogLevel.Error)
+                    .Select(r => r.Message),
+                Is.Empty);
         }
 
         [Test]
