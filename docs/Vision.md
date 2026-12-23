@@ -1047,8 +1047,10 @@ out of band, and reporting `Bad_NotSupported` on the metadata read would
 be wrong.
 
 When configured, `LatestClipEnvelope` publishes the acquisition descriptor and matching bytes
-together. The server verifies their size and declared digest before publishing a value. An
-invalid envelope reports `Bad_SecurityChecksFailed` without retaining the previous envelope.
+together. The server snapshots the clip descriptor and any eligible inline bytes before returning
+or publishing them, so later provider buffer reuse does not change the acquisition. It verifies
+the envelope size and declared digest before publishing a value. An invalid envelope reports
+`Bad_SecurityChecksFailed` without retaining the previous envelope.
 Distinct acquisition identifiers remain distinguishable even when the image bytes and timestamps
 are the same.
 
