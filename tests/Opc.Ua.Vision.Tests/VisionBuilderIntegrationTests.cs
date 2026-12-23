@@ -598,13 +598,18 @@ namespace Opc.Ua.Vision.Tests
                 Is.Not.Null);
         }
 
-        [TestCase(true)]
-        [TestCase(false)]
-        public async Task InlineClipMembersReportTheirInitialAvailabilityTogether(bool enabled)
+        [TestCase(true, false)]
+        [TestCase(false, false)]
+        [TestCase(true, true)]
+        public async Task InlineClipMembersReportTheirInitialAvailabilityTogether(bool enabled, bool exceedServerCap)
         {
             await using var fixture = new VisionServerFixture();
             await fixture.StartAsync().ConfigureAwait(false);
             IVisionBuildContext context = fixture.CreateBuildContext();
+            uint advertisedLimit = fixture.Server.CurrentInstance.ServerObject.ServerCapabilities!
+                .MaxByteStringLength!.Value;
+            Assert.That(advertisedLimit, Is.GreaterThanOrEqualTo(4096u));
+            uint requestedLimit = exceedServerCap ? advertisedLimit + 1u : enabled ? 4096u : 0u;
 
             context.Nodes.AddSensor(
                 "Cam1",
@@ -616,7 +621,7 @@ namespace Opc.Ua.Vision.Tests
                         ep => ep
                             .WithEndpointId("snap-1")
                             .WithClipFormat(VisionClipFormatEnum.Png)
-                            .WithInlineDelivery(enabled, enabled ? 4096u : 0u)
+                            .WithInlineDelivery(enabled, requestedLimit)
                             .WithDefaultProfileName("noinline")));
 
             var camera = (VisionSensorState)FindChild(fixture.Manager.Root.Sensors!, "Cam1")!;
@@ -625,7 +630,7 @@ namespace Opc.Ua.Vision.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(clip.InlineDeliveryEnabled!.Value, Is.EqualTo(enabled));
-                Assert.That(clip.MaxInlineClipSize, Is.Not.Null);
+                Assert.That(clip.MaxInlineClipSize!.Value, Is.EqualTo(Math.Min(requestedLimit, advertisedLimit)));
                 Assert.That(clip.LatestClip!.StatusCode, Is.EqualTo(status));
                 Assert.That(clip.LatestClipMetadata!.StatusCode, Is.EqualTo(StatusCodes.BadNoDataAvailable));
                 Assert.That(clip.LatestClipEnvelope?.StatusCode, Is.EqualTo(status));

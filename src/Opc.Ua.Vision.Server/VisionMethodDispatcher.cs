@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using Opc.Ua.Server;
 using Opc.Ua.Vision.Perception;
 using Opc.Ua.Wot;
 
@@ -45,6 +46,20 @@ namespace Opc.Ua.Vision.Server
             feedback.SubmitDetections?.OnCall = CreateSubmitDetectionsHandler(pipelineNodeId);
             feedback.SubmitCorrection?.OnCall = CreateSubmitCorrectionHandler(pipelineNodeId);
             feedback.SubmitImageReference?.OnCall = CreateSubmitImageReferenceHandler(pipelineNodeId);
+        }
+
+        /// <summary>
+        /// Applies the advertised and effective server ByteString caps without enlarging the endpoint cap.
+        /// </summary>
+        internal static uint BoundInlineClipSize(uint endpointLimit, IServerInternal? server)
+        {
+            uint advertised = server?.ServerObject?.ServerCapabilities?.MaxByteStringLength?.Value ?? 0;
+            if (advertised > 0)
+            {
+                endpointLimit = Math.Min(endpointLimit, advertised);
+            }
+            int encoding = server?.MessageContext?.MaxByteStringLength ?? 0;
+            return encoding > 0 ? Math.Min(endpointLimit, (uint)encoding) : endpointLimit;
         }
 
         private GetStreamEndpointMethodStateMethodCallHandler CreateGetStreamEndpointHandler(NodeId sensorNodeId)
@@ -296,7 +311,7 @@ namespace Opc.Ua.Vision.Server
                 {
                     return new GetClipMethodStateResult { ServiceResult = status };
                 }
-                uint inlineLimit = clipEndpoint.MaxInlineClipSize?.Value ?? 0;
+                uint inlineLimit = BoundInlineClipSize(clipEndpoint.MaxInlineClipSize?.Value ?? 0, context.Server);
                 bool requestProviderBytes = requestInline && inlineLimit != 0;
                 try
                 {

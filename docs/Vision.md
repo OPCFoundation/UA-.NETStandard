@@ -1032,9 +1032,11 @@ into a `VisionInlineClipState` enum so a caller can branch cleanly:
 | `Overflow` | `Bad_EncodingLimitsExceeded` | The last acquisition exceeded the effective inline size limit; §6.4 rule 3 requires no truncation |
 | `Faulted` | Other | The endpoint reported a different error |
 
-`GetClip` returns the by-reference descriptor and includes bytes only when requested and
-the still fits the endpoint's cap. When the bytes do not fit, the successful method returns
-the descriptor without bytes; the enabled inline variable reports `Bad_EncodingLimitsExceeded`.
+`GetClip` returns the by-reference descriptor and includes bytes only when requested and the still
+fits the effective cap. The builder bounds its advertised `MaxInlineClipSize` by the server's
+ByteString limits, and the dispatcher reapplies those limits at delivery. When the bytes do not fit,
+the successful method returns the descriptor without bytes; the enabled inline variable reports
+`Bad_EncodingLimitsExceeded`.
 Disabling inline publication does not prevent an otherwise eligible method response from
 including bytes, and does not suppress metadata. `LatestClip` and
 `LatestClipMetadata` are the "read the latest" variant of the same
