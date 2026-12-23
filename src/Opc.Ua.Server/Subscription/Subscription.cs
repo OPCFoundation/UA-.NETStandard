@@ -97,7 +97,7 @@ namespace Opc.Ua.Server
             Session = session ?? throw new ArgumentNullException(nameof(session));
             m_notificationSession = session;
             m_notificationAuthorization = NotificationAuthorization.Capture(session);
-            UpdateOwnerIdentity(Session);
+            m_owner = new SubscriptionOwnerIdentity(session);
             m_server = server ?? throw new ArgumentNullException(nameof(server));
             m_logger = server.Telemetry.CreateLogger<Subscription>();
             m_maxNotificationsPerPublish = maxNotificationsPerPublish;
@@ -294,23 +294,7 @@ namespace Opc.Ua.Server
                 storedSubscription.LastSentMessage);
             m_supportsDurable = m_server.MonitoredItemQueueFactory.SupportsDurableQueues;
             IsDurable = storedSubscription.IsDurable;
-            // UserIdentityToken is null for anonymous sessions; the owner is then an
-            // anonymous identity, so EffectiveIdentity is never null before a Session
-            // reclaims the subscription (TransferSubscriptions checks its token type).
-            m_savedOwnerIdentity = storedSubscription.UserIdentityToken != null
-                ? new UserIdentity(storedSubscription.UserIdentityToken)
-                : new UserIdentity();
-            m_ownerUserTokenType = m_savedOwnerIdentity.TokenType;
-            m_ownerClientApplicationUri = storedSubscription is IStoredSubscriptionState ownerState
-                ? ownerState.OwnerClientApplicationUri
-                : null;
-            if (storedSubscription.UserIdentityToken != null)
-            {
-                ClientUserIdResolver.TryResolveContinuityKey(
-                    m_savedOwnerIdentity.TokenHandler,
-                    m_savedOwnerIdentity,
-                    out m_ownerClientUserId);
-            }
+            m_owner = new SubscriptionOwnerIdentity(storedSubscription);
 
             m_items = new SubscriptionItemTable(new MonitoredItemClaims(server, this));
 
@@ -410,7 +394,7 @@ namespace Opc.Ua.Server
         /// The subscriptions owner identity.
         /// </summary>
         public IUserIdentity EffectiveIdentity
-            => Session != null ? Session.EffectiveIdentity : m_savedOwnerIdentity!;
+            => Session != null ? Session.EffectiveIdentity : m_owner.SavedIdentity!;
 
         /// <summary>
         /// The identifier for the session that owns the subscription.
@@ -1008,7 +992,7 @@ namespace Opc.Ua.Server
         /// while the subscription is abandoned or restored without a session.
         /// </summary>
         internal string? OwnerClientApplicationUri
-            => Session?.ClientApplicationUri ?? m_ownerClientApplicationUri;
+            => Session?.ClientApplicationUri ?? m_owner.ClientApplicationUri;
 
         /// <inheritdoc/>
         internal bool IsTransferIdentityCompatible(ISession targetSession)
@@ -1018,46 +1002,7 @@ namespace Opc.Ua.Server
                 throw new ArgumentNullException(nameof(targetSession));
             }
 
-            ISession? ownerSession = Session;
-            UserTokenType ownerTokenType = ownerSession?.IdentityToken.TokenType ?? m_ownerUserTokenType;
-            UserTokenType targetTokenType = targetSession.IdentityToken.TokenType;
-            if (ownerTokenType == UserTokenType.Anonymous ||
-                targetTokenType == UserTokenType.Anonymous)
-            {
-                return ownerTokenType == UserTokenType.Anonymous &&
-                    targetTokenType == UserTokenType.Anonymous &&
-                    !string.IsNullOrEmpty(ownerSession?.ClientApplicationUri ?? m_ownerClientApplicationUri) &&
-                    string.Equals(
-                        ownerSession?.ClientApplicationUri ?? m_ownerClientApplicationUri,
-                        targetSession.ClientApplicationUri,
-                        StringComparison.Ordinal);
-            }
-
-            if (ownerSession != null)
-            {
-                return ClientUserIdResolver.TryResolveContinuityKey(
-                        ownerSession.IdentityToken,
-                        ownerSession.Identity,
-                        out string? ownerClientUserId) &&
-                    ownerClientUserId != null &&
-                    ClientUserIdResolver.TryResolveContinuityKey(
-                        targetSession.IdentityToken,
-                        targetSession.Identity,
-                        out string? currentTargetClientUserId) &&
-                    currentTargetClientUserId != null &&
-                    string.Equals(ownerClientUserId, currentTargetClientUserId, StringComparison.Ordinal);
-            }
-
-            return m_ownerClientUserId != null &&
-                ClientUserIdResolver.TryResolveContinuityKey(
-                    targetSession.IdentityToken,
-                    targetSession.Identity,
-                    out string? restoredTargetClientUserId) &&
-                restoredTargetClientUserId != null &&
-                string.Equals(
-                    m_ownerClientUserId,
-                    restoredTargetClientUserId,
-                    StringComparison.Ordinal);
+            return m_owner.IsTransferCompatible(Session, targetSession);
         }
 
         /// <summary>
@@ -1483,7 +1428,7 @@ namespace Opc.Ua.Server
                 // cannot leave the destination's identity attached to the source session.
                 if (sourceSession != null)
                 {
-                    UpdateOwnerIdentity(sourceSession);
+                    m_owner.Update(sourceSession);
                 }
             }
 
@@ -1521,8 +1466,7 @@ namespace Opc.Ua.Server
 
                 ExecuteNotificationOperation(() =>
                 {
-                    m_savedOwnerIdentity = closingSession.EffectiveIdentity;
-                    UpdateOwnerIdentity(closingSession);
+                    m_owner.Save(closingSession);
                     if (!m_diagnostics.NodeId.IsNull)
                     {
                         m_diagnostics.RelinkNode(closingSession.Id, default);
@@ -1534,16 +1478,6 @@ namespace Opc.Ua.Server
 
             m_diagnostics.SetSession(default);
             return true;
-        }
-
-        private void UpdateOwnerIdentity(ISession session)
-        {
-            m_ownerUserTokenType = session.IdentityToken.TokenType;
-            ClientUserIdResolver.TryResolveContinuityKey(
-                session.IdentityToken,
-                session.Identity,
-                out m_ownerClientUserId);
-            m_ownerClientApplicationUri = session.ClientApplicationUri;
         }
 
         /// <summary>
@@ -3497,7 +3431,7 @@ namespace Opc.Ua.Server
                 PublishingInterval = PublishingInterval,
                 UserIdentityToken = EffectiveIdentity?.TokenHandler.Token!,
                 PublishingEnabled = m_cycle.PublishingEnabled,
-                OwnerClientApplicationUri = m_ownerClientApplicationUri,
+                OwnerClientApplicationUri = m_owner.ClientApplicationUri,
                 MonitoredItems = monitoredItemsToStore,
                 TriggeringLinks = m_items.Links.ToStorable(),
                 IsDurable = IsDurable
@@ -3526,7 +3460,7 @@ namespace Opc.Ua.Server
                 await m_server.NodeManager.RestoreMonitoredItemsAsync(
                     [.. storedMonitoredItems],
                     monitoredItems,
-                    m_savedOwnerIdentity!,
+                    m_owner.SavedIdentity!,
                     cancellationToken).ConfigureAwait(false);
             }
             finally
@@ -3693,10 +3627,7 @@ namespace Opc.Ua.Server
         private readonly SubscriptionDiagnosticsRecorder m_diagnostics;
         private readonly IServerInternal m_server;
         private readonly PublishingCycle m_cycle;
-        private IUserIdentity? m_savedOwnerIdentity;
-        private UserTokenType m_ownerUserTokenType;
-        private string? m_ownerClientUserId;
-        private string? m_ownerClientApplicationUri;
+        private readonly SubscriptionOwnerIdentity m_owner;
         private uint m_maxNotificationsPerPublish;
         private readonly SentMessageQueue m_messageQueue;
 
