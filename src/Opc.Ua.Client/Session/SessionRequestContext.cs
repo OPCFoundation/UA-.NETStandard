@@ -308,9 +308,8 @@ namespace Opc.Ua.Client
                 return;
             }
             if (endpoint == null ||
-                endpoint.SecurityMode != MessageSecurityMode.SignAndEncrypt ||
-                string.IsNullOrEmpty(endpoint.SecurityPolicyUri) ||
-                endpoint.SecurityPolicyUri == SecurityPolicies.None)
+                !MessageSecurityRules.ProvidesConfidentiality(
+                    endpoint.SecurityMode, endpoint.SecurityPolicyUri))
             {
                 throw new ServiceResultException(
                     StatusCodes.BadSecurityModeInsufficient,

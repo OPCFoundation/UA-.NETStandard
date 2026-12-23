@@ -397,13 +397,26 @@ namespace Opc.Ua.Server.FileSystem
             {
                 return new WriteMethodStateResult { ServiceResult = Rejected(handle, session, fileHandle, 2) };
             }
-            byte[] buffer = data.ToArray();
+            result = await operation.BeginWriteAsync(data.Length).ConfigureAwait(false);
+            if (ServiceResult.IsBad(result))
+            {
+                return new WriteMethodStateResult { ServiceResult = result };
+            }
+            try
+            {
+                byte[] buffer = data.ToArray();
 #if NET5_0_OR_GREATER
-            await operation.Stream.WriteAsync(buffer.AsMemory(), operation.CancellationToken).ConfigureAwait(false);
+                await operation.Stream.WriteAsync(buffer.AsMemory(), operation.CancellationToken)
+                    .ConfigureAwait(false);
 #else
-            await operation.Stream.WriteAsync(buffer, 0, buffer.Length, operation.CancellationToken)
-                .ConfigureAwait(false);
+                await operation.Stream.WriteAsync(buffer, 0, buffer.Length, operation.CancellationToken)
+                    .ConfigureAwait(false);
 #endif
+            }
+            finally
+            {
+                operation.CompleteWrite();
+            }
             return new WriteMethodStateResult { ServiceResult = ServiceResult.Good };
         }
 

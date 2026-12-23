@@ -1098,9 +1098,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
                 sessionStore: sessionStore,
                 server: server.Object);
             using OperationContext context = CreateContext(clientCertificate.RawData);
-            typeof(OperationContext)
-                .GetProperty("ClientCertificateErrorAccepted", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .SetValue(context, errorAccepted);
+            context.Execution.ClientCertificateErrorAccepted = errorAccepted;
 
             Certificate sessionClientCertificate = clientCertificate.AddRef();
             CreateSessionResult result;

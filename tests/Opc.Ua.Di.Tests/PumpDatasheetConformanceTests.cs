@@ -34,7 +34,7 @@ namespace Opc.Ua.Di.Tests
                 SecurityNone = true
             };
             StandardServer server = await m_fixture.StartAsync().ConfigureAwait(false);
-            m_manager = new PumpNodeManager(server.CurrentInstance, m_fixture.Config);
+            m_manager = new PumpNodeManager(server.CurrentInstance.AsNodeProviderContext(), m_fixture.Config);
             var externalReferences = new Dictionary<NodeId, IList<IReference>>();
             await m_manager.CreateAddressSpaceAsync(externalReferences).ConfigureAwait(false);
             await m_manager.OnServerReadyAsync().ConfigureAwait(false);
@@ -137,7 +137,7 @@ namespace Opc.Ua.Di.Tests
         [Test]
         public void AlarmTripPointsMatchTheDatasheet()
         {
-            ushort pumpsNamespaceIndex = (ushort)m_manager!.Server.NamespaceUris
+            ushort pumpsNamespaceIndex = (ushort)m_manager!.Context.NamespaceUris
                 .GetIndex(global::Opc.Ua.Pumps.Namespaces.Pumps);
             NodeState? alarmNode = m_pump!.Events!.FindChild(
                 m_manager.SystemContext,

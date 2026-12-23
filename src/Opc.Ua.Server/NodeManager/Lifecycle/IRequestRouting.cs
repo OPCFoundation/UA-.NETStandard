@@ -16,7 +16,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="context">The operation selecting routes.</param>
         /// <returns>The scope releasing borrowed service ownership.</returns>
-        OperationContext.RoutingScope CaptureRequest(OperationContext context);
+        RequestExecutionState.RoutingScope CaptureRequest(OperationContext context);
 
         /// <summary>
         /// Pins the current routing view for request-lifetime consistency.
@@ -33,6 +33,19 @@ namespace Opc.Ua.Server
         /// <param name="cancellationToken">The cancellation token.</param>
         /// <returns>The handle and owning manager, if found.</returns>
         ValueTask<(NodeHandle? handle, IAsyncNodeManager? nodeManager)> GetManagerHandleAsync(
+            OperationContext context,
+            NodeId nodeId,
+            CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Resolves a node through the operation's explicitly selected view, returning the in-memory node
+        /// instead of a new handle when its <see cref="AsyncCustomNodeManager"/> has the default lookup.
+        /// </summary>
+        /// <param name="context">The operation selecting routes.</param>
+        /// <param name="nodeId">The node to resolve.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>The owning manager with either the node or its handle, if found.</returns>
+        ValueTask<(NodeHandle? Handle, IAsyncNodeManager? NodeManager, NodeState? Node)> ResolveNodeAsync(
             OperationContext context,
             NodeId nodeId,
             CancellationToken cancellationToken);
@@ -72,6 +85,36 @@ namespace Opc.Ua.Server
             return context is not null && master is IRequestRouting routing
                 ? routing.GetManagerHandleAsync(context, nodeId, cancellationToken)
                 : master.GetManagerHandleAsync(nodeId, cancellationToken);
+        }
+
+        /// <summary>
+        /// Resolves a node like <see cref="ResolveManagerHandleAsync"/>, but returns the in-memory node of
+        /// an <see cref="AsyncCustomNodeManager"/> with the default lookup without allocating a handle.
+        /// </summary>
+        /// <param name="master">The master serving the operation.</param>
+        /// <param name="context">The operation, or null for contextless internal work.</param>
+        /// <param name="nodeId">The node to resolve.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>The owning manager with either the node or its handle, if found.</returns>
+        internal static ValueTask<(NodeHandle? Handle, IAsyncNodeManager? NodeManager, NodeState? Node)> ResolveNodeAsync(
+            this IMasterNodeManager master,
+            OperationContext? context,
+            NodeId nodeId,
+            CancellationToken cancellationToken)
+        {
+            return context is not null && master is IRequestRouting routing
+                ? routing.ResolveNodeAsync(context, nodeId, cancellationToken)
+                : ResolveHandleAsync(master, nodeId, cancellationToken);
+
+            static async ValueTask<(NodeHandle?, IAsyncNodeManager?, NodeState?)> ResolveHandleAsync(
+                IMasterNodeManager master,
+                NodeId nodeId,
+                CancellationToken cancellationToken)
+            {
+                (NodeHandle? handle, IAsyncNodeManager? nodeManager) =
+                    await master.GetManagerHandleAsync(nodeId, cancellationToken).ConfigureAwait(false);
+                return (handle, nodeManager, null);
+            }
         }
 
         /// <summary>

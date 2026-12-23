@@ -105,7 +105,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     (internalServer, configuration, _) =>
                     {
                         participant = new ReadinessLifecycleNodeManager(
-                            internalServer, configuration, m_logger, kGeneration1Value)
+                            internalServer.GetServer(), configuration, m_logger, kGeneration1Value)
                         {
                             ReadinessCallback = async ct =>
                             {
@@ -828,7 +828,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 (server, configuration, _) =>
                 {
                     var created = new AddressSpaceHistorianNodeManager(
-                        server,
+                        server.GetServer(),
                         configuration,
                         m_logger,
                         candidateProvider);
@@ -902,7 +902,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     [kSecondModelNamespaceUri],
                     (server, _, _) =>
                     {
-                        manager = new BorrowingDefaultHistorianNodeManager(server, kSecondModelNamespaceUri);
+                        manager = new BorrowingDefaultHistorianNodeManager(server.GetServer(), kSecondModelNamespaceUri);
                         return new ValueTask<IAsyncNodeManager>(manager);
                     });
                 LifecycleResult publicationResult8 = await CommitChangeAsync(
@@ -966,8 +966,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 [kModelNamespaceUri],
                 (server, _, _) =>
                 {
-                    managerServer = server;
-                    manager = new BorrowingDefaultHistorianNodeManager(server);
+                    managerServer = server.GetServer();
+                    manager = new BorrowingDefaultHistorianNodeManager(server.GetServer());
                     return new ValueTask<IAsyncNodeManager>(manager);
                 });
 
@@ -1066,7 +1066,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 [kModelNamespaceUri],
                 (server, _, _) =>
                 {
-                    manager = new DeferredFluentReadinessNodeManager(server);
+                    manager = new DeferredFluentReadinessNodeManager(server.GetServer());
                     return new ValueTask<IAsyncNodeManager>(manager);
                 });
 
@@ -1502,7 +1502,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
                 asyncReplacement.Verify(
                     factory => factory.CreateAsync(
-                        It.IsAny<IServerInternal>(),
+                        It.IsAny<INodeProviderContext>(),
                         It.IsAny<ApplicationConfiguration>(),
                         It.IsAny<CancellationToken>()),
                     Times.Never);
@@ -1779,9 +1779,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             var asynchronous = new Mock<IAsyncNodeManagerFactory>();
             asynchronous.Setup(factory => factory.CreateAsync(
-                    It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
-                .Returns((IServerInternal server, ApplicationConfiguration configuration, CancellationToken _) =>
-                    new ValueTask<IAsyncNodeManager>(Create(server, configuration)));
+                    It.IsAny<INodeProviderContext>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
+                .Returns((INodeProviderContext server, ApplicationConfiguration configuration, CancellationToken _) =>
+                    new ValueTask<IAsyncNodeManager>(Create(server.GetServer(), configuration)));
             LifecycleResult result = await InvokeReadinessChangeAsync(
                 m_server.NodeManagerLifecycle, ReadinessChange.Add, null,
                 asynchronous.Object, timeout.Token).ConfigureAwait(false);
@@ -1828,14 +1828,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
             INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(candidate => candidate.CreateAsync(
-                It.IsAny<IServerInternal>(),
+                It.IsAny<INodeProviderContext>(),
                 It.IsAny<ApplicationConfiguration>(),
                 It.IsAny<CancellationToken>()))
                 .Returns((
-                    IServerInternal server,
+                    INodeProviderContext server,
                     ApplicationConfiguration configuration,
                     CancellationToken _) => new ValueTask<IAsyncNodeManager>(
-                        CreateManager(server, configuration)));
+                        CreateManager(server.GetServer(), configuration)));
             return RunWithoutExecutionContext(() => InvokeReadinessChangeAsync(
                 lifecycle, change, original, factory.Object, cancellationToken).AsTask());
         }
@@ -2298,7 +2298,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             internal BorrowingDefaultHistorianNodeManager(
                 IServerInternal server,
                 string namespaceUri = kModelNamespaceUri)
-                : base(server, namespaceUri)
+                : base(server.AsNodeProviderContext(), namespaceUri)
             {
             }
 
@@ -2321,7 +2321,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// </summary>
             /// <param name="server">The server hosting the manager.</param>
             internal DeferredFluentReadinessNodeManager(IServerInternal server)
-                : base(server, kModelNamespaceUri)
+                : base(server.AsNodeProviderContext(), kModelNamespaceUri)
             {
             }
 

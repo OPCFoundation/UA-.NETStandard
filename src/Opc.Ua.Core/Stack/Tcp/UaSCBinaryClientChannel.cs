@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -83,6 +82,9 @@ namespace Opc.Ua.Bindings
                 throw new ArgumentException("Endpoint not specified.", nameof(endpoint));
             }
 
+            // Reject before any certificate is used or anything is sent.
+            MessageSecurityRules.ThrowIfMismatch(endpoint.SecurityMode, endpoint.SecurityPolicyUri);
+
             if (endpoint.SecurityMode != MessageSecurityMode.None)
             {
                 if (clientCertificate == null)
@@ -118,7 +120,6 @@ namespace Opc.Ua.Bindings
                 clientCertificateChain?.Dispose();
             }
 
-            m_requests = new ConcurrentDictionary<uint, PendingOperation>();
             m_startHandshake = new TimerCallback(OnScheduledHandshakeAsync);
             m_handshakeComplete = new AsyncCallback(OnHandshakeComplete);
             m_transportFactory = transportFactory;
@@ -159,12 +160,7 @@ namespace Opc.Ua.Bindings
 
                 // the operations have no timers of their own: without the
                 // channel's timer a pending operation would wait forever.
-                foreach (KeyValuePair<uint, PendingOperation> operation in m_requests.ToArray())
-                {
-                    operation.Value.Operation.TryFault(
-                        operation.Key, true, new ServiceResult(StatusCodes.BadSecureChannelClosed));
-                }
-                m_requests.Clear();
+                FaultPendingOperations(new ServiceResult(StatusCodes.BadSecureChannelClosed));
                 m_handshakeOperation?.Dispose();
                 m_handshakeOperation = null;
                 ServerCertificate?.Dispose();
@@ -1452,7 +1448,7 @@ namespace Opc.Ua.Bindings
                 // once its response gets the gate - never wait for it here.
                 if (!ReferenceEquals(m_handshakeOperation, operation))
                 {
-                    m_requests.TryRemove(operation.RequestId, out _);
+                    TryRemovePendingOperation(operation);
                     return;
                 }
 
@@ -1650,12 +1646,7 @@ namespace Opc.Ua.Bindings
             }
 
             // cancel all requests.
-            foreach (KeyValuePair<uint, PendingOperation> operation in m_requests.ToArray())
-            {
-                operation.Value.Operation.TryFault(
-                    operation.Key, true, new ServiceResult(StatusCodes.BadSecureChannelClosed, reason));
-            }
-            m_requests.Clear();
+            FaultPendingOperations(new ServiceResult(StatusCodes.BadSecureChannelClosed, reason));
 
             uint channelId = ChannelId;
 
@@ -1726,12 +1717,7 @@ namespace Opc.Ua.Bindings
             m_logger.UaSCClientLog28(Id, reason);
 
             // cancel all requests.
-            foreach (KeyValuePair<uint, PendingOperation> operation in m_requests.ToArray())
-            {
-                operation.Value.Operation.TryFault(
-                    operation.Key, true, new ServiceResult(StatusCodes.BadSecureChannelClosed, reason));
-            }
-            m_requests.Clear();
+            FaultPendingOperations(new ServiceResult(StatusCodes.BadSecureChannelClosed, reason));
 
             // halt any existing handshake.
             if (m_handshakeOperation?.IsCompleted == false)
@@ -1889,7 +1875,7 @@ namespace Opc.Ua.Bindings
             try
             {
                 var pending = new PendingOperation(operation, responseContext);
-                lock (m_timeoutLock)
+                lock (m_requestsLock)
                 {
                     // Dispose fails the operations it finds after it stopped the timer;
                     // an operation added later would neither be failed nor time out.
@@ -1899,12 +1885,13 @@ namespace Opc.Ua.Bindings
                             StatusCodes.BadSecureChannelClosed,
                             "The channel is disposed.");
                     }
-                    if (!m_requests.TryAdd(requestId, pending))
+                    if (m_requests.ContainsKey(requestId))
                     {
                         throw ServiceResultException.Unexpected(
                             "Could not add request {0} to list of pending operations.",
                             requestId);
                     }
+                    m_requests.Add(requestId, pending);
                     operation = null; // now owned by the channel
                     // added first, so that a scan that starts after the deadline is
                     // scheduled finds the operation.
@@ -1962,22 +1949,79 @@ namespace Opc.Ua.Bindings
         }
 
         /// <summary>
-        /// Arms the timeout timer for <paramref name="deadline"/> unless it is
-        /// already armed for an earlier or the same time. One timer per channel
-        /// times out all pending operations instead of a timer per operation;
-        /// with equal timeouts a new deadline is never the earliest, so a
-        /// request usually only reads the scheduled time.
+        /// The number of operations that are pending.
         /// </summary>
-        private void ScheduleTimeoutScan(long deadline)
+        internal int PendingOperationCount
         {
-            lock (m_timeoutLock)
+            get
             {
-                ScheduleTimeoutScanLocked(deadline);
+                lock (m_requestsLock)
+                {
+                    return m_requests.Count;
+                }
             }
         }
 
         /// <summary>
-        /// <see cref="ScheduleTimeoutScan"/> with <see cref="m_timeoutLock"/> held.
+        /// Looks up the operation and its response decoder together before the operation can be reused.
+        /// </summary>
+        private bool TryFindPendingOperation(uint requestId, out PendingOperation pending)
+        {
+            lock (m_requestsLock)
+            {
+                return m_requests.TryGetValue(requestId, out pending);
+            }
+        }
+
+        /// <summary>
+        /// Removes an operation from the pending operations.
+        /// </summary>
+        /// <returns><see langword="true"/> for the one caller that removed it.</returns>
+        private bool TryRemovePendingOperation(WriteOperation operation)
+        {
+            uint requestId = operation.RequestId;
+            lock (m_requestsLock)
+            {
+                // an operation removed before does not remove a later one with its id
+                return m_requests.TryGetValue(requestId, out PendingOperation pending) &&
+                    ReferenceEquals(pending.Operation, operation) &&
+                    m_requests.Remove(requestId);
+            }
+        }
+
+        /// <summary>
+        /// Removes all pending operations and faults them.
+        /// </summary>
+        /// <remarks>
+        /// The operations are taken in one step, so one added meanwhile is either among them
+        /// or stays pending; it is never dropped without being faulted.
+        /// </remarks>
+        private void FaultPendingOperations(ServiceResult error)
+        {
+            Dictionary<uint, PendingOperation> pending;
+            lock (m_requestsLock)
+            {
+                if (m_requests.Count == 0)
+                {
+                    return;
+                }
+                pending = m_requests;
+                m_requests = [];
+            }
+
+            foreach (KeyValuePair<uint, PendingOperation> entry in pending)
+            {
+                entry.Value.Operation.TryFault(entry.Key, true, error);
+            }
+        }
+
+        /// <summary>
+        /// Arms the timeout timer for <paramref name="deadline"/> unless it is
+        /// already armed for an earlier or the same time. One timer per channel
+        /// times out all pending operations instead of a timer per operation;
+        /// with equal timeouts a new deadline is never the earliest, so a
+        /// request usually only reads the scheduled time. The caller holds
+        /// <see cref="m_requestsLock"/>.
         /// </summary>
         private void ScheduleTimeoutScanLocked(long deadline)
         {
@@ -2013,34 +2057,45 @@ namespace Opc.Ua.Bindings
         /// </summary>
         private void OnTimeoutScan()
         {
-            lock (m_timeoutLock)
+            List<KeyValuePair<uint, WriteOperation>>? expired = null;
+            long now = TimeProvider.GetTimestamp();
+            lock (m_requestsLock)
             {
                 // disposed.
                 if (m_nextTimeoutScan == long.MinValue)
                 {
                     return;
                 }
-                // an operation added from here on schedules its own deadline.
                 m_nextTimeoutScan = long.MaxValue;
-            }
 
-            long now = TimeProvider.GetTimestamp();
-            long next = long.MaxValue;
-            foreach (KeyValuePair<uint, PendingOperation> entry in m_requests)
-            {
-                WriteOperation operation = entry.Value.Operation;
-                // read before the id check: a pooled operation renewed later for another
-                // request fails the check, so the deadline used is always this request's.
-                long deadline = operation.TimeoutDeadline;
-                if (!operation.TimeOutIfExpired(entry.Key, now) && deadline < next)
+                long next = long.MaxValue;
+                foreach (KeyValuePair<uint, PendingOperation> entry in m_requests)
                 {
-                    next = deadline;
+                    long deadline = entry.Value.Operation.TimeoutDeadline;
+                    if (now >= deadline)
+                    {
+                        (expired ??= []).Add(new KeyValuePair<uint, WriteOperation>(entry.Key, entry.Value.Operation));
+                    }
+                    else if (deadline < next)
+                    {
+                        next = deadline;
+                    }
+                }
+
+                if (next != long.MaxValue)
+                {
+                    ScheduleTimeoutScanLocked(next);
                 }
             }
 
-            if (next != long.MaxValue)
+            // completed outside the lock; each names its request, which may have ended
+            // and released its operation to another one meanwhile.
+            if (expired != null)
             {
-                ScheduleTimeoutScan(next);
+                foreach (KeyValuePair<uint, WriteOperation> entry in expired)
+                {
+                    entry.Value.TimeOutIfExpired(entry.Key, now);
+                }
             }
         }
 
@@ -2050,7 +2105,7 @@ namespace Opc.Ua.Bindings
         /// </summary>
         private void DisposeTimeoutTimer()
         {
-            lock (m_timeoutLock)
+            lock (m_requestsLock)
             {
                 m_nextTimeoutScan = long.MinValue;
                 m_timeoutTimer?.Dispose();
@@ -2073,7 +2128,7 @@ namespace Opc.Ua.Bindings
                 m_handshakeOperation = null;
             }
 
-            if (!m_requests.TryRemove(operation.RequestId, out _))
+            if (!TryRemovePendingOperation(operation))
             {
                 m_logger.UaSCClientLog31(operation.RequestId);
             }
@@ -2293,7 +2348,7 @@ namespace Opc.Ua.Bindings
             }
 
             // check if operation is still available.
-            WriteOperation? operation = m_requests.TryGetValue(requestId, out PendingOperation pending)
+            WriteOperation? operation = TryFindPendingOperation(requestId, out PendingOperation pending)
                 ? pending.Operation
                 : null;
 
@@ -2405,7 +2460,23 @@ namespace Opc.Ua.Bindings
         private Uri? m_url;
         private Uri? m_via;
         private uint m_lastRequestId;
-        private readonly ConcurrentDictionary<uint, PendingOperation> m_requests;
+
+        /// <summary>
+        /// The operations of the requests not ended yet, by request id. Guarded by
+        /// <see cref="m_requestsLock"/>, and replaced by <see cref="FaultPendingOperations"/>.
+        /// </summary>
+        /// <remarks>
+        /// The dictionary keeps its entries in an array and reuses those of removed
+        /// operations, so a request allocates nothing here once the array has grown to the
+        /// requests outstanding at once. A concurrent dictionary allocates a node for each.
+        /// <para>
+        /// A pooled operation serves the request it is stored for as long as it is stored:
+        /// it is renewed before it is added and released only after it was removed. Once it
+        /// was looked up and the lock is released it may serve another request, so whoever
+        /// completes it names the request id (see <c>WriteOperation.IsPooled</c>).
+        /// </para>
+        /// </remarks>
+        private Dictionary<uint, PendingOperation> m_requests = [];
 
         /// <summary>
         /// Operations of finished requests, reused by later requests (see
@@ -2422,7 +2493,12 @@ namespace Opc.Ua.Bindings
         private WriteOperation? m_handshakeOperation;
         private ChannelToken? m_requestedToken;
         private ITimer? m_handshakeTimer;
-        private readonly Lock m_timeoutLock = new();
+
+        /// <summary>
+        /// Guards <see cref="m_requests"/> and the timer that times its operations out. Held
+        /// only for the access itself: operations are never completed under it.
+        /// </summary>
+        private readonly Lock m_requestsLock = new();
         private ITimer? m_timeoutTimer;
         private long m_nextTimeoutScan = long.MaxValue;
         private bool m_reconnecting;

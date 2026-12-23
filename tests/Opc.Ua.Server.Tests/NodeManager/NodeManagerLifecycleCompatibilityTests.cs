@@ -308,13 +308,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             await using var harness = new NodeManagerLifecycleChangeSetCleanupTests.ChangeSetCleanupHarness();
             var factory = new Mock<IAsyncNodeManagerFactory>();
-            factory.Setup(value => value.CreateAsync(It.IsAny<IServerInternal>(),
+            factory.Setup(value => value.CreateAsync(It.IsAny<INodeProviderContext>(),
                 It.IsAny<ApplicationConfiguration>(),
                 It.IsAny<CancellationToken>())).ReturnsAsync((IAsyncNodeManager)null!);
             long revision = harness.Lifecycle.Revision;
             await Assert.ThrowsAsync<InvalidOperationException>(async () => await harness.Lifecycle.PrepareAsync(
                 [LifecycleChange.Add(factory.Object)]).ConfigureAwait(false)).ConfigureAwait(false);
-            factory.Verify(value => value.CreateAsync(It.IsAny<IServerInternal>(),
+            factory.Verify(value => value.CreateAsync(It.IsAny<INodeProviderContext>(),
                 It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()), Times.Once);
             Assert.That(harness.Lifecycle.Revision, Is.EqualTo(revision));
             Assert.That(harness.Writer.ActiveOperationCount, Is.Zero);

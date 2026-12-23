@@ -325,7 +325,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// Registers the node whose retention is observed while outstanding writes drain.
             /// </summary>
             public BlockingNodeManager(IServerInternal server)
-                : base(server, "urn:disposal-regression")
+                : base(server.AsNodeProviderContext(), "urn:disposal-regression")
             {
                 var node = new BaseDataVariableState(null)
                 {
@@ -473,7 +473,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public BlockingServerNodeManager(
                 IServerInternal server,
                 ApplicationConfiguration configuration)
-                : base(server, configuration)
+                : base(server.AsNodeProviderContext(), configuration)
             {
             }
 

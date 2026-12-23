@@ -106,7 +106,7 @@ namespace Robotics
             throw new InvalidOperationException(
                 "RobotCell has not been attached to a Robotics build context.");
 
-        private IServerInternal Server => Manager.Server;
+        private INodeProviderContext Context => Manager.Context;
 
         private ServerSystemContext SystemContext => Manager.SystemContext;
 
@@ -118,7 +118,7 @@ namespace Robotics
             bool materialised = await ConfigureAddressSpaceAsync(context, cancellationToken).ConfigureAwait(false);
             if (materialised)
             {
-                ushort usdNs = (ushort)Server.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
+                ushort usdNs = (ushort)Context.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
                 _ = RunDynamicToolAsync(context.InstanceNamespaceIndex, usdNs);
             }
             Configure(context.Nodes);
@@ -180,7 +180,7 @@ namespace Robotics
 
         private NodeId RoboticsType(uint id)
         {
-            return NodeId.Create(id, Opc.Ua.Robotics.Namespaces.Robotics, Server.NamespaceUris);
+            return NodeId.Create(id, Opc.Ua.Robotics.Namespaces.Robotics, Context.NamespaceUris);
         }
 
         private async ValueTask<bool> MaterialiseRobotCellAsync(
@@ -195,7 +195,7 @@ namespace Robotics
             try
             {
                 ushort ns = context.InstanceNamespaceIndex;
-                ushort usdNs = (ushort)Server.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
+                ushort usdNs = (ushort)Context.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
                 OpenUsdRepresentationState? cellRep = null;
                 var robotReps = new List<OpenUsdRepresentationState>();
 
@@ -593,9 +593,9 @@ namespace Robotics
             }
 
             PositioningAddressSpaceBuilder builder = context.AddressSpace;
-            ushort rslNamespaceIndex = (ushort)Server.NamespaceUris.GetIndex(Opc.Ua.Rsl.Namespaces.RSL);
-            ushort gposNamespaceIndex = (ushort)Server.NamespaceUris.GetIndex(Opc.Ua.Gpos.Namespaces.GPOS);
-            ushort usdNamespaceIndex = (ushort)Server.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
+            ushort rslNamespaceIndex = (ushort)Context.NamespaceUris.GetIndex(Opc.Ua.Rsl.Namespaces.RSL);
+            ushort gposNamespaceIndex = (ushort)Context.NamespaceUris.GetIndex(Opc.Ua.Gpos.Namespaces.GPOS);
+            ushort usdNamespaceIndex = (ushort)Context.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
             EUInformation metres = new("m", "metre", "http://www.opcfoundation.org/UA/units/un/cefact");
             EUInformation degrees = new("deg", "degree", "http://www.opcfoundation.org/UA/units/un/cefact");
 

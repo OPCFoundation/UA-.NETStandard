@@ -304,7 +304,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// Registers a cached variable and wraps monitored-item cleanup to observe ownership release.
             /// </summary>
             public CleanupNodeManager(IServerInternal server)
-                : base(server, "urn:disposal-review")
+                : base(server.AsNodeProviderContext(), "urn:disposal-review")
             {
                 CachedNode = new BaseDataVariableState(null)
                 {

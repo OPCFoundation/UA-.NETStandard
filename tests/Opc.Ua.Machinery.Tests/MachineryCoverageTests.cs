@@ -876,7 +876,7 @@ namespace Opc.Ua.Machinery.Tests
                 new MachineryResultServerOptions(),
                 new InMemoryMachineryResultStore());
             IAsyncNodeManager resultManager = await resultFactory.CreateAsync(
-                m_fixture!.Server.CurrentInstance,
+                m_fixture!.Server.CurrentInstance.AsNodeProviderContext(),
                 m_fixture.Configuration);
             Assert.That(resultManager, Is.InstanceOf<MachineryResultNodeManager>());
             ((IDisposable)resultManager).Dispose();
@@ -888,7 +888,7 @@ namespace Opc.Ua.Machinery.Tests
                 }.ToArrayOf(),
                 new MachineryServerOptions { Parts = MachineryParts.BuildingBlocks });
             IAsyncNodeManager machineryManager = await machineryFactory.CreateAsync(
-                m_fixture.Server.CurrentInstance,
+                m_fixture.Server.CurrentInstance.AsNodeProviderContext(),
                 m_fixture.Configuration);
             Assert.That(machineryManager, Is.InstanceOf<MachineryNodeManager>());
             ((IDisposable)machineryManager).Dispose();

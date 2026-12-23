@@ -24,7 +24,7 @@ namespace Vision.BinPickingCell
         {
             try
             {
-                ushort ns = Manager.Server.NamespaceUris.GetIndexOrAppend(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
+                ushort ns = Manager.Context.NamespaceUris.GetIndexOrAppend(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
                 OpenUsdRootState root = SystemContext.CreateInstanceOfOpenUsdRootType(
                     null!, new QualifiedName("OpenUSD", ns));
                 root.NodeId = new NodeId("OpenUSD", InstanceNamespaceIndex);
@@ -166,7 +166,7 @@ namespace Vision.BinPickingCell
             // The Server object belongs to the core node manager, so the forward reference is
             // added afterwards rather than by passing it as the parent: this manager cannot
             // resolve i=2253 while adding its own node.
-            await Manager.Server.NodeManager.AddReferencesAsync(
+            await Manager.Context.AddressSpace.AddReferencesAsync(
                 Opc.Ua.ObjectIds.Server,
                 [new NodeStateReference(ReferenceTypeIds.HasComponent, false, m_partStateFolder.NodeId)],
                 cancellationToken).ConfigureAwait(false);
@@ -179,7 +179,7 @@ namespace Vision.BinPickingCell
                 return;
             }
 
-            ushort usdNs = Manager.Server.NamespaceUris.GetIndexOrAppend(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
+            ushort usdNs = Manager.Context.NamespaceUris.GetIndexOrAppend(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
             List<OpenUsdRepresentationState> representations = [];
             List<OpenUsdRepresentationState> partRepresentations = [];
 
@@ -305,7 +305,7 @@ namespace Vision.BinPickingCell
             [
                 new NodeStateReference(ReferenceTypeIds.HasComponent, false, m_openUsdRoot.NodeId)
             ];
-            await Manager.Server.NodeManager.AddReferencesAsync(
+            await Manager.Context.AddressSpace.AddReferencesAsync(
                 Opc.Ua.ObjectIds.Server,
                 references,
                 cancellationToken).ConfigureAwait(false);

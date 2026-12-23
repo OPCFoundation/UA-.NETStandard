@@ -85,7 +85,7 @@ namespace Opc.Ua.AMB.Tests
                 Assert.That(inspection.State, Is.EqualTo(MaintenanceStateKind.Planned));
                 Assert.That(condition, Is.InstanceOf<MaintenanceRequiredAlarmState>());
                 Assert.That(condition.TypeDefinitionId, Is.EqualTo(typeId));
-                Assert.That(server.Server.TypeTree.IsTypeOf(typeId, diMaintenance), Is.True);
+                Assert.That(server.Context.TypeTree.IsTypeOf(typeId, diMaintenance), Is.True);
                 Assert.That(
                     interfaces.Select(reference => reference.NodeId),
                     Does.Contain((ExpandedNodeId)server.ToNodeId(ObjectTypeIds.IMaintenanceEventType)));
@@ -96,7 +96,7 @@ namespace Opc.Ua.AMB.Tests
                 Assert.That(condition.SourceNode!.Value, Is.EqualTo(device.NodeId));
                 Assert.That(
                     condition.ConditionClassId!.Value,
-                    Is.EqualTo(AmbConditionClass.Inspection.GetTypeId(server.Server.NamespaceUris)));
+                    Is.EqualTo(AmbConditionClass.Inspection.GetTypeId(server.Context.NamespaceUris)));
                 Assert.That(condition.ActiveState!.Id!.Value, Is.True, "a planned activity is active");
                 Assert.That(condition.Retain!.Value, Is.True, "§12.1: retained until executed");
                 Assert.That(condition.Severity!.Value, Is.EqualTo(AssetMaintenance.ActiveSeverity));

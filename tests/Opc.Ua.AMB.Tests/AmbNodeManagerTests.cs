@@ -69,7 +69,7 @@ namespace Opc.Ua.AMB.Tests
                 Assert.That(server.Manager.AmbNamespaceIndex, Is.Not.Zero);
                 Assert.That(server.Manager.InstanceNamespaceIndex, Is.Not.EqualTo(server.Manager.AmbNamespaceIndex));
                 Assert.That(
-                    server.Server.NamespaceUris.GetString(server.Manager.InstanceNamespaceIndex),
+                    server.Context.NamespaceUris.GetString(server.Manager.InstanceNamespaceIndex),
                     Is.EqualTo(AmbServerOptions.DefaultInstanceNamespaceUri));
 
                 // The base namespace's Locations object is in the
@@ -83,7 +83,7 @@ namespace Opc.Ua.AMB.Tests
                         server.ToNodeId(ObjectIds.OperationalLocations)
                     }));
                 Assert.That(Targets(server, aliases), Does.Contain(server.ToNodeId(ObjectIds.Assets)));
-                Assert.That(server.Server.Factory.ContainsEncodeableType(DataTypeIds.RootCauseDataType), Is.True);
+                Assert.That(server.Context.Factory.ContainsEncodeableType(DataTypeIds.RootCauseDataType), Is.True);
             });
         }
 
@@ -288,11 +288,11 @@ namespace Opc.Ua.AMB.Tests
                     Assert.That(
                         manager.FindPredefinedNode<NodeState>(ExpandedNodeId.ToNodeId(
                             ObjectTypeIds.DocumentationLinksType,
-                            manager.Server.NamespaceUris)),
+                            manager.Context.NamespaceUris)),
                         Is.Not.Null,
                         "the AMB model is loaded");
                     Assert.Throws<InvalidOperationException>(
-                        () => _ = new AmbNodeManager(server.CurrentInstance, fixture.Config, assets),
+                        () => _ = new AmbNodeManager(server.CurrentInstance.AsNodeProviderContext(), fixture.Config, assets),
                         "one registry serves one manager");
                 });
             }

@@ -130,7 +130,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         private sealed class AsynchronousManager : AsyncCustomNodeManager
         {
             public AsynchronousManager(IServerInternal server)
-                : base(server, NullLogger.Instance, "urn:tests:analog-async")
+                : base(server.AsNodeProviderContext(), NullLogger.Instance, "urn:tests:analog-async")
             {
             }
 

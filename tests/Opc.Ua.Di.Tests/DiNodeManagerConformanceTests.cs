@@ -220,7 +220,7 @@ namespace Opc.Ua.Di.Tests
             /// Creates the manager for <paramref name="server"/>.
             /// </summary>
             public OfflineNodeManager(IServerInternal server, ApplicationConfiguration configuration)
-                : base(server, configuration)
+                : base(server.AsNodeProviderContext(), configuration)
             {
             }
 

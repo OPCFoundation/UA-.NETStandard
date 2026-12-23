@@ -444,7 +444,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 await Assert.ThrowsAsync<ObjectDisposedException>(async () => await writer.PrepareAsync(
                     [LifecycleChange.Add(rejectedFactory.Object)]).ConfigureAwait(false)).ConfigureAwait(false);
                 rejectedFactory.Verify(value => value.CreateAsync(
-                    It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()),
+                    It.IsAny<INodeProviderContext>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()),
                     Times.Never);
                 await writer.DisposeAsync().ConfigureAwait(false);
                 await changes.DisposeAsync().ConfigureAwait(false);

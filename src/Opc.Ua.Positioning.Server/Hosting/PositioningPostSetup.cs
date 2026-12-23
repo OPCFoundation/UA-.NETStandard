@@ -119,7 +119,7 @@ namespace Opc.Ua.Positioning.Server.Hosting
     internal static class PositioningNamespaceMetadata
     {
         private static readonly ConditionalWeakTable<
-            IServerInternal,
+            INodeProviderContext,
             HashSet<NodeId>> s_linkedMetadata = new();
         private static readonly Lock s_linkedMetadataLock = new();
 
@@ -127,7 +127,7 @@ namespace Opc.Ua.Positioning.Server.Hosting
             AsyncCustomNodeManager manager,
             CancellationToken cancellationToken)
         {
-            INamespaceMetadataService? namespaceMetadata = manager.Server.NamespaceMetadata;
+            INamespaceMetadataService? namespaceMetadata = manager.Context.Services.NamespaceMetadata;
             if (namespaceMetadata == null)
             {
                 return;
@@ -173,7 +173,7 @@ namespace Opc.Ua.Positioning.Server.Hosting
                 return;
             }
 
-            ushort namespaceIndex = (ushort)manager.Server.NamespaceUris.GetIndex(
+            ushort namespaceIndex = (ushort)manager.Context.NamespaceUris.GetIndex(
                 namespaceUri);
             metadata.BrowseName = new QualifiedName(
                 namespaceUri,
@@ -184,7 +184,7 @@ namespace Opc.Ua.Positioning.Server.Hosting
             metadata.NamespacePublicationDate!.Value =
                 new DateTimeUtc(publicationDate);
             metadata.IsNamespaceSubset!.Value = false;
-            if (MarkMetadataLinked(manager.Server, metadata.NodeId))
+            if (MarkMetadataLinked(manager.Context, metadata.NodeId))
             {
                 if (!metadata.ReferenceExists(
                     ReferenceTypeIds.HasComponent,
@@ -196,7 +196,7 @@ namespace Opc.Ua.Positioning.Server.Hosting
                         isInverse: true,
                         ObjectIds.Server_Namespaces);
                 }
-                await manager.Server.NodeManager.AddReferencesAsync(
+                await manager.Context.AddressSpace.AddReferencesAsync(
                     ObjectIds.Server_Namespaces,
                     new List<IReference>
                     {
@@ -214,7 +214,7 @@ namespace Opc.Ua.Positioning.Server.Hosting
         }
 
         private static bool MarkMetadataLinked(
-            IServerInternal server,
+            INodeProviderContext server,
             NodeId metadataId)
         {
             lock (s_linkedMetadataLock)

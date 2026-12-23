@@ -143,5 +143,7 @@
     <MaxDurableSubscriptionLifetimeInHours>24</MaxDurableSubscriptionLifetimeInHours>
     <MinTransportErrorDelay>50</MinTransportErrorDelay>
     <MaxTransportErrorDelay>0</MaxTransportErrorDelay>
+    <MaxEventQueueMemoryPerSubscription>5000000</MaxEventQueueMemoryPerSubscription>
+    <MaxEventQueueMemory>5000000000</MaxEventQueueMemory>
   </ServerConfiguration>
 </ApplicationConfiguration>

@@ -392,6 +392,7 @@ namespace Opc.Ua.Gds.Server.Hosting
             m_server.DeviceRegistrarFactory = registrar?.Factory;
             m_server.ManagedApplicationPushProvider = m_services.GetService<IManagedApplicationPushProvider>();
             m_server.HostedStoreResolver = ResolveHostedStoreResolver(m_services);
+            m_server.LdsRegistrationImporter = m_services.GetService<LdsRegistrationImporter>();
 
             if (m_services.GetService<ITransportBindingRegistry>() is { } transportBindings)
             {
@@ -867,6 +868,11 @@ namespace Opc.Ua.Gds.Server.Hosting
             public DeviceRegistrarNodeManagerFactory? DeviceRegistrarFactory { get; set; }
 
             /// <summary>
+            /// Gets or sets the import configured by AddLdsImport.
+            /// </summary>
+            public LdsRegistrationImporter? LdsRegistrationImporter { get; set; }
+
+            /// <summary>
             /// Stages the dependency-injected identity registrations, which
             /// <see cref="OnServerStarted"/> registers after the built-ins.
             /// </summary>
@@ -916,6 +922,7 @@ namespace Opc.Ua.Gds.Server.Hosting
                         m_accessTokenProvider, m_keyCredentialStore,
                         applications =>
                         {
+                            applications.LdsRegistrationImporter = LdsRegistrationImporter;
                             applications.HostedStoreResolver = HostedStoreResolver;
                             applications.DeviceRegistrarCertificateAuthorization =
                                 DeviceRegistrarCertificateAuthorization;
@@ -975,7 +982,7 @@ namespace Opc.Ua.Gds.Server.Hosting
 
                 /// <inheritdoc/>
                 public async ValueTask<IAsyncNodeManager> CreateAsync(
-                    IServerInternal server,
+                    INodeProviderContext server,
                     ApplicationConfiguration configuration,
                     CancellationToken cancellationToken = default)
                 {

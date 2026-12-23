@@ -83,7 +83,7 @@ namespace Generators
             GeneratorSetState set,
             CancellationToken cancellationToken)
         {
-            ushort ns = (ushort)Server.NamespaceUris.GetIndex(
+            ushort ns = (ushort)Context.NamespaceUris.GetIndex(
                 Opc.Ua.Generators.Namespaces.Generators);
             NodeManagerBuilder builder = CreateFluentBuilder(ns);
             RegisterGeneratorSimulation(builder, set);

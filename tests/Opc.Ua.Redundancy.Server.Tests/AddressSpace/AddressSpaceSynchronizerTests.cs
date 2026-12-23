@@ -1913,7 +1913,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
         private sealed class LifecycleNodeManager : AsyncCustomNodeManager
         {
             public LifecycleNodeManager(IServerInternal server)
-                : base(server, new ApplicationConfiguration
+                : base(server.AsNodeProviderContext(), new ApplicationConfiguration
                 {
                     ServerConfiguration = new ServerConfiguration()
                 }, "urn:test:sync")

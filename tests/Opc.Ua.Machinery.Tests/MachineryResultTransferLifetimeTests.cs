@@ -815,7 +815,7 @@ namespace Opc.Ua.Machinery.Tests
         /// Makes provider-independent registration and removal races deterministic.
         /// </summary>
         private sealed class TestNodeManager(IServerInternal server, ILogger logger)
-            : AsyncCustomNodeManager(server, logger, "urn:tests:result-transfer")
+            : AsyncCustomNodeManager(server.AsNodeProviderContext(), logger, "urn:tests:result-transfer")
         {
             /// <summary>
             /// Gets or sets a barrier before registration starts.

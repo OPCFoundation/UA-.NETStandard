@@ -36,8 +36,8 @@ namespace Opc.Ua.Scales.Tests
             StandardServer server = await m_fixture.StartAsync().ConfigureAwait(false);
             Server = server.CurrentInstance;
             Manager = options == null
-                ? new ScalesNodeManager(server.CurrentInstance, m_fixture.Config)
-                : new ScalesNodeManager(server.CurrentInstance, m_fixture.Config, options);
+                ? new ScalesNodeManager(server.CurrentInstance.AsNodeProviderContext(), m_fixture.Config)
+                : new ScalesNodeManager(server.CurrentInstance.AsNodeProviderContext(), m_fixture.Config, options);
             await Manager.CreateAddressSpaceAsync(
                 new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
         }

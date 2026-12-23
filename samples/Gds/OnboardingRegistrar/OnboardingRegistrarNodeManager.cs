@@ -47,7 +47,7 @@ namespace OnboardingRegistrar
 
         /// <inheritdoc/>
         public ValueTask<IAsyncNodeManager> CreateAsync(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken = default)
         {
@@ -81,7 +81,7 @@ namespace OnboardingRegistrar
         /// Initializes the node manager.
         /// </summary>
         public OnboardingRegistrarNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             ITicketStore ticketStore,
             IOnboardingTicketTrustProvider ticketTrustProvider,
@@ -99,11 +99,11 @@ namespace OnboardingRegistrar
             m_certificateManager = certificateManager ??
                 throw new ArgumentNullException(nameof(certificateManager));
 
-            Server.Factory.Builder
+            Context.Factory.Builder
                 .AddOpcUaGds()
                 .AddOpcUaOnboarding()
                 .Commit();
-            Server.MessageContext.Factory.Builder
+            Context.MessageContext.Factory.Builder
                 .AddOpcUaGds()
                 .AddOpcUaOnboarding()
                 .Commit();
@@ -129,7 +129,7 @@ namespace OnboardingRegistrar
             ConfigurePermissions(context, administration);
             administration.BindToTicketStore(m_ticketStore, m_ticketValidator);
             m_authorityTrustLists = new DeviceRegistrarAuthorityTrustLists(
-                administration, context, m_certificateManager, Server, Server.Telemetry);
+                administration, context, m_certificateManager, Context, Context.Telemetry);
             return nodes;
         }
 

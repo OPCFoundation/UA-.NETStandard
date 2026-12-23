@@ -325,7 +325,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     readEntered.TrySetResult(true);
                     await releaseRead.Task.WaitAsync(token).ConfigureAwait(false);
-                    retainedRoutes = context.RoutingSnapshot!.VisibleNamespaceManagers[ns].Contains(originalManager);
+                    retainedRoutes = context.Execution.RoutingSnapshot!.VisibleNamespaceManagers[ns].Contains(originalManager);
                 };
                 TrackingLifecycleNodeManager? replacement = null;
                 ReadinessLifecycleNodeManager? candidate = null;
@@ -842,11 +842,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(candidate => candidate.CreateAsync(
-                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
-                .Returns((IServerInternal server, ApplicationConfiguration configuration, CancellationToken _) =>
+                It.IsAny<INodeProviderContext>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
+                .Returns((INodeProviderContext server, ApplicationConfiguration configuration, CancellationToken _) =>
                 {
                     var manager = new ReadinessLifecycleNodeManager(
-                        server, configuration, m_logger, kFirstRegistrationValue);
+                        server.GetServer(), configuration, m_logger, kFirstRegistrationValue);
                     configure(manager);
                     return new ValueTask<IAsyncNodeManager>(manager);
                 });

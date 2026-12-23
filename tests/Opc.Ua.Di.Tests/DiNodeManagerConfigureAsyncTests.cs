@@ -386,7 +386,7 @@ namespace Opc.Ua.Di.Tests
                 IDiPostSetupRunner? postSetupRunner = null,
                 Func<CancellationToken, ValueTask>? publishedConfigure = null,
                 Func<INodeManagerBuilder, CancellationToken, ValueTask>? publishedAuthoring = null)
-                : base(server, configuration, postSetupRunner)
+                : base(server.AsNodeProviderContext(), configuration, postSetupRunner)
             {
                 m_publishedConfigure = publishedConfigure;
                 m_publishedAuthoring = publishedAuthoring;
@@ -462,7 +462,7 @@ namespace Opc.Ua.Di.Tests
         /// Exercises staging-time validation without implementing the readiness callback.
         /// </summary>
         private sealed class NonReadyFluentNodeManager(IServerInternal server)
-            : FluentNodeManagerBase(server, "urn:tests:di:configure-async:non-ready")
+            : FluentNodeManagerBase(server.AsNodeProviderContext(), "urn:tests:di:configure-async:non-ready")
         {
             /// <inheritdoc/>
             protected override ValueTask ConfigureAsync(

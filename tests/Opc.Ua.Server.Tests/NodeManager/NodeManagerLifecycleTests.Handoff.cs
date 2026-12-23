@@ -245,7 +245,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public ArrayOf<string> NamespacesUris => inner.NamespacesUris;
 
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server, ApplicationConfiguration configuration,
+                INodeProviderContext server, ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
                 throw new AssertionException("The ordinary factory must not be used for a handoff.");
@@ -256,7 +256,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 IAsyncNodeManager predecessor, CancellationToken cancellationToken)
             {
                 Predecessor = predecessor;
-                IAsyncNodeManager successor = await inner.CreateAsync(stagingServer, configuration, cancellationToken)
+                IAsyncNodeManager successor = await inner.CreateAsync(stagingServer.AsNodeProviderContext(), configuration, cancellationToken)
                     .ConfigureAwait(false);
                 return new NodeManagerHandoffCandidate(successor, () => pause);
             }

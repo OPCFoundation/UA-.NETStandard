@@ -77,7 +77,7 @@ namespace Opc.Ua.Server
         {
             using var context = new OperationContext(
                 new RequestHeader(), null, RequestType.DeleteReferences, RequestLifetime.None);
-            context.PinRouting(m_nodeManagers);
+            context.Execution.PinRouting(m_nodeManagers);
 
             for (int ii = 0; ii < referencesToRemove.Count; ii++)
             {
@@ -138,12 +138,12 @@ namespace Opc.Ua.Server
             {
                 throw new ArgumentNullException(nameof(context));
             }
-            if (IsDecisionReservingAddressSpace(context.PublicationDecision) &&
+            if (IsDecisionReservingAddressSpace(context.Execution.PublicationDecision) &&
                 TryCreatePreRoutingAddNodesResponse(context, nodesToAdd, out var decisionResponse))
             {
                 return decisionResponse;
             }
-            ThrowIfDecisionReservesAddressSpace(context.PublicationDecision);
+            ThrowIfDecisionReservesAddressSpace(context.Execution.PublicationDecision);
             NodeManagerCallbackPermit? permit = GetExplicitCallbackPermit(context);
             if (HasActiveCallbackPermit(
                     permit,
@@ -203,7 +203,7 @@ namespace Opc.Ua.Server
             bool invalidatePermissionCache = false;
             try
             {
-                using OperationContext.RoutingScope requestRouting = m_serviceDispatch.CaptureRouting(context);
+                using RequestExecutionState.RoutingScope requestRouting = m_serviceDispatch.CaptureRouting(context);
 
                 var results = new AddNodesResult[nodesToAdd.Count];
                 var diagnosticInfos = new DiagnosticInfo[nodesToAdd.Count];
@@ -291,7 +291,7 @@ namespace Opc.Ua.Server
             {
                 throw new ArgumentNullException(nameof(context));
             }
-            ThrowIfDecisionReservesAddressSpace(context.PublicationDecision);
+            ThrowIfDecisionReservesAddressSpace(context.Execution.PublicationDecision);
             using INodeManagerBatchAdmission mutationAdmission = await AcquireDynamicMutationAdmissionAsync(
                     GetExplicitCallbackPermit(context),
                     cancellationToken)
@@ -299,7 +299,7 @@ namespace Opc.Ua.Server
             bool invalidatePermissionCache = false;
             try
             {
-                using OperationContext.RoutingScope requestRouting = m_serviceDispatch.CaptureRouting(context);
+                using RequestExecutionState.RoutingScope requestRouting = m_serviceDispatch.CaptureRouting(context);
 
                 var results = new StatusCode[nodesToDelete.Count];
                 var diagnosticInfos = new DiagnosticInfo[nodesToDelete.Count];
@@ -376,9 +376,9 @@ namespace Opc.Ua.Server
             {
                 throw new ArgumentNullException(nameof(context));
             }
-            ThrowIfDecisionReservesAddressSpace(context.PublicationDecision);
+            ThrowIfDecisionReservesAddressSpace(context.Execution.PublicationDecision);
             await WaitForLifecycleDecisionAsync(cancellationToken).ConfigureAwait(false);
-            using OperationContext.RoutingScope requestRouting = m_serviceDispatch.CaptureRouting(context);
+            using RequestExecutionState.RoutingScope requestRouting = m_serviceDispatch.CaptureRouting(context);
 
             var results = new StatusCode[referencesToAdd.Count];
             var diagnosticInfos = new DiagnosticInfo[referencesToAdd.Count];
@@ -431,9 +431,9 @@ namespace Opc.Ua.Server
             {
                 throw new ArgumentNullException(nameof(context));
             }
-            ThrowIfDecisionReservesAddressSpace(context.PublicationDecision);
+            ThrowIfDecisionReservesAddressSpace(context.Execution.PublicationDecision);
             await WaitForLifecycleDecisionAsync(cancellationToken).ConfigureAwait(false);
-            using OperationContext.RoutingScope requestRouting = m_serviceDispatch.CaptureRouting(context);
+            using RequestExecutionState.RoutingScope requestRouting = m_serviceDispatch.CaptureRouting(context);
 
             var results = new StatusCode[referencesToDelete.Count];
             var diagnosticInfos = new DiagnosticInfo[referencesToDelete.Count];

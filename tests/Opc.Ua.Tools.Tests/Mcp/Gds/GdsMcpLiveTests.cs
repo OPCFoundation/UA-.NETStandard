@@ -372,7 +372,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
 
             /// <inheritdoc/>
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server, ApplicationConfiguration configuration,
+                INodeProviderContext server, ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
                 server.MessageContext.Factory.Builder.AddOpcUaGds().Commit();

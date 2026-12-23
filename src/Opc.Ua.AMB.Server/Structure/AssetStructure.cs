@@ -224,11 +224,11 @@ namespace Opc.Ua.AMB.Server.Structure
                 }
                 asset.AddReference(Ua.ReferenceTypeIds.HasDictionaryEntry, false, local);
                 dictionaryReferences.Add((asset.NodeId, local));
-                NodeState? target = await manager.Server.NodeManager
-                    .FindNodeInAddressSpaceAsync(local, cancellationToken)
+                NodeState? target = await manager.Context.AddressSpace
+                    .FindNodeAsync(local, cancellationToken)
                     .ConfigureAwait(false);
                 if (target is BaseObjectState entryObject &&
-                    manager.Server.TypeTree.IsTypeOf(
+                    manager.Context.TypeTree.IsTypeOf(
                         entryObject.TypeDefinitionId,
                         Ua.ObjectTypeIds.DictionaryEntryType))
                 {
@@ -264,7 +264,7 @@ namespace Opc.Ua.AMB.Server.Structure
             // the AMB manager defines it.
             foreach ((NodeId source, NodeId entry) in dictionaryReferences)
             {
-                await manager.Server.NodeManager
+                await manager.Context.AddressSpace
                     .AddReferencesAsync(
                         entry,
                         [
@@ -302,7 +302,7 @@ namespace Opc.Ua.AMB.Server.Structure
                 }
                 else
                 {
-                    await manager.Server.NodeManager.AddReferencesAsync(target, inverse, cancellationToken)
+                    await manager.Context.AddressSpace.AddReferencesAsync(target, inverse, cancellationToken)
                         .ConfigureAwait(false);
                 }
             }

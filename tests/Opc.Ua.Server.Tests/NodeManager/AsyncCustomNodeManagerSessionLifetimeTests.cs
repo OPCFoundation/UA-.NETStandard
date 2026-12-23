@@ -430,7 +430,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// Demonstrates the required base delegation for composed resources on a custom owner.
         /// </summary>
         private sealed class TestNodeManager(IServerInternal server, ILogger logger)
-            : AsyncCustomNodeManager(server, logger, "urn:tests:session-resources")
+            : AsyncCustomNodeManager(server.AsNodeProviderContext(), logger, "urn:tests:session-resources")
         {
             /// <summary>
             /// Gets whether the custom override ran after awaited base cleanup.

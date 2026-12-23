@@ -108,6 +108,11 @@ namespace Opc.Ua
         public const int FileDirectoryBinder = 610;
 
         /// <summary>
+        /// Event identifier offset for file-system storage limit messages.
+        /// </summary>
+        public const int FileStorageQuota = 770;
+
+        /// <summary>
         /// Event identifier offset for historian sample capture messages.
         /// </summary>
         public const int HistorianCaptureSink = 170;

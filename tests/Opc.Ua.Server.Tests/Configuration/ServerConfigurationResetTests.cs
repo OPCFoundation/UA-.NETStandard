@@ -241,7 +241,7 @@ namespace Opc.Ua.Server.Tests
         {
             var coordinator = new PushConfigurationTransactionCoordinator(serverInternal.Telemetry);
             var manager = new ServerNodeManager(
-                serverInternal,
+                serverInternal.AsNodeProviderContext(),
                 fixture.Config,
                 serverInternal.Telemetry.CreateLogger<ServerNodeManager>(),
                 timeProvider: null,

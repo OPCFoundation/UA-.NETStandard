@@ -161,7 +161,7 @@ namespace Opc.Ua.Scales.Tests
                 await AssertStandaloneRootsAsync(session, packMLClient, ns, oldIds, ct).ConfigureAwait(false);
                 // Captured while the owner is live. The predefined Server node belongs to the
                 // configuration manager, not to the PackML owner.
-                ServerObjectState serverObject = owner.Server.ServerObject;
+                ServerObjectState serverObject = owner.Context.ServerObject;
 
                 INodeManagerLifecycle lifecycle = provider.GetRequiredService<INodeManagerLifecycle>();
                 NodeManagerSlot slot = lifecycle.Slots.ToList()

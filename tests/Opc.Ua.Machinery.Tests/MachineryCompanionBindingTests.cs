@@ -538,7 +538,7 @@ namespace Opc.Ua.Machinery.Tests
                 IsAbstract = true
             };
             await fixture.Manager.AddressSpace.AddNodeAsync(intermediate);
-            fixture.Manager.Server.TypeTree.AddSubtype(intermediate.NodeId, readyBase);
+            fixture.Manager.Context.TypeTree.AddSubtype(intermediate.NodeId, readyBase);
             ResultManagementState? management = null;
             IMachineHandle<BaseObjectState> machine = await context
                 .AddMachine(new QualifiedName("SelectedResultEvents"))

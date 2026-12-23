@@ -114,6 +114,7 @@ namespace Opc.Ua.InformationModel.Tests
 
         [Test]
         [Property("Compliance", "Address Space User Access Level Base | 003")]
+        [Property("Compliance", "Runtime Changes | 003")]
         public async Task ConfiguredUserAccessRightsAreAppliedAsync()
         {
             NodeId node = RefNode(Session, "AccessRights_RolePermissions_ConfigureAdmin");

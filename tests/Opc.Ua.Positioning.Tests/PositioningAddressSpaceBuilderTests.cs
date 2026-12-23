@@ -43,7 +43,7 @@ namespace Opc.Ua.Positioning.Tests
             PositioningNodeManager manager = m_fixture!.Manager;
             PositioningAddressSpaceBuilder builder =
                 manager.CreatePositioningBuilder();
-            ushort rslNamespaceIndex = (ushort)manager.Server.NamespaceUris
+            ushort rslNamespaceIndex = (ushort)manager.Context.NamespaceUris
                 .GetIndex(Rsl.Namespaces.RSL);
             var owner = new BaseObjectState(null)
             {
@@ -201,7 +201,7 @@ namespace Opc.Ua.Positioning.Tests
             PositioningNodeManager manager = m_fixture!.Manager;
             PositioningAddressSpaceBuilder builder =
                 manager.CreatePositioningBuilder();
-            ushort namespaceIndex = (ushort)manager.Server.NamespaceUris
+            ushort namespaceIndex = (ushort)manager.Context.NamespaceUris
                 .GetIndex(Rsl.Namespaces.RSL);
             var owner = new BaseObjectState(null)
             {
@@ -282,11 +282,11 @@ namespace Opc.Ua.Positioning.Tests
         public async Task NodeManagerPublishesRslAndGposNamespaceMetadataAsync()
         {
             PositioningNodeManager manager = m_fixture!.Manager;
-            NamespaceMetadataState? rsl = await manager.Server
+            NamespaceMetadataState? rsl = await manager.Context.Services
                 .NamespaceMetadata!
                 .GetNamespaceMetadataStateAsync(Opc.Ua.Rsl.Namespaces.RSL)
                 .ConfigureAwait(false);
-            NamespaceMetadataState? gpos = await manager.Server
+            NamespaceMetadataState? gpos = await manager.Context.Services
                 .NamespaceMetadata!
                 .GetNamespaceMetadataStateAsync(Opc.Ua.Gpos.Namespaces.GPOS)
                 .ConfigureAwait(false);
@@ -296,10 +296,10 @@ namespace Opc.Ua.Positioning.Tests
                 Assert.That(rsl, Is.Not.Null);
                 Assert.That(gpos, Is.Not.Null);
                 Assert.That(rsl!.BrowseName.NamespaceIndex,
-                    Is.EqualTo(manager.Server.NamespaceUris.GetIndex(
+                    Is.EqualTo(manager.Context.NamespaceUris.GetIndex(
                         Opc.Ua.Rsl.Namespaces.RSL)));
                 Assert.That(gpos!.BrowseName.NamespaceIndex,
-                    Is.EqualTo(manager.Server.NamespaceUris.GetIndex(
+                    Is.EqualTo(manager.Context.NamespaceUris.GetIndex(
                         Opc.Ua.Gpos.Namespaces.GPOS)));
                 Assert.That(rsl.NamespaceVersion!.Value, Is.EqualTo("1.00.1"));
                 Assert.That(gpos.NamespaceVersion!.Value, Is.EqualTo("1.0.0"));

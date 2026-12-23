@@ -922,7 +922,7 @@ namespace Opc.Ua.Server
                     server.ValidateOperationLimits(
                         request.nodesToBrowse,
                         server.OperationLimits.MaxNodesPerBrowse);
-                    context.StartResponseBudget(
+                    context.Execution.StartResponseBudget(
                         server.GetResponseByteBudget(request.secureChannelContext));
 
                     (ArrayOf<BrowseResult> results, ArrayOf<DiagnosticInfo> diagnosticInfos) =
@@ -976,7 +976,7 @@ namespace Opc.Ua.Server
                     server.ValidateOperationLimits(
                         request.continuationPoints,
                         server.OperationLimits.MaxNodesPerBrowse);
-                    context.StartResponseBudget(
+                    context.Execution.StartResponseBudget(
                         server.GetResponseByteBudget(request.secureChannelContext));
 
                     (ArrayOf<BrowseResult> results, ArrayOf<DiagnosticInfo> diagnosticInfos) =
@@ -1375,7 +1375,7 @@ namespace Opc.Ua.Server
                     server.ValidateOperationLimits(
                         request.nodesToRead,
                         server.OperationLimits.MaxNodesPerRead);
-                    context.StartResponseBudget(
+                    context.Execution.StartResponseBudget(
                         server.GetResponseByteBudget(request.secureChannelContext));
 
                     if (server.ServerInternal.TryGetPooledReadHost() is { } pooledRead &&
@@ -1476,11 +1476,11 @@ namespace Opc.Ua.Server
                         (context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0);
                     if (responseBudget < 0)
                     {
-                        context.StartExhaustedResponseBudget();
+                        context.Execution.StartExhaustedResponseBudget();
                     }
                     else
                     {
-                        context.StartResponseBudget(responseBudget);
+                        context.Execution.StartResponseBudget(responseBudget);
                     }
 
                     (ArrayOf<HistoryReadResult> results, ArrayOf<DiagnosticInfo> diagnosticInfos) =
@@ -2087,7 +2087,7 @@ namespace Opc.Ua.Server
                     server.ValidateOperationLimits(
                         request.methodsToCall,
                         server.OperationLimits.MaxNodesPerMethodCall);
-                    context.StartResponseBudget(
+                    context.Execution.StartResponseBudget(
                         server.GetResponseByteBudget(request.secureChannelContext));
 
                     (ArrayOf<CallMethodResult> results, ArrayOf<DiagnosticInfo> diagnosticInfos) =
@@ -2161,7 +2161,7 @@ namespace Opc.Ua.Server
             OperationContext context,
             ResponseHeader? responseHeaderToFill = null)
         {
-            StringTable? strings = context.CreatedStringTable;
+            StringTable? strings = context.Execution.CreatedStringTable;
             if (strings != null)
             {
                 return CreateResponse(requestHeader!, strings, responseHeaderToFill);
@@ -2451,7 +2451,7 @@ namespace Opc.Ua.Server
                 throw;
             }
 
-            context.Readiness = readiness;
+            context.Execution.Readiness = readiness;
 
             if (m_eventLogger.IsEventLogEnabled())
             {
@@ -2473,7 +2473,7 @@ namespace Opc.Ua.Server
             // activation itself once it holds the Session's activation gate.
             if (requestType == RequestType.ActivateSession && context.Session == null)
             {
-                context.ActivationTargetSessionId = serverInternal.SessionManager
+                context.Execution.ActivationTargetSessionId = serverInternal.SessionManager
                     .GetSession(requestHeader.AuthenticationToken)?.Id ?? default;
             }
 

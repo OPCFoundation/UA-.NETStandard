@@ -366,6 +366,9 @@ namespace Opc.Ua.Client
             CertificateCollection? channelClientCertificateChain = null;
             try
             {
+                MessageSecurityRules.ThrowIfMismatch(
+                    endpointDescription.SecurityMode,
+                    endpointDescription.SecurityPolicyUri);
                 if (endpointDescription.SecurityPolicyUri is not null and not SecurityPolicies.None)
                 {
                     using CertificateEntry clientEntry = await Session.LoadInstanceCertificateEntryAsync(

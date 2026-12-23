@@ -17,7 +17,7 @@ namespace Opc.Ua.AMB.Server
         /// Gets the index of the namespace of the server-specific types.
         /// </summary>
         public ushort TypeNamespaceIndex =>
-            (ushort)Server.NamespaceUris.GetIndex(m_assetManagement.Options.TypeNamespaceUri);
+            (ushort)Context.NamespaceUris.GetIndex(m_assetManagement.Options.TypeNamespaceUri);
 
         /// <summary>
         /// Gets whether health alarms are instances of server-specific types.
@@ -63,7 +63,7 @@ namespace Opc.Ua.AMB.Server
                 }
 
                 var nodes = new List<BaseObjectTypeState>();
-                types = AmbAlarmTypes.Build(Server.NamespaceUris, TypeNamespaceIndex, nodes);
+                types = AmbAlarmTypes.Build(Context.NamespaceUris, TypeNamespaceIndex, nodes);
                 foreach (BaseObjectTypeState node in nodes)
                 {
                     await AddressSpace.AddNodeAsync(node, cancellationToken).ConfigureAwait(false);
@@ -91,8 +91,8 @@ namespace Opc.Ua.AMB.Server
 
         private bool DeviceIntegrationAlarmTypesLoaded()
         {
-            NodeId failure = AmbAlarmTypes.DiTypeOf(AssetHealthAlarmKind.Failure, Server.NamespaceUris);
-            return !failure.IsNull && Server.TypeTree.IsKnown(failure);
+            NodeId failure = AmbAlarmTypes.DiTypeOf(AssetHealthAlarmKind.Failure, Context.NamespaceUris);
+            return !failure.IsNull && Context.TypeTree.IsKnown(failure);
         }
 
         private readonly SemaphoreSlim m_typesLock = new(1, 1);

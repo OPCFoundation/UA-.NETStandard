@@ -37,7 +37,7 @@ namespace Opc.Ua.WotCon.Server
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="options"/> is null.</exception>
         public WotConnectivityNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             WotConnectivityServerOptions options)
             : base(
