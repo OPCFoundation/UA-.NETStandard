@@ -69,10 +69,10 @@ namespace Opc.Ua.Server
                 // bound to the datastore before the node managers start; a failed
                 // startup still has to shut it down.
                 SessionManager? boundSessionManager = null;
-                ISubscriptionManager? unregisteredSubscriptionManager = null;
+                SubscriptionManager? unregisteredSubscriptionManager = null;
                 // bound and started: a startup that fails later (e.g. in the discovery
                 // setup) still has to shut it down before the datastore is disposed.
-                ISubscriptionManager? boundSubscriptionManager = null;
+                SubscriptionManager? boundSubscriptionManager = null;
                 // a registered instance stays with its owner and is only shut down.
                 bool ownsSessionManager = true;
                 bool ownsSubscriptionManager = true;
@@ -318,10 +318,10 @@ namespace Opc.Ua.Server
 
                     // start the subscription manager.
                     m_server.m_logger.ServerCreateSubscriptionManager();
-                    ISubscriptionManager subscriptionManager = m_server.CreateSubscriptionManager(
-                        m_server.m_serverInternal,
-                        configuration,
-                        out ownsSubscriptionManager);
+                    (SubscriptionManager subscriptionManager, ownsSubscriptionManager) =
+                        await m_server.CreateSubscriptionManagerAsync(
+                            m_server.m_serverInternal,
+                            configuration).ConfigureAwait(false);
                     unregisteredSubscriptionManager = subscriptionManager;
                     await subscriptionManager.StartupAsync(cancellationToken)
                         .ConfigureAwait(false);
@@ -488,7 +488,7 @@ namespace Opc.Ua.Server
             private async ValueTask DisposeUnregisteredManagersAsync(
                 SessionManager? sessionManager,
                 SessionManager? ownedSessionManager,
-                ISubscriptionManager? subscriptionManager,
+                SubscriptionManager? subscriptionManager,
                 List<Exception> failures)
             {
                 if (sessionManager is not null)
@@ -539,8 +539,8 @@ namespace Opc.Ua.Server
                 NodeManagerLifecycle.InitialPublication? initialPublication,
                 SessionManager? sessionManager,
                 SessionManager? boundSessionManager,
-                ISubscriptionManager? subscriptionManager,
-                ISubscriptionManager? boundSubscriptionManager,
+                SubscriptionManager? subscriptionManager,
+                SubscriptionManager? boundSubscriptionManager,
                 bool ownsSessionManager,
                 bool ownsSubscriptionManager)
             {
@@ -728,7 +728,7 @@ namespace Opc.Ua.Server
 
                 await RunShutdownStageOnceAsync(progress, ShutdownStage.Subscriptions, failures, async () =>
                 {
-                    if (serverInternal.TryGetSubscriptionManager() is { } subscriptionManager)
+                    if (SubscriptionManager.Resolve(serverInternal.TryGetSubscriptionManager()) is { } subscriptionManager)
                     {
                         await subscriptionManager.ShutdownAsync(CancellationToken.None).ConfigureAwait(false);
                     }

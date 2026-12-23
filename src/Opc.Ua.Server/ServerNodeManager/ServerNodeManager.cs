@@ -286,7 +286,7 @@ namespace Opc.Ua.Server
             uint lifetimeInHours,
             ref uint revisedLifetimeInHours)
         {
-            return Server.SubscriptionManager.SetSubscriptionDurable(
+            return SubscriptionManager.Require(Server.SubscriptionManager).SetSubscriptionDurable(
                 context,
                 subscriptionId,
                 lifetimeInHours,
@@ -349,7 +349,9 @@ namespace Opc.Ua.Server
                 return new ValueTask<ResendDataMethodStateResult>(StatusCodes.BadUserAccessDenied);
             }
 
-            subscription.ResendData(session.OperationContext!);
+            SubscriptionManager.Require(Server.SubscriptionManager).ResendData(
+                session.OperationContext!,
+                subscriptionId);
 
             return new ValueTask<ResendDataMethodStateResult>(ServiceResult.Good);
         }
@@ -666,7 +668,8 @@ namespace Opc.Ua.Server
         {
             ServerSystemContext systemContext = context as ServerSystemContext ?? SystemContext;
 
-            Server.ConditionRefresh(systemContext.OperationContext!, subscriptionId);
+            SubscriptionManager.Require(Server.SubscriptionManager)
+                .ConditionRefresh(systemContext.OperationContext!, subscriptionId);
 
             return ServiceResult.Good;
         }
@@ -683,7 +686,7 @@ namespace Opc.Ua.Server
         {
             ServerSystemContext systemContext = context as ServerSystemContext ?? SystemContext;
 
-            Server.ConditionRefresh2(
+            SubscriptionManager.Require(Server.SubscriptionManager).ConditionRefresh2(
                 systemContext.OperationContext!,
                 subscriptionId,
                 monitoredItemId);

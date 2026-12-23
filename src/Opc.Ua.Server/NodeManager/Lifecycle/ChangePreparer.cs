@@ -865,14 +865,6 @@ namespace Opc.Ua.Server
                 => m_server.ReportAuditEvent(context, e);
 
             /// <inheritdoc/>
-            public void ConditionRefresh(OperationContext context, uint subscriptionId)
-                => m_server.ConditionRefresh(context, subscriptionId);
-
-            /// <inheritdoc/>
-            public void ConditionRefresh2(OperationContext context, uint subscriptionId, uint monitoredItemId)
-                => m_server.ConditionRefresh2(context, subscriptionId, monitoredItemId);
-
-            /// <inheritdoc/>
             public void UpdateServerStatus(Action<ServerStatusValue> action) => m_server.UpdateServerStatus(action);
 
             /// <inheritdoc/>

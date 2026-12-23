@@ -18,11 +18,14 @@ namespace Opc.Ua.Server
     {
         /// <summary>
         /// Gets whether the built-in publication pipeline can supply the optional
-        /// server-wide admission guarantee. Custom subscription implementations
-        /// which bypass that pipeline are not supported.
+        /// server-wide admission guarantee. A subscription manager that does not derive
+        /// from <see cref="SubscriptionManager"/> bypasses that pipeline and is not
+        /// supported. A derived manager keeps it: the publish, republish and acknowledge
+        /// paths are not virtual, and every subscription it registers is a
+        /// <see cref="Subscription"/>.
         /// </summary>
         public bool SupportsEventIdentityAdmission =>
-            m_server.TryGetSubscriptionManager()?.GetType() == typeof(SubscriptionManager) &&
+            SubscriptionManager.Resolve(m_server.TryGetSubscriptionManager()) is not null &&
             m_server.TryGetSubscriptionStore() is not ISubscriptionRetransmissionStore;
 
         /// <summary>
