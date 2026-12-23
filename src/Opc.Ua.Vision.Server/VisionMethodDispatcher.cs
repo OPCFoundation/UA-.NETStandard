@@ -785,36 +785,71 @@ namespace Opc.Ua.Vision.Server
         /// <summary>
         /// Publishes the descriptor and updates the inline value independently of the Method response.
         /// </summary>
-        private static void PublishLatestClip(
+        private void PublishLatestClip(
             ISystemContext context,
             ClipEndpointState clip,
             VisionImageReferenceDataType image,
             ByteString inline,
             bool oversize)
         {
-            if (clip.LatestClipMetadata is { } current &&
-                StatusCode.IsGood(current.StatusCode) &&
-                current.Value is { } currentImage && currentImage.Timestamp > image.Timestamp)
+            bool enabled = clip.InlineDeliveryEnabled?.Value == true;
+            StatusCode inlineStatus = !enabled ? StatusCodes.BadNotSupported
+                : oversize ? StatusCodes.BadEncodingLimitsExceeded
+                : inline.IsEmpty ? StatusCodes.BadNoDataAvailable : StatusCodes.Good;
+            VisionClipEnvelopeDataType? envelope = null;
+            StatusCode envelopeStatus = inlineStatus;
+            if (clip.LatestClipEnvelope != null && StatusCode.IsGood(inlineStatus))
             {
-                return;
+                if (image.Clone() is VisionImageReferenceDataType copy)
+                {
+                    copy.Digest = ByteString.From(image.Digest.Span);
+                    var candidate = new VisionClipEnvelopeDataType
+                    {
+                        Image = copy,
+                        Bytes = ByteString.From(inline.Span)
+                    };
+                    if (VisionClipEnvelopeIntegrity.Matches(candidate))
+                    {
+                        envelope = candidate;
+                    }
+                }
+                if (envelope == null)
+                {
+                    envelopeStatus = StatusCodes.BadSecurityChecksFailed;
+                }
             }
-            if (clip.LatestClip != null)
+            lock (m_clipPublicationLock)
             {
-                bool enabled = clip.InlineDeliveryEnabled?.Value == true;
-                clip.LatestClip.Value = enabled ? inline : default;
-                clip.LatestClip.StatusCode = !enabled ? StatusCodes.BadNotSupported
-                    : oversize ? StatusCodes.BadEncodingLimitsExceeded
-                    : inline.IsEmpty ? StatusCodes.BadNoDataAvailable : StatusCodes.Good;
-                clip.LatestClip.Timestamp = image.Timestamp;
+                if (clip.LatestClipMetadata is { } current &&
+                    StatusCode.IsGood(current.StatusCode) &&
+                    current.Value is { } currentImage && currentImage.Timestamp > image.Timestamp)
+                {
+                    return;
+                }
+                if (clip.LatestClip != null)
+                {
+                    clip.LatestClip.Value = enabled ? inline : default;
+                    clip.LatestClip.StatusCode = inlineStatus;
+                    clip.LatestClip.Timestamp = image.Timestamp;
+                }
+                if (clip.LatestClipMetadata != null)
+                {
+                    clip.LatestClipMetadata.Value = image;
+                    clip.LatestClipMetadata.StatusCode = StatusCodes.Good;
+                    clip.LatestClipMetadata.Timestamp = image.Timestamp;
+                }
+                if (clip.LatestClipEnvelope != null)
+                {
+                    clip.LatestClipEnvelope.WrappedValue = envelope == null
+                        ? Variant.Null
+                        : Variant.FromStructure(envelope);
+                    clip.LatestClipEnvelope.StatusCode = envelopeStatus;
+                    clip.LatestClipEnvelope.Timestamp = image.Timestamp;
+                }
+                clip.LatestClip?.ClearChangeMasks(context, false);
+                clip.LatestClipMetadata?.ClearChangeMasks(context, false);
+                clip.LatestClipEnvelope?.ClearChangeMasks(context, false);
             }
-            if (clip.LatestClipMetadata != null)
-            {
-                clip.LatestClipMetadata.Value = image;
-                clip.LatestClipMetadata.StatusCode = StatusCodes.Good;
-                clip.LatestClipMetadata.Timestamp = image.Timestamp;
-            }
-            clip.LatestClip?.ClearChangeMasks(context, false);
-            clip.LatestClipMetadata?.ClearChangeMasks(context, false);
         }
 
         private static NodeId ReadPipelineSensor(InferencePipelineState pipeline)
@@ -831,5 +866,6 @@ namespace Opc.Ua.Vision.Server
 
         private readonly VisionRegistry m_registry;
         private readonly ILogger m_logger;
+        private readonly Lock m_clipPublicationLock = new();
     }
 }

@@ -598,8 +598,9 @@ namespace Opc.Ua.Vision.Tests
                 Is.Not.Null);
         }
 
-        [Test]
-        public async Task AddClipEndpointWithoutInlineDeliveryIsAllowed()
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task InlineClipMembersReportTheirInitialAvailabilityTogether(bool enabled)
         {
             await using var fixture = new VisionServerFixture();
             await fixture.StartAsync().ConfigureAwait(false);
@@ -615,12 +616,20 @@ namespace Opc.Ua.Vision.Tests
                         ep => ep
                             .WithEndpointId("snap-1")
                             .WithClipFormat(VisionClipFormatEnum.Png)
-                            .WithInlineDelivery(false, 0)
+                            .WithInlineDelivery(enabled, enabled ? 4096u : 0u)
                             .WithDefaultProfileName("noinline")));
 
-            Assert.That(
-                FindChild(fixture.Manager.Root.Sensors!, "Cam1"),
-                Is.Not.Null);
+            var camera = (VisionSensorState)FindChild(fixture.Manager.Root.Sensors!, "Cam1")!;
+            var clip = (ClipEndpointState)FindChild(camera.Media!.ClipEndpoints!, "Snap")!;
+            StatusCode status = enabled ? StatusCodes.BadNoDataAvailable : StatusCodes.BadNotSupported;
+            Assert.Multiple(() =>
+            {
+                Assert.That(clip.InlineDeliveryEnabled!.Value, Is.EqualTo(enabled));
+                Assert.That(clip.MaxInlineClipSize, Is.Not.Null);
+                Assert.That(clip.LatestClip!.StatusCode, Is.EqualTo(status));
+                Assert.That(clip.LatestClipMetadata!.StatusCode, Is.EqualTo(StatusCodes.BadNoDataAvailable));
+                Assert.That(clip.LatestClipEnvelope?.StatusCode, Is.EqualTo(status));
+            });
         }
 
         [Test]
