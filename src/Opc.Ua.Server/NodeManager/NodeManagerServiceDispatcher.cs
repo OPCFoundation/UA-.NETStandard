@@ -1177,6 +1177,12 @@ namespace Opc.Ua.Server
                                 context, cp.Manager, cp.NodeToBrowse, PermissionType.Browse,
                                 null, true, cancellationToken).ConfigureAwait(false);
                         }
+                        // the ReferenceType can be deleted between the Browse and the BrowseNext.
+                        if (ServiceResult.IsGood(error) && !releaseContinuationPoints && cp is not null &&
+                            !IsValidReferenceType(cp.ReferenceTypeId))
+                        {
+                            error = StatusCodes.BadReferenceTypeIdInvalid;
+                        }
 
                         if (ServiceResult.IsGood(error) && !releaseContinuationPoints && cp is not null)
                         {
@@ -1271,6 +1277,18 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Whether a Browse can use the ReferenceType: it exists in the address space, or it is
+        /// null or the base type to browse all References.
+        /// </summary>
+        private bool IsValidReferenceType(NodeId referenceTypeId)
+        {
+            return referenceTypeId.IsNull ||
+                referenceTypeId == ReferenceTypeIds.References ||
+                (Server.TypeTree.IsKnown(referenceTypeId) &&
+                    Server.TypeTree.IsTypeOf(referenceTypeId, ReferenceTypeIds.References));
+        }
+
+        /// <summary>
         /// Validates a single browse request and fetches its first page through the owning node manager.
         /// </summary>
         internal async ValueTask<ServiceResult> BrowseAsync(
@@ -1296,9 +1314,7 @@ namespace Opc.Ua.Server
                 return StatusCodes.BadNodeIdUnknown;
             }
 
-            if (!nodeToBrowse.ReferenceTypeId.IsNull &&
-                (!Server.TypeTree.IsKnown(nodeToBrowse.ReferenceTypeId) ||
-                    !Server.TypeTree.IsTypeOf(nodeToBrowse.ReferenceTypeId, ReferenceTypeIds.References)))
+            if (!IsValidReferenceType(nodeToBrowse.ReferenceTypeId))
             {
                 return StatusCodes.BadReferenceTypeIdInvalid;
             }

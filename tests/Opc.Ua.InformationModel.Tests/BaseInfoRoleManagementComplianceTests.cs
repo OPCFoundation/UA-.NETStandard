@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
 using Opc.Ua.Client.TestFramework;
@@ -486,6 +487,137 @@ namespace Opc.Ua.InformationModel.Tests
                 CallMethodResult cleanup = await CallAsync(
                     m_admin, m_targetRole, removeIdentity, Variant.FromStructure(rule)).ConfigureAwait(false);
                 Assert.That(cleanup.StatusCode, Is.EqualTo(StatusCodes.Good));
+            }
+        }
+
+        /// <summary>
+        /// A Role without identities is granted to no Session, so nodes whose only permissions
+        /// belong to that Role are not accessible to anybody, the administrator included.
+        /// </summary>
+        [Test]
+        [Property("Compliance", "Base Info Server Capabilities | 042")]
+        public async Task NodesOfARoleWithoutIdentitiesAreNotAccessibleAsync()
+        {
+            NodeId[] nodeIds = [ToNodeId(Constants.ScalarStaticInt32), ToNodeId(Constants.ScalarStaticString)];
+            Variant[] values = new Variant[nodeIds.Length];
+            var nodes = new NodeState[nodeIds.Length];
+            var rolePermissions = new ArrayOf<RolePermissionType>[nodeIds.Length];
+            Server.IServerInternal server = ReferenceServer.CurrentInstance;
+            for (int ii = 0; ii < nodeIds.Length; ii++)
+            {
+                nodes[ii] = (await server.NodeManager.FindNodeInAddressSpaceAsync(nodeIds[ii])
+                    .ConfigureAwait(false))!;
+                Assert.That(nodes[ii], Is.Not.Null);
+                rolePermissions[ii] = nodes[ii].RolePermissions;
+
+                DataValue value = await ReadAsync(nodeIds[ii], session: m_user).ConfigureAwait(false);
+                Assert.That(value.StatusCode, Is.EqualTo(StatusCodes.Good), "readable before");
+                values[ii] = value.WrappedValue;
+            }
+
+            CallMethodResult add = await AddRoleAsync(m_admin, "CttUnassignedRole", string.Empty)
+                .ConfigureAwait(false);
+            Assert.That(add.StatusCode, Is.EqualTo(StatusCodes.Good));
+            NodeId roleId = add.OutputArguments[0].GetNodeId();
+            ISession? member = null;
+            try
+            {
+                Variant identities = await ReadRolePropertyAsync(roleId, BrowseNames.Identities)
+                    .ConfigureAwait(false);
+                Assert.That(
+                    identities.IsNull ||
+                    (identities.TryGetStructure(out ArrayOf<IdentityMappingRuleType> rules) && rules.Count == 0),
+                    Is.True,
+                    "The new Role must have no identities.");
+
+                foreach (NodeState node in nodes)
+                {
+                    node.RolePermissions =
+                    [
+                        new RolePermissionType
+                        {
+                            RoleId = roleId,
+                            Permissions = (uint)(PermissionType.Browse | PermissionType.Read | PermissionType.Write)
+                        }
+                    ];
+                    node.ClearChangeMasks(server.DefaultSystemContext, false);
+                }
+
+                // Session is anonymous; new Sessions are used because Roles are granted on activation.
+                foreach (ISession session in new[] { Session, m_user, m_admin })
+                {
+                    await AssertAccessAsync(session, StatusCodes.BadUserAccessDenied).ConfigureAwait(false);
+                }
+                member = await ConnectAsPlainUserAsync().ConfigureAwait(false);
+                await AssertAccessAsync(member, StatusCodes.BadUserAccessDenied).ConfigureAwait(false);
+                await CloseAsync(member).ConfigureAwait(false);
+                member = null;
+
+                // the Role itself grants the access once a user is mapped to it.
+                NodeId addIdentity = await RequireRoleMethodAsync(roleId, "AddIdentity").ConfigureAwait(false);
+                CallMethodResult mapped = await CallAsync(
+                    m_admin,
+                    roleId,
+                    addIdentity,
+                    Variant.FromStructure(Rule(IdentityCriteriaType.UserName, PlainUserName))).ConfigureAwait(false);
+                Assert.That(mapped.StatusCode, Is.EqualTo(StatusCodes.Good));
+                member = await ConnectAsPlainUserAsync().ConfigureAwait(false);
+                await AssertAccessAsync(member, StatusCodes.Good).ConfigureAwait(false);
+                await AssertAccessAsync(m_admin, StatusCodes.BadUserAccessDenied).ConfigureAwait(false);
+            }
+            finally
+            {
+                for (int ii = 0; ii < nodes.Length; ii++)
+                {
+                    nodes[ii].RolePermissions = rolePermissions[ii];
+                    nodes[ii].ClearChangeMasks(server.DefaultSystemContext, false);
+                }
+                await CloseAsync(member!).ConfigureAwait(false);
+                await RemoveRoleAsync(m_admin, roleId).ConfigureAwait(false);
+            }
+
+            async Task AssertAccessAsync(ISession session, StatusCode expected)
+            {
+                string user = session.Identity.DisplayName ?? "Anonymous";
+                for (int ii = 0; ii < nodeIds.Length; ii++)
+                {
+                    NodeId nodeId = nodeIds[ii];
+                    BrowseResponse browse = await session.BrowseAsync(
+                        null,
+                        null,
+                        0,
+                        [
+                            new BrowseDescription
+                            {
+                                NodeId = nodeId,
+                                BrowseDirection = BrowseDirection.Both,
+                                ReferenceTypeId = ReferenceTypeIds.References,
+                                IncludeSubtypes = true,
+                                ResultMask = (uint)BrowseResultMask.All
+                            }
+                        ],
+                        CancellationToken.None).ConfigureAwait(false);
+                    Assert.That(browse.Results[0].StatusCode, Is.EqualTo(expected), $"Browse {nodeId} as {user}");
+
+                    DataValue value = await ReadAsync(nodeId, session: session).ConfigureAwait(false);
+                    Assert.That(value.StatusCode, Is.EqualTo(expected), $"Read {nodeId} as {user}");
+                    DataValue browseName = await ReadAsync(nodeId, Attributes.BrowseName, session)
+                        .ConfigureAwait(false);
+                    Assert.That(browseName.StatusCode, Is.EqualTo(expected), $"Read BrowseName {nodeId} as {user}");
+
+                    WriteResponse write = await session.WriteAsync(
+                        null,
+                        [
+                            new WriteValue
+                            {
+                                NodeId = nodeId,
+                                AttributeId = Attributes.Value,
+                                Value = new DataValue(values[ii])
+                            }
+                        ],
+                        CancellationToken.None).ConfigureAwait(false);
+                    Assert.That(write.Results[0], Is.EqualTo(expected), $"Write {nodeId} as {user}");
+                }
             }
         }
 
