@@ -861,7 +861,10 @@ namespace Opc.Ua.RobotIntent.Server
                             $"The requested speed exceeds the enforced safe limit of {m_safety.SafeSpeedLimit} m/s."));
                 }
 
-                Check capability = ValidateMissionCapabilitiesLocked(context, mission.Steps, mission.Transitions);
+                ArrayOf<MissionTransitionDataType> transitions = m_options.MissionBranchingSupported
+                    ? mission.Transitions
+                    : [];
+                Check capability = ValidateMissionCapabilitiesLocked(context, mission.Steps, transitions);
                 if (!capability.Ok)
                 {
                     return MissionAdmission.Refused(IntentFailureEnum.CapabilityNotSupported,
@@ -873,7 +876,7 @@ namespace Opc.Ua.RobotIntent.Server
                     return MissionAdmission.Refused(IntentFailureEnum.ParameterInvalid,
                         ordering.Message ?? "The mission steps are not valid.");
                 }
-                Check graph = MissionRules.ValidateTransitions(mission.Steps, mission.Transitions);
+                Check graph = MissionRules.ValidateTransitions(mission.Steps, transitions);
                 if (!graph.Ok)
                 {
                     return MissionAdmission.Refused(IntentFailureEnum.ParameterInvalid,
@@ -913,6 +916,7 @@ namespace Opc.Ua.RobotIntent.Server
                         "The queue is at MaxQueueDepth.");
                 }
 
+                mission.Transitions = transitions;
                 var entry = new MissionEntry(id, mission, Interlocked.Increment(ref m_nextId));
                 m_missions[id] = entry;
                 CreateMissionNode(context, entry);
