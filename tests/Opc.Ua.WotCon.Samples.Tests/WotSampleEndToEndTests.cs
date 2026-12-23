@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -425,7 +426,8 @@ namespace Opc.Ua.WotCon.Samples.Tests
                         "urn:opcfoundation.org:UA:WotAggregation:Asset:" + pumpName).Document;
                 WoTResourceLoadResultDataType asset = refresh.Results.ToList().Single(item =>
                     item.GroupId == assetDocument.GroupId && item.ResourceId == assetDocument.ResourceId);
-                Assert.That(asset.RootNodeId.IsNull, Is.False, asset.Message);
+                Assert.That(asset.RootNodeId.IsNull, Is.False,
+                    Convert.ToString(asset.Message, CultureInfo.InvariantCulture) ?? string.Empty);
                 NodeId assetView = ExpandedNodeId.ToNodeId(asset.RootNodeId, connection.Session.NamespaceUris);
                 NodeId processGroup = await FindOrganizedChildAsync(
                     connection.Session, assetView, "ProcessData", timeout.Token).ConfigureAwait(false);
