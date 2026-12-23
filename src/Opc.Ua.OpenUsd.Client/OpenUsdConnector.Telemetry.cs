@@ -25,9 +25,10 @@ namespace Opc.Ua.OpenUsd.Client
             NodeId node = NodeId.Null;
             RelativePath? browsePath = null;
             string? semanticId = null;
-            if ((!direct.IsNull && !direct.TryGetValue(out node)) ||
+            if ((!direct.IsNull && (!IsScalarOfType(direct, BuiltInType.NodeId) || !direct.TryGetValue(out node))) ||
                 (!path.IsNull && !path.TryGetStructure(m_session.MessageContext, out browsePath)) ||
-                (!semantic.IsNull && !semantic.TryGetValue(out semanticId)))
+                (!semantic.IsNull && (!IsScalarOfType(semantic, BuiltInType.String) ||
+                    !semantic.TryGetValue(out semanticId))))
             {
                 throw new ServiceResultException(StatusCodes.BadTypeMismatch);
             }
@@ -110,10 +111,11 @@ namespace Opc.Ua.OpenUsd.Client
         }
 
         /// <summary>
-        /// Limits qualified scalar units to scalar attributes, never transform Scale.
+        /// Limits qualified scalar units to scalar-input conversion routes, never transform Scale.
         /// </summary>
         private static bool UsesQualifiedScalarUnits(BindingInfo binding) =>
-            binding.Kind is OpenUsdRenderTargetKind.Custom or OpenUsdRenderTargetKind.Opacity ||
+            binding.Kind is OpenUsdRenderTargetKind.Custom or OpenUsdRenderTargetKind.Opacity or
+                OpenUsdRenderTargetKind.DisplayColor or OpenUsdRenderTargetKind.EmissiveColor ||
             (binding.Kind == OpenUsdRenderTargetKind.Scale && binding.PropertyName is { Length: > 0 } property &&
                 !property.StartsWith("xformOp:", StringComparison.Ordinal));
 
@@ -233,9 +235,15 @@ namespace Opc.Ua.OpenUsd.Client
             {
                 throw new ServiceResultException(StatusCodes.BadConfigurationError, $"{name} is required.");
             }
-            return value.TypeInfo.IsScalar && value.TypeInfo.BuiltInType == BuiltInType.String &&
+            return IsScalarOfType(value, BuiltInType.String) &&
                 value.TryGetValue(out string? text) && text is not null ? text :
                 throw new ServiceResultException(StatusCodes.BadTypeMismatch, $"{name} is not a scalar String.");
         }
+
+        /// <summary>
+        /// Checks the declared Variant kind before a conversion-capable accessor.
+        /// </summary>
+        private static bool IsScalarOfType(Variant value, BuiltInType type) =>
+            value.TypeInfo.IsScalar && value.TypeInfo.BuiltInType == type;
     }
 }

@@ -46,6 +46,8 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             {
                 var nodes = new TelemetryNodes(builder);
                 nodes.Variable("off-source").StatusCode = StatusCodes.BadNotReadable;
+                nodes.Variable("off-path").StatusCode = StatusCodes.BadNotReadable;
+                nodes.Variable("off-target").StatusCode = StatusCodes.BadNotReadable;
                 nodes.Variable("uncertain-enabled").StatusCode = StatusCodes.Uncertain;
                 nodes.Variable("bad-enabled").StatusCode = StatusCodes.BadNotReadable;
                 return nodes;
