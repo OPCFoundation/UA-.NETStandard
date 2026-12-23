@@ -1002,13 +1002,32 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             });
         }
 
-        [Test]
-        public async Task ValidateWssBearerTokenAsyncRespectsPolicyAuthenticationSchemesAsync()
+        [TestCase(WebApiAuthSchemes.Basic, false)]
+        [TestCase(WebApiAuthSchemes.Bearer, true)]
+        [TestCase(WebApiAuthSchemes.Default, true)]
+        [TestCase("PolicyIntermediate", true)]
+        public async Task ValidateWssBearerTokenAsyncResolvesPolicyAuthenticationSchemesAsync(
+            string scheme,
+            bool accepted)
         {
+            const string intermediate = "PolicyIntermediate";
+            const string leaf = "PolicyLeafJwt";
             using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
-                configureServices: services => services.AddAuthorization(options =>
-                    options.DefaultPolicy = new AuthorizationPolicyBuilder(WebApiAuthSchemes.Basic)
-                        .RequireAuthenticatedUser().Build()));
+                configureOptions: options => options.ForwardAuthenticate = intermediate,
+                configureServices: services =>
+                {
+                    services.AddAuthentication()
+                        .AddPolicyScheme(intermediate, null, options => options.ForwardDefault = leaf)
+                        .AddJwtBearer(leaf, options =>
+                        {
+                            ConfigureTestJwtValidation(options);
+                            options.SaveToken = false;
+                        })
+                        .AddScheme<ReportedTokenOptions, ReportingBearerHandler>(
+                            WebApiAuthSchemes.Basic, options => options.ReportedToken = "unrelated");
+                    services.AddAuthorizationBuilder().SetDefaultPolicy(
+                        new AuthorizationPolicyBuilder(scheme).RequireAuthenticatedUser().Build());
+                });
             using IServiceScope requestScope = rootProvider.CreateScope();
             string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "alice");
             HttpContext context = CreateContext(requestScope.ServiceProvider, token);
@@ -1018,9 +1037,87 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
 
             Assert.Multiple(() =>
             {
-                Assert.That(ok, Is.False);
-                Assert.That(context.Response.StatusCode, Is.EqualTo((int)HttpStatusCode.Forbidden));
-                Assert.That(context.User.Identity?.IsAuthenticated, Is.False);
+                Assert.That(ok, Is.EqualTo(accepted));
+                Assert.That(context.User.Identity?.IsAuthenticated, Is.EqualTo(accepted));
+                Assert.That(context.Response.StatusCode, Is.EqualTo(
+                    (int)(accepted ? HttpStatusCode.OK : HttpStatusCode.Forbidden)));
+            });
+        }
+
+        [TestCase("member", true)]
+        [TestCase("guest", false)]
+        public async Task ValidateWssBearerTokenAsyncIsolatesTheAmbientContextForCallbacksAsync(
+            string subject,
+            bool accepted)
+        {
+            var events = new JwtBearerEvents
+            {
+                OnTokenValidated = async context =>
+                {
+                    await Task.Yield();
+                    HttpContext? current = context.HttpContext.RequestServices
+                        .GetRequiredService<IHttpContextAccessor>().HttpContext;
+                    if (!ReferenceEquals(current, context.HttpContext))
+                    {
+                        context.Fail("The callback did not receive the isolated request.");
+                        return;
+                    }
+                    current!.Items["identity"] = "validated";
+                }
+            };
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
+                events,
+                configureServices: services => services.AddAuthorizationBuilder()
+                    .SetDefaultPolicy(new AuthorizationPolicyBuilder().RequireAssertion(authorization =>
+                        authorization.Resource is HttpContext request &&
+                        request.RequestServices.GetRequiredService<IHttpContextAccessor>().HttpContext?.User
+                            .HasClaim(ClaimTypes.NameIdentifier, "member") == true).Build()));
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, subject);
+            HttpContext context = CreateContext(requestScope.ServiceProvider, token);
+            context.User = new ClaimsPrincipal(
+                new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "member")], "existing"));
+            context.Items["identity"] = "original";
+            IHttpContextAccessor accessor = requestScope.ServiceProvider.GetRequiredService<IHttpContextAccessor>();
+            accessor.HttpContext = context;
+            try
+            {
+                bool ok = await WebApiHttpsStartupContributor
+                    .ValidateWssBearerTokenAsync(context, token).ConfigureAwait(false);
+
+                Assert.Multiple(() =>
+                {
+                    Assert.That(ok, Is.EqualTo(accepted));
+                    Assert.That(accessor.HttpContext, Is.SameAs(context));
+                    Assert.That(context.Items["identity"], Is.EqualTo(accepted ? "validated" : "original"));
+                    Assert.That(context.Response.StatusCode, Is.EqualTo(
+                        (int)(accepted ? HttpStatusCode.OK : HttpStatusCode.Forbidden)));
+                });
+            }
+            finally
+            {
+                accessor.HttpContext = null;
+            }
+        }
+
+        [Test]
+        public async Task ValidateWssBearerTokenAsyncAcceptsClonedAuthenticationTicketAsync()
+        {
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
+                configureServices: services =>
+                    services.AddScoped<IAuthenticationService, CloningAuthenticationService>(),
+                configureOptions: options => options.SaveToken = false);
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
+            HttpContext context = CreateContext(requestScope.ServiceProvider, token);
+
+            bool ok = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(context, token).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ok, Is.True);
+                Assert.That(context.User.FindFirst(ClaimTypes.NameIdentifier)?.Value, Is.EqualTo("member"));
             });
         }
 
@@ -1085,7 +1182,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             auth.AddScheme<ReportedTokenOptions, ReportingBearerHandler>(
                 forwarded ? forwardedScheme : WebApiAuthSchemes.Bearer,
                 options => options.ReportedToken = reportedToken);
-            WebApiHttpsStartupContributor.ConfigureWssBearerTokenTracking(services);
+            WebApiHttpsStartupContributor.ConfigureIsolatedWssAuthentication(services);
 
             using ServiceProvider rootProvider = services.BuildServiceProvider();
             using IServiceScope requestScope = rootProvider.CreateScope();
@@ -1308,7 +1405,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 configureOptions?.Invoke(o);
             });
             configureServices?.Invoke(services);
-            WebApiHttpsStartupContributor.ConfigureWssBearerTokenTracking(services);
+            WebApiHttpsStartupContributor.ConfigureIsolatedWssAuthentication(services);
             return services.BuildServiceProvider();
         }
 
@@ -1457,6 +1554,19 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             public override Task<AuthenticateResult> AuthenticateAsync(HttpContext context, string? scheme)
             {
                 return Task.FromResult(AuthenticateResult.Fail("Rejected by the host authentication service."));
+            }
+        }
+
+        private sealed class CloningAuthenticationService(
+            IAuthenticationSchemeProvider schemes,
+            IAuthenticationHandlerProvider handlers,
+            IClaimsTransformation transform,
+            IOptions<AuthenticationOptions> options) : AuthenticationService(schemes, handlers, transform, options)
+        {
+            public override async Task<AuthenticateResult> AuthenticateAsync(HttpContext context, string? scheme)
+            {
+                AuthenticateResult result = await base.AuthenticateAsync(context, scheme).ConfigureAwait(false);
+                return result.Clone();
             }
         }
 

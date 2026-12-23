@@ -1599,7 +1599,7 @@ namespace Opc.Ua.Bindings
         /// accepting the upgrade. The callback receives the
         /// <see cref="HttpContext"/> and the raw access token; it must
         /// return <c>true</c> if the token authenticates and is authorized,
-        /// <c>false</c> otherwise (setting status 403 if authorization fails).
+        /// <c>false</c> otherwise. It may complete the response on authorization failure.
         /// When no validator is registered the listener
         /// fail-closed rejects every bearer-prefix sub-protocol upgrade
         /// (so unconfigured deployments cannot silently accept tokens).
@@ -2310,6 +2310,12 @@ namespace Opc.Ua.Bindings
                     serviceContributor.ConfigureServices(services, this);
                 }
             }
+#if NET8_0_OR_GREATER
+            if (StartupContributors.Any(static contributor => contributor is WebApi.WebApiHttpsStartupContributor))
+            {
+                WebApi.WebApiHttpsStartupContributor.ConfigureIsolatedWssAuthentication(services);
+            }
+#endif
         }
 
         /// <summary>
@@ -2512,13 +2518,13 @@ namespace Opc.Ua.Bindings
                 }
                 if (!validated)
                 {
-                    bool forbidden = context.Response.StatusCode == (int)HttpStatusCode.Forbidden;
-                    await WriteResponseAsync(
-                        context.Response,
-                        forbidden
-                            ? "HTTPSLISTENER - bearer access token is not authorized."
-                            : "HTTPSLISTENER - bearer access token validation failed.",
-                        forbidden ? HttpStatusCode.Forbidden : HttpStatusCode.Unauthorized).ConfigureAwait(false);
+                    if (!context.Response.HasStarted)
+                    {
+                        await WriteResponseAsync(
+                            context.Response,
+                            "HTTPSLISTENER - bearer access token validation failed.",
+                            HttpStatusCode.Unauthorized).ConfigureAwait(false);
+                    }
                     return;
                 }
                 await AcceptWebSocketOpenApiAsync(context, lease, accessToken).ConfigureAwait(false);

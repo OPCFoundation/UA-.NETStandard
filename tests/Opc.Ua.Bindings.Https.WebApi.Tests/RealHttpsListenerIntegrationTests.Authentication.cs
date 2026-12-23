@@ -21,6 +21,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authentication.Certificate;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -506,11 +507,23 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
         {
             await using AuthListener listener = await OpenAuthListenerAsync(
                 "bearer",
-                configureListenerServices: services => services.AddAuthorizationBuilder()
-                    .SetDefaultPolicy(new AuthorizationPolicyBuilder()
+                configureListenerServices: services =>
+                {
+                    services.AddSingleton<IAuthorizationMiddlewareResultHandler, RecordingAuthorizationResultHandler>();
+                    services.AddAuthorizationBuilder().SetDefaultPolicy(new AuthorizationPolicyBuilder()
                         .RequireAuthenticatedUser()
                         .RequireClaim(ClaimTypes.NameIdentifier, "member")
-                        .Build())).ConfigureAwait(false);
+                        .Build());
+                },
+                configureBearer: options => options.Events = new JwtBearerEvents
+                {
+                    OnForbidden = async context =>
+                    {
+                        context.Response.Headers["X-Test-Jwt-Forbid"] =
+                            context.HttpContext.User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                        await context.Response.WriteAsync("Denied by the bearer handler.").ConfigureAwait(false);
+                    }
+                }).ConfigureAwait(false);
             string token = CreateJwt(s_jwtSigningKey, subject: subject);
 
             using ClientWebSocket socket = await listener
@@ -519,6 +532,37 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
 
             Assert.That(socket.HttpStatusCode, Is.EqualTo(status));
             Assert.That(socket.State == WebSocketState.Open, Is.EqualTo(status == HttpStatusCode.SwitchingProtocols));
+            if (status == HttpStatusCode.Forbidden)
+            {
+                Assert.That(socket.HttpResponseHeaders?["X-Test-Policy-Forbid"], Does.Contain(subject));
+                Assert.That(socket.HttpResponseHeaders?["X-Test-Jwt-Forbid"], Does.Contain(subject));
+            }
+        }
+
+        [Test]
+        public async Task TokenOpenApiWebSocketUpgradeTracksJwtRegisteredByTheLastContributorAsync()
+        {
+            await using AuthListener listener = await OpenAuthListenerAsync(
+                "listener-bearer",
+                configureListenerServices: services => services.AddAuthentication(WebApiAuthSchemes.Bearer)
+                    .AddJwtBearer(WebApiAuthSchemes.Bearer, options =>
+                    {
+                        options.SaveToken = false;
+                        options.TokenValidationParameters = new TokenValidationParameters
+                        {
+                            ValidIssuer = kJwtIssuer,
+                            ValidAudience = kJwtAudience,
+                            IssuerSigningKey = new SymmetricSecurityKey(s_jwtSigningKey)
+                        };
+                    })).ConfigureAwait(false);
+            string token = CreateJwt(s_jwtSigningKey);
+
+            using ClientWebSocket socket = await listener
+                .ConnectWebSocketAsync(Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + token, authorization: null)
+                .ConfigureAwait(false);
+
+            Assert.That(socket.HttpStatusCode, Is.EqualTo(HttpStatusCode.SwitchingProtocols));
+            Assert.That(socket.State, Is.EqualTo(WebSocketState.Open));
         }
 
         [TestCase(true)]
@@ -982,6 +1026,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                         o.RevocationMode = X509RevocationMode.NoCheck;
                     });
                     break;
+                case "listener-bearer":
+                    break;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(authMode));
             }
@@ -993,8 +1039,17 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             var callback = new StubTransportListenerCallback();
             var factory = new HttpsTransportListenerFactory();
             var upgrade = new WebSocketUpgradeRecorder(configureListenerServices);
-            factory.StartupContributors.Add(upgrade);
-            factory.StartupContributors.Add(provider.GetRequiredService<WebApiHttpsStartupContributor>());
+            WebApiHttpsStartupContributor webApi = provider.GetRequiredService<WebApiHttpsStartupContributor>();
+            if (authMode == "listener-bearer")
+            {
+                factory.StartupContributors.Add(webApi);
+                factory.StartupContributors.Add(upgrade);
+            }
+            else
+            {
+                factory.StartupContributors.Add(upgrade);
+                factory.StartupContributors.Add(webApi);
+            }
             HttpsTransportListener listener;
             int port;
             try
@@ -1148,6 +1203,25 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             {
                 m_disposal.TrySetResult();
                 return ValueTask.CompletedTask;
+            }
+        }
+
+        private sealed class RecordingAuthorizationResultHandler : IAuthorizationMiddlewareResultHandler
+        {
+            private readonly AuthorizationMiddlewareResultHandler m_inner = new();
+
+            public Task HandleAsync(
+                RequestDelegate next,
+                HttpContext context,
+                AuthorizationPolicy policy,
+                PolicyAuthorizationResult authorizeResult)
+            {
+                if (authorizeResult.Forbidden)
+                {
+                    context.Response.Headers["X-Test-Policy-Forbid"] =
+                        context.User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                }
+                return m_inner.HandleAsync(next, context, policy, authorizeResult);
             }
         }
 

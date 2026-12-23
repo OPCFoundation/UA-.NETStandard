@@ -220,18 +220,21 @@ token regardless of offer order.
 
 Bearer-prefix upgrades use the listener's configured authentication
 pipeline and evaluate its default authorization policy against the identity
-from the sub-protocol token. If the policy lists authentication schemes,
-it must include the Bearer scheme or the scheme that authenticated its
-forwarded token. Built-in JWT handlers verify the exact token
-even when Bearer forwards to another built-in JWT scheme or
-`JwtBearerOptions.SaveToken` is disabled. A custom handler that does not
-participate in built-in tracking must report the validated token as
+from the sub-protocol token. If the policy names authentication schemes,
+at least one must authenticate that same token, directly or through
+forwarding. A different credential cannot satisfy the policy. Built-in JWT
+handlers verify the exact token even when Bearer forwards to another
+built-in JWT scheme or `JwtBearerOptions.SaveToken` is disabled. A custom
+handler that does not participate in built-in tracking must report the validated token as
 `access_token` in its authentication ticket. Invalid tokens receive 401;
-authenticated identities denied by the policy receive 403.
+authenticated identities denied by the policy use the listener's
+authorization result handler (403 by default).
 JWT callbacks can inspect a copy of the principal that authenticated the
-upgrade request, but only the sub-protocol token's identity is used for
-authorization. Scoped services published through `HttpContext.Items` on
-success remain available until the upgrade request completes.
+upgrade request. The listener's injected `IHttpContextAccessor` exposes
+the isolated request during callbacks; only the sub-protocol token's
+identity is used for authorization. Scoped services published through
+`HttpContext.Items` on success remain available until the upgrade request
+completes.
 
 The persistent WSS client multiplexes requests with connection-local wire
 handles while preserving caller-visible handles. See [Transports](Transports.md)
