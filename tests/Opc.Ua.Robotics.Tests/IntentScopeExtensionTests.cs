@@ -1099,23 +1099,35 @@ namespace Opc.Ua.Robotics.Tests
             Assert.That(m_executor.Started, Is.EqualTo(["s1", "s3"]));
         }
 
-        [Test]
-        public async Task TransitionsAreIgnoredWhenBranchingIsNotSupported()
+        [TestCase("s3", DivergenceKindEnum.Alternative)]
+        [TestCase("missing", DivergenceKindEnum.Alternative)]
+        [TestCase("s3", DivergenceKindEnum.Parallel)]
+        public async Task TransitionsAreIgnoredWhenBranchingIsNotSupported(
+            string target,
+            DivergenceKindEnum divergence)
         {
             IntentControllerHostOptions options = Options();
             options.MissionBranchingSupported = false;
             using IntentControllerHost host = NewHost(options);
 
-            host.SubmitMission(m_context, null, new MissionDataType
+            MissionTransitionDataType transition = Transition("s1", target);
+            transition.DivergenceKind = divergence;
+            MissionAdmission admission = host.SubmitMission(m_context, null, new MissionDataType
             {
                 MissionId = "m1",
                 Steps = new[] { Step("s1", 1), Step("s2", 2), Step("s3", 3) },
-                Transitions = new[] { Transition("s1", "s3") }
+                Transitions = [transition]
             });
 
-            await WaitAsync(() => m_executor.Started.Length >= 3).ConfigureAwait(false);
-            Assert.That(m_executor.Started, Is.EqualTo(["s1", "s2", "s3"]),
-                "a host that declares no branching runs the steps in order");
+            Assert.That(admission.Accepted, Is.True, admission.Message);
+            await WaitAsync(() => MissionReached(ExecutionStateEnum.Succeeded)).ConfigureAwait(false);
+            MissionDataType mission = m_executor.Added.OfType<MissionObjectState>().Single().Mission?.Value ??
+                throw new AssertionException("An admitted mission must publish its definition.");
+            Assert.Multiple(() =>
+            {
+                Assert.That(m_executor.Started, Is.EqualTo(["s1", "s2", "s3"]));
+                Assert.That(mission.Transitions.IsEmpty, Is.True);
+            });
         }
 
         [Test]

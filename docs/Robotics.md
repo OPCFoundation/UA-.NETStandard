@@ -1892,9 +1892,12 @@ The current host accepts step-only revisions and rejects modifications to a bran
 mission's graph. The high-level step-update helper sends an empty transition array, so
 it is suitable for sequential missions, not for updating a mission with a stored graph.
 
-Where a mission carries `Transitions`, it becomes the step-and-transition form of an IEC 61131-3
-sequential function chart. Conditions are OPC UA `ContentFilter`s — the base specification's own filter
-grammar, reused rather than invented — and `DivergenceKind` says whether exactly one transition is taken
+When `MissionBranchingSupported` is false, the server neither validates nor stores submitted
+`Transitions`. It still validates the steps and executes them sequentially.
+
+With branching enabled, a mission that carries `Transitions` becomes the step-and-transition form
+of an IEC 61131-3 sequential function chart. Conditions are OPC UA `ContentFilter`s — the base
+specification's own filter grammar — and `DivergenceKind` says whether exactly one transition is taken
 (`Alternative`, evaluated in array order so two clients predict the same branch) or all of them are
 (`Parallel`). Per-step `ErrorPolicy` covers `Abort`, `Retry`, `Skip`, `Fallback` and `Compensate`. An
 empty `Transitions` array leaves the mission as a flat sequence. The server refuses a mission or
