@@ -255,8 +255,13 @@ encrypted part may take only the blocks its content needs: the fixed fields, the
 nonce, the padding, the signature and the optional header fields. A server
 allows 1024 bytes for the optional fields of a request (`AuditEntryId` and
 `AdditionalHeader`), a client 8192 bytes for those of a response (diagnostics).
-A longer message is rejected with `Bad_SecurityChecksFailed`. The certificate
-chain is not encrypted and does not count.
+
+The limit is enforced in whole RSA blocks, not per field: the allowances above,
+256 bytes for the fixed fields, the nonce, the padding and the signature are
+added up and rounded up to the block size of the receiver key. Optional fields
+somewhat longer than their allowance can therefore still fit. A message with more
+blocks is rejected with `Bad_SecurityChecksFailed` before it is decrypted. The
+certificate chain is not encrypted and does not count.
 
 ## Assembly layout
 
