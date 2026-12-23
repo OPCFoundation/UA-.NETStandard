@@ -1397,7 +1397,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             m_call = Enumerable.Repeat(call, m_nodes).ToArray();
             Console.WriteLine(FormattableString.Invariant(
                 $"{m_kind}: {nodes.Count} nodes/request, inflight {m_inflight}/session"));
-            return m_kind == "churn" ? CreateChurnSubscriptionsAsync() : Task.CompletedTask;
+            return m_kind is "churn" or "subchurn" ? CreateChurnSubscriptionsAsync() : Task.CompletedTask;
         }
 
         /// <summary>
@@ -1513,6 +1513,15 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                             break;
                         case "churn":
                             await ChurnAsync(session, ct).ConfigureAwait(false);
+                            break;
+                        case "subchurn":
+                            CreateSubscriptionResponse sub = await session.CreateSubscriptionAsync(
+                                null, 1000, 600, 10, 0, true, 0, ct).ConfigureAwait(false);
+                            await session.CreateMonitoredItemsAsync(
+                                null, sub.SubscriptionId, TimestampsToReturn.Both, m_churnItems, ct).ConfigureAwait(false);
+                            DeleteSubscriptionsResponse gone = await session.DeleteSubscriptionsAsync(
+                                null, new uint[] { sub.SubscriptionId }, ct).ConfigureAwait(false);
+                            succeeded = CheckOperation(gone.Results[0]);
                             break;
                         case "browse":
                             await session.BrowseAsync(null, null, 0, m_browse, ct).ConfigureAwait(false);
