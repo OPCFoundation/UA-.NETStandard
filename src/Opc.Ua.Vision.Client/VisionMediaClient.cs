@@ -335,17 +335,29 @@ namespace Opc.Ua.Vision.Client
             VisionStreamProtocolEnum preferredProtocol,
             CancellationToken cancellationToken = default)
         {
-            if (profileName is null)
-            {
-                throw new ArgumentNullException(nameof(profileName));
-            }
-            (VisionStreamSessionDataType session, NodeId _) = await m_proxy
-                .GetStreamEndpointAsync(
-                    streamEndpointNodeId,
-                    profileName,
-                    preferredProtocol,
-                    cancellationToken).ConfigureAwait(false);
+            (VisionStreamSessionDataType session, _) = await GetStreamEndpointCoreAsync(
+                streamEndpointNodeId, profileName, preferredProtocol, cancellationToken).ConfigureAwait(false);
             return session;
+        }
+
+        /// <summary>
+        /// Obtains a stream lease and returns the endpoint actually selected by the server.
+        /// </summary>
+        /// <param name="streamEndpointNodeId">The requested endpoint, or null NodeId for server selection.</param>
+        /// <param name="profileName">The requested profile name, or empty for the selected endpoint's default.</param>
+        /// <param name="preferredProtocol">The preferred out-of-band protocol.</param>
+        /// <param name="cancellationToken">Cancels the operation.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="profileName"/> is null.</exception>
+        /// <exception cref="ServiceResultException">The server refused the call.</exception>
+        public async Task<VisionStreamLeaseResult> GetStreamLeaseAsync(
+            NodeId streamEndpointNodeId,
+            string profileName,
+            VisionStreamProtocolEnum preferredProtocol,
+            CancellationToken cancellationToken = default)
+        {
+            (VisionStreamSessionDataType session, NodeId endpoint) = await GetStreamEndpointCoreAsync(
+                streamEndpointNodeId, profileName, preferredProtocol, cancellationToken).ConfigureAwait(false);
+            return new VisionStreamLeaseResult(session, endpoint);
         }
 
         /// <summary>
@@ -389,6 +401,20 @@ namespace Opc.Ua.Vision.Client
                 streamEndpointNodeId,
                 clipEndpointNodeId,
                 cancellationToken).AsTask();
+        }
+
+        private ValueTask<(VisionStreamSessionDataType Session, NodeId SelectedEndpoint)> GetStreamEndpointCoreAsync(
+            NodeId streamEndpointNodeId,
+            string profileName,
+            VisionStreamProtocolEnum preferredProtocol,
+            CancellationToken cancellationToken)
+        {
+            if (profileName is null)
+            {
+                throw new ArgumentNullException(nameof(profileName));
+            }
+            return m_proxy.GetStreamEndpointAsync(
+                streamEndpointNodeId, profileName, preferredProtocol, cancellationToken);
         }
 
         private static VisionInlineClipState ClassifyInlineState(StatusCode statusCode)

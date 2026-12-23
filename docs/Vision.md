@@ -1230,6 +1230,25 @@ lower-level `DiscoverSensorsAsync` / `DiscoverPipelinesAsync` /
 `DiscoverFramesAsync` return `ArrayOf<NodeId>` for callers that already
 know how to render the picker themselves.
 
+### Identifying the leased stream endpoint
+
+`GetStreamLeaseAsync` returns both the lease and the actual endpoint. This matters when you leave
+the endpoint unspecified: the server may select another out-of-band protocol if the requested one
+is unavailable. Use the protocol in `lease.Session` and release its token when finished.
+
+```csharp
+VisionStreamLeaseResult lease = await media.GetStreamLeaseAsync(
+    NodeId.Null, string.Empty, VisionStreamProtocolEnum.Rtsp, ct);
+try
+{
+    Console.WriteLine($"Endpoint {lease.EndpointNodeId} uses {lease.Session.Protocol}");
+}
+finally
+{
+    await media.ReleaseStreamEndpointAsync(lease.Session.SessionToken, CancellationToken.None);
+}
+```
+
 ### Reading a detection
 
 ```csharp
