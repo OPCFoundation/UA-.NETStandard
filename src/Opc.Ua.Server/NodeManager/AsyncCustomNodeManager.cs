@@ -10510,8 +10510,8 @@ namespace Opc.Ua.Server
                 aggregateFilter.HistorianProvider ??
                 ResolveHistorianProvider(handle.Node);
             if (provider is not IHistorianDataProvider dataProvider ||
-                !await CanReadInitialHistoryAsync(
-                    context, handle, cancellationToken).ConfigureAwait(false))
+                ServiceResult.IsBad(await ValidateHistoryAccessAsync(
+                    context, handle, cancellationToken).ConfigureAwait(false)))
             {
                 return await ReadCurrentValueAsync(
                     context, handle, monitoredItem, cancellationToken).ConfigureAwait(false);
@@ -10783,10 +10783,10 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Checks that the session may read the history used to prime an
-        /// aggregate, applying the same AccessLevel, UserAccessLevel and
+        /// aggregate or to count its annotations, applying the same AccessLevel, UserAccessLevel and
         /// ReadHistory permission checks as the HistoryRead service.
         /// </summary>
-        private async ValueTask<bool> CanReadInitialHistoryAsync(
+        private async ValueTask<ServiceResult> ValidateHistoryAccessAsync(
             ServerSystemContext context,
             NodeHandle handle,
             CancellationToken cancellationToken)
@@ -10794,14 +10794,14 @@ namespace Opc.Ua.Server
             if (handle.Node is not BaseVariableState variable ||
                 (variable.AccessLevel & AccessLevels.HistoryRead) == 0)
             {
-                return false;
+                return StatusCodes.BadUserAccessDenied;
             }
 
-            byte userAccessLevel = variable.UserAccessLevel;
-            variable.OnReadUserAccessLevel?.Invoke(context, variable, ref userAccessLevel);
-            if ((userAccessLevel & AccessLevels.HistoryRead) == 0)
+            ServiceResult userAccess = HistorianDispatcher.ValidateUserAccessLevel(
+                context, variable, AccessLevels.HistoryRead);
+            if (ServiceResult.IsBad(userAccess))
             {
-                return false;
+                return userAccess;
             }
 
             NodeMetadata? metadata = await GetNodeMetadataAsync(
@@ -10809,12 +10809,13 @@ namespace Opc.Ua.Server
                 handle,
                 BrowseResultMask.All,
                 cancellationToken).ConfigureAwait(false);
-            return metadata != null && ServiceResult.IsGood(
-                NodeManagerRequestValidation.ValidateRolePermissions(
+            return metadata == null
+                ? StatusCodes.BadUserAccessDenied
+                : NodeManagerRequestValidation.ValidateRolePermissions(
                     Server,
                     context.OperationContext!,
                     metadata,
-                    PermissionType.ReadHistory));
+                    PermissionType.ReadHistory);
         }
 
         private async ValueTask<ServiceResult> ValidateInitialValueRequestAsync(
