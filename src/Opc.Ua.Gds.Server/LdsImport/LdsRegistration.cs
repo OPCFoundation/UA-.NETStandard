@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -211,7 +212,7 @@ namespace Opc.Ua.Gds.Server
             var text = new StringBuilder();
             Append(record.ApplicationUri);
             Append(record.ProductUri);
-            Append(((int)record.ApplicationType).ToString(System.Globalization.CultureInfo.InvariantCulture));
+            Append(((int)record.ApplicationType).ToString(CultureInfo.InvariantCulture));
             foreach (LocalizedText name in (record.ApplicationNames.ToArray() ?? [])
                 .OrderBy(n => n.Locale ?? string.Empty, StringComparer.Ordinal)
                 .ThenBy(n => n.Text ?? string.Empty, StringComparer.Ordinal))
@@ -243,7 +244,10 @@ namespace Opc.Ua.Gds.Server
 
             void Append(string? value)
             {
-                text.Append(value?.Length ?? -1).Append(':').Append(value);
+                // The fingerprint is stored, so it must not depend on the culture.
+                text.Append((value?.Length ?? -1).ToString(CultureInfo.InvariantCulture))
+                    .Append(':')
+                    .Append(value);
             }
         }
 

@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -701,6 +702,31 @@ namespace Opc.Ua.Gds.Tests
             {
                 NodeId id = m_database.FindApplications(applicationUri).Single().ApplicationId;
                 Assert.That(restarted.GetReviewedApplication(id), Is.Null, applicationUri);
+            }
+        }
+
+        [Test]
+        public async Task UnapprovedRecordStaysUnreviewedAfterARestartWithAnotherCultureAsync()
+        {
+            LdsRegistrationImporter importer = CreateImporter(c => c.AutoApprove = true);
+            m_reader.Set(LdsA, Server(AppUri));
+            await importer.RefreshAsync().ConfigureAwait(false);
+            NodeId id = m_database.FindApplications(AppUri).Single().ApplicationId;
+
+            CultureInfo original = CultureInfo.CurrentCulture;
+            var other = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+            other.NumberFormat.NegativeSign = "\u2212";
+            CultureInfo.CurrentCulture = other;
+            try
+            {
+                LdsRegistrationImporter restarted = CreateImporter(c => c.AutoApprove = true);
+                Assert.That(restarted.GetReviewedApplication(id), Is.Null);
+                await restarted.RefreshAsync().ConfigureAwait(false);
+                Assert.That(restarted.GetReviewedApplication(id), Is.Null);
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = original;
             }
         }
 
