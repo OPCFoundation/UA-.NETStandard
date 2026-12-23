@@ -783,7 +783,7 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Claims the expiry of the exact queue entry captured by a publish timer pass
-        /// and removes it, without the subscription manager semaphore.
+        /// and removes it, without the registry gate.
         /// </summary>
         /// <remarks>
         /// Lock order is queue lock, then subscription lock, the same as

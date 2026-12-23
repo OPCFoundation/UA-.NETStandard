@@ -299,7 +299,7 @@ namespace Opc.Ua.Server.Tests
         {
             using SubscriptionManager manager = CreateManager(new ServerConfiguration());
             TestSession session = CreateSession();
-            SemaphoreSlim semaphore = GetPrivateField<SemaphoreSlim>(manager, "m_semaphoreSlim");
+            SemaphoreSlim semaphore = GetPrivateField<SemaphoreSlim>(manager, "m_registry.m_gate");
 
             await semaphore.WaitAsync().ConfigureAwait(false);
             Task<CreateSubscriptionResponse> creating;
@@ -339,7 +339,7 @@ namespace Opc.Ua.Server.Tests
             TestSession source = CreateSession();
             TestSession destination = CreateSession();
             Subscription subscription = await CreateSubscriptionAsync(manager, source).ConfigureAwait(false);
-            SemaphoreSlim semaphore = GetPrivateField<SemaphoreSlim>(manager, "m_semaphoreSlim");
+            SemaphoreSlim semaphore = GetPrivateField<SemaphoreSlim>(manager, "m_registry.m_gate");
 
             await semaphore.WaitAsync().ConfigureAwait(false);
             Task<TransferSubscriptionsResponse> transferring;
@@ -374,7 +374,7 @@ namespace Opc.Ua.Server.Tests
             using SubscriptionManager manager = CreateManager(
                 new ServerConfiguration { MaxSubscriptionCount = 1 });
             TestSession session = CreateSession();
-            SemaphoreSlim semaphore = GetPrivateField<SemaphoreSlim>(manager, "m_semaphoreSlim");
+            SemaphoreSlim semaphore = GetPrivateField<SemaphoreSlim>(manager, "m_registry.m_gate");
 
             await semaphore.WaitAsync().ConfigureAwait(false);
             Task<(int Succeeded, int Rejected)> creating;
@@ -821,7 +821,7 @@ namespace Opc.Ua.Server.Tests
 
         private static bool HasPublishQueue(SubscriptionManager manager, NodeId sessionId)
         {
-            return GetPrivateField<System.Collections.IDictionary>(manager, "m_publishQueues").Contains(sessionId);
+            return GetPrivateField<System.Collections.IDictionary>(manager, "m_registry.m_publishQueues").Contains(sessionId);
         }
 
         private static bool HasStatusQueue(SubscriptionManager manager, NodeId sessionId)
@@ -929,7 +929,7 @@ namespace Opc.Ua.Server.Tests
 
         private static SessionPublishQueue GetPublishQueue(SubscriptionManager manager, NodeId sessionId)
         {
-            return GetPrivateField<NodeIdDictionary<SessionPublishQueue>>(manager, "m_publishQueues")[sessionId];
+            return GetPrivateField<NodeIdDictionary<SessionPublishQueue>>(manager, "m_registry.m_publishQueues")[sessionId];
         }
 
         private static void ExpireOnNextPublishTimer(Subscription subscription)

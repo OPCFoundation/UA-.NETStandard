@@ -506,7 +506,7 @@ namespace Opc.Ua.Server.Tests
             NodeIdDictionary<SessionPublishQueue> publishQueues =
                 GetPrivateField<NodeIdDictionary<SessionPublishQueue>>(
                     manager,
-                    "m_publishQueues");
+                    "m_registry.m_publishQueues");
             return publishQueues[sessionId];
         }
 
@@ -1342,7 +1342,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(publishWorker.IsCompleted, Is.False);
             SemaphoreSlim semaphore = GetPrivateField<SemaphoreSlim>(
                 manager,
-                "m_semaphoreSlim");
+                "m_registry.m_gate");
             await semaphore.WaitAsync().ConfigureAwait(false);
             Task shutdown = manager.ShutdownAsync().AsTask();
             try
@@ -1540,7 +1540,7 @@ namespace Opc.Ua.Server.Tests
             ConcurrentDictionary<uint, ISubscriptionPublishPipeline> abandonedSubscriptions =
                 GetPrivateField<ConcurrentDictionary<uint, ISubscriptionPublishPipeline>>(
                     manager,
-                    "m_abandonedSubscriptions");
+                    "m_registry.m_abandonedSubscriptions");
 
             Assert.Multiple(() =>
             {
@@ -2334,7 +2334,7 @@ namespace Opc.Ua.Server.Tests
                     sendInitialValues: false).AsTask());
 
                 NodeIdDictionary<SessionPublishQueue> publishQueues =
-                    GetPrivateField<NodeIdDictionary<SessionPublishQueue>>(manager, "m_publishQueues");
+                    GetPrivateField<NodeIdDictionary<SessionPublishQueue>>(manager, "m_registry.m_publishQueues");
                 Assert.That(
                     SpinWait.SpinUntil(
                         () => publishQueues.TryGetValue(destinationSessionId, out destinationQueue) &&
@@ -2617,7 +2617,7 @@ namespace Opc.Ua.Server.Tests
             ConcurrentDictionary<uint, ISubscriptionPublishPipeline> abandonedSubscriptions =
                 GetPrivateField<ConcurrentDictionary<uint, ISubscriptionPublishPipeline>>(
                     manager,
-                    "m_abandonedSubscriptions");
+                    "m_registry.m_abandonedSubscriptions");
             Assert.Multiple(() =>
             {
                 Assert.That(transferred.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadOutOfMemory));
@@ -2712,7 +2712,7 @@ namespace Opc.Ua.Server.Tests
             ConcurrentDictionary<uint, ISubscriptionPublishPipeline> abandonedSubscriptions =
                 GetPrivateField<ConcurrentDictionary<uint, ISubscriptionPublishPipeline>>(
                     manager,
-                    "m_abandonedSubscriptions");
+                    "m_registry.m_abandonedSubscriptions");
 
             Assert.Multiple(() =>
             {
@@ -2850,7 +2850,7 @@ namespace Opc.Ua.Server.Tests
                     ConcurrentDictionary<uint, ISubscriptionPublishPipeline> abandonedSubscriptions =
                         GetPrivateField<ConcurrentDictionary<uint, ISubscriptionPublishPipeline>>(
                             manager,
-                            "m_abandonedSubscriptions");
+                            "m_registry.m_abandonedSubscriptions");
                     Assert.That(
                         abandonedSubscriptions.TryGetValue(
                             subscription.Id,
@@ -3354,7 +3354,7 @@ namespace Opc.Ua.Server.Tests
             ConcurrentDictionary<uint, ISubscriptionPublishPipeline> abandonedSubscriptions =
                 GetPrivateField<ConcurrentDictionary<uint, ISubscriptionPublishPipeline>>(
                     manager,
-                    "m_abandonedSubscriptions");
+                    "m_registry.m_abandonedSubscriptions");
             Assert.Multiple(() =>
             {
                 Assert.That(failed.Results, Has.Count.EqualTo(1));

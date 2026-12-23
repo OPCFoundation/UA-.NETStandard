@@ -1,0 +1,394 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Opc.Ua.Server
+{
+    /// <summary>
+    /// The subscriptions of a server: the live ones, the abandoned ones that no session owns,
+    /// the publish queue of each session, and the transfers that move a subscription between
+    /// two sessions.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Locking: reads are lock-free. A request that changes more than one of the sets, or
+    /// that must see them agree, holds the gate (<see cref="EnterAsync"/>, <see cref="Exit"/>)
+    /// for that bookkeeping only and never across an await; startup and shutdown hold it
+    /// across the restore and the store while the publish sweep is not running. The sweep
+    /// never takes the gate: it reads the sets lock-free and removes an exact abandoned entry
+    /// it has claimed.
+    /// </para>
+    /// <para>
+    /// The gate is the outermost lock of the subscription code. The lock order is
+    /// gate -> SessionPublishQueue.m_lock -> Subscription.m_lock, and
+    /// gate -> SessionStatusMessageQueues.m_lock -> Subscription.m_lock. A publish queue lock
+    /// and the status message lock are never held together, and neither is taken under
+    /// Subscription.m_lock. The other locks of the manager's collaborators
+    /// (<see cref="ConditionRefreshWorker"/>, <see cref="MonitoredItemQuota"/>) are leaves
+    /// that are not taken under the gate.
+    /// </para>
+    /// <para>Invariants:</para>
+    /// <list type="bullet">
+    /// <item>A subscription is never both expired and transferred: the expiry claim
+    /// (TryClaimExpiration) and the transfer reservation (TryBeginTransfer) exclude each other
+    /// under Subscription.m_lock; the expiry claim of a queued subscription is taken under the
+    /// queue lock together with the removal of its exact entry, like a transfer claim.</item>
+    /// <item>A subscription is never transferred twice concurrently: the reservation rejects a
+    /// second one, and a second TransferSubscriptions of the same id waits in
+    /// <see cref="EnterAfterTransfersAsync"/> until the first has ended.</item>
+    /// <item>A failed transfer leaves the original owner intact: the source entry is only
+    /// claimed, not dropped, until the commit, and closing either session or deleting the
+    /// subscription waits for the transfer, so the source queue and the abandoned set still
+    /// exist when the claim is restored.</item>
+    /// </list>
+    /// </remarks>
+    internal sealed class SubscriptionRegistry : IDisposable
+    {
+        /// <summary>
+        /// The number of live subscriptions.
+        /// </summary>
+        public int Count => m_subscriptions.Count;
+
+        /// <summary>
+        /// A snapshot of the live subscriptions.
+        /// </summary>
+        public ICollection<ISubscriptionPublishPipeline> Subscriptions => m_subscriptions.Values;
+
+        /// <summary>
+        /// A snapshot of the publish queues of all sessions.
+        /// </summary>
+        public ICollection<SessionPublishQueue> PublishQueues => m_publishQueues.Values;
+
+        /// <summary>
+        /// A snapshot of the abandoned subscriptions.
+        /// </summary>
+        public ICollection<ISubscriptionPublishPipeline> AbandonedSubscriptions
+            => m_abandonedSubscriptions.Values;
+
+        /// <summary>
+        /// Takes the gate.
+        /// </summary>
+        public void Enter()
+        {
+            m_gate.Wait();
+        }
+
+        /// <summary>
+        /// Takes the gate.
+        /// </summary>
+        public Task EnterAsync(CancellationToken cancellationToken)
+        {
+            return m_gate.WaitAsync(cancellationToken);
+        }
+
+        /// <summary>
+        /// Takes the gate once no transfer in flight matches <paramref name="conflicts"/>
+        /// (all of them when it is <c>null</c>).
+        /// </summary>
+        /// <remarks>
+        /// The gate is released while waiting, so the transfer can take it to commit or roll
+        /// back. On return the caller holds the gate.
+        /// </remarks>
+        public async ValueTask EnterAfterTransfersAsync(
+            Func<uint, Transfer, bool>? conflicts,
+            CancellationToken cancellationToken)
+        {
+            while (true)
+            {
+                await m_gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                Task? pending = null;
+                foreach (KeyValuePair<uint, Transfer> entry in m_transfers)
+                {
+                    if (conflicts == null || conflicts(entry.Key, entry.Value))
+                    {
+                        pending = entry.Value.Completion;
+                        break;
+                    }
+                }
+
+                if (pending == null)
+                {
+                    return;
+                }
+
+                m_gate.Release();
+                if (cancellationToken.CanBeCanceled)
+                {
+                    var cancelled = new TaskCompletionSource<bool>(
+                        TaskCreationOptions.RunContinuationsAsynchronously);
+                    using (cancellationToken.Register(
+                        static state => ((TaskCompletionSource<bool>)state!).TrySetResult(true),
+                        cancelled))
+                    {
+                        await Task.WhenAny(pending, cancelled.Task).ConfigureAwait(false);
+                    }
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+                else
+                {
+                    await pending.ConfigureAwait(false);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Releases the gate.
+        /// </summary>
+        public void Exit()
+        {
+            m_gate.Release();
+        }
+
+        /// <summary>
+        /// Registers a transfer that has reserved its subscription. The caller holds the gate.
+        /// </summary>
+        public Transfer BeginTransfer(uint subscriptionId, NodeId sourceSessionId, NodeId destinationSessionId)
+        {
+            var transfer = new Transfer(subscriptionId, sourceSessionId, destinationSessionId);
+            m_transfers[subscriptionId] = transfer;
+            return transfer;
+        }
+
+        /// <summary>
+        /// Ends a transfer that committed or rolled back and wakes the requests that wait for
+        /// it. The gate is not needed.
+        /// </summary>
+        public void EndTransfer(Transfer transfer)
+        {
+            RemoveExact(m_transfers, transfer.SubscriptionId, transfer);
+            transfer.SetCompleted();
+        }
+
+        /// <summary>
+        /// Finds a live subscription.
+        /// </summary>
+        public bool TryGet(uint id, [NotNullWhen(true)] out ISubscriptionPublishPipeline? subscription)
+        {
+            return m_subscriptions.TryGetValue(id, out subscription);
+        }
+
+        /// <summary>
+        /// Whether this exact subscription is live.
+        /// </summary>
+        public bool Contains(ISubscription subscription)
+        {
+            return m_subscriptions.TryGetValue(subscription.Id, out ISubscriptionPublishPipeline? current) &&
+                ReferenceEquals(current, subscription);
+        }
+
+        /// <summary>
+        /// Adds a live subscription.
+        /// </summary>
+        public bool TryAdd(ISubscriptionPublishPipeline subscription)
+        {
+            return m_subscriptions.TryAdd(subscription.Id, subscription);
+        }
+
+        /// <summary>
+        /// Removes a live subscription.
+        /// </summary>
+        public bool TryRemove(uint id)
+        {
+            return m_subscriptions.TryRemove(id, out _);
+        }
+
+        /// <summary>
+        /// Removes all live subscriptions.
+        /// </summary>
+        public void Clear()
+        {
+            m_subscriptions.Clear();
+        }
+
+        /// <summary>
+        /// Counts the distinct publishing intervals in use.
+        /// </summary>
+        public uint CountPublishingIntervals()
+        {
+            var publishingIntervals = new HashSet<double>();
+            foreach (KeyValuePair<uint, ISubscriptionPublishPipeline> entry in m_subscriptions)
+            {
+                publishingIntervals.Add(entry.Value.PublishingInterval);
+            }
+            return (uint)publishingIntervals.Count;
+        }
+
+        /// <summary>
+        /// Counts the monitored items of all live subscriptions.
+        /// </summary>
+        public long CountMonitoredItems()
+        {
+            long count = 0;
+            foreach (KeyValuePair<uint, ISubscriptionPublishPipeline> entry in m_subscriptions)
+            {
+                count += entry.Value.MonitoredItemCount;
+            }
+            return count;
+        }
+
+        /// <summary>
+        /// Adds an abandoned subscription, replacing an entry left from before a restart.
+        /// </summary>
+        public void SetAbandoned(ISubscriptionPublishPipeline subscription)
+        {
+            m_abandonedSubscriptions[subscription.Id] = subscription;
+        }
+
+        /// <summary>
+        /// Adds an abandoned subscription unless there is one with its id.
+        /// </summary>
+        public bool TryAddAbandoned(ISubscriptionPublishPipeline subscription)
+        {
+            return m_abandonedSubscriptions.TryAdd(subscription.Id, subscription);
+        }
+
+        /// <summary>
+        /// Whether there is an abandoned subscription with the id.
+        /// </summary>
+        public bool ContainsAbandoned(uint id)
+        {
+            return m_abandonedSubscriptions.ContainsKey(id);
+        }
+
+        /// <summary>
+        /// Whether this exact subscription is abandoned.
+        /// </summary>
+        public bool ContainsAbandoned(ISubscription subscription)
+        {
+            return m_abandonedSubscriptions.TryGetValue(
+                    subscription.Id,
+                    out ISubscriptionPublishPipeline? current) &&
+                ReferenceEquals(current, subscription);
+        }
+
+        /// <summary>
+        /// Removes an abandoned subscription by its id.
+        /// </summary>
+        public bool TryRemoveAbandoned(uint id)
+        {
+            return m_abandonedSubscriptions.TryRemove(id, out _);
+        }
+
+        /// <summary>
+        /// Removes this exact abandoned subscription.
+        /// </summary>
+        public bool TryRemoveAbandoned(ISubscriptionPublishPipeline subscription)
+        {
+            return RemoveExact(m_abandonedSubscriptions, subscription.Id, subscription);
+        }
+
+        /// <summary>
+        /// Finds the publish queue of a session.
+        /// </summary>
+        public bool TryGetPublishQueue(NodeId sessionId, [NotNullWhen(true)] out SessionPublishQueue? queue)
+        {
+            return m_publishQueues.TryGetValue(sessionId, out queue);
+        }
+
+        /// <summary>
+        /// Whether this exact queue is the publish queue of a session.
+        /// </summary>
+        public bool ContainsPublishQueue(NodeId sessionId, SessionPublishQueue queue)
+        {
+            return m_publishQueues.TryGetValue(sessionId, out SessionPublishQueue? current) &&
+                ReferenceEquals(current, queue);
+        }
+
+        /// <summary>
+        /// Sets the publish queue of a session. The caller holds the gate.
+        /// </summary>
+        public void SetPublishQueue(NodeId sessionId, SessionPublishQueue queue)
+        {
+            m_publishQueues[sessionId] = queue;
+        }
+
+        /// <summary>
+        /// Removes the publish queue of a session. The caller holds the gate.
+        /// </summary>
+        public bool TryRemovePublishQueue(NodeId sessionId, [NotNullWhen(true)] out SessionPublishQueue? queue)
+        {
+            return m_publishQueues.TryRemove(sessionId, out queue);
+        }
+
+        /// <summary>
+        /// Removes the publish queues of all sessions. The caller holds the gate.
+        /// </summary>
+        public void ClearPublishQueues()
+        {
+            m_publishQueues.Clear();
+        }
+
+        /// <inheritdoc/>
+        public void Dispose()
+        {
+            m_gate.Dispose();
+        }
+
+        private static bool RemoveExact<T>(ConcurrentDictionary<uint, T> dictionary, uint id, T value)
+        {
+            return ((ICollection<KeyValuePair<uint, T>>)dictionary)
+                .Remove(new KeyValuePair<uint, T>(id, value));
+        }
+
+        /// <summary>
+        /// A transfer that has reserved its subscription and not yet committed or
+        /// rolled back.
+        /// </summary>
+        internal sealed class Transfer
+        {
+            public Transfer(uint subscriptionId, NodeId sourceSessionId, NodeId destinationSessionId)
+            {
+                SubscriptionId = subscriptionId;
+                m_sourceSessionId = sourceSessionId;
+                m_destinationSessionId = destinationSessionId;
+            }
+
+            /// <summary>
+            /// The subscription that is transferred.
+            /// </summary>
+            public uint SubscriptionId { get; }
+
+            /// <summary>
+            /// Completes when the transfer has ended.
+            /// </summary>
+            public Task Completion => m_completed.Task;
+
+            /// <summary>
+            /// Whether the transfer moves the subscription out of or into the session.
+            /// </summary>
+            public bool Touches(NodeId sessionId)
+            {
+                return !sessionId.IsNull &&
+                    (sessionId == m_sourceSessionId || sessionId == m_destinationSessionId);
+            }
+
+            /// <summary>
+            /// Completes <see cref="Completion"/>.
+            /// </summary>
+            public void SetCompleted()
+            {
+                m_completed.TrySetResult(true);
+            }
+
+            private readonly NodeId m_sourceSessionId;
+            private readonly NodeId m_destinationSessionId;
+            private readonly TaskCompletionSource<bool> m_completed =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        private readonly SemaphoreSlim m_gate = new(1, 1);
+        private readonly ConcurrentDictionary<uint, ISubscriptionPublishPipeline> m_subscriptions = new();
+        private readonly ConcurrentDictionary<uint, ISubscriptionPublishPipeline> m_abandonedSubscriptions = new();
+        private readonly NodeIdDictionary<SessionPublishQueue> m_publishQueues = [];
+
+        // Transfers between the reservation and the end of the commit or rollback. Added
+        // under the gate; removed without it, then completed.
+        private readonly ConcurrentDictionary<uint, Transfer> m_transfers = new();
+    }
+}
