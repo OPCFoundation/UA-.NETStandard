@@ -174,9 +174,7 @@ namespace Opc.Ua.Server.Tests
             await using BrowseSetup setup = await CreateBrowseSetupAsync().ConfigureAwait(false);
             for (int ii = 0; ii < 3000; ii++)
             {
-                // a target no node manager serves is left out of the result.
-                setup.Parent.AddReference(
-                    ReferenceTypeIds.HasComponent, false, new NodeId((uint)ii + 1, setup.Manager.NamespaceIndex));
+                await setup.AddTargetAsync(FormattableString.Invariant($"Target{ii}")).ConfigureAwait(false);
             }
             var continuationPoint = new ContinuationPoint
             {
@@ -185,6 +183,7 @@ namespace Opc.Ua.Server.Tests
                 View = new ViewDescription(),
                 BrowseDirection = BrowseDirection.Forward,
                 IncludeSubtypes = true,
+                // rejects every target.
                 NodeClassMask = (uint)NodeClass.Method,
                 ResultMask = BrowseResultMask.All
             };
