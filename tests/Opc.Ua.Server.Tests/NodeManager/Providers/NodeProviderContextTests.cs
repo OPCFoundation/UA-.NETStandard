@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -238,6 +239,41 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             await directory.RemoveReferencesAsync(
                 [new LocalReference(unowned, ReferenceTypeIds.Organizes, false, m_server.First.RootId)])
                 .ConfigureAwait(false);
+        }
+
+        [Test]
+        public async Task DirectoryForwardsRegistrationAndReferenceDeletionAsync()
+        {
+            var master = new Mock<IMasterNodeManager>();
+            var server = new Mock<IServerInternal>();
+            server.Setup(s => s.NodeManager).Returns(master.Object);
+            ISystemContext auditContext = Mock.Of<ISystemContext>();
+            server.Setup(s => s.DefaultAuditContext).Returns(auditContext);
+            IAsyncNodeManager provider = Mock.Of<IAsyncNodeManager>();
+            var target = new NodeId("Target", 1);
+            IList<IReference> references = [Organizes(new NodeId("Source", 1))];
+            using var cts = new CancellationTokenSource();
+            const string namespaceUri = "urn:opcfoundation.org:tests:context:registered";
+            master.Setup(m => m.UnregisterNamespaceManagerAsync(namespaceUri, provider, cts.Token))
+                .Returns(new ValueTask<bool>(true));
+            INodeProviderContext context = server.Object.AsNodeProviderContext();
+
+            await context.AddressSpace.RegisterNamespaceAsync(namespaceUri, provider, cts.Token)
+                .ConfigureAwait(false);
+            bool unregistered = await context.AddressSpace.UnregisterNamespaceAsync(namespaceUri, provider, cts.Token)
+                .ConfigureAwait(false);
+            await context.AddressSpace.DeleteReferencesAsync(target, references, cts.Token).ConfigureAwait(false);
+
+            Assert.That(unregistered, Is.True);
+            Assert.That(context.DefaultAuditContext, Is.SameAs(auditContext));
+            master.Verify(m => m.RegisterNamespaceManagerAsync(namespaceUri, provider, cts.Token), Times.Once);
+            master.Verify(m => m.DeleteReferencesAsync(target, references, cts.Token), Times.Once);
+        }
+
+        [Test]
+        public void GetServerRejectsANullContext()
+        {
+            Assert.That(() => ((INodeProviderContext)null!).GetServer(), Throws.ArgumentNullException);
         }
 
         private static OperationContext InternalContext(RequestType requestType)
