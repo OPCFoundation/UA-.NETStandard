@@ -35,7 +35,7 @@ namespace Opc.Ua.Server.Programs
 
         /// <inheritdoc/>
         public ValueTask<IAsyncNodeManager> CreateAsync(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken = default)
         {
@@ -46,7 +46,7 @@ namespace Opc.Ua.Server.Programs
 #pragma warning restore CA2000
         }
 
-        private ProgramNodeManager CreateManager(IServerInternal server, ApplicationConfiguration configuration)
+        private ProgramNodeManager CreateManager(INodeProviderContext server, ApplicationConfiguration configuration)
         {
             return new ProgramNodeManager(
                 server, configuration, m_definitions, m_instanceNamespaceUri, m_addNodesTypes, m_modelLoader);

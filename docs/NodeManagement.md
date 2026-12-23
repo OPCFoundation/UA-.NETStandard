@@ -95,7 +95,7 @@ every common case. Sub-classes opt in by overriding a single property:
 ```csharp
 public sealed class MyNodeManager : AsyncCustomNodeManager
 {
-    public MyNodeManager(IServerInternal server, ApplicationConfiguration config, ILogger logger)
+    public MyNodeManager(INodeProviderContext server, ApplicationConfiguration config, ILogger logger)
         : base(server, config, logger, "http://example.org/MyNodes/")
     {
     }

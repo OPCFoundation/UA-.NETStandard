@@ -511,7 +511,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// Creates the namespace owner.
             /// </summary>
             public ManagementManager(IServerInternal server, ApplicationConfiguration configuration)
-                : base(server, configuration, NullLogger.Instance, DeterministicServerMock.TestNamespaceUri)
+                : base(server.AsNodeProviderContext(), configuration, NullLogger.Instance, DeterministicServerMock.TestNamespaceUri)
             {
             }
 

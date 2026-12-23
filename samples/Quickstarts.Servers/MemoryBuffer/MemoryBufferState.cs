@@ -57,7 +57,7 @@ namespace MemoryBuffer
         /// <summary>
         /// The server that the buffer belongs to.
         /// </summary>
-        public IServerInternal Server { get; private set; } = null!;
+        public INodeProviderContext Server { get; private set; } = null!;
 
         /// <summary>
         /// The built-in type for the values stored in the buffer.
@@ -389,7 +389,7 @@ namespace MemoryBuffer
         /// <summary>
         /// Initializes the instance with the server that owns the buffer.
         /// </summary>
-        public void InitializeMonitoring(IServerInternal server)
+        public void InitializeMonitoring(INodeProviderContext server)
         {
             lock (m_dataLock)
             {
@@ -425,8 +425,7 @@ namespace MemoryBuffer
                 if (m_monitoringTable == null)
                 {
                     m_monitoringTable = new ISampledDataChangeMonitoredItem[elementCount][];
-                    TimeProvider timeProvider = (Server as ITimeProviderProvider)?.TimeProvider
-                        ?? TimeProvider.System;
+                    TimeProvider timeProvider = Server.TimeProvider;
                     m_scanTimer?.Dispose();
                     m_scanTimer = timeProvider.CreateTimer(
                         DoScan,

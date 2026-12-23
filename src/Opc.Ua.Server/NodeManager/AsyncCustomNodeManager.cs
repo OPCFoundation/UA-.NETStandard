@@ -47,7 +47,7 @@ namespace Opc.Ua.Server
         /// Initializes the node manager.
         /// </summary>
         protected AsyncCustomNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             params string[] namespaceUris)
             : this(server, null!, ValueSamplingPolicy.Auto, namespaceUris)
         {
@@ -57,7 +57,7 @@ namespace Opc.Ua.Server
         /// Initializes the node manager.
         /// </summary>
         protected AsyncCustomNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ILogger logger,
             params string[] namespaceUris)
             : this(server, null!, logger, namespaceUris)
@@ -68,7 +68,7 @@ namespace Opc.Ua.Server
         /// Initializes the node manager.
         /// </summary>
         protected AsyncCustomNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             params string[] namespaceUris)
             : this(server, configuration, ValueSamplingPolicy.Auto, namespaceUris)
@@ -79,7 +79,7 @@ namespace Opc.Ua.Server
         /// Initializes the node manager.
         /// </summary>
         protected AsyncCustomNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             ILogger logger,
             params string[] namespaceUris)
@@ -93,12 +93,12 @@ namespace Opc.Ua.Server
         /// <remarks>
         /// The node manager logs under the full name of its concrete type.
         /// </remarks>
-        /// <param name="server">The server.</param>
+        /// <param name="server">The context the host created for the node manager.</param>
         /// <param name="configuration">The application configuration.</param>
         /// <param name="samplingPolicy">Which data-change items the shared sampler polls.</param>
         /// <param name="namespaceUris">The namespaces of the node manager.</param>
         protected AsyncCustomNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             ValueSamplingPolicy samplingPolicy,
             params string[] namespaceUris)
@@ -113,13 +113,13 @@ namespace Opc.Ua.Server
         /// When <paramref name="logger"/> is <c>null</c> the node manager logs
         /// under the full name of its concrete type.
         /// </remarks>
-        /// <param name="server">The server.</param>
+        /// <param name="server">The context the host created for the node manager.</param>
         /// <param name="configuration">The application configuration.</param>
         /// <param name="samplingPolicy">Which data-change items the shared sampler polls.</param>
         /// <param name="logger">The logger, or <c>null</c>.</param>
         /// <param name="namespaceUris">The namespaces of the node manager.</param>
         protected AsyncCustomNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             ValueSamplingPolicy samplingPolicy,
             ILogger logger,
@@ -139,8 +139,9 @@ namespace Opc.Ua.Server
             }
 
             // save a reference to the UA server instance that owns the node manager.
-            Server = server;
-            m_logger = logger ?? server.Telemetry.CreateLogger(this);
+            Context = server ?? throw new ArgumentNullException(nameof(server));
+            Server = server.GetServer();
+            m_logger = logger ?? Server.Telemetry.CreateLogger(this);
 
             // all operations require information about the system
             SystemContext = Server.DefaultSystemContext.Copy();
@@ -161,12 +162,12 @@ namespace Opc.Ua.Server
 
             // nodes created at runtime get a deterministic NodeId derived
             // from their browse path unless a sub-class picks another rule.
-            m_nodeIdFactory = ResolveNodeIdFactory(server, DefaultNamespaceIndex);
+            m_nodeIdFactory = ResolveNodeIdFactory(Server, DefaultNamespaceIndex);
 
             // push-first monitoring with a shared sampler for the values that cannot be pushed.
             m_monitoredItemManager = new ValueMonitoringManager(
                 this,
-                server,
+                Server,
                 configuration,
                 samplingPolicy,
                 SystemContext,
@@ -916,9 +917,15 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Gets the server that the node manager belongs to.
+        /// What the node manager may use of the server that hosts it.
         /// </summary>
-        public IServerInternal Server { get; }
+        public INodeProviderContext Context { get; }
+
+        /// <summary>
+        /// The server, for the in-memory implementation in this assembly. Providers use
+        /// <see cref="Context"/>.
+        /// </summary>
+        internal IServerInternal Server { get; }
 
         /// <summary>
         /// The default context to use.

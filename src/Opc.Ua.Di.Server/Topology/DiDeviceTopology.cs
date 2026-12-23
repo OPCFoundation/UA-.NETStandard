@@ -80,7 +80,7 @@ namespace Opc.Ua.Di.Server.Topology
             var nodeId = NodeId.Create(
                 id,
                 DiNodeManager.DiNamespaceUri,
-                m_manager.Server.NamespaceUris);
+                m_manager.Context.NamespaceUris);
 
             return m_manager.FindPredefinedNode(nodeId) as BaseObjectState;
         }

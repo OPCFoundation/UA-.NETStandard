@@ -118,12 +118,12 @@ namespace Opc.Ua.Server
             public ArrayOf<string> NamespacesUris => m_factory.NamespacesUris;
 
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                INodeManager nodeManager = m_factory.Create(server, configuration) ??
+                INodeManager nodeManager = m_factory.Create(server.GetServer(), configuration) ??
                     throw new InvalidOperationException(
                         $"{m_factory.GetType().FullName}.Create returned no node manager.");
                 return new ValueTask<IAsyncNodeManager>(nodeManager);

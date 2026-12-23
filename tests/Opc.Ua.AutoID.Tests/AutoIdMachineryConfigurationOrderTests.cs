@@ -46,7 +46,7 @@ namespace Opc.Ua.AutoID.Tests
                 await standardNodes.AddressSpace.AddNodeAsync(node).ConfigureAwait(false);
             }
             var manager = (AutoIdNodeManager)await factory.CreateAsync(
-                server.Object, configuration).ConfigureAwait(false);
+                server.Object.AsNodeProviderContext(), configuration).ConfigureAwait(false);
             try
             {
                 await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>())
@@ -144,7 +144,7 @@ namespace Opc.Ua.AutoID.Tests
             };
             MachineryNodeManager manager = (MachineryNodeManager)await provider
                 .GetRequiredService<MachineryNodeManagerFactory>()
-                .CreateAsync(server.Object, configuration)
+                .CreateAsync(server.Object.AsNodeProviderContext(), configuration)
                 .ConfigureAwait(false);
             try
             {
@@ -233,7 +233,7 @@ namespace Opc.Ua.AutoID.Tests
         private sealed class StandardNodeManager : AsyncCustomNodeManager
         {
             public StandardNodeManager(IServerInternal server, ApplicationConfiguration configuration)
-                : base(server, configuration, samplingPolicy: ValueSamplingPolicy.Always)
+                : base(server.AsNodeProviderContext(), configuration, samplingPolicy: ValueSamplingPolicy.Always)
             {
             }
         }

@@ -2092,7 +2092,7 @@ namespace Opc.Ua.XRegistry.Tests
             public ArrayOf<string> NamespacesUris => [Options.RegistryNamespaceUri];
 
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {

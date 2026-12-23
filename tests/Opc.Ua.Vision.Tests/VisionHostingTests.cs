@@ -445,7 +445,7 @@ namespace Opc.Ua.Vision.Tests
         private abstract class UnsupportedNodeManager : AsyncCustomNodeManager
         {
             protected UnsupportedNodeManager(IServerInternal server)
-                : base(server, "urn:test:unsupported")
+                : base(server.AsNodeProviderContext(), "urn:test:unsupported")
             {
             }
         }

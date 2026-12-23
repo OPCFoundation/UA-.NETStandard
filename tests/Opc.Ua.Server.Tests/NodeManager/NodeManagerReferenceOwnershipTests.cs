@@ -73,7 +73,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         private sealed class ReferenceNodeManager : AsyncCustomNodeManager
         {
             public ReferenceNodeManager(IServerInternal server)
-                : base(server, server.Telemetry.CreateLogger<ReferenceNodeManager>(),
+                : base(server.AsNodeProviderContext(), server.Telemetry.CreateLogger<ReferenceNodeManager>(),
                     "urn:test:reference-ownership")
             {
             }

@@ -191,7 +191,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 .BeginAsync(timeout.Token).ConfigureAwait(false);
             var factory = new CountingNodeManagerFactory([kModelNamespaceUri], (server, config, _) =>
                 new ValueTask<IAsyncNodeManager>(new ReadinessLifecycleNodeManager(
-                    server, config, m_logger, kGeneration1Value)
+                    server.GetServer(), config, m_logger, kGeneration1Value)
                 {
                     ReadinessCallback = async token =>
                     {

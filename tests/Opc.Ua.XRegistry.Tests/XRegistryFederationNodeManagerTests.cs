@@ -468,7 +468,7 @@ namespace Opc.Ua.XRegistry.Tests
             Mock<IServerInternal> server = XRegistryServerTestHarness.CreateServer(options.RegistryNamespaceUri);
             server.Object.ServerUris.Append("urn:example:local");
             server.Object.ServerUris.Append("urn:example:other");
-            using var nm = new XRegistryFederationNodeManager(server.Object, null!, options);
+            using var nm = new XRegistryFederationNodeManager(server.Object.AsNodeProviderContext(), null!, options);
             await nm.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             var proxy = (ResourceState)nm.Find(ProxyNodeId(nm))!;
             ExpandedNodeId original = proxy.ExternalReference!.Value;
@@ -779,7 +779,7 @@ namespace Opc.Ua.XRegistry.Tests
             server.Object.ServerUris.Append("urn:example:local");
             server.Object.ServerUris.Append("urn:example:unrelated-one");
             server.Object.ServerUris.Append("urn:example:unrelated-two");
-            return new XRegistryFederationNodeManager(server.Object, null!, options);
+            return new XRegistryFederationNodeManager(server.Object.AsNodeProviderContext(), null!, options);
         }
 
         private static XRegistryServerOptions CreateFederationOptions()

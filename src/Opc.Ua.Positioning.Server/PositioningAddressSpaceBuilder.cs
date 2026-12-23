@@ -40,7 +40,7 @@ namespace Opc.Ua.Positioning.Server
         {
             NodeManager = nodeManager ??
                 throw new ArgumentNullException(nameof(nodeManager));
-            m_logger = nodeManager.Server.Telemetry
+            m_logger = nodeManager.Context.Telemetry
                 .CreateLogger<PositioningAddressSpaceBuilder>();
         }
 
@@ -795,7 +795,7 @@ namespace Opc.Ua.Positioning.Server
         }
 
         private ushort RslNamespaceIndex =>
-            (ushort)NodeManager.Server.NamespaceUris.GetIndex(
+            (ushort)NodeManager.Context.NamespaceUris.GetIndex(
                 Rsl.Namespaces.RSL);
 
         private FolderState GetRelativeSpatialLocations()
@@ -803,7 +803,7 @@ namespace Opc.Ua.Positioning.Server
             var nodeId = NodeId.Create(
                 Rsl.Objects.RelativeSpatialLocations,
                 Rsl.Namespaces.RSL,
-                NodeManager.Server.NamespaceUris);
+                NodeManager.Context.NamespaceUris);
             return NodeManager.FindPredefinedNode<FolderState>(nodeId) ??
                 throw new ServiceResultException(
                     StatusCodes.BadNodeIdUnknown,
@@ -815,7 +815,7 @@ namespace Opc.Ua.Positioning.Server
             var nodeId = NodeId.Create(
                 Gpos.Objects.GlobalLocations,
                 Gpos.Namespaces.GPOS,
-                NodeManager.Server.NamespaceUris);
+                NodeManager.Context.NamespaceUris);
             return NodeManager.FindPredefinedNode<FolderState>(nodeId) ??
                 throw new ServiceResultException(
                     StatusCodes.BadNodeIdUnknown,
@@ -1541,7 +1541,7 @@ namespace Opc.Ua.Positioning.Server
                     Verb = (byte)verb
                 }
             ];
-            NodeManager.Server.ReportEvent(modelChange);
+            NodeManager.Context.ReportEvent(modelChange);
         }
 
         private enum SpatialFrameCollection

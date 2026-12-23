@@ -24,7 +24,7 @@ namespace Opc.Ua.Positioning.Server
         /// Creates a standalone Positioning node manager.
         /// </summary>
         public PositioningNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration)
             : this(server, configuration, runner: null)
         {
@@ -34,7 +34,7 @@ namespace Opc.Ua.Positioning.Server
         /// Creates a Positioning node manager with hosting configurator support.
         /// </summary>
         public PositioningNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             IPositioningPostSetupRunner? runner)
             : base(

@@ -60,7 +60,7 @@ namespace Opc.Ua.AMB.Server
             try
             {
                 NodeState parent = FindPredefinedNode<FolderState>(
-                    ExpandedNodeId.ToNodeId(entryPoint, Server.NamespaceUris)) ??
+                    ExpandedNodeId.ToNodeId(entryPoint, Context.NamespaceUris)) ??
                     throw ServiceResultException.Create(
                         StatusCodes.BadConfigurationError,
                         "The AMB model does not provide the location entry point {0}.",
@@ -251,7 +251,7 @@ namespace Opc.Ua.AMB.Server
                         }
                     }
                     await AddressSpace.AddNodeAsync(entry, cancellationToken).ConfigureAwait(false);
-                    await Server.NodeManager
+                    await Context.AddressSpace
                         .AddReferencesAsync(
                             Ua.ObjectIds.Dictionaries,
                             [
@@ -291,7 +291,7 @@ namespace Opc.Ua.AMB.Server
         /// <summary>
         /// Gets the index of the IRDI dictionary namespace.
         /// </summary>
-        internal ushort IrdiNamespaceIndex => (ushort)Server.NamespaceUris.GetIndex(AmbServerOptions.IrdiNamespaceUri);
+        internal ushort IrdiNamespaceIndex => (ushort)Context.NamespaceUris.GetIndex(AmbServerOptions.IrdiNamespaceUri);
 
         private NodeId ContainsReferenceOf(AssetLocationKind kind)
         {
@@ -299,7 +299,7 @@ namespace Opc.Ua.AMB.Server
                 kind == AssetLocationKind.Hierarchical
                     ? ReferenceTypeIds.HierarchicalContains
                     : ReferenceTypeIds.OperationalContains,
-                Server.NamespaceUris);
+                Context.NamespaceUris);
         }
 
         private static string[] SplitLocationPath(string path)

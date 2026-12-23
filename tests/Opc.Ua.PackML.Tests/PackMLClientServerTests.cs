@@ -1126,8 +1126,8 @@ namespace Opc.Ua.PackML.Tests
         {
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
-            Assert.That(m_manager.Server, Is.InstanceOf<IConformanceUnitsManagerProvider>());
-            var provider = (IConformanceUnitsManagerProvider)m_manager.Server;
+            Assert.That(m_manager.Context.Services.GetService<IConformanceUnitsManagerProvider>(), Is.Not.Null);
+            var provider = m_manager.Context.Services.GetService<IConformanceUnitsManagerProvider>()!;
             ConformanceUnitsManager catalog = provider.ConformanceUnitsManager
                 ?? throw new InvalidOperationException("The conformance catalog is unavailable.");
             await using var stoppedRuntime = new PackMLRuntime(m_composed);
@@ -1723,7 +1723,7 @@ namespace Opc.Ua.PackML.Tests
             Assert.That(localSource.ReferenceExists(
                 Ua.ReferenceTypeIds.Organizes, isInverse, target.NodeId), Is.False);
 
-            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
+            IServerNodeManager serverNodeManager = m_manager.Context.Services.ServerNodeManager
                 ?? throw new InvalidOperationException("The server node manager is unavailable.");
             NodeState externalSource = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
@@ -2418,7 +2418,7 @@ namespace Opc.Ua.PackML.Tests
                 Unit unit = await runtime.AddUnitAsync(
                     new QualifiedName("ComposedEvents", m_composed.NamespaceIndexes[0]), new EquipmentProvider(),
                     cancellationToken: ct).ConfigureAwait(false);
-                Assert.That(m_composed.Server.ServerObject.ReferenceExists(
+                Assert.That(m_composed.Context.ServerObject.ReferenceExists(
                     Ua.ReferenceTypeIds.HasNotifier, false, unit.Node.NodeId), Is.True);
                 if (!subscribeFirst)
                 {
@@ -2474,14 +2474,14 @@ namespace Opc.Ua.PackML.Tests
                 NodeId rolledBack = materialized[0];
                 Assert.That(runtime.Units.Count, Is.Zero);
                 Assert.That(m_composed.Find(rolledBack), Is.Null);
-                Assert.That(m_composed.Server.ServerObject.ReferenceExists(
+                Assert.That(m_composed.Context.ServerObject.ReferenceExists(
                     Ua.ReferenceTypeIds.HasNotifier, false, rolledBack), Is.False);
 
                 Unit unit = await runtime.AddUnitAsync(browseName, new EquipmentProvider(), cancellationToken: ct)
                     .ConfigureAwait(false);
                 Assert.That(runtime.Units.Count, Is.EqualTo(1));
                 Assert.That(m_composed.Find(unit.Node.NodeId), Is.SameAs(unit.Node));
-                Assert.That(m_composed.Server.ServerObject.ReferenceExists(
+                Assert.That(m_composed.Context.ServerObject.ReferenceExists(
                     Ua.ReferenceTypeIds.HasNotifier, false, unit.Node.NodeId), Is.True);
             }
             finally
@@ -2507,7 +2507,7 @@ namespace Opc.Ua.PackML.Tests
                 unit = await runtime.AddUnitAsync(
                     new QualifiedName("ComposedDeletion", m_composed.NamespaceIndexes[0]), new EquipmentProvider(),
                     cancellationToken: ct).ConfigureAwait(false);
-                Assert.That(m_composed.Server.ServerObject.ReferenceExists(
+                Assert.That(m_composed.Context.ServerObject.ReferenceExists(
                     Ua.ReferenceTypeIds.HasNotifier, false, unit.Node.NodeId), Is.True);
                 Assert.That(unit.Node.OnReportEventAsync, Is.Not.Null);
             }
@@ -2520,7 +2520,7 @@ namespace Opc.Ua.PackML.Tests
                 .ConfigureAwait(false), Is.True);
 
             Assert.That(m_composed.Find(unit.Node.NodeId), Is.Null);
-            Assert.That(m_composed.Server.ServerObject.ReferenceExists(
+            Assert.That(m_composed.Context.ServerObject.ReferenceExists(
                 Ua.ReferenceTypeIds.HasNotifier, false, unit.Node.NodeId), Is.False);
             Assert.That(unit.Node.OnReportEventAsync, Is.Null);
         }
@@ -2536,7 +2536,7 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
+            IServerNodeManager serverNodeManager = m_manager.Context.Services.ServerNodeManager
                 ?? throw new InvalidOperationException("The server node manager is unavailable.");
             NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
@@ -2758,13 +2758,13 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
+            IServerNodeManager serverNodeManager = m_manager.Context.Services.ServerNodeManager
                 ?? throw new InvalidOperationException("The server node manager is unavailable.");
             NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
             NodeState enumeration = serverNodeManager.FindPredefinedNode<NodeState>(Ua.DataTypeIds.Enumeration)
                 ?? throw new InvalidOperationException("Enumeration type is unavailable.");
-            ServerObjectState serverObject = m_manager.Server.ServerObject;
+            ServerObjectState serverObject = m_manager.Context.ServerObject;
             NodeId folderId = ExpandedNodeId.ToNodeId(ObjectIds.PackMLObjects, m_session.NamespaceUris);
             NodeState servingFolder = m_manager.Find(folderId)
                 ?? throw new InvalidOperationException("The serving folder is unavailable.");
@@ -3021,13 +3021,13 @@ namespace Opc.Ua.PackML.Tests
                 {
                     await candidate.RegisterRootNotifierAsync(lateRoot, token).ConfigureAwait(false);
                     Assert.That(lateRoot.AreEventsMonitored, Is.False);
-                    Assert.That(candidate.Server.ServerObject.ReferenceExists(
+                    Assert.That(candidate.Context.ServerObject.ReferenceExists(
                         Ua.ReferenceTypeIds.HasNotifier, false, lateRoot.NodeId), Is.False);
                 }, ct).ConfigureAwait(false);
                 Assert.That(committed.CleanupFailure, Is.Null);
                 Assert.That(committed.Issues.Count, Is.Zero);
                 Assert.That(lateRoot.AreEventsMonitored, Is.True);
-                Assert.That(candidate.Server.ServerObject.ReferenceExists(
+                Assert.That(candidate.Context.ServerObject.ReferenceExists(
                     Ua.ReferenceTypeIds.HasNotifier, false, lateRoot.NodeId), Is.True);
                 Unit addedAfterPublication = await candidate.Runtime.AddUnitAsync(
                     new QualifiedName("AfterPublicationWithSubscribers", candidate.NamespaceIndexes[0]),
@@ -3082,7 +3082,7 @@ namespace Opc.Ua.PackML.Tests
                     foreach (Unit unit in units)
                     {
                         Assert.That(unit.Node.AreEventsMonitored, Is.False);
-                        Assert.That(candidate.Server.ServerObject.ReferenceExists(
+                        Assert.That(candidate.Context.ServerObject.ReferenceExists(
                             Ua.ReferenceTypeIds.HasNotifier, false, unit.Node.NodeId), Is.False);
                     }
                 }
@@ -3109,7 +3109,7 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
+            IServerNodeManager serverNodeManager = m_manager.Context.Services.ServerNodeManager
                 ?? throw new InvalidOperationException("The server node manager is unavailable.");
             NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
@@ -3153,7 +3153,7 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
+            IServerNodeManager serverNodeManager = m_manager.Context.Services.ServerNodeManager
                 ?? throw new InvalidOperationException("The server node manager is unavailable.");
             NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
@@ -3197,7 +3197,7 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
+            IServerNodeManager serverNodeManager = m_manager.Context.Services.ServerNodeManager
                 ?? throw new InvalidOperationException("The server node manager is unavailable.");
             NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
@@ -3220,7 +3220,7 @@ namespace Opc.Ua.PackML.Tests
             Assert.That(committed.CleanupFailure, Is.Null);
             AssertPackMLExternalReferences(objects, enumeration, unitId, modeId, expected: false);
             AssertPackMLFolderReference(unitId, expected: false);
-            Assert.That(candidate.Server.ServerObject.ReferenceExists(
+            Assert.That(candidate.Context.ServerObject.ReferenceExists(
                 Ua.ReferenceTypeIds.HasNotifier, false, unitId), Is.False);
             await RetirePackMLManagerAsync(lifecycle, committed, ct).ConfigureAwait(false);
         }
@@ -3234,7 +3234,7 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
+            IServerNodeManager serverNodeManager = m_manager.Context.Services.ServerNodeManager
                 ?? throw new InvalidOperationException("The server node manager is unavailable.");
             NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
@@ -3253,17 +3253,17 @@ namespace Opc.Ua.PackML.Tests
             NodeId modeId = added.ModeDataType.NodeId;
 
             AssertPackMLExternalReferences(objects, enumeration, unitId, modeId, expected: false);
-            Assert.That(candidate.Server.ServerObject.ReferenceExists(
+            Assert.That(candidate.Context.ServerObject.ReferenceExists(
                 Ua.ReferenceTypeIds.HasNotifier, false, unitId), Is.False);
             LifecycleResult committed = await prepared.CommitAsync(_ => default, ct).ConfigureAwait(false);
             Assert.That(committed.CleanupFailure, Is.Null);
             AssertPackMLExternalReferences(objects, enumeration, unitId, modeId, expected: true);
-            Assert.That(candidate.Server.ServerObject.ReferenceExists(
+            Assert.That(candidate.Context.ServerObject.ReferenceExists(
                 Ua.ReferenceTypeIds.HasNotifier, false, unitId), Is.True);
 
             await RetirePackMLManagerAsync(lifecycle, committed, ct).ConfigureAwait(false);
             AssertPackMLExternalReferences(objects, enumeration, unitId, modeId, expected: false);
-            Assert.That(candidate.Server.ServerObject.ReferenceExists(
+            Assert.That(candidate.Context.ServerObject.ReferenceExists(
                 Ua.ReferenceTypeIds.HasNotifier, false, unitId), Is.False);
         }
 
@@ -3276,7 +3276,7 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
+            IServerNodeManager serverNodeManager = m_manager.Context.Services.ServerNodeManager
                 ?? throw new InvalidOperationException("The server node manager is unavailable.");
             NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
@@ -3306,7 +3306,7 @@ namespace Opc.Ua.PackML.Tests
             Assert.That(decided, Is.False);
             AssertPackMLExternalReferences(
                 objects, enumeration, unit.Node.NodeId, unit.ModeDataType.NodeId, expected: false);
-            Assert.That(candidate.Server.ServerObject.ReferenceExists(
+            Assert.That(candidate.Context.ServerObject.ReferenceExists(
                 Ua.ReferenceTypeIds.HasNotifier, false, unit.Node.NodeId), Is.False);
         }
 
@@ -3321,7 +3321,7 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
+            IServerNodeManager serverNodeManager = m_manager.Context.Services.ServerNodeManager
                 ?? throw new InvalidOperationException("The server node manager is unavailable.");
             NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
@@ -3363,7 +3363,7 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
+            IServerNodeManager serverNodeManager = m_manager.Context.Services.ServerNodeManager
                 ?? throw new InvalidOperationException("The server node manager is unavailable.");
             NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
@@ -3391,12 +3391,12 @@ namespace Opc.Ua.PackML.Tests
                 candidate.UnitToDeleteOnRetirement = added;
             }
             AssertPackMLExternalReferences(objects, enumeration, unitId, modeId, expected: true);
-            Assert.That(candidate.Server.ServerObject.ReferenceExists(
+            Assert.That(candidate.Context.ServerObject.ReferenceExists(
                 Ua.ReferenceTypeIds.HasNotifier, false, unitId), Is.True);
 
             await RetirePackMLManagerAsync(lifecycle, committed, ct).ConfigureAwait(false);
             AssertPackMLExternalReferences(objects, enumeration, unitId, modeId, expected: false);
-            Assert.That(candidate.Server.ServerObject.ReferenceExists(
+            Assert.That(candidate.Context.ServerObject.ReferenceExists(
                 Ua.ReferenceTypeIds.HasNotifier, false, unitId), Is.False);
         }
 
@@ -3412,7 +3412,7 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
+            IServerNodeManager serverNodeManager = m_manager.Context.Services.ServerNodeManager
                 ?? throw new InvalidOperationException("The server node manager is unavailable.");
             NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
@@ -3439,7 +3439,7 @@ namespace Opc.Ua.PackML.Tests
             NodeId unitId = unit.Node.NodeId;
             NodeId modeId = unit.ModeDataType.NodeId;
             AssertPackMLExternalReferences(objects, enumeration, unitId, modeId, expected: true);
-            Assert.That(candidate.Server.ServerObject.ReferenceExists(
+            Assert.That(candidate.Context.ServerObject.ReferenceExists(
                 Ua.ReferenceTypeIds.HasNotifier, false, unitId), Is.True);
             Assert.That(unit.Node.OnReportEventAsync, Is.Not.Null);
 
@@ -3452,7 +3452,7 @@ namespace Opc.Ua.PackML.Tests
             Assert.That(candidate.Find(unitId), Is.Null);
             Assert.That(candidate.Find(modeId), Is.Null);
             AssertPackMLExternalReferences(objects, enumeration, unitId, modeId, expected: false);
-            Assert.That(candidate.Server.ServerObject.ReferenceExists(
+            Assert.That(candidate.Context.ServerObject.ReferenceExists(
                 Ua.ReferenceTypeIds.HasNotifier, false, unitId), Is.False);
             Assert.That(unit.Node.OnReportEventAsync, Is.Null);
             await RetirePackMLManagerAsync(lifecycle, committed, ct).ConfigureAwait(false);
@@ -3470,7 +3470,7 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
+            IServerNodeManager serverNodeManager = m_manager.Context.Services.ServerNodeManager
                 ?? throw new InvalidOperationException("The server node manager is unavailable.");
             NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
@@ -3490,12 +3490,12 @@ namespace Opc.Ua.PackML.Tests
             NodeId unitId = candidate.CreatedUnit.Node.NodeId;
             NodeId modeId = candidate.CreatedUnit.ModeDataType.NodeId;
 
-            Assert.That(candidate.Server.ServerObject.ReferenceExists(
+            Assert.That(candidate.Context.ServerObject.ReferenceExists(
                 Ua.ReferenceTypeIds.HasNotifier, false, unitId), Is.True);
             await candidate.Runtime.DisposeAsync().ConfigureAwait(false);
             if (removeRootFirst)
             {
-                candidate.Server.ServerObject.RemoveReference(Ua.ReferenceTypeIds.HasNotifier, false, unitId);
+                candidate.Context.ServerObject.RemoveReference(Ua.ReferenceTypeIds.HasNotifier, false, unitId);
                 candidate.CreatedUnit.Node.RemoveReference(
                     Ua.ReferenceTypeIds.HasNotifier, true, Ua.ObjectIds.Server);
             }
@@ -3505,7 +3505,7 @@ namespace Opc.Ua.PackML.Tests
             Assert.That(await candidate.AddressSpace.RemoveNodeAsync(modeId, ct).ConfigureAwait(false),
                 Is.True);
             AssertPackMLExternalReferences(objects, enumeration, unitId, modeId, expected: false);
-            Assert.That(candidate.Server.ServerObject.ReferenceExists(
+            Assert.That(candidate.Context.ServerObject.ReferenceExists(
                 Ua.ReferenceTypeIds.HasNotifier, false, unitId), Is.False);
 
             var otherFactory = new PreparedPackMLManagerFactory(
@@ -3515,7 +3515,7 @@ namespace Opc.Ua.PackML.Tests
             LifecycleResult other = await otherPreparation.CommitAsync(_ => default, ct).ConfigureAwait(false);
             Assert.That(other.CleanupFailure, Is.Null);
             AssertPackMLExternalReferences(objects, enumeration, unitId, modeId, expected: false);
-            Assert.That(candidate.Server.ServerObject.ReferenceExists(
+            Assert.That(candidate.Context.ServerObject.ReferenceExists(
                 Ua.ReferenceTypeIds.HasNotifier, false, unitId), Is.False);
 
             await using (var replacementRuntime = new PackMLRuntime(candidate))
@@ -3527,17 +3527,17 @@ namespace Opc.Ua.PackML.Tests
                 Assert.That(replacement.Node.NodeId, Is.EqualTo(unitId));
                 Assert.That(replacement.ModeDataType.NodeId, Is.EqualTo(modeId));
                 AssertPackMLExternalReferences(objects, enumeration, unitId, modeId, expected: true);
-                Assert.That(candidate.Server.ServerObject.ReferenceExists(
+                Assert.That(candidate.Context.ServerObject.ReferenceExists(
                     Ua.ReferenceTypeIds.HasNotifier, false, unitId), Is.True);
             }
 
             await RetirePackMLManagerAsync(lifecycle, other, ct).ConfigureAwait(false);
             AssertPackMLExternalReferences(objects, enumeration, unitId, modeId, expected: true);
-            Assert.That(candidate.Server.ServerObject.ReferenceExists(
+            Assert.That(candidate.Context.ServerObject.ReferenceExists(
                 Ua.ReferenceTypeIds.HasNotifier, false, unitId), Is.True);
             await RetirePackMLManagerAsync(lifecycle, committed, ct).ConfigureAwait(false);
             AssertPackMLExternalReferences(objects, enumeration, unitId, modeId, expected: false);
-            Assert.That(candidate.Server.ServerObject.ReferenceExists(
+            Assert.That(candidate.Context.ServerObject.ReferenceExists(
                 Ua.ReferenceTypeIds.HasNotifier, false, unitId), Is.False);
         }
 
@@ -3554,7 +3554,7 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
+            IServerNodeManager serverNodeManager = m_manager.Context.Services.ServerNodeManager
                 ?? throw new InvalidOperationException("The server node manager is unavailable.");
             NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
@@ -3575,7 +3575,7 @@ namespace Opc.Ua.PackML.Tests
             NodeId unitId = candidate.CreatedUnit.Node.NodeId;
             NodeId modeId = candidate.CreatedUnit.ModeDataType.NodeId;
             AssertPackMLExternalReferences(objects, enumeration, unitId, modeId, expected: true);
-            Assert.That(candidate.Server.ServerObject.ReferenceExists(
+            Assert.That(candidate.Context.ServerObject.ReferenceExists(
                 Ua.ReferenceTypeIds.HasNotifier, false, unitId), Is.True);
 
             await candidate.Runtime.DisposeAsync().ConfigureAwait(false);
@@ -3600,9 +3600,9 @@ namespace Opc.Ua.PackML.Tests
                     await deletion.WaitAsync(TimeSpan.FromSeconds(10), token).ConfigureAwait(false),
                     Is.True);
                 AssertPackMLExternalReferences(objects, enumeration, unitId, modeId, expected: false);
-                Assert.That(candidate.Server.ServerObject.ReferenceExists(
+                Assert.That(candidate.Context.ServerObject.ReferenceExists(
                     Ua.ReferenceTypeIds.HasNotifier, false, unitId), Is.False);
-                Assert.That(candidate.Server.TypeTree.IsKnown(modeId), Is.True);
+                Assert.That(candidate.Context.TypeTree.IsKnown(modeId), Is.True);
                 if (!publish)
                 {
                     throw new IOException("Reject the deciding batch.");
@@ -3623,9 +3623,9 @@ namespace Opc.Ua.PackML.Tests
             }
             Assert.That(candidate.Find(unitId), Is.Null);
             Assert.That(candidate.Find(modeId), Is.Null);
-            Assert.That(() => candidate.Server.TypeTree.IsKnown(modeId), Is.False.After(10000, 20));
+            Assert.That(() => candidate.Context.TypeTree.IsKnown(modeId), Is.False.After(10000, 20));
             AssertPackMLExternalReferences(objects, enumeration, unitId, modeId, expected: false);
-            Assert.That(candidate.Server.ServerObject.ReferenceExists(
+            Assert.That(candidate.Context.ServerObject.ReferenceExists(
                 Ua.ReferenceTypeIds.HasNotifier, false, unitId), Is.False);
 
             if (decided is not null)
@@ -3646,7 +3646,7 @@ namespace Opc.Ua.PackML.Tests
 
             await RetirePackMLManagerAsync(lifecycle, committed, ct).ConfigureAwait(false);
             AssertPackMLExternalReferences(objects, enumeration, unitId, modeId, expected: false);
-            Assert.That(candidate.Server.ServerObject.ReferenceExists(
+            Assert.That(candidate.Context.ServerObject.ReferenceExists(
                 Ua.ReferenceTypeIds.HasNotifier, false, unitId), Is.False);
         }
 
@@ -3667,7 +3667,7 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
+            IServerNodeManager serverNodeManager = m_manager.Context.Services.ServerNodeManager
                 ?? throw new InvalidOperationException("The server node manager is unavailable.");
             NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
@@ -3722,7 +3722,7 @@ namespace Opc.Ua.PackML.Tests
                 Assert.That(
                     await deletion.WaitAsync(TimeSpan.FromSeconds(10), token).ConfigureAwait(false),
                     Is.True);
-                Assert.That(candidate.Server.TypeTree.IsKnown(modeId), Is.True);
+                Assert.That(candidate.Context.TypeTree.IsKnown(modeId), Is.True);
                 if (!publish)
                 {
                     throw new IOException("Reject the deciding batch.");
@@ -3743,7 +3743,7 @@ namespace Opc.Ua.PackML.Tests
             }
             Assert.That(candidate.Find(unitId), Is.Null);
             Assert.That(candidate.Find(modeId), Is.Null);
-            Assert.That(() => candidate.Server.TypeTree.IsKnown(modeId), Is.False.After(10000, 20));
+            Assert.That(() => candidate.Context.TypeTree.IsKnown(modeId), Is.False.After(10000, 20));
             Assert.That(
                 () => objects.ReferenceExists(Ua.ReferenceTypeIds.Organizes, false, unitId),
                 Is.False.After(10000, 20));
@@ -3779,7 +3779,7 @@ namespace Opc.Ua.PackML.Tests
                         Is.True);
                 }
             }
-            Assert.That(candidate.Server.ServerObject.ReferenceExists(
+            Assert.That(candidate.Context.ServerObject.ReferenceExists(
                 Ua.ReferenceTypeIds.HasNotifier, false, unitId), Is.False);
 
             if (decided is not null)
@@ -4573,7 +4573,7 @@ namespace Opc.Ua.PackML.Tests
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             CancellationToken ct = deadline.Token;
             INodeManagerLifecycle lifecycle = m_services.GetRequiredService<INodeManagerLifecycle>();
-            IServerNodeManager serverNodeManager = m_manager.Server.NodeManager.ServerNodeManager
+            IServerNodeManager serverNodeManager = m_manager.Context.Services.ServerNodeManager
                 ?? throw new InvalidOperationException("The server node manager is unavailable.");
             NodeState objects = serverNodeManager.FindPredefinedNode<NodeState>(Ua.ObjectIds.ObjectsFolder)
                 ?? throw new InvalidOperationException("Objects folder is unavailable.");
@@ -4961,7 +4961,7 @@ namespace Opc.Ua.PackML.Tests
 
             /// <inheritdoc/>
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
@@ -4983,7 +4983,7 @@ namespace Opc.Ua.PackML.Tests
             /// Initializes the manager for one namespace.
             /// </summary>
             public ComposedNodeManager(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 string namespaceUri)
                 : base(server, configuration, namespaceUri)
@@ -5133,7 +5133,7 @@ namespace Opc.Ua.PackML.Tests
 
             /// <inheritdoc/>
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
@@ -5158,7 +5158,7 @@ namespace Opc.Ua.PackML.Tests
             /// Initializes the manager for one namespace and the external source node.
             /// </summary>
             public ExternalProbeManager(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 string namespaceUri,
                 NodeId sourceId,
@@ -5257,7 +5257,7 @@ namespace Opc.Ua.PackML.Tests
 
             /// <inheritdoc/>
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
@@ -5287,7 +5287,7 @@ namespace Opc.Ua.PackML.Tests
             /// Creates the candidate and its PackML runtime.
             /// </summary>
             public PreparedPackMLManager(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 string namespaceUri,
                 bool failFirstUnit,

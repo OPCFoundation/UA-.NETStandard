@@ -101,7 +101,7 @@ namespace Opc.Ua.Gds.Server
         /// Initializes the node manager.
         /// </summary>
         public ApplicationsNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             IApplicationsDatabase database,
             ICertificateRequest request,

@@ -214,7 +214,7 @@ namespace Opc.Ua.AMB.Tests
                         // write.
                         INodeBuilder<BaseObjectState> machine =
                             AssetRegistrationTests.CreateMachine(setup, string.Empty);
-                        ushort di = (ushort)setup.Manager.Server.NamespaceUris.GetIndex(Opc.Ua.Di.Namespaces.OpcUaDi);
+                        ushort di = (ushort)setup.Manager.Context.NamespaceUris.GetIndex(Opc.Ua.Di.Namespaces.OpcUaDi);
                         context = setup.Manager.SystemContext;
                         var group = (BaseObjectState)machine.Node.FindChildWithQualifiedName(
                             context,

@@ -52,11 +52,11 @@ namespace Opc.Ua.Server.Tests.CoverageNodeSet
 
         /// <inheritdoc/>
         public ValueTask<IAsyncNodeManager> CreateAsync(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken = default)
         {
-            return new ValueTask<IAsyncNodeManager>(new CoverageTestNodeManager(server, configuration));
+            return new ValueTask<IAsyncNodeManager>(new CoverageTestNodeManager(server.GetServer(), configuration));
         }
     }
 
@@ -81,7 +81,7 @@ namespace Opc.Ua.Server.Tests.CoverageNodeSet
             IServerInternal server,
             ApplicationConfiguration configuration)
             : base(
-                server,
+                server.AsNodeProviderContext(),
                 configuration,
                 CoverageTestCatalogue.NamespaceUri,
                 CoverageTestCatalogue.SecondaryNamespaceUri)

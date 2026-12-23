@@ -194,7 +194,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
             internal MachineryNodeManager? Manager { get; private set; }
 
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server, ApplicationConfiguration configuration,
+                INodeProviderContext server, ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
                 var options = new MachineryServerOptions

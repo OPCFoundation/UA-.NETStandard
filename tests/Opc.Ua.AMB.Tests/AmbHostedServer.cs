@@ -43,7 +43,7 @@ namespace Opc.Ua.AMB.Tests
 
         public AmbNodeManager Manager => AssetManagement.Manager!;
 
-        public IServerInternal Server => Manager.Server;
+        public INodeProviderContext Context => Manager.Context;
 
         public string EndpointUrl { get; }
 
@@ -104,7 +104,7 @@ namespace Opc.Ua.AMB.Tests
                 Task completed = await Task.WhenAny(readiness.Task, execution)
                     .WaitAsync(TimeSpan.FromSeconds(90), ct).ConfigureAwait(false);
                 await completed.ConfigureAwait(false);
-                if (!readiness.Task.IsCompleted || server.AssetManagement.Manager?.Server.IsRunning != true)
+                if (!readiness.Task.IsCompleted || server.AssetManagement.Manager?.Context.IsRunning != true)
                 {
                     throw new InvalidOperationException("The hosted service stopped before the server started.");
                 }
@@ -129,7 +129,7 @@ namespace Opc.Ua.AMB.Tests
 
         public NodeId ToNodeId(ExpandedNodeId nodeId)
         {
-            return ExpandedNodeId.ToNodeId(nodeId, Server.NamespaceUris);
+            return ExpandedNodeId.ToNodeId(nodeId, Context.NamespaceUris);
         }
 
         public async Task<IReadOnlyList<ReferenceDescription>> BrowseAsync(
@@ -138,7 +138,7 @@ namespace Opc.Ua.AMB.Tests
             BrowseDirection direction = BrowseDirection.Forward)
         {
             using OperationContext context = CreateContext(RequestType.Browse);
-            (ArrayOf<BrowseResult> results, _) = await Server.NodeManager.BrowseAsync(
+            (ArrayOf<BrowseResult> results, _) = await Context.AddressSpace.BrowseAsync(
                 context,
                 new ViewDescription(),
                 0,
@@ -165,7 +165,7 @@ namespace Opc.Ua.AMB.Tests
         public async Task<DataValue> ReadAsync(NodeId nodeId, uint attributeId = Attributes.Value)
         {
             using OperationContext context = CreateContext(RequestType.Read);
-            (ArrayOf<DataValue> values, _) = await Server.NodeManager.ReadAsync(
+            (ArrayOf<DataValue> values, _) = await Context.AddressSpace.ReadAsync(
                 context,
                 0,
                 TimestampsToReturn.Both,
@@ -177,7 +177,7 @@ namespace Opc.Ua.AMB.Tests
         public async Task<StatusCode> WriteAsync(NodeId nodeId, Variant value)
         {
             using OperationContext context = CreateContext(RequestType.Write);
-            (ArrayOf<StatusCode> results, _) = await Server.NodeManager.WriteAsync(
+            (ArrayOf<StatusCode> results, _) = await Context.AddressSpace.WriteAsync(
                 context,
                 [
                     new WriteValue
@@ -197,7 +197,7 @@ namespace Opc.Ua.AMB.Tests
         public async Task<CallMethodResult> CallAsync(NodeId objectId, NodeId methodId, params Variant[] arguments)
         {
             using OperationContext context = CreateContext(RequestType.Call);
-            (ArrayOf<CallMethodResult> results, _) = await Server.NodeManager.CallAsync(
+            (ArrayOf<CallMethodResult> results, _) = await Context.AddressSpace.CallAsync(
                 context,
                 [
                     new CallMethodRequest
@@ -218,7 +218,7 @@ namespace Opc.Ua.AMB.Tests
         public async Task<T> FindNodeAsync<T>(NodeId nodeId)
             where T : NodeState
         {
-            NodeState? node = await Server.NodeManager.FindNodeInAddressSpaceAsync(nodeId, CancellationToken.None)
+            NodeState? node = await Context.AddressSpace.FindNodeAsync(nodeId, CancellationToken.None)
                 .ConfigureAwait(false);
             Assert.That(node, Is.InstanceOf<T>(), nodeId.ToString());
             return (T)node!;
@@ -236,7 +236,7 @@ namespace Opc.Ua.AMB.Tests
             AliasNameCategoryState? state = Manager.FindPredefinedNode<AliasNameCategoryState>(category);
             Assert.That(state?.FindAlias, Is.Not.Null, categoryId.ToString());
             using OperationContext context = CreateContext(RequestType.Call);
-            (ArrayOf<CallMethodResult> results, _) = await Server.NodeManager.CallAsync(
+            (ArrayOf<CallMethodResult> results, _) = await Context.AddressSpace.CallAsync(
                 context,
                 [
                     new CallMethodRequest

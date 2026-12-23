@@ -790,7 +790,7 @@ namespace Opc.Ua.PubSub.Server.Tests
                 configure?.Invoke(Options);
 
                 Manager = new PubSubNodeManager(
-                    MockServer.Object,
+                    MockServer.Object.AsNodeProviderContext(),
                     Configuration,
                     Application,
                     includeSks ? SksServer : null,

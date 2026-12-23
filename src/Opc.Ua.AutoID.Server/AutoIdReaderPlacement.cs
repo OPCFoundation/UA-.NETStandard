@@ -96,7 +96,7 @@ namespace Opc.Ua.AutoID.Server
             NodeId componentsTypeId)
         {
             ServerSystemContext context = m_manager.SystemContext;
-            TypeTable typeTree = m_manager.Server.TypeTree;
+            TypeTable typeTree = m_manager.Context.TypeTree;
             var found = new List<BaseObjectState>();
             NodeState? buildingBlocks = machine.FindChild(
                 context,
