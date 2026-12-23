@@ -78,9 +78,10 @@ namespace Opc.Ua.Server
                 .MaxNotificationsPerPublish;
             m_maxPublishRequestCount = configuration.ServerConfiguration.MaxPublishRequestCount;
             m_maxSubscriptionCount = configuration.ServerConfiguration.MaxSubscriptionCount;
-            m_maxMonitoredItemCount = configuration.ServerConfiguration.MaxMonitoredItemCount;
-            m_maxMonitoredItemsPerSubscription = configuration.ServerConfiguration
-                .MaxMonitoredItemsPerSubscription;
+            m_monitoredItemQuota = new MonitoredItemQuota(
+                configuration.ServerConfiguration.MaxMonitoredItemsPerSubscription,
+                configuration.ServerConfiguration.MaxMonitoredItemCount,
+                CountMonitoredItems);
 
             m_subscriptionStore = server.SubscriptionStore;
 
@@ -2401,7 +2402,7 @@ namespace Opc.Ua.Server
 
             // reserve room for the items within the configured monitored item limits.
             var added = new MonitoredItemCountChange();
-            MonitoredItemReservation? reservation = ReserveMonitoredItems(
+            MonitoredItemQuota.Reservation? reservation = m_monitoredItemQuota.Reserve(
                 subscription,
                 itemsToCreate.Count,
                 added);
@@ -2433,7 +2434,7 @@ namespace Opc.Ua.Server
             }
             finally
             {
-                ReleaseMonitoredItems(reservation);
+                m_monitoredItemQuota.Release(reservation);
             }
 
             // count the items this request added to the subscription; sampling
@@ -2527,110 +2528,16 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Reserves room for up to <paramref name="requested"/> new monitored items within
-        /// the configured server-wide and per-subscription limits. Returns <c>null</c> when
-        /// no limit is configured; otherwise the reservation holds how many items may be
-        /// created and must be released with <see cref="ReleaseMonitoredItems"/>.
+        /// Counts the monitored items of all subscriptions.
         /// </summary>
-        /// <remarks>
-        /// The subscription records each item it adds in <paramref name="added"/> in the
-        /// same step that makes the item part of <see cref="ISubscription.MonitoredItemCount"/>,
-        /// so an in-flight reservation only counts the items that are not yet added and a
-        /// concurrent create does not count the same item twice.
-        /// </remarks>
-        private MonitoredItemReservation? ReserveMonitoredItems(
-            ISubscriptionPublishPipeline subscription,
-            int requested,
-            MonitoredItemCountChange added)
+        private long CountMonitoredItems()
         {
-            int maxPerSubscription = m_maxMonitoredItemsPerSubscription;
-            int maxTotal = m_maxMonitoredItemCount;
-            if (maxPerSubscription <= 0 && maxTotal <= 0)
+            long count = 0;
+            foreach (ISubscriptionPublishPipeline subscription in m_subscriptions.Values)
             {
-                return null;
+                count += subscription.MonitoredItemCount;
             }
-
-            lock (m_monitoredItemReservationLock)
-            {
-                // read the outstanding reservations before the item counts: an item added
-                // in between is then counted twice for a moment, never not at all.
-                long outstandingForSubscription = 0;
-                long outstandingTotal = 0;
-                foreach (MonitoredItemReservation active in m_monitoredItemReservations)
-                {
-                    int outstanding = active.Outstanding;
-                    outstandingTotal += outstanding;
-                    if (active.SubscriptionId == subscription.Id)
-                    {
-                        outstandingForSubscription += outstanding;
-                    }
-                }
-
-                int allowed = requested;
-                if (maxPerSubscription > 0)
-                {
-                    long inUse = subscription.MonitoredItemCount + outstandingForSubscription;
-                    allowed = (int)Math.Max(0, Math.Min(allowed, maxPerSubscription - inUse));
-                }
-
-                if (maxTotal > 0)
-                {
-                    long inUse = outstandingTotal;
-                    foreach (ISubscriptionPublishPipeline existing in m_subscriptions.Values)
-                    {
-                        inUse += existing.MonitoredItemCount;
-                    }
-
-                    allowed = (int)Math.Max(0, Math.Min(allowed, maxTotal - inUse));
-                }
-
-                var reservation = new MonitoredItemReservation(subscription.Id, allowed, added);
-                m_monitoredItemReservations.Add(reservation);
-                return reservation;
-            }
-        }
-
-        /// <summary>
-        /// Releases a reservation made by <see cref="ReserveMonitoredItems"/>.
-        /// </summary>
-        private void ReleaseMonitoredItems(MonitoredItemReservation? reservation)
-        {
-            if (reservation == null)
-            {
-                return;
-            }
-
-            lock (m_monitoredItemReservationLock)
-            {
-                m_monitoredItemReservations.Remove(reservation);
-            }
-        }
-
-        /// <summary>
-        /// Room reserved for the monitored items of one CreateMonitoredItems call.
-        /// </summary>
-        private sealed class MonitoredItemReservation
-        {
-            public MonitoredItemReservation(
-                uint subscriptionId,
-                int reserved,
-                MonitoredItemCountChange added)
-            {
-                SubscriptionId = subscriptionId;
-                Reserved = reserved;
-                m_added = added;
-            }
-
-            public uint SubscriptionId { get; }
-
-            public int Reserved { get; }
-
-            /// <summary>
-            /// The reserved items that are not yet part of the subscription.
-            /// </summary>
-            public int Outstanding => Math.Max(0, Reserved - m_added.Count);
-
-            private readonly MonitoredItemCountChange m_added;
+            return count;
         }
 
         /// <summary>
@@ -3512,10 +3419,7 @@ namespace Opc.Ua.Server
         private readonly uint m_maxNotificationsPerPublish;
         private readonly int m_maxPublishRequestCount;
         private readonly int m_maxSubscriptionCount;
-        private readonly int m_maxMonitoredItemCount;
-        private readonly int m_maxMonitoredItemsPerSubscription;
-        private readonly Lock m_monitoredItemReservationLock = new();
-        private readonly HashSet<MonitoredItemReservation> m_monitoredItemReservations = [];
+        private readonly MonitoredItemQuota m_monitoredItemQuota;
         private readonly bool m_durableSubscriptionsEnabled;
         private readonly ConcurrentDictionary<uint, ISubscriptionPublishPipeline> m_subscriptions;
         private readonly ConcurrentDictionary<uint, ISubscriptionPublishPipeline> m_abandonedSubscriptions;

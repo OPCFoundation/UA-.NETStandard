@@ -679,9 +679,9 @@ namespace Opc.Ua.Server.Tests
             // request A reserved 60 items and the subscription already added all of them,
             // but A has not returned (and released its reservation) yet.
             var addedByA = new MonitoredItemCountChange();
-            object reservationA = typeof(SubscriptionManager)
-                .GetMethod("ReserveMonitoredItems", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(manager, [subscription, 60, addedByA])!;
+            MonitoredItemQuota.Reservation? reservationA =
+                GetPrivateField<MonitoredItemQuota>(manager, "m_monitoredItemQuota")
+                    .Reserve(subscription, 60, addedByA);
             Assert.That(reservationA, Is.Not.Null);
             SetMonitoredItemCount(subscription, 60);
             for (int ii = 0; ii < 60; ii++)
