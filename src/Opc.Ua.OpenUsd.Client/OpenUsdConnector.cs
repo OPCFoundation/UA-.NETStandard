@@ -153,6 +153,11 @@ namespace Opc.Ua.OpenUsd.Client
             /// Identifies the telemetry declaration even when it has no active source.
             /// </summary>
             internal NodeId DescriptorNodeId { get; set; }
+
+            /// <summary>
+            /// Holds the admitted affine conversion for ordinary scalar telemetry.
+            /// </summary>
+            internal (double Multiplier, double Bias)? TelemetryUnitConversion { get; set; }
         }
 
         public sealed class ComponentInfo
@@ -461,9 +466,11 @@ namespace Opc.Ua.OpenUsd.Client
                 SourceBrowsePath = telemetry ? null : await ReadRelativePathAsync(properties, "SourceBrowsePath", ct)
                     .ConfigureAwait(false),
                 CommandMethodId = await ReadNodeIdAsync(properties, "CommandMethodId", ct).ConfigureAwait(false),
-                SourceEngineeringUnits = await ReadEuInformationAsync(properties, "SourceEngineeringUnits", ct)
+                SourceEngineeringUnits = telemetry ? null :
+                    await ReadEuInformationAsync(properties, "SourceEngineeringUnits", ct)
                     .ConfigureAwait(false),
-                TargetEngineeringUnits = await ReadEuInformationAsync(properties, "TargetEngineeringUnits", ct)
+                TargetEngineeringUnits = telemetry ? null :
+                    await ReadEuInformationAsync(properties, "TargetEngineeringUnits", ct)
                     .ConfigureAwait(false)
             };
             if (properties.ContainsKey("AlarmAspect"))
@@ -477,6 +484,17 @@ namespace Opc.Ua.OpenUsd.Client
             {
                 try
                 {
+                    if (UsesQualifiedScalarUnits(binding))
+                    {
+                        await ReadTelemetryUnitsAsync(binding, telemetryProperties, ct).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        binding.SourceEngineeringUnits =
+                            await ReadEuInformationAsync(properties, "SourceEngineeringUnits", ct).ConfigureAwait(false);
+                        binding.TargetEngineeringUnits =
+                            await ReadEuInformationAsync(properties, "TargetEngineeringUnits", ct).ConfigureAwait(false);
+                    }
                     await ReadQualifiedLiveMetadataAsync(binding, telemetryProperties, ct).ConfigureAwait(false);
                 }
                 catch (ServiceResultException ex) when (m_remotePeer is null)
@@ -1125,6 +1143,15 @@ namespace Opc.Ua.OpenUsd.Client
         private static bool TryScalar(BindingInfo b, Variant raw, out double result)
         {
             result = 0.0;
+            if (b.TelemetryUnitConversion is { } units)
+            {
+                if (!TryToDouble(raw, out double scalar) || !scalar.IsFinite())
+                {
+                    return false;
+                }
+                result = (((scalar * units.Multiplier) + units.Bias) * b.Scale) + b.Offset;
+                return result.IsFinite();
+            }
             double factor = UnitFactor(b);
             if (double.IsNaN(factor) || !TryToDouble(raw, out double d))
             {
