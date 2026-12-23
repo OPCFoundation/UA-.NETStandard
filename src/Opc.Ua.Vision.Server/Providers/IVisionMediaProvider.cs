@@ -127,6 +127,11 @@ namespace Opc.Ua.Vision.Server
     /// <summary>
     /// Input to <see cref="IVisionMediaProvider.GetClipAsync"/>.
     /// </summary>
+    /// <param name="Endpoint">The eligible clip endpoint selected by the server, never null.</param>
+    /// <param name="ResultId">The retained result identifier, or empty when selecting by time.</param>
+    /// <param name="Timestamp">The time selector, or UA zero time when selecting by result identifier.</param>
+    /// <param name="Format">The requested clip encoding.</param>
+    /// <param name="RequestInline">Whether the caller requests inline delivery.</param>
     public readonly record struct VisionClipRequest(
         NodeId Endpoint,
         string ResultId,
@@ -144,6 +149,12 @@ namespace Opc.Ua.Vision.Server
     /// <see cref="StatusCodes.BadEncodingLimitsExceeded"/> if the payload
     /// exceeds the clip endpoint's declared limit.
     /// </remarks>
+    /// <param name="ServiceResult">The provider's result.</param>
+    /// <param name="Image">The image reference.</param>
+    /// <param name="EndpointOut">
+    /// The request endpoint, or a null NodeId to use the endpoint already selected by the server.
+    /// </param>
+    /// <param name="InlineImage">The encoded clip when requested and available.</param>
     public sealed record VisionClipResult(
         ServiceResult ServiceResult,
         VisionImageReferenceDataType Image,
