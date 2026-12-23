@@ -726,10 +726,26 @@ namespace Opc.Ua.Robotics.Client.Intent
                 : await ReadEnumValueAsync<ExecutionStateEnum>(stateNode, ct).ConfigureAwait(false);
             IntentFailureEnum failure = IntentFailureEnum.None;
             LocalizedText failureMessage = LocalizedText.Null;
+            MissionResultDataType? result = null;
             if (RobotIntentRules.IsTerminal(executionState))
             {
-                failure = await ReadFinalResultEnumAsync(mission, ct).ConfigureAwait(false);
-                failureMessage = await ReadFinalResultMessageAsync(mission, ct).ConfigureAwait(false);
+                result = await ReadMissionResultAsync(mission, ct).ConfigureAwait(false);
+                if (result == null)
+                {
+                    failure = await ReadFinalResultEnumAsync(mission, ct).ConfigureAwait(false);
+                    failureMessage = await ReadFinalResultMessageAsync(mission, ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    if (result.State != executionState)
+                    {
+                        throw ServiceResultException.Create(
+                            StatusCodes.BadInvalidState,
+                            "Mission Result does not match the observed terminal state.");
+                    }
+                    failure = result.Failure;
+                    failureMessage = result.Message;
+                }
             }
             MissionDataType missionData = await ReadChildValueOrDefaultAsync(
                 mission, ["Mission"], new MissionDataType(), ct).ConfigureAwait(false);
@@ -750,8 +766,48 @@ namespace Opc.Ua.Robotics.Client.Intent
                     mission, ["ReleasedStepCount"], 0u, ct).ConfigureAwait(false),
                 Failure = failure,
                 FailureMessage = failureMessage,
+                Result = result,
                 Steps = DeriveStepOperations(missionData)
             };
+        }
+
+        private async ValueTask<MissionResultDataType?> ReadMissionResultAsync(NodeId mission, CancellationToken ct)
+        {
+            NodeId resultNode = await TranslateAsync(mission, ["Result"], ct).ConfigureAwait(false);
+            if (resultNode.IsNull)
+            {
+                return null;
+            }
+            DataValue value;
+            try
+            {
+                value = await m_session.ReadValueAsync(resultNode, ct).ConfigureAwait(false);
+            }
+            catch (ServiceResultException ex) when (
+                ex.StatusCode == StatusCodes.BadNoData || ex.StatusCode == StatusCodes.BadWaitingForInitialData)
+            {
+                // Older servers can expose an uninitialized Result declaration.
+                return null;
+            }
+            Variant wrapped = value.WrappedValue;
+            if (wrapped.IsNull ||
+                (wrapped.TypeInfo.BuiltInType == BuiltInType.ExtensionObject && wrapped.ValueIsDefaultOrNull))
+            {
+                return null;
+            }
+            if (!wrapped.TryGetStructure<MissionResultDataType>(
+                m_session.MessageContext, out MissionResultDataType? result))
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadTypeMismatch,
+                    "Mission Result did not decode as MissionResultDataType.");
+            }
+            // Some older servers expose the declaration but leave its value uninitialized.
+            return result.State == ExecutionStateEnum.Accepted &&
+                string.IsNullOrEmpty(result.MissionId) &&
+                result.EndTime == DateTimeUtc.MinValue
+                ? null
+                : result;
         }
 
         private async ValueTask<ArrayOf<RobotIntentNodeLookupEntry>> ReadFrameIdLookupsAsync(

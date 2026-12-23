@@ -144,6 +144,14 @@ namespace Opc.Ua.Robotics.Tests
                 Assert.That(terminal!.ExecutionState, Is.EqualTo(ExecutionStateEnum.Failed));
                 Assert.That(terminal.Failure, Is.EqualTo(IntentFailureEnum.SafetyLimitExceeded));
                 Assert.That(terminal.FailureMessage.Text, Is.EqualTo("hosted safety limit"));
+                Assert.That(terminal.Result, Is.Not.Null);
+            });
+            Assert.Multiple(() =>
+            {
+                Assert.That(terminal!.Result!.State, Is.EqualTo(ExecutionStateEnum.Failed));
+                Assert.That(terminal.Result.FailedStepId, Is.EqualTo("gated"));
+                Assert.That(terminal.Result.FailedOperation, Is.EqualTo(terminal.Mission.Steps[0].Operation));
+                Assert.That(terminal.Result.CompletedSteps, Is.EqualTo(1u));
             });
         }
 

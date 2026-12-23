@@ -512,6 +512,11 @@ namespace Opc.Ua.Robotics.Client.Intent
         public LocalizedText FailureMessage { get; init; } = LocalizedText.Null;
 
         /// <summary>
+        /// Gets the authoritative terminal result, when published by the server.
+        /// </summary>
+        public MissionResultDataType? Result { get; init; }
+
+        /// <summary>
         /// Gets per-step operation correlation for the mission. A MissionStep can
         /// retain one operation, so a retried or revisited step reports its latest
         /// admitted attempt.

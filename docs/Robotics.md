@@ -1934,7 +1934,9 @@ changes. An update cannot reclassify a released step as ordinary or recovery-onl
 
 Terminal missions publish the same `MissionResultDataType` at `Result` and `FinalResultData.Result`.
 The result counts completed steps, not attempts. A compensation outcome is recorded separately
-and does not replace the original mission failure.
+and does not replace the original mission failure. The client exposes the typed result in
+`MissionSnapshot.Result` when available and still reads legacy `Failure` and `Message` members from
+older servers.
 
 Where a step has outgoing transitions and none of their conditions holds, the mission terminates `Failed` with
 `NoTransition` (`IntentFailureEnum` value 20). The same outcome is reported if the selected transition target no
