@@ -41,7 +41,8 @@ namespace Opc.Ua.Client.WebApi
     /// Bearer authentication rides in the sub-protocol name because
     /// browser WebSocket APIs forbid custom HTTP headers; supply the
     /// token via <see cref="WebApiClientOptions.BearerToken"/> and the
-    /// channel appends it to the negotiated sub-protocol.
+    /// channel includes it in the offer. The peer must select an offered
+    /// protocol before the channel opens.
     /// </para>
     /// </remarks>
     public sealed class WebApiWssTransportChannel : ITransportChannel, ISecureChannel
@@ -196,14 +197,18 @@ namespace Opc.Ua.Client.WebApi
                 m_logger.WSSOpcuaOpenapiAccesstokenBearerToken();
             }
 
+            bool offerBase = !hasBearerToken || m_userOptions.OfferWssBearerAsCompanion;
+            string? bearerProtocol = hasBearerToken
+                ? Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + bearerToken
+                : null;
             var ws = new ClientWebSocket();
-            if (!hasBearerToken || m_userOptions.OfferWssBearerAsCompanion)
+            if (offerBase)
             {
                 ws.Options.AddSubProtocol(Profiles.OpcUaWsSubProtocolOpenApi);
             }
-            if (hasBearerToken)
+            if (bearerProtocol != null)
             {
-                ws.Options.AddSubProtocol(Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + bearerToken);
+                ws.Options.AddSubProtocol(bearerProtocol);
             }
 
             if (settings.ClientCertificate != null)
@@ -259,7 +264,8 @@ namespace Opc.Ua.Client.WebApi
                 using var opening = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
                 try
                 {
-                    await connection.OpenAsync(endpointUrl, opening.Token).ConfigureAwait(false);
+                    await connection.OpenAsync(endpointUrl, offerBase, bearerProtocol, opening.Token)
+                        .ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (timeout.IsCancellationRequested && !ct.IsCancellationRequested)
                 {
@@ -576,7 +582,7 @@ namespace Opc.Ua.Client.WebApi
                 Receiver = ReceiveResponsesAsync();
             }
 
-            public async Task OpenAsync(Uri endpointUrl, CancellationToken ct)
+            public async Task OpenAsync(Uri endpointUrl, bool offerBase, string? bearerProtocol, CancellationToken ct)
             {
                 if (!TryBeginOperation())
                 {
@@ -585,8 +591,25 @@ namespace Opc.Ua.Client.WebApi
                 try
                 {
                     using var opening = CancellationTokenSource.CreateLinkedTokenSource(ct, ShutdownToken);
-                    await Socket.ConnectAsync(endpointUrl, opening.Token).ConfigureAwait(false);
+                    try
+                    {
+                        await Socket.ConnectAsync(endpointUrl, opening.Token).ConfigureAwait(false);
+                    }
+                    catch (WebSocketException ex) when (ex.WebSocketErrorCode == WebSocketError.UnsupportedProtocol)
+                    {
+                        // The framework exception may contain the offered bearer credential.
+                        throw BadNotConnected();
+                    }
                     opening.Token.ThrowIfCancellationRequested();
+                    string? selected = Socket.SubProtocol;
+                    bool selectedBase = offerBase &&
+                        string.Equals(selected, Profiles.OpcUaWsSubProtocolOpenApi, StringComparison.Ordinal);
+                    bool selectedBearer = bearerProtocol != null &&
+                        string.Equals(selected, bearerProtocol, StringComparison.Ordinal);
+                    if (!selectedBase && !selectedBearer)
+                    {
+                        throw BadNotConnected();
+                    }
                     Opened.TrySetResult(true);
                 }
                 finally

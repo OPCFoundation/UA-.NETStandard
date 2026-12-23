@@ -25,8 +25,8 @@ namespace Opc.Ua.Bindings.WebApi
     {
         /// <summary>
         /// Name of the claim that supplies the subject identifier.
-        /// Defaults to <c>"sub"</c> (RFC 7519 §4.1.2), with a fallback to
-        /// <see cref="ClaimTypes.NameIdentifier"/> for mapped JWT claims.
+        /// Defaults to <c>"sub"</c> (RFC 7519 §4.1.2). For a validated WSS
+        /// bearer offer the default also accepts the mapped <see cref="ClaimTypes.NameIdentifier"/>.
         /// </summary>
         public string SubjectClaim { get; set; } = "sub";
 
@@ -144,7 +144,8 @@ namespace Opc.Ua.Bindings.WebApi
             }
 
             string subject = principal.FindFirst(m_options.SubjectClaim)?.Value
-                ?? (string.Equals(m_options.SubjectClaim, "sub", StringComparison.Ordinal)
+                ?? (context.Features.Get<ValidatedWssBearerToken>() != null &&
+                    string.Equals(m_options.SubjectClaim, "sub", StringComparison.Ordinal)
                     ? principal.FindFirst(ClaimTypes.NameIdentifier)?.Value
                     : null)
                 ?? principal.Identity.Name

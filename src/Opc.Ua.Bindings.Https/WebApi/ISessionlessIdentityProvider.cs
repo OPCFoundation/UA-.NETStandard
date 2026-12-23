@@ -4,6 +4,7 @@
 #if NET8_0_OR_GREATER
 using System;
 using System.Security.Claims;
+using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Opc.Ua;
 
@@ -86,6 +87,12 @@ namespace Opc.Ua.Bindings.WebApi
     /// Marks a request whose published bearer identity came from a validated WSS offer.
     /// </summary>
     /// <param name="ExpiresAt">The earliest verified credential expiry, when known.</param>
-    internal sealed record ValidatedWssBearerToken(DateTimeOffset? ExpiresAt);
+    internal sealed record ValidatedWssBearerToken(DateTimeOffset? ExpiresAt)
+    {
+        /// <summary>
+        /// Publishes accepted callback headers after the listener completes its final checks.
+        /// </summary>
+        internal Func<Task>? PublishHeadersAsync { get; init; }
+    }
 }
 #endif

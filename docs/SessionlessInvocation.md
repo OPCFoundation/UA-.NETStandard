@@ -69,7 +69,14 @@ sessionManager.SessionlessInvocation = new SessionlessInvocationOptions();
 | Request | Identity | Option |
 | --- | --- | --- |
 | `authenticationToken` is a String NodeId | The Access Token, validated as an issued JWT token (OPC 10000-6 §7.6.5.2.3) by the server's identity registry, the authenticators ActivateSession uses | `AcceptAccessTokens` (default `true`) |
-| no `authenticationToken` | An anonymous user | `AllowAnonymous` (default `false`) |
+| no `authenticationToken`, validated [WSS OpenAPI bearer offer](WebApi.md) | The default user identity mapped at the TLS WebSocket upgrade (OPC 10000-6 Table 81) | `AcceptAccessTokens` (default `true`) |
+| neither `authenticationToken` nor validated WSS bearer identity | An anonymous user | `AllowAnonymous` (default `false`) |
+
+A request token takes precedence over the WebSocket default. If validation
+of that token fails, the request does not fall back to the default identity.
+Disabling `AcceptAccessTokens` also refuses a bearer-authenticated WSS
+default, even when anonymous calls are allowed. Neither a plain WebSocket
+upgrade nor an arbitrary `UpstreamIdentity` supplies this default.
 
 - The roles of the identity are mapped as ActivateSession maps those of a
   Session: the roles granted by the `IRoleManager` identity-mapping rules,
@@ -78,12 +85,13 @@ sessionManager.SessionlessInvocation = new SessionlessInvocationOptions();
   A request without a Session has no client application certificate, so it is
   not granted the TrustedApplication role and no application-based mapping.
 - §6.3.1 requires encryption for the Access Token. It is only accepted over
-  a SecureChannel with `SignAndEncrypt`, or over HTTPS. On any other channel
-  the request is rejected.
+  a SecureChannel with `SignAndEncrypt`, over HTTPS, or on a TLS WebSocket
+  with a validated OpenAPI bearer offer. On any other channel the request
+  is rejected.
 - A token no authenticator accepts is answered with the authenticator's
   error, or `Bad_IdentityTokenRejected`.
-- A request without a token is answered with `Bad_IdentityTokenInvalid`
-  unless `AllowAnonymous` is set.
+- A request without a token or default identity is answered with
+  `Bad_IdentityTokenInvalid` unless `AllowAnonymous` is set.
 - With `AllowAnonymous` the request has to meet what the endpoint demands of
   CreateSession and ActivateSession; see
   [Anonymous requests and the channel](#anonymous-requests-and-the-channel).

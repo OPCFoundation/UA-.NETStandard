@@ -3001,10 +3001,21 @@ namespace Opc.Ua.Bindings
         private static string? SelectWebSocketSubProtocol(HttpContext context)
         {
             IList<string> requestedProtocols = context.WebSockets.WebSocketRequestedProtocols;
-            string? openApiBearer = requestedProtocols.FirstOrDefault(static requested =>
-                requested != null &&
-                requested.StartsWith(Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix, StringComparison.Ordinal) &&
-                requested.Length > Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix.Length);
+            // An empty companion must take the validation path, not fall back to a plain offer.
+            string? openApiBearer = null;
+            foreach (string requested in requestedProtocols)
+            {
+                if (requested?.StartsWith(
+                    Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix, StringComparison.Ordinal) == true)
+                {
+                    openApiBearer ??= requested;
+                    if (requested.Length == Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix.Length)
+                    {
+                        openApiBearer = requested;
+                        break;
+                    }
+                }
+            }
             foreach (string requested in requestedProtocols)
             {
                 if (string.Equals(requested, Profiles.OpcUaWsSubProtocolUacp, StringComparison.Ordinal))
@@ -3326,6 +3337,24 @@ namespace Opc.Ua.Bindings
                 return;
             }
 
+#if NET8_0_OR_GREATER
+            if (context.Features.Get<WebApi.ValidatedWssBearerToken>()?.PublishHeadersAsync is { } publishHeaders)
+            {
+                try
+                {
+                    await publishHeaders().ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    m_logger.OpenApiTokenValidatorThrew(ex);
+                    await WriteResponseAsync(
+                        context.Response,
+                        "HTTPSLISTENER - could not prepare the OpenAPI upgrade response.",
+                        HttpStatusCode.InternalServerError).ConfigureAwait(false);
+                    return;
+                }
+            }
+#endif
             WebSocket ws = await context.WebSockets
                 .AcceptWebSocketAsync(selectedSubProtocol)
                 .ConfigureAwait(false);
@@ -3372,7 +3401,8 @@ namespace Opc.Ua.Bindings
             {
                 // Publish the principal authenticated on the upgrade like
                 // the REST routes do for each request.
-                UpstreamIdentity = upstreamIdentity
+                UpstreamIdentity = upstreamIdentity,
+                WssBearerIdentity = requiresIdentity ? upstreamIdentity : null
             };
 
             var expiryWatch = new CancellationTokenSource();

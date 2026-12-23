@@ -97,6 +97,16 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             const string tenantPolicy = "TenantPolicy";
             const string tenantJwt = "TenantJwt";
             using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
+                events: new JwtBearerEvents
+                {
+                    OnMessageReceived = context =>
+                    {
+                        ClaimsPrincipal original = context.HttpContext.User;
+                        var identity = (ClaimsIdentity)original.Identity!;
+                        identity.RemoveClaim(identity.FindFirst("tenant")!);
+                        return Task.CompletedTask;
+                    }
+                },
                 configureServices: services =>
                 {
                     services.AddAuthentication()
@@ -359,13 +369,12 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 ?? context.User.FindFirst(ClaimTypes.NameIdentifier);
             AuthenticateResult published = await context.AuthenticateAsync(WebApiAuthSchemes.Bearer)
                 .ConfigureAwait(false);
-            string? publishedToken = await context.GetTokenAsync(WebApiAuthSchemes.Default, "access_token")
-                .ConfigureAwait(false);
+            string? publishedToken = await context.GetTokenAsync("access_token").ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
                 Assert.That(ok, Is.True);
-                Assert.That(published.Principal, Is.SameAs(context.User));
+                Assert.That(published.Principal?.HasClaim(ClaimTypes.NameIdentifier, "bob"), Is.True);
                 Assert.That(publishedToken, Is.EqualTo(subProtocolToken));
                 Assert.That(subClaim?.Value, Is.EqualTo("bob"),
                     "Validated sub-protocol principal must replace the previously cached header principal.");
@@ -410,7 +419,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             {
                 Assert.That(ok, Is.True,
                     "A valid sub-protocol token must authenticate even after UseAuthentication() cached NoResult.");
-                Assert.That(published.Principal, Is.SameAs(context.User));
+                Assert.That(published.Principal?.HasClaim(ClaimTypes.NameIdentifier, "bob"), Is.True);
                 Assert.That(subClaim?.Value, Is.EqualTo("bob"));
                 Assert.That(context.Request.Headers.Authorization.ToString(), Is.EqualTo($"Bearer {validToken}"),
                     "Validated Bearer header must be published for downstream identity providers.");
@@ -1189,7 +1198,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 Assert.That(ok, Is.EqualTo(accepted));
                 Assert.That(context.User.Identity?.IsAuthenticated, Is.EqualTo(accepted));
                 Assert.That(context.Response.StatusCode, Is.EqualTo(
-                    (int)(accepted ? HttpStatusCode.OK : HttpStatusCode.Forbidden)));
+                    (int)(accepted ? HttpStatusCode.OK : HttpStatusCode.Unauthorized)));
             });
         }
 
@@ -1214,6 +1223,97 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
 
             Assert.That(ok, Is.True);
             Assert.That(context.User.HasClaim(ClaimTypes.NameIdentifier, "member"), Is.True);
+            AuthenticateResult named = await context.AuthenticateAsync(scheme).ConfigureAwait(false);
+            AuthenticateResult bearer = await context.AuthenticateAsync(WebApiAuthSchemes.Bearer).ConfigureAwait(false);
+            AuthenticateResult alias = await context.AuthenticateAsync(WebApiAuthSchemes.Default).ConfigureAwait(false);
+            Assert.That(named.Succeeded, Is.True);
+            Assert.That(bearer.None, Is.True);
+            Assert.That(alias.None, Is.True);
+            Assert.That(await context.GetTokenAsync(WebApiAuthSchemes.Bearer, "access_token").ConfigureAwait(false),
+                Is.Null);
+            Assert.That(await context.GetTokenAsync("access_token").ConfigureAwait(false), Is.EqualTo(token));
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task NestedAuthenticationReturnsAnIndependentPrincipalAsync(bool cached)
+        {
+            const string supplementary = "Supplementary";
+            const string named = "NamedJwt";
+            string target = cached ? WebApiAuthSchemes.Bearer : named;
+            bool changedNestedIdentity = false;
+            using ServiceProvider root = BuildServiceProviderWithBearerAuth(
+                configureServices: services =>
+                {
+                    services.AddAuthentication()
+                        .AddJwtBearer(named, ConfigureTestJwtValidation)
+                        .AddJwtBearer(supplementary, options =>
+                        {
+                            ConfigureTestJwtValidation(options);
+                            options.Events = new JwtBearerEvents
+                            {
+                                OnTokenValidated = async context =>
+                                {
+                                    AuthenticateResult nested = await context.HttpContext.AuthenticateAsync(target)
+                                        .ConfigureAwait(false);
+                                    var identity = (ClaimsIdentity)nested.Principal!.Identity!;
+                                    identity.AddClaim(new Claim("source", "supplementary"));
+                                    changedNestedIdentity = true;
+                                    context.Fail("Supplementary scheme is not applicable.");
+                                }
+                            };
+                        });
+                    services.AddAuthorizationBuilder().SetDefaultPolicy(
+                        new AuthorizationPolicyBuilder(supplementary, target)
+                            .RequireAuthenticatedUser()
+                            .RequireAssertion(authorization => !authorization.User.HasClaim("source", "supplementary"))
+                            .Build());
+                });
+            using IServiceScope scope = root.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
+            HttpContext request = CreateContext(scope.ServiceProvider, token);
+
+            bool ok = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(request, token).ConfigureAwait(false);
+
+            Assert.That(changedNestedIdentity, Is.True);
+            Assert.That(ok, Is.True);
+            Assert.That(request.User.HasClaim("source", "supplementary"), Is.False);
+            AuthenticateResult first = await request.AuthenticateAsync(target).ConfigureAwait(false);
+            ((ClaimsIdentity)first.Principal!.Identity!).AddClaim(new Claim("source", "first-query"));
+            AuthenticateResult second = await request.AuthenticateAsync(target).ConfigureAwait(false);
+            Assert.That(second.Principal!.HasClaim("source", "first-query"), Is.False);
+            Assert.That(request.User.HasClaim("source", "first-query"), Is.False);
+        }
+
+        [Test]
+        public async Task ValidationCompletionsUseGlobalReverseRegistrationOrderAndTheirOwnResponseAsync()
+        {
+            var context = new DefaultHttpContext();
+            var responses = new WssValidationResponses(context);
+            var order = new List<string>();
+
+            void Register(string name)
+            {
+                context.Response.OnCompleted(() =>
+                {
+                    order.Add($"{context.Response.Headers["X-Scheme"]}:{name}");
+                    return Task.CompletedTask;
+                });
+            }
+
+            WssValidationResponses.ScratchResponse outer = responses.Begin();
+            context.Response.Headers["X-Scheme"] = "outer";
+            Register("before");
+            responses.Begin();
+            context.Response.Headers["X-Scheme"] = "inner";
+            Register("during");
+            responses.Select(outer);
+            Register("after");
+
+            await responses.CompleteAsync().ConfigureAwait(false);
+
+            Assert.That(order, Is.EqualTo(new List<string> { "outer:after", "inner:during", "outer:before" }));
         }
 
         [TestCase("member", true)]
@@ -1431,11 +1531,17 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
 
             bool ok = await WebApiHttpsStartupContributor
                 .ValidateWssBearerTokenAsync(context, token).ConfigureAwait(false);
+            AuthenticateResult aliasResult = await context.AuthenticateAsync(WebApiAuthSchemes.Default)
+                .ConfigureAwait(false);
+            string? aliasToken = await context.GetTokenAsync(WebApiAuthSchemes.Default, "access_token")
+                .ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
                 Assert.That(ok, Is.True);
                 Assert.That(callbacks, Is.EqualTo(1));
+                Assert.That(aliasResult.Succeeded, Is.True);
+                Assert.That(aliasToken, Is.EqualTo(token));
                 Assert.That(context.Items[rolesKey], Is.EqualTo(s_readerOnlyRoles));
                 Assert.That(context.Items["claims-transformation"], Is.EqualTo("completed"));
                 Assert.That(context.Items.ContainsKey("obsolete"), Is.False);
@@ -1819,6 +1925,65 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                     Assert.That(context.Request.Headers.Authorization.ToString(), Is.EqualTo("Bearer original"));
                 }
             });
+        }
+
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        public async Task PublishedForwardingPathPreservesHostPropertiesWithoutPrivateStateAsync(
+            bool earlySuccess,
+            bool saveToken)
+        {
+            const string alias = "ForwardingAlias";
+            const string leaf = "LeafJwt";
+            var items = new ReadOnlyDictionary<string, string?>(
+                new Dictionary<string, string?> { ["tenant"] = "west" });
+            var parameters = new ReadOnlyDictionary<string, object?>(
+                new Dictionary<string, object?> { ["source"] = "application" });
+            var supplied = new AuthenticationProperties(items, parameters);
+            using ServiceProvider root = BuildServiceProviderWithBearerAuth(
+                configureOptions: options => options.ForwardAuthenticate = alias,
+                configureServices: services => services.AddAuthentication()
+                    .AddPolicyScheme(alias, null, options => options.ForwardDefault = leaf)
+                    .AddJwtBearer(leaf, options =>
+                    {
+                        ConfigureTestJwtValidation(options);
+                        options.SaveToken = saveToken;
+                        options.Events = new JwtBearerEvents
+                        {
+                            OnTokenValidated = context =>
+                            {
+                                context.Properties = supplied;
+                                if (earlySuccess)
+                                {
+                                    context.Success();
+                                }
+                                return Task.CompletedTask;
+                            }
+                        };
+                    }));
+            using IServiceScope scope = root.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
+            HttpContext context = CreateContext(scope.ServiceProvider, token);
+
+            Assert.That(await WebApiHttpsStartupContributor.ValidateWssBearerTokenAsync(context, token)
+                .ConfigureAwait(false), Is.True);
+            foreach (string scheme in new[] { WebApiAuthSchemes.Bearer, alias, leaf })
+            {
+                AuthenticateResult result = await context.AuthenticateAsync(scheme).ConfigureAwait(false);
+                string? saved = await context.GetTokenAsync(scheme, "access_token").ConfigureAwait(false);
+                Assert.That(result.Succeeded, Is.True, scheme);
+                Assert.That(result.Principal!.HasClaim(ClaimTypes.NameIdentifier, "member"), Is.True);
+                Assert.That(saved, Is.EqualTo(saveToken ? token : null));
+                Assert.That(result.Properties!.Parameters, Is.EquivalentTo(parameters));
+                Assert.That(result.Properties.Items["tenant"], Is.EqualTo("west"));
+                if (!saveToken)
+                {
+                    Assert.That(result.Properties.Items, Is.EquivalentTo(items));
+                }
+            }
+            Assert.That(supplied.Items, Has.Count.EqualTo(1));
+            Assert.That(supplied.Parameters, Has.Count.EqualTo(1));
         }
 
         [Test]

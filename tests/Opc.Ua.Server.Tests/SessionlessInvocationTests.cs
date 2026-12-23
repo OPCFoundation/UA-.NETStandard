@@ -126,6 +126,80 @@ namespace Opc.Ua.Server.Tests
             Assert.That(context.Session, Is.Null);
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task SessionlessReadUsesTheValidatedWssIdentityAndMapsItsRolesAsync(bool allowAnonymous)
+        {
+            using RoleManager roleManager = CreateEngineerRoleManager();
+            m_serverMock.Setup(s => s.RoleManager).Returns(roleManager);
+            using var manager = new SessionManager(m_serverMock.Object, m_config)
+            {
+                SessionlessInvocation = new SessionlessInvocationOptions { AllowAnonymous = allowAnonymous }
+            };
+            SecureChannelContext channel = CreateWssChannel(new ClaimsTestIdentity(roles: s_engineerRoles));
+
+            OperationContext context = await ValidateAsync(manager, channel, NodeId.Null).ConfigureAwait(false);
+
+            Assert.That(context.Session, Is.Null);
+            Assert.That(context.UserIdentity.GrantedRoleIds.Contains(ObjectIds.WellKnownRole_Engineer), Is.True);
+            Assert.That(
+                context.UserIdentity.GrantedRoleIds.Contains(ObjectIds.WellKnownRole_AuthenticatedUser), Is.True);
+        }
+
+        [Test]
+        public async Task ExplicitRequestTokenOverridesTheWssDefaultAndMustValidateAsync()
+        {
+            IUserIdentity requestIdentity = CreateUserNameIdentity("request-user");
+            UseJwtAuthenticator(requestIdentity);
+            using var manager = new SessionManager(m_serverMock.Object, m_config)
+            {
+                SessionlessInvocation = new SessionlessInvocationOptions()
+            };
+            SecureChannelContext channel = CreateWssChannel(CreateUserNameIdentity("channel-user"));
+
+            OperationContext context = await ValidateAsync(manager, channel, new NodeId(kGoodAccessToken, 0))
+                .ConfigureAwait(false);
+            Assert.That(context.UserIdentity, Is.SameAs(requestIdentity));
+            ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await ValidateAsync(manager, channel, new NodeId("invalid", 0)).ConfigureAwait(false));
+            Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadIdentityTokenRejected));
+        }
+
+        [Test]
+        public async Task WssDefaultDoesNotEnableSessionlessInvocationOrOverrideDisabledTokensAsync()
+        {
+            using var manager = new SessionManager(m_serverMock.Object, m_config);
+            SecureChannelContext channel = CreateWssChannel(CreateUserNameIdentity("channel-user"));
+            ServiceResultException? disabled = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await ValidateAsync(manager, channel, NodeId.Null).ConfigureAwait(false));
+            Assert.That(disabled!.StatusCode, Is.EqualTo(StatusCodes.BadServiceUnsupported));
+
+            manager.SessionlessInvocation = new SessionlessInvocationOptions
+            {
+                AcceptAccessTokens = false,
+                AllowAnonymous = true
+            };
+            ServiceResultException? rejected = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await ValidateAsync(manager, channel, NodeId.Null).ConfigureAwait(false));
+            Assert.That(rejected!.StatusCode, Is.EqualTo(StatusCodes.BadIdentityTokenRejected));
+        }
+
+        [Test]
+        public async Task OrdinaryUpstreamIdentityDoesNotSupplyASessionlessBearerDefaultAsync()
+        {
+            using var manager = new SessionManager(m_serverMock.Object, m_config)
+            {
+                SessionlessInvocation = new SessionlessInvocationOptions()
+            };
+            SecureChannelContext channel = CreateHttpsChannel();
+            channel.UpstreamIdentity = CreateUserNameIdentity("upstream-user");
+
+            ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await ValidateAsync(manager, channel, NodeId.Null).ConfigureAwait(false));
+
+            Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadIdentityTokenInvalid));
+        }
+
         /// <summary>
         /// Part 4 7.14: an endpoint accepts only the token types it lists, so an
         /// empty list admits no anonymous Session-less request.
@@ -619,6 +693,22 @@ namespace Opc.Ua.Server.Tests
                 endpoint,
                 RequestEncoding.Json,
                 clientChannelCertificate: clientCertificate);
+        }
+
+        private static SecureChannelContext CreateWssChannel(IUserIdentity identity)
+        {
+            var endpoint = new EndpointDescription
+            {
+                EndpointUrl = "opc.wss://localhost:4843/",
+                TransportProfileUri = Profiles.WssOpenApiTransport,
+                SecurityMode = MessageSecurityMode.None,
+                SecurityPolicyUri = SecurityPolicies.None
+            };
+            return new SecureChannelContext("wss", endpoint, RequestEncoding.Json)
+            {
+                UpstreamIdentity = identity,
+                WssBearerIdentity = identity
+            };
         }
 
         private static SecureChannelContext CreateTcpChannel(

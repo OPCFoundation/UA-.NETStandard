@@ -17,15 +17,15 @@ namespace Opc.Ua.Bindings.WebApi
     /// </summary>
     internal sealed class WssValidationResponses(HttpContext tokenContext)
     {
-        private readonly List<ScratchResponse> m_responses = [];
+        private readonly Stack<(ScratchResponse Response, Func<object, Task> Callback, object State)> m_completions =
+            new();
 
         /// <summary>
         /// Starts a fresh scratch response without losing cleanup from earlier attempts.
         /// </summary>
         internal ScratchResponse Begin()
         {
-            var response = new ScratchResponse();
-            m_responses.Add(response);
+            var response = new ScratchResponse(this);
             Select(response);
             return response;
         }
@@ -35,8 +35,31 @@ namespace Opc.Ua.Bindings.WebApi
         /// </summary>
         internal void Select(ScratchResponse response)
         {
-            tokenContext.Features.Set<IHttpResponseFeature>(response);
-            tokenContext.Features.Set<IHttpResponseBodyFeature>(new StreamResponseBodyFeature(Stream.Null));
+            SelectResponse(tokenContext, response, new StreamResponseBodyFeature(Stream.Null), null);
+        }
+
+        /// <summary>
+        /// Routes a denial through the real response, including any configured cookie middleware.
+        /// </summary>
+        internal static void SelectDenialResponse(HttpContext tokenContext, HttpContext request)
+        {
+            SelectResponse(
+                tokenContext,
+                request.Features.Get<IHttpResponseFeature>(),
+                request.Features.Get<IHttpResponseBodyFeature>(),
+                request.Features.Get<IResponseCookiesFeature>());
+        }
+
+        private static void SelectResponse(
+            HttpContext context,
+            IHttpResponseFeature? response,
+            IHttpResponseBodyFeature? body,
+            IResponseCookiesFeature? cookies)
+        {
+            context.Features.Set(response);
+            context.Features.Set(body);
+            // The cached cookie writer retains the header dictionary it was created for.
+            context.Features.Set(cookies);
         }
 
         /// <summary>
@@ -89,23 +112,19 @@ namespace Opc.Ua.Bindings.WebApi
         internal async Task CompleteAsync()
         {
             List<Exception>? errors = null;
-            for (int i = m_responses.Count - 1; i >= 0; i--)
+            // Forwarding can return to an earlier response and register more callbacks.
+            while (m_completions.TryPop(out var entry))
             {
-                ScratchResponse response = m_responses[i];
-                Select(response);
-                while (response.TryTakeCompletion(out (Func<object, Task> Callback, object State) entry))
+                Select(entry.Response);
+                try
                 {
-                    try
-                    {
-                        await entry.Callback(entry.State).ConfigureAwait(false);
-                    }
-                    catch (Exception ex)
-                    {
-                        (errors ??= []).Add(ex);
-                    }
+                    await entry.Callback(entry.State).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    (errors ??= []).Add(ex);
                 }
             }
-            m_responses.Clear();
             if (errors != null)
             {
                 throw new AggregateException("WSS validation response cleanup failed.", errors);
@@ -124,10 +143,9 @@ namespace Opc.Ua.Bindings.WebApi
         /// <summary>
         /// A scratch response with real callback registration and isolated headers.
         /// </summary>
-        internal sealed class ScratchResponse : HttpResponseFeature
+        internal sealed class ScratchResponse(WssValidationResponses owner) : HttpResponseFeature
         {
             private readonly Stack<(Func<object, Task> Callback, object State)> m_starting = new();
-            private readonly Stack<(Func<object, Task> Callback, object State)> m_completed = new();
 
             /// <inheritdoc/>
             public override void OnStarting(Func<object, Task> callback, object state) =>
@@ -135,7 +153,7 @@ namespace Opc.Ua.Bindings.WebApi
 
             /// <inheritdoc/>
             public override void OnCompleted(Func<object, Task> callback, object state) =>
-                m_completed.Push((callback, state));
+                owner.m_completions.Push((this, callback, state));
 
             /// <summary>
             /// Runs the callbacks registered before the accepted handshake starts.
@@ -147,12 +165,6 @@ namespace Opc.Ua.Bindings.WebApi
                     await entry.Callback(entry.State).ConfigureAwait(false);
                 }
             }
-
-            /// <summary>
-            /// Removes the next completion callback in last-in, first-out order.
-            /// </summary>
-            internal bool TryTakeCompletion(out (Func<object, Task> Callback, object State) entry) =>
-                m_completed.TryPop(out entry);
         }
     }
 }

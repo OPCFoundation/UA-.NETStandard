@@ -480,16 +480,25 @@ namespace Opc.Ua.Bindings.WebApi
                     return false;
                 }
 
+                void RetainValidationScope()
+                {
+                    // Register before any real denial callbacks so their scoped services are still alive.
+                    context.Response.OnCompleted(async () =>
+                    {
+                        using IDisposable? completedAmbient = isolation.Enter(tokenContext);
+                        await CompleteWssValidationAsync(validationResponses, scope).ConfigureAwait(false);
+                    });
+                    requestOwnsScope = true;
+                }
+
                 AuthorizedWssAuthentication? authorized = await AuthorizeWssBearerTokenAsync(
-                    context, tokenContext, bearerAuthorization, tracker, schemes)
+                    context, tokenContext, bearerAuthorization, tracker, schemes, RetainValidationScope)
                     .ConfigureAwait(false);
                 if (authorized == null)
                 {
                     return false;
                 }
 
-                await validationResponses.PublishHeadersAsync(context.Response, authorized.Responses)
-                    .ConfigureAwait(false);
                 PublishValidatedItems(context, tokenContext);
                 AuthenticationTicket published = CreatePublishedTicket(authorized, accessToken);
                 context.User = published.Principal;
@@ -499,15 +508,17 @@ namespace Opc.Ua.Bindings.WebApi
                 {
                     AuthenticateResult = AuthenticateResult.Success(published)
                 });
-                context.Features.Set(new ValidatedWssBearerToken(tracker.ExpiresAt));
-
-                // Callback cleanup must finish before the scope owning the published items is disposed.
-                context.Response.OnCompleted(async () =>
+                context.Features.Set(new ValidatedWssBearerToken(tracker.ExpiresAt)
                 {
-                    using IDisposable? completedAmbient = isolation.Enter(tokenContext);
-                    await CompleteWssValidationAsync(validationResponses, scope).ConfigureAwait(false);
+                    PublishHeadersAsync = async () =>
+                    {
+                        using IDisposable headerScope = isolation.Enter(tokenContext) ??
+                            throw new InvalidOperationException("Could not isolate WSS handshake callbacks.");
+                        await validationResponses.PublishHeadersAsync(context.Response, authorized.Responses)
+                            .ConfigureAwait(false);
+                    }
                 });
-                requestOwnsScope = true;
+                RetainValidationScope();
                 return true;
             }
             finally
@@ -567,10 +578,11 @@ namespace Opc.Ua.Bindings.WebApi
             HttpContext tokenContext,
             string bearerAuthorization,
             WssBearerValidationTracker tracker,
-            IAuthenticationSchemeProvider schemes)
+            IAuthenticationSchemeProvider schemes,
+            Action retainValidationScope)
         {
             IServiceProvider services = tokenContext.RequestServices;
-            ClaimsPrincipal previousPrincipal = tokenContext.User;
+            var previousPrincipal = new ClaimsPrincipal(tokenContext.User.Identities.Select(CloneIdentity));
             VerifiedWssAuthentication? bearer =
                 await schemes.GetSchemeAsync(WebApiAuthSchemes.Bearer).ConfigureAwait(false) != null
                     ? await tracker.AuthenticateAsync(tokenContext, WebApiAuthSchemes.Bearer).ConfigureAwait(false)
@@ -599,7 +611,7 @@ namespace Opc.Ua.Bindings.WebApi
                 Dictionary<string, AuthenticationTicket> verified = await AuthenticateWssPolicySchemesAsync(
                     tokenContext, policy, bearerAuthorization, tracker, bearer, previousPrincipal)
                     .ConfigureAwait(false);
-                if (bearer == null && verified.Count == 0)
+                if (bearer == null && verified.Count == 0 && policy.AuthenticationSchemes.Count == 0)
                 {
                     return null;
                 }
@@ -611,6 +623,14 @@ namespace Opc.Ua.Bindings.WebApi
                     tokenContext, policy, evaluator, verified, bearer?.Ticket).ConfigureAwait(false);
                 if (!authentication.Succeeded || authentication.Principal is not { } principal)
                 {
+                    authorization = await evaluator
+                        .AuthorizeAsync(policy, authentication, tokenContext, resource: tokenContext)
+                        .ConfigureAwait(false);
+                    if (authorization.Succeeded)
+                    {
+                        // A permissive policy cannot stand in for a verified companion token.
+                        authorization = PolicyAuthorizationResult.Challenge();
+                    }
                     break;
                 }
 
@@ -637,15 +657,15 @@ namespace Opc.Ua.Bindings.WebApi
                     tracker.ObserveExpiry(authentication.Properties?.ExpiresUtc);
                     return new AuthorizedWssAuthentication(
                         authentication.Ticket!,
-                        verified,
+                        tracker.GetPublishedTickets(verified),
                         [.. tracker.GetVerifiedResponses(verified.Keys), policyResponse]);
                 }
                 break;
             }
 
             // Write the denial to the real response without changing the real request's identity.
-            tokenContext.Features.Set(context.Features.Get<IHttpResponseFeature>());
-            tokenContext.Features.Set(context.Features.Get<IHttpResponseBodyFeature>());
+            retainValidationScope();
+            WssValidationResponses.SelectDenialResponse(tokenContext, context);
             tokenContext.Response.StatusCode = (int)(authorization.Challenged
                 ? HttpStatusCode.Unauthorized
                 : HttpStatusCode.Forbidden);
@@ -684,8 +704,8 @@ namespace Opc.Ua.Bindings.WebApi
             {
                 return authentication;
             }
-            tokenContext.User = verifiedPrincipal;
-            return AuthenticateResult.NoResult();
+            tokenContext.User = new ClaimsPrincipal(new ClaimsIdentity());
+            return authentication.Succeeded ? AuthenticateResult.NoResult() : authentication;
         }
 
         private static async Task<Dictionary<string, AuthenticationTicket>> AuthenticateWssPolicySchemesAsync(
@@ -758,11 +778,10 @@ namespace Opc.Ua.Bindings.WebApi
 
             public AuthenticateResult Authenticate(string? scheme)
             {
-                AuthenticationTicket? ticket = published &&
-                    (scheme == null || scheme == WebApiAuthSchemes.Bearer || scheme == WebApiAuthSchemes.Default)
+                AuthenticationTicket? ticket = published && scheme == null
                     ? defaultTicket
                     : tickets.GetValueOrDefault(scheme ?? WebApiAuthSchemes.Bearer);
-                return ticket == null ? AuthenticateResult.NoResult() : AuthenticateResult.Success(ticket);
+                return ticket == null ? AuthenticateResult.NoResult() : AuthenticateResult.Success(ticket.Clone());
             }
 
             public bool ContainsOnlyVerifiedIdentities(ClaimsPrincipal principal)
@@ -885,6 +904,8 @@ namespace Opc.Ua.Bindings.WebApi
 
         private sealed record VerifiedWssAuthentication(
             AuthenticationTicket Ticket,
+            AuthenticationTicket TrackedTicket,
+            string? ForwardedScheme,
             WssItemChanges Items,
             WssValidationResponses.ScratchResponse[] Responses);
 
@@ -920,11 +941,10 @@ namespace Opc.Ua.Bindings.WebApi
             Dictionary<object, object?> initialItems,
             WssValidationResponses responses)
         {
-            private const string kProofProperty = ".opcua.wss_token_proof";
+            private readonly string m_proofKey = Guid.NewGuid().ToString("N");
             private readonly HashSet<string> m_activeSchemes = new(StringComparer.Ordinal);
             private readonly HashSet<string> m_activePaths = new(StringComparer.Ordinal);
             private readonly Dictionary<string, VerifiedWssAuthentication?> m_attempts = new(StringComparer.Ordinal);
-            private readonly Dictionary<string, JwtProof> m_proofs = new(StringComparer.Ordinal);
             private int m_jwtObservations;
             private int m_attempt;
 
@@ -939,6 +959,23 @@ namespace Opc.Ua.Bindings.WebApi
             public IEnumerable<WssValidationResponses.ScratchResponse> GetVerifiedResponses(IEnumerable<string> schemes)
             {
                 return schemes.SelectMany(scheme => m_attempts.GetValueOrDefault(scheme)?.Responses ?? []);
+            }
+
+            public Dictionary<string, AuthenticationTicket> GetPublishedTickets(
+                Dictionary<string, AuthenticationTicket> verified)
+            {
+                // Only follow tickets actually returned by accepted paths, not all attempted schemes.
+                var published = new Dictionary<string, AuthenticationTicket>(verified, StringComparer.Ordinal);
+                foreach (string root in verified.Keys)
+                {
+                    string? target = m_attempts[root]?.ForwardedScheme;
+                    while (target != null && m_attempts.GetValueOrDefault(target) is { } forwarded &&
+                        published.TryAdd(target, forwarded.Ticket))
+                    {
+                        target = forwarded.ForwardedScheme;
+                    }
+                }
+                return published;
             }
 
             public bool TryEnterScheme(string scheme) => m_activeSchemes.Add(scheme);
@@ -964,9 +1001,9 @@ namespace Opc.Ua.Bindings.WebApi
             {
                 if (string.Equals(token, expectedToken, StringComparison.Ordinal))
                 {
-                    string proof = Guid.NewGuid().ToString("N");
-                    properties.Items[kProofProperty] = proof;
-                    m_proofs.Add(proof, new JwtProof(m_attempt, items, Deferred: false, GetResponses(context, null)));
+                    // Parameters survive Clone() but are not persisted with a serialized ticket.
+                    properties.Parameters[m_proofKey] = new JwtProof(
+                        m_attempt, items, Deferred: false, GetResponses(context, null), Scheme: null);
                     ObserveExpiry(jwtExpiry);
                 }
             }
@@ -1000,7 +1037,9 @@ namespace Opc.Ua.Bindings.WebApi
             {
                 if (m_attempts.TryGetValue(scheme, out VerifiedWssAuthentication? cached))
                 {
-                    return cached == null ? AuthenticateResult.NoResult() : AuthenticateResult.Success(cached.Ticket);
+                    return cached == null
+                        ? AuthenticateResult.NoResult()
+                        : AuthenticateResult.Success(cached.TrackedTicket.Clone());
                 }
                 if (!m_activePaths.Add(scheme))
                 {
@@ -1037,9 +1076,7 @@ namespace Opc.Ua.Bindings.WebApi
                 if (result.Succeeded && result.Ticket is { } ticket)
                 {
                     AuthenticationProperties properties = ticket.Properties;
-                    JwtProof? proof = properties.GetString(kProofProperty) is { } key
-                        ? m_proofs.GetValueOrDefault(key)
-                        : null;
+                    JwtProof? proof = properties.GetParameter<JwtProof>(m_proofKey);
                     // Require proof for JWT paths, including cached results. Other handlers attest with access_token.
                     if (proof != null || (observations == m_jwtObservations &&
                         string.Equals(
@@ -1049,15 +1086,23 @@ namespace Opc.Ua.Bindings.WebApi
                         ObserveExpiry(HttpsTransportListener.GetCredentialExpiry(ticket.Principal));
                         WssItemChanges changes = GetVerifiedItemChanges(
                             before, context.Items, proof, out bool deferred);
-                        AuthenticationProperties completed = properties.Clone();
-                        // Keep the proof on the returned ticket, not on the handler's shared cached properties.
-                        string completedProof = Guid.NewGuid().ToString("N");
-                        completed.Items[kProofProperty] = completedProof;
                         WssValidationResponses.ScratchResponse[] acceptedResponses = GetResponses(context, proof);
-                        m_proofs.Add(completedProof, new JwtProof(m_attempt, changes, deferred, acceptedResponses));
-                        ticket = new AuthenticationTicket(ticket.Principal, completed, ticket.AuthenticationScheme);
-                        verified = new VerifiedWssAuthentication(ticket, changes, acceptedResponses);
-                        result = AuthenticateResult.Success(ticket);
+                        AuthenticationProperties clean = properties.Clone();
+                        clean.Parameters.Remove(m_proofKey);
+                        var visibleTicket = new AuthenticationTicket(
+                            new ClaimsPrincipal(ticket.Principal.Identities.Select(CloneIdentity)),
+                            clean,
+                            ticket.AuthenticationScheme);
+                        AuthenticationProperties tracked = clean.Clone();
+                        tracked.Parameters[m_proofKey] = new JwtProof(
+                            m_attempt, changes, deferred, acceptedResponses, scheme);
+                        var trackedTicket = new AuthenticationTicket(
+                            new ClaimsPrincipal(ticket.Principal.Identities.Select(CloneIdentity)),
+                            tracked,
+                            ticket.AuthenticationScheme);
+                        verified = new VerifiedWssAuthentication(
+                            visibleTicket, trackedTicket, proof?.Scheme, changes, acceptedResponses);
+                        result = AuthenticateResult.Success(trackedTicket.Clone());
                     }
                 }
                 m_attempts.Add(scheme, verified);
@@ -1102,7 +1147,8 @@ namespace Opc.Ua.Bindings.WebApi
                 int Attempt,
                 WssItemChanges Items,
                 bool Deferred,
-                WssValidationResponses.ScratchResponse[] Responses);
+                WssValidationResponses.ScratchResponse[] Responses,
+                string? Scheme);
         }
 
         /// <summary>
@@ -1208,12 +1254,20 @@ namespace Opc.Ua.Bindings.WebApi
                 await m_inner.TokenValidated(context).ConfigureAwait(false);
                 if ((context.Result == null || context.Result.Succeeded) && m_initialItems != null)
                 {
+                    // A callback can supply shared or read-only properties, including on early Success().
+                    AuthenticateResult? earlyResult = context.Result;
+                    context.Properties = (earlyResult?.Properties ?? context.Properties).Clone();
                     m_tracker.RecordValidatedToken(
                         m_selectedToken,
-                        context.Result?.Properties ?? context.Properties,
+                        context.Properties,
                         jwtExpiry,
                         new WssItemChanges(m_initialItems, context.HttpContext.Items),
                         context.HttpContext);
+                    if (earlyResult != null)
+                    {
+                        context.Principal = earlyResult.Principal;
+                        context.Success();
+                    }
                 }
             }
         }

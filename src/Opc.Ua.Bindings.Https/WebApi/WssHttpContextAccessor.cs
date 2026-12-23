@@ -3,6 +3,7 @@
 
 #if NET8_0_OR_GREATER
 using System;
+using System.Linq;
 using System.Threading;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -12,7 +13,8 @@ namespace Opc.Ua.Bindings.WebApi
     /// <summary>
     /// Exposes the isolated WSS request to listener callbacks without replacing the caller's context.
     /// </summary>
-    internal sealed class WssHttpContextAccessor : IHttpContextAccessor, IWssRequestContextIsolation
+    internal sealed class WssHttpContextAccessor(bool preserveFrameworkContext = false) :
+        IHttpContextAccessor, IWssRequestContextIsolation
     {
         private static readonly AsyncLocal<ContextHolder?> s_validationContext = new();
         private static readonly AsyncLocal<ContextHolder?> s_requestContext = new();
@@ -34,9 +36,27 @@ namespace Opc.Ua.Bindings.WebApi
                 {
                     if (s_requestContext.Value is { } request)
                     {
+                        if (request.Mirrored && ReferenceEquals(s_frameworkAccessor.HttpContext, request.Context))
+                        {
+                            s_frameworkAccessor.HttpContext = null;
+                        }
                         request.Context = null;
                     }
-                    s_requestContext.Value = value == null ? null : new ContextHolder(value);
+                    s_requestContext.Value = null;
+                    if (value != null)
+                    {
+                        // The context factory runs before UseWebSockets. Do not expose a companion
+                        // upgrade to framework accessors captured outside the listener container.
+                        bool mirror = preserveFrameworkContext && s_frameworkAccessor.HttpContext == null &&
+                            !value.Request.Headers.SecWebSocketProtocol.Any(static header =>
+                                header?.Contains(Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix,
+                                    StringComparison.Ordinal) == true);
+                        if (mirror)
+                        {
+                            s_frameworkAccessor.HttpContext = value;
+                        }
+                        s_requestContext.Value = new ContextHolder(value, mirror);
+                    }
                 }
             }
         }
@@ -54,6 +74,8 @@ namespace Opc.Ua.Bindings.WebApi
         /// </summary>
         internal static void Configure(IServiceCollection services)
         {
+            bool preserveFrameworkContext = services.Any(static descriptor =>
+                !descriptor.IsKeyedService && descriptor.ServiceType == typeof(IHttpContextAccessor));
             services.AddHttpContextAccessor();
             int accessorIndex = -1;
             for (int i = 0; i < services.Count; i++)
@@ -76,7 +98,8 @@ namespace Opc.Ua.Bindings.WebApi
             }
             if (accessorIndex >= 0)
             {
-                services[accessorIndex] = ServiceDescriptor.Singleton<IHttpContextAccessor, WssHttpContextAccessor>();
+                services[accessorIndex] = ServiceDescriptor.Singleton<IHttpContextAccessor>(
+                    new WssHttpContextAccessor(preserveFrameworkContext));
             }
         }
 
@@ -105,9 +128,10 @@ namespace Opc.Ua.Bindings.WebApi
             }
         }
 
-        private sealed class ContextHolder(HttpContext context)
+        private sealed class ContextHolder(HttpContext context, bool mirrored = false)
         {
             public HttpContext? Context { get; set; } = context;
+            public bool Mirrored { get; } = mirrored;
         }
     }
 }

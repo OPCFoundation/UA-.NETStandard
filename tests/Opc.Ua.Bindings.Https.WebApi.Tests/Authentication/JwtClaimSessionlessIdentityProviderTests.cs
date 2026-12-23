@@ -125,6 +125,26 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 "Missing 'sub' claim must fall back to ClaimsIdentity.Name.");
         }
 
+        [TestCase(false, "display-name")]
+        [TestCase(true, "mapped-subject")]
+        public void OnlyValidatedWssBearerOffersUseTheMappedSubjectFallback(bool companion, string expected)
+        {
+            var provider = new JwtClaimSessionlessIdentityProvider();
+            DefaultHttpContext context = BuildContext(
+                SampleJwt,
+                "display-name",
+                new Claim(ClaimTypes.Name, "display-name"),
+                new Claim(ClaimTypes.NameIdentifier, "mapped-subject"));
+            if (companion)
+            {
+                context.Features.Set(new ValidatedWssBearerToken(null));
+            }
+
+            IUserIdentity? identity = provider.Resolve(context);
+
+            Assert.That(JwtClaimSessionlessIdentityProvider.GetSubject(identity), Is.EqualTo(expected));
+        }
+
         [Test]
         public void ScopeClaimSpaceSeparatedSplits()
         {

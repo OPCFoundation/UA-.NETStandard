@@ -216,12 +216,14 @@ endpoint description with all of these fields pre-populated.
 defines the bearer-prefix offer as a companion to `opcua+openapi`. When
 both are offered and OpenAPI is selected, the listener validates the
 companion token regardless of offer order, but returns only
-`opcua+openapi` in `Sec-WebSocket-Protocol`.
+`opcua+openapi` in `Sec-WebSocket-Protocol`. An empty companion token is
+rejected rather than falling back to the plain offer.
 
-The built-in client requires the token-bearing protocol by default, so an
-older listener cannot select plain OpenAPI and silently skip bearer
-authentication. Opt in to dual offers only for a listener known to
-validate companion tokens:
+The built-in client requires the server to select an offered protocol.
+An upgrade with no selection fails with `BadNotConnected`. With a token,
+the client requires the token-bearing protocol by default, so an older
+listener cannot select plain OpenAPI and silently skip bearer authentication.
+Opt in to dual offers only for a listener known to validate companion tokens:
 
 ```csharp
 builder.UseWssOpenApiEndpoint(url)
@@ -236,18 +238,20 @@ Bearer-prefix upgrades use the listener's configured authentication
 pipeline and policy evaluator. The default policy uses the Bearer scheme
 when it does not name any schemes. When it names schemes, only tickets
 that prove authentication of the same token are available to the policy
-evaluator and authorization handlers. After an accepted upgrade,
-authentication and token queries on the request resolve the verified
-companion identity, not a cached header identity. The listener resolves
-the policy for the resulting principal
-and refuses the upgrade if scheme selection cannot stabilize. A different
-credential cannot satisfy the policy. Built-in JWT
+evaluator and authorization handlers. After an accepted upgrade, unnamed
+authentication queries return the authorized principal. Explicit scheme
+queries return only that scheme's verified ticket, including forwarding
+targets on the accepted path. A successful named policy scheme does not
+make a rejected Bearer scheme succeed.
+The listener resolves the policy for the resulting principal and refuses
+the upgrade if scheme selection cannot stabilize. A different credential
+cannot satisfy the policy. Built-in JWT
 handlers verify the exact token even when Bearer forwards to another
 built-in JWT scheme or `JwtBearerOptions.SaveToken` is disabled. A custom
 handler that does not participate in built-in tracking must report the validated token as
-`access_token` in its authentication ticket. Invalid tokens receive 401;
-authenticated identities denied by the policy use the listener's
-authorization result handler (403 by default).
+`access_token` in its authentication ticket. The listener uses the policy
+evaluator's challenge or forbid decision (401 or 403 by default) when a
+policy scheme cannot authenticate or authorization fails.
 JWT callbacks can inspect a copy of the principal that authenticated the
 upgrade request. The listener's injected `IHttpContextAccessor` exposes
 the isolated request during callbacks; only the sub-protocol token's
@@ -270,15 +274,17 @@ context.Items["tenant"] = tenantName;
 context.CaptureWssPreAuthenticationItem("tenant");
 ```
 
-Accepted callback response headers reach the handshake, except headers
-controlled by the upgrade protocol. Response bodies and status changes
-from scratch requests are not published. Completion callbacks run on
-rejection or when the accepted request ends, including disposal
-callbacks registered during validation.
+Accepted callback response headers reach the handshake only after
+admission, credential expiry and OPC UA identity checks pass. The
+listener does not publish protocol-controlled headers, response bodies
+or status changes from scratch requests. Completion callbacks run in
+reverse registration order across forwarding hops. Scoped services stay
+alive through completion of the accepted request or the denial response.
 
-The built-in accessor keeps its ambient state separate from ASP.NET
-Core's framework accessor and refuses validation if a framework accessor
-still exposes a live request. Hosts with a custom accessor can register
+For ordinary HTTPS and plain WSS, an existing framework accessor still
+exposes the current request. The listener keeps bearer-prefix upgrades
+separate and refuses isolated validation if a framework accessor still
+exposes a live request. Hosts with a custom accessor can register
 `IWssRequestContextIsolation`; without safe isolation, the listener logs
 the configuration error and refuses the upgrade.
 
@@ -286,7 +292,12 @@ On success, the default identity provider maps the validated token to
 the default OPC UA `UserIdentity` for the WebSocket. A configured custom
 mapper takes precedence; if it supplies no identity or returns an
 anonymous identity, the listener refuses the bearer-prefix upgrade.
-HTTPS and plain OpenAPI upgrades keep their existing identity behavior.
+With [session-less invocation](SessionlessInvocation.md) enabled and
+`AcceptAccessTokens` set, the server uses that identity for eligible
+requests without their own authentication token. Only validated WSS
+bearer offers use `ClaimTypes.NameIdentifier` as the fallback for a
+mapped `sub` claim. HTTPS and plain OpenAPI upgrades keep their existing
+identity behavior.
 
 The persistent WSS client multiplexes requests with connection-local wire
 handles while preserving caller-visible handles. See [Transports](Transports.md)
