@@ -419,6 +419,48 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             Assert.That(reps[0].Bindings[0].SourceNodeId.IsNull, Is.True);
         }
 
+        /// <summary>
+        /// Color projections also require a complete pair when their input is scalar.
+        /// </summary>
+        [TestCase(OpenUsdRenderTargetKind.DisplayColor)]
+        [TestCase(OpenUsdRenderTargetKind.EmissiveColor)]
+        public async Task ColorTelemetryRefusesOneSidedScalarUnitsAsync(OpenUsdRenderTargetKind kind)
+        {
+            NodeId owner = m_space.AddObject(Opc.Ua.ObjectIds.Server, "Machine");
+            NodeId source = m_space.AddVariable(owner, "Reading", Variant.From(42.0));
+            AddRepresentationWithBinding(owner, out NodeId binding);
+            AddTelemetryProperty(binding, "SourceNodeId", Variant.From(source));
+            AddTelemetryProperty(binding, "RenderTargetKind", Variant.From((int)kind));
+            AddTelemetryProperty(binding, "SourceEngineeringUnits", Unit("CEL"));
+            await using OpenUsdConnector connector = Connector();
+
+            var reps = await connector.DiscoverAllRepresentationsAsync(CancellationToken.None);
+            Assert.That(reps[0].Bindings[0].SourceNodeId.IsNull, Is.True);
+        }
+
+        /// <summary>
+        /// Relative and explicit-empty targets must never fall back to the layer root or an aliased base.
+        /// </summary>
+        [TestCase("/Absolute", null, "/Absolute")]
+        [TestCase("Child", null, null)]
+        [TestCase("", null, null)]
+        [TestCase("Child", "/World//Robot", null)]
+        [TestCase("", "/World/Robot/", null)]
+        public async Task TelemetryTargetsRequireCanonicalBaseOnlyForRelativeOrEmptyPathsAsync(
+            string path, string? representationPath, string? expected)
+        {
+            NodeId owner = m_space.AddObject(Opc.Ua.ObjectIds.Server, "Machine");
+            NodeId source = m_space.AddVariable(owner, "Reading", Variant.From(42.0));
+            AddRepresentationWithBinding(owner, out NodeId binding, representationPath, path);
+            AddTelemetryProperty(binding, "SourceNodeId", Variant.From(source));
+            await using OpenUsdConnector connector = Connector();
+
+            var reps = await connector.DiscoverAllRepresentationsAsync(CancellationToken.None);
+            OpenUsdConnector.BindingInfo result = reps[0].Bindings[0];
+            Assert.That(result.PrimPath, Is.EqualTo(expected));
+            Assert.That(result.SourceNodeId, Is.EqualTo(expected is null ? NodeId.Null : source));
+        }
+
         private static Variant Unit(string code, string uri = "http://www.opcfoundation.org/UA/units/un/cefact")
         {
             int packed = 0;
@@ -429,16 +471,21 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             return Variant.FromStructure(new EUInformation { NamespaceUri = uri, UnitId = packed });
         }
 
-        private NodeId AddRepresentationWithBinding(NodeId representedObject, out NodeId binding)
+        private NodeId AddRepresentationWithBinding(
+            NodeId representedObject, out NodeId binding, string? representationPath = "/World/Robot",
+            string targetPath = "")
         {
             NodeId registry = AddRegistry();
             NodeId rep = m_space.AddObject(registry, "Robot", RepresentationTypeId);
             m_space.AddObject(representedObject, "Robot", RepresentationTypeId,
                 ReferenceTypeIds.HasAddIn, 0, rep);
-            m_space.AddVariable(rep, "PrimPath", new Variant("/World/Robot"));
+            if (representationPath is not null)
+            {
+                m_space.AddVariable(rep, "PrimPath", Variant.From(representationPath));
+            }
             binding = m_space.AddObject(rep, "SpeedBinding", ValueChangeBindingTypeId);
             AddTelemetryProperty(binding, "Enabled", Variant.From(true));
-            AddTelemetryTargets(binding);
+            AddTelemetryTargets(binding, targetPath);
             return rep;
         }
 
@@ -463,9 +510,9 @@ namespace Opc.Ua.OpenUsd.Client.Tests
         private NodeId AddTelemetryProperty(NodeId binding, string name, Variant value) =>
             m_space.AddVariable(binding, name, value, ReferenceTypeIds.HasProperty, m_space.OpenUsdNamespaceIndex);
 
-        private void AddTelemetryTargets(NodeId binding)
+        private void AddTelemetryTargets(NodeId binding, string path = "")
         {
-            AddTelemetryProperty(binding, "TargetPrimPath", Variant.From(string.Empty));
+            AddTelemetryProperty(binding, "TargetPrimPath", Variant.From(path));
             AddTelemetryProperty(binding, "TargetPropertyName", Variant.From("speed"));
         }
 
