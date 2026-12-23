@@ -64,10 +64,9 @@ namespace Opc.Ua.Vision.Server
         /// inline bytes.
         /// </summary>
         /// <remarks>
-        /// The Server enforces §6.4 rules over the returned response:
-        /// inline delivery is refused when the clip endpoint has
-        /// <c>InlineDeliveryEnabled</c> set to <c>false</c>, or when the
-        /// encoded byte count exceeds <c>MaxInlineClipSize</c>.
+        /// The server omits oversized bytes from a successful GetClip response
+        /// without discarding its descriptor. <c>InlineDeliveryEnabled</c> controls
+        /// variable publication, not this Method's result.
         /// </remarks>
         ValueTask<VisionClipResult> GetClipAsync(
             VisionClipRequest request,
@@ -153,9 +152,9 @@ namespace Opc.Ua.Vision.Server
     /// <remarks>
     /// <see cref="InlineImage"/> should be the default (null) <see cref="ByteString"/>
     /// when the caller did not request inline bytes or when the provider
-    /// cannot supply them; the Server surfaces
-    /// <see cref="StatusCodes.BadEncodingLimitsExceeded"/> if the payload
-    /// exceeds the clip endpoint's declared limit.
+    /// cannot supply them. If the payload exceeds the endpoint's limit, the
+    /// server omits it from the Method response and reports overflow on the
+    /// enabled inline publication variable.
     /// </remarks>
     /// <param name="ServiceResult">The provider's result.</param>
     /// <param name="Image">The image reference.</param>

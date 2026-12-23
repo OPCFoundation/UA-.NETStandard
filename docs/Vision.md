@@ -1032,9 +1032,11 @@ into a `VisionInlineClipState` enum so a caller can branch cleanly:
 | `Overflow` | `Bad_EncodingLimitsExceeded` | The last acquisition exceeded the effective inline size limit; §6.4 rule 3 requires no truncation |
 | `Faulted` | Other | The endpoint reported a different error |
 
-`GetClip` is always the safe path — it returns the by-reference
-descriptor, and returns the inline bytes as well when the caller passes
-`requestInline: true` and the still fits. `LatestClip` and
+`GetClip` returns the by-reference descriptor and includes bytes only when requested and
+the still fits the endpoint's cap. When the bytes do not fit, the successful method returns
+the descriptor without bytes; the enabled inline variable reports `Bad_EncodingLimitsExceeded`.
+Disabling inline publication does not prevent an otherwise eligible method response from
+including bytes, and does not suppress metadata. `LatestClip` and
 `LatestClipMetadata` are the "read the latest" variant of the same
 contract. Crucially, `LatestClipMetadata` remains readable even when
 `LatestClip` reports `Bad_NotSupported` — the metadata carries the URI,
@@ -1153,6 +1155,7 @@ NodeId does not prove those dependencies. OPC 40100 claims remain separate.
 | `CTT-VIS-Endpoint-Config-08`, `-09` | Direct dispatcher tests verify that `SelectEndpoint` validates both local endpoint references before calling the provider or changing either preferred pointer, including a local endpoint with no URI. |
 | `CTT-VIS-Media-Jpeg-02`, `-03` | The hosted test selects the registered JPEG endpoint through `GetClip`, fetches the returned URI over loopback HTTP, and checks the exact JPEG and digest. A controlled provider supplies the timestamp and retained-result fixtures; this does not qualify a deployment's media acquisition or retention. |
 | `CTT-VIS-Media-Jpeg-04` | `GetClipRejectsBothOrNeitherSelectorBeforeCallingProvider` verifies that the dispatcher refuses ambiguous selectors without invoking the provider. The by-reference regression also verifies that unrequested inline bytes are not returned. |
+| `CTT-VIS-Media-Inline-05`, `-09` | Direct tests distinguish an oversized method response from a published inline overflow, and verify that the variable enable switch does not control method delivery. Transport-specific limits and the full hosted procedures are not covered by these tests. |
 
 ## Using the client libraries
 
