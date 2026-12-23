@@ -623,9 +623,10 @@ namespace Opc.Ua.Gds.Tests
         [Property("Compliance", Cu + "SNKPR-020")]
         public async Task StartSigningRequestWithTooSmallKeyIsRejectedAsync()
         {
-            // A 128-bit RSA key cannot be generated; 512 bits is the smallest
-            // key the platform creates and is below every RSA certificate type.
-            using var rsa = RSA.Create(512);
+            // A 128-bit RSA key cannot be generated; 1024 bits is the smallest
+            // key every platform creates (macOS has no smaller one) and is below
+            // the 2048 bits the default RsaSha256 certificate type requires.
+            using var rsa = RSA.Create(1024);
             var request = new CertificateRequest(
                 "CN=Pull Compliance Weak Key", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
             var san = new SubjectAlternativeNameBuilder();
