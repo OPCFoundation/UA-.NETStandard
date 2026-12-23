@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.WebSockets;
@@ -827,6 +829,75 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
         }
 
         [Test]
+        public async Task ValidateWssBearerTokenAsyncPublishesItemsOverReadOnlyMetadataAsync()
+        {
+            var events = new JwtBearerEvents
+            {
+                OnTokenValidated = context =>
+                {
+                    context.HttpContext.Items["identity"] = "validated";
+                    return Task.CompletedTask;
+                }
+            };
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(events);
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "alice");
+            HttpContext context = CreateContext(requestScope.ServiceProvider, token);
+            var originalItems = new ReadOnlyDictionary<object, object?>(new Dictionary<object, object?>
+            {
+                ["correlation"] = "preserved"
+            });
+            context.Items = originalItems;
+
+            bool ok = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(context, token).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ok, Is.True);
+                Assert.That(context.Items["identity"], Is.EqualTo("validated"));
+                Assert.That(context.Items["correlation"], Is.EqualTo("preserved"));
+                Assert.That(context.Items.IsReadOnly, Is.True);
+                Assert.That(originalItems.ContainsKey("identity"), Is.False);
+            });
+        }
+
+        [Test]
+        public async Task ValidateWssBearerTokenAsyncLeavesRequestUnchangedWhenScopeDisposalFailsAsync()
+        {
+            var events = new JwtBearerEvents
+            {
+                OnTokenValidated = context =>
+                {
+                    _ = context.HttpContext.RequestServices.GetRequiredService<FailingAsyncDisposable>();
+                    context.HttpContext.Items["identity"] = "validated";
+                    return Task.CompletedTask;
+                }
+            };
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
+                events,
+                configureServices: services => services.AddScoped<FailingAsyncDisposable>());
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "alice");
+            HttpContext context = CreateContext(requestScope.ServiceProvider, token);
+            ClaimsPrincipal originalUser = context.User;
+            context.Request.Headers.Authorization = "Bearer original";
+            context.Items["identity"] = "original";
+
+            await Assert.ThatAsync(
+                () => WebApiHttpsStartupContributor.ValidateWssBearerTokenAsync(context, token),
+                Throws.TypeOf<InvalidOperationException>().With.Message.EqualTo(FailingAsyncDisposable.ErrorMessage))
+                .ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(context.User, Is.SameAs(originalUser));
+                Assert.That(context.Request.Headers.Authorization.ToString(), Is.EqualTo("Bearer original"));
+                Assert.That(context.Items["identity"], Is.EqualTo("original"));
+            });
+        }
+
+        [Test]
         public async Task ValidateWssBearerTokenAsyncRejectsSubstitutedJwtBearerHandlerAsync()
         {
             using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
@@ -1220,6 +1291,16 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             protected override Task<AuthenticateResult> HandleAuthenticateAsync()
             {
                 return Task.FromResult(AuthenticateResult.Fail("Rejected by the registered JWT handler."));
+            }
+        }
+
+        private sealed class FailingAsyncDisposable : IAsyncDisposable
+        {
+            public const string ErrorMessage = "Test scope disposal failed.";
+
+            public ValueTask DisposeAsync()
+            {
+                return ValueTask.FromException(new InvalidOperationException(ErrorMessage));
             }
         }
 

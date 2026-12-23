@@ -4,6 +4,7 @@
 #if NET8_0_OR_GREATER
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Linq;
 using System.Net.WebSockets;
 using System.Security.Claims;
@@ -383,29 +384,31 @@ namespace Opc.Ua.Bindings.WebApi
             // Authenticate in a fresh DI scope and HttpContext so a result cached
             // earlier by UseAuthentication() on the request's scoped
             // IAuthenticationHandlerProvider cannot mask or override accessToken.
+            DefaultHttpContext tokenContext;
+            ClaimsPrincipal? principal;
             AsyncServiceScope scope = context.RequestServices.CreateAsyncScope();
             await using (scope.ConfigureAwait(false))
             {
-                DefaultHttpContext tokenContext = CreateIsolatedTokenContext(
+                tokenContext = CreateIsolatedTokenContext(
                     context,
                     scope.ServiceProvider,
                     bearerAuthorization);
 
-                ClaimsPrincipal? principal = await AuthenticateIsolatedBearerAsync(
+                principal = await AuthenticateIsolatedBearerAsync(
                     tokenContext,
                     schemes,
                     bearerScheme,
                     accessToken).ConfigureAwait(false);
-                if (principal == null)
-                {
-                    return false;
-                }
-
-                PublishValidatedItems(context, tokenContext);
-                context.User = principal;
-                context.Request.Headers.Authorization = bearerAuthorization;
-                return true;
             }
+            if (principal == null)
+            {
+                return false;
+            }
+
+            PublishValidatedItems(context, tokenContext);
+            context.User = principal;
+            context.Request.Headers.Authorization = bearerAuthorization;
+            return true;
         }
 
         private static async Task<ClaimsPrincipal?> AuthenticateIsolatedBearerAsync(
@@ -483,6 +486,12 @@ namespace Opc.Ua.Bindings.WebApi
             }
 
             IDictionary<object, object?> items = context.Items;
+            if (items.IsReadOnly)
+            {
+                context.Items = new ReadOnlyDictionary<object, object?>(
+                    new Dictionary<object, object?>(validatedItems));
+                return;
+            }
             items.Clear();
             foreach (KeyValuePair<object, object?> item in validatedItems)
             {
