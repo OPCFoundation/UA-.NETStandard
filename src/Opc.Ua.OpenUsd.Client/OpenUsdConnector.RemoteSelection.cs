@@ -278,7 +278,8 @@ namespace Opc.Ua.OpenUsd.Client
                     continue;
                 }
                 BindingInfo binding = await ReadLiveBindingAsync(
-                    selected, properties, OpenUsdIntentProfile.UaToUsdTelemetry, ct).ConfigureAwait(false);
+                    selected, LocalRemoteId(declarations[i].NodeId), properties, OpenUsdIntentProfile.UaToUsdTelemetry,
+                    ct).ConfigureAwait(false);
                 selected.Bindings.Add(binding);
             }
             return selected;
