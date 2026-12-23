@@ -545,6 +545,9 @@ namespace Opc.Ua.SourceGeneration
                     public ITransportChannel TransportChannel => throw new NotSupportedException();
                     public IServiceMessageContext MessageContext => throw new NotSupportedException();
 
+                    protected ValueTask<IServiceResponse> SendServiceRequestAsync(
+                        IServiceRequest request, CancellationToken ct)
+                        => TransportChannel.SendRequestAsync(request, ct);
                     protected static void ValidateResponse(
                         ResponseHeader? header) {}
                     protected virtual void UpdateRequestHeader(
@@ -570,6 +573,7 @@ namespace Opc.Ua.SourceGeneration
                     protected ISessionClient Session { get; }
                     public NodeId ObjectId { get; }
                     protected ITelemetryContext Telemetry { get; }
+                    protected void EnsureTypedOutputsSupported() {}
                     protected ValueTask<ArrayOf<Variant>> CallMethodAsync(
                         NodeId methodId,
                         CancellationToken ct,
@@ -1393,6 +1397,7 @@ namespace Opc.Ua.SourceGeneration
                     protected ISessionClient Session { get; }
                     public NodeId ObjectId { get; }
                     protected ITelemetryContext Telemetry { get; }
+                    protected void EnsureTypedOutputsSupported() {}
                     protected System.Threading.Tasks.ValueTask<ArrayOf<Variant>> CallMethodAsync(
                         NodeId methodId,
                         System.Threading.CancellationToken ct,
