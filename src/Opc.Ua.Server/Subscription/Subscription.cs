@@ -129,8 +129,7 @@ namespace Opc.Ua.Server
             m_itemsToPublish = new LinkedList<IMonitoredItem>();
             m_itemsToTrigger = [];
 
-            // initialize diagnostics.
-            Diagnostics = new SubscriptionDiagnosticsDataType
+            m_diagnostics = new SubscriptionDiagnosticsRecorder(server, new SubscriptionDiagnosticsDataType
             {
                 SessionId = Session.Id,
                 SubscriptionId = Id,
@@ -161,14 +160,9 @@ namespace Opc.Ua.Server
                 DisabledMonitoredItemCount = 0,
                 MonitoringQueueOverflowCount = 0,
                 NextSequenceNumber = m_messageQueue.NextSequenceNumber
-            };
+            });
 
-            ServerSystemContext systemContext = m_server.DefaultSystemContext.Copy(session);
-
-            m_diagnosticsId = server.Diagnostics.CreateSubscriptionDiagnosticsAsync(
-                systemContext,
-                Diagnostics,
-                OnUpdateDiagnostics).AsTask().GetAwaiter().GetResult();
+            m_diagnostics.CreateNode(m_server.DefaultSystemContext.Copy(session));
 
             TraceState(LogLevel.Information, TraceStateId.Config, "CREATED");
         }
@@ -352,8 +346,7 @@ namespace Opc.Ua.Server
             m_itemsToPublish = new LinkedList<IMonitoredItem>();
             m_itemsToTrigger = [];
 
-            // initialize diagnostics.
-            Diagnostics = new SubscriptionDiagnosticsDataType
+            m_diagnostics = new SubscriptionDiagnosticsRecorder(server, new SubscriptionDiagnosticsDataType
             {
                 SubscriptionId = Id,
                 Priority = Priority,
@@ -383,14 +376,9 @@ namespace Opc.Ua.Server
                 DisabledMonitoredItemCount = 0,
                 MonitoringQueueOverflowCount = 0,
                 NextSequenceNumber = m_messageQueue.NextSequenceNumber
-            };
+            });
 
-            ServerSystemContext systemContext = m_server.DefaultSystemContext.Copy();
-
-            m_diagnosticsId = server.Diagnostics.CreateSubscriptionDiagnosticsAsync(
-                systemContext,
-                Diagnostics,
-                OnUpdateDiagnostics).AsTask().GetAwaiter().GetResult();
+            m_diagnostics.CreateNode(m_server.DefaultSystemContext.Copy());
 
             TraceState(LogLevel.Information, TraceStateId.Config, "RESTORED");
         }
@@ -494,16 +482,7 @@ namespace Opc.Ua.Server
         /// <exception cref="ArgumentNullException">Thrown if update is null.</exception>
         internal void UpdateDiagnostics(Action<SubscriptionDiagnosticsDataType> update)
         {
-            if (update == null)
-            {
-                throw new ArgumentNullException(nameof(update));
-            }
-
-            lock (m_diagnosticsLock)
-            {
-                update.Invoke(Diagnostics);
-                MarkDiagnosticsDirty();
-            }
+            m_diagnostics.Update(update);
         }
 
         /// <summary>
@@ -520,33 +499,13 @@ namespace Opc.Ua.Server
         public TResult ReadDiagnostics<TResult>(
             Func<SubscriptionDiagnosticsDataType, TResult> read)
         {
-            if (read == null)
-            {
-                throw new ArgumentNullException(nameof(read));
-            }
-
-            lock (m_diagnosticsLock)
-            {
-                return read.Invoke(Diagnostics);
-            }
-        }
-
-        /// <summary>
-        /// Marks the diagnostic nodes dirty so the next scan refreshes them.
-        /// </summary>
-        /// <remarks>
-        /// Must be called with <c>m_diagnosticsLock</c> held. Sets a flag consumed by the
-        /// read paths and the periodic scan timer; it does not perform a scan.
-        /// </remarks>
-        private void MarkDiagnosticsDirty()
-        {
-            m_server?.TryGetDiagnostics()?.ForceDiagnosticsScan();
+            return m_diagnostics.Read(read);
         }
 
         /// <summary>
         /// Gets the current diagnostics for the subscription.
         /// </summary>
-        public SubscriptionDiagnosticsDataType Diagnostics { get; }
+        public SubscriptionDiagnosticsDataType Diagnostics => m_diagnostics.Diagnostics;
 
         /// <summary>
         /// The publishing rate for the subscription.
@@ -993,12 +952,7 @@ namespace Opc.Ua.Server
                 m_logger.DeleteItemsForSubscriptionFailed(e);
             }
 
-            if (!m_diagnosticsId.IsNull)
-            {
-                ServerSystemContext systemContext = m_server.DefaultSystemContext.Copy(Session);
-                await m_server.Diagnostics.DeleteSubscriptionDiagnosticsAsync(
-                    systemContext, m_diagnosticsId, CancellationToken.None).ConfigureAwait(false);
-            }
+            await m_diagnostics.DeleteNodeAsync(Session).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -1080,15 +1034,7 @@ namespace Opc.Ua.Server
                 bool enteredLate = m_waitingForPublish && !m_isLate;
                 m_isLate = m_waitingForPublish;
 
-                lock (m_diagnosticsLock)
-                {
-                    if (enteredLate)
-                    {
-                        Diagnostics.LatePublishRequestCount++;
-                    }
-                    Diagnostics.CurrentLifetimeCount = m_lifetimeCounter;
-                    MarkDiagnosticsDirty();
-                }
+                m_diagnostics.RecordPublishTimerExpired(m_lifetimeCounter, enteredLate);
 
                 if (m_lifetimeCounter >= m_maxLifetimeCount)
                 {
@@ -1099,11 +1045,7 @@ namespace Opc.Ua.Server
                 // increment keep alive counter.
                 m_keepAliveCounter++;
 
-                lock (m_diagnosticsLock)
-                {
-                    Diagnostics.CurrentKeepAliveCount = m_keepAliveCounter;
-                    MarkDiagnosticsDirty();
-                }
+                m_diagnostics.SetKeepAliveCount(m_keepAliveCounter);
 
                 // check for monitored items.
                 if (m_publishingEnabled && Session != null)
@@ -1991,16 +1933,10 @@ namespace Opc.Ua.Server
                     });
                 }
 
-                if (m_subscription.m_server.TryGetDiagnostics() is ServerDiagnosticsService serverDiagnostics)
-                {
-                    serverDiagnostics.RelinkSubscriptionDiagnostics(
-                        m_subscription.m_diagnosticsId,
-                        m_sourceSession?.Id ?? default,
-                        m_destinationSession.Id);
-                }
-
-                m_subscription.UpdateDiagnostics(
-                    diagnostics => diagnostics.SessionId = m_destinationSession.Id);
+                m_subscription.m_diagnostics.RelinkNode(
+                    m_sourceSession?.Id ?? default,
+                    m_destinationSession.Id);
+                m_subscription.m_diagnostics.SetSession(m_destinationSession.Id);
             }
 
             /// <summary>
@@ -2038,16 +1974,10 @@ namespace Opc.Ua.Server
                         }
                     }
 
-                    if (m_subscription.m_server.TryGetDiagnostics() is ServerDiagnosticsService serverDiagnostics)
-                    {
-                        serverDiagnostics.RelinkSubscriptionDiagnostics(
-                            m_subscription.m_diagnosticsId,
-                            m_destinationSession.Id,
-                            m_sourceSession?.Id ?? default);
-                    }
-
-                    m_subscription.UpdateDiagnostics(
-                        diagnostics => diagnostics.SessionId = m_sourceSession?.Id ?? default);
+                    m_subscription.m_diagnostics.RelinkNode(
+                        m_destinationSession.Id,
+                        m_sourceSession?.Id ?? default);
+                    m_subscription.m_diagnostics.SetSession(m_sourceSession?.Id ?? default);
                 }
                 catch (Exception error)
                 {
@@ -2152,11 +2082,7 @@ namespace Opc.Ua.Server
                 }
             }
 
-            lock (m_diagnosticsLock)
-            {
-                Diagnostics.SessionId = sourceSession?.Id ?? default;
-                MarkDiagnosticsDirty();
-            }
+            m_diagnostics.SetSession(sourceSession?.Id ?? default);
             return true;
         }
 
@@ -2193,24 +2119,16 @@ namespace Opc.Ua.Server
                 {
                     m_savedOwnerIdentity = closingSession.EffectiveIdentity;
                     UpdateOwnerIdentity(closingSession);
-                    if (!m_diagnosticsId.IsNull &&
-                        m_server.TryGetDiagnostics() is ServerDiagnosticsService serverDiagnostics)
+                    if (!m_diagnostics.NodeId.IsNull)
                     {
-                        serverDiagnostics.RelinkSubscriptionDiagnostics(
-                            m_diagnosticsId,
-                            closingSession.Id,
-                            default);
+                        m_diagnostics.RelinkNode(closingSession.Id, default);
                     }
                     Session = null!;
                     EndValuePublications();
                 });
             }
 
-            lock (m_diagnosticsLock)
-            {
-                Diagnostics.SessionId = default;
-                MarkDiagnosticsDirty();
-            }
+            m_diagnostics.SetSession(default);
             return true;
         }
 
@@ -2220,12 +2138,7 @@ namespace Opc.Ua.Server
         private void ResetKeepaliveCount()
         {
             m_keepAliveCounter = 0;
-
-            lock (m_diagnosticsLock)
-            {
-                Diagnostics.CurrentKeepAliveCount = 0;
-                MarkDiagnosticsDirty();
-            }
+            m_diagnostics.SetKeepAliveCount(0);
         }
 
         /// <summary>
@@ -2234,12 +2147,7 @@ namespace Opc.Ua.Server
         private void ResetLifetimeCount()
         {
             m_lifetimeCounter = 0;
-
-            lock (m_diagnosticsLock)
-            {
-                Diagnostics.CurrentLifetimeCount = 0;
-                MarkDiagnosticsDirty();
-            }
+            m_diagnostics.SetLifetimeCount(0);
         }
 
         private void UpdateOwnerIdentity(ISession session)
@@ -2277,11 +2185,7 @@ namespace Opc.Ua.Server
                 {
                     MonitoredItemBinding.Find(item.Value)?.EnsureNotificationAuthorization();
                 }
-                lock (m_diagnosticsLock)
-                {
-                    Diagnostics.UnacknowledgedMessageCount = 0;
-                    MarkDiagnosticsDirty();
-                }
+                m_diagnostics.SetUnacknowledgedMessageCount(0);
             }
             m_notificationSession = session;
             m_notificationAuthorization = authorization;
@@ -2341,11 +2245,7 @@ namespace Opc.Ua.Server
         /// </summary>
         void ISubscriptionPublishPipeline.QueueOverflowHandler()
         {
-            lock (m_diagnosticsLock)
-            {
-                Diagnostics.MonitoringQueueOverflowCount++;
-                MarkDiagnosticsDirty();
-            }
+            m_diagnostics.RecordQueueOverflow();
         }
 
         /// <summary>
@@ -2354,11 +2254,7 @@ namespace Opc.Ua.Server
         /// </summary>
         void ISubscriptionPublishPipeline.EventQueueOverflowHandler()
         {
-            lock (m_diagnosticsLock)
-            {
-                Diagnostics.EventQueueOverflowCount++;
-                MarkDiagnosticsDirty();
-            }
+            m_diagnostics.RecordEventQueueOverflow();
         }
 
         /// <summary>
@@ -2439,12 +2335,7 @@ namespace Opc.Ua.Server
 
                 try
                 {
-                    // update diagnostics.
-                    lock (m_diagnosticsLock)
-                    {
-                        Diagnostics.PublishRequestCount++;
-                        MarkDiagnosticsDirty();
-                    }
+                    m_diagnostics.RecordPublishRequest();
 
                     (message, availableSequenceNumbers, moreNotifications, lease) = ExecuteNotificationOperation(() =>
                     {
@@ -2462,11 +2353,7 @@ namespace Opc.Ua.Server
                         return (result, available, more, messageLease);
                     });
 
-                    lock (m_diagnosticsLock)
-                    {
-                        Diagnostics.UnacknowledgedMessageCount = (uint)availableSequenceNumbers.Count;
-                        MarkDiagnosticsDirty();
-                    }
+                    m_diagnostics.SetUnacknowledgedMessageCount((uint)availableSequenceNumbers.Count);
                 }
                 finally
                 {
@@ -2500,11 +2387,7 @@ namespace Opc.Ua.Server
                 message.SequenceNumber = m_messageQueue.AssignSequenceNumber();
                 message.PublishTime = DateTimeUtc.Now;
 
-                lock (m_diagnosticsLock)
-                {
-                    Diagnostics.NextSequenceNumber = m_messageQueue.NextSequenceNumber;
-                    MarkDiagnosticsDirty();
-                }
+                m_diagnostics.SetNextSequenceNumber(m_messageQueue.NextSequenceNumber);
 
                 var notification = (StatusChangeNotification)StatusChangeNotificationActivator.Instance.CreateInstance();
                 notification.Status = StatusCodes.BadTimeout;
@@ -2527,11 +2410,7 @@ namespace Opc.Ua.Server
                 message.SequenceNumber = m_messageQueue.AssignSequenceNumber();
                 message.PublishTime = DateTimeUtc.Now;
 
-                lock (m_diagnosticsLock)
-                {
-                    Diagnostics.NextSequenceNumber = m_messageQueue.NextSequenceNumber;
-                    MarkDiagnosticsDirty();
-                }
+                m_diagnostics.SetNextSequenceNumber(m_messageQueue.NextSequenceNumber);
 
                 var notification = (StatusChangeNotification)StatusChangeNotificationActivator.Instance.CreateInstance();
                 notification.Status = StatusCodes.GoodSubscriptionTransferred;
@@ -2704,15 +2583,10 @@ namespace Opc.Ua.Server
                         messages.Add(message);
                         rentedItemArrays.Add(rentedItems);
 
-                        lock (m_diagnosticsLock)
-                        {
-                            Diagnostics.DataChangeNotificationsCount += (uint)(dataChangeCount -
-                                datachanges.Count);
-                            Diagnostics.EventNotificationsCount += (uint)(eventCount -
-                                events.Count);
-                            Diagnostics.NotificationsCount += (uint)notificationCount;
-                            MarkDiagnosticsDirty();
-                        }
+                        m_diagnostics.RecordNotifications(
+                            (uint)(dataChangeCount - datachanges.Count),
+                            (uint)(eventCount - events.Count),
+                            (uint)notificationCount);
                     }
 
                     current = next;
@@ -2736,14 +2610,10 @@ namespace Opc.Ua.Server
                     messages.Add(message);
                     rentedItemArrays.Add(rentedItems);
 
-                    lock (m_diagnosticsLock)
-                    {
-                        Diagnostics.DataChangeNotificationsCount += (uint)(dataChangeCount -
-                            datachanges.Count);
-                        Diagnostics.EventNotificationsCount += (uint)(eventCount - events.Count);
-                        Diagnostics.NotificationsCount += (uint)notificationCount;
-                        MarkDiagnosticsDirty();
-                    }
+                    m_diagnostics.RecordNotifications(
+                        (uint)(dataChangeCount - datachanges.Count),
+                        (uint)(eventCount - events.Count),
+                        (uint)notificationCount);
                 }
 
                 // check for missing notifications.
@@ -2809,11 +2679,7 @@ namespace Opc.Ua.Server
                 // were discarded before the client acknowledged them (Part 5
                 // SubscriptionDiagnosticsDataType). The UnacknowledgedMessageCount is recomputed
                 // from the queue by Publish.
-                lock (m_diagnosticsLock)
-                {
-                    Diagnostics.DiscardedMessageCount += discardedMessageCount;
-                    MarkDiagnosticsDirty();
-                }
+                m_diagnostics.RecordDiscardedMessages(discardedMessageCount);
             }
 
             m_waitingForPublish = moreNotifications;
@@ -2858,11 +2724,7 @@ namespace Opc.Ua.Server
             message.SequenceNumber = m_messageQueue.AssignSequenceNumber();
             message.PublishTime = DateTimeUtc.Now;
 
-            lock (m_diagnosticsLock)
-            {
-                Diagnostics.NextSequenceNumber = m_messageQueue.NextSequenceNumber;
-                MarkDiagnosticsDirty();
-            }
+            m_diagnostics.SetNextSequenceNumber(m_messageQueue.NextSequenceNumber);
 
             uint notificationLimit = m_maxNotificationsPerPublish == 0
                 ? uint.MaxValue
@@ -2968,12 +2830,7 @@ namespace Opc.Ua.Server
             VerifySession(context);
             ResetLifetimeCount();
 
-            lock (m_diagnosticsLock)
-            {
-                Diagnostics.RepublishRequestCount++;
-                Diagnostics.RepublishMessageRequestCount++;
-                MarkDiagnosticsDirty();
-            }
+            m_diagnostics.RecordRepublishRequest();
 
             if (!NotificationAuthorization.IsCurrent(Session, context.NotificationAuthorization))
             {
@@ -2988,11 +2845,7 @@ namespace Opc.Ua.Server
                     EnsureNotificationAuthorization();
                     throw new ServiceResultException(StatusCodes.BadMessageNotAvailable);
                 }
-                lock (m_diagnosticsLock)
-                {
-                    Diagnostics.RepublishMessageCount++;
-                    MarkDiagnosticsDirty();
-                }
+                m_diagnostics.RecordRepublishedMessage();
 
                 return sentMessage;
             }
@@ -3042,17 +2895,12 @@ namespace Opc.Ua.Server
                 // update priority.
                 Priority = priority;
 
-                // update diagnostics
-                lock (m_diagnosticsLock)
-                {
-                    Diagnostics.ModifyCount++;
-                    Diagnostics.PublishingInterval = m_publishingInterval;
-                    Diagnostics.MaxKeepAliveCount = m_maxKeepAliveCount;
-                    Diagnostics.MaxLifetimeCount = m_maxLifetimeCount;
-                    Diagnostics.Priority = Priority;
-                    Diagnostics.MaxNotificationsPerPublish = m_maxNotificationsPerPublish;
-                    MarkDiagnosticsDirty();
-                }
+                m_diagnostics.RecordModified(
+                    m_publishingInterval,
+                    m_maxKeepAliveCount,
+                    m_maxLifetimeCount,
+                    m_maxNotificationsPerPublish,
+                    priority);
 
                 TraceState(LogLevel.Information, TraceStateId.Config, "MODIFIED");
             }
@@ -3077,22 +2925,7 @@ namespace Opc.Ua.Server
                 if (publishingEnabled != m_publishingEnabled)
                 {
                     m_publishingEnabled = publishingEnabled;
-
-                    // update diagnostics
-                    lock (m_diagnosticsLock)
-                    {
-                        Diagnostics.PublishingEnabled = m_publishingEnabled;
-
-                        if (m_publishingEnabled)
-                        {
-                            Diagnostics.EnableCount++;
-                        }
-                        else
-                        {
-                            Diagnostics.DisableCount++;
-                        }
-                        MarkDiagnosticsDirty();
-                    }
+                    m_diagnostics.RecordPublishingMode(publishingEnabled);
                 }
 
                 TraceState(
@@ -3442,9 +3275,7 @@ namespace Opc.Ua.Server
                                     result.FilterResult = new ExtensionObject(filterResults[ii]);
                                 }
 
-                                AddItemToSamplingInterval(
-                                    result.RevisedSamplingInterval,
-                                    itemsToCreate[ii].MonitoringMode);
+                                m_diagnostics.RecordItemAdded(itemsToCreate[ii].MonitoringMode);
                             }
                         }
 
@@ -3530,81 +3361,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Adds an item to the sampling interval.
-        /// </summary>
-        private void AddItemToSamplingInterval(
-            double samplingInterval,
-            MonitoringMode monitoringMode)
-        {
-            // update diagnostics
-            lock (m_diagnosticsLock)
-            {
-                if (monitoringMode == MonitoringMode.Disabled)
-                {
-                    Diagnostics.DisabledMonitoredItemCount++;
-                }
-                Diagnostics.MonitoredItemCount++;
-                MarkDiagnosticsDirty();
-            }
-        }
-
-        /// <summary>
-        /// Adds an item to the sampling interval.
-        /// </summary>
-        private static void ModifyItemSamplingInterval(
-            double oldInterval,
-            double newInterval,
-            MonitoringMode monitoringMode)
-        {
-            // TBD
-        }
-
-        /// <summary>
-        /// Removes an item from the sampling interval.
-        /// </summary>
-        private void RemoveItemToSamplingInterval(
-            double samplingInterval,
-            MonitoringMode monitoringMode)
-        {
-            // update diagnostics
-            lock (m_diagnosticsLock)
-            {
-                if (monitoringMode == MonitoringMode.Disabled)
-                {
-                    Diagnostics.DisabledMonitoredItemCount--;
-                }
-                Diagnostics.MonitoredItemCount--;
-                MarkDiagnosticsDirty();
-            }
-        }
-
-        /// <summary>
-        /// Changes the monitoring mode for an item.
-        /// </summary>
-        private void ModifyItemMonitoringMode(
-            double samplingInterval,
-            MonitoringMode oldMode,
-            MonitoringMode newMode)
-        {
-            if (newMode != oldMode)
-            {
-                // update diagnostics
-                lock (m_diagnosticsLock)
-                {
-                    if (newMode == MonitoringMode.Disabled)
-                    {
-                        Diagnostics.DisabledMonitoredItemCount++;
-                    }
-                    else if (oldMode == MonitoringMode.Disabled)
-                    {
-                        Diagnostics.DisabledMonitoredItemCount--;
-                    }
-                    MarkDiagnosticsDirty();
-                }
-            }
-        }
-
-        /// <summary>
         /// Modifies monitored items in a subscription.
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="context"/> is <c>null</c>.</exception>
@@ -3636,7 +3392,6 @@ namespace Opc.Ua.Server
             var monitoredItems = new List<IMonitoredItem>(count);
             var errors = new List<ServiceResult>(count);
             var filterResults = new List<MonitoringFilterResult>(count);
-            double[] originalSamplingIntervals = new double[count];
 
             bool validItems = false;
 
@@ -3676,7 +3431,6 @@ namespace Opc.Ua.Server
 
                     IMonitoredItem monitoredItem = node.Value;
                     monitoredItems.Add(monitoredItem);
-                    originalSamplingIntervals[ii] = monitoredItem.SamplingInterval;
 
                     errors.Add(null!);
                     validItems = true;
@@ -3728,14 +3482,8 @@ namespace Opc.Ua.Server
                         result.StatusCode = error.StatusCode;
                     }
 
-                    // update diagnostics.
                     if (ServiceResult.IsGood(error))
                     {
-                        ModifyItemSamplingInterval(
-                            originalSamplingIntervals[ii],
-                            result.RevisedSamplingInterval,
-                            monitoredItems[ii].MonitoringMode);
-
                         // a new filter or sampling interval can change when the item is ready.
                         MarkReadyCandidate(monitoredItems[ii]);
                     }
@@ -3823,7 +3571,6 @@ namespace Opc.Ua.Server
             // build list of items to modify.
             var monitoredItems = new List<IMonitoredItem>(count);
             var errors = new List<ServiceResult>(count);
-            double[] originalSamplingIntervals = new double[count];
             var originalMonitoringModes = new MonitoringMode[count];
 
             bool validItems = false;
@@ -3876,7 +3623,6 @@ namespace Opc.Ua.Server
 
                     node.List?.Remove(node);
 
-                    originalSamplingIntervals[ii] = monitoredItem.SamplingInterval;
                     originalMonitoringModes[ii] = monitoredItem.MonitoringMode;
 
                     errors.Add(null!);
@@ -3935,9 +3681,7 @@ namespace Opc.Ua.Server
                     // item is gone and must no longer be counted.
                     if (monitoredItems[ii] != null)
                     {
-                        RemoveItemToSamplingInterval(
-                            originalSamplingIntervals[ii],
-                            originalMonitoringModes[ii]);
+                        m_diagnostics.RecordItemRemoved(originalMonitoringModes[ii]);
                     }
 
                     if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0 &&
@@ -4082,8 +3826,7 @@ namespace Opc.Ua.Server
                     // update diagnostics.
                     if (ServiceResult.IsGood(error))
                     {
-                        ModifyItemMonitoringMode(
-                            monitoredItems[ii].SamplingInterval,
+                        m_diagnostics.RecordMonitoringModeChanged(
                             originalMonitoringModes[ii],
                             monitoringMode);
 
@@ -4279,7 +4022,7 @@ namespace Opc.Ua.Server
 
                 e.Initialize(systemContext, null, EventSeverity.Low, new LocalizedText(message));
 
-                e.SetChildValue(systemContext, BrowseNames.SourceNode, m_diagnosticsId, false);
+                e.SetChildValue(systemContext, BrowseNames.SourceNode, m_diagnostics.NodeId, false);
                 e.SetChildValue(
                     systemContext,
                     BrowseNames.SourceName,
@@ -4344,7 +4087,7 @@ namespace Opc.Ua.Server
 
                     e.Initialize(systemContext, null, EventSeverity.Low, new LocalizedText(message));
 
-                    e.SetChildValue(systemContext, BrowseNames.SourceNode, m_diagnosticsId, false);
+                    e.SetChildValue(systemContext, BrowseNames.SourceNode, m_diagnostics.NodeId, false);
                     e.SetChildValue(
                         systemContext,
                         BrowseNames.SourceName,
@@ -4404,13 +4147,7 @@ namespace Opc.Ua.Server
                     uint.MaxValue,
                     Math.Max(maxLifetimeCount, minimumLifetimeCount));
 
-                // update diagnostics
-                lock (m_diagnosticsLock)
-                {
-                    Diagnostics.ModifyCount++;
-                    Diagnostics.MaxLifetimeCount = m_maxLifetimeCount;
-                    MarkDiagnosticsDirty();
-                }
+                m_diagnostics.RecordDurable(m_maxLifetimeCount);
 
                 TraceState(LogLevel.Information, TraceStateId.Config, "SET DURABLE");
 
@@ -4545,36 +4282,12 @@ namespace Opc.Ua.Server
                         m_monitoredItems.Add(monitoredItem.Id, node);
                         OnMonitoredItemAdded(monitoredItem);
 
-                        // update sampling interval diagnostics.
-                        AddItemToSamplingInterval(
-                            monitoredItem.SamplingInterval,
-                            monitoredItem.MonitoringMode);
+                        m_diagnostics.RecordItemAdded(monitoredItem.MonitoringMode);
                     }
                 }
             }
 
             TraceState(LogLevel.Information, TraceStateId.Items, "ITEMS RESTORED");
-        }
-
-        /// <summary>
-        /// Returns a copy of the current diagnostics.
-        /// </summary>
-        /// <remarks>
-        /// <c>copy: true</c> is what makes it a copy: the default overload wraps the live
-        /// structure without copying it, so the caller would read the fields after the lock
-        /// was released and see them change under it.
-        /// </remarks>
-        private ServiceResult OnUpdateDiagnostics(
-            ISystemContext context,
-            NodeState node,
-            ref Variant value)
-        {
-            lock (m_diagnosticsLock)
-            {
-                value = Variant.FromStructure(Diagnostics, copy: true);
-            }
-
-            return ServiceResult.Good;
         }
 
         /// <summary>
@@ -4713,13 +4426,7 @@ namespace Opc.Ua.Server
         }
 
         private readonly Lock m_lock = new();
-
-        /// <summary>
-        /// Guards the subscription diagnostics. Never exposed: callers reach the
-        /// diagnostics through <see cref="UpdateDiagnostics"/> and
-        /// <see cref="ReadDiagnostics{TResult}"/>.
-        /// </summary>
-        private readonly Lock m_diagnosticsLock = new();
+        private readonly SubscriptionDiagnosticsRecorder m_diagnostics;
         private readonly IServerInternal m_server;
         private readonly TimeProvider m_timeProvider;
         private IUserIdentity? m_savedOwnerIdentity;
@@ -4762,7 +4469,6 @@ namespace Opc.Ua.Server
         private bool m_recheckReadyCandidates;
         private int m_readinessInvalidated;
         private int m_signalingItemCount;
-        private readonly NodeId m_diagnosticsId;
         private bool m_refreshInProgress;
         private bool m_expired;
         private bool m_transferInProgress;
