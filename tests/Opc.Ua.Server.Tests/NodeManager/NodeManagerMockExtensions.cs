@@ -134,6 +134,60 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// Sets up Browse with a handler that is called for each routed node. It adds references
+        /// to the list, which has those already on the page, and returns the continuation point
+        /// when the node has more references or <c>null</c> when it has none.
+        /// </summary>
+        public static void SetupBrowse(
+            this Mock<IAsyncNodeManager> mock,
+            Func<OperationContext, ContinuationPoint, IList<ReferenceDescription>,
+                CancellationToken, ValueTask<ContinuationPoint?>> handler)
+        {
+            mock.Setup(value => value.BrowseAsync(
+                    It.IsAny<OperationContext>(),
+                    It.IsAny<ReadOnlyMemory<BrowseOperation>>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns(async (OperationContext context,
+                    ReadOnlyMemory<BrowseOperation> operations,
+                    CancellationToken cancellationToken) =>
+                {
+                    for (int ii = 0; ii < operations.Length; ii++)
+                    {
+                        BrowseOperation operation = operations.Span[ii];
+                        int initial = operation.ReferenceCount;
+                        var references = new List<ReferenceDescription>();
+                        for (int jj = 0; jj < initial; jj++)
+                        {
+                            references.Add(null!);
+                        }
+                        ContinuationPoint? next = await handler(
+                            context, operation.ContinuationPoint, references, cancellationToken)
+                            .ConfigureAwait(false);
+                        for (int jj = initial; jj < references.Count; jj++)
+                        {
+                            operation.AddReference(references[jj]);
+                        }
+                        if (next == null)
+                        {
+                            operation.Complete();
+                        }
+                        else
+                        {
+                            operation.Suspend();
+                        }
+                    }
+                });
+        }
+
+        /// <summary>
+        /// Sets up Browse to fail with an exception.
+        /// </summary>
+        public static void SetupBrowseFailure(this Mock<IAsyncNodeManager> mock, Exception exception)
+        {
+            mock.SetupBrowse((_, _, _, _) => throw exception);
+        }
+
+        /// <summary>
         /// Sets up CreateMonitoredItems with a handler.
         /// </summary>
         public static void SetupCreateMonitoredItems(

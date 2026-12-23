@@ -273,31 +273,43 @@ namespace Opc.Ua.Server
     public interface IBrowseAsyncNodeManager
     {
         /// <summary>
-        /// Returns the set of references that meet the filter criteria.
+        /// Returns the references of nodes owned by this node manager.
         /// </summary>
-        /// <param name="context">The context to used when processing the request.</param>
-        /// <param name="continuationPoint">The continuation point that stores the state of the Browse operation.</param>
-        /// <param name="references">The list of references that meet the filter criteria.</param>
-        /// <param name="cancellationToken">The cancellation token</param>
         /// <remarks>
-        /// Called per node to browse: the dispatcher resolves the handle of the node first.
-        /// NodeManagers will likely have references to other NodeManagers which means they will not be able
-        /// to apply the NodeClassMask or fill in the attributes for the target Node. In these cases the
-        /// NodeManager must return a ReferenceDescription with the NodeId and ReferenceTypeId set. The caller will
-        /// be responsible for filling in the target attributes.
-        /// The references parameter may already contain references when the method is called. The implementer must
-        /// include these references when calculating whether a continuation point must be returned.
-        /// Dispose a consumed or replaced continuation point before returning null or its replacement.
-        /// On failure, leave disposal to the dispatcher. On successful paging, the dispatcher transfers ownership
-        /// to the session's continuation-point store.
+        /// <para>
+        /// Every node passed is owned by this node manager: the dispatcher routes the request
+        /// before any node manager is called, checks the Browse permission of the nodes, and
+        /// never passes the nodes of other node managers. For every operation the node manager
+        /// adds the references that match the parameters of
+        /// <see cref="BrowseOperation.ContinuationPoint"/> until
+        /// <see cref="BrowseOperation.IsPageFull"/>, and reports
+        /// <see cref="BrowseOperation.Complete"/>, <see cref="BrowseOperation.Suspend"/> or
+        /// <see cref="BrowseOperation.SetError"/>. An operation without an outcome is answered
+        /// with <see cref="StatusCodes.BadNodeIdUnknown"/>.
+        /// </para>
+        /// <para>
+        /// A node manager cannot apply the node class filter to the nodes of other node
+        /// managers or fill in their attributes. It adds the reference with the NodeId and the
+        /// reference type and sets <see cref="ReferenceDescription.Unfiltered"/>; the dispatcher
+        /// fills in the target attributes and drops the reference when the filter does not
+        /// match. When that leaves room on the page of a suspended node, the node manager is
+        /// called again for it.
+        /// </para>
+        /// <para>
+        /// The dispatcher owns the continuation points: it saves them in the session, passes
+        /// them again for a BrowseNext, and disposes them. It may call other node managers for
+        /// the same request concurrently, but never this node manager twice at the same time
+        /// for one request. The operations are valid until the returned task completes; read
+        /// <c>operations.Span[i]</c> again after an await (a span cannot cross an await, the
+        /// operation struct can).
+        /// </para>
         /// </remarks>
-        /// <returns>The continuation point that stores the state of the Browse operation or null if there are no more references to return.</returns>
-        /// <exception cref="ArgumentNullException">Thrown if the context, continuationPoint or references parameters are null.</exception>
-        /// <exception cref="ServiceResultException">Thrown if an error occurs during processing.</exception>
-        ValueTask<ContinuationPoint?> BrowseAsync(
+        /// <param name="context">The context of the request.</param>
+        /// <param name="operations">The nodes to browse that are owned by this node manager.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        ValueTask BrowseAsync(
             OperationContext context,
-            ContinuationPoint continuationPoint,
-            IList<ReferenceDescription> references,
+            ReadOnlyMemory<BrowseOperation> operations,
             CancellationToken cancellationToken = default);
     }
 

@@ -52,6 +52,54 @@ namespace Opc.Ua.Server.TestFramework
         }
 
         /// <summary>
+        /// Browses the node of the continuation point with the node manager.
+        /// </summary>
+        /// <param name="manager">The node manager.</param>
+        /// <param name="context">The operation context.</param>
+        /// <param name="continuationPoint">The browse parameters and the position of the browse.</param>
+        /// <param name="references">The references of the page, which the new ones are added to.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>
+        /// The continuation point when the node has more references; <c>null</c> when it has
+        /// none, and the continuation point is then disposed as the dispatcher does.
+        /// </returns>
+        /// <exception cref="ServiceResultException">The node manager failed the operation.</exception>
+        public static async ValueTask<ContinuationPoint?> BrowseAsync(
+            this IAsyncNodeManager manager,
+            OperationContext context,
+            ContinuationPoint continuationPoint,
+            IList<ReferenceDescription> references,
+            CancellationToken cancellationToken = default)
+        {
+            var page = new BrowsePage(0) { Point = continuationPoint };
+            foreach (ReferenceDescription reference in references)
+            {
+                page.Add(reference);
+            }
+            int initial = page.ReferenceCount;
+            await manager.BrowseAsync(
+                context, new BrowseOperation[] { new(page) }, cancellationToken).ConfigureAwait(false);
+            if (page.State == BrowsePageState.Untouched)
+            {
+                throw new ServiceResultException(StatusCodes.BadNodeIdUnknown);
+            }
+            if (page.State == BrowsePageState.Failed)
+            {
+                throw new ServiceResultException(page.Error);
+            }
+            for (int ii = initial; ii < page.ReferenceCount; ii++)
+            {
+                references.Add(page.References![ii]);
+            }
+            if (page.State == BrowsePageState.Suspended)
+            {
+                return continuationPoint;
+            }
+            continuationPoint.Dispose();
+            return null;
+        }
+
+        /// <summary>
         /// Writes the nodes with the node manager.
         /// </summary>
         public static async ValueTask WriteAsync(

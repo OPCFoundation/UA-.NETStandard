@@ -20,7 +20,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
     [TestFixture]
     [Category("NodeManager")]
     [Parallelizable(ParallelScope.All)]
-    public sealed class RouteOnceDispatchTests
+    public sealed partial class RouteOnceDispatchTests
     {
         // the expected arrays are test data, created once per test.
 #pragma warning disable CA1861
@@ -479,7 +479,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// A master node manager with three fake node managers, each owning the nodes of its
         /// namespace.
         /// </summary>
-        private sealed class Harness : IDisposable
+        private sealed partial class Harness : IDisposable
         {
             public const string Unknown = "unknown";
             public const string LeftAlone = "left-alone";
@@ -619,7 +619,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// answers every operation except <see cref="Harness.LeftAlone"/> with its tag, and
         /// records the request indexes of the operations of every call.
         /// </summary>
-        private sealed class FakeOwner
+        private sealed partial class FakeOwner
         {
             public static readonly NodeId Role = ObjectIds.WellKnownRole_Operator;
 
@@ -691,6 +691,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     .Returns((OperationContext _, uint _, double _, TimestampsToReturn _,
                         ReadOnlyMemory<MonitoredItemCreateOperation> operations, bool _, MonitoredItemIdFactory _,
                         CancellationToken _) => new ValueTask(CreateAsync(operations)));
+                SetupBrowse();
             }
 
             public string Tag { get; }
@@ -731,13 +732,19 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             private static NodeMetadata? Metadata(NodeId nodeId)
             {
-                PermissionType permissions = Name(nodeId).Equals(Harness.Denied, StringComparison.Ordinal)
-                    ? PermissionType.Browse
-                    : PermissionType.Browse | PermissionType.Read | PermissionType.Write |
-                        PermissionType.ReadHistory | PermissionType.Call;
+                PermissionType permissions = Name(nodeId) switch
+                {
+                    Harness.Denied => PermissionType.Browse,
+                    Harness.NoBrowse => PermissionType.Read,
+                    _ => PermissionType.Browse | PermissionType.Read | PermissionType.Write |
+                        PermissionType.ReadHistory | PermissionType.Call
+                };
                 return new NodeMetadata(new NodeHandle { NodeId = nodeId }, nodeId)
                 {
-                    NodeClass = NodeClass.Variable,
+                    NodeClass = Name(nodeId).StartsWith(ObjectPrefix, StringComparison.Ordinal)
+                        ? NodeClass.Object
+                        : NodeClass.Variable,
+                    BrowseName = new QualifiedName(Name(nodeId), nodeId.NamespaceIndex),
                     AccessLevel = (byte)(AccessLevels.CurrentReadOrWrite | AccessLevels.HistoryRead),
                     RolePermissions =
                     [

@@ -317,50 +317,6 @@ namespace Opc.Ua.Server
                 cancellationToken);
         }
 
-        /// <summary>
-        /// Returns the set of references that meet the filter criteria.
-        /// </summary>
-        protected ValueTask<ServiceResult> BrowseAsync(
-            OperationContext context,
-            ViewDescription? view,
-            uint maxReferencesPerNode,
-            bool assignContinuationPoint,
-            BrowseDescription nodeToBrowse,
-            BrowseResult result,
-            CancellationToken cancellationToken = default)
-        {
-            return m_serviceDispatch.BrowseAsync(
-                context,
-                view,
-                maxReferencesPerNode,
-                assignContinuationPoint,
-                nodeToBrowse,
-                result,
-                cancellationToken);
-        }
-
-        /// <summary>
-        /// Loops until browse is complete for max results reached.
-        /// </summary>
-        protected ValueTask<(
-            ServiceResult serviceResult,
-            ContinuationPoint? cp,
-            ArrayOf<ReferenceDescription> references
-            )> FetchReferencesAsync(
-                OperationContext context,
-                bool assignContinuationPoint,
-                ContinuationPoint cp,
-                ArrayOf<ReferenceDescription> references,
-                CancellationToken cancellationToken = default)
-        {
-            return m_serviceDispatch.FetchReferencesAsync(
-                context,
-                assignContinuationPoint,
-                cp,
-                references,
-                cancellationToken);
-        }
-
         /// <inheritdoc/>
         public ValueTask<NodeState?> FindNodeInAddressSpaceAsync(NodeId nodeId, CancellationToken cancellationToken = default)
         {

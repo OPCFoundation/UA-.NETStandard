@@ -5123,27 +5123,43 @@ namespace Opc.Ua.Server
         [ThreadStatic]
         private static Variant[]? t_validationValues;
 
-        /// <summary>
-        /// Browses the references from a node managed by the node manager.
-        /// </summary>
-        /// <remarks>
-        /// The continuation point is created for every browse operation and contains the browse parameters.
-        /// The node manager can store its state information in the Data and Index properties.
-        /// </remarks>
-        /// <exception cref="ArgumentNullException"><paramref name="continuationPoint"/> is <c>null</c>.</exception>
-        /// <exception cref="ServiceResultException"></exception>
-        public async ValueTask<ContinuationPoint?> BrowseAsync(
+        /// <inheritdoc/>
+        public async ValueTask BrowseAsync(
             OperationContext context,
-            ContinuationPoint continuationPoint,
-            IList<ReferenceDescription> references,
+            ReadOnlyMemory<BrowseOperation> operations,
             CancellationToken cancellationToken = default)
         {
-            if (continuationPoint == null)
-            {
-                throw new ArgumentNullException(nameof(continuationPoint));
-            }
-
             ServerSystemContext systemContext = GetOperationSystemContext(context);
+            for (int ii = 0; ii < operations.Length; ii++)
+            {
+                BrowseOperation operation = operations.Span[ii];
+                try
+                {
+                    await BrowseNodeAsync(context, systemContext, operation, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception e)
+                {
+                    operation.SetException(e);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Adds the references of one node to its page.
+        /// </summary>
+        /// <exception cref="ServiceResultException"></exception>
+        private async ValueTask BrowseNodeAsync(
+            OperationContext context,
+            ServerSystemContext systemContext,
+            BrowseOperation operation,
+            CancellationToken cancellationToken)
+        {
+            ContinuationPoint continuationPoint = operation.ContinuationPoint;
 
             // check for valid view.
             ValidateViewDescription(systemContext, continuationPoint.View!);
@@ -5208,7 +5224,7 @@ namespace Opc.Ua.Server
             {
                 INodeBrowser browser = browserContext.Browser;
                 membership = browserContext.ViewMembership;
-                ReserveReferences(references, browser, continuationPoint.MaxResultsToReturn);
+                ReserveReferences(operation, browser);
                 bool defaultPermissionCheck = HasDefaultMember(DefaultMembers.RolePermissionCheck);
 
                 // apply filters to references.
@@ -5269,14 +5285,14 @@ namespace Opc.Ua.Server
                     }
 
                     // check if limit reached.
-                    if (continuationPoint.MaxResultsToReturn != 0 &&
-                        references.Count >= continuationPoint.MaxResultsToReturn)
+                    if (operation.IsPageFull)
                     {
                         browser.Push(reference);
-                        return continuationPoint;
+                        operation.Suspend();
+                        return;
                     }
 
-                    references.Add(description);
+                    operation.AddReference(description);
                 }
             }
             finally
@@ -5284,10 +5300,7 @@ namespace Opc.Ua.Server
                 browserContext.Semaphore.Release();
             }
 
-            // release the continuation point if all done.
-            continuationPoint.Dispose();
-
-            return null!;
+            operation.Complete();
         }
 
         /// <summary>
@@ -5385,16 +5398,16 @@ namespace Opc.Ua.Server
         /// <see cref="kMaxReservedReferences"/>.
         /// </summary>
         private static void ReserveReferences(
-            IList<ReferenceDescription> references,
-            INodeBrowser browser,
-            uint maxResultsToReturn)
+            BrowseOperation operation,
+            INodeBrowser browser)
         {
-            if (references is not List<ReferenceDescription> list || browser is not NodeBrowser nodeBrowser)
+            if (browser is not NodeBrowser nodeBrowser)
             {
                 return;
             }
 
-            long capacity = (long)list.Count + nodeBrowser.RemainingCount;
+            uint maxResultsToReturn = operation.ContinuationPoint.MaxResultsToReturn;
+            long capacity = (long)operation.ReferenceCount + nodeBrowser.RemainingCount;
             if (maxResultsToReturn != 0)
             {
                 capacity = Math.Min(capacity, maxResultsToReturn);
@@ -5402,11 +5415,7 @@ namespace Opc.Ua.Server
 
             // the filters can reject any number of the references: beyond the limit, the list
             // grows with the references that are returned.
-            capacity = Math.Min(capacity, kMaxReservedReferences);
-            if (list.Capacity < capacity)
-            {
-                list.Capacity = (int)capacity;
-            }
+            operation.Reserve((int)Math.Min(capacity, kMaxReservedReferences));
         }
 
         private async ValueTask<ReferenceDescription> GetReferenceDescriptionCoreAsync(
