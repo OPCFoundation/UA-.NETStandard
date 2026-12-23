@@ -37,7 +37,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
             await manager.RegisterExistingSessionAsync("selected", connection.Managed, "Anonymous")
                 .ConfigureAwait(false);
             using IDisposable caller = fixture.Enter();
-            string handle = await OpenPropertyAsync(fixture, endpoint, remote.Id("temperature")).ConfigureAwait(false);
+            string handle = await OpenPropertyAsync(fixture, endpoint, resource).ConfigureAwait(false);
             JsonObject before = WotRuntimeTestContext.Payload(
                 await fixture.Tools.ReadPropertyAsync(handle).ConfigureAwait(false));
             Assert.That(before["dataValue"]!["Value"]!.GetValue<int>(), Is.EqualTo(25));
@@ -71,7 +71,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
             await fixture.Services.GetRequiredService<OpcUaSessionManager>()
                 .RegisterExistingSessionAsync("selected", connection.Managed, "Anonymous").ConfigureAwait(false);
             using IDisposable caller = fixture.Enter();
-            string handle = await OpenPropertyAsync(fixture, endpoint, remote.Id("temperature")).ConfigureAwait(false);
+            string handle = await OpenPropertyAsync(fixture, endpoint, resource).ConfigureAwait(false);
             _ = WotRuntimeTestContext.Payload(await fixture.Tools.ReadPropertyAsync(handle).ConfigureAwait(false));
             Assert.That(fixture.Factory.DisposeCalls, Is.Zero);
 
@@ -102,7 +102,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
             await manager.RegisterExistingSessionAsync("selected", connection.Managed, "Anonymous")
                 .ConfigureAwait(false);
             using IDisposable caller = fixture.Enter();
-            string handle = await OpenPropertyAsync(fixture, endpoint, remote.Id("temperature")).ConfigureAwait(false);
+            string handle = await OpenPropertyAsync(fixture, endpoint, resource).ConfigureAwait(false);
             _ = WotRuntimeTestContext.Payload(await fixture.Tools.ReadPropertyAsync(handle).ConfigureAwait(false));
             _ = WotRuntimeTestContext.Payload(await fixture.Tools.CloseAsync(handle).ConfigureAwait(false));
 
@@ -128,7 +128,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
                 .RegisterExistingSessionAsync("selected", connection.Managed, "Anonymous").ConfigureAwait(false);
             using IDisposable caller = fixture.Enter();
             var other = new UriBuilder(endpoint) { Host = "unapproved.example" };
-            string document = PropertyDocument(other.Uri, remote.Id("temperature"));
+            string document = PropertyDocument(other.Uri, resource);
             JsonObject result = WotRuntimeTestContext.Payload(await fixture.Tools.OpenAsync("mismatch",
                 new WotDocumentSource { Text = document }, Selection(document), ["readproperty"],
                 options: new WotRuntimeOpenOptions { SessionName = "selected" }).ConfigureAwait(false), error: true);
@@ -151,10 +151,9 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
             NodeId owner = protectedMethod ? remote.Id("owner") : new NodeId("secret-owner", ns);
             Uri endpoint = remote.Session.Object.ConfiguredEndpoint.EndpointUrl ??
                 throw new InvalidOperationException("The test session must have an endpoint.");
-            string resource = "object=" +
-                NodeId.ToExpandedNodeId(owner, remote.Context.NamespaceUris) +
-                ";method=" +
-                NodeId.ToExpandedNodeId(method, remote.Context.NamespaceUris);
+            string ownerId = NodeId.ToExpandedNodeId(owner, remote.Context.NamespaceUris).ToString();
+            string methodId = NodeId.ToExpandedNodeId(method, remote.Context.NamespaceUris).ToString();
+            string resource = "object=" + ownerId + ";method=" + methodId;
             await using var fixture = new WotRuntimeTestContext(options => options.NetworkRules =
                 [WotRuntimeTestContext.Rule(McpCapability.WotInvoke, ["Call"], [resource],
                     endpoint.Scheme, endpoint.IdnHost, endpoint.Port)], realExecutors: true);
@@ -168,7 +167,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
                 ["@context"] = "https://www.w3.org/2022/wot/td/v1.1",
                 ["title"] = "Protected operation",
                 ["base"] = endpoint.AbsoluteUri,
-                ["uav:id"] = NodeId.ToExpandedNodeId(owner, remote.Context.NamespaceUris).ToString(),
+                ["uav:id"] = ownerId,
                 ["actions"] = new JsonObject
                 {
                     ["issue"] = new JsonObject
@@ -176,9 +175,8 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
                         ["forms"] = new JsonArray(new JsonObject
                         {
                             ["href"] = endpoint.AbsoluteUri,
-                            ["uav:id"] = method.ToString(),
-                            ["uav:callObjectId"] =
-                                NodeId.ToExpandedNodeId(owner, remote.Context.NamespaceUris).ToString(),
+                            ["uav:id"] = methodId,
+                            ["uav:callObjectId"] = ownerId,
                             ["op"] = "invokeaction"
                         })
                     }
@@ -593,9 +591,9 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
         /// Opens a property without another session manager or a connection request.
         /// </summary>
         private static async Task<string> OpenPropertyAsync(
-            WotRuntimeTestContext fixture, Uri endpoint, NodeId node)
+            WotRuntimeTestContext fixture, Uri endpoint, string targetId)
         {
-            string document = PropertyDocument(endpoint, node);
+            string document = PropertyDocument(endpoint, targetId);
             JsonObject result = WotRuntimeTestContext.Payload(await fixture.Tools.OpenAsync("ua",
                 new WotDocumentSource { Text = document }, Selection(document), ["readproperty"],
                 options: new WotRuntimeOpenOptions { SessionName = "selected" }).ConfigureAwait(false));
@@ -605,7 +603,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
         /// <summary>
         /// Builds a TD through standard JSON nodes so node identifier strings are escaped correctly.
         /// </summary>
-        private static string PropertyDocument(Uri endpoint, NodeId node)
+        private static string PropertyDocument(Uri endpoint, string targetId)
         {
             return new JsonObject
             {
@@ -619,7 +617,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
                         ["forms"] = new JsonArray(new JsonObject
                         {
                             ["href"] = endpoint.AbsoluteUri,
-                            ["uav:id"] = node.ToString(),
+                            ["uav:id"] = targetId,
                             ["op"] = "readproperty"
                         })
                     }
