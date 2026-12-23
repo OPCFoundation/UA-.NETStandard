@@ -1041,46 +1041,64 @@ namespace Opc.Ua.RobotIntent.Server
         }
 
         /// <summary>
-        /// Checks the step graph against clause 7.4.
+        /// Checks the graph and recovery edges after the step sequence has been validated.
         /// </summary>
-        /// <remarks>
-        /// A transition naming a step that does not exist, or a step whose outgoing
-        /// transitions mix Alternative with Parallel, is refused rather than resolved
-        /// by guessing: a mission that branches somewhere the author did not intend is
-        /// worse than one that will not start.
-        /// </remarks>
         public static Check ValidateTransitions(
             ArrayOf<MissionStepDataType> steps, ArrayOf<MissionTransitionDataType> transitions)
         {
-            var ids = new HashSet<string>(StringComparer.Ordinal);
+            var indices = new Dictionary<string, int>(steps.Count, StringComparer.Ordinal);
             for (int ii = 0; ii < steps.Count; ii++)
             {
-                ids.Add(steps[ii]?.StepId ?? string.Empty);
+                indices.Add(steps[ii].StepId ?? string.Empty, ii);
             }
 
+            var recoveryOwners = new Dictionary<int, int>();
             for (int ii = 0; ii < steps.Count; ii++)
             {
                 MissionStepDataType step = steps[ii];
-                if (step == null)
+                if (step.ErrorPolicy is not (ErrorPolicyEnum.Fallback or ErrorPolicyEnum.Compensate))
                 {
                     continue;
                 }
-                bool needsFallback = step.ErrorPolicy is ErrorPolicyEnum.Fallback
-                    or ErrorPolicyEnum.Compensate;
-                if (needsFallback && !ids.Contains(step.FallbackStepId ?? string.Empty))
+                if (!indices.TryGetValue(step.FallbackStepId ?? string.Empty, out int target))
                 {
                     return Check.Fail(
                         $"Step '{step.StepId}' declares {step.ErrorPolicy} but its " +
                         "FallbackStepId names no step of this mission.");
                 }
+                if (!transitions.IsEmpty && target == 0)
+                {
+                    return Check.Fail("The entry step cannot be a recovery target.");
+                }
+                if (steps[target].ErrorPolicy != ErrorPolicyEnum.Abort)
+                {
+                    return Check.Fail($"Recovery step '{step.FallbackStepId}' must declare Abort.");
+                }
+                if (!recoveryOwners.TryAdd(target, ii))
+                {
+                    return Check.Fail($"Recovery step '{step.FallbackStepId}' must have exactly one owner.");
+                }
             }
 
-            if (transitions.IsNull || transitions.IsEmpty)
+            if (transitions.IsEmpty)
             {
                 return Check.Pass;
             }
 
-            var divergence = new Dictionary<string, DivergenceKindEnum>(StringComparer.Ordinal);
+            var outgoing = new List<int>?[steps.Count];
+            var incoming = new int[steps.Count];
+            void AddEdge(int from, int to)
+            {
+                (outgoing[from] ??= []).Add(to);
+                incoming[to]++;
+            }
+
+            foreach (KeyValuePair<int, int> recovery in recoveryOwners)
+            {
+                AddEdge(recovery.Value, recovery.Key);
+            }
+
+            var divergence = new Dictionary<int, DivergenceKindEnum>();
             for (int ii = 0; ii < transitions.Count; ii++)
             {
                 MissionTransitionDataType edge = transitions[ii];
@@ -1088,19 +1106,26 @@ namespace Opc.Ua.RobotIntent.Server
                 {
                     return Check.Fail($"Transitions[{ii}] is null.");
                 }
-                if (!ids.Contains(edge.FromStepId ?? string.Empty))
+                if (!indices.TryGetValue(edge.FromStepId ?? string.Empty, out int from))
                 {
                     return Check.Fail(
                         $"Transitions[{ii}].FromStepId '{edge.FromStepId}' names no step " +
                         "of this mission.");
                 }
-                if (!ids.Contains(edge.ToStepId ?? string.Empty))
+                if (!indices.TryGetValue(edge.ToStepId ?? string.Empty, out int to))
                 {
                     return Check.Fail(
                         $"Transitions[{ii}].ToStepId '{edge.ToStepId}' names no step " +
                         "of this mission.");
                 }
-                string from = edge.FromStepId ?? string.Empty;
+                if (to == 0)
+                {
+                    return Check.Fail("The entry step cannot have an incoming transition.");
+                }
+                if (recoveryOwners.ContainsKey(to))
+                {
+                    return Check.Fail($"A normal transition cannot target recovery step '{edge.ToStepId}'.");
+                }
                 if (edge.DivergenceKind == DivergenceKindEnum.Parallel)
                 {
                     return Check.Fail(
@@ -1112,7 +1137,7 @@ namespace Opc.Ua.RobotIntent.Server
                     if (seen != edge.DivergenceKind)
                     {
                         return Check.Fail(
-                            $"Step '{from}' mixes {seen} and {edge.DivergenceKind} " +
+                            $"Step '{edge.FromStepId}' mixes {seen} and {edge.DivergenceKind} " +
                             "divergence on its outgoing transitions.");
                     }
                 }
@@ -1120,8 +1145,37 @@ namespace Opc.Ua.RobotIntent.Server
                 {
                     divergence[from] = edge.DivergenceKind;
                 }
+                AddEdge(from, to);
             }
-            return Check.Pass;
+
+            var ready = new Queue<int>();
+            for (int ii = 0; ii < incoming.Length; ii++)
+            {
+                if (incoming[ii] == 0)
+                {
+                    ready.Enqueue(ii);
+                }
+            }
+            int visited = 0;
+            while (ready.Count != 0)
+            {
+                int step = ready.Dequeue();
+                visited++;
+                if (outgoing[step] is not { } successors)
+                {
+                    continue;
+                }
+                foreach (int successor in successors)
+                {
+                    if (--incoming[successor] == 0)
+                    {
+                        ready.Enqueue(successor);
+                    }
+                }
+            }
+            return visited == steps.Count
+                ? Check.Pass
+                : Check.Fail("Normal and recovery transitions must not form a cycle.");
         }
 
         /// <summary>

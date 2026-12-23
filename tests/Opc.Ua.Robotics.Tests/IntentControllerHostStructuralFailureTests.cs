@@ -83,6 +83,71 @@ namespace Opc.Ua.Robotics.Tests
             });
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void MissionRejectsCyclesInNormalAndRecoveryEdges(bool useRecoveryEdge)
+        {
+            using var gate = new SemaphoreSlim(0);
+            m_executor.Gate = gate;
+            using IntentControllerHost host = NewHost();
+            MissionStepDataType branch = Step("branch", 2, Move("branch"));
+            if (useRecoveryEdge)
+            {
+                branch.ErrorPolicy = ErrorPolicyEnum.Fallback;
+                branch.FallbackStepId = "target";
+            }
+
+            MissionAdmission admission = host.SubmitMission(m_context, null, new MissionDataType
+            {
+                MissionId = "cyclic",
+                Steps = [Step("entry", 1, Move("entry")), branch, Step("target", 3, Move("target"))],
+                Transitions = useRecoveryEdge
+                    ? [Transition("entry", "branch"), Transition("target", "branch")]
+                    : [Transition("entry", "branch"), Transition("target", "branch"), Transition("branch", "target")]
+            });
+
+            AssertInvalidGraph(admission);
+        }
+
+        [TestCase("entry")]
+        [TestCase("recovery")]
+        public void MissionRejectsNormalTransitionsIntoEntryOrRecovery(string target)
+        {
+            using IntentControllerHost host = NewHost();
+            MissionStepDataType branch = Step("branch", 2, Move("branch"));
+            branch.ErrorPolicy = ErrorPolicyEnum.Fallback;
+            branch.FallbackStepId = "recovery";
+
+            MissionAdmission admission = host.SubmitMission(m_context, null, new MissionDataType
+            {
+                MissionId = "incoming",
+                Steps = [Step("entry", 1, Move("entry")), branch, Step("recovery", 3, Move("recovery"))],
+                Transitions = [Transition("branch", target)]
+            });
+
+            AssertInvalidGraph(admission);
+        }
+
+        [Test]
+        public void MissionRejectsSharedRecoveryTarget()
+        {
+            using IntentControllerHost host = NewHost();
+            MissionStepDataType first = Step("first", 1, Move("first"));
+            first.ErrorPolicy = ErrorPolicyEnum.Fallback;
+            first.FallbackStepId = "recovery";
+            MissionStepDataType second = Step("second", 2, Move("second"));
+            second.ErrorPolicy = ErrorPolicyEnum.Compensate;
+            second.FallbackStepId = "recovery";
+
+            MissionAdmission admission = host.SubmitMission(m_context, null, new MissionDataType
+            {
+                MissionId = "shared",
+                Steps = [first, second, Step("recovery", 3, Move("recovery"))]
+            });
+
+            AssertInvalidGraph(admission);
+        }
+
         [Test]
         public async Task MissionFailsWithNoTransitionWhenSelectedTransitionTargetsMissingStep()
         {
@@ -217,6 +282,16 @@ namespace Opc.Ua.Robotics.Tests
             return m_executor.Added
                 .OfType<MissionObjectState>()
                 .Any(mission => mission.ExecutionState?.Value == state);
+        }
+
+        private static void AssertInvalidGraph(MissionAdmission admission)
+        {
+            Assert.Multiple(() =>
+            {
+                Assert.That(admission.Accepted, Is.False);
+                Assert.That(admission.Failure, Is.EqualTo(IntentFailureEnum.ParameterInvalid));
+                Assert.That(admission.Operation.IsNull, Is.True);
+            });
         }
 
         private static IntentControllerHostOptions Options()
