@@ -571,10 +571,12 @@ The limits work with every `IFileSystemProvider`. The host enumerates the mount
 once, when a client first extends a file, creates an entry or copies one, and
 then keeps the totals up to date, so later writes do not enumerate it.
 The first such call therefore takes longer on a mount with many entries. Creates,
-copies, moves and deletes of one mount run one at a time. If the application or
-another process changes the storage directly, the host notices when a limit is
-reached: it measures the mount again, at most every ten seconds, before refusing
-the call. Directories the provider cannot enumerate are not counted, and a
+copies, moves and deletes of one mount run one at a time, and a write that extends a
+file waits while that file is copied. While a limit is set, an entry is only added
+to a directory that still exists; otherwise the call fails with `BadNotFound`.
+If the application or another process changes the storage directly, the host
+notices when a limit is reached: it measures the mount again, at most every ten
+seconds, before refusing the call. Directories the provider cannot enumerate are not counted, and a
 warning is logged. Each mount or binding counts on its own, also when several of
 them share a provider.
 

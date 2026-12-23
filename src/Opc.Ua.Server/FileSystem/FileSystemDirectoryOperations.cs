@@ -656,7 +656,7 @@ namespace Opc.Ua.Server.FileSystem
         /// <summary>
         /// Whether the provider path, or one of its ancestors, has the given path identity.
         /// </summary>
-        private static bool IsSameOrDescendant(IFileSystemProvider provider, string providerPath, string ancestorIdentity)
+        internal static bool IsSameOrDescendant(IFileSystemProvider provider, string providerPath, string ancestorIdentity)
         {
             string current = providerPath.TrimEnd('/');
             while (!string.IsNullOrEmpty(current))
@@ -687,7 +687,7 @@ namespace Opc.Ua.Server.FileSystem
                 StringComparison.Ordinal);
         }
 
-        private static string GetParentPath(string providerPath)
+        internal static string GetParentPath(string providerPath)
         {
             int slash = providerPath.LastIndexOf('/', StringComparison.Ordinal);
             return slash < 0 ? string.Empty : providerPath[..slash];

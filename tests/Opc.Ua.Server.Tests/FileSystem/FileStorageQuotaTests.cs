@@ -499,6 +499,151 @@ namespace Opc.Ua.Server.Tests.FileSystem
             });
         }
 
+        /// <summary>
+        /// A file the provider created before its open failed still occupies its entry.
+        /// </summary>
+        [Test]
+        public async Task FailedOpenKeepsCountingTheFileItCreatedAsync()
+        {
+            m_manager.MaxTotalEntries = 3;
+            m_provider.Setup(p => p.OpenWriteAsync(
+                    "new.bin", It.IsAny<FileWriteMode>(), It.IsAny<CancellationToken>()))
+                .Returns(() =>
+                {
+                    File.WriteAllBytes(Path.Combine(m_root, "new.bin"), []);
+                    throw new IOException("Simulated failure.");
+                });
+            FileObjectState file = CreateFile("new.bin");
+
+            (ServiceResult failed, _) = await FileReadRegressionTests.CallAsync(
+                file.Open!, m_manager.SystemContext, file.NodeId, [(byte)0x02]).ConfigureAwait(false);
+            ServiceResult refused = await CreateFileAsync("other.bin").ConfigureAwait(false);
+
+            Assert.That(ServiceResult.IsBad(failed), Is.True);
+            Assert.That(refused.StatusCode, Is.EqualTo(StatusCodes.BadResourceUnavailable));
+        }
+
+        /// <summary>
+        /// Measuring the mount again does not give away the entry of a file whose creation by a
+        /// provider open is still pending.
+        /// </summary>
+        [Test]
+        public async Task MeasuringKeepsTheEntryOfAPendingOpenAsync()
+        {
+            m_manager.MaxTotalEntries = 3;
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            m_provider.Setup(p => p.OpenWriteAsync(
+                    "new.bin", It.IsAny<FileWriteMode>(), It.IsAny<CancellationToken>()))
+                .Returns<string, FileWriteMode, CancellationToken>(async (path, mode, ct) =>
+                {
+                    entered.TrySetResult(true);
+                    await release.Task.ConfigureAwait(false);
+                    return await m_physical.OpenWriteAsync(path, mode, ct).ConfigureAwait(false);
+                });
+            FileObjectState file = CreateFile("new.bin");
+
+            Task<uint> open = OpenAsync(file, 0x02);
+            await entered.Task.ConfigureAwait(false);
+            m_time.Advance(TimeSpan.FromSeconds(10));
+            Task<ServiceResult> create = CreateFileAsync("other.bin");
+            release.TrySetResult(true);
+            uint handle = await open.ConfigureAwait(false);
+            ServiceResult refused = await create.ConfigureAwait(false);
+            await CloseAsync(file, handle).ConfigureAwait(false);
+
+            Assert.That(refused.StatusCode, Is.EqualTo(StatusCodes.BadResourceUnavailable));
+            Assert.That(File.Exists(Path.Combine(m_root, "other.bin")), Is.False);
+        }
+
+        /// <summary>
+        /// A file that is open for writing does not grow while it is copied; the write continues
+        /// after the copy and counts on top of it.
+        /// </summary>
+        [Test]
+        public async Task SourceDoesNotGrowWhileItIsCopiedAsync()
+        {
+            m_manager.MaxTotalBytes = 3000;
+            using var stream = new MemoryStream();
+            stream.Write(new byte[1000], 0, 1000);
+            m_provider.Setup(p => p.OpenWriteAsync(
+                    "a/x.bin", FileWriteMode.Append, It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask<Stream>(stream));
+            FileObjectState file = CreateFile("a/x.bin");
+            uint handle = await OpenAsync(file, 0x0A).ConfigureAwait(false);
+            Task<ServiceResult>? write = null;
+            long copied = 0;
+            m_provider.Setup(p => p.CopyAsync("a", "b", It.IsAny<CancellationToken>()))
+                .Returns<string, string, CancellationToken>((_, target, _) =>
+                {
+                    write = WriteAsync(file, handle, 600);
+                    copied = stream.Length;
+                    Directory.CreateDirectory(Path.Combine(m_root, target));
+                    File.WriteAllBytes(Path.Combine(m_root, target, "x.bin"), new byte[copied]);
+                    return default;
+                });
+
+            ServiceResult copy = await MoveOrCopyAsync(string.Empty, DirId("a"), DirId(string.Empty), true, "b")
+                .ConfigureAwait(false);
+            ServiceResult written = await write!.ConfigureAwait(false);
+            ServiceResult refused = await WriteAsync(file, handle, 401).ConfigureAwait(false);
+            ServiceResult last = await WriteAsync(file, handle, 400).ConfigureAwait(false);
+            await CloseAsync(file, handle).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(copy.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(copied, Is.EqualTo(1000));
+                Assert.That(written.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(refused.StatusCode, Is.EqualTo(StatusCodes.BadResourceUnavailable));
+                Assert.That(last.StatusCode, Is.EqualTo(StatusCodes.Good));
+            });
+        }
+
+        /// <summary>
+        /// Creating an entry in a directory that was deleted does not create the directory again.
+        /// </summary>
+        [Test]
+        public async Task CreateDoesNotRestoreADeletedParentAsync()
+        {
+            DirectoryObjectState parent = CreateDirectory("gone/deeper");
+
+            (ServiceResult directory, _) = await FileReadRegressionTests.CallAsync(
+                parent.CreateDirectory!, m_manager.SystemContext, parent.NodeId, ["new"]).ConfigureAwait(false);
+            ServiceResult copy = await MoveOrCopyAsync(
+                string.Empty, DirId("a"), DirId("gone/deeper"), true, "b").ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(directory.StatusCode, Is.EqualTo(StatusCodes.BadNotFound));
+                Assert.That(copy.StatusCode, Is.EqualTo(StatusCodes.BadNotFound));
+                Assert.That(Directory.Exists(Path.Combine(m_root, "gone")), Is.False);
+            });
+        }
+
+        /// <summary>
+        /// Erasing a file releases its bytes when the provider's stream cannot report its length.
+        /// </summary>
+        [Test]
+        public async Task EraseReleasesBytesOfAStreamThatCannotSeekAsync()
+        {
+            m_manager.MaxFileSize = 1000;
+            m_manager.MaxTotalBytes = 1000;
+            using var stream = new ForwardOnlyStream();
+            m_provider.Setup(p => p.OpenWriteAsync(
+                    "a/x.bin", FileWriteMode.Truncate, It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask<Stream>(stream));
+            FileObjectState file = CreateFile("a/x.bin");
+
+            uint handle = await OpenAsync(file, 0x06).ConfigureAwait(false);
+            ServiceResult written = await WriteAsync(file, handle, 1000).ConfigureAwait(false);
+            ServiceResult refused = await WriteAsync(file, handle, 1).ConfigureAwait(false);
+            await CloseAsync(file, handle).ConfigureAwait(false);
+
+            Assert.That(written.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(refused.StatusCode, Is.EqualTo(StatusCodes.BadResourceUnavailable));
+        }
+
         private void ForwardToPhysicalProvider()
         {
             m_provider.SetupGet(p => p.MountName).Returns("Quota");
@@ -664,6 +809,14 @@ namespace Opc.Ua.Server.Tests.FileSystem
                     throw new IOException("Simulated failure.");
                 }
             }
+        }
+
+        /// <summary>
+        /// A memory stream that cannot seek.
+        /// </summary>
+        private sealed class ForwardOnlyStream : MemoryStream
+        {
+            public override bool CanSeek => false;
         }
 
         private string m_root = null!;

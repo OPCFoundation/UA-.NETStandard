@@ -24,8 +24,9 @@ namespace Opc.Ua.Server.FileSystem
     /// </para>
     /// <para>
     /// Creates, copies, moves, deletes and measurements of one mount run one at a time, so a
-    /// measurement never observes half of a mutation. Writes to open files are not held up: the
-    /// length of every file open for writing is tracked separately. When an outcome is unknown the
+    /// measurement never observes half of a mutation. Writes to open files are not held up, except
+    /// writes that extend a file while it is copied: the length of every file open for writing is
+    /// tracked separately. When an outcome is unknown the
     /// usage is estimated too high rather than too low; the next measurement corrects it.
     /// </para>
     /// </remarks>
@@ -95,42 +96,52 @@ namespace Opc.Ua.Server.FileSystem
         private bool IsEnabled => MaxFileSize > 0 || TracksUsage;
 
         /// <summary>
-        /// Starts tracking a file that is about to be opened for writing, or refuses an open that
-        /// would create an entry beyond the limit.
+        /// Opens a file for writing through the provider and tracks its length, or refuses an open
+        /// that would create an entry beyond the limit.
         /// </summary>
+        /// <param name="path">The provider path of the file.</param>
+        /// <param name="truncate">Whether the provider erases the existing content.</param>
+        /// <param name="open">Opens the provider stream; the caller owns the stream.</param>
+        /// <param name="ct">Cancels waiting for running mutations of the mount.</param>
         public async ValueTask<(ServiceResult Result, FileWriter? Writer)> OpenWriterAsync(
-            string path, CancellationToken ct)
+            string path, bool truncate, Func<ValueTask<Stream>> open, CancellationToken ct)
         {
-            string identity = FileSystemDirectoryOperations.GetPathIdentity(m_provider, path);
+            FileWriter writer;
             if (!IsEnabled)
             {
                 ForgetUsage();
-                return (ServiceResult.Good, AddWriter(identity, 0, creates: false));
+                writer = AddWriter(path, 0);
             }
-            await m_gate.WaitAsync(ct).ConfigureAwait(false);
+            else
+            {
+                await m_gate.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    FileSystemEntry? entry = await m_provider.GetEntryAsync(path, ct).ConfigureAwait(false);
+                    if (entry == null)
+                    {
+                        // The gate is held until the file exists, so that a measurement counts it.
+                        return await CreateWriterAsync(path, open, ct).ConfigureAwait(false);
+                    }
+                    writer = AddWriter(path, Math.Max(0, entry.Value.Length));
+                }
+                finally
+                {
+                    m_gate.Release();
+                }
+            }
+
             try
             {
-                FileSystemEntry? entry = await m_provider.GetEntryAsync(path, ct).ConfigureAwait(false);
-                bool creates = entry == null;
-                if (!await TryReserveAsync(0, creates ? 1 : 0, ct).ConfigureAwait(false))
-                {
-                    return (Refused(), null);
-                }
-                return (ServiceResult.Good, AddWriter(identity, Math.Max(0, entry?.Length ?? 0), creates));
+                Stream stream = await open().ConfigureAwait(false);
+                SynchronizeLength(writer, stream, truncate);
             }
-            finally
+            catch
             {
-                m_gate.Release();
+                CloseWriter(writer);
+                throw;
             }
-        }
-
-        /// <summary>
-        /// Records that the provider opened the file, including the bytes released by erasing it.
-        /// </summary>
-        public void CompleteOpen(FileWriter writer, Stream stream)
-        {
-            writer.Creates = false;
-            SynchronizeLength(writer, stream);
+            return (ServiceResult.Good, writer);
         }
 
         /// <summary>
@@ -140,10 +151,6 @@ namespace Opc.Ua.Server.FileSystem
         {
             lock (m_lock)
             {
-                if (writer.Creates && m_measured)
-                {
-                    m_usedEntries = Math.Max(0, m_usedEntries - 1);
-                }
                 if (m_writers.TryGetValue(writer.Identity, out FileWriter? current) &&
                     ReferenceEquals(current, writer))
                 {
@@ -234,33 +241,135 @@ namespace Opc.Ua.Server.FileSystem
                     return;
                 }
 
-                Usage added = kind switch
+                if (!await ParentExistsAsync(destination, ct).ConfigureAwait(false))
                 {
-                    FileSystemMutationKind.Copy => await MeasureAsync(path, ct).ConfigureAwait(false),
-                    FileSystemMutationKind.Move => default,
-                    _ => new Usage { Entries = 1 }
-                };
-                long maxFileSize = MaxFileSize;
-                if ((maxFileSize > 0 && added.LargestFile > maxFileSize) ||
-                    !await TryReserveAsync(added.Bytes, added.Entries, ct).ConfigureAwait(false))
-                {
-                    throw new ServiceResultException(Refused());
+                    throw new ServiceResultException(ParentNotFound());
                 }
+
+                if (kind != FileSystemMutationKind.Copy)
+                {
+                    await AddAsync(
+                        new Usage { Entries = kind == FileSystemMutationKind.Move ? 0 : 1 },
+                        destination, mutate, ct).ConfigureAwait(false);
+                    return;
+                }
+                List<FileWriter> held = HoldWriters(path);
                 try
                 {
-                    await mutate().ConfigureAwait(false);
+                    Usage source = await MeasureAsync(path, ct).ConfigureAwait(false);
+                    await AddAsync(source, destination, mutate, ct).ConfigureAwait(false);
                 }
-                catch
+                finally
                 {
-                    // Count what an interrupted copy or move left behind instead of the reservation.
-                    Usage left = await MeasureAsync(destination, CancellationToken.None).ConfigureAwait(false);
-                    Adjust(added, left);
-                    throw;
+                    ReleaseWriters(held);
                 }
             }
             finally
             {
                 m_gate.Release();
+            }
+        }
+
+        /// <summary>
+        /// Reserves what a mutation adds and applies it. The caller holds the mutation gate.
+        /// </summary>
+        /// <exception cref="ServiceResultException">The mutation would exceed a limit.</exception>
+        private async ValueTask AddAsync(
+            Usage added, string destination, Func<ValueTask> mutate, CancellationToken ct)
+        {
+            long maxFileSize = MaxFileSize;
+            if ((maxFileSize > 0 && added.LargestFile > maxFileSize) ||
+                !await TryReserveAsync(added.Bytes, added.Entries, ct).ConfigureAwait(false))
+            {
+                throw new ServiceResultException(Refused());
+            }
+            try
+            {
+                await mutate().ConfigureAwait(false);
+            }
+            catch
+            {
+                // Count what an interrupted mutation left behind instead of the reservation.
+                Usage left = await MeasureAsync(destination, CancellationToken.None).ConfigureAwait(false);
+                Adjust(added, left);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Lets the provider open create a missing file. The caller holds the mutation gate.
+        /// </summary>
+        private async ValueTask<(ServiceResult Result, FileWriter? Writer)> CreateWriterAsync(
+            string path, Func<ValueTask<Stream>> open, CancellationToken ct)
+        {
+            if (!await ParentExistsAsync(path, ct).ConfigureAwait(false))
+            {
+                return (ParentNotFound(), null);
+            }
+            var added = new Usage { Entries = 1 };
+            if (!await TryReserveAsync(added.Bytes, added.Entries, ct).ConfigureAwait(false))
+            {
+                return (Refused(), null);
+            }
+            Stream stream;
+            try
+            {
+                stream = await open().ConfigureAwait(false);
+            }
+            catch
+            {
+                Usage left = await MeasureAsync(path, CancellationToken.None).ConfigureAwait(false);
+                Adjust(added, left);
+                throw;
+            }
+            FileWriter writer = AddWriter(path, 0);
+            SynchronizeLength(writer, stream);
+            return (ServiceResult.Good, writer);
+        }
+
+        /// <summary>
+        /// Whether the directory that gets a new entry still exists. A provider may otherwise
+        /// create missing directories, which are not counted.
+        /// </summary>
+        private async ValueTask<bool> ParentExistsAsync(string path, CancellationToken ct)
+        {
+            string parent = FileSystemDirectoryOperations.GetParentPath(path.TrimEnd('/'));
+            return string.IsNullOrEmpty(parent) ||
+                await m_provider.GetEntryAsync(parent, ct).ConfigureAwait(false) is { IsDirectory: true };
+        }
+
+        /// <summary>
+        /// Makes writes that extend a file at, or below, the path wait for the mutation gate, so
+        /// the source of a copy cannot outgrow its measurement. The caller holds the gate.
+        /// </summary>
+        private List<FileWriter> HoldWriters(string path)
+        {
+            string identity = FileSystemDirectoryOperations.GetPathIdentity(m_provider, path);
+            var held = new List<FileWriter>();
+            foreach (FileWriter writer in SnapshotWriters().Values)
+            {
+                if (FileSystemDirectoryOperations.IsSameOrDescendant(m_provider, writer.Path, identity))
+                {
+                    held.Add(writer);
+                }
+            }
+            SetHeld(held, true);
+            return held;
+        }
+
+        private void ReleaseWriters(List<FileWriter> held)
+        {
+            SetHeld(held, false);
+        }
+
+        private void SetHeld(List<FileWriter> writers, bool held)
+        {
+            lock (m_lock)
+            {
+                foreach (FileWriter writer in writers)
+                {
+                    writer.Held = held;
+                }
             }
         }
 
@@ -290,29 +399,38 @@ namespace Opc.Ua.Server.FileSystem
             Adjust(before, default);
         }
 
-        private FileWriter AddWriter(string identity, long length, bool creates)
+        private FileWriter AddWriter(string path, long length)
         {
-            var writer = new FileWriter(identity, length) { Creates = creates };
+            var writer = new FileWriter(
+                path, FileSystemDirectoryOperations.GetPathIdentity(m_provider, path), length);
             lock (m_lock)
             {
-                m_writers[identity] = writer;
+                m_writers[writer.Identity] = writer;
             }
             return writer;
         }
 
         /// <summary>
-        /// Takes over the length of the stream. A stream that cannot seek keeps its reservation.
+        /// Takes over the length of the stream. A stream that cannot seek keeps its reservation
+        /// unless it was just erased.
         /// </summary>
-        private void SynchronizeLength(FileWriter writer, Stream stream)
+        private void SynchronizeLength(FileWriter writer, Stream stream, bool erased = false)
         {
             long length;
             try
             {
-                if (!stream.CanSeek)
+                if (stream.CanSeek)
+                {
+                    length = stream.Length;
+                }
+                else if (erased)
+                {
+                    length = 0;
+                }
+                else
                 {
                     return;
                 }
-                length = stream.Length;
             }
             catch (Exception ex) when (ex is IOException or ObjectDisposedException or NotSupportedException)
             {
@@ -329,7 +447,7 @@ namespace Opc.Ua.Server.FileSystem
         {
             lock (m_lock)
             {
-                if (!TryReserveNoLock(length - writer.Length, 0))
+                if (writer.Held || !TryReserveNoLock(length - writer.Length, 0))
                 {
                     return false;
                 }
@@ -569,6 +687,11 @@ namespace Opc.Ua.Server.FileSystem
                 "The storage limit of the file system was reached.");
         }
 
+        private static ServiceResult ParentNotFound()
+        {
+            return ServiceResult.Create(StatusCodes.BadNotFound, "The directory does not exist.");
+        }
+
         private static long Add(long left, long right)
         {
             return right > long.MaxValue - left ? long.MaxValue : left + right;
@@ -591,11 +714,17 @@ namespace Opc.Ua.Server.FileSystem
             /// <summary>
             /// Creates the state of a file with the given current length.
             /// </summary>
-            public FileWriter(string identity, long length)
+            public FileWriter(string path, string identity, long length)
             {
+                Path = path;
                 Identity = identity;
                 m_length = length;
             }
+
+            /// <summary>
+            /// Gets the provider path of the file.
+            /// </summary>
+            public string Path { get; }
 
             /// <summary>
             /// Gets the path identity of the file.
@@ -603,9 +732,10 @@ namespace Opc.Ua.Server.FileSystem
             public string Identity { get; }
 
             /// <summary>
-            /// Gets or sets whether an entry was reserved for a file the pending open creates.
+            /// Gets or sets whether the file cannot grow because it is being copied.
+            /// Guarded by the lock of the quota.
             /// </summary>
-            public bool Creates { get; set; }
+            public bool Held { get; set; }
 
             /// <summary>
             /// Gets or sets the length counted for the file.

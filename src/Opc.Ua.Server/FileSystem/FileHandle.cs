@@ -287,20 +287,22 @@ namespace Opc.Ua.Server.FileSystem
             {
                 if (StorageQuota != null && (mode & 2) != 0)
                 {
-                    (error, pending.Writer) = await StorageQuota.OpenWriterAsync(ProviderPath, linked.Token)
-                        .ConfigureAwait(false);
+                    (error, pending.Writer) = await StorageQuota.OpenWriterAsync(
+                        ProviderPath,
+                        (mode & 4) != 0,
+                        async () => stream = await OpenProviderAsync(mode, linked.Token).ConfigureAwait(false),
+                        linked.Token).ConfigureAwait(false);
                     if (ServiceResult.IsBad(error))
                     {
                         return (error, 0);
                     }
                 }
-                stream = await OpenProviderAsync(mode, linked.Token).ConfigureAwait(false);
-                if (pending.Writer != null)
+                else
                 {
-                    StorageQuota!.CompleteOpen(pending.Writer, stream);
+                    stream = await OpenProviderAsync(mode, linked.Token).ConfigureAwait(false);
                 }
                 cancellationToken.ThrowIfCancellationRequested();
-                error = CompleteOpen(pending!, stream);
+                error = CompleteOpen(pending!, stream!);
                 accepted = ServiceResult.IsGood(error);
                 return (error, accepted ? pending!.Handle : 0);
             }
