@@ -599,17 +599,14 @@ namespace Opc.Ua.Server.Tests
         private static void AddTriggerLink(Subscription subscription, uint triggeringId, ITriggeredMonitoredItem triggeredItem)
         {
             TriggeringLinkTable.LinkEdit edit =
-                GetPrivateField<TriggeringLinkTable>(subscription, "m_triggeringLinks").Edit(triggeringId);
+                GetPrivateField<SubscriptionItemTable>(subscription, "m_items").Links.Edit(triggeringId);
             Assert.That(edit.TryAdd(triggeredItem), Is.True);
             edit.Complete();
         }
 
         private static int GetItemsToPublishCount(Subscription subscription)
         {
-            FieldInfo itemsToPublishField = typeof(Subscription).GetField("m_itemsToPublish", BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Field m_itemsToPublish not found");
-            var itemsToPublish = (LinkedList<IMonitoredItem>)itemsToPublishField.GetValue(subscription)!;
-            return itemsToPublish!.Count;
+            return GetPrivateField<SubscriptionItemTable>(subscription, "m_items").ToPublishCount;
         }
 
         [Test]
@@ -797,10 +794,7 @@ namespace Opc.Ua.Server.Tests
 
         private static void AddMonitoredItemToPublish(Subscription subscription, IMonitoredItem item)
         {
-            FieldInfo itemsToPublishField = typeof(Subscription).GetField("m_itemsToPublish", BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Field m_itemsToPublish not found");
-            var itemsToPublish = (LinkedList<IMonitoredItem>)itemsToPublishField.GetValue(subscription)!;
-            itemsToPublish!.AddLast(item);
+            GetPrivateField<LinkedList<IMonitoredItem>>(subscription, "m_items.m_itemsToPublish").AddLast(item);
         }
 
         /// <summary>

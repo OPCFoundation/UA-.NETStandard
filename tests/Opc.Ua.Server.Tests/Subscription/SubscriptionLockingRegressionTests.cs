@@ -378,9 +378,9 @@ namespace Opc.Ua.Server.Tests
 
             public OperationContext Context { get; }
 
-            public int ReadyCandidateCount => GetField<System.Collections.ICollection>("m_readyCandidates").Count;
+            public int ReadyCandidateCount => GetItemTableCount("m_readyCandidates");
 
-            public int ReadyIntakeCount => GetField<System.Collections.ICollection>("m_readyIntake").Count;
+            public int ReadyIntakeCount => GetItemTableCount("m_readyIntake");
 
             /// <summary>
             /// Creates monitored items that the next <see cref="RegisterAllAsync"/> adds.
@@ -440,11 +440,14 @@ namespace Opc.Ua.Server.Tests
                 }
             }
 
-            private T GetField<T>(string name)
+            private int GetItemTableCount(string name)
             {
-                return (T)typeof(Subscription)
-                    .GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!
+                object items = typeof(Subscription)
+                    .GetField("m_items", BindingFlags.NonPublic | BindingFlags.Instance)!
                     .GetValue(Subscription)!;
+                return ((System.Collections.ICollection)items.GetType()
+                    .GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .GetValue(items)!).Count;
             }
 
             public void Dispose()

@@ -806,16 +806,13 @@ namespace Opc.Ua.Server.Tests
 
         private static void SetMonitoredItemCount(Subscription subscription, int count)
         {
-            var monitoredItems = GetPrivateField<System.Collections.IDictionary>(subscription, "m_monitoredItems");
+            SubscriptionItemTable items = GetPrivateField<SubscriptionItemTable>(subscription, "m_items");
             for (uint ii = 1; ii <= count; ii++)
             {
                 var item = new Mock<IMonitoredItem>();
                 item.SetupGet(value => value.Id).Returns(ii);
                 item.SetupGet(value => value.NodeManager).Returns(new Mock<IAsyncNodeManager>().Object);
-                monitoredItems.Add(ii, new LinkedListNode<IMonitoredItem>(item.Object));
-                typeof(Subscription)
-                    .GetMethod("OnMonitoredItemAdded", BindingFlags.NonPublic | BindingFlags.Instance)!
-                    .Invoke(subscription, [item.Object]);
+                items.Add(item.Object);
             }
         }
 

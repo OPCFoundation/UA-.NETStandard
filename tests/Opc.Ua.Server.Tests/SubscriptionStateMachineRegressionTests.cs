@@ -910,16 +910,14 @@ namespace Opc.Ua.Server.Tests
             where T : class, IMonitoredItem
         {
             Mock.Get(item).SetupGet(value => value.NodeManager).Returns(new Mock<IAsyncNodeManager>().Object);
-            var monitoredItems = (System.Collections.IDictionary)typeof(Subscription)
-                .GetField("m_monitoredItems", BindingFlags.NonPublic | BindingFlags.Instance)!
+            GetItems(subscription).Add(item);
+        }
+
+        private static SubscriptionItemTable GetItems(Subscription subscription)
+        {
+            return (SubscriptionItemTable)typeof(Subscription)
+                .GetField("m_items", BindingFlags.NonPublic | BindingFlags.Instance)!
                 .GetValue(subscription)!;
-            var itemsToCheck = (LinkedList<IMonitoredItem>)typeof(Subscription)
-                .GetField("m_itemsToCheck", BindingFlags.NonPublic | BindingFlags.Instance)!
-                .GetValue(subscription)!;
-            monitoredItems!.Add(item.Id, itemsToCheck!.AddLast(item));
-            typeof(Subscription)
-                .GetMethod("OnMonitoredItemAdded", BindingFlags.NonPublic | BindingFlags.Instance)!
-                .Invoke(subscription, [item]);
         }
 
         private static void AddTriggerLink(
@@ -927,10 +925,7 @@ namespace Opc.Ua.Server.Tests
             uint triggeringId,
             ITriggeredMonitoredItem triggeredItem)
         {
-            var links = (TriggeringLinkTable)typeof(Subscription)
-                .GetField("m_triggeringLinks", BindingFlags.NonPublic | BindingFlags.Instance)!
-                .GetValue(subscription)!;
-            TriggeringLinkTable.LinkEdit edit = links.Edit(triggeringId);
+            TriggeringLinkTable.LinkEdit edit = GetItems(subscription).Links.Edit(triggeringId);
             Assert.That(edit.TryAdd(triggeredItem), Is.True);
             edit.Complete();
         }
