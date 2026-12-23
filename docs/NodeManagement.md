@@ -155,6 +155,25 @@ items, rollback detaches those items again before removing the node. They retain
 their deleted-node status and remain recoverable when a later AddNodes succeeds
 with the same NodeId.
 
+### Nesting depth of added nodes
+
+`MaxAddNodesDepth` limits how many levels deep clients can nest nodes with
+AddNodes. The default is 256; 0 removes the limit. The level of a node is
+counted within its own NodeManager: a node added below a node of another
+NodeManager is on level 1. An item beyond the limit is answered with
+`BadReferenceNotAllowed`; the other items of the request are not affected.
+Nodes that the server adds itself, for example from a NodeSet, are not limited,
+but clients cannot add nodes below one that is on the last allowed level or
+deeper.
+
+```csharp
+public MyNodeManager(IServerInternal server, ApplicationConfiguration config, ILogger logger)
+    : base(server, config, logger, "http://example.org/MyNodes/")
+{
+    MaxAddNodesDepth = 64;
+}
+```
+
 ## Error codes returned
 
 | Service | Status | Reason |
@@ -162,7 +181,7 @@ with the same NodeId.
 | AddNodes | `BadBrowseNameInvalid` | `BrowseName` is null. |
 | AddNodes | `BadParentNodeIdInvalid` | `ParentNodeId` is null or unknown. |
 | AddNodes | `BadReferenceTypeIdInvalid` | `ReferenceTypeId` is null or unknown. |
-| AddNodes | `BadReferenceNotAllowed` | `ReferenceTypeId` is not a hierarchical reference. |
+| AddNodes | `BadReferenceNotAllowed` | `ReferenceTypeId` is not a hierarchical reference, or the node would be nested deeper than `MaxAddNodesDepth`. |
 | AddNodes | `BadNodeIdRejected` | The requested NodeId cannot be resolved locally, the target namespace has no registered NodeManager, or a supplied `RequestedNewNodeId` has no opted-in manager in its namespace. The selected manager can also reject an invalid requested ID. |
 | AddNodes | `BadNodeIdExists` | `RequestedNewNodeId` already exists. |
 | AddNodes | `BadBrowseNameDuplicated` | A sibling beneath the same local parent already uses the browse name. |

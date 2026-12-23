@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -191,6 +192,55 @@ namespace Opc.Ua.Server.RuntimeNodeSet
                     OnImportedNodeConverted = OnImportedNodeConverted
                 });
             m_completed = true;
+        }
+
+        /// <summary>
+        /// Orders imported types by inheritance without depending on XML record order.
+        /// </summary>
+        /// <param name="nodes">The imported nodes.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>The types, supertypes first.</returns>
+        /// <exception cref="ServiceResultException">The type hierarchy contains a cycle.</exception>
+        internal static List<BaseTypeState> OrderTypes(NodeStateCollection nodes, CancellationToken cancellationToken)
+        {
+            var types = nodes.OfType<BaseTypeState>().ToDictionary(type => type.NodeId);
+            var derived = new Dictionary<NodeId, List<BaseTypeState>>();
+            var ready = new Queue<BaseTypeState>();
+            foreach (BaseTypeState type in types.Values)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!types.ContainsKey(type.SuperTypeId))
+                {
+                    ready.Enqueue(type);
+                    continue;
+                }
+                if (!derived.TryGetValue(type.SuperTypeId, out List<BaseTypeState>? children))
+                {
+                    children = [];
+                    derived.Add(type.SuperTypeId, children);
+                }
+                children.Add(type);
+            }
+            var ordered = new List<BaseTypeState>(types.Count);
+            while (ready.Count > 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                BaseTypeState type = ready.Dequeue();
+                ordered.Add(type);
+                if (derived.TryGetValue(type.NodeId, out List<BaseTypeState>? children))
+                {
+                    foreach (BaseTypeState child in children)
+                    {
+                        ready.Enqueue(child);
+                    }
+                }
+            }
+            if (ordered.Count != types.Count)
+            {
+                throw new ServiceResultException(
+                    StatusCodes.BadTypeDefinitionInvalid, "The NodeSet type hierarchy contains a cycle.");
+            }
+            return ordered;
         }
 
         /// <summary>

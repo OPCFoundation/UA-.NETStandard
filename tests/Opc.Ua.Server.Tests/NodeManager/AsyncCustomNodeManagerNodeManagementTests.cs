@@ -25,7 +25,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
     [Category("NodeManager")]
     [Category("NodeManagement")]
     [Parallelizable(ParallelScope.All)]
-    public class AsyncCustomNodeManagerNodeManagementTests
+    public partial class AsyncCustomNodeManagerNodeManagementTests
     {
         private const string TestNamespaceUri = "http://test.org/UA/NodeManagement/";
 

@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using Opc.Ua.Types;
 
 namespace Opc.Ua.Export
@@ -222,48 +223,85 @@ namespace Opc.Ua.Export
                     node.BrowseName.Name == BrowseNames.DefaultBinary;
             }
 
+            /// <summary>
+            /// Resolves a DataType after the unresolved supertypes of the batch it derives from.
+            /// </summary>
             private Resolution Resolve(NodeId dataTypeId)
             {
-                if (dataTypeId.IsNull)
-                {
-                    return Resolution.NotStructure;
-                }
-                if (dataTypeId == DataTypeIds.Structure)
-                {
-                    return new Resolution(ResolutionKind.Structure, s_structureRoot);
-                }
-                if (dataTypeId == s_unionDataTypeId)
-                {
-                    return new Resolution(ResolutionKind.Structure, s_unionRoot);
-                }
-                if (m_results.TryGetValue(dataTypeId, out Resolution resolved))
-                {
-                    return resolved;
-                }
-
-                if (m_dataTypes.TryGetValue(dataTypeId, out DataTypeState? dataType))
+                Resolution resolution;
+                DataTypeState? dataType;
+                while (!TryResolve(dataTypeId, out resolution, out dataType))
                 {
                     if (!m_inProgress.Add(dataTypeId))
                     {
                         // A HasSubtype cycle; the layout is undefined.
-                        return Resolution.Unknown;
+                        resolution = Resolution.Unknown;
+                        break;
                     }
-                    try
+                    m_pending.Push(dataType);
+                    dataTypeId = dataType.SuperTypeId;
+                }
+
+                while (m_pending.Count > 0)
+                {
+                    dataType = m_pending.Pop();
+                    resolution = Complete(dataType, resolution);
+                    m_inProgress.Remove(dataType.NodeId);
+                    m_results[dataType.NodeId] = resolution;
+                }
+                return resolution;
+            }
+
+            /// <summary>
+            /// Resolves a DataType which does not depend on an unresolved supertype.
+            /// </summary>
+            /// <param name="dataTypeId">The DataType to resolve.</param>
+            /// <param name="resolution">The resolution when the method returns true.</param>
+            /// <param name="dataType">
+            /// The DataType of the batch to complete after its supertype when the method returns false.
+            /// </param>
+            private bool TryResolve(
+                NodeId dataTypeId,
+                out Resolution resolution,
+                [NotNullWhen(false)] out DataTypeState? dataType)
+            {
+                dataType = null;
+                if (dataTypeId.IsNull)
+                {
+                    resolution = Resolution.NotStructure;
+                    return true;
+                }
+                if (dataTypeId == DataTypeIds.Structure)
+                {
+                    resolution = new Resolution(ResolutionKind.Structure, s_structureRoot);
+                    return true;
+                }
+                if (dataTypeId == s_unionDataTypeId)
+                {
+                    resolution = new Resolution(ResolutionKind.Structure, s_unionRoot);
+                    return true;
+                }
+                if (m_results.TryGetValue(dataTypeId, out resolution))
+                {
+                    return true;
+                }
+                if (m_dataTypes.TryGetValue(dataTypeId, out DataTypeState? found))
+                {
+                    if (!found.DataTypeDefinition.TryGetValue(out Ua.DataTypeDefinition? definition) ||
+                        definition is null or StructureDefinition)
                     {
-                        resolved = Complete(dataType);
+                        dataType = found;
+                        return false;
                     }
-                    finally
-                    {
-                        m_inProgress.Remove(dataTypeId);
-                    }
+                    resolution = Resolution.NotStructure;
                 }
                 else
                 {
-                    resolved = ResolveExternal(dataTypeId);
+                    resolution = ResolveExternal(dataTypeId);
                 }
 
-                m_results[dataTypeId] = resolved;
-                return resolved;
+                m_results[dataTypeId] = resolution;
+                return true;
             }
 
             private Resolution ResolveExternal(NodeId dataTypeId)
@@ -311,15 +349,12 @@ namespace Opc.Ua.Export
                 };
             }
 
-            private Resolution Complete(DataTypeState dataType)
+            /// <summary>
+            /// Merges the fields of the resolved supertype into the definition of a DataType.
+            /// </summary>
+            private static Resolution Complete(DataTypeState dataType, Resolution baseResolution)
             {
                 dataType.DataTypeDefinition.TryGetValue(out Ua.DataTypeDefinition? definition);
-                if (definition is not null and not StructureDefinition)
-                {
-                    return Resolution.NotStructure;
-                }
-
-                Resolution baseResolution = Resolve(dataType.SuperTypeId);
                 if (baseResolution.Kind != ResolutionKind.Structure)
                 {
                     // An unresolved supertype leaves the definition as imported. A
@@ -501,6 +536,7 @@ namespace Opc.Ua.Export
             private readonly Dictionary<NodeId, DataTypeState> m_dataTypes = [];
             private readonly Dictionary<NodeId, Resolution> m_results = [];
             private readonly HashSet<NodeId> m_inProgress = [];
+            private readonly Stack<DataTypeState> m_pending = new();
         }
     }
 }
