@@ -890,7 +890,7 @@ namespace Opc.Ua.RobotIntent.Server
                     return MissionAdmission.Refused(IntentFailureEnum.ParameterInvalid,
                         ordering.Message ?? "The mission steps are not valid.");
                 }
-                Check graph = MissionRules.ValidateTransitions(mission.Steps, transitions,
+                Check graph = MissionRules.ValidateTransitions(mission.Steps, transitions, m_namespaceUris,
                     out Dictionary<int, int> recoveryOwners);
                 if (!graph.Ok)
                 {
@@ -1046,7 +1046,7 @@ namespace Opc.Ua.RobotIntent.Server
                             references.Message ?? "The update would invalidate a preserved transition.");
                     }
                 }
-                Check graph = MissionRules.ValidateTransitions(steps, branching ? transitions : default,
+                Check graph = MissionRules.ValidateTransitions(steps, branching ? transitions : default, m_namespaceUris,
                     out Dictionary<int, int> recoveryOwners);
                 if (!graph.Ok)
                 {

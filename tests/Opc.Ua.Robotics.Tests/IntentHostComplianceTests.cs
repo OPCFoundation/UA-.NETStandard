@@ -159,6 +159,7 @@ namespace Opc.Ua.Robotics.Tests
             };
 
             MissionAdmission admission = harness.Host.SubmitMission(m_context, null, mission);
+            Assert.That(admission.Accepted, Is.True, admission.Message);
             MissionObjectState missionNode = FindMission(harness, admission.Operation)!;
             await WaitAsync(() => missionNode.ExecutionState!.Value == ExecutionStateEnum.Failed)
                 .ConfigureAwait(false);
@@ -452,10 +453,9 @@ namespace Opc.Ua.Robotics.Tests
 
         private static ContentFilter NonEmptyFilter()
         {
-            return new ContentFilter
-            {
-                Elements = new[] { new ContentFilterElement { FilterOperator = FilterOperator.IsNull } }
-            };
+            var condition = new ContentFilter();
+            condition.Push(FilterOperator.IsNull, Variant.From(false));
+            return condition;
         }
 
         private static IntentOperationState? FindOperation(HostHarness harness, string intentId)

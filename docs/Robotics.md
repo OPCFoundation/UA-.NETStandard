@@ -1914,6 +1914,10 @@ horizon update that assigns `Retry` to a step whose intent type does not adverti
 For an admitted step, only a `Retriable` outcome starts a new attempt. The server fixes the retry
 limit before the first attempt; a `Failed` outcome ends the mission without retrying.
 
+The host validates the complete mission-condition profile at admission, including unused filter
+elements. Only the model-qualified completion fields, supported scalar literals, and forward
+element references are valid operands. This validation does not qualify runtime condition evaluation.
+
 In a mission graph, the entry is the lowest-sequence step and cannot be a transition or recovery
 target. A `Fallback` or `Compensate` target must declare `Abort`, have a single owner and have no
 normal incoming transition. The server rejects cycles formed by normal and recovery edges together.

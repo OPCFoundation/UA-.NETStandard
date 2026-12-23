@@ -13,6 +13,7 @@ using Opc.Ua.RobotIntent.Server;
 using Opc.Ua.Tests;
 using RiDataTypeIds = Opc.Ua.RobotIntent.DataTypeIds;
 using RiNamespaces = Opc.Ua.RobotIntent.Namespaces;
+using RiObjectTypeIds = Opc.Ua.RobotIntent.ObjectTypeIds;
 
 namespace Opc.Ua.Robotics.Tests
 {
@@ -27,6 +28,7 @@ namespace Opc.Ua.Robotics.Tests
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create(true);
             ServiceMessageContext messageContext = ServiceMessageContext.Create(telemetry);
+            messageContext.NamespaceUris.Append("urn:tests:robot-intent:instance");
             messageContext.NamespaceUris.Append(RiNamespaces.RobotIntent);
             m_context = new SystemContext(telemetry)
             {
@@ -146,6 +148,67 @@ namespace Opc.Ua.Robotics.Tests
             });
 
             AssertInvalidGraph(admission);
+        }
+
+        [TestCase(FilterOperator.Cast)]
+        [TestCase(FilterOperator.Equals)]
+        [TestCase(FilterOperator.Like)]
+        public void MissionValidatesEveryConditionElement(FilterOperator invalidOperator)
+        {
+            using IntentControllerHost host = NewHost();
+            var condition = new ContentFilter();
+            switch (invalidOperator)
+            {
+                case FilterOperator.Cast:
+                    condition.Push(invalidOperator, Variant.From(1), Variant.From(global::Opc.Ua.DataTypeIds.String));
+                    break;
+                case FilterOperator.Equals:
+                    condition.Push(invalidOperator, Variant.From(1), Variant.From("1"));
+                    break;
+                case FilterOperator.Like:
+                    condition.Push(invalidOperator, Variant.From("part"), Variant.From("["));
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(invalidOperator));
+            }
+            condition.Push(FilterOperator.IsNull, Variant.Null);
+
+            AssertInvalidGraph(SubmitConditionalMission(host, condition));
+        }
+
+        [TestCase(true, true, true)]
+        [TestCase(true, false, false)]
+        [TestCase(false, true, false)]
+        public void MissionConditionsSelectOnlyModelQualifiedCompletionFields(
+            bool simpleAttribute,
+            bool modelNamespace,
+            bool expectedAccepted)
+        {
+            using IntentControllerHost host = NewHost();
+            NamespaceTable namespaces = m_context.NamespaceUris;
+            ushort fieldNamespace = modelNamespace
+                ? (ushort)namespaces.GetIndex(RiNamespaces.RobotIntent)
+                : (ushort)1;
+            FilterOperand field = simpleAttribute
+                ? new SimpleAttributeOperand
+                {
+                    TypeDefinitionId = ExpandedNodeId.ToNodeId(RiObjectTypeIds.IntentCompletedEventType, namespaces),
+                    BrowsePath = [new QualifiedName("Failure", fieldNamespace)],
+                    AttributeId = Attributes.Value
+                }
+                : new AttributeOperand { AttributeId = Attributes.Value };
+            var condition = new ContentFilter();
+            condition.Push(FilterOperator.Equals, Variant.FromStructure(field), Variant.From(0));
+
+            MissionAdmission admission = SubmitConditionalMission(host, condition);
+            if (expectedAccepted)
+            {
+                Assert.That(admission.Accepted, Is.True, admission.Message);
+            }
+            else
+            {
+                AssertInvalidGraph(admission);
+            }
         }
 
         [Test]
@@ -294,6 +357,16 @@ namespace Opc.Ua.Robotics.Tests
             });
         }
 
+        private MissionAdmission SubmitConditionalMission(IntentControllerHost host, ContentFilter condition)
+        {
+            return host.SubmitMission(m_context, null, new MissionDataType
+            {
+                MissionId = "condition",
+                Steps = [Step("s1", 1, Move("s1")), Step("s2", 2, Move("s2"))],
+                Transitions = [Transition("s1", "s2", condition)]
+            });
+        }
+
         private static IntentControllerHostOptions Options()
         {
             var options = new IntentControllerHostOptions
@@ -364,10 +437,9 @@ namespace Opc.Ua.Robotics.Tests
 
         private static ContentFilter NonEmptyFilter()
         {
-            return new ContentFilter
-            {
-                Elements = new[] { new ContentFilterElement { FilterOperator = FilterOperator.IsNull } }
-            };
+            var condition = new ContentFilter();
+            condition.Push(FilterOperator.IsNull, Variant.From(false));
+            return condition;
         }
 
         private static async Task WaitAsync(Func<bool> condition)
