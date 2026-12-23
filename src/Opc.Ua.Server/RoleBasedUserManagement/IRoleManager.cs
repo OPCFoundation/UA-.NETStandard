@@ -13,7 +13,7 @@ namespace Opc.Ua.Server
     /// implementation lives in <see cref="RoleManager"/>; integrators that
     /// want to back roles with a custom store (e.g. an LDAP directory or a
     /// database) implement this interface and inject an instance via
-    /// <see cref="StandardServer.CreateRoleManager"/>, or by registering it in
+    /// <see cref="ServerComponentResolver.CreateRoleManager"/>, or by registering it in
     /// the service container.
     /// </summary>
     /// <remarks>

@@ -691,7 +691,7 @@ namespace Opc.Ua.Server.Tests
 
             public SessionManager CreateManager(IServerInternal server, ApplicationConfiguration configuration)
             {
-                return CreateSessionManager(server, configuration);
+                return ComponentResolver.CreateSessionManager(server, configuration);
             }
         }
     }
