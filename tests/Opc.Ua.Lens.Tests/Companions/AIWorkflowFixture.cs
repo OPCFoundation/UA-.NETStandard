@@ -94,12 +94,19 @@ namespace UaLens.Tests.Companions
             Set(Job, Ai.BrowseNames.LastError, Variant.From(LocalizedText.Null));
             SetProgramState(Job, ObjectIds.ProgramStateMachineType_Running);
             Set(Learning, Ai.BrowseNames.JobId, Variant.From("learning-1"));
-            Set(Learning, Ai.BrowseNames.State, Variant.From((int)Ai.LearningJobStateEnum.Collecting));
             Set(Learning, Ai.BrowseNames.BaseModel, Variant.From(Model.NodeId));
             Set(Learning, Ai.BrowseNames.Dataset, Variant.From(Dataset.NodeId));
             Set(Learning, Ai.BrowseNames.CandidateModel, Variant.From(Candidate.NodeId));
+#if EXACT_PHYSICAL_AI_MODEL
+            NodeId learningState = Server.Id("learning-state");
+            Server.AddObject(learningState, Ai.ObjectTypeIds.LearningStateMachineType);
+            Server.AddChild(Learning.NodeId, learningState, Ai.Namespaces.AI, Ai.BrowseNames.LearningState);
+            SetState(Learning.NodeId, BrowseNames.Running, Server.Resolve(Ai.ObjectIds.AiJobType_Running));
+#else
             Set(Learning, Ai.BrowseNames.TargetDeployment, Variant.From(Deployment.NodeId));
             SetProgramState(Learning, ObjectIds.ProgramStateMachineType_Running);
+#endif
+            SetLearningPhase("Collecting");
             Set(Transfer, Ai.BrowseNames.TransferId, Variant.From("transfer-1"));
             Set(Transfer, Ai.BrowseNames.State, Variant.From((int)Ai.TransferStateEnum.Completed));
             Set(Transfer, Ai.BrowseNames.ResponseContentType, Variant.From("application/json"));
@@ -335,13 +342,39 @@ namespace UaLens.Tests.Companions
         {
             string name = state == ObjectIds.ProgramStateMachineType_Halted ? "Halted" :
                 state == ObjectIds.ProgramStateMachineType_Ready ? "Ready" : "Running";
-            if (!m_states.TryGetValue(target.NodeId, out AIWorkflowStateNodes? nodes))
+            SetState(target.NodeId, name, state);
+        }
+
+        /// <summary>
+        /// Scripts the named phase in the state representation of the generated AI model.
+        /// </summary>
+        public void SetLearningPhase(string phase)
+        {
+#if EXACT_PHYSICAL_AI_MODEL
+            ExpandedNodeId state = phase switch
+            {
+                "Idle" => Ai.ObjectIds.LearningStateMachineType_Idle,
+                "Collecting" => Ai.ObjectIds.LearningStateMachineType_Collecting,
+                "Labelling" => Ai.ObjectIds.LearningStateMachineType_Labelling,
+                "Training" => Ai.ObjectIds.LearningStateMachineType_Training,
+                "Ready" => Ai.ObjectIds.LearningStateMachineType_Ready,
+                _ => throw new ArgumentOutOfRangeException(nameof(phase))
+            };
+            SetState(Server.Id("learning-state"), phase, Server.Resolve(state));
+#else
+            Set(Learning, Ai.BrowseNames.State, Variant.From((int)Enum.Parse<Ai.LearningJobStateEnum>(phase)));
+#endif
+        }
+
+        private void SetState(NodeId node, string name, NodeId state)
+        {
+            if (!m_states.TryGetValue(node, out AIWorkflowStateNodes? nodes))
             {
                 NodeId current = Server.AddProperty(
-                    target.NodeId, Namespaces.OpcUa, BrowseNames.CurrentState, Variant.From(new LocalizedText(name)));
+                    node, Namespaces.OpcUa, BrowseNames.CurrentState, Variant.From(new LocalizedText(name)));
                 NodeId id = Server.AddProperty(current, Namespaces.OpcUa, BrowseNames.Id, Variant.From(state));
                 nodes = new AIWorkflowStateNodes(current, id);
-                m_states.Add(target.NodeId, nodes);
+                m_states.Add(node, nodes);
             }
             Server.SetValue(nodes.Current, Variant.From(new LocalizedText(name)));
             Server.SetValue(nodes.Id, Variant.From(state));
@@ -467,11 +500,23 @@ namespace UaLens.Tests.Companions
                     return Good([Variant.FromStructure(Capabilities)]);
                 case "Invoke":
                     Assert.That(request.ObjectId, Is.EqualTo(Deployment.NodeId));
+                    NodeId answeringModel = TransferRequired ? NodeId.Null : ReturnedModel;
                     return Good(
                     [
                         Variant.From(TransferRequired ? ByteString.Empty : Response),
                         Variant.From("application/json"),
-                        Variant.From(TransferRequired ? NodeId.Null : ReturnedModel),
+                        Variant.From(answeringModel),
+#if EXACT_PHYSICAL_AI_MODEL
+                        Variant.FromStructure(new Ai.ModelIdentitySnapshotDataType
+                        {
+                            ModelId = answeringModel.IsNull ? string.Empty :
+                                answeringModel == Model.NodeId ? "model-1" : "model-2",
+                            Digest = ByteString.Empty,
+                            DigestProvenance = Ai.DigestProvenanceEnum.NotAvailable
+                        }),
+                        Variant.From(false),
+                        Variant.From(new DateTimeUtc(2026, 9, 12)),
+#endif
                         Variant.FromStructure(new Ai.UsageDataType
                         {
                             InputUnits = 11, OutputUnits = 7, TotalUnits = 18, UnitKind = "tokens"
@@ -527,7 +572,11 @@ namespace UaLens.Tests.Companions
                 case "Abort":
                     Assert.That(request.ObjectId, Is.EqualTo(Transfer.NodeId));
                     Assert.That(request.InputArguments.IsEmpty, Is.True);
+#if EXACT_PHYSICAL_AI_MODEL
+                    return Good([Variant.From(true)]);
+#else
                     return Good();
+#endif
                 case "Halt":
                     Assert.That(request.ObjectId == Job.NodeId || request.ObjectId == Learning.NodeId, Is.True);
                     Assert.That(request.InputArguments.IsEmpty, Is.True);
