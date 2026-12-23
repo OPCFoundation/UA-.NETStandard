@@ -101,11 +101,6 @@ namespace Vision.VisualInspectionAgent
                     fixture,
                     cancellationToken).ConfigureAwait(false);
                 InspectionDecision decision = m_policy.Judge(fixture, evidence.Measurements);
-                await cell.Feedback.SubmitImageReferenceAsync(
-                    VisionFeedbackPurposeEnum.Reconciliation,
-                    evidence.Frame,
-                    cycleId,
-                    cancellationToken).ConfigureAwait(false);
                 await cell.Feedback.SubmitInspectionResultAsync(
                     cycleId,
                     decision.Evaluation,

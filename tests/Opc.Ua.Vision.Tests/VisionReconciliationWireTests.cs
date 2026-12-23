@@ -26,6 +26,44 @@ namespace Opc.Ua.Vision.Tests
     [NonParallelizable]
     public sealed class VisionReconciliationWireTests
     {
+        [TestCase("detections")]
+        [TestCase("correction")]
+        [TestCase("image")]
+        public async Task PurposeTakingFeedbackMethodsRefuseReconciliationWithoutCallingTheSink(string method)
+        {
+            var sink = new Mock<IVisionFeedbackSink>(MockBehavior.Strict);
+            await VisionSignedWireFixture.WithSessionAsync(context =>
+                AddPipeline(context, "Main", sink.Object).Feedback!, async (session, nodes, ct) =>
+            {
+                var feedback = new VisionFeedbackTypeClient(session, nodes.NodeId, NUnitTelemetryContext.Create());
+                var frame = new VisionImageReferenceDataType { Uri = "https://example.test/inspection" };
+                const VisionFeedbackPurposeEnum purpose = VisionFeedbackPurposeEnum.Reconciliation;
+                ServiceResultException? refusal = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                {
+                    switch (method)
+                    {
+                        case "detections":
+                            await feedback.SubmitDetectionsAsync(purpose, [], frame, default, true, ct)
+                                .ConfigureAwait(false);
+                            break;
+                        case "correction":
+                            await feedback.SubmitCorrectionAsync("result", purpose, [],
+                                [new VisionCharacteristicDataType { CharacteristicId = "diameter" }],
+                                default, default, false, ct).ConfigureAwait(false);
+                            break;
+                        case "image":
+                            await feedback.SubmitImageReferenceAsync(purpose, frame, "result", ct)
+                                .ConfigureAwait(false);
+                            break;
+                        default:
+                            throw new ArgumentOutOfRangeException(nameof(method));
+                    }
+                }).ConfigureAwait(false);
+                Assert.That(refusal!.StatusCode, Is.EqualTo(StatusCodes.BadNotSupported));
+            }, anonymousAccess: AnonymousAccess.Unrestricted).ConfigureAwait(false);
+            sink.VerifyNoOtherCalls();
+        }
+
         [Test]
         public async Task AuthorizedInspectionCallsRetainDistinctReadOnlyRecordsWithinTheirPipeline()
         {
@@ -93,7 +131,8 @@ namespace Opc.Ua.Vision.Tests
                         AttributeId = Attributes.Value,
                         Value = new DataValue(Variant.From((int)VisionResultEvaluationEnum.Ok))
                     }], ct).ConfigureAwait(false);
-                Assert.That(StatusCode.IsBad(write.Results[0]), Is.True);
+                Assert.That(write.Results[0],
+                    Is.EqualTo(StatusCodes.BadNotWritable).Or.EqualTo(StatusCodes.BadUserAccessDenied));
                 Assert.That(await ReadVerdictAsync(session, verdict, ct).ConfigureAwait(false),
                     Is.EqualTo(VisionResultEvaluationEnum.NotOk));
 

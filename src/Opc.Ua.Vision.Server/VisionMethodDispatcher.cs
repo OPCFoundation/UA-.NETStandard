@@ -498,6 +498,10 @@ namespace Opc.Ua.Vision.Server
         {
             return async (context, method, objectId, purpose, detections, frameRef, inlineImage, sceneIsEmpty) =>
             {
+                if (purpose == VisionFeedbackPurposeEnum.Reconciliation)
+                {
+                    return new SubmitDetectionsMethodStateResult { ServiceResult = StatusCodes.BadNotSupported };
+                }
                 CancellationToken ct = context.CancellationToken;
                 IVisionFeedbackSink? sink = ResolveFeedbackSink(pipelineNodeId);
                 if (sink == null)
@@ -567,6 +571,10 @@ namespace Opc.Ua.Vision.Server
         {
             return async (context, method, objectId, resultId, purpose, detections, characteristics, reason, inlineImage, retractAll) =>
             {
+                if (purpose != VisionFeedbackPurposeEnum.GroundTruthLabel)
+                {
+                    return new SubmitCorrectionMethodStateResult { ServiceResult = StatusCodes.BadNotSupported };
+                }
                 CancellationToken ct = context.CancellationToken;
                 IVisionFeedbackSink? sink = ResolveFeedbackSink(pipelineNodeId);
                 if (sink == null)
@@ -665,6 +673,10 @@ namespace Opc.Ua.Vision.Server
         {
             return async (context, method, objectId, purpose, image, resultId) =>
             {
+                if (purpose == VisionFeedbackPurposeEnum.Reconciliation)
+                {
+                    return new SubmitImageReferenceMethodStateResult { ServiceResult = StatusCodes.BadNotSupported };
+                }
                 CancellationToken ct = context.CancellationToken;
                 IVisionFeedbackSink? sink = ResolveFeedbackSink(pipelineNodeId);
                 if (sink == null)
