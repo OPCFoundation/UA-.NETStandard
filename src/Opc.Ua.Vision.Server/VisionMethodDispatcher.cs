@@ -330,21 +330,28 @@ namespace Opc.Ua.Vision.Server
                                 StatusCodes.BadInternalError, "The provider returned a different clip endpoint.")
                         };
                     }
+                    VisionImageReferenceDataType image = clipResult.Image;
                     ByteString inline = default;
                     if (ServiceResult.IsGood(clipResult.ServiceResult))
                     {
+                        if (image.Clone() is not VisionImageReferenceDataType snapshot)
+                        {
+                            throw new InvalidOperationException("The provider's clip descriptor could not be copied.");
+                        }
+                        image = snapshot;
+                        image.Digest = image.Digest.Copy();
                         bool oversize = clipResult.InlineImage.Length > inlineLimit ||
-                            clipResult.Image.SizeBytes > inlineLimit;
+                            image.SizeBytes > inlineLimit;
                         if (!oversize)
                         {
-                            inline = clipResult.InlineImage;
+                            inline = clipResult.InlineImage.Copy();
                         }
-                        PublishLatestClip(context.SystemContext, clipEndpoint, clipResult.Image, inline, oversize);
+                        PublishLatestClip(context.SystemContext, clipEndpoint, image, inline, oversize);
                     }
                     return new GetClipMethodStateResult
                     {
                         ServiceResult = clipResult.ServiceResult,
-                        Image = clipResult.Image,
+                        Image = image,
                         SelectedEndpoint = clipEndpoint.NodeId,
                         InlineImage = requestProviderBytes ? inline : default
                     };
@@ -818,20 +825,16 @@ namespace Opc.Ua.Vision.Server
             StatusCode envelopeStatus = inlineStatus;
             if (clip.LatestClipEnvelope != null && StatusCode.IsGood(inlineStatus))
             {
-                if (image.Clone() is VisionImageReferenceDataType copy)
+                var candidate = new VisionClipEnvelopeDataType
                 {
-                    copy.Digest = ByteString.From(image.Digest.Span);
-                    var candidate = new VisionClipEnvelopeDataType
-                    {
-                        Image = copy,
-                        Bytes = ByteString.From(inline.Span)
-                    };
-                    if (VisionClipEnvelopeIntegrity.Matches(candidate))
-                    {
-                        envelope = candidate;
-                    }
+                    Image = image,
+                    Bytes = inline
+                };
+                if (VisionClipEnvelopeIntegrity.Matches(candidate))
+                {
+                    envelope = candidate;
                 }
-                if (envelope == null)
+                else
                 {
                     envelopeStatus = StatusCodes.BadSecurityChecksFailed;
                 }

@@ -423,6 +423,48 @@ namespace Opc.Ua.Vision.Tests
         }
 
         [Test]
+        public async Task ReusingProviderBuffersDoesNotChangeTheReturnedOrPublishedAcquisition()
+        {
+            byte[] pixels = [1, 2, 3];
+            byte[] digest = Convert.FromBase64String("A5BYxvLAy0ksUzsKTRTvd8wPeKvMztUofYShogEc+4E=");
+            ByteString expectedBytes = ByteString.From(pixels.AsSpan());
+            ByteString expectedDigest = ByteString.From(digest.AsSpan());
+            var descriptor = new VisionImageReferenceDataType
+            {
+                Uri = "urn:test:first",
+                AcquisitionId = "first",
+                DigestAlgorithm = "SHA-256",
+                Digest = ByteString.From(digest),
+                Timestamp = s_acquisition,
+                SizeBytes = (uint)pixels.Length
+            };
+            var provider = new Mock<IVisionMediaProvider>(MockBehavior.Strict);
+            provider.Setup(p => p.GetClipAsync(It.IsAny<VisionClipRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new VisionClipResult(
+                    ServiceResult.Good, descriptor, NodeId.Null, ByteString.From(pixels)));
+            var harness = new MediaHarness(117, 519, true, 4096, provider.Object);
+
+            GetClipMethodStateResult result = await harness.InvokeGetClip(
+                harness.EndpointNodeId, "first", requestInline: true).ConfigureAwait(false);
+            descriptor.Uri = "urn:test:next";
+            descriptor.AcquisitionId = "next";
+            pixels[0] = 4;
+            digest[0] ^= 0xff;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(result.Image.Uri, Is.EqualTo("urn:test:first"));
+                Assert.That(result.InlineImage, Is.EqualTo(expectedBytes));
+                Assert.That(harness.Clip.LatestClip!.Value, Is.EqualTo(expectedBytes));
+                Assert.That(harness.Clip.LatestClipMetadata!.Value.AcquisitionId, Is.EqualTo("first"));
+                Assert.That(harness.Clip.LatestClipMetadata.Value.Digest, Is.EqualTo(expectedDigest));
+                Assert.That(harness.Clip.LatestClipEnvelope!.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(harness.Clip.LatestClipEnvelope.Value.Image.AcquisitionId, Is.EqualTo("first"));
+                Assert.That(harness.Clip.LatestClipEnvelope.Value.Bytes, Is.EqualTo(expectedBytes));
+            });
+        }
+
+        [Test]
         public async Task GetClipDoesNotPublishLatestClipWhenThePayloadOverflowsTheInlineLimit()
         {
             byte[] payload = new byte[8192];
