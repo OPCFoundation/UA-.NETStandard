@@ -1164,15 +1164,8 @@ namespace Opc.Ua.Server.Tests.Roles
                 SemaphoreSlim signal = GetBindingField<SemaphoreSlim>("m_reconcileSignal");
                 Task worker = GetBindingField<Task>("m_reconcileTask");
                 Task materialized = ObserveRoleLog(logger, ServerEventIds.RoleStateBinding + 2);
+                _ = m_nodeManager.TakePredefinedNodeAddedNotifications();
                 int materializations = 0;
-                m_nodeManager.AddBehaviourCallback = node =>
-                {
-                    if (node is RoleState)
-                    {
-                        Interlocked.Increment(ref materializations);
-                    }
-                    return node;
-                };
 
                 var removedIds = new List<NodeId>();
                 for (int ii = 0; ii < 512; ii++)
@@ -1190,10 +1183,12 @@ namespace Opc.Ua.Server.Tests.Roles
                 Assert.That(scope.PendingCount, Is.EqualTo(1), "Events must not schedule more scope operations.");
                 Assert.That(signal.CurrentCount, Is.EqualTo(1), "Only one follow-up pass may be pending.");
                 Assert.That(GetBindingField<Task>("m_reconcileTask"), Is.SameAs(worker));
+                materializations += m_nodeManager.TakePredefinedNodeAddedNotifications().Count(node => node is RoleState);
                 Assert.That(materializations, Is.Zero);
 
                 release.TrySetResult(true);
                 await materialized.WaitAsync(s_workerTimeout).ConfigureAwait(false);
+                materializations += m_nodeManager.TakePredefinedNodeAddedNotifications().Count(node => node is RoleState);
 
                 Assert.That(materializations, Is.EqualTo(1), "Only the desired final role should be materialized.");
                 Assert.That(removedIds.All(id => m_nodeManager.FindPredefinedNode<NodeState>(id) == null), Is.True);

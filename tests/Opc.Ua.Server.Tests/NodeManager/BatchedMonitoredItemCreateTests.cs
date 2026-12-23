@@ -238,8 +238,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     : new BatchHooks(server, samplingGroups);
                 foreach (BaseDataVariableState node in manager.m_nodes)
                 {
-                    await manager.AddPredefinedNodeAsync(
-                        manager.SystemContext, node, PredefinedNodeRegistration.TopLevel)
+                    await manager.AddressSpace.AddNodeAsync(
+                        node, new AddNodeOptions { EmitModelChange = false })
                         .ConfigureAwait(false);
                 }
                 return manager;

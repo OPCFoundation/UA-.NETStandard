@@ -97,7 +97,7 @@ namespace Opc.Ua.Server.Tests
                 NamespaceMetadataService configManager = serverNodeManager.NamespaceMetadata;
                 Assert.That(configManager, Is.Not.SameAs(serverInternal.NamespaceMetadata));
 
-                await serverNodeManager.AddPredefinedNodeAsync(new NamespacesState(null)
+                await serverNodeManager.AddressSpace.AddNodeAsync(new NamespacesState(null)
                 {
                     NodeId = ObjectIds.Server_Namespaces,
                     BrowseName = new QualifiedName(BrowseNames.Namespaces)
@@ -336,7 +336,7 @@ namespace Opc.Ua.Server.Tests
                     Value = new Variant(namespaceUri)
                 };
                 untyped.AddChild(namespaceUriProperty);
-                await serverNodeManager.AddPredefinedNodeAsync(untyped).ConfigureAwait(false);
+                await serverNodeManager.AddressSpace.AddNodeAsync(untyped).ConfigureAwait(false);
                 registryNamespaces.AddChild(untyped);
 
                 // Server/Namespaces is served by a node manager that does not see the in-memory child.

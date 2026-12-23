@@ -158,8 +158,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public static async Task<CreateHooks> CreateManagerAsync(IServerInternal server, bool samplingGroups)
             {
                 var manager = new CreateHooks(server, samplingGroups);
-                await manager.AddPredefinedNodeAsync(
-                    manager.SystemContext, manager.m_node, PredefinedNodeRegistration.TopLevel)
+                await manager.AddressSpace.AddNodeAsync(manager.m_node)
                     .ConfigureAwait(false);
                 return manager;
             }

@@ -172,8 +172,8 @@ namespace Opc.Ua.Machinery.Server.Builders
                 VerifyEnergyMainGrouping();
 
                 Parent.AddChild((BaseInstanceState)Root);
-                await BuildContext.Manager
-                    .AddPredefinedNodeAsync(Root, cancellationToken)
+                await BuildContext.Manager.AddressSpace
+                    .AddNodeAsync(Root, cancellationToken)
                     .ConfigureAwait(false);
 
                 CacheNodeBuilders();
@@ -482,9 +482,7 @@ namespace Opc.Ua.Machinery.Server.Builders
                 if (!Root.NodeId.IsNull &&
                     ReferenceEquals(BuildContext.Manager.FindPredefinedNode(Root.NodeId), Root))
                 {
-                    await BuildContext.Manager.DeleteNodeAsync(
-                        BuildContext.Manager.SystemContext,
-                        Root.NodeId,
+                    await BuildContext.Manager.AddressSpace.RemoveNodeAsync(Root.NodeId,
                         CancellationToken.None).ConfigureAwait(false);
                 }
             }

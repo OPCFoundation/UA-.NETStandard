@@ -1550,7 +1550,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     UserAccessLevel = AccessLevels.HistoryRead
                 };
                 parent.AddChild(property);
-                await AddPredefinedNodeAsync(property, cancellationToken).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(property, cancellationToken).ConfigureAwait(false);
                 return property.NodeId;
             }
 
