@@ -1096,6 +1096,34 @@ namespace Opc.Ua.Robotics.Tests
             Assert.That(waiting.Steps[1].Operation.IsNull, Is.True,
                 "The horizon must not create an operation before the step is released.");
 
+            MissionUpdateOutcome refused = m_host.UpdateMission(
+                m_context,
+                null,
+                "updated-horizon",
+                2,
+                [
+                    new MissionStepDataType
+                    {
+                        StepId = "base",
+                        SequenceId = 1,
+                        Released = true,
+                        Intent = Move()
+                    },
+                    new MissionStepDataType
+                    {
+                        StepId = "horizon",
+                        SequenceId = 2,
+                        Released = true,
+                        Intent = new LinearMoveIntentDataType()
+                    }
+                ]);
+            Assert.Multiple(() =>
+            {
+                Assert.That(refused.Result, Is.EqualTo(MissionUpdateResultEnum.Rejected));
+                Assert.That(node.MissionUpdateId!.Value, Is.EqualTo(1));
+                Assert.That(node.ExecutionState!.Value, Is.EqualTo(ExecutionStateEnum.WaitingForRelease));
+            });
+
             MissionUpdateOutcome update = m_host.UpdateMission(
                 m_context,
                 null,
