@@ -333,10 +333,12 @@ namespace Opc.Ua.Vision.Tests
                         request.Endpoint));
                 provider.Setup(p => p.ReleaseStreamAsync(token, It.IsAny<CancellationToken>()))
                     .ReturnsAsync(ServiceResult.Good);
-                var proxy = new VisionMediaManagementTypeClient(session, media.MediaNodeId, client.Operations.Telemetry);
-                (VisionStreamSessionDataType lease, NodeId selectedStreamEndpoint) = await proxy.GetStreamEndpointAsync(
-                    expectedStreamEndpoint, string.Empty, VisionStreamProtocolEnum.Rtsp, ct).ConfigureAwait(false);
-                Assert.That(selectedStreamEndpoint, Is.EqualTo(expectedStreamEndpoint));
+                VisionStreamLeaseResult result = await media.GetStreamLeaseAsync(
+                    useNamedDi ? NodeId.Null : expectedStreamEndpoint, string.Empty, VisionStreamProtocolEnum.Rtsp, ct)
+                    .ConfigureAwait(false);
+                VisionStreamSessionDataType lease = result.Session;
+                Assert.That(result.EndpointNodeId, Is.EqualTo(expectedStreamEndpoint));
+                Assert.That(lease.Protocol, Is.EqualTo(VisionStreamProtocolEnum.Rtsp));
                 Assert.That(lease.Uri, Is.EqualTo(streamUri.AbsoluteUri));
                 Assert.That(lease.SessionToken, Is.EqualTo(token));
                 string observedVersion = await ExchangeRtspOptionsAsync(streamListener, new Uri(lease.Uri), ct)

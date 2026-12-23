@@ -6,6 +6,15 @@ using Opc.Ua.Vision.Perception;
 namespace Opc.Ua.Vision.Client
 {
     /// <summary>
+    /// The granted stream session and the endpoint the server actually selected.
+    /// </summary>
+    /// <param name="Session">The granted session, including its protocol, URI and release token.</param>
+    /// <param name="EndpointNodeId">
+    /// The selected stream endpoint, or null NodeId if the server did not name one.
+    /// </param>
+    public sealed record VisionStreamLeaseResult(VisionStreamSessionDataType Session, NodeId EndpointNodeId);
+
+    /// <summary>
     /// The result of a <c>GetClip</c> call. §6.4 defines the by-reference default and
     /// the optional inline delivery: <see cref="Image"/> always carries a URI, and
     /// <see cref="InlineImage"/> is populated only when the caller asked for inline
