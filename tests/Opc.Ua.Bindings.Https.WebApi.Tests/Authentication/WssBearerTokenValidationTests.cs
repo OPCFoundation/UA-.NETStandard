@@ -573,47 +573,46 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
 
         [TestCase(true)]
         [TestCase(false)]
-        public async Task ValidateWssBearerTokenAsyncRejectsWhenOnMessageReceivedSelectsDifferentTokenViaHttpContextAccessorAsync(
-            bool saveToken)
+        public async Task ValidateWssBearerTokenAsyncRejectsCapturedAccessorRegistrationAsync(bool registerInterface)
         {
-            string headerToken = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "alice");
-            string forgedSubProtocolToken = "forged.subprotocol.token";
             var accessor = new HttpContextAccessor();
-
-            var events = new JwtBearerEvents
-            {
-                OnMessageReceived = ctx =>
-                {
-                    string? auth = accessor.HttpContext?.Request.Headers.Authorization.ToString();
-                    if (!string.IsNullOrEmpty(auth) &&
-                        auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
-                    {
-                        ctx.Token = auth["Bearer ".Length..].Trim();
-                    }
-                    return Task.CompletedTask;
-                }
-            };
-
             using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
-                events,
-                configureServices: services => services.AddSingleton<IHttpContextAccessor>(accessor),
-                configureOptions: o => o.SaveToken = saveToken);
+                configureServices: services =>
+                {
+                    if (registerInterface)
+                    {
+                        services.AddSingleton<IHttpContextAccessor>(accessor);
+                    }
+                    else
+                    {
+                        services.AddSingleton(accessor);
+                    }
+                    services.AddAuthorizationBuilder().SetDefaultPolicy(new AuthorizationPolicyBuilder()
+                        .RequireAssertion(_ => accessor.HttpContext?.User.HasClaim("permission", "allowed") == true)
+                        .Build());
+                });
             using IServiceScope requestScope = rootProvider.CreateScope();
-            HttpContext context = CreateContext(requestScope.ServiceProvider, accessToken: forgedSubProtocolToken);
-            string originalHeader = $"Bearer {headerToken}";
-            context.Request.Headers.Authorization = originalHeader;
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "guest");
+            HttpContext context = CreateContext(requestScope.ServiceProvider, token);
+            var originalUser = new ClaimsPrincipal(
+                new ClaimsIdentity([new Claim("permission", "allowed")], "existing"));
+            context.User = originalUser;
             accessor.HttpContext = context;
-
-            bool ok = await WebApiHttpsStartupContributor
-                .ValidateWssBearerTokenAsync(context, forgedSubProtocolToken)
-                .ConfigureAwait(false);
-
-            Assert.Multiple(() =>
+            try
             {
-                Assert.That(ok, Is.False);
-                Assert.That(context.Request.Headers.Authorization.ToString(), Is.EqualTo(originalHeader));
-                Assert.That(accessor.HttpContext, Is.SameAs(context));
-            });
+                bool ok = await WebApiHttpsStartupContributor
+                    .ValidateWssBearerTokenAsync(context, token).ConfigureAwait(false);
+                Assert.Multiple(() =>
+                {
+                    Assert.That(ok, Is.False);
+                    Assert.That(context.User, Is.SameAs(originalUser));
+                    Assert.That(accessor.HttpContext, Is.SameAs(context));
+                });
+            }
+            finally
+            {
+                accessor.HttpContext = null;
+            }
         }
 
         [TestCase(true)]
@@ -639,7 +638,6 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
 
             using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
                 events,
-                configureServices: services => services.AddSingleton<IHttpContextAccessor>(accessor),
                 configureOptions: o => o.SaveToken = saveToken);
             using IServiceScope requestScope = rootProvider.CreateScope();
             HttpContext context = CreateContext(requestScope.ServiceProvider, accessToken: forgedSubProtocolToken);
@@ -755,7 +753,6 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
 
             using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
                 events,
-                configureServices: services => services.AddSingleton<IHttpContextAccessor>(accessor),
                 configureOptions: o => o.SaveToken = saveToken);
             using IServiceScope requestScope = rootProvider.CreateScope();
             HttpContext context = CreateContext(requestScope.ServiceProvider, accessToken: forgedSubProtocolToken);
@@ -1042,6 +1039,73 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 Assert.That(context.Response.StatusCode, Is.EqualTo(
                     (int)(accepted ? HttpStatusCode.OK : HttpStatusCode.Forbidden)));
             });
+        }
+
+        [TestCase(false, true, true)]
+        [TestCase(true, true, false)]
+        [TestCase(false, false, false)]
+        public async Task ValidateWssBearerTokenAsyncMergesOnlyExactTokenIdentitiesForPolicyAsync(
+            bool disallowSupplementalClaim,
+            bool matchingToken,
+            bool accepted)
+        {
+            const string supplement = "Supplement";
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
+                configureOptions: options => options.SaveToken = false,
+                configureServices: services =>
+                {
+                    services.AddAuthentication().AddScheme<ReportedTokenOptions, ReportingBearerHandler>(
+                        supplement, options => options.ReportedToken = matchingToken ? token : "unrelated");
+                    var policy = new AuthorizationPolicyBuilder(WebApiAuthSchemes.Bearer, supplement)
+                        .RequireClaim(ClaimTypes.NameIdentifier, "member");
+                    if (disallowSupplementalClaim)
+                    {
+                        policy.RequireAssertion(context => !context.User.HasClaim(ClaimTypes.Name, "custom"));
+                    }
+                    else
+                    {
+                        policy.RequireClaim(ClaimTypes.Name, "custom");
+                    }
+                    services.AddAuthorizationBuilder().SetDefaultPolicy(policy.Build());
+                });
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            HttpContext context = CreateContext(requestScope.ServiceProvider, token);
+
+            bool ok = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(context, token).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ok, Is.EqualTo(accepted));
+                Assert.That(context.Response.StatusCode, Is.EqualTo(
+                    (int)(accepted ? HttpStatusCode.OK : HttpStatusCode.Forbidden)));
+                Assert.That(context.User.HasClaim(ClaimTypes.NameIdentifier, "member"), Is.EqualTo(accepted));
+                Assert.That(context.User.HasClaim(ClaimTypes.Name, "custom"), Is.EqualTo(accepted));
+            });
+        }
+
+        [TestCase("member", true)]
+        [TestCase("guest", false)]
+        public async Task ValidateWssBearerTokenAsyncResolvesDefaultPolicyForTheValidatedPrincipalAsync(
+            string subject,
+            bool accepted)
+        {
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
+                configureServices: services =>
+                    services.AddSingleton<IAuthorizationPolicyProvider, SubjectBasedAuthorizationPolicyProvider>());
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, subject);
+            HttpContext context = CreateContext(requestScope.ServiceProvider, token);
+            context.User = new ClaimsPrincipal(
+                new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "member")], "existing"));
+
+            bool ok = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(context, token).ConfigureAwait(false);
+
+            Assert.That(ok, Is.EqualTo(accepted));
+            Assert.That(context.Response.StatusCode, Is.EqualTo(
+                (int)(accepted ? HttpStatusCode.OK : HttpStatusCode.Forbidden)));
         }
 
         [TestCase("member", true)]
@@ -1567,6 +1631,21 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             {
                 AuthenticateResult result = await base.AuthenticateAsync(context, scheme).ConfigureAwait(false);
                 return result.Clone();
+            }
+        }
+
+        private sealed class SubjectBasedAuthorizationPolicyProvider(
+            IOptions<AuthorizationOptions> options,
+            IHttpContextAccessor accessor) : DefaultAuthorizationPolicyProvider(options), IAuthorizationPolicyProvider
+        {
+            Task<AuthorizationPolicy> IAuthorizationPolicyProvider.GetDefaultPolicyAsync()
+            {
+                var policy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser();
+                if (accessor.HttpContext?.User.HasClaim(ClaimTypes.NameIdentifier, "member") != true)
+                {
+                    policy.RequireClaim("permission", "allowed");
+                }
+                return Task.FromResult(policy.Build());
             }
         }
 

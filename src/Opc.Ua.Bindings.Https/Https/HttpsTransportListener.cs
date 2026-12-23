@@ -2466,21 +2466,15 @@ namespace Opc.Ua.Bindings
                         return;
                     }
                 }
-                await AcceptWebSocketOpenApiAsync(context, lease, accessToken: null).ConfigureAwait(false);
+                await AcceptWebSocketOpenApiAsync(context, lease, selected).ConfigureAwait(false);
                 return;
             }
             if (selected.StartsWith(Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix, StringComparison.Ordinal))
             {
                 // Refuse to accept a bearer access token in the WSS
-                // sub-protocol name over plain HTTP — the WebSocket spec
-                // requires the server to echo the selected sub-protocol
-                // back in the 101 handshake, which would broadcast the
-                // credential through every TCP intermediary (proxies,
-                // WAFs, packet capture). HTTPS hides the credential from
-                // the network at least; the credential still appears in
-                // server access logs unless operators redact it, which
-                // is why short-lived tokens (≤ 60s TTL) are recommended
-                // even on the TLS path.
+                // sub-protocol offer over plain HTTP. When the client also
+                // offers the base OpenAPI protocol, negotiate it so the
+                // credential is not reflected in the response.
                 if (!context.Request.IsHttps)
                 {
                     m_logger.OpenApiTokenRejectedPlainHttp();
@@ -2527,7 +2521,11 @@ namespace Opc.Ua.Bindings
                     }
                     return;
                 }
-                await AcceptWebSocketOpenApiAsync(context, lease, accessToken).ConfigureAwait(false);
+                string responseProtocol = context.WebSockets.WebSocketRequestedProtocols
+                    .Contains(Profiles.OpcUaWsSubProtocolOpenApi, StringComparer.Ordinal)
+                    ? Profiles.OpcUaWsSubProtocolOpenApi
+                    : selected;
+                await AcceptWebSocketOpenApiAsync(context, lease, responseProtocol).ConfigureAwait(false);
                 return;
             }
 
@@ -3249,19 +3247,12 @@ namespace Opc.Ua.Bindings
         /// </summary>
         /// <param name="context">The HTTP context carrying the WebSocket upgrade.</param>
         /// <param name="lease">The admission lease owned by the physical upgraded connection.</param>
-        /// <param name="accessToken">The bearer token extracted from the
-        /// <c>opcua+openapi+&lt;accesstoken&gt;</c> sub-protocol name, or
-        /// <c>null</c> for the plain <c>opcua+openapi</c> variant. Browser
-        /// WebSocket APIs cannot send an <c>Authorization</c> header, so
-        /// the bearer credential rides in the sub-protocol name (Part 6
-        /// §7.5.2). The token is validated by the registered WSS bearer
-        /// validator before this method is reached; the validated
-        /// principal is published on <c>HttpContext.User</c> and flows
-        /// through the standard <c>ISessionlessIdentityProvider</c> hook.</param>
+        /// <param name="selectedSubProtocol">The offered OpenAPI protocol to negotiate.
+        /// Any companion token has already been validated before this method is reached.</param>
         private async Task AcceptWebSocketOpenApiAsync(
             HttpContext context,
             UaScConnectionAdmission.Lease lease,
-            string? accessToken)
+            string selectedSubProtocol)
         {
             // The socket holds its receive buffer for its life; each message is charged
             // to the request queue stages when it is admitted.
@@ -3271,10 +3262,6 @@ namespace Opc.Ua.Bindings
                 await WriteAdmissionRejectedAsync(context).ConfigureAwait(false);
                 return;
             }
-            string selectedSubProtocol = accessToken == null
-                ? Profiles.OpcUaWsSubProtocolOpenApi
-                : Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + accessToken;
-
             // A scheme may skip lifetime validation or allow clock skew;
             // the channel outlives the upgrade, so a credential that has
             // already expired is refused and the channel closes when it

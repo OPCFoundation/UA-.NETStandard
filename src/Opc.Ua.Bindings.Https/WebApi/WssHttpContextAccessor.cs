@@ -12,15 +12,15 @@ namespace Opc.Ua.Bindings.WebApi
     /// <summary>
     /// Exposes the isolated WSS request to listener callbacks without replacing the caller's context.
     /// </summary>
-    internal sealed class WssHttpContextAccessor(IHttpContextAccessor inner) : IHttpContextAccessor
+    internal sealed class WssHttpContextAccessor : IHttpContextAccessor
     {
-        private static readonly object s_innerKey = new();
         private static readonly AsyncLocal<ContextHolder?> s_validationContext = new();
+        private readonly HttpContextAccessor m_inner = new();
 
         /// <inheritdoc/>
         public HttpContext? HttpContext
         {
-            get => s_validationContext.Value is { } validation ? validation.Context : inner.HttpContext;
+            get => s_validationContext.Value is { } validation ? validation.Context : m_inner.HttpContext;
             set
             {
                 if (s_validationContext.Value is { } validation)
@@ -29,40 +29,39 @@ namespace Opc.Ua.Bindings.WebApi
                 }
                 else
                 {
-                    inner.HttpContext = value;
+                    m_inner.HttpContext = value;
                 }
             }
         }
 
         /// <summary>
-        /// Decorates the effective listener registration while preserving how its accessor is created.
+        /// Replaces the framework registration only when no external accessor can escape isolation.
         /// </summary>
         internal static void Configure(IServiceCollection services)
         {
             services.AddHttpContextAccessor();
-            for (int i = services.Count - 1; i >= 0; i--)
+            int accessorIndex = -1;
+            for (int i = 0; i < services.Count; i++)
             {
                 ServiceDescriptor descriptor = services[i];
-                if (descriptor.ServiceType != typeof(IHttpContextAccessor) || descriptor.IsKeyedService)
+                if (!typeof(IHttpContextAccessor).IsAssignableFrom(descriptor.ServiceType))
                 {
                     continue;
                 }
 
-                services[i] = descriptor.ImplementationInstance is IHttpContextAccessor instance
-                    ? ServiceDescriptor.KeyedSingleton(typeof(IHttpContextAccessor), s_innerKey, instance)
-                    : descriptor.ImplementationFactory is { } factory
-                        ? ServiceDescriptor.DescribeKeyed(
-                            typeof(IHttpContextAccessor), s_innerKey, (provider, _) => factory(provider),
-                            descriptor.Lifetime)
-                        : ServiceDescriptor.DescribeKeyed(
-                            typeof(IHttpContextAccessor), s_innerKey, descriptor.ImplementationType!,
-                            descriptor.Lifetime);
-                services.Insert(i + 1, ServiceDescriptor.Describe(
-                    typeof(IHttpContextAccessor),
-                    provider => new WssHttpContextAccessor(
-                        provider.GetRequiredKeyedService<IHttpContextAccessor>(s_innerKey)),
-                    descriptor.Lifetime));
-                return;
+                // An instance or factory may already have handed callbacks the original accessor.
+                // Leave it intact for other endpoints; WSS bearer validation requires our isolated accessor.
+                if (descriptor.ServiceType != typeof(IHttpContextAccessor) ||
+                    accessorIndex >= 0 || descriptor.IsKeyedService ||
+                    descriptor.ImplementationType != typeof(HttpContextAccessor))
+                {
+                    return;
+                }
+                accessorIndex = i;
+            }
+            if (accessorIndex >= 0)
+            {
+                services[accessorIndex] = ServiceDescriptor.Singleton<IHttpContextAccessor, WssHttpContextAccessor>();
             }
         }
 
