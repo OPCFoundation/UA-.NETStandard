@@ -45,13 +45,8 @@ namespace Opc.Ua.Bindings.WebApi
     }
 
     /// <summary>
-    /// Default <see cref="ISessionlessIdentityProvider"/> that returns
-    /// <see cref="UserIdentity()"/> (anonymous) for every request. The
-    /// upstream-authenticated principal (when present) flows through
-    /// <see cref="SecureChannelContext.UpstreamIdentity"/> instead, so
-    /// the OPC UA service pipeline can consume it without the binding
-    /// having to forge a UserName token with an empty / placeholder
-    /// password.
+    /// Maps a validated WSS companion token to its default OPC UA identity.
+    /// Other requests remain anonymous unless an identity provider is configured.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -62,26 +57,40 @@ namespace Opc.Ua.Bindings.WebApi
     /// re-verifying the password (the documented expectation for
     /// upstream-authenticated bindings), any authenticated principal
     /// could impersonate any user. The fallback is removed; callers
-    /// that need richer mappings (JWT claims → scopes/roles, mTLS subject
-    /// → X.509 identity) must register a custom provider — e.g.
-    /// <see cref="JwtClaimSessionlessIdentityProvider"/> for the bearer
-    /// case.
+    /// that need richer mappings for other transports must register a
+    /// provider, such as <see cref="JwtClaimSessionlessIdentityProvider"/>
+    /// for HTTPS bearer authentication.
     /// </para>
     /// </remarks>
     public sealed class DefaultSessionlessIdentityProvider : ISessionlessIdentityProvider
     {
+        private static readonly JwtClaimSessionlessIdentityProvider s_wssBearerMapper = new();
+
+        /// <summary>
+        /// The default stateless mapper.
+        /// </summary>
+        internal static DefaultSessionlessIdentityProvider Instance { get; } = new();
+
         /// <inheritdoc/>
         public IUserIdentity? Resolve(HttpContext context)
         {
             ArgumentNullException.ThrowIfNull(context);
 
-            // Never synthesize a UserName token with an empty password.
-            // The upstream-authenticated principal — if any — is
-            // published on SecureChannelContext.UpstreamIdentity by
-            // WebApiServer.InvokeAsync; the dispatcher pipeline can
-            // consult that without the provider forging a credential.
-            return null;
+            return context.Features.Get<ValidatedWssBearerToken>() != null
+                ? s_wssBearerMapper.Resolve(context)
+                : null;
         }
+    }
+
+    /// <summary>
+    /// Marks a request whose published bearer identity came from a validated WSS offer.
+    /// </summary>
+    internal sealed class ValidatedWssBearerToken
+    {
+        /// <summary>
+        /// The shared marker; it carries no credential material.
+        /// </summary>
+        internal static ValidatedWssBearerToken Instance { get; } = new();
     }
 }
 #endif

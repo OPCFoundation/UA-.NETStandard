@@ -55,6 +55,13 @@ namespace Opc.Ua.Client.WebApi
         public string? BearerToken { get; set; }
 
         /// <summary>
+        /// Offers only the token-bearing WSS sub-protocol for older listeners that
+        /// ignore companion tokens when both OpenAPI protocols are offered.
+        /// Defaults to offering both; legacy listeners may echo the token when this is enabled.
+        /// </summary>
+        public bool UseLegacyWssBearerOffer { get; set; }
+
+        /// <summary>
         /// HTTP Basic credentials to attach as
         /// <c>Authorization: Basic base64(user:password)</c>. <c>null</c>
         /// to omit the header. Cannot be combined with

@@ -181,17 +181,11 @@ namespace Opc.Ua.Client.WebApi
                 SecurityPolicyRegistry = settings.SecurityPolicyRegistry
             };
 
-            string subProtocol = string.IsNullOrEmpty(m_userOptions.BearerToken)
-                ? Profiles.OpcUaWsSubProtocolOpenApi
-                : Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + m_userOptions.BearerToken;
-
-            if (!string.IsNullOrEmpty(m_userOptions.BearerToken))
+            string? bearerToken = m_userOptions.BearerToken;
+            bool hasBearerToken = !string.IsNullOrEmpty(bearerToken);
+            if (hasBearerToken)
             {
-                // Bearer-in-sub-protocol exposes the token to every
-                // TCP intermediary in the 101 handshake (the spec requires
-                // the server to echo the selected sub-protocol). When the
-                // negotiated URL is not wss://, refuse to send the token
-                // in cleartext.
+                // Never send the companion token without TLS, even if the server does not echo it.
                 if (!IsSecureScheme(endpointUrl))
                 {
                     throw ServiceResultException.Create(
@@ -203,7 +197,14 @@ namespace Opc.Ua.Client.WebApi
             }
 
             var ws = new ClientWebSocket();
-            ws.Options.AddSubProtocol(subProtocol);
+            if (!hasBearerToken || !m_userOptions.UseLegacyWssBearerOffer)
+            {
+                ws.Options.AddSubProtocol(Profiles.OpcUaWsSubProtocolOpenApi);
+            }
+            if (hasBearerToken)
+            {
+                ws.Options.AddSubProtocol(Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + bearerToken);
+            }
 
             if (settings.ClientCertificate != null)
             {

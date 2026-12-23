@@ -12,15 +12,18 @@ namespace Opc.Ua.Bindings.WebApi
     /// <summary>
     /// Exposes the isolated WSS request to listener callbacks without replacing the caller's context.
     /// </summary>
-    internal sealed class WssHttpContextAccessor : IHttpContextAccessor
+    internal sealed class WssHttpContextAccessor : IHttpContextAccessor, IWssRequestContextIsolation
     {
         private static readonly AsyncLocal<ContextHolder?> s_validationContext = new();
-        private readonly HttpContextAccessor m_inner = new();
+        private static readonly AsyncLocal<ContextHolder?> s_requestContext = new();
+        private static readonly HttpContextAccessor s_frameworkAccessor = new();
 
         /// <inheritdoc/>
         public HttpContext? HttpContext
         {
-            get => s_validationContext.Value is { } validation ? validation.Context : m_inner.HttpContext;
+            get => s_validationContext.Value is { } validation
+                ? validation.Context
+                : s_requestContext.Value?.Context;
             set
             {
                 if (s_validationContext.Value is { } validation)
@@ -29,9 +32,21 @@ namespace Opc.Ua.Bindings.WebApi
                 }
                 else
                 {
-                    m_inner.HttpContext = value;
+                    if (s_requestContext.Value is { } request)
+                    {
+                        request.Context = null;
+                    }
+                    s_requestContext.Value = value == null ? null : new ContextHolder(value);
                 }
             }
+        }
+
+        /// <inheritdoc/>
+        public IDisposable? Enter(HttpContext context)
+        {
+            ArgumentNullException.ThrowIfNull(context);
+            // A framework accessor from outside the listener must not expose another request to callbacks.
+            return s_frameworkAccessor.HttpContext == null ? new ValidationContext(context) : null;
         }
 
         /// <summary>
@@ -68,7 +83,7 @@ namespace Opc.Ua.Bindings.WebApi
         /// <summary>
         /// Lifetime of the isolated context in the current async flow.
         /// </summary>
-        internal sealed class ValidationContext : IDisposable
+        private sealed class ValidationContext : IDisposable
         {
             private readonly ContextHolder? m_previous = s_validationContext.Value;
             private readonly ContextHolder m_current;
@@ -76,7 +91,7 @@ namespace Opc.Ua.Bindings.WebApi
             /// <summary>
             /// Activates the isolated request for callbacks in this async flow.
             /// </summary>
-            internal ValidationContext(HttpContext context)
+            public ValidationContext(HttpContext context)
             {
                 m_current = new ContextHolder(context);
                 s_validationContext.Value = m_current;

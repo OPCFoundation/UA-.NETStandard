@@ -567,8 +567,9 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             }
         }
 
-        [Test]
-        public async Task TokenOpenApiWebSocketUpgradeTracksJwtRegisteredByTheLastContributorAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task TokenOpenApiWebSocketUpgradeTracksJwtRegisteredByTheLastContributorAsync(bool decorate)
         {
             await using AuthListener listener = await OpenAuthListenerAsync(
                 "listener-bearer",
@@ -582,7 +583,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                             ValidAudience = kJwtAudience,
                             IssuerSigningKey = new SymmetricSecurityKey(s_jwtSigningKey)
                         };
-                    })).ConfigureAwait(false);
+                    }),
+                decorateWebApi: decorate).ConfigureAwait(false);
             string token = CreateJwt(s_jwtSigningKey);
 
             using ClientWebSocket socket = await listener
@@ -591,6 +593,36 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
 
             Assert.That(socket.HttpStatusCode, Is.EqualTo(HttpStatusCode.SwitchingProtocols));
             Assert.That(socket.State, Is.EqualTo(WebSocketState.Open));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task TokenOpenApiWebSocketUpgradeRequiresDefaultUaIdentityAsync(bool useNullMapper)
+        {
+            await using AuthListener listener = await OpenAuthListenerAsync(
+                "bearer",
+                configureServices: useNullMapper
+                    ? services => services.AddSingleton<ISessionlessIdentityProvider, NullIdentityProvider>()
+                    : null).ConfigureAwait(false);
+            string token = CreateJwt(s_jwtSigningKey, subject: "member");
+
+            using ClientWebSocket socket = await listener
+                .ConnectWebSocketAsync(Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + token, authorization: null)
+                .ConfigureAwait(false);
+
+            Assert.That(socket.HttpStatusCode,
+                Is.EqualTo(useNullMapper ? HttpStatusCode.Forbidden : HttpStatusCode.SwitchingProtocols));
+            if (!useNullMapper)
+            {
+                await listener.SendWebSocketRequestAsync(
+                    socket, new ReadRequest { RequestHeader = new RequestHeader { RequestHandle = 73 } })
+                    .ConfigureAwait(false);
+                IUserIdentity? identity = listener.Callback.LastChannelContext?.UpstreamIdentity;
+                Assert.That(identity?.TokenType, Is.EqualTo(UserTokenType.IssuedToken));
+                Assert.That(identity?.TokenHandler, Is.InstanceOf<IssuedIdentityTokenHandler>());
+                var handler = (IssuedIdentityTokenHandler)identity!.TokenHandler;
+                Assert.That(handler.DecryptedTokenData, Is.EqualTo(Encoding.UTF8.GetBytes(token)));
+            }
         }
 
         [TestCase(true)]
@@ -995,7 +1027,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             TimeProvider? timeProvider = null,
             Action<TransportListenerSettings>? configureSettings = null,
             Action<IServiceCollection>? configureListenerServices = null,
-            Action<JwtBearerOptions>? configureBearer = null)
+            Action<JwtBearerOptions>? configureBearer = null,
+            bool decorateWebApi = false)
         {
             var services = new ServiceCollection();
             configureServices?.Invoke(services);
@@ -1067,7 +1100,11 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             var callback = new StubTransportListenerCallback();
             var factory = new HttpsTransportListenerFactory();
             var upgrade = new WebSocketUpgradeRecorder(configureListenerServices);
-            WebApiHttpsStartupContributor webApi = provider.GetRequiredService<WebApiHttpsStartupContributor>();
+            WebApiHttpsStartupContributor webApiContributor =
+                provider.GetRequiredService<WebApiHttpsStartupContributor>();
+            IHttpsListenerStartupContributor webApi = decorateWebApi
+                ? new WebApiContributorDecorator(webApiContributor)
+                : webApiContributor;
             if (authMode == "listener-bearer")
             {
                 factory.StartupContributors.Add(webApi);
@@ -1217,8 +1254,24 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                     m_probe.TrySetException(
                         new InvalidOperationException("The validated request is missing its probe."));
                 }
-                return null;
+                return DefaultSessionlessIdentityProvider.Instance.Resolve(context);
             }
+        }
+
+        private sealed class NullIdentityProvider : ISessionlessIdentityProvider
+        {
+            public IUserIdentity? Resolve(HttpContext context) => null;
+        }
+
+        private sealed class WebApiContributorDecorator(WebApiHttpsStartupContributor inner) :
+            IHttpsListenerStartupContributor,
+            IHttpsListenerServiceContributor
+        {
+            public void Configure(IApplicationBuilder appBuilder, HttpsTransportListener listener) =>
+                inner.Configure(appBuilder, listener);
+
+            public void ConfigureServices(IServiceCollection services, HttpsTransportListener listener) =>
+                inner.ConfigureServices(services, listener);
         }
 
         private sealed class ValidationScopeProbe : IAsyncDisposable

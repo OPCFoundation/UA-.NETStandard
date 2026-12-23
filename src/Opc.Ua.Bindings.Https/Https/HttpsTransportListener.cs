@@ -2310,12 +2310,14 @@ namespace Opc.Ua.Bindings
                     serviceContributor.ConfigureServices(services, this);
                 }
             }
-#if NET8_0_OR_GREATER
-            if (StartupContributors.Any(static contributor => contributor is WebApi.WebApiHttpsStartupContributor))
+            foreach (HttpsListenerServiceFinalizer finalizer in services
+                .Where(static descriptor => !descriptor.IsKeyedService)
+                .Select(static descriptor => descriptor.ImplementationInstance)
+                .OfType<HttpsListenerServiceFinalizer>()
+                .ToArray())
             {
-                WebApi.WebApiHttpsStartupContributor.ConfigureIsolatedWssAuthentication(services);
+                finalizer.Configure(services);
             }
-#endif
         }
 
         /// <summary>
@@ -2525,7 +2527,8 @@ namespace Opc.Ua.Bindings
                     .Contains(Profiles.OpcUaWsSubProtocolOpenApi, StringComparer.Ordinal)
                     ? Profiles.OpcUaWsSubProtocolOpenApi
                     : selected;
-                await AcceptWebSocketOpenApiAsync(context, lease, responseProtocol).ConfigureAwait(false);
+                await AcceptWebSocketOpenApiAsync(context, lease, responseProtocol, requiresIdentity: true)
+                    .ConfigureAwait(false);
                 return;
             }
 
@@ -3249,10 +3252,12 @@ namespace Opc.Ua.Bindings
         /// <param name="lease">The admission lease owned by the physical upgraded connection.</param>
         /// <param name="selectedSubProtocol">The offered OpenAPI protocol to negotiate.
         /// Any companion token has already been validated before this method is reached.</param>
+        /// <param name="requiresIdentity">Whether the companion token must supply the default OPC UA identity.</param>
         private async Task AcceptWebSocketOpenApiAsync(
             HttpContext context,
             UaScConnectionAdmission.Lease lease,
-            string selectedSubProtocol)
+            string selectedSubProtocol,
+            bool requiresIdentity = false)
         {
             // The socket holds its receive buffer for its life; each message is charged
             // to the request queue stages when it is admitted.
@@ -3294,6 +3299,15 @@ namespace Opc.Ua.Bindings
                         HttpStatusCode.InternalServerError).ConfigureAwait(false);
                     return;
                 }
+            }
+
+            if (requiresIdentity && (upstreamIdentity == null || upstreamIdentity.TokenType == UserTokenType.Anonymous))
+            {
+                await WriteResponseAsync(
+                    context.Response,
+                    "HTTPSLISTENER - the bearer token did not map to an OPC UA user identity.",
+                    HttpStatusCode.Forbidden).ConfigureAwait(false);
+                return;
             }
 
             WebSocket ws = await context.WebSockets

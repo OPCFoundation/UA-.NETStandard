@@ -207,10 +207,10 @@ endpoint description with all of these fields pre-populated.
 
 > Operators **must** redact the `Sec-WebSocket-Protocol` header from
 > logs and **should** use short-lived tokens (≤ 60 s TTL) so a
-> captured token expires before it can be replayed. The server also
-> requires `AddWebApiBearerAuth(...)` to be registered: without a
-> bearer validator the listener fail-closed rejects every
-> bearer-prefix upgrade rather than echo the token back.
+> captured token expires before it can be replayed. Enable
+> `AddWebApiBearerAuth(...)` or name an exact-token authentication
+> scheme in the listener's default policy. The listener rejects token
+> offers it cannot validate.
 
 [Part 6 §7.5.2](https://reference.opcfoundation.org/specs/OPC-10000-6/v1.05.07/7.5.2)
 defines the bearer-prefix offer as a companion to `opcua+openapi`. When
@@ -218,11 +218,24 @@ both are offered and OpenAPI is selected, the listener validates the
 companion token regardless of offer order, but returns only
 `opcua+openapi` in `Sec-WebSocket-Protocol`.
 
+The built-in client offers both protocols by default. To connect to an
+older listener that ignores a companion token when both are offered,
+enable the token-only offer explicitly:
+
+```csharp
+builder.UseWssOpenApiEndpoint(url)
+    .WithWebApiAuthentication(options =>
+    {
+        options.BearerToken = accessToken;
+        options.UseLegacyWssBearerOffer = true;
+    });
+```
+
 Bearer-prefix upgrades use the listener's configured authentication
-pipeline and evaluate its default authorization policy against the identity
-from the sub-protocol token. If the policy names authentication schemes,
-only identities that authenticate that same token are merged before
-authorization. A different credential cannot satisfy the policy. Built-in JWT
+pipeline and policy evaluator. The default policy uses the Bearer scheme
+when it does not name any schemes. When it names schemes, only tickets
+that prove authentication of the same token are available to the policy
+evaluator. A different credential cannot satisfy the policy. Built-in JWT
 handlers verify the exact token even when Bearer forwards to another
 built-in JWT scheme or `JwtBearerOptions.SaveToken` is disabled. A custom
 handler that does not participate in built-in tracking must report the validated token as
@@ -234,10 +247,17 @@ upgrade request. The listener's injected `IHttpContextAccessor` exposes
 the isolated request during callbacks; only the sub-protocol token's
 identity is used for authorization. Scoped services published through
 `HttpContext.Items` on success remain available until the upgrade request
-completes. Bearer-prefix upgrades require the listener-managed
-`IHttpContextAccessor` registration. Registered accessor instances,
-factories, and custom implementations cause those upgrades to be
-refused because callbacks may retain the original accessor.
+completes. Mutable values already in the original `Items` are not copied
+into the validation context. The built-in accessor keeps its ambient
+state separate from ASP.NET Core's framework accessor. Hosts that supply
+a custom accessor can register `IWssRequestContextIsolation` to expose
+the isolated context safely; otherwise bearer-prefix upgrades are refused.
+
+On success, the default identity provider maps the validated token to
+the default OPC UA `UserIdentity` for the WebSocket. A configured custom
+mapper takes precedence; if it supplies no identity or returns an
+anonymous identity, the listener refuses the bearer-prefix upgrade.
+HTTPS and plain OpenAPI upgrades keep their existing identity behavior.
 
 The persistent WSS client multiplexes requests with connection-local wire
 handles while preserving caller-visible handles. See [Transports](Transports.md)

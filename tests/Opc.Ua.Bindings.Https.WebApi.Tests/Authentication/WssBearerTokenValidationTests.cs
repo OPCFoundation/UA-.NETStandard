@@ -16,6 +16,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
@@ -829,10 +830,12 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
         [Test]
         public async Task ValidateWssBearerTokenAsyncPublishesItemsOverReadOnlyMetadataAsync()
         {
+            bool callbackSawMutableMetadata = false;
             var events = new JwtBearerEvents
             {
                 OnTokenValidated = context =>
                 {
+                    callbackSawMutableMetadata = context.HttpContext.Items.ContainsKey("mutable");
                     context.HttpContext.Items["identity"] = "validated";
                     return Task.CompletedTask;
                 }
@@ -841,9 +844,11 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             using IServiceScope requestScope = rootProvider.CreateScope();
             string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "alice");
             HttpContext context = CreateContext(requestScope.ServiceProvider, token);
+            var mutableMetadata = new List<string> { "retained" };
             var originalItems = new ReadOnlyDictionary<object, object?>(new Dictionary<object, object?>
             {
-                ["correlation"] = "preserved"
+                ["correlation"] = "preserved",
+                ["mutable"] = mutableMetadata
             });
             context.Items = originalItems;
 
@@ -855,6 +860,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 Assert.That(ok, Is.True);
                 Assert.That(context.Items["identity"], Is.EqualTo("validated"));
                 Assert.That(context.Items["correlation"], Is.EqualTo("preserved"));
+                Assert.That(callbackSawMutableMetadata, Is.False);
+                Assert.That(context.Items["mutable"], Is.SameAs(mutableMetadata));
                 Assert.That(context.Items.IsReadOnly, Is.True);
                 Assert.That(originalItems.ContainsKey("identity"), Is.False);
             });
@@ -1039,6 +1046,93 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 Assert.That(context.Response.StatusCode, Is.EqualTo(
                     (int)(accepted ? HttpStatusCode.OK : HttpStatusCode.Forbidden)));
             });
+        }
+
+        [Test]
+        public async Task ValidateWssBearerTokenAsyncAcceptsATokenForTheNamedPolicySchemeAsync()
+        {
+            const string scheme = "NamedPolicyJwt";
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
+                configureOptions: options => options.TokenValidationParameters.ValidAudience = "different-audience",
+                configureServices: services =>
+                {
+                    services.AddAuthentication().AddJwtBearer(scheme, ConfigureTestJwtValidation);
+                    services.AddAuthorizationBuilder().SetDefaultPolicy(
+                        new AuthorizationPolicyBuilder(scheme).RequireAuthenticatedUser().Build());
+                });
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
+            HttpContext context = CreateContext(requestScope.ServiceProvider, token);
+
+            bool ok = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(context, token).ConfigureAwait(false);
+
+            Assert.That(ok, Is.True);
+            Assert.That(context.User.HasClaim(ClaimTypes.NameIdentifier, "member"), Is.True);
+        }
+
+        [TestCase("member", true)]
+        [TestCase("guest", false)]
+        [TestCase("unmapped", false)]
+        public async Task ValidateWssBearerTokenAsyncHonorsConfiguredPolicyAuthenticationAsync(
+            string subject,
+            bool accepted)
+        {
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
+                configureServices: services =>
+                {
+                    services.AddScoped<IPolicyEvaluator, HostPolicyEvaluator>();
+                    services.AddAuthorizationBuilder().SetDefaultPolicy(new AuthorizationPolicyBuilder()
+                        .RequireClaim("host-policy", "approved").Build());
+                });
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, subject);
+            HttpContext context = CreateContext(requestScope.ServiceProvider, token);
+
+            bool ok = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(context, token).ConfigureAwait(false);
+
+            Assert.That(ok, Is.EqualTo(accepted));
+            Assert.That(context.User.HasClaim("host-policy", "approved"), Is.EqualTo(accepted));
+        }
+
+        [Test]
+        public async Task ValidateWssBearerTokenAsyncSupportsAnOptedInCustomAccessorAsync()
+        {
+            var accessor = new TestIsolatedAccessor();
+            var events = new JwtBearerEvents
+            {
+                OnTokenValidated = context =>
+                {
+                    if (!ReferenceEquals(accessor.HttpContext, context.HttpContext))
+                    {
+                        context.Fail("The custom accessor did not isolate the request.");
+                    }
+                    return Task.CompletedTask;
+                }
+            };
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
+                events,
+                configureServices: services =>
+                {
+                    services.AddSingleton<IHttpContextAccessor>(accessor);
+                    services.AddSingleton<IWssRequestContextIsolation>(accessor);
+                });
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
+            HttpContext context = CreateContext(requestScope.ServiceProvider, token);
+            accessor.HttpContext = context;
+            try
+            {
+                bool ok = await WebApiHttpsStartupContributor
+                    .ValidateWssBearerTokenAsync(context, token).ConfigureAwait(false);
+                Assert.That(ok, Is.True);
+                Assert.That(accessor.HttpContext, Is.SameAs(context));
+            }
+            finally
+            {
+                accessor.HttpContext = null;
+            }
         }
 
         [TestCase(false, true, true)]
@@ -1647,6 +1741,50 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 }
                 return Task.FromResult(policy.Build());
             }
+        }
+
+        private sealed class HostPolicyEvaluator(IAuthorizationService authorization) : IPolicyEvaluator
+        {
+            private readonly PolicyEvaluator m_inner = new(authorization);
+
+            public async Task<AuthenticateResult> AuthenticateAsync(AuthorizationPolicy policy, HttpContext context)
+            {
+                AuthenticateResult result = await m_inner.AuthenticateAsync(policy, context).ConfigureAwait(false);
+                if (result.Principal?.Identity is not ClaimsIdentity identity)
+                {
+                    return result;
+                }
+                if (identity.HasClaim(ClaimTypes.NameIdentifier, "unmapped"))
+                {
+                    result.Principal.AddIdentity(
+                        new ClaimsIdentity([new Claim("host-policy", "approved")], "another-source"));
+                    return result;
+                }
+                if (!identity.HasClaim(ClaimTypes.NameIdentifier, "member"))
+                {
+                    return AuthenticateResult.Fail("The listener policy did not approve the subject.");
+                }
+                identity.AddClaim(new Claim("host-policy", "approved"));
+                return result;
+            }
+
+            public Task<PolicyAuthorizationResult> AuthorizeAsync(
+                AuthorizationPolicy policy, AuthenticateResult authenticationResult,
+                HttpContext context, object? resource) =>
+                m_inner.AuthorizeAsync(policy, authenticationResult, context, resource);
+        }
+
+        private sealed class TestIsolatedAccessor : IHttpContextAccessor, IWssRequestContextIsolation
+        {
+            private readonly WssHttpContextAccessor m_inner = new();
+
+            public HttpContext? HttpContext
+            {
+                get => m_inner.HttpContext;
+                set => m_inner.HttpContext = value;
+            }
+
+            public IDisposable? Enter(HttpContext context) => m_inner.Enter(context);
         }
 
         private sealed class RejectingAuthenticationHandlerProvider(

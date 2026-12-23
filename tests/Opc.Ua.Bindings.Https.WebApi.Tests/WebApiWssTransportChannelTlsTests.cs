@@ -59,6 +59,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
         private Uri m_baseUri = null!;
         private ServiceMessageContext? m_messageContext;
         private X509Certificate2? m_serverCert;
+        private string[]? m_offeredProtocols;
 
         [SetUp]
         public async Task SetUpAsync()
@@ -69,6 +70,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 .Commit();
 
             m_serverCert = CreateSelfSignedTlsCertificate("127.0.0.1");
+            m_offeredProtocols = null;
 
             IHostBuilder hostBuilder = new HostBuilder()
                 .ConfigureWebHost(webHost =>
@@ -90,8 +92,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                                     Microsoft.AspNetCore.Http.StatusCodes.Status400BadRequest;
                                 return;
                             }
-                            string? sub = context.WebSockets.WebSocketRequestedProtocols
-                                .FirstOrDefault();
+                            m_offeredProtocols = [.. context.WebSockets.WebSocketRequestedProtocols];
+                            string? sub = m_offeredProtocols.FirstOrDefault();
                             if (sub == null)
                             {
                                 context.Response.StatusCode =
@@ -166,6 +168,24 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 .ConfigureAwait(false);
 
             await channel.CloseAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task OpenAsyncOffersCompanionBearerTokenUnlessLegacyModeIsSelectedAsync(bool legacy)
+        {
+            const string token = "test.jwt.value";
+            using var channel = new WebApiWssTransportChannel(
+                new TelemetryStub(),
+                new WebApiClientOptions { BearerToken = token, UseLegacyWssBearerOffer = legacy });
+            TransportChannelSettings settings = CreateSettings(new PermissiveCertificateValidator());
+
+            await channel.OpenAsync(m_baseUri, settings, CancellationToken.None).ConfigureAwait(false);
+
+            string companion = Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + token;
+            Assert.That(m_offeredProtocols, Is.EqualTo(legacy
+                ? new[] { companion }
+                : new[] { Profiles.OpcUaWsSubProtocolOpenApi, companion }));
         }
 
         private TransportChannelSettings CreateSettings(ICertificateValidatorEx? certificateValidator)
