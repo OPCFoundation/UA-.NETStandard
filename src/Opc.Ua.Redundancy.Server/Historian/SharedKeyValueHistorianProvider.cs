@@ -1347,7 +1347,7 @@ namespace Opc.Ua.Redundancy.Server
 
             return new UpdatePlan<DataValue>(
                 Outcome(
-                    [oldValues.Count > 0 ? StatusCodes.Good : StatusCodes.GoodNoData],
+                    [oldValues.Count > 0 ? StatusCodes.Good : StatusCodes.BadNoData],
                     oldValues),
                 mutations,
                 nextSequence);

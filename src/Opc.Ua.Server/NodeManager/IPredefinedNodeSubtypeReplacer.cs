@@ -20,7 +20,16 @@ namespace Opc.Ua.Server
     /// <c>server.ServerNodeManager as IPredefinedNodeSubtypeReplacer</c>)
     /// to materialize the correct generated subtype of a well-known instance
     /// node whose concrete type depends on runtime configuration.
+    /// Obsolete: resolve <see cref="IAddressSpaceEditorProvider"/> and call
+    /// <see cref="IAddressSpaceEditor.ReplaceInstanceAsync"/>.
     /// </remarks>
+#if NET5_0_OR_GREATER
+    [Obsolete(AddressSpaceDeprecation.ReplacePredefinedInstanceSubtypeAsync,
+        DiagnosticId = AddressSpaceDeprecation.DiagnosticId,
+        UrlFormat = AddressSpaceDeprecation.UrlFormat)]
+#else
+    [Obsolete(AddressSpaceDeprecation.ReplacePredefinedInstanceSubtypeAsync)]
+#endif
     public interface IPredefinedNodeSubtypeReplacer
     {
         /// <summary>

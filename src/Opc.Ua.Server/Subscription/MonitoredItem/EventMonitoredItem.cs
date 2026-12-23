@@ -1592,7 +1592,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private void EventQueueOverflowReported()
         {
-            (m_subscription as ISubscriptionPublishPipeline)?.EventQueueOverflowHandler();
+            ((ISubscriptionPublishPipeline?)Subscription.Resolve(m_subscription))?.EventQueueOverflowHandler();
         }
 
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA2213:Disposable fields should be disposed",

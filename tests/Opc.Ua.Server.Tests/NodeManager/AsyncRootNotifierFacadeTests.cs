@@ -44,10 +44,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         ObjectIds.Server, It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<NodeHandle?>(serverHandle));
                 serverNodeManager.Setup(value => value.AddReferencesAsync(
-                        It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()))
-                    .Callback<IDictionary<NodeId, IList<IReference>>, CancellationToken>((references, _) =>
+                        It.IsAny<ExternalReferences>(), It.IsAny<CancellationToken>()))
+                    .Callback<ExternalReferences, CancellationToken>((references, _) =>
                     {
-                        foreach (IReference reference in references[ObjectIds.Server])
+                        foreach (IReference reference in references.GetReferences(ObjectIds.Server))
                         {
                             serverObject.AddReferenceIfMissing(
                                 reference.ReferenceTypeId, reference.IsInverse, reference.TargetId);
@@ -84,7 +84,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     BrowseName = new QualifiedName("InitialFacadeRoot", manager.NamespaceIndex),
                     EventNotifier = EventNotifiers.SubscribeToEvents
                 };
-                await manager.AddPredefinedNodeAsync(root).ConfigureAwait(false);
+                await manager.AddressSpace.AddNodeAsync(root).ConfigureAwait(false);
                 Assert.That(ChangePreparer.GetServer(manager), Is.Null);
                 Assert.That(item.MonitoringAllEvents, Is.True);
                 Assert.That(root.AreEventsMonitored, Is.False);
@@ -99,7 +99,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(root.AreEventsMonitored, Is.True);
                 Assert.That(manager.MonitoredNodes[root.NodeId].EventMonitoredItems[item.Id], Is.SameAs(item));
                 serverNodeManager.Verify(value => value.AddReferencesAsync(
-                    It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()), Times.Once);
+                    It.IsAny<ExternalReferences>(), It.IsAny<CancellationToken>()), Times.Once);
                 await manager.SubscribeToAllEventsAsync(context, 1, item, true, null).ConfigureAwait(false);
                 events.DeleteMonitoredItem(item.Id);
             }

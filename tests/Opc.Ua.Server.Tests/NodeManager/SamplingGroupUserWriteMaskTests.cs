@@ -68,7 +68,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     }
                 ]
             };
-            await owner.AddNodeAsync(owner.SystemContext, NodeId.Null, node).ConfigureAwait(false);
+            await owner.AddressSpace.AddNodeAsync(node).ConfigureAwait(false);
             // the role permission check resolves the node through the master node manager.
             Mock.Get(server.Object.NodeManager)
                 .Setup(value => value.GetManagerHandleAsync(node.NodeId, It.IsAny<CancellationToken>()))

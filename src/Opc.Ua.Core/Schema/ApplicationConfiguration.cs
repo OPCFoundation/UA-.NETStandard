@@ -1509,6 +1509,31 @@ namespace Opc.Ua
         public const int DefaultMaxHistoryContinuationPointValues = 100_000;
 
         /// <summary>
+        /// The shortest time (in milliseconds) an <c>opc.tcp</c> listener waits before it answers
+        /// an invalid message with an Error message and closes the connection. It must not
+        /// exceed <see cref="MaxTransportErrorDelay"/>.
+        /// </summary>
+        /// <value>The minimum transport error delay.</value>
+        [DataTypeField(Order = 47)]
+        public int MinTransportErrorDelay { get; set; }
+
+        /// <summary>
+        /// The longest time (in milliseconds) an <c>opc.tcp</c> listener waits before it answers
+        /// an invalid message with an Error message and closes the connection. The server waits
+        /// a random time between <see cref="MinTransportErrorDelay"/> and this value, so that the
+        /// response time does not reveal which check failed (OPC 10000-2 §6.3).
+        /// A value of zero turns the delay off; the largest value is 10000.
+        /// </summary>
+        /// <value>The maximum transport error delay.</value>
+        [DataTypeField(Order = 48)]
+        public int MaxTransportErrorDelay { get; set; } = DefaultMaxTransportErrorDelay;
+
+        /// <summary>
+        /// The default of <see cref="MaxTransportErrorDelay"/>.
+        /// </summary>
+        public const int DefaultMaxTransportErrorDelay = 500;
+
+        /// <summary>
         /// The maximum memory in bytes that the queued events of one subscription may hold,
         /// estimated from the number of events and their fields. When it is used up, events are
         /// discarded as if the queue of the monitored item were full: the client receives an
@@ -1517,7 +1542,7 @@ namespace Opc.Ua
         /// A value of zero or less means the server does not impose a limit.
         /// </summary>
         /// <value>The maximum number of bytes held by the queued events of a subscription.</value>
-        [DataTypeField(Order = 47)]
+        [DataTypeField(Order = 49)]
         public long MaxEventQueueMemoryPerSubscription { get; set; } =
             DefaultMaxEventQueueMemoryPerSubscription;
 
@@ -1535,7 +1560,7 @@ namespace Opc.Ua
         /// use the limit per subscription as often as it can create subscriptions.
         /// </summary>
         /// <value>The maximum number of bytes held by the queued events of the server.</value>
-        [DataTypeField(Order = 48)]
+        [DataTypeField(Order = 50)]
         public long MaxEventQueueMemory { get; set; } = DefaultMaxEventQueueMemory;
 
         /// <summary>

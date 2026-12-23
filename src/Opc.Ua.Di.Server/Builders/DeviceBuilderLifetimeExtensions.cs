@@ -55,7 +55,7 @@ namespace Opc.Ua.Di.Server.Builders
             variable.NodeId = device.Context.RequireNodeIdFactory().New(device.Context, variable);
 
             device.Device.AddChild(variable);
-            device.Manager.AddPredefinedNodeAsync(variable, CancellationToken.None)
+            device.Manager.AddressSpace.AddNodeAsync(variable, CancellationToken.None)
                 .AsTask().GetAwaiter().GetResult();
 
             configure?.Invoke(variable);

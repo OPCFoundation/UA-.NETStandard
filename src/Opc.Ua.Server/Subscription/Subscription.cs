@@ -14,8 +14,13 @@ namespace Opc.Ua.Server
     /// <summary>
     /// Manages a subscription created by a client.
     /// </summary>
-    public partial class Subscription :
-
+    /// <remarks>
+    /// Only a <see cref="SubscriptionManager"/> creates subscriptions. The subscription
+    /// services and the publish pipeline are internal; <see cref="ISubscription"/> is the
+    /// read-only view of a subscription.
+    /// </remarks>
+    public sealed partial class Subscription :
+        IDisposable,
         ISubscriptionPublishPipeline,
         ISubscriptionMonitoredItemLifecycle,
         IMonitoredItemReadySink
@@ -33,7 +38,7 @@ namespace Opc.Ua.Server
         /// <param name="priority">The subscription priority.</param>
         /// <param name="publishingEnabled">Whether publishing is initially enabled.</param>
         /// <param name="maxMessageCount">The maximum number of retained notification messages.</param>
-        public Subscription(
+        internal Subscription(
             IServerInternal server,
             ISession session,
             uint subscriptionId,
@@ -75,7 +80,7 @@ namespace Opc.Ua.Server
         /// <param name="publishingEnabled">Whether publishing is initially enabled.</param>
         /// <param name="maxMessageCount">The maximum number of retained notification messages.</param>
         /// <param name="timeProvider">The time provider, or <c>null</c> to use the server or system provider.</param>
-        public Subscription(
+        internal Subscription(
             IServerInternal server,
             ISession session,
             uint subscriptionId,
@@ -171,7 +176,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Restore a subscription and its monitored items after a restart from a template
         /// </summary>
-        public static ValueTask<Subscription> RestoreAsync(
+        internal static ValueTask<Subscription> RestoreAsync(
             IServerInternal server,
             IStoredSubscription storedSubscription,
             CancellationToken cancellationToken = default)
@@ -183,7 +188,7 @@ namespace Opc.Ua.Server
         /// Restore a subscription and its monitored items after a restart from a template
         /// with an explicit <see cref="TimeProvider"/>.
         /// </summary>
-        public static ValueTask<Subscription> RestoreAsync(
+        internal static ValueTask<Subscription> RestoreAsync(
             IServerInternal server,
             IStoredSubscription storedSubscription,
             TimeProvider? timeProvider,
@@ -294,7 +299,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Initialize subscription after a restart from a template
         /// </summary>
-        protected Subscription(IServerInternal server, IStoredSubscription storedSubscription)
+        private Subscription(IServerInternal server, IStoredSubscription storedSubscription)
             : this(server, storedSubscription, null)
         {
         }
@@ -303,7 +308,7 @@ namespace Opc.Ua.Server
         /// Initialize subscription after a restart from a template with an
         /// explicit <see cref="TimeProvider"/>.
         /// </summary>
-        protected Subscription(
+        private Subscription(
             IServerInternal server,
             IStoredSubscription storedSubscription,
             TimeProvider? timeProvider)
@@ -420,7 +425,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// An overrideable version of the Dispose.
         /// </summary>
-        protected virtual void Dispose(bool disposing)
+        private void Dispose(bool disposing)
         {
             if (disposing)
             {
@@ -514,7 +519,7 @@ namespace Opc.Ua.Server
         /// </remarks>
         /// <param name="update">The mutation to apply to the diagnostics.</param>
         /// <exception cref="ArgumentNullException">Thrown if update is null.</exception>
-        public void UpdateDiagnostics(Action<SubscriptionDiagnosticsDataType> update)
+        internal void UpdateDiagnostics(Action<SubscriptionDiagnosticsDataType> update)
         {
             if (update == null)
             {
@@ -706,7 +711,7 @@ namespace Opc.Ua.Server
         /// Once deletion starts, monitored-item cleanup is not cancelled. Diagnostics
         /// teardown follows that cleanup so cancellation or shutdown cannot leave items registered.
         /// </remarks>
-        public ValueTask DeleteAsync(OperationContext context, CancellationToken cancellationToken = default)
+        internal ValueTask DeleteAsync(OperationContext context, CancellationToken cancellationToken = default)
         {
             return DeleteCoreAsync(context, keepStoredQueues: false);
         }
@@ -720,6 +725,205 @@ namespace Opc.Ua.Server
         internal ValueTask ReleaseAbortedRestoreAsync()
         {
             return DeleteCoreAsync(null, keepStoredQueues: true);
+        }
+
+        /// <summary>
+        /// The subscription that runs the publish pipeline for a subscription view.
+        /// </summary>
+        /// <remarks>
+        /// The only place the server tells a <see cref="Subscription"/> from another
+        /// <see cref="ISubscription"/>. The publish pipeline drives subscriptions through an
+        /// internal contract that only <see cref="Subscription"/> implements, so an
+        /// <see cref="ISubscription"/> of another type (a test double, or the result of an
+        /// override that did not create a <see cref="Subscription"/>) is never published:
+        /// the subscription manager refuses it, and monitored items skip the pipeline calls.
+        /// </remarks>
+        /// <param name="subscription">The subscription view.</param>
+        /// <returns>The subscription, or <c>null</c> for an <see cref="ISubscription"/> of another type.</returns>
+        internal static Subscription? Resolve(ISubscription? subscription)
+        {
+            return subscription as Subscription;
+        }
+
+        /// <inheritdoc/>
+        string? ISubscriptionPublishPipeline.OwnerClientApplicationUri => OwnerClientApplicationUri;
+
+        /// <inheritdoc/>
+        void ISubscriptionPublishPipeline.CompleteValuePublications(NotificationMessage message)
+        {
+            CompleteValuePublications(message);
+        }
+
+        /// <inheritdoc/>
+        void ISubscriptionPublishPipeline.CommitRestoredQueues()
+        {
+            CommitRestoredQueues();
+        }
+
+        /// <inheritdoc/>
+        ValueTask ISubscriptionPublishPipeline.ReleaseAbortedRestoreAsync()
+        {
+            return ReleaseAbortedRestoreAsync();
+        }
+
+        /// <inheritdoc/>
+        void ISubscriptionPublishPipeline.UpdateDiagnostics(Action<SubscriptionDiagnosticsDataType> update)
+        {
+            UpdateDiagnostics(update);
+        }
+
+        /// <inheritdoc/>
+        ValueTask ISubscriptionPublishPipeline.DeleteAsync(
+            OperationContext context,
+            CancellationToken cancellationToken)
+        {
+            return DeleteAsync(context, cancellationToken);
+        }
+
+        /// <inheritdoc/>
+        bool ISubscriptionPublishPipeline.IsTransferIdentityCompatible(ISession targetSession)
+        {
+            return IsTransferIdentityCompatible(targetSession);
+        }
+
+        /// <inheritdoc/>
+        void ISubscriptionPublishPipeline.ResendData(OperationContext context)
+        {
+            ResendData(context);
+        }
+
+        /// <inheritdoc/>
+        NotificationMessage ISubscriptionPublishPipeline.Republish(
+            OperationContext context,
+            uint retransmitSequenceNumber)
+        {
+            return Republish(context, retransmitSequenceNumber);
+        }
+
+        /// <inheritdoc/>
+        void ISubscriptionPublishPipeline.Modify(
+            OperationContext context,
+            double publishingInterval,
+            uint maxLifetimeCount,
+            uint maxKeepAliveCount,
+            uint maxNotificationsPerPublish,
+            byte priority)
+        {
+            Modify(
+                context,
+                publishingInterval,
+                maxLifetimeCount,
+                maxKeepAliveCount,
+                maxNotificationsPerPublish,
+                priority);
+        }
+
+        /// <inheritdoc/>
+        void ISubscriptionPublishPipeline.SetPublishingMode(OperationContext context, bool publishingEnabled)
+        {
+            SetPublishingMode(context, publishingEnabled);
+        }
+
+        /// <inheritdoc/>
+        void ISubscriptionPublishPipeline.SetTriggering(
+            OperationContext context,
+            uint triggeringItemId,
+            ArrayOf<uint> linksToAdd,
+            ArrayOf<uint> linksToRemove,
+            out ArrayOf<StatusCode> addResults,
+            out ArrayOf<DiagnosticInfo> addDiagnosticInfos,
+            out ArrayOf<StatusCode> removeResults,
+            out ArrayOf<DiagnosticInfo> removeDiagnosticInfos)
+        {
+            SetTriggering(
+                context,
+                triggeringItemId,
+                linksToAdd,
+                linksToRemove,
+                out addResults,
+                out addDiagnosticInfos,
+                out removeResults,
+                out removeDiagnosticInfos);
+        }
+
+        /// <inheritdoc/>
+        ValueTask<CreateMonitoredItemsResponse> ISubscriptionPublishPipeline.CreateMonitoredItemsAsync(
+            OperationContext context,
+            TimestampsToReturn timestampsToReturn,
+            ArrayOf<MonitoredItemCreateRequest> itemsToCreate,
+            CancellationToken cancellationToken)
+        {
+            return CreateMonitoredItemsAsync(context, timestampsToReturn, itemsToCreate, cancellationToken);
+        }
+
+        /// <inheritdoc/>
+        ValueTask<ModifyMonitoredItemsResponse> ISubscriptionPublishPipeline.ModifyMonitoredItemsAsync(
+            OperationContext context,
+            TimestampsToReturn timestampsToReturn,
+            ArrayOf<MonitoredItemModifyRequest> itemsToModify,
+            CancellationToken cancellationToken)
+        {
+            return ModifyMonitoredItemsAsync(context, timestampsToReturn, itemsToModify, cancellationToken);
+        }
+
+        /// <inheritdoc/>
+        ValueTask<DeleteMonitoredItemsResponse> ISubscriptionPublishPipeline.DeleteMonitoredItemsAsync(
+            OperationContext context,
+            ArrayOf<uint> monitoredItemIds,
+            CancellationToken cancellationToken)
+        {
+            return DeleteMonitoredItemsAsync(context, monitoredItemIds, cancellationToken);
+        }
+
+        /// <inheritdoc/>
+        ValueTask<(ArrayOf<StatusCode> results, ArrayOf<DiagnosticInfo> diagnosticInfos)>
+            ISubscriptionPublishPipeline.SetMonitoringModeAsync(
+            OperationContext context,
+            MonitoringMode monitoringMode,
+            ArrayOf<uint> monitoredItemIds,
+            CancellationToken cancellationToken)
+        {
+            return SetMonitoringModeAsync(context, monitoringMode, monitoredItemIds, cancellationToken);
+        }
+
+        /// <inheritdoc/>
+        void ISubscriptionPublishPipeline.ValidateConditionRefresh(OperationContext context)
+        {
+            ValidateConditionRefresh(context);
+        }
+
+        /// <inheritdoc/>
+        void ISubscriptionPublishPipeline.ValidateConditionRefresh2(
+            OperationContext context,
+            uint monitoredItemId)
+        {
+            ValidateConditionRefresh2(context, monitoredItemId);
+        }
+
+        /// <inheritdoc/>
+        ValueTask ISubscriptionPublishPipeline.ConditionRefreshAsync(CancellationToken cancellationToken)
+        {
+            return ConditionRefreshAsync(cancellationToken);
+        }
+
+        /// <inheritdoc/>
+        ValueTask ISubscriptionPublishPipeline.ConditionRefresh2Async(
+            uint monitoredItemId,
+            CancellationToken cancellationToken)
+        {
+            return ConditionRefresh2Async(monitoredItemId, cancellationToken);
+        }
+
+        /// <inheritdoc/>
+        ServiceResult ISubscriptionPublishPipeline.SetSubscriptionDurable(uint maxLifetimeCount)
+        {
+            return SetSubscriptionDurable(maxLifetimeCount);
+        }
+
+        /// <inheritdoc/>
+        IStoredSubscription ISubscriptionPublishPipeline.ToStorableSubscription()
+        {
+            return ToStorableSubscription();
         }
 
         /// <summary>
@@ -1489,7 +1693,7 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        public bool IsTransferIdentityCompatible(ISession targetSession)
+        internal bool IsTransferIdentityCompatible(ISession targetSession)
         {
             if (targetSession == null)
             {
@@ -1988,7 +2192,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Initiates resending of all data monitored items in a Subscription
         /// </summary>
-        public void ResendData(OperationContext context)
+        internal void ResendData(OperationContext context)
         {
             ThrowIfDeleted();
 
@@ -2769,7 +2973,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="context"/> is <c>null</c>.</exception>
         /// <exception cref="ServiceResultException"></exception>
-        public NotificationMessage Republish(
+        internal NotificationMessage Republish(
             OperationContext context,
             uint retransmitSequenceNumber)
         {
@@ -2828,7 +3032,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Updates the publishing parameters for the subscription.
         /// </summary>
-        public void Modify(
+        internal void Modify(
             OperationContext context,
             double publishingInterval,
             uint maxLifetimeCount,
@@ -2886,7 +3090,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Enables/disables publishing for the subscription.
         /// </summary>
-        public void SetPublishingMode(OperationContext context, bool publishingEnabled)
+        internal void SetPublishingMode(OperationContext context, bool publishingEnabled)
         {
             ThrowIfDeleted();
 
@@ -2932,7 +3136,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="context"/> is <c>null</c>.</exception>
         /// <exception cref="ServiceResultException"></exception>
-        public void SetTriggering(
+        internal void SetTriggering(
             OperationContext context,
             uint triggeringItemId,
             ArrayOf<uint> linksToAdd,
@@ -3139,7 +3343,7 @@ namespace Opc.Ua.Server
         /// Adds monitored items to a subscription.
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="context"/> is <c>null</c>.</exception>
-        public ValueTask<CreateMonitoredItemsResponse> CreateMonitoredItemsAsync(
+        internal ValueTask<CreateMonitoredItemsResponse> CreateMonitoredItemsAsync(
             OperationContext context,
             TimestampsToReturn timestampsToReturn,
             ArrayOf<MonitoredItemCreateRequest> itemsToCreate,
@@ -3433,7 +3637,7 @@ namespace Opc.Ua.Server
         /// Modifies monitored items in a subscription.
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="context"/> is <c>null</c>.</exception>
-        public async ValueTask<ModifyMonitoredItemsResponse> ModifyMonitoredItemsAsync(
+        internal async ValueTask<ModifyMonitoredItemsResponse> ModifyMonitoredItemsAsync(
             OperationContext context,
             TimestampsToReturn timestampsToReturn,
             ArrayOf<MonitoredItemModifyRequest> itemsToModify,
@@ -3605,7 +3809,7 @@ namespace Opc.Ua.Server
         /// Deletes the monitored items in a subscription.
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="context"/> is <c>null</c>.</exception>
-        public ValueTask<DeleteMonitoredItemsResponse> DeleteMonitoredItemsAsync(
+        internal ValueTask<DeleteMonitoredItemsResponse> DeleteMonitoredItemsAsync(
             OperationContext context,
             ArrayOf<uint> monitoredItemIds,
             CancellationToken cancellationToken = default)
@@ -3798,7 +4002,7 @@ namespace Opc.Ua.Server
         /// Changes the monitoring mode for a set of items.
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="context"/> is <c>null</c>.</exception>
-        public async ValueTask<(ArrayOf<StatusCode> results, ArrayOf<DiagnosticInfo> diagnosticInfos)> SetMonitoringModeAsync(
+        internal async ValueTask<(ArrayOf<StatusCode> results, ArrayOf<DiagnosticInfo> diagnosticInfos)> SetMonitoringModeAsync(
             OperationContext context,
             MonitoringMode monitoringMode,
             ArrayOf<uint> monitoredItemIds,
@@ -3956,7 +4160,7 @@ namespace Opc.Ua.Server
         /// Verifies that a condition refresh operation is permitted.
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
-        public void ValidateConditionRefresh(OperationContext context)
+        internal void ValidateConditionRefresh(OperationContext context)
         {
             ThrowIfDeleted();
 
@@ -3975,7 +4179,7 @@ namespace Opc.Ua.Server
         /// Verifies that a condition refresh operation is permitted.
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
-        public void ValidateConditionRefresh2(OperationContext context, uint monitoredItemId)
+        internal void ValidateConditionRefresh2(OperationContext context, uint monitoredItemId)
         {
             ValidateConditionRefresh(context);
 
@@ -3993,7 +4197,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Refreshes the conditions.
         /// </summary>
-        public async ValueTask ConditionRefreshAsync(CancellationToken cancellationToken = default)
+        internal async ValueTask ConditionRefreshAsync(CancellationToken cancellationToken = default)
         {
             ThrowIfDeleted();
 
@@ -4027,7 +4231,7 @@ namespace Opc.Ua.Server
         /// Refreshes the conditions.
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
-        public async ValueTask ConditionRefresh2Async(uint monitoredItemId, CancellationToken cancellationToken = default)
+        internal async ValueTask ConditionRefresh2Async(uint monitoredItemId, CancellationToken cancellationToken = default)
         {
             ThrowIfDeleted();
 
@@ -4229,7 +4433,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Sets the subscription to durable mode.
         /// </summary>
-        public ServiceResult SetSubscriptionDurable(uint maxLifetimeCount)
+        internal ServiceResult SetSubscriptionDurable(uint maxLifetimeCount)
         {
             ThrowIfDeleted();
 
@@ -4300,7 +4504,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Return a StorableSubscription for restore after a server restart
         /// </summary>
-        public IStoredSubscription ToStorableSubscription()
+        internal IStoredSubscription ToStorableSubscription()
         {
             lock (m_lock)
             {
@@ -4357,7 +4561,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Restore MonitoredItems after a Server restart
         /// </summary>
-        protected virtual async ValueTask RestoreMonitoredItemsAsync(
+        private async ValueTask RestoreMonitoredItemsAsync(
             IEnumerable<IStoredMonitoredItem> storedMonitoredItems,
             CancellationToken cancellationToken = default)
         {

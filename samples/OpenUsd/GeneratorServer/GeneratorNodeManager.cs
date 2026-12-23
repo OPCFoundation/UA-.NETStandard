@@ -188,9 +188,7 @@ namespace Generators
         }
 
         /// <inheritdoc/>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
+        protected override NodeStateCollection CreatePredefinedNodes(ISystemContext context)
         {
             // Compose the predefined-node tree from the source-generated models in
             // dependency order. No runtime XML loading: the NodeSet2 XMLs ship only
@@ -207,7 +205,7 @@ namespace Generators
             nodes.AddOpcUaGenerators(context);
             nodes.AddOpcUaXRegistry(context);
             nodes.AddOpcUaOpenUsd(context);
-            return new ValueTask<NodeStateCollection>(nodes);
+            return nodes;
         }
 
         /// <inheritdoc/>
@@ -281,7 +279,7 @@ namespace Generators
             MaterialiseProtectionAlarms(set);
             AttachOpenUsdRepresentation(set, setNumber);
 
-            await AddPredefinedNodeAsync(set, cancellationToken)
+            await AddressSpace.AddNodeAsync(set, cancellationToken)
                 .ConfigureAwait(false);
             await AddRootNotifierAsync(set, cancellationToken).ConfigureAwait(false);
 

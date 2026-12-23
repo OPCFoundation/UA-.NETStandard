@@ -18,6 +18,7 @@ SPDX-License-Identifier: MIT
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Opc.Ua.AI.Server" />
+    <InternalsVisibleTo Include="Opc.Ua.MigrationAnalyzer.Core" />
     <InternalsVisibleTo Include="Opc.Ua.PackML.Server" />
     <InternalsVisibleTo Include="Opc.Ua.Redundancy.Server" />
     <InternalsVisibleTo Include="Opc.Ua.Server.Tests" />

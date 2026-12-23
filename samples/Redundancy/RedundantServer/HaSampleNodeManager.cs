@@ -231,11 +231,10 @@ namespace RedundantServer
         }
 
         /// <inheritdoc/>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        protected override ValueTask ConfigureAsync(
+            INodeManagerBuilder builder,
+            CancellationToken cancellationToken)
         {
-            NodeManagerBuilder builder = CreateFluentBuilder(NamespaceIndexes[0]);
 
             // Unparented, so the staged folder organises itself under the
             // Objects folder; the manager used to add that reference and its
@@ -306,13 +305,7 @@ namespace RedundantServer
                 });
             }
 
-            // Registering the staged subtree and re-running the reverse
-            // reference pass is what publishes the folder's inverse Organizes
-            // reference into externalReferences[ObjectsFolder].
-            await RegisterAuthoredNodesAsync(builder, cancellationToken).ConfigureAwait(false);
-            await CompleteConfigureAsync(externalReferences, cancellationToken)
-                .ConfigureAwait(false);
-            await SealConfigurationAsync(builder, cancellationToken).ConfigureAwait(false);
+            return default;
         }
 
         /// <inheritdoc/>
@@ -394,7 +387,7 @@ namespace RedundantServer
         /// <param name="initialValue">The value a client reads before the
         /// simulation has produced one.</param>
         private static BaseVariableState AddSampleVariable<TValue>(
-            NodeManagerBuilder builder,
+            INodeManagerBuilder builder,
             NodeId parentId,
             string name,
             Variant initialValue)

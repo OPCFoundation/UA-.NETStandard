@@ -81,6 +81,153 @@ namespace Opc.Ua.Server.Tests.Compliance
             Assert.That(version, Is.EqualTo(StatusCodes.BadViewVersionInvalid));
         }
 
+        /// <summary>
+        /// A Browse in a View returns the references whose target is in the View and leaves out
+        /// the others: the inverse references to the parent outside the View and the type
+        /// definition. Paging with BrowseNext returns the same references.
+        /// </summary>
+        [Test]
+        [Property("Compliance", "View Basic | 011")]
+        public async Task BrowseInAViewReturnsOnlyReferencesInTheViewAsync()
+        {
+            NodeId member = N("Scalar_Static_Mass");
+            NodeId view = N("Views_Operations");
+            ReferenceDescription[] all = await BrowseReferencesAsync(null, member).ConfigureAwait(false);
+            ReferenceDescription[] inView = await BrowseReferencesAsync(View(), member).ConfigureAwait(false);
+
+            NodeId[] expected = all
+                .Where(r => r.ReferenceTypeId != ReferenceTypeIds.HasTypeDefinition &&
+                    (r.IsForward || LocalId(r) == view))
+                .Select(LocalId)
+                .ToArray();
+            Assert.That(expected, Has.Length.GreaterThan(1));
+            Assert.That(expected, Has.Length.LessThan(all.Length));
+            Assert.That(inView.Select(LocalId), Is.EquivalentTo(expected));
+
+            // the children of the member are in the View too.
+            BrowseResponse child = await m_session.BrowseAsync(
+                0, View(), ComplianceSession.Forward(N("Scalar_Static_Mass_Boolean"))).ConfigureAwait(false);
+            Assert.That(child.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            ReferenceDescription[] children = child.Results[0].References.ToArray()!;
+            Assert.That(children.Select(LocalId), Does.Contain(member));
+            Assert.That(children.Select(r => r.ReferenceTypeId), Has.None.EqualTo(ReferenceTypeIds.HasTypeDefinition));
+        }
+
+        /// <summary>
+        /// A node in the View whose references all lead out of the View returns no references.
+        /// </summary>
+        [Test]
+        [Property("Compliance", "View Basic | 012")]
+        public async Task BrowseInAViewOfANodeWithoutReferencesInTheViewAsync()
+        {
+            NodeId leaf = N("Scalar_Static_Mass_Boolean_Boolean_00");
+            var browse = new BrowseDescription
+            {
+                NodeId = leaf,
+                BrowseDirection = BrowseDirection.Forward,
+                ReferenceTypeId = ReferenceTypeIds.References,
+                IncludeSubtypes = true,
+                ResultMask = (uint)BrowseResultMask.All
+            };
+            BrowseResponse all = await m_session.BrowseAsync(0, null, browse).ConfigureAwait(false);
+            Assert.That(all.Results[0].References.IsEmpty, Is.False);
+
+            BrowseResponse inView = await m_session.BrowseAsync(0, View(), browse).ConfigureAwait(false);
+            Assert.That(inView.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(inView.Results[0].References.IsEmpty, Is.True);
+            Assert.That(inView.Results[0].ContinuationPoint.IsEmpty, Is.True);
+        }
+
+        /// <summary>
+        /// Browsing a node outside the View fails with BadNodeNotInView, whichever node manager
+        /// owns the node. The View node itself is in the View.
+        /// </summary>
+        [Test]
+        [Property("Compliance", "View Basic | Err-007")]
+        public async Task BrowseOfANodeThatIsNotInTheViewAsync()
+        {
+            NodeId[] outside =
+            [
+                N("CTT"),
+                N("Scalar_Static"),
+                ObjectIds.Server,
+                ObjectIds.ObjectsFolder,
+                ObjectIds.ViewsFolder,
+                VariableTypeIds.BaseDataVariableType
+            ];
+            BrowseResponse response = await m_session.BrowseAsync(
+                0, View(), outside.Select(ComplianceSession.Forward).ToArray()).ConfigureAwait(false);
+            for (int ii = 0; ii < outside.Length; ii++)
+            {
+                Assert.That(response.Results[ii].StatusCode, Is.EqualTo(StatusCodes.BadNodeNotInView),
+                    outside[ii].ToString());
+                Assert.That(response.Results[ii].References.IsEmpty, Is.True, outside[ii].ToString());
+            }
+
+            StatusCode view = await BrowseStatusAsync(View(), N("Views_Operations")).ConfigureAwait(false);
+            Assert.That(view, Is.EqualTo(StatusCodes.Good));
+        }
+
+        /// <summary>
+        /// A View that organizes a node of another node manager contains the node and its
+        /// children, although the node has no inverse reference to the View.
+        /// </summary>
+        [Test]
+        public async Task BrowseInAViewThatOrganizesANodeOfAnotherNodeManagerAsync()
+        {
+            NodeId viewId = N("Views_Maintenance");
+            var description = new ViewDescription { ViewId = viewId };
+            NodeState? view = await m_server.CurrentInstance.NodeManager.FindNodeInAddressSpaceAsync(viewId)
+                .ConfigureAwait(false);
+            Assert.That(view, Is.Not.Null);
+            NodeId member = ObjectIds.Server_ServerCapabilities;
+            NodeId child = VariableIds.Server_ServerCapabilities_LocaleIdArray;
+
+            Assert.That(await BrowseStatusAsync(description, child).ConfigureAwait(false),
+                Is.EqualTo(StatusCodes.BadNodeNotInView));
+            view!.AddReference(ReferenceTypeIds.Organizes, false, member);
+            try
+            {
+                Assert.That(await BrowseStatusAsync(description, member).ConfigureAwait(false),
+                    Is.EqualTo(StatusCodes.Good));
+                Assert.That(await BrowseStatusAsync(description, child).ConfigureAwait(false),
+                    Is.EqualTo(StatusCodes.Good));
+                Assert.That(await BrowseStatusAsync(description, ObjectIds.Server).ConfigureAwait(false),
+                    Is.EqualTo(StatusCodes.BadNodeNotInView));
+            }
+            finally
+            {
+                view.RemoveReference(ReferenceTypeIds.Organizes, false, member);
+            }
+        }
+
+        private NodeId LocalId(ReferenceDescription reference)
+        {
+            return ExpandedNodeId.ToNodeId(reference.NodeId, m_server.CurrentInstance.NamespaceUris);
+        }
+
+        /// <summary>
+        /// Browses all references of a node, two at a time.
+        /// </summary>
+        private async Task<ReferenceDescription[]> BrowseReferencesAsync(ViewDescription? view, NodeId nodeId)
+        {
+            var references = new List<ReferenceDescription>();
+            BrowseResponse response = await m_session.BrowseAsync(2, view, ComplianceSession.Forward(nodeId))
+                .ConfigureAwait(false);
+            BrowseResult result = response.Results[0];
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
+            references.AddRange(result.References.ToArray()!);
+            while (!result.ContinuationPoint.IsEmpty)
+            {
+                BrowseNextResponse next = await m_session.BrowseNextAsync(false, result.ContinuationPoint)
+                    .ConfigureAwait(false);
+                result = next.Results[0];
+                Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
+                references.AddRange(result.References.ToArray()!);
+            }
+            return [.. references];
+        }
+
         private async Task<StatusCode> BrowseStatusAsync(ViewDescription view, NodeId nodeId)
         {
             try

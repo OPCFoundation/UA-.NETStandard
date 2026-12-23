@@ -105,7 +105,7 @@ namespace Opc.Ua.Server.Tests
                 clock.Advance(TimeSpan.FromMilliseconds(1_001));
                 manager.ProcessAbandonedPublishTimers(manager.CaptureAbandonedPublishTimerSnapshot());
                 Assert.That(deleted.Task.IsCompleted, Is.False);
-                Assert.That(restored.ToStorableSubscription().LifetimeCounter, Is.EqualTo(2));
+                Assert.That(((Subscription)restored).ToStorableSubscription().LifetimeCounter, Is.EqualTo(2));
 
                 clock.Advance(TimeSpan.FromMilliseconds(1_000));
                 manager.ProcessAbandonedPublishTimers(manager.CaptureAbandonedPublishTimerSnapshot());
