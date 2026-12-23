@@ -560,6 +560,78 @@ namespace Opc.Ua.Robotics.Tests
             });
         }
 
+        [TestCase(ExecutionStateEnum.Succeeded, CompensationOutcomeEnum.Succeeded, IntentFailureEnum.None)]
+        [TestCase(ExecutionStateEnum.Failed, CompensationOutcomeEnum.Failed, IntentFailureEnum.Timeout)]
+        [TestCase(ExecutionStateEnum.Cancelled, CompensationOutcomeEnum.Cancelled, IntentFailureEnum.None)]
+        public async Task MissionResultKeepsTheOriginalFailureAndReportsCompensationSeparately(
+            ExecutionStateEnum compensationState,
+            CompensationOutcomeEnum expectedOutcome,
+            IntentFailureEnum secondaryFailure)
+        {
+            m_host = NewHost(Options());
+            m_executor.OutcomeFunc = execution => execution.IntentId == "primary"
+                ? IntentOutcome.Fail(IntentFailureEnum.SafetyLimitExceeded, "primary fault")
+                : new IntentOutcome { State = compensationState, Failure = secondaryFailure };
+            MissionAdmission admission = m_host.SubmitMission(m_context, null, new MissionDataType
+            {
+                MissionId = "compensation-result",
+                Steps =
+                [
+                    new MissionStepDataType
+                    {
+                        StepId = "primary",
+                        SequenceId = 1,
+                        Released = true,
+                        ErrorPolicy = ErrorPolicyEnum.Compensate,
+                        FallbackStepId = "compensation",
+                        Intent = MoveWithId("primary")
+                    },
+                    new MissionStepDataType
+                    {
+                        StepId = "compensation",
+                        SequenceId = 2,
+                        Released = true,
+                        Intent = MoveWithId("compensation")
+                    }
+                ]
+            });
+
+            Assert.That(admission.Accepted, Is.True, admission.Message);
+            await WaitForCompletion(admission.Operation).ConfigureAwait(false);
+            MissionObjectState node = FindMissionNode(admission.Operation)!;
+            Assert.Multiple(() =>
+            {
+                Assert.That(node.ExecutionState!.Value, Is.EqualTo(ExecutionStateEnum.Failed));
+                Assert.That(ReadFailureEnum(node), Is.EqualTo(IntentFailureEnum.SafetyLimitExceeded));
+                Assert.That(ReadFailureMessage(node), Is.EqualTo("primary fault"));
+                Assert.That(node.Result?.Value, Is.Not.Null);
+            });
+
+            MissionResultDataType result = node.Result!.Value!;
+            MissionDataType mission = node.Mission!.Value!;
+            var part10 = node.FinalResultData?.FindChild(m_context, node.Result.BrowseName)
+                as BaseDataVariableState;
+            Assert.That(part10, Is.Not.Null);
+            Assert.That(part10!.WrappedValue.TryGetStructure<MissionResultDataType>(
+                out MissionResultDataType? part10Result), Is.True);
+            Assert.Multiple(() =>
+            {
+                Assert.That(part10Result!.IsEqual(result), Is.True);
+                Assert.That(result.MissionId, Is.EqualTo(admission.MissionId));
+                Assert.That(result.State, Is.EqualTo(ExecutionStateEnum.Failed));
+                Assert.That(result.Failure, Is.EqualTo(IntentFailureEnum.SafetyLimitExceeded));
+                Assert.That(result.FailedStepId, Is.EqualTo("primary"));
+                Assert.That(result.FailedOperation, Is.EqualTo(mission.Steps[0].Operation));
+                Assert.That(result.CompletedSteps, Is.EqualTo(2u));
+                Assert.That(result.StartTime, Is.GreaterThan(DateTimeUtc.MinValue));
+                Assert.That(result.EndTime, Is.GreaterThanOrEqualTo(result.StartTime));
+                Assert.That(result.CompensationStepId, Is.EqualTo("compensation"));
+                Assert.That(result.CompensationOperation, Is.EqualTo(mission.Steps[1].Operation));
+                Assert.That(result.CompensationOutcome, Is.EqualTo(expectedOutcome));
+                Assert.That(result.CompensationFailure, Is.EqualTo(secondaryFailure));
+            });
+        }
+
         [Test]
         public async Task FailedMissionNeverHasFailureNone()
         {

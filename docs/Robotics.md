@@ -1932,6 +1932,10 @@ A sequential mission skips dedicated recovery steps unless the owning step fails
 A pending recovery keeps its selected step identifier across horizon revisions, even if its position
 changes. An update cannot reclassify a released step as ordinary or recovery-only.
 
+Terminal missions publish the same `MissionResultDataType` at `Result` and `FinalResultData.Result`.
+The result counts completed steps, not attempts. A compensation outcome is recorded separately
+and does not replace the original mission failure.
+
 Where a step has outgoing transitions and none of their conditions holds, the mission terminates `Failed` with
 `NoTransition` (`IntentFailureEnum` value 20). The same outcome is reported if the selected transition target no
 longer resolves to a step of the mission, rather than reporting success while leaving requested work unexecuted.
