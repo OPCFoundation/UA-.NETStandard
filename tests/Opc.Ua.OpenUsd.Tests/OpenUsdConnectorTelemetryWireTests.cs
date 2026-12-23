@@ -19,6 +19,7 @@ using Opc.Ua.Server.Fluent;
 using Opc.Ua.Server.RuntimeNodeSet;
 using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Tests;
+using BindingObjectTypes = Opc.Ua.OpenUsd.ObjectTypes;
 using ClientSession = Opc.Ua.Client.ISession;
 
 namespace Opc.Ua.OpenUsd.Client.Tests
@@ -254,6 +255,8 @@ namespace Opc.Ua.OpenUsd.Client.Tests
 
         private static XElement CreateTelemetryModel()
         {
+            string rootType = ModelTypeId(BindingObjectTypes.OpenUsdRootType);
+            string representationType = ModelTypeId(BindingObjectTypes.OpenUsdRepresentationType);
             var registry = new XElement(s_model + "References",
                 Reference(ReferenceTypeIds.HasComponent, "ns=1;s=root"),
                 Reference(ReferenceTypeIds.HasTypeDefinition, "i=61", inverse: false),
@@ -262,24 +265,27 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 new XElement(s_model + "NamespaceUris", new XElement(s_model + "Uri", OpenUsdModel.NamespaceUri)),
                 new XElement(s_model + "Models",
                     new XElement(s_model + "Model", new XAttribute("ModelUri", OpenUsdModel.NamespaceUri),
-                        new XAttribute("Version", "0.9.0"))),
-                Object("i=1001", "1:OpenUsdRootType", ReferenceTypeIds.HasSubtype, "i=58"),
-                Object("i=1003", "1:OpenUsdRepresentationType", ReferenceTypeIds.HasSubtype, "i=58"),
-                Object("i=1007", "1:OpenUsdValueChangeBindingType", ReferenceTypeIds.HasSubtype, "i=58"),
-                Object("s=root", "1:OpenUSD", ReferenceTypeIds.HasComponent, "i=2253", "ns=1;i=1001"),
+                        new XAttribute("Version", Opc.Ua.OpenUsd.ModelVersions.Target))),
+                Object(rootType, "1:OpenUsdRootType", ReferenceTypeIds.HasSubtype, "i=58"),
+                Object(representationType, "1:OpenUsdRepresentationType", ReferenceTypeIds.HasSubtype, "i=58"),
+                Object(ModelTypeId(BindingObjectTypes.OpenUsdValueChangeBindingType),
+                    "1:OpenUsdValueChangeBindingType", ReferenceTypeIds.HasSubtype, "i=58"),
+                Object("s=root", "1:OpenUSD", ReferenceTypeIds.HasComponent, "i=2253", "ns=1;" + rootType),
                 Object("s=stages", "1:Stages", ReferenceTypeIds.HasComponent, "ns=1;s=root", "i=61"),
                 new XElement(s_model + "UAObject", new XAttribute("NodeId", "ns=1;s=reps"),
                     new XAttribute("BrowseName", "1:Representations"), registry),
                 Object("s=owner", "1:Machine", ReferenceTypeIds.Organizes, "i=85", "i=58"),
                 Variable("source", "1:Source", "ns=1;s=owner", "i=11", Scalar("Double", "0"),
                     ReferenceTypeIds.HasComponent, "i=63"),
-                Object("s=rep", "1:Representation", ReferenceTypeIds.HasAddIn, "ns=1;s=owner", "ns=1;i=1003"),
+                Object("s=rep", "1:Representation", ReferenceTypeIds.HasAddIn, "ns=1;s=owner",
+                    "ns=1;" + representationType),
                 Property("rep", "prim", "1:PrimPath", "i=12", Scalar("String", "/Fixture")));
         }
 
         private static void AddBinding(XElement model, string name, params XElement[] metadata)
         {
-            model.Add(Object($"s={name}", $"1:{name}", ReferenceTypeIds.HasComponent, "ns=1;s=rep", "ns=1;i=1007"),
+            model.Add(Object($"s={name}", $"1:{name}", ReferenceTypeIds.HasComponent, "ns=1;s=rep",
+                    "ns=1;" + ModelTypeId(BindingObjectTypes.OpenUsdValueChangeBindingType)),
                 Property(name, "id", "1:BindingDefinitionId", "i=14",
                     new XElement(s_types + "Guid", Scalar("String", Guid.NewGuid().ToString()))),
                 Property(name, "source", "1:SourceNodeId", "i=17",
@@ -316,6 +322,8 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 inverse ? new XAttribute("IsForward", "false") : null, target);
 
         private static XElement Scalar(string type, string value) => new(s_types + type, value);
+
+        private static string ModelTypeId(uint value) => FormattableString.Invariant($"i={value}");
 
         private sealed class FixtureTelemetry(ILoggerFactory loggers) : TelemetryContextBase(loggers);
 
