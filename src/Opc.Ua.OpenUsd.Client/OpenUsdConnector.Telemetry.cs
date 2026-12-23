@@ -11,22 +11,9 @@ namespace Opc.Ua.OpenUsd.Client
         /// <summary>
         /// Reads all qualified telemetry metadata before making a source available for resolution.
         /// </summary>
-        private async Task ReadQualifiedLiveMetadataAsync(BindingInfo binding, NodeId descriptorId, CancellationToken ct)
+        private async Task ReadQualifiedLiveMetadataAsync(
+            BindingInfo binding, ArrayOf<ReferenceDescription> properties, CancellationToken ct)
         {
-            m_remotePeer?.RequireCurrent();
-            (ArrayOf<ArrayOf<ReferenceDescription>> results, ArrayOf<ServiceResult> errors) =
-                await m_session.ManagedBrowseAsync(null, null, [descriptorId], 0, BrowseDirection.Forward,
-                    ReferenceTypeIds.HasProperty, false, (uint)NodeClass.Variable, ct).ConfigureAwait(false);
-            m_remotePeer?.RequireCurrent();
-            if (errors.Count != 1 || results.Count != 1)
-            {
-                throw new ServiceResultException(StatusCodes.BadDecodingError);
-            }
-            if (ServiceResult.IsNotGood(errors[0]))
-            {
-                throw new ServiceResultException(errors[0]);
-            }
-            ArrayOf<ReferenceDescription> properties = results[0];
             binding.Scale = await ReadTelemetryCoefficientAsync(properties, "Scale", 1.0, ct).ConfigureAwait(false);
             binding.Offset = await ReadTelemetryCoefficientAsync(properties, "Offset", 0.0, ct).ConfigureAwait(false);
             (_, Variant direct) = await ReadTelemetryPropertyAsync(properties, "SourceNodeId", ct).ConfigureAwait(false);
@@ -51,6 +38,44 @@ namespace Opc.Ua.OpenUsd.Client
             binding.SourceNodeId = node;
             binding.SourceBrowsePath = browsePath is { Elements.Count: > 0 } ? browsePath : null;
             binding.SourceSemanticId = semanticId;
+        }
+
+        /// <summary>
+        /// Reads the mandatory activation declaration before any other telemetry values.
+        /// </summary>
+        private async Task<bool> ReadTelemetryEnabledAsync(
+            ArrayOf<ReferenceDescription> properties, CancellationToken ct)
+        {
+            (bool found, Variant value) = await ReadTelemetryPropertyAsync(properties, "Enabled", ct)
+                .ConfigureAwait(false);
+            if (!found)
+            {
+                throw new ServiceResultException(StatusCodes.BadConfigurationError, "Enabled is required.");
+            }
+            return value.TryGetValue(out bool enabled) ? enabled :
+                throw new ServiceResultException(StatusCodes.BadTypeMismatch, "Enabled is not a scalar Boolean.");
+        }
+
+        /// <summary>
+        /// Browses exactly the descriptor's forward HasProperty Variable declarations.
+        /// </summary>
+        private async Task<ArrayOf<ReferenceDescription>> BrowseTelemetryPropertiesAsync(
+            NodeId descriptorId, CancellationToken ct)
+        {
+            m_remotePeer?.RequireCurrent();
+            (ArrayOf<ArrayOf<ReferenceDescription>> results, ArrayOf<ServiceResult> errors) =
+                await m_session.ManagedBrowseAsync(null, null, [descriptorId], 0, BrowseDirection.Forward,
+                    ReferenceTypeIds.HasProperty, false, (uint)NodeClass.Variable, ct).ConfigureAwait(false);
+            m_remotePeer?.RequireCurrent();
+            if (errors.Count != 1 || results.Count != 1)
+            {
+                throw new ServiceResultException(StatusCodes.BadDecodingError);
+            }
+            if (ServiceResult.IsNotGood(errors[0]))
+            {
+                throw new ServiceResultException(errors[0]);
+            }
+            return results[0];
         }
 
         /// <summary>

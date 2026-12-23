@@ -264,7 +264,9 @@ namespace Opc.Ua.OpenUsd.Client
                 }
                 properties = await RemotePropertiesAsync(LocalRemoteId(declarations[i].NodeId), ct)
                     .ConfigureAwait(false);
-                if (properties.ContainsKey("Enabled") &&
+                bool telemetry = !component && await m_session.NodeCache.IsTypeOfAsync(type, telemetryType, ct)
+                    .ConfigureAwait(false);
+                if (!telemetry && properties.ContainsKey("Enabled") &&
                     !await ReadRemoteScalarAsync<bool>(properties, "Enabled", ReadBool, ct).ConfigureAwait(false))
                 {
                     continue;
@@ -273,14 +275,17 @@ namespace Opc.Ua.OpenUsd.Client
                 {
                     throw Unresolved("Remote descendants are not supported.");
                 }
-                if (!await m_session.NodeCache.IsTypeOfAsync(type, telemetryType, ct).ConfigureAwait(false))
+                if (!telemetry)
                 {
                     continue;
                 }
                 BindingInfo binding = await ReadLiveBindingAsync(
                     selected, LocalRemoteId(declarations[i].NodeId), properties, OpenUsdIntentProfile.UaToUsdTelemetry,
                     ct).ConfigureAwait(false);
-                selected.Bindings.Add(binding);
+                if (binding.Enabled)
+                {
+                    selected.Bindings.Add(binding);
+                }
             }
             return selected;
         }
