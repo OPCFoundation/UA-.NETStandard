@@ -102,9 +102,7 @@ namespace Opc.Ua.Server
                 nameof(SubscriptionManager),
                 server.Telemetry);
 
-            // create queue and event for condition refresh worker
-            m_conditionRefreshEvent = new ManualResetEvent(false);
-            m_conditionRefreshQueue = new Queue<ConditionRefreshTask>();
+            m_conditionRefresh = new ConditionRefreshWorker(m_logger);
         }
 
         /// <summary>
@@ -146,7 +144,8 @@ namespace Opc.Ua.Server
                 m_semaphoreSlim.Wait();
                 try
                 {
-                    SignalConditionRefreshWorkerShutdown();
+                    m_conditionRefresh.RequestStop();
+                    m_shutdownEvent.Set();
                     m_workerCts?.Cancel();
 
                     publishQueues = [.. m_publishQueues.Values];
@@ -172,7 +171,7 @@ namespace Opc.Ua.Server
 
                 m_backgroundWork.Dispose();
                 m_shutdownEvent.Dispose();
-                m_conditionRefreshEvent.Dispose();
+                m_conditionRefresh.Dispose();
                 m_semaphoreSlim.Dispose();
                 m_workerCts?.Dispose();
                 m_workerCts = null;
@@ -337,7 +336,7 @@ namespace Opc.Ua.Server
 
                 Task worker = StartPublishWorker(m_workerCts.Token);
                 m_publishWorkerTask = m_publishWorkerDecorator is { } decorate ? decorate(worker) : worker;
-                m_conditionRefreshWorkerTask = StartConditionRefreshWorker();
+                m_conditionRefresh.Start();
             }
             finally
             {
@@ -352,7 +351,8 @@ namespace Opc.Ua.Server
         {
             // Stop and drain workers before taking the manager semaphore, which
             // is then held across StoreSubscriptionsAsync.
-            SignalConditionRefreshWorkerShutdown();
+            m_conditionRefresh.RequestStop();
+            m_shutdownEvent.Set();
             var failures = new List<Exception>();
             try
             {
@@ -377,18 +377,13 @@ namespace Opc.Ua.Server
                 m_publishWorkerTask = null;
             }
 
-            Task? conditionRefreshWorkerTask = m_conditionRefreshWorkerTask;
-            if (conditionRefreshWorkerTask is not null)
+            try
             {
-                try
-                {
-                    await conditionRefreshWorkerTask.ConfigureAwait(false);
-                }
-                catch (Exception failure) when (failure is not OutOfMemoryException)
-                {
-                    failures.Add(failure);
-                }
-                m_conditionRefreshWorkerTask = null;
+                await m_conditionRefresh.WaitStoppedAsync().ConfigureAwait(false);
+            }
+            catch (Exception failure) when (failure is not OutOfMemoryException)
+            {
+                failures.Add(failure);
             }
             if (failures.Count != 0)
             {
@@ -848,31 +843,7 @@ namespace Opc.Ua.Server
             // ensure a condition refresh is allowed.
             subscription.ValidateConditionRefresh(context);
 
-            var conditionRefreshTask = new ConditionRefreshTask(subscription, 0);
-
-            ServiceResultException? serviceResultException = null;
-            lock (m_conditionRefreshLock)
-            {
-                // a refresh taken off the queue is still in progress until it completes,
-                // including the window before the subscription queues its RefreshStartEvent.
-                if (!IsConditionRefreshInProgress(subscription.Id))
-                {
-                    m_conditionRefreshQueue.Enqueue(conditionRefreshTask);
-                }
-                else
-                {
-                    serviceResultException = new ServiceResultException(
-                        StatusCodes.BadRefreshInProgress);
-                }
-
-                // trigger the refresh worker.
-                m_conditionRefreshEvent.Set();
-            }
-
-            if (serviceResultException != null)
-            {
-                throw serviceResultException;
-            }
+            m_conditionRefresh.Enqueue(subscription, 0);
         }
 
         /// <summary>
@@ -894,66 +865,7 @@ namespace Opc.Ua.Server
             // ensure a condition refresh is allowed.
             subscription.ValidateConditionRefresh2(context, monitoredItemId);
 
-            var conditionRefreshTask = new ConditionRefreshTask(subscription, monitoredItemId);
-
-            lock (m_conditionRefreshLock)
-            {
-                // a refresh taken off the queue is still in progress until it completes,
-                // including the window before the subscription queues its RefreshStartEvent.
-                if (!IsConditionRefreshInProgress(subscription.Id))
-                {
-                    m_conditionRefreshQueue.Enqueue(conditionRefreshTask);
-                }
-                else
-                {
-                    throw new ServiceResultException(StatusCodes.BadRefreshInProgress);
-                }
-
-                // trigger the refresh worker.
-                m_conditionRefreshEvent.Set();
-            }
-        }
-
-        /// <summary>
-        /// Completes a refresh conditions request.
-        /// </summary>
-        private async ValueTask DoConditionRefreshAsync(ISubscriptionPublishPipeline subscription, CancellationToken cancellationToken = default)
-        {
-            try
-            {
-                m_logger.SubscriptionConditionRefreshStartedIdSubscriptionId(
-                    subscription.Id,
-                    subscription.SessionId);
-                await subscription.ConditionRefreshAsync(cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            catch (Exception e)
-            {
-                m_logger.SubscriptionDoConditionRefreshExitedUnexpectedly(e);
-            }
-        }
-
-        /// <summary>
-        /// Completes a refresh conditions request.
-        /// </summary>
-        private async ValueTask DoConditionRefresh2Async(
-            ISubscriptionPublishPipeline subscription,
-            uint monitoredItemId,
-            CancellationToken cancellationToken = default)
-        {
-            try
-            {
-                m_logger.SubscriptionConditionRefresh2StartedIdSubscriptionId(
-                    subscription.Id,
-                    subscription.SessionId,
-                    monitoredItemId);
-                await subscription.ConditionRefresh2Async(monitoredItemId, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            catch (Exception e)
-            {
-                m_logger.SubscriptionDoConditionRefresh2ExitedUnexpectedly(e);
-            }
+            m_conditionRefresh.Enqueue(subscription, monitoredItemId);
         }
 
         /// <summary>
@@ -3419,91 +3331,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// A single thread to execute the condition refresh.
-        /// </summary>
-        private async Task ConditionRefreshWorkerAsync()
-        {
-            try
-            {
-                m_logger.SubscriptionConditionRefreshTaskTaskIdX8Started(Task.CurrentId);
-
-                while (true)
-                {
-                    ConditionRefreshTask? conditionRefreshTask = null;
-                    bool shutdownRequested = false;
-
-                    lock (m_conditionRefreshLock)
-                    {
-                        if (m_conditionRefreshQueue.Count > 0)
-                        {
-                            conditionRefreshTask = m_conditionRefreshQueue.Dequeue();
-                            m_runningConditionRefresh = conditionRefreshTask;
-                        }
-                        else if (m_shutdownEvent.WaitOne(0))
-                        {
-                            shutdownRequested = true;
-                        }
-                        else
-                        {
-                            m_conditionRefreshEvent.Reset();
-                        }
-                    }
-
-                    if (shutdownRequested)
-                    {
-                        m_logger.SubscriptionConditionRefreshTaskTaskIdX8Exited(Task.CurrentId);
-                        break;
-                    }
-
-                    if (conditionRefreshTask == null)
-                    {
-                        m_conditionRefreshEvent.WaitOne();
-                    }
-                    else
-                    {
-                        try
-                        {
-                            if (conditionRefreshTask.MonitoredItemId == 0)
-                            {
-                                await DoConditionRefreshAsync(conditionRefreshTask.Subscription)
-                                    .ConfigureAwait(false);
-                            }
-                            else
-                            {
-                                await DoConditionRefresh2Async(
-                                    conditionRefreshTask.Subscription,
-                                    conditionRefreshTask.MonitoredItemId)
-                                    .ConfigureAwait(false);
-                            }
-                        }
-                        finally
-                        {
-                            lock (m_conditionRefreshLock)
-                            {
-                                m_runningConditionRefresh = null;
-                            }
-                        }
-                    }
-
-                    // use shutdown event to end loop
-                    if (m_shutdownEvent.WaitOne(0))
-                    {
-                        m_logger.SubscriptionConditionRefreshTaskTaskIdX8Exited(Task.CurrentId);
-                        break;
-                    }
-                }
-            }
-            catch (ObjectDisposedException)
-            {
-                m_logger.SubscriptionConditionRefreshTaskTaskIdX8Exited2(Task.CurrentId);
-            }
-            catch (Exception e)
-            {
-                m_logger.SubscriptionConditionRefreshTaskTaskIdX8Exited3(e, Task.CurrentId);
-            }
-        }
-
-        /// <summary>
         /// Schedules the deletion of subscriptions whose expiration was claimed.
         /// </summary>
         /// <remarks>
@@ -3734,56 +3561,6 @@ namespace Opc.Ua.Server
             private readonly IEventMonitoredItemQueue? m_restoredEventQueue;
         }
 
-        private ConditionRefreshTask? m_runningConditionRefresh;
-
-        /// <summary>
-        /// Returns whether a ConditionRefresh or ConditionRefresh2 of the subscription is
-        /// queued or running. The subscription allows one refresh at a time whatever the
-        /// monitored item (Part 9 5.5.7/5.5.8 Bad_RefreshInProgress), so the check is keyed
-        /// by the subscription only. Must be called under m_conditionRefreshLock.
-        /// </summary>
-        private bool IsConditionRefreshInProgress(uint subscriptionId)
-        {
-            if (m_runningConditionRefresh?.Subscription.Id == subscriptionId)
-            {
-                return true;
-            }
-
-            foreach (ConditionRefreshTask queued in m_conditionRefreshQueue)
-            {
-                if (queued.Subscription.Id == subscriptionId)
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        private class ConditionRefreshTask
-        {
-            public ConditionRefreshTask(ISubscriptionPublishPipeline subscription, uint monitoredItemId)
-            {
-                Subscription = subscription;
-                MonitoredItemId = monitoredItemId;
-            }
-
-            public ISubscriptionPublishPipeline Subscription { get; }
-
-            public uint MonitoredItemId { get; }
-
-            public override bool Equals(object? obj)
-            {
-                return obj is ConditionRefreshTask crt &&
-                    Subscription?.Id == crt.Subscription?.Id &&
-                    MonitoredItemId == crt.MonitoredItemId;
-            }
-
-            public override int GetHashCode()
-            {
-                return HashCode.Combine(Subscription.Id, MonitoredItemId);
-            }
-        }
-
         /// <summary>
         /// Returns the configured ordinary or durable subscription lifetime limit in milliseconds.
         /// </summary>
@@ -3870,10 +3647,8 @@ namespace Opc.Ua.Server
         private readonly NodeIdDictionary<Queue<StatusMessage>> m_statusMessages;
         private readonly NodeIdDictionary<SessionPublishQueue> m_publishQueues;
         private readonly ManualResetEvent m_shutdownEvent;
-        private readonly Queue<ConditionRefreshTask> m_conditionRefreshQueue;
-        private readonly ManualResetEvent m_conditionRefreshEvent;
+        private readonly ConditionRefreshWorker m_conditionRefresh;
         private readonly ISubscriptionStore m_subscriptionStore;
-        private Task? m_conditionRefreshWorkerTask;
         private BackgroundTaskScope m_backgroundWork;
         private bool m_backgroundWorkStopped;
         private Task? m_publishWorkerTask;
@@ -3881,21 +3656,8 @@ namespace Opc.Ua.Server
 
         private readonly Lock m_statusMessagesLock = new();
         private readonly Lock m_eventLock = new();
-        private readonly Lock m_conditionRefreshLock = new();
         private event SubscriptionEventHandler? m_SubscriptionCreated;
         private event SubscriptionEventHandler? m_SubscriptionDeleted;
-
-        private Task StartConditionRefreshWorker()
-        {
-            m_conditionRefreshEvent.Reset();
-            return Task.Factory.StartNew(
-                    static state => ((SubscriptionManager)state!).ConditionRefreshWorkerAsync(),
-                    this,
-                    CancellationToken.None,
-                    TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach,
-                    TaskScheduler.Default)
-                .Unwrap();
-        }
 
         /// <summary>
         /// Starts the publish timer loop and returns a task that completes when the
@@ -3923,15 +3685,6 @@ namespace Opc.Ua.Server
                     TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach,
                     TaskScheduler.Default)
                 .Unwrap();
-        }
-
-        private void SignalConditionRefreshWorkerShutdown()
-        {
-            lock (m_conditionRefreshLock)
-            {
-                m_shutdownEvent.Set();
-                m_conditionRefreshEvent.Set();
-            }
         }
     }
 
