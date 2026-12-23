@@ -23,7 +23,7 @@ namespace Opc.Ua.Di.Tests
         /// Creates a fixture that registers a plain <see cref="DiNodeManager"/>.
         /// </summary>
         public DiServerFixture()
-            : this((server, configuration) => new DiNodeManager(server, configuration))
+            : this((server, configuration) => new DiNodeManager(server.AsNodeProviderContext(), configuration))
         {
         }
 

@@ -73,7 +73,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
         public async Task MaterializedStandardAliasesRefreshByDefaultAsync()
         {
             await using var manager = new ServerNodeManager(
-                m_server,
+                m_server.AsNodeProviderContext(),
                 m_configuration,
                 NullLogger.Instance,
                 timeProvider: null,
@@ -123,7 +123,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
         public async Task ConfigurationManagerHonorsMaterializationOptionAsync(bool enabled)
         {
             using var manager = new ServerNodeManager(
-                m_server,
+                m_server.AsNodeProviderContext(),
                 m_configuration,
                 NullLogger.Instance,
                 timeProvider: null,
@@ -174,7 +174,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
                     pushConfiguration: null,
                     aliasNameOptions: null).CreateServerNodeManager()
                 : new ServerNodeManager(
-                    m_server,
+                    m_server.AsNodeProviderContext(),
                     m_configuration,
                     NullLogger.Instance,
                     timeProvider: null,
@@ -192,11 +192,11 @@ namespace Opc.Ua.Server.Tests.AliasNames
         {
             using ServerNodeManager manager = parameterCount switch
             {
-                2 => new ServerNodeManager(m_server, m_configuration),
-                3 => new ServerNodeManager(m_server, m_configuration, NullLogger.Instance),
-                4 => new ServerNodeManager(m_server, m_configuration, NullLogger.Instance, timeProvider: null),
+                2 => new ServerNodeManager(m_server.AsNodeProviderContext(), m_configuration),
+                3 => new ServerNodeManager(m_server.AsNodeProviderContext(), m_configuration, NullLogger.Instance),
+                4 => new ServerNodeManager(m_server.AsNodeProviderContext(), m_configuration, NullLogger.Instance, timeProvider: null),
                 6 => new ServerNodeManager(
-                    m_server,
+                    m_server.AsNodeProviderContext(),
                     m_configuration,
                     NullLogger.Instance,
                     timeProvider: null,

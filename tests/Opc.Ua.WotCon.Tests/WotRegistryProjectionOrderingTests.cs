@@ -154,7 +154,7 @@ namespace Opc.Ua.WotCon.Tests
                 m_lifecycleRegistration = Registry.RegisterLifecycleCoordinator(m_coordinator);
                 var options = new WotRegistryServerOptions { AutoRefresh = false };
                 m_manager = new WotRegistryNodeManager(
-                    server.Object,
+                    server.Object.AsNodeProviderContext(),
                     new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
                     options,
                     Registry,

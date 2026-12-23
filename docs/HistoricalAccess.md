@@ -119,7 +119,7 @@ using Opc.Ua.Server.Historian.InMemory;
 // inside your NodeManager (subclass of AsyncCustomNodeManager):
 private InMemoryHistorianProvider _historian = new();
 
-public MyNodeManager(IServerInternal server, ApplicationConfiguration configuration, string ns)
+public MyNodeManager(INodeProviderContext server, ApplicationConfiguration configuration, string ns)
     : base(server, configuration, ns)
 {
     // ...standard setup...

@@ -34,7 +34,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
                 using (queues)
                 using (var manager = new FileSystemNodeManager(
-                    server.Object,
+                    server.Object.AsNodeProviderContext(),
                     new ApplicationConfiguration
                     {
                         ServerConfiguration = new ServerConfiguration { MaxNotificationQueueSize = 100 }

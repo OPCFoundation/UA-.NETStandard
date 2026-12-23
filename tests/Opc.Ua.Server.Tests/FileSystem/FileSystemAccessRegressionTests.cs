@@ -33,7 +33,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
             m_server = DeterministicServerMock.Create(out m_queues);
             m_server.SetupGet(s => s.Telemetry).Returns(NUnitTelemetryContext.Create());
             m_manager = new FileSystemNodeManager(
-                m_server.Object,
+                m_server.Object.AsNodeProviderContext(),
                 new ApplicationConfiguration(),
                 new PhysicalFileSystemProvider(m_root, "AccessRegression"));
             m_manager.SystemContext.SessionId = new NodeId(100, 1);
@@ -478,7 +478,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
                 .Returns<string, string, CancellationToken>(
                     (source, target, ct) => m_physical.MoveAsync(source, target, ct));
             configure(provider);
-            var manager = new FileSystemNodeManager(m_server.Object, new ApplicationConfiguration(), provider.Object);
+            var manager = new FileSystemNodeManager(m_server.Object.AsNodeProviderContext(), new ApplicationConfiguration(), provider.Object);
             manager.SystemContext.SessionId = new NodeId(101, 1);
             return manager;
         }

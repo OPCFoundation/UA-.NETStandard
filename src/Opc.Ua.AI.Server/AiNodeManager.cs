@@ -69,7 +69,7 @@ namespace Opc.Ua.AI.Server
         /// </param>
         /// <param name="logger">Where diagnostics go.</param>
         public AINodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             InferenceBackends backends,
             IOptions<AIOptions>? options = null,

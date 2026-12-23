@@ -64,7 +64,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
                     MaxDurableNotificationQueueSize = 200
                 }
             };
-            return new FileSystemNodeManager(mockServer.Object, config, provider);
+            return new FileSystemNodeManager(mockServer.Object.AsNodeProviderContext(), config, provider);
         }
 
         [Test]
@@ -74,7 +74,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
             mockServer.Setup(s => s.Telemetry).Returns(m_telemetry);
 
             Assert.That(
-                () => new FileSystemNodeManager(mockServer.Object, new ApplicationConfiguration(), null!),
+                () => new FileSystemNodeManager(mockServer.Object.AsNodeProviderContext(), new ApplicationConfiguration(), null!),
                 Throws.TypeOf<ArgumentNullException>());
         }
 
@@ -86,7 +86,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
             var provider = new EmptyMountProvider();
 
             Assert.That(
-                () => new FileSystemNodeManager(mockServer.Object, new ApplicationConfiguration(), provider),
+                () => new FileSystemNodeManager(mockServer.Object.AsNodeProviderContext(), new ApplicationConfiguration(), provider),
                 Throws.TypeOf<ArgumentException>());
         }
 
@@ -454,7 +454,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
             var factory = new FileSystemNodeManagerFactory(provider);
 
             IAsyncNodeManager nodeManager = await factory.CreateAsync(
-                mockServer.Object, new ApplicationConfiguration()).ConfigureAwait(false);
+                mockServer.Object.AsNodeProviderContext(), new ApplicationConfiguration()).ConfigureAwait(false);
 
             Assert.That(nodeManager, Is.Not.Null);
         }

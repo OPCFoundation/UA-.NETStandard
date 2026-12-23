@@ -775,7 +775,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
     /// </summary>
     internal sealed class AsyncBenchmarkContractNodeManager : AsyncCustomNodeManager
     {
-        public AsyncBenchmarkContractNodeManager(IServerInternal server, ApplicationConfiguration configuration)
+        public AsyncBenchmarkContractNodeManager(INodeProviderContext server, ApplicationConfiguration configuration)
             : base(server, configuration, NativeWorkerBenchmark.ContractServerUri)
         {
         }
@@ -835,7 +835,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
         // TODO: Remove when CA2000 recognizes lifecycle ownership through ValueTask<IAsyncNodeManager>.
 #pragma warning disable CA2000 // Canonical lifecycle preparation takes ownership of the manager.
         ValueTask<IAsyncNodeManager> IAsyncNodeManagerFactory.CreateAsync(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken)
         {

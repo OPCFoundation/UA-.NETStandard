@@ -917,7 +917,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
         public ArrayOf<string> NamespacesUris { get; }
 
         public ValueTask<IAsyncNodeManager> CreateAsync(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken = default)
         {
@@ -1018,14 +1018,14 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
             [StartupRuntimeNodeSetServer.ProbeNamespaceUri];
 
         public ValueTask<IAsyncNodeManager> CreateAsync(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken = default)
         {
-            m_probe.RecordFactory(server);
+            m_probe.RecordFactory(server.GetServer());
             return new ValueTask<IAsyncNodeManager>(
                 new StartupProbeNodeManager(
-                    server,
+                    server.GetServer(),
                     configuration,
                     m_probe,
                     NamespacesUris[0]));
@@ -1041,7 +1041,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
             ApplicationConfiguration configuration,
             StartupNodeManagerProbe probe,
             string namespaceUri)
-            : base(server, configuration, namespaceUri)
+            : base(server.AsNodeProviderContext(), configuration, namespaceUri)
         {
             m_probe = probe;
         }

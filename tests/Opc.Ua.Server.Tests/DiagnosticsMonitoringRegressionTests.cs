@@ -380,7 +380,7 @@ namespace Opc.Ua.Server.Tests
             /// </summary>
             public DiagnosticHooks(IServerInternal server, TimeProvider timeProvider)
                 : base(
-                    server,
+                    server.AsNodeProviderContext(),
                     new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
                     NullLogger.Instance,
                     timeProvider)

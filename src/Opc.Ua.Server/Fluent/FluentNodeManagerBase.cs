@@ -41,7 +41,7 @@ namespace Opc.Ua.Server.Fluent
         /// Initializes the node manager.
         /// </summary>
         protected FluentNodeManagerBase(
-            IServerInternal server,
+            INodeProviderContext server,
             params string[] namespaceUris)
             : base(server, namespaceUris)
         {
@@ -55,7 +55,7 @@ namespace Opc.Ua.Server.Fluent
         /// Initializes the node manager.
         /// </summary>
         protected FluentNodeManagerBase(
-            IServerInternal server,
+            INodeProviderContext server,
             ILogger logger,
             params string[] namespaceUris)
             : base(server, logger, namespaceUris)
@@ -70,7 +70,7 @@ namespace Opc.Ua.Server.Fluent
         /// Initializes the node manager.
         /// </summary>
         protected FluentNodeManagerBase(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             params string[] namespaceUris)
             : base(server, configuration, namespaceUris)
@@ -85,7 +85,7 @@ namespace Opc.Ua.Server.Fluent
         /// Initializes the node manager.
         /// </summary>
         protected FluentNodeManagerBase(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             ILogger logger,
             params string[] namespaceUris)
@@ -101,7 +101,7 @@ namespace Opc.Ua.Server.Fluent
         /// Initializes the node manager.
         /// </summary>
         protected FluentNodeManagerBase(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             ValueSamplingPolicy samplingPolicy,
             params string[] namespaceUris)
@@ -117,7 +117,7 @@ namespace Opc.Ua.Server.Fluent
         /// Initializes the node manager.
         /// </summary>
         protected FluentNodeManagerBase(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             ValueSamplingPolicy samplingPolicy,
             ILogger logger,

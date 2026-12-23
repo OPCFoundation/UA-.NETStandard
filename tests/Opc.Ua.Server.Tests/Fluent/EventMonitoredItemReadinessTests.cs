@@ -482,12 +482,12 @@ namespace Opc.Ua.Server.Tests.Fluent
             /// <param name="server">The server internal.</param>
             /// <param name="configuration">The application configuration.</param>
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
                 return new ValueTask<IAsyncNodeManager>(
-                    new EventNodeManager(server, configuration, NamespacesUris[0], m_sources, m_useSamplingGroups));
+                    new EventNodeManager(server.GetServer(), configuration, NamespacesUris[0], m_sources, m_useSamplingGroups));
             }
 
             private readonly ArrayOf<ControlledEventSource> m_sources;
@@ -512,7 +512,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                 string namespaceUri,
                 ArrayOf<ControlledEventSource> sources,
                 bool useSamplingGroups)
-                : base(server, configuration, useSamplingGroups ? ValueSamplingPolicy.Always : ValueSamplingPolicy.Never, namespaceUri)
+                : base(server.AsNodeProviderContext(), configuration, useSamplingGroups ? ValueSamplingPolicy.Always : ValueSamplingPolicy.Never, namespaceUri)
             {
                 m_sources = sources;
             }

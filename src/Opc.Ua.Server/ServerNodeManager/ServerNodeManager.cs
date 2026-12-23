@@ -26,7 +26,7 @@ namespace Opc.Ua.Server
         /// Initializes the node manager.
         /// </summary>
         public ServerNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration)
             : this(
                   server,
@@ -40,7 +40,7 @@ namespace Opc.Ua.Server
         /// Initializes the node manager.
         /// </summary>
         public ServerNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             ILogger logger)
             : this(server, configuration, logger, timeProvider: null)
@@ -70,7 +70,7 @@ namespace Opc.Ua.Server
         /// no <see cref="ServerConfigurationService"/>.
         /// </param>
         public ServerNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             ILogger logger,
             TimeProvider? timeProvider,
@@ -78,9 +78,7 @@ namespace Opc.Ua.Server
             PushConfigurationDependencies? pushConfiguration = null)
             : base(server, configuration, logger, Ua.Namespaces.OpcUa, Ua.Namespaces.OpcUa + "Diagnostics")
         {
-            TimeProvider diagnosticsTimeProvider = timeProvider
-                ?? (server as ITimeProviderProvider)?.TimeProvider
-                ?? TimeProvider.System;
+            TimeProvider diagnosticsTimeProvider = timeProvider ?? server.TimeProvider;
             AliasRoot = "Core";
 
             m_namespaceIndex = NamespaceIndexes[1];

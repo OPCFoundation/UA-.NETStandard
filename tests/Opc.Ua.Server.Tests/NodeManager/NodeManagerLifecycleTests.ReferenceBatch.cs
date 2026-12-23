@@ -247,7 +247,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 });
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(value => value.CreateAsync(
-                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
+                It.IsAny<INodeProviderContext>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(replacement.Object);
             INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
             await using ILifecycleWriter exactWriter5 = await Capture(
@@ -283,8 +283,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 ApplicationConfiguration? configuration = null;
                 var ownerFactory = new Mock<IAsyncNodeManagerFactory>();
                 ownerFactory.Setup(value => value.CreateAsync(
-                    It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
-                    .Returns((IServerInternal _, ApplicationConfiguration supplied, CancellationToken _) =>
+                    It.IsAny<INodeProviderContext>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
+                    .Returns((INodeProviderContext _, ApplicationConfiguration supplied, CancellationToken _) =>
                     {
                         configuration = supplied;
                         return new ValueTask<IAsyncNodeManager>(owner.Object);
@@ -308,7 +308,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     kModelNamespaceUri + ":ReservedCleanupAddition");
                 var additionFactory = new Mock<IAsyncNodeManagerFactory>();
                 additionFactory.Setup(value => value.CreateAsync(
-                    It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
+                    It.IsAny<INodeProviderContext>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync(addition.Object);
                 using var destroyed = new NodeManagementLifecycleNodeManager(
                     server, configuration!, m_logger, kModelNamespaceUri + ":ReservedCleanupDestroyed");
@@ -394,10 +394,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             oldTarget.Node.AddReference(ReferenceTypeIds.HasComponent, true, sourceId);
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(value => value.CreateAsync(
-                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
-                .Returns((IServerInternal server, ApplicationConfiguration configuration, CancellationToken _) =>
+                It.IsAny<INodeProviderContext>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
+                .Returns((INodeProviderContext server, ApplicationConfiguration configuration, CancellationToken _) =>
                     new ValueTask<IAsyncNodeManager>(
-                        new LazyReferenceSourceNodeManager(server, configuration, targetId, sourceExists)));
+                        new LazyReferenceSourceNodeManager(server.GetServer(), configuration, targetId, sourceExists)));
             INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
             await using ILifecycleWriter exactWriter7 = await Capture(
                 m_server.NodeManagerLifecycle, target, source).BeginAsync(timeout.Token).ConfigureAwait(false);
@@ -1859,11 +1859,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var firstFactory = new CountingNodeManagerFactory(
                 [kModelNamespaceUri],
                 (server, configuration, _) => new ValueTask<IAsyncNodeManager>(
-                    new EqualReferenceNodeManager(server, configuration, m_logger, kModelNamespaceUri)));
+                    new EqualReferenceNodeManager(server.GetServer(), configuration, m_logger, kModelNamespaceUri)));
             var secondFactory = new CountingNodeManagerFactory(
                 [kSecondModelNamespaceUri],
                 (server, configuration, _) => new ValueTask<IAsyncNodeManager>(
-                    new EqualReferenceNodeManager(server, configuration, m_logger, kSecondModelNamespaceUri)));
+                    new EqualReferenceNodeManager(server.GetServer(), configuration, m_logger, kSecondModelNamespaceUri)));
             LifecycleResult publicationResult15 = await CommitChangeAsync(
                 m_server.NodeManagerLifecycle, LifecycleChange.Add(firstFactory), timeout.Token).ConfigureAwait(false);
             NodeManagerRegistration first = RequireRegistration(publicationResult15.Registrations[0]);
@@ -1926,12 +1926,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     configuration = supplied;
                     return new ValueTask<IAsyncNodeManager>(
-                        new EqualReferenceNodeManager(server, supplied, m_logger, kModelNamespaceUri));
+                        new EqualReferenceNodeManager(server.GetServer(), supplied, m_logger, kModelNamespaceUri));
                 });
             var secondFactory = new CountingNodeManagerFactory(
                 [kSecondModelNamespaceUri],
                 (server, supplied, _) => new ValueTask<IAsyncNodeManager>(
-                    new EqualReferenceNodeManager(server, supplied, m_logger, kSecondModelNamespaceUri)));
+                    new EqualReferenceNodeManager(server.GetServer(), supplied, m_logger, kSecondModelNamespaceUri)));
             LifecycleResult publicationResult19 = await CommitChangeAsync(
                 m_server.NodeManagerLifecycle, LifecycleChange.Add(firstFactory), timeout.Token).ConfigureAwait(false);
             NodeManagerRegistration first = RequireRegistration(publicationResult19.Registrations[0]);
@@ -2008,11 +2008,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             ReadinessLifecycleNodeManager? replacement = null;
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(value => value.CreateAsync(
-                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
-                .Returns((IServerInternal server, ApplicationConfiguration configuration, CancellationToken _) =>
+                It.IsAny<INodeProviderContext>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
+                .Returns((INodeProviderContext server, ApplicationConfiguration configuration, CancellationToken _) =>
                 {
                     replacement = new ReadinessLifecycleNodeManager(
-                        server, configuration, m_logger, kGeneration2Value);
+                        server.GetServer(), configuration, m_logger, kGeneration2Value);
                     return new ValueTask<IAsyncNodeManager>(replacement);
                 });
             INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
@@ -2119,7 +2119,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 });
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(value => value.CreateAsync(
-                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
+                It.IsAny<INodeProviderContext>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(probe.Object);
             INodeManagerLifecycle lifecycle = m_server.NodeManagerLifecycle;
             ArrayOf<LifecycleChange> changes = removeContributor
@@ -2324,7 +2324,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     references.Add(ObjectIds.ObjectsFolder, ReferenceTypeIds.Organizes, false, new NodeId(8402, 1)));
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(value => value.CreateAsync(
-                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
+                It.IsAny<INodeProviderContext>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<IAsyncNodeManager>(manager.Object));
             return (manager, node, factory.Object);
         }
@@ -2343,11 +2343,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(value => value.CreateAsync(
-                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
-                .Returns((IServerInternal server, ApplicationConfiguration configuration, CancellationToken _) =>
+                It.IsAny<INodeProviderContext>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
+                .Returns((INodeProviderContext server, ApplicationConfiguration configuration, CancellationToken _) =>
                     new ValueTask<IAsyncNodeManager>(
                         new ReferenceContributorNodeManager(
-                            server, configuration, m_logger, namespaceUri, references)));
+                            server.GetServer(), configuration, m_logger, namespaceUri, references)));
             return factory.Object;
         }
 
@@ -2358,13 +2358,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(value => value.CreateAsync(
-                It.IsAny<IServerInternal>(),
+                It.IsAny<INodeProviderContext>(),
                 It.IsAny<ApplicationConfiguration>(),
                 It.IsAny<CancellationToken>()))
-                .Returns((IServerInternal server, ApplicationConfiguration configuration, CancellationToken _) =>
+                .Returns((INodeProviderContext server, ApplicationConfiguration configuration, CancellationToken _) =>
                     new ValueTask<IAsyncNodeManager>(
                         new ReentrantLifecycleNodeManager(
-                            server,
+                            server.GetServer(),
                             configuration,
                             m_logger,
                             namespaceUri,
@@ -2459,7 +2459,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 ApplicationConfiguration configuration,
                 NodeId targetId,
                 bool sourceExists)
-                : base(server, configuration, kSecondModelNamespaceUri)
+                : base(server.AsNodeProviderContext(), configuration, kSecondModelNamespaceUri)
             {
                 m_targetId = targetId;
                 m_sourceExists = sourceExists;

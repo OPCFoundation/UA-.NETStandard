@@ -39,7 +39,7 @@ namespace Opc.Ua.PADIM.Tests
             };
             StandardServer server = await m_fixture.StartAsync();
             m_manager = new DiNodeManager(
-                server.CurrentInstance, m_fixture.Config, null, [new PadimModelProvider()]);
+                server.CurrentInstance.AsNodeProviderContext(), m_fixture.Config, null, [new PadimModelProvider()]);
             await m_manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>());
         }
 

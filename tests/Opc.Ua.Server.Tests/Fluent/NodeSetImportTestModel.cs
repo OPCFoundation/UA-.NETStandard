@@ -85,7 +85,7 @@ namespace NodeSetImportModel
 
         /// <inheritdoc/>
         public override ValueTask<IAsyncNodeManager> CreateAsync(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken = default)
         {

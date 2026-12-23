@@ -99,7 +99,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
                     "Replacement must retain the exact device runtime and policies.");
             }
 #pragma warning disable CA2000 // The lifecycle owns the returned candidate. TODO: Express ownership transfer to the analyzer.
-            ProvisionableDeviceNodeManager candidate = CreateManager(stagingServer, configuration, previous);
+            ProvisionableDeviceNodeManager candidate = CreateManager(stagingServer.AsNodeProviderContext(), configuration, previous);
             return new ValueTask<NodeManagerHandoffCandidate>(
                 new NodeManagerHandoffCandidate(candidate, () => previous.PauseCalls(candidate)));
 #pragma warning restore CA2000

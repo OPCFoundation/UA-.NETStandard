@@ -41,7 +41,7 @@ namespace Generators
         /// </remarks>
         private void MaterialiseProtectionAlarms(GeneratorSetState set)
         {
-            ushort ns = (ushort)Server.NamespaceUris.GetIndex(
+            ushort ns = (ushort)Context.NamespaceUris.GetIndex(
                 Opc.Ua.Generators.Namespaces.Generators);
 
             foreach (ProtectionDefinition definition in GeneratorProtections.Definitions)
@@ -104,7 +104,7 @@ namespace Generators
             alarm.CreateOrReplaceEventType(SystemContext, null!).Value = NodeId.Create(
                 Opc.Ua.Generators.ObjectTypes.GeneratorProtectionAlarmType,
                 Opc.Ua.Generators.Namespaces.Generators,
-                Server.NamespaceUris);
+                Context.NamespaceUris);
             alarm.CreateOrReplaceSourceNode(SystemContext, null!).Value = set.NodeId;
             alarm.CreateOrReplaceSourceName(SystemContext, null!).Value =
                 set.BrowseName.Name ?? string.Empty;

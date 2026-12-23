@@ -340,7 +340,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             public ArrayOf<string> NamespacesUris { get; } = ["urn:test:fake"];
 
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {

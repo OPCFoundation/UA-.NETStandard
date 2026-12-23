@@ -420,7 +420,7 @@ namespace Opc.Ua.Server
     /// of a managed application's push nodes when no hosting node manager is supplied. Disposing
     /// it retires the grants.
     /// </summary>
-    internal sealed class PushPermissionOwner(IServerInternal server, ApplicationConfiguration configuration)
+    internal sealed class PushPermissionOwner(INodeProviderContext server, ApplicationConfiguration configuration)
         : AsyncCustomNodeManager(server, configuration);
 
     /// <summary>

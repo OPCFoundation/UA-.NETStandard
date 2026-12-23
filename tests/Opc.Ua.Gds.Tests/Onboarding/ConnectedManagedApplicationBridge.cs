@@ -24,12 +24,12 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         /// Borrows the fixture-owned managed transport and its independent application metadata.
         /// </summary>
         internal ConnectedManagedApplicationBridge(
-            IServerInternal server,
+            INodeProviderContext context,
             ApplicationConfiguration configuration,
             ApplicationConfiguration managedConfiguration,
             Func<CancellationToken, ValueTask<ISession>> connect,
             Func<CancellationToken, Task> drain)
-            : base(server, configuration, NamespaceUri)
+            : base(context, configuration, NamespaceUri)
         {
             m_managedConfiguration = managedConfiguration;
             m_connect = connect;

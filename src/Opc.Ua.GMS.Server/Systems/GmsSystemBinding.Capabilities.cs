@@ -138,7 +138,7 @@ namespace Opc.Ua.GMS.Server
         /// </summary>
         private bool HasSecureEndpoint(string policy, bool certificateToken)
         {
-            if (m_context.Manager.Server is not IServerEndpointRegistryProvider registry)
+            if (m_context.Manager.Context.Services.GetService<IServerEndpointRegistryProvider>() is not { } registry)
             {
                 return false;
             }

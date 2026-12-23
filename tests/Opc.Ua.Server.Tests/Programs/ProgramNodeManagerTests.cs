@@ -592,7 +592,7 @@ namespace Opc.Ua.Server.Tests.Programs
                 ProgramDefinition definition = CreateDefinition(
                     provider, creatable, deletable, initialState, autoDelete, maxInstances, nodeFactory);
                 var manager = new ProgramNodeManager(
-                    server.Object,
+                    server.Object.AsNodeProviderContext(),
                     new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
                     [definition],
                     addNodesTypes: addNodes ? [ProgramTypeIds.ManagedProgramType] : default);

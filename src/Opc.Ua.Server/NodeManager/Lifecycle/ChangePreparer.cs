@@ -144,7 +144,7 @@ namespace Opc.Ua.Server
                         server, configuration, handoffPredecessor, cancellationToken).ConfigureAwait(false);
                 }
                 manager = (handoffPredecessor is null
-                    ? await factory.CreateAsync(server, configuration, cancellationToken).ConfigureAwait(false)
+                    ? await factory.CreateAsync(server.AsNodeProviderContext(), configuration, cancellationToken).ConfigureAwait(false)
                     : handoff?.Manager) ??
                     throw new InvalidOperationException(replacement
                         ? "The replacement NodeManager factory returned null."

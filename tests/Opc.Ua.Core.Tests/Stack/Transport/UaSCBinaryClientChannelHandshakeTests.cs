@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Collections;
 using System.Reflection;
 using System.Threading.Tasks;
 using Moq;
@@ -58,13 +57,11 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             MethodInfo beginOperation = type.GetMethod("BeginOperation", kPrivate)!;
             FieldInfo handshakeOperation = type.GetField("m_handshakeOperation", kPrivate)!;
             object callback = type.GetField("m_handshakeComplete", kPrivate)!.GetValue(channel)!;
-            var requests = (IDictionary)type.GetField("m_requests", kPrivate)!.GetValue(channel)!;
 
             var completed = (ChannelAsyncOperation<int>)beginOperation.Invoke(
                 channel, [int.MaxValue, callback, null])!;
             var newer = (ChannelAsyncOperation<int>)beginOperation.Invoke(
                 channel, [int.MaxValue, callback, null])!;
-            uint completedRequestId = (uint)completed.GetType().GetProperty("RequestId")!.GetValue(completed)!;
 
             // the renewal timer replaced the handshake before the callback ran.
             handshakeOperation.SetValue(channel, newer);
@@ -75,7 +72,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 completed.Complete(true, 0);
 
                 Assert.That(
-                    await PollAsync(() => !requests.Contains(completedRequestId)).ConfigureAwait(false),
+                    await PollAsync(() => channel.PendingOperationCount == 1).ConfigureAwait(false),
                     Is.True,
                     "the completion callback never finished the operation it was raised for");
 

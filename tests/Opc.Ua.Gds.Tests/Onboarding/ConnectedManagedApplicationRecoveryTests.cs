@@ -183,11 +183,11 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     var factory = new Mock<IAsyncNodeManagerFactory>();
                     factory.SetupGet(value => value.NamespacesUris)
                         .Returns(new[] { ConnectedManagedApplicationBridge.NamespaceUri }.ToArrayOf());
-                    factory.Setup(value => value.CreateAsync(It.IsAny<IServerInternal>(),
+                    factory.Setup(value => value.CreateAsync(It.IsAny<INodeProviderContext>(),
                         It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
-                        .Returns<IServerInternal, ApplicationConfiguration, CancellationToken>((host, config, _) =>
+                        .Returns<INodeProviderContext, ApplicationConfiguration, CancellationToken>((context, config, _) =>
                         {
-                            Bridge = new ConnectedManagedApplicationBridge(host, config, m_managed.Config,
+                            Bridge = new ConnectedManagedApplicationBridge(context, config, m_managed.Config,
                                 ConnectManagedAsync, DrainManagedAsync);
                             return ValueTask.FromResult<IAsyncNodeManager>(Bridge);
                         });
@@ -562,7 +562,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     CertificateGroups = [m_group]
                 });
                 m_manager = new ApplicationsNodeManager(
-                    m_dca.Server.CurrentInstance, config, Database, Database, Signer, autoApprove: true);
+                    m_dca.Server.CurrentInstance.AsNodeProviderContext(), config, Database, Database, Signer, autoApprove: true);
                 await m_manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>())
                     .ConfigureAwait(false);
                 Database.NamespaceIndex = m_manager.ApplicationsNamespaceIndex;

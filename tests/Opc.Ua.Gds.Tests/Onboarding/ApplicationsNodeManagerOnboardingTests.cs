@@ -1299,7 +1299,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             ICertificateRequest requests)
         {
             var manager = new ApplicationsNodeManager(
-                ReferenceServer.CurrentInstance, ServerFixture.Config, database, requests,
+                ReferenceServer.CurrentInstance.AsNodeProviderContext(), ServerFixture.Config, database, requests,
                 Mock.Of<ICertificateGroup>(), autoApprove: true);
             database.NamespaceIndex = manager.ApplicationsNamespaceIndex;
             return manager;
@@ -1365,7 +1365,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 CertificateGroups = [group.Configuration]
             });
             var manager = new ApplicationsNodeManager(
-                ReferenceServer.CurrentInstance, configuration, database, requestStore ?? database, group,
+                ReferenceServer.CurrentInstance.AsNodeProviderContext(), configuration, database, requestStore ?? database, group,
                 autoApprove: true)
             {
                 DeviceRegistrarCertificateAuthorization = authorization,

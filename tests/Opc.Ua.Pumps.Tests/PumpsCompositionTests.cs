@@ -41,9 +41,9 @@ namespace Opc.Ua.Pumps.Tests
                 Assert.That(pump.Pump.Configuration, Is.Null);
                 Assert.That(pump.Pump.Documentation, Is.Null);
                 Assert.That(fixture.Manager.FindPredefinedNode(pump.NodeId), Is.SameAs(pump.Pump));
-                Assert.That(fixture.Manager.Server.ServerObject.ReferenceExists(
+                Assert.That(fixture.Manager.Context.ServerObject.ReferenceExists(
                     Opc.Ua.ReferenceTypeIds.HasNotifier, false, pump.NodeId), Is.True);
-                Assert.That(fixture.Manager.Server.TypeTree.IsTypeOf(
+                Assert.That(fixture.Manager.Context.TypeTree.IsTypeOf(
                     pump.Pump.TypeDefinitionId,
                     ExpandedNodeId.ToNodeId(Di.ObjectTypeIds.TopologyElementType, runtime.SystemContext.NamespaceUris)),
                     Is.True);
@@ -171,7 +171,7 @@ namespace Opc.Ua.Pumps.Tests
                         new MachineryModelProvider(MachineryParts.BuildingBlocks),
                         new PumpsMachineryModelProvider()]
                     : [new MachineryModelProvider(MachineryParts.BuildingBlocks)];
-                Manager = new MachineryNodeManager(server.CurrentInstance, m_fixture.Config, providers,
+                Manager = new MachineryNodeManager(server.CurrentInstance.AsNodeProviderContext(), m_fixture.Config, providers,
                     new MachineryServerOptions
                     {
                         Parts = MachineryParts.BuildingBlocks,

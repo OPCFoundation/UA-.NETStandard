@@ -135,7 +135,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// </summary>
             private CreateHooks(IServerInternal server, bool samplingGroups)
                 : base(
-                    server,
+                    server.AsNodeProviderContext(),
                     new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
                     samplingGroups ? ValueSamplingPolicy.Always : ValueSamplingPolicy.Never,
                     NullLogger.Instance,
