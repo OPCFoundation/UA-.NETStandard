@@ -268,7 +268,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                     }
                 };
                 readyObject.AddChild(readyMethod);
-                await readyManager.AddPredefinedNodeAsync(readyObject).ConfigureAwait(false);
+                await readyManager.AddressSpace.AddNodeAsync(readyObject).ConfigureAwait(false);
                 readyObjectId = readyObject.NodeId;
                 readyMethodId = readyMethod.NodeId;
                 Assert.That(await readyManager.GetManagerHandleAsync(readyObjectId).ConfigureAwait(false), Is.Not.Null);

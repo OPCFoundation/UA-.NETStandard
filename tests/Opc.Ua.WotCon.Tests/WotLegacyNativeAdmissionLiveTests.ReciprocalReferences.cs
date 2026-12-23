@@ -598,20 +598,18 @@ namespace Opc.Ua.WotCon.Tests
             /// <summary>
             /// Creates the address space and adds the RejectingPeer object.
             /// </summary>
-            /// <param name="externalReferences">The external references.</param>
-            /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
-            public override async ValueTask CreateAddressSpaceAsync(
-                IDictionary<NodeId, IList<IReference>> externalReferences,
-                CancellationToken cancellationToken = default)
+            /// <param name="definition">The definition builder.</param>
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
             {
-                await base.CreateAddressSpaceAsync(externalReferences, cancellationToken);
-                await AddPredefinedNodeAsync(SystemContext, new BaseObjectState(null)
-                {
-                    NodeId = new NodeId(4040u, NamespaceIndexes[0]),
-                    BrowseName = new QualifiedName("RejectingPeer", NamespaceIndexes[0]),
-                    DisplayName = new LocalizedText("RejectingPeer"),
-                    TypeDefinitionId = Ua.ObjectTypeIds.BaseObjectType
-                }, PredefinedNodeRegistration.TopLevel, cancellationToken);
+                base.DefineAddressSpace(definition);
+                definition.Configure(async (activation, cancellationToken) =>
+                    await AddressSpace.AddNodeAsync(new BaseObjectState(null)
+                    {
+                        NodeId = new NodeId(4040u, NamespaceIndexes[0]),
+                        BrowseName = new QualifiedName("RejectingPeer", NamespaceIndexes[0]),
+                        DisplayName = new LocalizedText("RejectingPeer"),
+                        TypeDefinitionId = Ua.ObjectTypeIds.BaseObjectType
+                    }, cancellationToken));
             }
 
             /// <summary>

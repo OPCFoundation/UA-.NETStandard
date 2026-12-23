@@ -1047,7 +1047,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     ValueRank = ValueRanks.Scalar,
                     Value = 17
                 };
-                await AddPredefinedNodeAsync(target, cancellationToken).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(target, cancellationToken).ConfigureAwait(false);
             }
 
             public override async ValueTask<NodeHandle?> GetManagerHandleAsync(

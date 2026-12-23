@@ -837,6 +837,8 @@ namespace Opc.Ua.Configuration.Tests
             Assert.That(
                 srv.MaxDurableSubscriptionLifetimeInHours,
                 Is.EqualTo(24));
+            Assert.That(srv.MinTransportErrorDelay, Is.EqualTo(50));
+            Assert.That(srv.MaxTransportErrorDelay, Is.Zero);
 
             // ReverseConnect
             ReverseConnectServerConfiguration rc = srv.ReverseConnect!;
@@ -1012,6 +1014,8 @@ namespace Opc.Ua.Configuration.Tests
             Assert.That(
                 rtSrv.MaxDurableSubscriptionLifetimeInHours,
                 Is.EqualTo(srv.MaxDurableSubscriptionLifetimeInHours));
+            Assert.That(rtSrv.MinTransportErrorDelay, Is.EqualTo(srv.MinTransportErrorDelay));
+            Assert.That(rtSrv.MaxTransportErrorDelay, Is.EqualTo(srv.MaxTransportErrorDelay));
 
             // ReverseConnect round-trip
             Assert.That(rtSrv.ReverseConnect, Is.Not.Null);

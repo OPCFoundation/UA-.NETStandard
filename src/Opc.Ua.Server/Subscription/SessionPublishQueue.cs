@@ -31,7 +31,29 @@ namespace Opc.Ua.Server
             ISession session,
             int maxPublishRequests,
             TimeProvider? timeProvider)
+            : this(server, session, maxPublishRequests, timeProvider, owner: null)
         {
+        }
+
+        /// <summary>
+        /// Creates a new queue for a subscription manager.
+        /// </summary>
+        /// <param name="server">The server.</param>
+        /// <param name="session">The session the queue belongs to.</param>
+        /// <param name="maxPublishRequests">The most publish requests the queue holds.</param>
+        /// <param name="timeProvider">The time provider, or <c>null</c> for the server's.</param>
+        /// <param name="owner">
+        /// The subscription manager that owns the queue and claims and cleans up the
+        /// subscriptions that expire in it, or <c>null</c> for the server's.
+        /// </param>
+        internal SessionPublishQueue(
+            IServerInternal server,
+            ISession session,
+            int maxPublishRequests,
+            TimeProvider? timeProvider,
+            SubscriptionManager? owner)
+        {
+            m_owner = owner;
             m_server = server ?? throw new ArgumentNullException(nameof(server));
             m_logger = server.Telemetry.CreateLogger<SessionPublishQueue>();
             m_session = session ?? throw new ArgumentNullException(nameof(session));
@@ -663,7 +685,7 @@ namespace Opc.Ua.Server
                 // check for expired subscription.
                 if (state == PublishingState.Expired)
                 {
-                    var subscriptionManager = (SubscriptionManager)m_server.SubscriptionManager;
+                    SubscriptionManager subscriptionManager = Owner;
                     if (!subscriptionManager.TryClaimSubscriptionExpiration(
                             this,
                             m_session,
@@ -733,10 +755,20 @@ namespace Opc.Ua.Server
             // closing session cannot cancel the deletion of a claimed expiry.
             if (subscriptionsToDelete.Count > 0)
             {
-                ((SubscriptionManager)m_server.SubscriptionManager)
-                    .CleanupSubscriptions(subscriptionsToDelete);
+                Owner.CleanupSubscriptions(subscriptionsToDelete);
             }
         }
+
+        /// <summary>
+        /// The subscription manager that claims and cleans up the subscriptions that
+        /// expire in this queue: the one that created the queue, else the server's.
+        /// </summary>
+        /// <exception cref="ServiceResultException">
+        /// <see cref="StatusCodes.BadInternalError"/> when the queue was created outside a
+        /// subscription manager and the server's subscription manager is only a view.
+        /// </exception>
+        private SubscriptionManager Owner
+            => m_owner ?? SubscriptionManager.Require(m_server.SubscriptionManager);
 
         /// <summary>
         /// Removes the exact queue entry captured by a publish timer pass.
@@ -1266,6 +1298,7 @@ namespace Opc.Ua.Server
         private readonly Lock m_lock = new();
         private readonly ILogger m_logger;
         private readonly IServerInternal m_server;
+        private readonly SubscriptionManager? m_owner;
         private readonly ISession m_session;
         private readonly LinkedList<QueuedPublishRequest> m_queuedRequests;
         private readonly ConcurrentDictionary<uint, QueuedSubscription> m_queuedSubscriptions;

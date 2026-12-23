@@ -233,6 +233,35 @@ namespace Opc.Ua.Server.Tests.Historian
             Assert.That(await ReadRawCountAsync(h, node, nodeId).ConfigureAwait(false), Is.EqualTo(4));
         }
 
+        /// <summary>
+        /// Verifies that a raw or modified deletion that finds nothing in the
+        /// range reports BadNoData (Part 11 6.9.5.2 and 6.9.5.3).
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task DispatchDeleteRawOfEmptyRangeReturnsBadNoDataAsync(bool isDeleteModified)
+        {
+            HarnessFixture h = CreateHarness();
+            NodeId nodeId = h.SeedSamples(5);
+            BaseDataVariableState node = CreateVariable(nodeId);
+
+            var details = new DeleteRawModifiedDetails
+            {
+                NodeId = nodeId,
+                StartTime = HarnessFixture.BaseTime.AddHours(1),
+                EndTime = HarnessFixture.BaseTime.AddHours(2),
+                IsDeleteModified = isDeleteModified
+            };
+
+            var result = new HistoryUpdateResult();
+            ServiceResult error = await HistorianDispatcher.DispatchDeleteRawAsync(
+                h.SystemContext, h.Provider, node, details, result, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadNoData));
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadNoData));
+            Assert.That(await ReadRawCountAsync(h, node, nodeId).ConfigureAwait(false), Is.EqualTo(5));
+        }
+
         private static async Task<int> ReadRawCountAsync(
             HarnessFixture h,
             BaseDataVariableState node,

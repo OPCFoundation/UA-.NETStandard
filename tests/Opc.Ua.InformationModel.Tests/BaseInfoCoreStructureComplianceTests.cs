@@ -1175,13 +1175,19 @@ namespace Opc.Ua.InformationModel.Tests
             m_modellingRules = result;
             return result;
         }
+
+        /// <summary>
+        /// Returns the subtypes of Structure that are described by a StructureDefinition.
+        /// Subtypes of OptionSet have an EnumDefinition instead (Part 3 5.8.3).
+        /// </summary>
         private async Task<List<(NodeId Id, NodeId Supertype, StructureDefinition? Definition, bool IsAbstract)>>
             GetStructuresAsync()
         {
             Dictionary<NodeId, NodeId> supertypes = await GetSupertypesAsync().ConfigureAwait(false);
             var structures = supertypes.Keys
                 .Where(t => t != DataTypeIds.Structure && t != DataTypeIds.Union &&
-                    IsSubtypeOf(t, DataTypeIds.Structure, supertypes))
+                    IsSubtypeOf(t, DataTypeIds.Structure, supertypes) &&
+                    (t == DataTypeIds.OptionSet || !IsSubtypeOf(t, DataTypeIds.OptionSet, supertypes)))
                 .ToList();
             var result = new List<(NodeId, NodeId, StructureDefinition?, bool)>();
             for (int offset = 0; offset < structures.Count; offset += 500)

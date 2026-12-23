@@ -3499,7 +3499,7 @@ namespace Opc.Ua.Server.Tests
                     Options = options
                 });
 
-            IDictionary<NodeId, IList<IReference>> externalReferences =
+            Dictionary<NodeId, IList<IReference>> externalReferences =
                 new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalReferences, CancellationToken.None).ConfigureAwait(false);
             ServerConfigurationService service = manager.ServerConfiguration

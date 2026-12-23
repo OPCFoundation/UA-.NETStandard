@@ -364,6 +364,8 @@ namespace Opc.Ua.Server
         /// <remarks>
         /// This is a convenience function used by custom NodeManagers.
         /// </remarks>
+        [Obsolete("Use ExternalReferences.Add(sourceId, referenceTypeId, isInverse, targetId). " +
+            "See docs/migrate/2.1/node-managers.md.")]
         public static void CreateExternalReference(
             IDictionary<NodeId, IList<IReference>> externalReferences,
             NodeId sourceId,
@@ -384,6 +386,58 @@ namespace Opc.Ua.Server
             }
 
             references!.Add(reference);
+        }
+
+        /// <summary>
+        /// Returns the references a node manager declared on nodes of other node managers.
+        /// </summary>
+        /// <remarks>
+        /// A snapshot of the references declared at startup or registration and those recorded for
+        /// the node manager since, each listed once. Removing a reference at run time drops it
+        /// unless it was declared at startup. The snapshot of a node manager the lifecycle
+        /// registered is empty once the node manager is removed.
+        /// </remarks>
+        /// <param name="nodeManager">The node manager that declared the references.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="nodeManager"/> is <c>null</c>.</exception>
+        public ArrayOf<ExternalReference> GetDeclaredReferences(IAsyncNodeManager nodeManager)
+        {
+            if (nodeManager == null)
+            {
+                throw new ArgumentNullException(nameof(nodeManager));
+            }
+
+            // a startup manager has both once a reference was added at run time; the runtime
+            // record then holds only the additions, which may repeat a startup declaration.
+            IEnumerable<ExternalReference> declared = m_foundationContributions?.TryGetValue(
+                nodeManager, out ExternalReferences? startup) == true
+                ? startup.Declared
+                : [];
+            if (m_dynamicExternalReferences.TryGetValue(
+                nodeManager, out Dictionary<NodeId, IList<IReference>>? recorded))
+            {
+                declared = declared.Concat(new ExternalReferences(recorded, nodeManager).Declared);
+            }
+            return declared.Distinct().ToArray();
+        }
+
+        /// <summary>
+        /// Adds the references one node manager declared to the union of all of them.
+        /// </summary>
+        private static void MergeDeclaredReferences(
+            ExternalReferences declared,
+            Dictionary<NodeId, IList<IReference>> union)
+        {
+            foreach (KeyValuePair<NodeId, IList<IReference>> source in declared.Map)
+            {
+                if (!union.TryGetValue(source.Key, out IList<IReference>? references))
+                {
+                    union[source.Key] = references = [];
+                }
+                foreach (IReference reference in source.Value)
+                {
+                    references.Add(reference);
+                }
+            }
         }
 
         /// <inheritdoc/>
@@ -416,15 +470,22 @@ namespace Opc.Ua.Server
                 Volatile.Write(ref m_shutdownCompletedNodeManagerCount, 0);
                 m_logger.MasterNodeManagerStartupNodeManagersCount(m_nodeManagers.Count);
 
-                // create the address spaces.
+                // create the address spaces. Every manager declares its references in a
+                // set of its own, so the host knows who published which reference; the
+                // union is delivered to the owners of the sources below.
                 var externalReferences = new Dictionary<NodeId, IList<IReference>>();
+                var contributions = new Dictionary<IAsyncNodeManager, ExternalReferences>(
+                    RefEqualityComparer.Default);
 
                 foreach (IAsyncNodeManager nodeManager in m_nodeManagers)
                 {
                     try
                     {
-                        await nodeManager.CreateAddressSpaceAsync(externalReferences, cancellationToken)
+                        var declared = new ExternalReferences(nodeManager);
+                        await nodeManager.CreateAddressSpaceAsync(declared, cancellationToken)
                             .ConfigureAwait(false);
+                        contributions[nodeManager] = declared;
+                        MergeDeclaredReferences(declared, externalReferences);
                     }
                     catch (Exception e)
                     {
@@ -442,11 +503,12 @@ namespace Opc.Ua.Server
                 }
 
                 // update external references.
+                var merged = new ExternalReferences(externalReferences, publisher: null);
                 foreach (IAsyncNodeManager nodeManager in m_nodeManagers)
                 {
                     try
                     {
-                        await nodeManager.AddReferencesAsync(externalReferences, cancellationToken)
+                        await nodeManager.AddReferencesAsync(merged, cancellationToken)
                             .ConfigureAwait(false);
                     }
                     catch (Exception e)
@@ -463,6 +525,7 @@ namespace Opc.Ua.Server
                 // order does not matter here; the dynamic path has no such second
                 // phase and replays these instead.
                 m_foundationExternalReferences = externalReferences;
+                m_foundationContributions = contributions;
             }
             finally
             {
@@ -792,7 +855,7 @@ namespace Opc.Ua.Server
                 ChangePreparer.StagingServer? stagingServer = ChangePreparer.GetServer(nodeManager);
                 stagingServer?.TrackExternalReferences(externalReferences);
                 await nodeManager
-                    .CreateAddressSpaceAsync(externalReferences, ct)
+                    .CreateAddressSpaceAsync(new ExternalReferences(externalReferences, nodeManager), ct)
                     .ConfigureAwait(false);
                 ChangePreparer.ValidateHistorianReadiness(nodeManager);
                 stagingServer?.AppendRootNotifierReferences(externalReferences);
@@ -2864,6 +2927,7 @@ namespace Opc.Ua.Server
         private volatile Dictionary<IAsyncNodeManager, Dictionary<NodeId, IList<IReference>>>
             m_dynamicExternalReferences = new(RefEqualityComparer.Default);
         private Dictionary<NodeId, IList<IReference>>? m_foundationExternalReferences;
+        private volatile Dictionary<IAsyncNodeManager, ExternalReferences>? m_foundationContributions;
 
         private bool m_disposed;
 

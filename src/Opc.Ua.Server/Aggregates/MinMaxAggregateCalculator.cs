@@ -414,7 +414,7 @@ namespace Opc.Ua.Server
             // create processed value.
             var value = new DataValue(
                 processedValue,
-                GetTimeBasedStatusCode(slice, values, statusCode));
+                GetTimeBasedStatusCode(slice, values, statusCode, hasResult: true));
 
             // Part 13 §5.4.3.19 Table 67: Range2 is Bad_NoData if Minimum2 or Maximum2 is Bad. Both
             // use the same regions, so the status calculated here is their common status.

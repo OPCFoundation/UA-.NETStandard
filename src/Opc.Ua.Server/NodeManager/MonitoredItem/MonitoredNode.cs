@@ -2281,6 +2281,9 @@ namespace Opc.Ua.Server
                     QueueError(monitoredItem, readResult, contextToUse, snapshot.SourceEmission);
                     return;
                 }
+                snapshotValue = await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
+                    NodeManager, contextToUse.OperationContext!, Node.NodeId, monitoredItem.AttributeId,
+                    snapshotValue, cancellationToken).ConfigureAwait(false);
             }
             QueueValueIfCurrent(
                 monitoredItem, contextToUse, snapshotValue, ServiceResult.Good, snapshot.SourceEmission);
@@ -2627,6 +2630,12 @@ namespace Opc.Ua.Server
             if (ServiceResult.IsBad(error) && value.SourceTimestamp == DateTimeUtc.MinValue)
             {
                 value = default;
+            }
+            else
+            {
+                value = await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
+                    NodeManager, subscriberContext.OperationContext!, node.NodeId, monitoredItem.AttributeId,
+                    value, cancellationToken).ConfigureAwait(false);
             }
 
             (authorization, ServerSystemContext currentContext) = await GetDataChangePermissionAsync(

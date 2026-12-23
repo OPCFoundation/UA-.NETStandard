@@ -202,7 +202,7 @@ namespace Pumps
                     await Task.Delay(4000).ConfigureAwait(false);
                     if (!m_dynamicPumpNodeId.IsNull)
                     {
-                        await DeleteNodeAsync(SystemContext, m_dynamicPumpNodeId, CancellationToken.None)
+                        await AddressSpace.RemoveNodeAsync(m_dynamicPumpNodeId, CancellationToken.None)
                             .ConfigureAwait(false);
                         m_logger.RemovedLinePump(m_dynamicPumpNodeId);
                         m_dynamicPumpNodeId = NodeId.Null;
@@ -236,7 +236,7 @@ namespace Pumps
             _ = SystemContext.CreateRepresentation(
                 pump, m_plantStage!.NodeId, primPath, ns);
 
-            NodeId newId = await CreateNodeAsync(SystemContext, m_linePumps.NodeId,
+            NodeId newId = await AddressSpace.CreateInstanceAsync(m_linePumps.NodeId,
                 ReferenceTypeIds.Organizes, new QualifiedName(name, ns), pump, CancellationToken.None)
                 .ConfigureAwait(false);
             m_logger.AddedLinePump(name, newId);
