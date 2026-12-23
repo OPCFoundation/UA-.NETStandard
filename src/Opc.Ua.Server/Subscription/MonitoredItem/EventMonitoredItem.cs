@@ -1206,7 +1206,7 @@ namespace Opc.Ua.Server
         /// The item receives events before it is assigned to its subscription. They are
         /// charged here, because no other event may follow.
         /// </summary>
-        private protected override void OnSubscriptionAssignedLocked()
+        private protected override void OnSubscriptionAssigned()
         {
             if (!m_isDisposed && m_eventQueueHandler != null)
             {
