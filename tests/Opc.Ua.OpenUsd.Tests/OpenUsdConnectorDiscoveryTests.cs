@@ -165,7 +165,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             NodeId speed = m_space.AddVariable(machine, "Speed", new Variant(1.0));
             m_space.AddReference(speed, ReferenceTypeIds.HasDictionaryEntry, m_space.NewNodeId(), "SEM-SPEED");
             NodeId rep = AddRepresentationWithBinding(machine, out NodeId binding);
-            m_space.AddVariable(binding, "SourceSemanticId", new Variant("SEM-SPEED"));
+            AddTelemetryProperty(binding, "SourceSemanticId", Variant.From("SEM-SPEED"));
             OpenUsdConnector connector = Connector();
 
             List<OpenUsdConnector.RepresentationInfo> reps =
@@ -184,7 +184,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             NodeId speed = m_space.AddVariable(machine, "Speed", new Variant(1.0));
             m_space.AddReference(speed, ReferenceTypeIds.HasDictionaryEntry, m_space.NewNodeId(), "SEM-OTHER");
             AddRepresentationWithBinding(machine, out NodeId binding);
-            m_space.AddVariable(binding, "SourceSemanticId", new Variant("SEM-SPEED"));
+            AddTelemetryProperty(binding, "SourceSemanticId", Variant.From("SEM-SPEED"));
             OpenUsdConnector connector = Connector();
 
             List<OpenUsdConnector.RepresentationInfo> reps =
@@ -202,7 +202,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             m_space.AddReference(first, ReferenceTypeIds.HasDictionaryEntry, m_space.NewNodeId(), "SEM-SPEED");
             m_space.AddReference(second, ReferenceTypeIds.HasDictionaryEntry, m_space.NewNodeId(), "SEM-SPEED");
             AddRepresentationWithBinding(machine, out NodeId binding);
-            m_space.AddVariable(binding, "SourceSemanticId", new Variant("SEM-SPEED"));
+            AddTelemetryProperty(binding, "SourceSemanticId", Variant.From("SEM-SPEED"));
             OpenUsdConnector connector = Connector();
 
             ServiceResultException? ex = await Assert.ThrowsAsync<ServiceResultException>(
@@ -218,7 +218,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             NodeId rep = m_space.AddObject(registry, "Robot", RepresentationTypeId);
             m_space.AddVariable(rep, "PrimPath", new Variant("/World/Robot"));
             NodeId binding = m_space.AddObject(rep, "Speed", ValueChangeBindingTypeId);
-            m_space.AddVariable(binding, "SourceSemanticId", new Variant("SEM-SPEED"));
+            AddTelemetryProperty(binding, "SourceSemanticId", Variant.From("SEM-SPEED"));
             OpenUsdConnector connector = Connector();
 
             List<OpenUsdConnector.RepresentationInfo> reps =
@@ -377,8 +377,11 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                     }
                 ]
             };
-            m_space.AddVariable(binding, "SourceBrowsePath", new Variant(new ExtensionObject(path)));
+            AddTelemetryProperty(binding, "SourceBrowsePath", Variant.FromStructure(path));
         }
+
+        private NodeId AddTelemetryProperty(NodeId binding, string name, Variant value) =>
+            m_space.AddVariable(binding, name, value, ReferenceTypeIds.HasProperty, m_space.OpenUsdNamespaceIndex);
 
         private void SetupTranslate(StatusCode statusCode, params BrowsePathTarget[] targets)
         {

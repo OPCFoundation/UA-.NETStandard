@@ -367,7 +367,7 @@ namespace Opc.Ua.OpenUsd.Client
                 {
                     Dictionary<string, NodeId> bp = await ChildrenByNameAsync(childId, ct)
                         .ConfigureAwait(false);
-                    info.Bindings.Add(await ReadLiveBindingAsync(info, bp, intent, ct).ConfigureAwait(false));
+                    info.Bindings.Add(await ReadLiveBindingAsync(info, childId, bp, intent, ct).ConfigureAwait(false));
                 }
                 else if (typeDef == m_componentTypeId ||
                     (!typeDef.IsNull && await m_session.NodeCache.IsTypeOfAsync(typeDef, m_componentTypeId, ct)
@@ -409,22 +409,25 @@ namespace Opc.Ua.OpenUsd.Client
         }
 
         private async Task<BindingInfo> ReadLiveBindingAsync(
-            RepresentationInfo info, Dictionary<string, NodeId> properties, OpenUsdIntentProfile intent,
-            CancellationToken ct)
+            RepresentationInfo info, NodeId descriptorId, Dictionary<string, NodeId> properties,
+            OpenUsdIntentProfile intent, CancellationToken ct)
         {
+            bool telemetry = intent == OpenUsdIntentProfile.UaToUsdTelemetry;
             var binding = new BindingInfo
             {
-                SourceNodeId = await ReadNodeIdAsync(properties, "SourceNodeId", ct).ConfigureAwait(false),
+                SourceNodeId = telemetry ? NodeId.Null :
+                    await ReadNodeIdAsync(properties, "SourceNodeId", ct).ConfigureAwait(false),
                 PrimPath = await ReadStringAsync(properties, "TargetPrimPath", ct).ConfigureAwait(false),
                 PropertyName = await ReadStringAsync(properties, "TargetPropertyName", ct).ConfigureAwait(false),
                 Kind = (OpenUsdRenderTargetKind)await ReadInt32Async(properties, "RenderTargetKind", ct)
                     .ConfigureAwait(false),
-                Scale = await ReadDoubleAsync(properties, "Scale", 1.0, ct).ConfigureAwait(false),
-                Offset = await ReadDoubleAsync(properties, "Offset", 0.0, ct).ConfigureAwait(false),
+                Scale = telemetry ? 1.0 : await ReadDoubleAsync(properties, "Scale", 1.0, ct).ConfigureAwait(false),
+                Offset = telemetry ? 0.0 : await ReadDoubleAsync(properties, "Offset", 0.0, ct).ConfigureAwait(false),
                 Intent = intent,
                 SignalRole = (OpenUsdSignalRole)await ReadInt32Async(properties, "SignalRole", ct)
                     .ConfigureAwait(false),
-                SourceSemanticId = await ReadStringAsync(properties, "SourceSemanticId", ct).ConfigureAwait(false),
+                SourceSemanticId = telemetry ? null :
+                    await ReadStringAsync(properties, "SourceSemanticId", ct).ConfigureAwait(false),
                 TimeSampled = await ReadBoolAsync(properties, "TimeSampled", ct).ConfigureAwait(false),
                 CommandTargetNodeId = await ReadNodeIdAsync(properties, "CommandTargetNodeId", ct)
                     .ConfigureAwait(false),
@@ -433,7 +436,7 @@ namespace Opc.Ua.OpenUsd.Client
                 // §5.4: Enabled = false is a tombstone; an absent property means enabled.
                 Enabled = await ReadBoolAsync(properties, "Enabled", true, ct).ConfigureAwait(false),
                 BindingDefinitionId = await ReadGuidAsync(properties, "BindingDefinitionId", ct).ConfigureAwait(false),
-                SourceBrowsePath = await ReadRelativePathAsync(properties, "SourceBrowsePath", ct)
+                SourceBrowsePath = telemetry ? null : await ReadRelativePathAsync(properties, "SourceBrowsePath", ct)
                     .ConfigureAwait(false),
                 CommandMethodId = await ReadNodeIdAsync(properties, "CommandMethodId", ct).ConfigureAwait(false),
                 SourceEngineeringUnits = await ReadEuInformationAsync(properties, "SourceEngineeringUnits", ct)
@@ -448,6 +451,18 @@ namespace Opc.Ua.OpenUsd.Client
             }
             // §5.7: join relative targets to the representation root, never the layer root.
             binding.PrimPath = JoinPrimPath(info.PrimPath, binding.PrimPath ?? string.Empty);
+            if (telemetry)
+            {
+                try
+                {
+                    await ReadQualifiedLiveMetadataAsync(binding, descriptorId, ct).ConfigureAwait(false);
+                }
+                catch (ServiceResultException ex) when (m_remotePeer is null)
+                {
+                    m_logger.BindingMetadataRejected(descriptorId, ex.StatusCode);
+                    return binding;
+                }
+            }
             await ResolveBindingSourceAsync(info, binding, ct).ConfigureAwait(false);
             return binding;
         }

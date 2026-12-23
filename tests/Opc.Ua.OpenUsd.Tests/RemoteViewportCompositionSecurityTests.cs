@@ -275,7 +275,15 @@ namespace Opc.Ua.OpenUsd.Client.Tests
         {
             NodeId binding = space.AddObject(representation, property,
                 new NodeId(typeId, space.OpenUsdNamespaceIndex));
-            space.AddVariable(binding, "SourceNodeId", Variant.From(source));
+            if (typeId == OpenUsdModel.ValueChangeBindingTypeId)
+            {
+                space.AddVariable(binding, "SourceNodeId", Variant.From(source), ReferenceTypeIds.HasProperty,
+                    space.OpenUsdNamespaceIndex);
+            }
+            else
+            {
+                space.AddVariable(binding, "SourceNodeId", Variant.From(source));
+            }
             space.AddVariable(binding, "TargetPropertyName", Variant.From(property));
             space.AddVariable(binding, "RenderTargetKind", Variant.From((int)OpenUsdRenderTargetKind.Custom));
             return binding;

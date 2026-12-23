@@ -12,6 +12,15 @@ namespace Opc.Ua.OpenUsd.Client
     /// </summary>
     internal static partial class OpenUsdConnectorLog
     {
+        /// <summary>
+        /// Reports a binding left unresolved because its source or conversion metadata is invalid.
+        /// </summary>
+        [LoggerMessage(EventId = OpenUsdEventIds.Connector + 23, Level = LogLevel.Warning,
+            Message = "OpenUSD telemetry binding {DescriptorId} has invalid source or conversion metadata " +
+                "({StatusCode}).")]
+        public static partial void BindingMetadataRejected(
+            this ILogger logger, NodeId descriptorId, StatusCode statusCode);
+
         [LoggerMessage(EventId = OpenUsdEventIds.Connector + 0, Level = LogLevel.Debug,
             Message = "Composed {Count} component(s) for '{TargetPrimPath}'.")]
         public static partial void ComponentsResolved(this ILogger logger, int count, string targetPrimPath);
