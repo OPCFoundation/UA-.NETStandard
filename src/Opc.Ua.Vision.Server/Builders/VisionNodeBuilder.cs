@@ -1108,16 +1108,12 @@ namespace Opc.Ua.Vision.Server.Builders
             m_endpoint.CreateOrReplaceMaxInlineClipSize(m_context.Context, null);
             m_endpoint.CreateOrReplaceLatestClip(m_context.Context, null);
             m_endpoint.CreateOrReplaceLatestClipMetadata(m_context.Context, null);
+            m_endpoint.CreateOrReplaceLatestClipEnvelope(m_context.Context, null);
             m_endpoint.InlineDeliveryEnabled!.Value = enabled;
             m_endpoint.MaxInlineClipSize!.Value = maxInlineClipSize;
-            if (!enabled)
-            {
-                m_endpoint.LatestClip!.StatusCode = StatusCodes.BadNotSupported;
-            }
-            else
-            {
-                m_endpoint.LatestClip!.StatusCode = StatusCodes.BadNoDataAvailable;
-            }
+            StatusCode inlineStatus = enabled ? StatusCodes.BadNoDataAvailable : StatusCodes.BadNotSupported;
+            m_endpoint.LatestClip!.StatusCode = inlineStatus;
+            m_endpoint.LatestClipEnvelope!.StatusCode = inlineStatus;
             m_endpoint.LatestClipMetadata!.StatusCode = StatusCodes.BadNoDataAvailable;
             return this;
         }

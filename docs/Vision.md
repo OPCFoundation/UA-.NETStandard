@@ -1044,6 +1044,12 @@ timestamp, digest and pixel format the caller needs to walk the still
 out of band, and reporting `Bad_NotSupported` on the metadata read would
 be wrong.
 
+When configured, `LatestClipEnvelope` publishes the acquisition descriptor and matching bytes
+together. The server verifies their size and declared digest before publishing a value. An
+invalid envelope reports `Bad_SecurityChecksFailed` without retaining the previous envelope.
+Distinct acquisition identifiers remain distinguishable even when the image bytes and timestamps
+are the same.
+
 ```mermaid
 stateDiagram-v2
     [*] --> NotYetAvailable: no acquisition yet

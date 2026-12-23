@@ -364,6 +364,61 @@ namespace Opc.Ua.Vision.Tests
             });
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ClipEnvelopePairsIdenticalBytesWithTheCurrentAcquisition(bool corruptSecondDigest)
+        {
+            var provider = new Mock<IVisionMediaProvider>(MockBehavior.Strict);
+            var harness = new MediaHarness(116, 518, true, 4096, provider.Object);
+            ByteString bytes = ByteString.From([1, 2, 3]);
+            ByteString digest = ByteString.From(Convert.FromBase64String("A5BYxvLAy0ksUzsKTRTvd8wPeKvMztUofYShogEc+4E="));
+            var first = new VisionImageReferenceDataType
+            {
+                Uri = "urn:test:first",
+                AcquisitionId = "first",
+                DigestAlgorithm = "SHA-256",
+                Digest = digest,
+                Timestamp = s_acquisition,
+                SizeBytes = (uint)bytes.Length
+            };
+            var second = new VisionImageReferenceDataType
+            {
+                Uri = "urn:test:second",
+                AcquisitionId = "second",
+                DigestAlgorithm = "SHA-256",
+                Digest = corruptSecondDigest ? ByteString.From([42]) : digest,
+                Timestamp = s_acquisition,
+                SizeBytes = (uint)bytes.Length
+            };
+            provider.SetupSequence(p => p.GetClipAsync(It.IsAny<VisionClipRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new VisionClipResult(ServiceResult.Good, first, NodeId.Null, bytes))
+                .ReturnsAsync(new VisionClipResult(ServiceResult.Good, second, NodeId.Null, bytes));
+
+            await harness.InvokeGetClip(harness.EndpointNodeId, "first", requestInline: true).ConfigureAwait(false);
+            VisionClipEnvelopeDataType? envelope = harness.Clip.LatestClipEnvelope!.Value;
+            Assert.That(envelope, Is.Not.Null);
+            Assert.That(envelope!.Image.AcquisitionId, Is.EqualTo("first"));
+
+            await harness.InvokeGetClip(harness.EndpointNodeId, "second", requestInline: true).ConfigureAwait(false);
+            BaseDataVariableState<VisionClipEnvelopeDataType> variable = harness.Clip.LatestClipEnvelope!;
+            Assert.Multiple(() =>
+            {
+                Assert.That(variable.Timestamp, Is.EqualTo(s_acquisition));
+                Assert.That(variable.StatusCode,
+                    Is.EqualTo(corruptSecondDigest ? StatusCodes.BadSecurityChecksFailed : StatusCodes.Good));
+                if (!corruptSecondDigest)
+                {
+                    Assert.That(variable.Value.Image.AcquisitionId, Is.EqualTo("second"));
+                    Assert.That(variable.Value.Bytes, Is.EqualTo(bytes));
+                    Assert.That(harness.Clip.LatestClipMetadata!.Value.AcquisitionId, Is.EqualTo("second"));
+                }
+                else
+                {
+                    Assert.That(variable.Value, Is.Null);
+                }
+            });
+        }
+
         [Test]
         public async Task GetClipDoesNotPublishLatestClipWhenThePayloadOverflowsTheInlineLimit()
         {
@@ -471,7 +526,9 @@ namespace Opc.Ua.Vision.Tests
                     MaxInlineClipSize = PropertyState<uint>.With<VariantBuilder>(null!, maxInlineClipSize),
                     LatestClip = BaseDataVariableState<ByteString>.With<VariantBuilder>(null!),
                     LatestClipMetadata = BaseDataVariableState<VisionImageReferenceDataType>
-                        .With<StructureBuilder<VisionImageReferenceDataType>>(null!)
+                        .With<StructureBuilder<VisionImageReferenceDataType>>(null!),
+                    LatestClipEnvelope = BaseDataVariableState<VisionClipEnvelopeDataType>
+                        .With<StructureBuilder<VisionClipEnvelopeDataType>>(null!)
                 };
 
                 var registration = new SensorRegistration(
