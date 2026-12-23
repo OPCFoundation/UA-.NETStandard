@@ -797,6 +797,72 @@ namespace Opc.Ua.Core.Tests.Types.ContentFilter
         }
 
         /// <summary>
+        /// OPC 10000-4 7.7.3: a String is converted to every number type, and the comparison
+        /// is FALSE if the text is not a value of the type.
+        /// </summary>
+        [Test]
+        public void StringIsConvertedToTheTypeOfTheOtherOperand()
+        {
+            (string Text, Variant Value, bool IsEqual)[] cases =
+            [
+                (" -5 ", Variant.From((sbyte)-5), true),
+                ("128", Variant.From(sbyte.MinValue), false),
+                ("5", Variant.From((byte)5), true),
+                ("-1", Variant.From(byte.MaxValue), false),
+                ("-5", Variant.From((short)-5), true),
+                ("5", Variant.From((ushort)5), true),
+                ("65536", Variant.From((ushort)0), false),
+                ("5", Variant.From(5u), true),
+                ("-1", Variant.From(uint.MaxValue), false),
+                ("-5", Variant.From(-5L), true),
+                ("18446744073709551615", Variant.From(ulong.MaxValue), true),
+                ("18446744073709551616", Variant.From(0UL), false),
+                ("1.5e1", Variant.From(15f), true),
+                ("INF", Variant.From(float.PositiveInfinity), true),
+                (" -INF ", Variant.From(double.NegativeInfinity), true),
+                ("1,5", Variant.From(15.0), false),
+                (" false ", Variant.From(false), true),
+                ("no guid", Variant.From(Uuid.Empty), false),
+                (string.Empty, Variant.From(0), false)
+            ];
+            foreach ((string text, Variant value, bool isEqual) in cases)
+            {
+                Assert.That(
+                    Filter(Element(
+                        FilterOperator.Equals,
+                        new LiteralOperand(Variant.From(text)),
+                        new LiteralOperand(value)))
+                        .Evaluate(m_context, m_target),
+                    Is.EqualTo(isEqual),
+                    $"'{text}' = {value} ({value.TypeInfo})");
+            }
+        }
+
+        /// <summary>
+        /// The value of an InList is converted separately for each type in the list.
+        /// </summary>
+        [TestCase("12", true)]
+        [TestCase("7", true)]
+        [TestCase("7.5", true)]
+        [TestCase("8", false)]
+        [TestCase("abc", false)]
+        [TestCase("text", true)]
+        public void InListConvertsTheValueForEachTypeInTheList(string value, bool expected)
+        {
+            Assert.That(
+                Filter(Element(
+                    FilterOperator.InList,
+                    new LiteralOperand(Variant.From(value)),
+                    new LiteralOperand(Variant.From(1)),
+                    new LiteralOperand(Variant.From(7.5)),
+                    new LiteralOperand(Variant.From(12)),
+                    new LiteralOperand(Variant.From(7.0)),
+                    new LiteralOperand(Variant.From("text"))))
+                    .Evaluate(m_context, m_target),
+                Is.EqualTo(expected));
+        }
+
+        /// <summary>
         /// OPC 10000-4 Table 121: a String converts implicitly to a Boolean, and an operand
         /// that cannot be resolved to a Boolean is NULL.
         /// </summary>

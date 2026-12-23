@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using Microsoft.Extensions.Logging;
 
 namespace Opc.Ua
@@ -581,6 +582,10 @@ namespace Opc.Ua
         /// </summary>
         private string? GetLikeString(Variant value)
         {
+            if (value.TryGetValue(out LocalizedText localizedText))
+            {
+                return localizedText.Text;
+            }
             if (value.TypeInfo.IsScalar &&
                 value.TypeInfo.BuiltInType is not BuiltInType.String &&
                 IsImplicitConversion(value.TypeInfo.BuiltInType, BuiltInType.String))
@@ -874,6 +879,7 @@ namespace Opc.Ua
             // InList is TRUE if any Equals is TRUE (§7.7.3). A null list operand
             // makes its Equals NULL, so without a match the element is NULL.
             bool nullOperand = false;
+            Dictionary<BuiltInType, Variant>? converted = null;
             for (int ii = 1; ii < operands.Length; ii++)
             {
                 Variant rhs = GetValue(operands[ii]);
@@ -889,7 +895,27 @@ namespace Opc.Ua
                 }
 
                 Variant lhs = value;
-                if (!TryConvertToCommonType(ref lhs, ref rhs))
+                BuiltInType rhsType = rhs.TypeInfo.BuiltInType;
+                if (value.TypeInfo.IsScalar && rhs.TypeInfo.IsScalar &&
+                    IsImplicitConversion(value.TypeInfo.BuiltInType, rhsType))
+                {
+                    // convert the value once per type, not once per operand of the list.
+                    converted ??= [];
+                    if (!converted.TryGetValue(rhsType, out lhs))
+                    {
+                        lhs = value;
+                        if (!TryConvertToCommonType(ref lhs, ref rhs))
+                        {
+                            lhs = default;
+                        }
+                        converted.Add(rhsType, lhs);
+                    }
+                    if (lhs.IsNull)
+                    {
+                        continue;
+                    }
+                }
+                else if (!TryConvertToCommonType(ref lhs, ref rhs))
                 {
                     continue;
                 }
@@ -1067,6 +1093,13 @@ namespace Opc.Ua
 
         private Variant ConvertValue(Variant value, BuiltInType targetType)
         {
+            if (value.TypeInfo.IsScalar &&
+                value.TypeInfo.BuiltInType == BuiltInType.String &&
+                TryParse(value.GetString(), targetType, out Variant parsed))
+            {
+                return parsed;
+            }
+
             try
             {
                 return (value.TypeInfo.BuiltInType, targetType) switch
@@ -1074,9 +1107,6 @@ namespace Opc.Ua
                     // the NamespaceIndex is dropped (OPC 10000-4 7.7.3).
                     (BuiltInType.QualifiedName, BuiltInType.String) when value.TypeInfo.IsScalar =>
                         Variant.From(value.GetQualifiedName().Name!),
-                    // "true" and "false" are not case-sensitive.
-                    (BuiltInType.String, BuiltInType.Boolean) when value.TypeInfo.IsScalar =>
-                        Variant.From(value.GetString()!.ToLowerInvariant()).ConvertTo(targetType),
                     _ => value.ConvertTo(targetType)
                 };
             }
@@ -1092,6 +1122,90 @@ namespace Opc.Ua
                 return default;
             }
         }
+
+        /// <summary>
+        /// Converts a String without an exception if the text is not valid: a client
+        /// chooses the operands, and they are converted again for every event.
+        /// </summary>
+        /// <returns>False if the target type is not handled here.</returns>
+        private static bool TryParse(string? text, BuiltInType targetType, out Variant result)
+        {
+            const NumberStyles integer = NumberStyles.Integer;
+            CultureInfo culture = CultureInfo.InvariantCulture;
+            result = default;
+            switch (targetType)
+            {
+                case BuiltInType.Boolean:
+                    ReadOnlySpan<char> boolean = text.AsSpan().Trim();
+                    if (boolean.Equals("true".AsSpan(), StringComparison.OrdinalIgnoreCase) ||
+                        boolean.Equals("1".AsSpan(), StringComparison.Ordinal))
+                    {
+                        result = Variant.From(true);
+                    }
+                    else if (boolean.Equals("false".AsSpan(), StringComparison.OrdinalIgnoreCase) ||
+                        boolean.Equals("0".AsSpan(), StringComparison.Ordinal))
+                    {
+                        result = Variant.From(false);
+                    }
+                    return true;
+                case BuiltInType.SByte:
+                    result = sbyte.TryParse(text, integer, culture, out sbyte int8) ? Variant.From(int8) : default;
+                    return true;
+                case BuiltInType.Byte:
+                    result = byte.TryParse(text, integer, culture, out byte uint8) ? Variant.From(uint8) : default;
+                    return true;
+                case BuiltInType.Int16:
+                    result = short.TryParse(text, integer, culture, out short int16) ? Variant.From(int16) : default;
+                    return true;
+                case BuiltInType.UInt16:
+                    result = ushort.TryParse(text, integer, culture, out ushort uint16) ? Variant.From(uint16) : default;
+                    return true;
+                case BuiltInType.Int32:
+                    result = int.TryParse(text, integer, culture, out int int32) ? Variant.From(int32) : default;
+                    return true;
+                case BuiltInType.UInt32:
+                    result = uint.TryParse(text, integer, culture, out uint uint32) ? Variant.From(uint32) : default;
+                    return true;
+                case BuiltInType.Int64:
+                    result = long.TryParse(text, integer, culture, out long int64) ? Variant.From(int64) : default;
+                    return true;
+                case BuiltInType.UInt64:
+                    result = ulong.TryParse(text, integer, culture, out ulong uint64) ? Variant.From(uint64) : default;
+                    return true;
+                case BuiltInType.Float:
+                    result = float.TryParse(NormalizeInfinity(text), kReal, culture, out float real)
+                        ? Variant.From(real)
+                        : default;
+                    return true;
+                case BuiltInType.Double:
+                    result = double.TryParse(NormalizeInfinity(text), kReal, culture, out double number)
+                        ? Variant.From(number)
+                        : default;
+                    return true;
+                case BuiltInType.Guid:
+                    result = Guid.TryParse(text, out Guid guid) ? Variant.From(new Uuid(guid)) : default;
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        /// <summary>
+        /// Replaces the XML names of the infinities with those of the invariant culture.
+        /// </summary>
+        private static string? NormalizeInfinity(string? text)
+        {
+            ReadOnlySpan<char> trimmed = text.AsSpan().Trim();
+            if (trimmed.SequenceEqual("INF".AsSpan()))
+            {
+                return "Infinity";
+            }
+            return trimmed.SequenceEqual("-INF".AsSpan()) ? "-Infinity" : text;
+        }
+
+        private const NumberStyles kReal =
+            NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint |
+            NumberStyles.AllowExponent | NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite;
 
         /// <summary>
         /// OfType FilterOperator
