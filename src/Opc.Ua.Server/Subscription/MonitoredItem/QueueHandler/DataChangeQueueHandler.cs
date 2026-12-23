@@ -319,6 +319,21 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Queues a value that is no sample, such as a completed aggregate interval. It is not
+        /// subject to the sampling interval, so several values queued at once are all kept as far
+        /// as the queue has room.
+        /// </summary>
+        /// <param name="value">The value.</param>
+        /// <param name="error">The error.</param>
+        /// <returns>True if the queue overflowed.</returns>
+        internal bool QueueUnsampledValue(in DataValue value, ServiceResult error)
+        {
+            // the next sample must not replace this value.
+            m_nextSampleTime = 0;
+            return Enqueue(value, error);
+        }
+
+        /// <summary>
         /// Queues a required notification without sampling or overflow replacement.
         /// </summary>
         /// <param name="value">The required notification value.</param>

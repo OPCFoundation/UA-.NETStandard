@@ -504,9 +504,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public async Task<BaseObjectState> AddAsync(ViewNodeManager manager, string name)
             {
                 BaseObjectState node = Create(name, manager.NamespaceIndex);
-                await manager.AddressSpace
-                    .AddNodeAsync(node, new AddNodeOptions { EmitModelChange = false })
-                    .ConfigureAwait(false);
+                await manager.AddressSpace.AddNodeAsync(
+                    node,
+                    new AddNodeOptions { EmitModelChange = false }).ConfigureAwait(false);
                 return node;
             }
 
