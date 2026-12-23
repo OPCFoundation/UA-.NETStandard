@@ -317,6 +317,7 @@ namespace Opc.Ua.Server.Tests
         /// A check that runs no code of the application does not copy the permissions of the node.
         /// </summary>
         [Test]
+        [NonParallelizable] // other tests invalidate the remembered defaults of the whole process
         public async Task RoleCheckOfARoleBasedIdentityDoesNotCopyThePermissionsAsync()
         {
             await using BrowseSetup setup = await CreateBrowseSetupAsync().ConfigureAwait(false);
