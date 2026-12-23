@@ -720,7 +720,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
                     options.RefreshAliasNodesOnChange = refreshOnChange.Value;
                 }
                 Manager = new AliasNameNodeManager(
-                    server.Object, new ApplicationConfiguration(), Store.Object, options);
+                    server.Object.AsNodeProviderContext(), new ApplicationConfiguration(), Store.Object, options);
                 m_registry.Register(Store.Object);
                 Materializer = new AliasNameNodeMaterializer(
                     Manager, m_registry, _ => false,

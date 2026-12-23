@@ -1025,7 +1025,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                 IServerInternal server,
                 bool useSamplingGroups)
                 : base(
-                    server,
+                    server.AsNodeProviderContext(),
                     CreateConfiguration(),
                     useSamplingGroups ? ValueSamplingPolicy.Always : ValueSamplingPolicy.Never,
                     server.Telemetry.CreateLogger<TestMonitoredItemManager>(),

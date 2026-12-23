@@ -109,7 +109,7 @@ namespace Opc.Ua.AMB.Server.Assets
                     "Asset '{0}' must be an Object.",
                     asset.Node?.BrowseName ?? QualifiedName.Null);
             }
-            int diNamespaceIndex = manager.Server.NamespaceUris.GetIndex(Opc.Ua.Di.Namespaces.OpcUaDi);
+            int diNamespaceIndex = manager.Context.NamespaceUris.GetIndex(Opc.Ua.Di.Namespaces.OpcUaDi);
             if (diNamespaceIndex < 0)
             {
                 throw ServiceResultException.Create(
@@ -203,7 +203,7 @@ namespace Opc.Ua.AMB.Server.Assets
 
                 handle.History = await AssetHistoryBinding.CreateAsync(
                     handle,
-                    manager.Server,
+                    manager.Context,
                     builder.HistoryConfigured ? builder.History : Options.History,
                     cancellationToken).ConfigureAwait(false);
 
@@ -359,7 +359,7 @@ namespace Opc.Ua.AMB.Server.Assets
                         "A server has one.");
                 }
                 m_manager = manager;
-                m_logger = manager.Server.Telemetry.CreateLogger<AssetManagement>();
+                m_logger = manager.Context.Telemetry.CreateLogger<AssetManagement>();
             }
         }
 

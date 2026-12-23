@@ -98,16 +98,22 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Reports an event to the supplied monitored items, validating
-        /// <see cref="PermissionType.ReceiveEvents"/> on both the
-        /// <c>EventTypeId</c> and <c>SourceNode</c> of the event for each
-        /// item before queueing (per Part 3 §8.55).
+        /// Reports an event to the supplied monitored items through the server's one event
+        /// delivery engine, with the checks of an event reported on a notifier: the audit gate
+        /// (auditing on and a confidential endpoint), the subscriber's session and identity,
+        /// the notifier's access restrictions and <see cref="PermissionType.ReceiveEvents"/>
+        /// on both the <c>EventTypeId</c> and the <c>SourceNode</c> of the event (Part 3 §8.55).
         /// </summary>
+        /// <remarks>
+        /// An item that monitors a notifier of this server is checked by that notifier, which
+        /// shares the filter evaluation of items with an equal filter and caches the permission
+        /// verdicts. <paramref name="nodeManager"/> checks the role permissions of any other item.
+        /// </remarks>
         /// <param name="e">The event payload.</param>
         /// <param name="nodeManager">
         /// The node manager that owns the source. Used to evaluate role
         /// permissions for the event's <c>EventTypeId</c> and
-        /// <c>SourceNode</c>.
+        /// <c>SourceNode</c> for items that monitor no notifier of this server.
         /// </param>
         /// <param name="monitoredItems">The candidate receivers.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
@@ -134,46 +140,12 @@ namespace Opc.Ua.Server
                 throw new ArgumentNullException(nameof(monitoredItems));
             }
 
-            foreach (IEventMonitoredItem monitoredItem in monitoredItems)
-            {
-                if (monitoredItem == null)
-                {
-                    continue;
-                }
-
-                try
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    ISession? authorizationSession = monitoredItem.Session;
-                    NotificationAuthorization? authorization =
-                        NotificationAuthorization.Capture(authorizationSession);
-                    ServiceResult result = await nodeManager
-                        .ValidateEventRolePermissionsAsync(monitoredItem, e, cancellationToken)
-                        .ConfigureAwait(false);
-                    // An Uncertain verdict is not a denial, so it must not drop the event.
-                    if (!ServiceResult.IsBad(result))
-                    {
-                        if (MonitoredItemFastPath.TryGetNative(monitoredItem, out EventMonitoredItem? concreteItem))
-                        {
-                            concreteItem.QueueEventIfCurrent(
-                                authorizationSession, authorization, e, null, null);
-                        }
-                        else
-                        {
-                            monitoredItem.QueueEvent(e);
-                        }
-                    }
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception error) when (
-                    error is not OutOfMemoryException and not StackOverflowException and not AccessViolationException)
-                {
-                    TelemetryExtensions.CreateLogger<EventManager>(null).EventReceiverFailed(error, monitoredItem.Id);
-                }
-            }
+            await EventDeliveryEngine.DeliverAsync(
+                (nodeManager as AsyncCustomNodeManager)?.Server,
+                nodeManager,
+                e,
+                monitoredItems,
+                cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>

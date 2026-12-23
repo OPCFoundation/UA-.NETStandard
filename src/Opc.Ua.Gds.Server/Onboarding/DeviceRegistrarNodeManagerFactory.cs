@@ -66,7 +66,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
 
         /// <inheritdoc/>
         public ValueTask<IAsyncNodeManager> CreateAsync(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken = default)
         {
@@ -96,7 +96,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             /// Creates the registrar's asynchronous node manager without opening certificate stores.
             /// </summary>
             public RegistrarNodeManager(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 IDeviceRegistrarRuntime runtime,
                 ITicketStore ticketStore,

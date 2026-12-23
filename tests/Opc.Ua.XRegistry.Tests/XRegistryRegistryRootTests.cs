@@ -189,7 +189,7 @@ namespace Opc.Ua.XRegistry.Tests
         {
             Mock<IServerInternal> server =
                 XRegistryServerTestHarness.CreateServer(options.RegistryNamespaceUri);
-            return new XRegistryRegistrationNodeManager(server.Object, null!, options);
+            return new XRegistryRegistrationNodeManager(server.Object.AsNodeProviderContext(), null!, options);
         }
     }
 }

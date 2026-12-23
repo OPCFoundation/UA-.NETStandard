@@ -156,7 +156,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// Creates an executable method returning the fixed result used by the Call assertions.
             /// </summary>
             public CallHooks(IServerInternal server)
-                : base(server, NullLogger.Instance, "urn:tests:synchronous-call")
+                : base(server.AsNodeProviderContext(), NullLogger.Instance, "urn:tests:synchronous-call")
             {
                 Parent = new BaseObjectState(null)
                 {

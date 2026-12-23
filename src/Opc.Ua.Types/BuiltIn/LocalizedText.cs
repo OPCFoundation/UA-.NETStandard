@@ -420,11 +420,54 @@ namespace Opc.Ua
                 return this;
             }
             LocalizedTextFormatAndTranslation? translation = Translation;
+            if (translation?.TranslationInfo == info)
+            {
+                // immutable: the text keeps the instance it already has.
+                return new LocalizedText(m_locale, m_text, translation);
+            }
             return new LocalizedText(
                 m_locale,
                 m_text,
                 translation?.WithTranslationInfo(info) ??
                     LocalizedTextFormatAndTranslation.Create(null!, info));
+        }
+
+        /// <summary>
+        /// Same as <see cref="LocalizedText(TranslationInfo)"/>, sharing the immutable translation of
+        /// this text when it was created from the same <paramref name="info"/>.
+        /// </summary>
+        [Pure]
+        internal LocalizedText SelectDefault(TranslationInfo info)
+        {
+            return IsCreatedFrom(info, out LocalizedTextFormatAndTranslation? translation)
+                ? new LocalizedText(translation)
+                : new LocalizedText(info);
+        }
+
+        /// <summary>
+        /// Same as <see cref="LocalizedText(string, string, TranslationInfo)"/>, sharing the immutable
+        /// translation of this text when it was created from the same <paramref name="info"/>.
+        /// </summary>
+        [Pure]
+        internal LocalizedText SelectTranslation(string locale, string text, TranslationInfo info)
+        {
+            return IsCreatedFrom(info, out LocalizedTextFormatAndTranslation? translation)
+                ? new LocalizedText(locale, text, translation)
+                : new LocalizedText(locale, text, info);
+        }
+
+        /// <summary>
+        /// Whether the translation of this text equals the one created from <paramref name="info"/> alone.
+        /// </summary>
+        private bool IsCreatedFrom(
+            TranslationInfo info,
+            [NotNullWhen(true)] out LocalizedTextFormatAndTranslation? translation)
+        {
+            translation = Translation;
+            return translation != null &&
+                translation.Translations == null &&
+                translation.TranslationInfo == info &&
+                !LocalizedTextFormatAndTranslation.IsMultiLanguage(info.Locale);
         }
 
         /// <summary>
@@ -832,7 +875,7 @@ namespace Opc.Ua
             // Handle if mul or qst are requested as per Part 4 rules
             // A null or empty locale id means "unknown" (Part 3 8.4) and is
             // skipped below.
-            if (preferredLocales[0]?.ToLowerInvariant() is kMulLocale or kQstLocale)
+            if (IsMultiLanguageRequest(preferredLocales[0]))
             {
                 // If there are no further entries, return all languages available.
                 // If there are more languages included after ‘mul’ or ‘qst’, return
@@ -954,6 +997,16 @@ namespace Opc.Ua
         public static bool IsMultiLanguage(string? locale)
         {
             return string.Equals(locale, kMulLocale, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Returns true if the first requested locale asks for several languages ("mul" or "qst",
+        /// Part 4 5.4).
+        /// </summary>
+        public static bool IsMultiLanguageRequest(string? locale)
+        {
+            return IsMultiLanguage(locale) ||
+                string.Equals(locale, kQstLocale, StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>

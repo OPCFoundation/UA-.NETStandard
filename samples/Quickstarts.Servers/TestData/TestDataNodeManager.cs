@@ -20,7 +20,7 @@ namespace TestData
     {
         /// <inheritdoc/>
         public ValueTask<IAsyncNodeManager> CreateAsync(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken = default)
         {
@@ -44,14 +44,14 @@ namespace TestData
         /// Initializes the node manager.
         /// </summary>
         public TestDataNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             string[] namespaceUris)
             : base(server, configuration, server.Telemetry.CreateLogger<TestDataNodeManager>(), namespaceUris)
         {
             // ensure the namespace used by the node manager is in the server's namespace table.
-            m_typeNamespaceIndex = Server.NamespaceUris.GetIndexOrAppend(Namespaces.TestData);
-            m_namespaceIndex = Server.NamespaceUris
+            m_typeNamespaceIndex = Context.NamespaceUris.GetIndexOrAppend(Namespaces.TestData);
+            m_namespaceIndex = Context.NamespaceUris
                 .GetIndexOrAppend(Namespaces.TestData + "Instance");
 
             // counter identifiers in the instance namespace. The factory's
@@ -61,7 +61,7 @@ namespace TestData
                 .WithMode(NodeIdAssignmentMode.Counter)
                 .WithDefaultNamespaceIndex(m_namespaceIndex);
 
-            Server.Factory.Builder.AddTestData().Commit();
+            Context.Factory.Builder.AddTestData().Commit();
 
             // get the configuration for the node manager.
             m_configuration =
@@ -76,7 +76,7 @@ namespace TestData
                 server.NamespaceUris,
                 server.ServerUris,
                 server.Telemetry,
-                (server as ITimeProviderProvider)?.TimeProvider);
+                server.TimeProvider);
 
             // update the default context.
             SystemContext.SystemHandle = m_system;
@@ -451,7 +451,7 @@ namespace TestData
         {
             var expandedNodeId = new ExpandedNodeId(nodeId, Namespaces.TestData);
             return FindPredefinedNode<TS>(
-                ExpandedNodeId.ToNodeId(expandedNodeId, Server.NamespaceUris));
+                ExpandedNodeId.ToNodeId(expandedNodeId, Context.NamespaceUris));
         }
 
 #if CONDITION_SAMPLES

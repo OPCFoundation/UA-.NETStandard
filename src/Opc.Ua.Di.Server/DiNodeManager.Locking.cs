@@ -251,12 +251,12 @@ namespace Opc.Ua.Di.Server
         /// </summary>
         private async ValueTask EnsureLockTimeoutAsync(TimeSpan duration, CancellationToken cancellationToken)
         {
-            ServerCapabilitiesState capabilities = Server.ServerNodeManager
+            ServerCapabilitiesState capabilities = Context.Services.ServerNodeManager
                 .FindPredefinedNode<ServerCapabilitiesState>(global::Opc.Ua.ObjectIds.Server_ServerCapabilities) ??
                 throw new ServiceResultException(StatusCodes.BadConfigurationError);
-            var name = new QualifiedName("MaxInactiveLockTime", Server.NamespaceUris.GetIndexOrAppend(DiNamespaceUri));
+            var name = new QualifiedName("MaxInactiveLockTime", Context.NamespaceUris.GetIndexOrAppend(DiNamespaceUri));
             NodeState? existing = FindPredefinedNode<NodeState>(NodeId.Create(
-                Opc.Ua.Di.Variables.MaxInactiveLockTime, DiNamespaceUri, Server.NamespaceUris)) ??
+                Opc.Ua.Di.Variables.MaxInactiveLockTime, DiNamespaceUri, Context.NamespaceUris)) ??
                 capabilities.FindChild(SystemContext, name);
             if (existing != null)
             {
@@ -415,7 +415,7 @@ namespace Opc.Ua.Di.Server
                 }
                 lock (owner.m_lockRegistrationsGate)
                 {
-                    if (m_owner != null && m_sessions == null && owner.Server.SessionManager is { } sessions)
+                    if (m_owner != null && m_sessions == null && owner.Context.Services.SessionManager is { } sessions)
                     {
                         m_sessions = sessions;
                         sessions.SessionClosing += OnSessionClosing;

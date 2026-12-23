@@ -49,7 +49,7 @@ namespace Opc.Ua.Server.Tests.KeyCredential
                 SecurityConfiguration = new SecurityConfiguration()
             };
             m_manager = new ServerNodeManager(
-                server.Object,
+                server.Object.AsNodeProviderContext(),
                 configuration,
                 server.Object.Telemetry.CreateLogger<ServerNodeManager>(),
                 timeProvider: null,
@@ -356,7 +356,7 @@ namespace Opc.Ua.Server.Tests.KeyCredential
         private sealed class CredentialNodeManager : AsyncCustomNodeManager
         {
             public CredentialNodeManager(IServerInternal server, ApplicationConfiguration configuration)
-                : base(server, configuration, "urn:test:credentials:primary", "urn:test:credentials:secondary")
+                : base(server.AsNodeProviderContext(), configuration, "urn:test:credentials:primary", "urn:test:credentials:secondary")
             {
             }
         }

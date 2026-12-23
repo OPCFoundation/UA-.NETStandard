@@ -436,12 +436,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IServerInternal? suppliedServer = null;
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(value => value.CreateAsync(
-                    It.IsAny<IServerInternal>(),
+                    It.IsAny<INodeProviderContext>(),
                     It.IsAny<ApplicationConfiguration>(),
                     It.IsAny<CancellationToken>()))
-                .Returns((IServerInternal candidate, ApplicationConfiguration _, CancellationToken _) =>
+                .Returns((INodeProviderContext candidate, ApplicationConfiguration _, CancellationToken _) =>
                 {
-                    suppliedServer = candidate;
+                    suppliedServer = candidate.GetServer();
                     candidate.NamespaceUris.GetIndexOrAppend(kCandidateNamespaceUri);
                     return new ValueTask<IAsyncNodeManager>(manager);
                 });
@@ -487,19 +487,19 @@ namespace Opc.Ua.Server.Tests.NodeManager
             int calls = 0;
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(value => value.CreateAsync(
-                    It.IsAny<IServerInternal>(),
+                    It.IsAny<INodeProviderContext>(),
                     It.IsAny<ApplicationConfiguration>(),
                     It.IsAny<CancellationToken>()))
-                .Returns((IServerInternal candidate, ApplicationConfiguration _, CancellationToken _) =>
+                .Returns((INodeProviderContext candidate, ApplicationConfiguration _, CancellationToken _) =>
                 {
                     if (Interlocked.Increment(ref calls) == 1)
                     {
-                        firstCandidate = candidate;
+                        firstCandidate = candidate.GetServer();
                         candidate.NamespaceUris.GetIndexOrAppend(kBaseNamespaceUri);
                     }
                     else
                     {
-                        competingCandidate = candidate;
+                        competingCandidate = candidate.GetServer();
                         candidate.NamespaceUris.GetIndexOrAppend(kStagedNamespaceUri);
                     }
                     return new ValueTask<IAsyncNodeManager>(manager);
@@ -542,12 +542,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var expected = new InvalidOperationException("candidate factory failed");
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(value => value.CreateAsync(
-                    It.IsAny<IServerInternal>(),
+                    It.IsAny<INodeProviderContext>(),
                     It.IsAny<ApplicationConfiguration>(),
                     It.IsAny<CancellationToken>()))
-                .Returns((IServerInternal candidate, ApplicationConfiguration _, CancellationToken _) =>
+                .Returns((INodeProviderContext candidate, ApplicationConfiguration _, CancellationToken _) =>
                 {
-                    suppliedServer = candidate;
+                    suppliedServer = candidate.GetServer();
                     candidate.NamespaceUris.GetIndexOrAppend(kCandidateNamespaceUri);
                     throw expected;
                 });
@@ -582,7 +582,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var preparation = new ChangePreparer(server.Object);
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(value => value.CreateAsync(
-                    It.IsAny<IServerInternal>(),
+                    It.IsAny<INodeProviderContext>(),
                     It.IsAny<ApplicationConfiguration>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<IAsyncNodeManager>((IAsyncNodeManager)null!));
@@ -631,10 +631,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             IAsyncNodeManager manager = new Mock<IAsyncNodeManager>().Object;
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(value => value.CreateAsync(
-                    It.IsAny<IServerInternal>(),
+                    It.IsAny<INodeProviderContext>(),
                     It.IsAny<ApplicationConfiguration>(),
                     It.IsAny<CancellationToken>()))
-                .Returns((IServerInternal candidate, ApplicationConfiguration _, CancellationToken _) =>
+                .Returns((INodeProviderContext candidate, ApplicationConfiguration _, CancellationToken _) =>
                 {
                     candidate.NamespaceUris.GetIndexOrAppend(kCandidateNamespaceUri);
                     candidate.ServerUris.GetIndexOrAppend(kCandidateServerUri);
@@ -742,7 +742,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// Creates a resource owned by the serving server.
             /// </summary>
             public ServingNodeManager(IServerInternal server)
-                : base(server, NullLogger.Instance, kBaseNamespaceUri)
+                : base(server.AsNodeProviderContext(), NullLogger.Instance, kBaseNamespaceUri)
             {
             }
 
@@ -817,7 +817,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// Creates the NodeManager for one namespace.
             /// </summary>
             public StagedManager(IServerInternal server, string namespaceUri)
-                : base(server, NullLogger.Instance, namespaceUri)
+                : base(server.AsNodeProviderContext(), NullLogger.Instance, namespaceUri)
             {
             }
         }

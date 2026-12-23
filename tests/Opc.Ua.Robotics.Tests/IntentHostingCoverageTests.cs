@@ -77,7 +77,7 @@ namespace Opc.Ua.Robotics.Tests
             Assert.That(factory.NamespacesUris.ToArray(), Does.Not.Contain(RecordingDiProvider.NamespaceUri));
 
             await using var manager = (RobotIntentNodeManager)await factory.CreateAsync(
-                fixture.Server.CurrentInstance, fixture.Configuration).ConfigureAwait(false);
+                fixture.Server.CurrentInstance.AsNodeProviderContext(), fixture.Configuration).ConfigureAwait(false);
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
 
             RecordingDiProvider neutral = (RecordingDiProvider)provider.GetServices<IDiModelProvider>()
@@ -97,7 +97,7 @@ namespace Opc.Ua.Robotics.Tests
                 It.IsAny<NodeStateCollection>(), It.IsAny<ISystemContext>()), Times.Once);
 
             await using var diOwner = (DiNodeManager)await provider.GetRequiredService<DiNodeManagerFactory>()
-                .CreateAsync(fixture.Server.CurrentInstance, fixture.Configuration).ConfigureAwait(false);
+                .CreateAsync(fixture.Server.CurrentInstance.AsNodeProviderContext(), fixture.Configuration).ConfigureAwait(false);
             await diOwner.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             Assert.That(neutral.Calls, Is.EqualTo(1));
             Assert.That(neutral.BuiltInNodesLoaded, Is.True);
@@ -452,7 +452,7 @@ namespace Opc.Ua.Robotics.Tests
         {
             await using var fixture = new IntentServerFixture();
             await fixture.CreateServerAsync().ConfigureAwait(false);
-            var manager = new RobotIntentNodeManager(fixture.Server.CurrentInstance, fixture.Configuration);
+            var manager = new RobotIntentNodeManager(fixture.Server.CurrentInstance.AsNodeProviderContext(), fixture.Configuration);
             using var executor = new BlockingExecutor();
             IntentControllerHost host = StartBlockedHost(manager, executor, shutdownTimeoutMs: 0);
             FieldInfo writeField = typeof(AsyncCustomNodeManager).GetField(
@@ -537,7 +537,7 @@ namespace Opc.Ua.Robotics.Tests
             var factory = new RobotIntentNodeManagerFactory();
 
             IAsyncNodeManager created = await factory.CreateAsync(
-                fixture.Server.CurrentInstance,
+                fixture.Server.CurrentInstance.AsNodeProviderContext(),
                 fixture.Configuration).ConfigureAwait(false);
             var manager = (RobotIntentNodeManager)created;
             var references = new Dictionary<NodeId, IList<IReference>>();
@@ -996,7 +996,7 @@ namespace Opc.Ua.Robotics.Tests
                 IRobotIntentPostSetupRunner? runner)
             {
                 Manager = new RobotIntentNodeManager(
-                    Server.CurrentInstance,
+                    Server.CurrentInstance.AsNodeProviderContext(),
                     Configuration,
                     new IRobotIntentModelProvider[] { new RobotIntentModelProvider() },
                     options,

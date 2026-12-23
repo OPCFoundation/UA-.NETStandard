@@ -52,7 +52,7 @@ namespace Opc.Ua.Gds.Tests
             });
             m_database = new LinqApplicationsDatabase();
             m_nodeManager = new ApplicationsNodeManager(
-                server.Object, configuration, m_database, m_database, Mock.Of<ICertificateGroup>());
+                server.Object.AsNodeProviderContext(), configuration, m_database, m_database, Mock.Of<ICertificateGroup>());
         }
 
         [TearDown]

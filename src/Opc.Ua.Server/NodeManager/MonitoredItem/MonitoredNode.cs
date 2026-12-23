@@ -1286,6 +1286,7 @@ namespace Opc.Ua.Server
                     delivery.SourceGeneration,
                     item.Key,
                     item.Evaluation,
+                    null,
                     CancellationToken.None);
             }
             await Task.WhenAll(pending).ConfigureAwait(false);
@@ -1329,8 +1330,7 @@ namespace Opc.Ua.Server
             IEventMonitoredItem[] monitoredItems,
             NodeManagerEventSources.SourceEmissionAdmission? sourceEmission)
         {
-            bool isAuditEvent =
-                target is AuditEventState || (target is InstanceStateSnapshot sn && sn.Handle is AuditEventState);
+            bool isAuditEvent = EventDeliveryEngine.IsAuditEvent(target);
 
             // the items with an equal filter share one evaluation of the event: the where
             // clause and the select clauses are evaluated once per group, not per item.
@@ -1346,10 +1346,7 @@ namespace Opc.Ua.Server
                 {
                     continue;
                 }
-                if (isAuditEvent &&
-                    (!m_server.Auditing ||
-                    (item.Session?.EndpointDescription?.SecurityMode != MessageSecurityMode.SignAndEncrypt &&
-                        item.Session?.EndpointDescription?.TransportProfileUri != Profiles.HttpsBinaryTransport)))
+                if (isAuditEvent && !EventDeliveryEngine.IsAuditEventVisible(m_server, item))
                 {
                     continue;
                 }
@@ -1526,6 +1523,7 @@ namespace Opc.Ua.Server
                 delivery.SourceGeneration,
                 item.Key,
                 item.Evaluation,
+                null,
                 cancellationToken);
         }
 
@@ -1734,6 +1732,106 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Delivers one event to items of this notifier on the caller, with the checks of an
+        /// event reported on the notifier: the audit gate, the subscriber's identity, the
+        /// notifier's restrictions and the cached ReceiveEvents verdicts. Items with an equal
+        /// filter share one evaluation of the event.
+        /// </summary>
+        /// <remarks>
+        /// The entry point of <see cref="EventDeliveryEngine"/> for events that are not
+        /// reported on the notifier, such as condition refresh. It does not use the consumer's
+        /// buffers, so it runs on any thread.
+        /// </remarks>
+        /// <param name="target">The event.</param>
+        /// <param name="monitoredItems">The items, all monitoring this notifier.</param>
+        /// <param name="admission">
+        /// The session and authorization the delivery is admitted for, or null for the
+        /// subscriber's current ones.
+        /// </param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        internal async ValueTask DeliverEventAsync(
+            IFilterTarget target,
+            IList<IEventMonitoredItem> monitoredItems,
+            EventDeliveryAdmission? admission,
+            CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (m_disposed)
+            {
+                return;
+            }
+
+            (NodeId eventTypeId, NodeId sourceNodeId) = ExtractEventIdentity(target);
+            EventSourceLookup? sourceLookup = CreateEventSourceLookup(eventTypeId, sourceNodeId);
+            SharedEventEvaluations? evaluations = monitoredItems.Count > 1 ? new SharedEventEvaluations() : null;
+            List<Task>? pending = null;
+            foreach (IEventMonitoredItem monitoredItem in monitoredItems)
+            {
+                if (monitoredItem == null)
+                {
+                    continue;
+                }
+                EventMonitoredItem.SharedEventFilterKey? key = null;
+                EventMonitoredItem.SharedEventEvaluation? evaluation = null;
+                if (evaluations != null)
+                {
+                    evaluation = evaluations.Get(monitoredItem, out key);
+                }
+                Task delivery = ProcessEventForItemAsync(
+                    monitoredItem,
+                    target,
+                    eventTypeId,
+                    sourceNodeId,
+                    sourceLookup,
+                    null,
+                    key,
+                    evaluation,
+                    admission,
+                    cancellationToken);
+                // a delivery that completes synchronously on a cached verdict needs no join;
+                // a pending, cancelled or faulted one is observed only after every delivery
+                // started here has finished.
+                if (delivery.Status != TaskStatus.RanToCompletion)
+                {
+                    (pending ??= []).Add(delivery);
+                }
+            }
+            if (pending != null)
+            {
+                await Task.WhenAll(pending).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Delivers one event to one item of this notifier on the caller.
+        /// </summary>
+        /// <inheritdoc cref="DeliverEventAsync(IFilterTarget, IList{IEventMonitoredItem}, EventDeliveryAdmission?, CancellationToken)"/>
+        internal ValueTask DeliverEventAsync(
+            IFilterTarget target,
+            IEventMonitoredItem monitoredItem,
+            EventDeliveryAdmission? admission,
+            CancellationToken cancellationToken)
+        {
+            if (m_disposed)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return default;
+            }
+            (NodeId eventTypeId, NodeId sourceNodeId) = ExtractEventIdentity(target);
+            return new ValueTask(ProcessEventForItemAsync(
+                monitoredItem,
+                target,
+                eventTypeId,
+                sourceNodeId,
+                CreateEventSourceLookup(eventTypeId, sourceNodeId),
+                null,
+                null,
+                null,
+                admission,
+                cancellationToken));
+        }
+
+        /// <summary>
         /// Checks audit visibility and event permissions before queuing an event for one monitored item.
         /// </summary>
         private async Task ProcessEventForItemAsync(
@@ -1745,40 +1843,55 @@ namespace Opc.Ua.Server
             NodeManagerGeneration? sourceGeneration,
             EventMonitoredItem.SharedEventFilterKey? key,
             EventMonitoredItem.SharedEventEvaluation? evaluation,
+            EventDeliveryAdmission? admission,
             CancellationToken cancellationToken)
         {
-            if (target is AuditEventState || (target is InstanceStateSnapshot sn && sn.Handle is AuditEventState))
+            if (EventDeliveryEngine.IsAuditEvent(target) &&
+                !EventDeliveryEngine.IsAuditEventVisible(m_server, monitoredItem))
             {
-                EndpointDescription? endpoint = MonitoredReadAuthorization.GetEndpoint(monitoredItem.Session);
-                if (!m_server.Auditing || !MonitoredReadAuthorization.IsConfidential(endpoint))
-                {
-                    return;
-                }
+                return;
             }
 
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                (ServiceResult validationResult, ISession? authorizationSession,
-                    NotificationAuthorization? authorization) = await GetOrAddEventPermissionAsync(
-                    monitoredItem, target, eventTypeId, sourceNodeId, sourceLookup, cancellationToken).ConfigureAwait(false);
-                // An Uncertain verdict is not a denial, so it must not drop the event.
-                if (!ServiceResult.IsBad(validationResult))
+                for (int attempt = 0; ; attempt++)
                 {
-                    if (MonitoredItemFastPath.TryGetNative(monitoredItem, out EventMonitoredItem? concreteItem))
+                    (ServiceResult validationResult, ISession? authorizationSession,
+                        NotificationAuthorization? authorization) = await GetOrAddEventPermissionAsync(
+                        monitoredItem, target, eventTypeId, sourceNodeId, sourceLookup, cancellationToken)
+                        .ConfigureAwait(false);
+                    // An Uncertain verdict is not a denial, so it must not drop the event.
+                    if (ServiceResult.IsBad(validationResult))
                     {
-                        concreteItem.QueueEventIfCurrent(
-                            authorizationSession,
-                            authorization,
-                            target,
-                            key,
-                            evaluation,
-                            admittedGeneration: sourceGeneration);
+                        break;
                     }
-                    else
+                    if (EventDeliveryEngine.TryAdmit(
+                        admission, authorizationSession, authorization,
+                        out ISession? admittedSession, out NotificationAuthorization? admittedAuthorization))
                     {
-                        monitoredItem.QueueEvent(target);
+                        if (MonitoredItemFastPath.TryGetNative(monitoredItem, out EventMonitoredItem? concreteItem))
+                        {
+                            concreteItem.QueueEventIfCurrent(
+                                admittedSession,
+                                admittedAuthorization,
+                                target,
+                                key,
+                                evaluation,
+                                admittedGeneration: sourceGeneration);
+                        }
+                        // a custom receiver checks no session at insertion: the event authorized
+                        // for one session must not reach the session it moved to meanwhile.
+                        else if (ReferenceEquals(monitoredItem.Session, admittedSession))
+                        {
+                            monitoredItem.QueueEvent(target);
+                        }
+                        break;
+                    }
+                    if (!EventDeliveryEngine.CanRevalidate(admission, attempt))
+                    {
+                        break;
                     }
                 }
             }
@@ -1916,7 +2029,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private static bool IsUnknownSession(ISession? session)
         {
-            return session is not null && Opc.Ua.Server.Session.Resolve(session) is null;
+            return EventDeliveryEngine.IsUnknownSession(session);
         }
 
         /// <summary>

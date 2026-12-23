@@ -57,7 +57,7 @@ namespace RedundantServer
 
         /// <inheritdoc/>
         public ValueTask<IAsyncNodeManager> CreateAsync(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken = default)
         {
@@ -156,7 +156,7 @@ namespace RedundantServer
         /// </param>
         /// <param name="namespaceUris">The namespace URIs exposed by this node manager.</param>
         public HaSampleNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ILeaderElection leaderElection,
             HaSampleReplicaInfo replicaInfo,
             IDistributedValueCache? valueCache,

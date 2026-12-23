@@ -27,7 +27,7 @@ namespace Opc.Ua.PubSub.Server.Tests
             NodeId methodId = new("DemoMethod", 2);
             CallMethodRequest? capturedRequest = null;
             OperationContext? capturedContext = null;
-            var nodeManager = new Mock<IMasterNodeManager>(MockBehavior.Strict);
+            var nodeManager = new Mock<IAddressSpaceDirectory>(MockBehavior.Strict);
             nodeManager
                 .Setup(m => m.CallAsync(
                     It.IsAny<OperationContext>(),
@@ -108,7 +108,7 @@ namespace Opc.Ua.PubSub.Server.Tests
         public async Task HandleAsync_WithConfiguredServiceIdentity_InvokesMethodUnderThatIdentity()
         {
             OperationContext? capturedContext = null;
-            var nodeManager = new Mock<IMasterNodeManager>(MockBehavior.Strict);
+            var nodeManager = new Mock<IAddressSpaceDirectory>(MockBehavior.Strict);
             nodeManager
                 .Setup(m => m.CallAsync(
                     It.IsAny<OperationContext>(),
@@ -164,7 +164,7 @@ namespace Opc.Ua.PubSub.Server.Tests
                     registeredTarget = target;
                     registeredHandler = handler;
                 });
-            var nodeManager = new Mock<IMasterNodeManager>(MockBehavior.Strict);
+            var nodeManager = new Mock<IAddressSpaceDirectory>(MockBehavior.Strict);
             nodeManager
                 .Setup(m => m.CallAsync(
                     It.IsAny<OperationContext>(),
@@ -244,7 +244,7 @@ namespace Opc.Ua.PubSub.Server.Tests
                     registeredHandler = handler;
                 });
             OperationContext? capturedContext = null;
-            var nodeManager = new Mock<IMasterNodeManager>(MockBehavior.Strict);
+            var nodeManager = new Mock<IAddressSpaceDirectory>(MockBehavior.Strict);
             nodeManager
                 .Setup(m => m.CallAsync(
                     It.IsAny<OperationContext>(),

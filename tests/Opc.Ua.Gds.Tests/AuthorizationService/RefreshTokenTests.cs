@@ -416,7 +416,7 @@ namespace Opc.Ua.Gds.Tests.AuthorizationService
                 => new(ApplicationsNodeManager.DefaultNamespaceUris());
 
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {

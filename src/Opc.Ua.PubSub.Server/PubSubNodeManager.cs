@@ -176,7 +176,7 @@ namespace Opc.Ua.PubSub.Server
         /// <param name="pushKeyProviders">Optional SetSecurityKeys push providers.</param>
         /// <param name="idAllocator">Optional shared id allocator.</param>
         public PubSubNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             IPubSubApplication pubSubApplication,
             IPubSubKeyServiceServer? sksServer,
@@ -264,7 +264,7 @@ namespace Opc.Ua.PubSub.Server
             AddressSpaceActivationContext activation,
             CancellationToken cancellationToken)
         {
-            IServerNodeManager? diagnosticsNodeManager = Server.ServerNodeManager;
+            IServerNodeManager? diagnosticsNodeManager = Context.Services.ServerNodeManager;
             if (diagnosticsNodeManager is null)
             {
                 m_logger.ServerNodeManagerNotAvailable();
@@ -2128,7 +2128,7 @@ namespace Opc.Ua.PubSub.Server
                 return;
             }
 
-            IMasterNodeManager nodeManager = Server.NodeManager;
+            IAddressSpaceDirectory nodeManager = Context.AddressSpace;
             for (int i = 0; i < m_actionMethodRegistrations.Length; i++)
             {
                 PubSubActionMethodRegistrar.Register(

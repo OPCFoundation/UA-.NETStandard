@@ -320,7 +320,7 @@ namespace Opc.Ua.AutoID.Tests
                 SecurityNone = true
             };
             StandardServer server = await m_fixture.StartAsync().ConfigureAwait(false);
-            Manager = new AutoIdNodeManager(server.CurrentInstance, m_fixture.Config, null,
+            Manager = new AutoIdNodeManager(server.CurrentInstance.AsNodeProviderContext(), m_fixture.Config, null,
                 new Microsoft.Extensions.Options.OptionsWrapper<AutoIdServerOptions>(
                     options ?? new AutoIdServerOptions()), default, fileBinder);
             await Manager.CreateAddressSpaceAsync(

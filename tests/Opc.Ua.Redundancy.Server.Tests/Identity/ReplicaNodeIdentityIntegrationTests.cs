@@ -888,14 +888,14 @@ namespace Opc.Ua.Redundancy.Server.Tests.Identity
 
             /// <inheritdoc/>
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 Interlocked.Increment(ref m_creationCount);
                 return new ValueTask<IAsyncNodeManager>(new ReplicaNodeManager(
-                    server,
+                    server.GetServer(),
                     configuration,
                     NamespacesUris[0],
                     m_rootName,
@@ -921,7 +921,7 @@ namespace Opc.Ua.Redundancy.Server.Tests.Identity
                 string rootName,
                 bool reverseOrder,
                 int localDiagnosticCount)
-                : base(server, configuration, namespaceUri)
+                : base(server.AsNodeProviderContext(), configuration, namespaceUri)
             {
                 m_rootName = rootName;
                 m_reverseOrder = reverseOrder;

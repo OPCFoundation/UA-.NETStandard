@@ -1477,7 +1477,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         /// Owns the real registered projection graph for socket-free Call tests.
         /// </summary>
         private sealed class AliasServiceNodeManager(IServerInternal server, string namespaceUri)
-            : AsyncCustomNodeManager(server, namespaceUri)
+            : AsyncCustomNodeManager(server.AsNodeProviderContext(), namespaceUri)
         {
             /// <summary>
             /// Retires the original Method while leaving its generated alias registered.
