@@ -11,6 +11,7 @@ using Microsoft.Extensions.Logging;
 using Opc.Ua;
 using Opc.Ua.OpenUsd;
 using Opc.Ua.OpenUsd.Server;
+using Opc.Ua.Server;
 using Opc.Ua.Pumps;
 
 namespace Pumps
@@ -106,7 +107,7 @@ namespace Pumps
         /// Registers the Variables that are hand-built onto the pump rather than
         /// materialised by the generated factory. A generated instance state only
         /// reports its declared members, so these children are never picked up by
-        /// the walk that <c>AddPredefinedNodeAsync(pump)</c> performs: they browse
+        /// the walk that <c>AddressSpace.AddNodeAsync(pump)</c> performs: they browse
         /// and read correctly but are never sampled, which leaves any binding that
         /// uses them frozen at its start-up value.
         /// </summary>
@@ -135,7 +136,7 @@ namespace Pumps
             {
                 if (signal != null)
                 {
-                    await AddPredefinedNodeAsync(signal, cancellationToken)
+                    await AddressSpace.AddNodeAsync(signal, cancellationToken)
                         .ConfigureAwait(false);
                 }
             }
@@ -237,7 +238,7 @@ namespace Pumps
                 UsdAssetDelivery.AttachStageAssets(SystemContext, m_plantStage, ns, servedAssets, "pumps");
 
                 SystemContext.AssignInstanceChildNodeIds(root);
-                await AddPredefinedNodeAsync(root, cancellationToken)
+                await AddressSpace.AddNodeAsync(root, cancellationToken)
                     .ConfigureAwait(false);
 
                 m_openUsdRoot = root;
@@ -274,42 +275,36 @@ namespace Pumps
         }
 
         /// <inheritdoc/>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
-            // base.CreateAddressSpaceAsync loads predefined nodes and runs
-            // ConfigureAsync, which materialises the OpenUSD facility.
-            await base.CreateAddressSpaceAsync(externalReferences, cancellationToken)
-                .ConfigureAwait(false);
-
-            // Now that the root exists, add the forward HasComponent reference from
-            // the Server Object (i=2253, owned by the core node manager) to it.
-            LinkOpenUsdRootToServer(externalReferences);
+            // The base definition loads the predefined nodes and runs ConfigureAsync,
+            // which materialises the OpenUSD facility; the link step follows it.
+            base.DefineAddressSpace(definition);
+            definition.Configure(LinkOpenUsdRootToServerAsync);
         }
 
-        // Adds the Server -> OpenUSD forward reference into the externalReferences
-        // dictionary the master node manager applies across managers, so the
+        // Adds the Server -> OpenUSD forward reference through the address space
+        // editor, which publishes it on the core node manager, so the
         // well-known facility is browsable from the Server Object (spec §4.2).
-        private void LinkOpenUsdRootToServer(
-            IDictionary<NodeId, IList<IReference>> externalReferences)
+        private async ValueTask LinkOpenUsdRootToServerAsync(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
         {
             if (m_openUsdRoot == null)
             {
                 return;
             }
-            if (!externalReferences.TryGetValue(Opc.Ua.ObjectIds.Server, out IList<IReference>? references)
-                || references == null)
-            {
-                externalReferences[Opc.Ua.ObjectIds.Server] = references = new List<IReference>();
-            }
-            references.Add(new NodeStateReference(
-                ReferenceTypeIds.HasComponent, false, m_openUsdRoot.NodeId));
+            await AddressSpace.AddReferenceAsync(
+                Opc.Ua.ObjectIds.Server,
+                ReferenceTypeIds.HasComponent,
+                false,
+                m_openUsdRoot.NodeId,
+                cancellationToken).ConfigureAwait(false);
             m_logger.LogInformation(
                 "Linked OpenUSD facility under the Server Object (i=2253).");
         }
 
-        // Call before AddPredefinedNodeAsync(pump), so the binding source
+        // Call before AddressSpace.AddNodeAsync(pump), so the binding source
         // NodeIds captured here are the per-instance ones the generated
         // CreateOrReplace/AddXxx helpers assigned.
         private void AttachOpenUsdRepresentation(PumpState pump, int pumpNumber)

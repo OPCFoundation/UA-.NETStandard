@@ -51,26 +51,19 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// A subscription the server deletes on its own (expiry, abandonment) is deleted
-        /// with a real server-initiated context, not a null one.
+        /// The server deletes subscriptions through the SubscriptionManager it runs; a
+        /// subscription manager view bound by hand cannot delete them.
         /// </summary>
         [Test]
-        public async Task DeleteSubscriptionPassesServerInitiatedContextAsync()
+        public async Task DeleteSubscriptionRefusesASubscriptionManagerViewAsync()
         {
             await using ServerInternalData data = CreateData();
-            OperationContext? received = null;
-            var subscriptions = new Mock<ISubscriptionManager>();
-            subscriptions
-                .Setup(s => s.DeleteSubscriptionAsync(It.IsAny<OperationContext>(), 7u, It.IsAny<CancellationToken>()))
-                .Callback<OperationContext, uint, CancellationToken>((context, _, _) => received = context)
-                .Returns(new ValueTask<StatusCode>(StatusCodes.Good));
-            data.SetSessionManager(new Mock<ISessionManager>().Object, subscriptions.Object);
+            data.SetSessionManager(new Mock<ISessionManager>().Object, Mock.Of<ISubscriptionManager>());
 
-            await data.DeleteSubscriptionAsync(7).ConfigureAwait(false);
+            ServiceResultException? exception = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await data.DeleteSubscriptionAsync(7).ConfigureAwait(false)).ConfigureAwait(false);
 
-            Assert.That(received, Is.Not.Null);
-            Assert.That(received!.IsServerInitiated, Is.True);
-            Assert.That(received.Session, Is.Null);
+            Assert.That(exception!.StatusCode, Is.EqualTo(StatusCodes.BadInternalError));
         }
 
         /// <summary>

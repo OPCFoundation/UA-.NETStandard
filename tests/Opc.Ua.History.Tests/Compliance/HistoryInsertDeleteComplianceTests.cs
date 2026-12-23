@@ -561,12 +561,11 @@ namespace Opc.Ua.History.Tests.Compliance
         }
 
         /// <summary>
-        /// Delete Value Err-001 and the "no data" parts of 010/016/017 name BadNoData; Part 11 1.05
-        /// Table 16 reports an empty delete range as GoodNoData.
+        /// Part 11 1.05 6.9.5.2 and 6.9.5.3: deleting a range without data is BadNoData.
         /// </summary>
         private static void AssertNoData(HistoryUpdateResult result)
         {
-            Assert.That(result.StatusCode.Code, Is.AnyOf(StatusCodes.BadNoData.Code, StatusCodes.GoodNoData.Code), result.StatusCode.ToString());
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadNoData));
         }
 
         /// <summary>

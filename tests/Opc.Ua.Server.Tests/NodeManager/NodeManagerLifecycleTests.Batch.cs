@@ -1863,8 +1863,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 .Returns((IServerInternal server, ApplicationConfiguration _, CancellationToken _) =>
                 {
                     manager.Setup(value => value.CreateAddressSpaceAsync(
-                            It.IsAny<System.Collections.Generic.IDictionary<NodeId,
-                                System.Collections.Generic.IList<IReference>>>(),
+                            It.IsAny<ExternalReferences>(),
                             It.IsAny<CancellationToken>()))
                         .Returns(() =>
                         {
@@ -1944,8 +1943,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 manager.As<IDisposable>();
                 manager.SetupGet(value => value.NamespaceUris).Returns([namespaceUri]);
                 manager.Setup(value => value.CreateAddressSpaceAsync(
-                        It.IsAny<System.Collections.Generic.IDictionary<NodeId,
-                            System.Collections.Generic.IList<IReference>>>(),
+                        It.IsAny<ExternalReferences>(),
                         It.IsAny<CancellationToken>()))
                     .Returns(default(ValueTask));
                 manager.Setup(value => value.DeleteAddressSpaceAsync(It.IsAny<CancellationToken>()))

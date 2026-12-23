@@ -251,7 +251,7 @@ namespace Opc.Ua.Server
             {
                 m_userManagementBinding?.Dispose();
                 m_userManagementBinding = null;
-                await m_host.DeleteNodeAsync(systemContext, new NodeId(Objects.UserManagement), cancellationToken)
+                await m_host.AddressSpace.RemoveNodeAsync(new NodeId(Objects.UserManagement), cancellationToken)
                     .ConfigureAwait(false);
             }
         }

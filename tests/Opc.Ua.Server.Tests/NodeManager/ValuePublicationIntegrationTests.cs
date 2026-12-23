@@ -173,8 +173,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That((await PublishValueAsync(subscriptionId, cancellationToken).ConfigureAwait(false))
                 .WrappedValue, Is.EqualTo(new Variant(2)));
             await observation.ConfigureAwait(false);
-            await m_manager.DeleteNodeAsync(
-                m_manager.SystemContext, m_manager.Job.NodeId, cancellationToken).ConfigureAwait(false);
+            await m_manager.AddressSpace.RemoveNodeAsync(m_manager.Job.NodeId, cancellationToken).ConfigureAwait(false);
 
             item.AsData().QueueValue(new DataValue(99), ServiceResult.Good);
             DataValue deleted = await PublishValueAsync(subscriptionId, cancellationToken).ConfigureAwait(false);
@@ -245,8 +244,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Is.EqualTo(finalValue));
             await observation.ConfigureAwait(false);
 
-            Assert.That(await m_manager.DeleteNodeAsync(
-                m_manager.SystemContext, m_manager.Job.NodeId, cancellationToken).ConfigureAwait(false), Is.True);
+            Assert.That(await m_manager.AddressSpace.RemoveNodeAsync(m_manager.Job.NodeId, cancellationToken).ConfigureAwait(false), Is.True);
             DataValue deleted = await PublishValueAsync(subscriptionId, cancellationToken).ConfigureAwait(false);
             Assert.That(deleted.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
         }
@@ -467,7 +465,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Value = 42
             };
             m_manager.Job.AddChild(second);
-            await m_manager.AddPredefinedNodeAsync(second, cancellationToken).ConfigureAwait(false);
+            await m_manager.AddressSpace.AddNodeAsync(second, cancellationToken).ConfigureAwait(false);
             CreateMonitoredItemsResponse created = await m_session.CreateMonitoredItemsAsync(
                 null!,
                 subscriptionId,
@@ -626,8 +624,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 while (final.WrappedValue == new Variant(2));
                 Assert.That(final.WrappedValue, Is.EqualTo(new Variant(3)));
                 await observation.ConfigureAwait(false);
-                await m_manager.DeleteNodeAsync(
-                    m_manager.SystemContext, m_manager.Job.NodeId, cancellationToken).ConfigureAwait(false);
+                await m_manager.AddressSpace.RemoveNodeAsync(m_manager.Job.NodeId, cancellationToken).ConfigureAwait(false);
                 Assert.That((await PublishValueAsync(subscriptionId, cancellationToken).ConfigureAwait(false))
                     .StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
             }
@@ -680,8 +677,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             m_manager.Value.Value = 2;
             await m_manager.WaitForValuePublicationAsync([m_manager.Job], cancellationToken).ConfigureAwait(false);
-            bool removed = await m_manager.DeleteNodeAsync(
-                m_manager.SystemContext, m_manager.Job.NodeId, cancellationToken).ConfigureAwait(false);
+            bool removed = await m_manager.AddressSpace.RemoveNodeAsync(m_manager.Job.NodeId, cancellationToken).ConfigureAwait(false);
             Assert.That(removed, Is.True);
         }
 
@@ -825,9 +821,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public TaskCompletionSource<bool> PermissionCheckReleased { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-            public ValueTask AddJobAsync()
+            public async ValueTask AddJobAsync()
             {
-                return AddPredefinedNodeAsync(Job);
+                await AddressSpace.AddNodeAsync(Job).ConfigureAwait(false);
             }
 
             public void UseSamplingGroups(ApplicationConfiguration configuration)

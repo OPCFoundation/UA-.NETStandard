@@ -85,11 +85,9 @@ namespace Opc.Ua.Robotics.Server.Builders
                 provider,
                 context.Context,
                 m_options,
-                (node, ct) => context.Manager.AddPredefinedNodeAsync(node, ct),
-                async (node, ct) => await context.Manager.DeleteNodeAsync(
-                        (ServerSystemContext)context.Context,
-                        node.NodeId,
-                        ct).ConfigureAwait(false),
+                async (node, ct) => await context.Manager.AddressSpace.AddNodeAsync(node, ct).ConfigureAwait(false),
+                async (node, ct) => await context.Manager.AddressSpace.RemoveNodeAsync(node.NodeId, ct)
+                    .ConfigureAwait(false),
                 cancellationToken).ConfigureAwait(false);
 
             m_scope.RegisteredResources.Add(binding);

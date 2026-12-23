@@ -61,7 +61,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(objects.ReferenceExists(ReferenceTypeIds.Organizes, false, new NodeId(8402, 1)), Is.False);
             Assert.That(node.ReferenceExists(ReferenceTypeIds.Organizes, false, new NodeId(8402, 1)), Is.False);
             manager.Verify(value => value.AddReferencesAsync(
-                It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()), Times.Never);
+                It.IsAny<ExternalReferences>(), It.IsAny<CancellationToken>()), Times.Never);
         }
 
         [Test]

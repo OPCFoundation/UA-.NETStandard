@@ -7,7 +7,6 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
-using Moq.Protected;
 using NUnit.Framework;
 using Opc.Ua.Server;
 using Opc.Ua.XRegistry.Server;
@@ -52,10 +51,9 @@ namespace Opc.Ua.XRegistry.Tests
             RegistryState? partialRegistry = null;
             using AsyncCustomNodeManager manager = managerKind switch
             {
-                "registration" => CreateInterceptedManager<XRegistryRegistrationNodeManager>(
-                    server, options, BeforeAdd),
-                "fast-path" => CreateInterceptedManager<XRegistryFastPathNodeManager>(server, options, BeforeAdd),
-                "federation" => CreateInterceptedManager<XRegistryFederationNodeManager>(server, options, BeforeAdd),
+                "registration" => new InterceptedRegistrationNodeManager(server, options, BeforeAdd),
+                "fast-path" => new InterceptedFastPathNodeManager(server, options, BeforeAdd),
+                "federation" => new InterceptedFederationNodeManager(server, options, BeforeAdd),
                 _ => throw new ArgumentOutOfRangeException(nameof(managerKind))
             };
             var existingReference = new NodeStateReference(
@@ -102,10 +100,11 @@ namespace Opc.Ua.XRegistry.Tests
 
             async ValueTask<NodeState> BeforeAdd(NodeState node, CancellationToken ct)
             {
+                // the registration manager is interrupted while it registers the registry
+                // root (a configure step), the others once their model is indexed.
                 bool shouldInterrupt = managerKind == "registration"
                     ? node is BaseInstanceState { Parent: RegistryState }
-                    : node is BaseInstanceState { Parent: BaseObjectTypeState parent } &&
-                        parent.BrowseName.Name == "RegistryType";
+                    : node is BaseObjectTypeState { BrowseName.Name: "RegistryType" };
                 if (interrupt && shouldInterrupt)
                 {
                     partialRegistry = (node as BaseInstanceState)?.Parent as RegistryState;
@@ -930,20 +929,72 @@ namespace Opc.Ua.XRegistry.Tests
             };
         }
 
-        private static TManager CreateInterceptedManager<TManager>(
+        /// <summary>
+        /// Calls <paramref name="beforeAdd"/> for every object and variable instance before it
+        /// is indexed, and for the RegistryType once the model is indexed (in a configure step
+        /// after the manager's own).
+        /// </summary>
+        private static void Intercept(
+            AddressSpaceDefinitionBuilder definition,
+            Func<NodeState, CancellationToken, ValueTask<NodeState>> beforeAdd)
+        {
+            definition
+                .OnInstanceOf<BaseInstanceState>(
+                    Ua.ObjectTypeIds.BaseObjectType,
+                    async (context, node) => await beforeAdd(node, context.CancellationToken)
+                        .ConfigureAwait(false))
+                .OnInstanceOf<BaseInstanceState>(
+                    VariableTypeIds.BaseVariableType,
+                    async (context, node) => await beforeAdd(node, context.CancellationToken)
+                        .ConfigureAwait(false))
+                .Configure(async (activation, ct) =>
+                {
+                    NodeState? registryType = activation.Editor.Find(ExpandedNodeId.ToNodeId(
+                        ObjectTypeIds.RegistryType, activation.SystemContext.NamespaceUris));
+                    if (registryType is not null)
+                    {
+                        await beforeAdd(registryType, ct).ConfigureAwait(false);
+                    }
+                });
+        }
+
+        private sealed class InterceptedRegistrationNodeManager(
             IServerInternal server,
             XRegistryServerOptions options,
             Func<NodeState, CancellationToken, ValueTask<NodeState>> beforeAdd)
-            where TManager : AsyncCustomNodeManager
+            : XRegistryRegistrationNodeManager(server, null!, options)
         {
-            var manager = new Mock<TManager>(server, null!, options) { CallBase = true };
-            manager.Protected().Setup<ValueTask<NodeState>>(
-                    "AddBehaviourToPredefinedNodeAsync",
-                    ItExpr.IsAny<ISystemContext>(),
-                    ItExpr.IsAny<NodeState>(),
-                    ItExpr.IsAny<CancellationToken>())
-                .Returns((ISystemContext _, NodeState node, CancellationToken ct) => beforeAdd(node, ct));
-            return manager.Object;
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+            {
+                base.DefineAddressSpace(definition);
+                Intercept(definition, beforeAdd);
+            }
+        }
+
+        private sealed class InterceptedFastPathNodeManager(
+            IServerInternal server,
+            XRegistryServerOptions options,
+            Func<NodeState, CancellationToken, ValueTask<NodeState>> beforeAdd)
+            : XRegistryFastPathNodeManager(server, null!, options)
+        {
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+            {
+                base.DefineAddressSpace(definition);
+                Intercept(definition, beforeAdd);
+            }
+        }
+
+        private sealed class InterceptedFederationNodeManager(
+            IServerInternal server,
+            XRegistryServerOptions options,
+            Func<NodeState, CancellationToken, ValueTask<NodeState>> beforeAdd)
+            : XRegistryFederationNodeManager(server, null!, options)
+        {
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+            {
+                base.DefineAddressSpace(definition);
+                Intercept(definition, beforeAdd);
+            }
         }
 
         private sealed class DelayedRegistrationNodeManager(
@@ -962,28 +1013,29 @@ namespace Opc.Ua.XRegistry.Tests
             public TaskCompletionSource<bool> ReleaseGroup { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-            protected override async ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-                ISystemContext context,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
             {
-                LoadEntered.TrySetResult(true);
-                await ReleaseLoad.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken).ConfigureAwait(false);
-                return await base.LoadPredefinedNodesAsync(context, cancellationToken).ConfigureAwait(false);
-            }
-
-            protected override async ValueTask<NodeState> AddBehaviourToPredefinedNodeAsync(
-                ISystemContext context,
-                NodeState predefinedNode,
-                CancellationToken cancellationToken = default)
-            {
-                if (predefinedNode is GroupState group && group.GroupId?.Value == "held")
-                {
-                    GroupEntered.TrySetResult(true);
-                    await ReleaseGroup.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken)
-                        .ConfigureAwait(false);
-                }
-                return await base.AddBehaviourToPredefinedNodeAsync(context, predefinedNode, cancellationToken)
-                    .ConfigureAwait(false);
+                base.DefineAddressSpace(definition);
+                definition
+                    .AddNodes(async (context, cancellationToken) =>
+                    {
+                        LoadEntered.TrySetResult(true);
+                        await ReleaseLoad.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken)
+                            .ConfigureAwait(false);
+                        return new NodeStateCollection();
+                    })
+                    .OnInstanceOf<BaseInstanceState>(
+                        Ua.ObjectTypeIds.BaseObjectType,
+                        async (context, node) =>
+                        {
+                            if (node is GroupState group && group.GroupId?.Value == "held")
+                            {
+                                GroupEntered.TrySetResult(true);
+                                await ReleaseGroup.Task.WaitAsync(
+                                    TimeSpan.FromSeconds(10),
+                                    context.CancellationToken).ConfigureAwait(false);
+                            }
+                        });
             }
         }
     }

@@ -148,7 +148,9 @@ namespace Opc.Ua.Gds.Server
             {
                 throw new ArgumentException("The application URI is already bound.", nameof(registration));
             }
-            var node = new ApplicationConfigurationState(device);
+            // created without a parent: the parent reference is staged below and the
+            // device link follows the add.
+            var node = new ApplicationConfigurationState(null);
             node.Create(
                 SystemContext,
                 new NodeId(applicationUri, NamespaceIndexes[0]),
@@ -171,7 +173,7 @@ namespace Opc.Ua.Gds.Server
                     registration.KeyGenerator,
                     registration.ConfigurationFileProvider);
                 await binding.RecoverConfigurationFileUpdateAsync(cancellationToken).ConfigureAwait(false);
-                await AddPredefinedNodeAsync(node, cancellationToken).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(node, cancellationToken).ConfigureAwait(false);
                 NodeId parentId = device is null ? ManagedApplicationsFolderId : device.NodeId;
                 NodeId referenceType = device == null ? ReferenceTypeIds.Organizes : ReferenceTypeIds.HasComponent;
                 node.AddReference(referenceType, true, parentId);

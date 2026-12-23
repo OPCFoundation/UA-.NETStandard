@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Opc.Ua.Server;
 using Opc.Ua.Server.FileSystem;
 using Opc.Ua.Vision.MachineVision;
 using Mv = Opc.Ua.Vision.MachineVision;
@@ -176,11 +177,15 @@ namespace Opc.Ua.Vision.Server
                             SetResultMembers(node, Metadata<ResultDataType>(document));
                         }
                     }
-                    await m_context.Manager.AddPredefinedNodeAsync(node, ct).ConfigureAwait(false);
+                    await m_context.Manager.AddressSpace.AddNodeAsync(
+                        node, new AddNodeOptions { EmitModelChange = false }, ct)
+                        .ConfigureAwait(false);
                     await node.ClearChangeMasksAsync(m_context.Context, true, CancellationToken.None)
                         .ConfigureAwait(false);
                 }
-                await m_context.Manager.AddPredefinedNodeAsync(folder, ct).ConfigureAwait(false);
+                await m_context.Manager.AddressSpace.AddNodeAsync(
+                    folder, new AddNodeOptions { EmitModelChange = false }, ct)
+                    .ConfigureAwait(false);
             }
             var removed = new List<(MachineVisionDocumentKind Kind, string Id)>();
             foreach (KeyValuePair<(MachineVisionDocumentKind Kind, string Id), BaseInstanceState> pair
@@ -196,8 +201,7 @@ namespace Opc.Ua.Vision.Server
                         m_recipeFiles.Remove(pair.Key.Id);
                     }
                     pair.Value.Parent?.RemoveChild(pair.Value);
-                    await m_context.Manager.DeleteNodeAsync(
-                        m_context.Manager.SystemContext, pair.Value.NodeId, ct).ConfigureAwait(false);
+                    await m_context.Manager.AddressSpace.RemoveNodeAsync(pair.Value.NodeId, ct).ConfigureAwait(false);
                     removed.Add(pair.Key);
                 }
             }
@@ -222,7 +226,9 @@ namespace Opc.Ua.Vision.Server
                     }
                     MachineVisionNodes.Set(m_context.Context, node,
                         Variant.FromStructure(new ProductDataType { ExternalId = pair.Value }), Now);
-                    await m_context.Manager.AddPredefinedNodeAsync(node, ct).ConfigureAwait(false);
+                    await m_context.Manager.AddressSpace.AddNodeAsync(
+                        node, new AddNodeOptions { EmitModelChange = false }, ct)
+                        .ConfigureAwait(false);
                     await node.ClearChangeMasksAsync(m_context.Context, false, CancellationToken.None)
                         .ConfigureAwait(false);
                 }
@@ -232,8 +238,7 @@ namespace Opc.Ua.Vision.Server
                     if (!products.ContainsKey(pair.Key))
                     {
                         folder.RemoveChild(pair.Value);
-                        await m_context.Manager.DeleteNodeAsync(
-                            m_context.Manager.SystemContext, pair.Value.NodeId, ct).ConfigureAwait(false);
+                        await m_context.Manager.AddressSpace.RemoveNodeAsync(pair.Value.NodeId, ct).ConfigureAwait(false);
                         deletedProducts.Add(pair.Key);
                     }
                 }
@@ -241,7 +246,9 @@ namespace Opc.Ua.Vision.Server
                 {
                     m_productNodes.Remove(id);
                 }
-                await m_context.Manager.AddPredefinedNodeAsync(folder, ct).ConfigureAwait(false);
+                await m_context.Manager.AddressSpace.AddNodeAsync(
+                    folder, new AddNodeOptions { EmitModelChange = false }, ct)
+                    .ConfigureAwait(false);
             }
         }
 

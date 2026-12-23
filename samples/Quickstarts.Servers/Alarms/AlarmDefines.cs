@@ -14,6 +14,20 @@ namespace Alarms
         public const int LOW_ALARM = 30;
         public const int LOWLOW_ALARM = 10;
 
+        // Limits of the deviation from the setpoint. With the default setpoint
+        // (NORMAL_START_VALUE) they are reached at the same values as the limits above.
+        public const int HIGHHIGH_DEVIATION = HIGHHIGH_ALARM - NORMAL_START_VALUE;
+        public const int HIGH_DEVIATION = HIGH_ALARM - NORMAL_START_VALUE;
+        public const int LOW_DEVIATION = LOW_ALARM - NORMAL_START_VALUE;
+        public const int LOWLOW_DEVIATION = LOWLOW_ALARM - NORMAL_START_VALUE;
+
+        // Limits of the rate of change in units per second. The simulated rate is a multiple of 5;
+        // the limits lie between two rates, so rounding cannot move a rate across its limit.
+        public const double HIGHHIGH_RATE = HIGHHIGH_DEVIATION - 2.5;
+        public const double HIGH_RATE = HIGH_DEVIATION - 2.5;
+        public const double LOW_RATE = LOW_DEVIATION + 2.5;
+        public const double LOWLOW_RATE = LOWLOW_DEVIATION + 2.5;
+
         public const int INACTIVE_SEVERITY = 100;
 
         public const int HIGHHIGH_SEVERITY = 850;

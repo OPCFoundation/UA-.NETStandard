@@ -699,10 +699,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var source = new NodeId(9911, (ushort)server.CurrentInstance.NamespaceUris.GetIndex(kModelNamespaceUri));
             Mock<IAsyncNodeManager> candidate = CreateLifecycleNodeManager(kModelNamespaceUri + ":Starved");
             candidate.Setup(value => value.CreateAddressSpaceAsync(
-                It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()))
-                .Callback((IDictionary<NodeId, IList<IReference>> references, CancellationToken _) =>
-                    references.Add(source,
-                        [new NodeStateReference(ReferenceTypeIds.HasComponent, false, new NodeId(9912))]))
+                It.IsAny<ExternalReferences>(), It.IsAny<CancellationToken>()))
+                .Callback((ExternalReferences references, CancellationToken _) =>
+                    references.Map.Add(source, [new NodeStateReference(ReferenceTypeIds.HasComponent, false, new NodeId(9912))]))
                 .Returns(default(ValueTask));
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(value => value.CreateAsync(

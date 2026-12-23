@@ -199,11 +199,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var manager = new Mock<IAsyncNodeManager>();
                 manager.SetupGet(value => value.NamespaceUris).Returns(["urn:test:startup-reference"]);
                 manager.Setup(value => value.CreateAddressSpaceAsync(
-                        It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()))
-                    .Callback<IDictionary<NodeId, IList<IReference>>, CancellationToken>((references, _) =>
+                        It.IsAny<ExternalReferences>(), It.IsAny<CancellationToken>()))
+                    .Callback<ExternalReferences, CancellationToken>((references, _) =>
                     {
-                        Contributions = references;
-                        create(references);
+                        Contributions = references.Map;
+                        create(references.Map);
                     })
                     .Returns(default(ValueTask));
                 return new ValueTask<IAsyncNodeManager>(manager.Object);
@@ -230,7 +230,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             internal void VerifyRejectedManagerCleanup()
             {
                 m_manager.Verify(manager => manager.CreateAddressSpaceAsync(
-                    It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()), Times.Never);
+                    It.IsAny<ExternalReferences>(), It.IsAny<CancellationToken>()), Times.Never);
                 m_manager.As<IDisposable>().Verify(manager => manager.Dispose(), Times.Once);
             }
 

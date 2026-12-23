@@ -131,9 +131,7 @@ namespace Pumps
         }
 
         /// <inheritdoc/>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
+        protected override NodeStateCollection CreatePredefinedNodes(ISystemContext context)
         {
             // Compose the predefined-node tree from three source-generated
             // models, in dependency order:
@@ -151,7 +149,7 @@ namespace Pumps
             nodes.AddOpcUaPumps(context);
             nodes.AddOpcUaXRegistry(context);
             nodes.AddOpcUaOpenUsd(context);
-            return new ValueTask<NodeStateCollection>(nodes);
+            return nodes;
         }
 
         /// <inheritdoc/>
@@ -193,7 +191,7 @@ namespace Pumps
         /// <see cref="CreatePumpAsync(QualifiedName, CancellationToken)"/>
         /// which composes the same primitives
         /// (<see cref="SystemContext"/> +
-        /// <see cref="AsyncCustomNodeManager.AddPredefinedNodeAsync(ISystemContext, NodeState, CancellationToken)"/>)
+        /// <see cref="IAddressSpaceEditor.AddNodeAsync(NodeState, CancellationToken)"/>)
         /// directly.
         /// </remarks>
         private async ValueTask ConfigureInstancesAsync(
@@ -302,7 +300,7 @@ namespace Pumps
             // NodeIds captured here are the instance ones.
             AttachOpenUsdRepresentation(pump, pumpNumber);
 
-            await AddPredefinedNodeAsync(pump, cancellationToken)
+            await AddressSpace.AddNodeAsync(pump, cancellationToken)
                 .ConfigureAwait(false);
             if (onRegistered != null)
             {

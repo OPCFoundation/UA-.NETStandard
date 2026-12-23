@@ -466,7 +466,8 @@ namespace Opc.Ua.Bindings
                 SecurityPolicyRegistry = settings.SecurityPolicyRegistry,
                 SessionBindingProvider = settings.SessionBindingProvider,
                 ResourceIsolationProvider = settings.ResourceIsolationProvider,
-                HandshakeTimeout = settings.HandshakeTimeout
+                HandshakeTimeout = settings.HandshakeTimeout,
+                TransportErrorDelay = TransportErrorDelay.Create(settings, m_timeProvider)
             };
 
             if (configuration != null)
@@ -770,6 +771,7 @@ namespace Opc.Ua.Bindings
         public void Start()
         {
             m_admission?.Start();
+            m_quotas?.TransportErrorDelay?.Start();
             lock (m_lock)
             {
                 m_accepting = !m_deferAccept;
@@ -968,6 +970,10 @@ namespace Opc.Ua.Bindings
             catch (AggregateException ex)
             {
                 m_logger.TcpAdmissionStopFailed(ex);
+            }
+            finally
+            {
+                m_quotas?.TransportErrorDelay?.Stop();
             }
         }
 
@@ -1595,7 +1601,9 @@ namespace Opc.Ua.Bindings
                     {
                         return null;
                     }
-                    channelCount = channels.Count + m_pendingAccepts;
+                    // connections waiting for their delayed close still hold a socket.
+                    channelCount = channels.Count + m_pendingAccepts +
+                        (m_quotas.TransportErrorDelay?.PendingCloses ?? 0);
                     if (MaxChannelCount <= 0 || channelCount < MaxChannelCount)
                     {
                         m_pendingAccepts++;
@@ -1649,6 +1657,10 @@ namespace Opc.Ua.Bindings
                     return false;
                 }
                 candidates = channels.Values.ToArray();
+            }
+            if (m_quotas.TransportErrorDelay?.TryCloseOldest(sharedCapacityOnly) == true)
+            {
+                return true;
             }
             foreach (TcpListenerChannel candidate in candidates
                 .OrderBy(channel => channel.HoldsPartialMessage)
@@ -1755,6 +1767,11 @@ namespace Opc.Ua.Bindings
         /// incomplete messages against, once the listener is open.
         /// </summary>
         internal ChunkReassemblyBudget? ChunkReassemblyBudget => m_quotas?.ChunkReassemblyBudget;
+
+        /// <summary>
+        /// The delay after an invalid message, or <c>null</c> when it is turned off.
+        /// </summary>
+        internal TransportErrorDelay? TransportErrorDelay => m_quotas?.TransportErrorDelay;
 
         /// <summary>
         /// Handles requests arriving from a channel.

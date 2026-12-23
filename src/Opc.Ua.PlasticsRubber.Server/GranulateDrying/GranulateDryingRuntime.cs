@@ -125,7 +125,7 @@ namespace Opc.Ua.GranulateDrying.Server
             {
                 if (Manager.FindPredefinedNode(id) == null)
                 {
-                    await Manager.AddPredefinedNodeAsync(new BaseObjectTypeState
+                    await Manager.AddressSpace.AddNodeAsync(new BaseObjectTypeState
                     {
                         NodeId = id,
                         BrowseName = new QualifiedName("GranulateDryingMaintenanceConditionType",
@@ -208,7 +208,7 @@ namespace Opc.Ua.GranulateDrying.Server
                 await device.InitializeAsync(pending.Token).ConfigureAwait(false);
                 pending.Token.ThrowIfCancellationRequested();
                 Machines.AddChild(state);
-                await Manager.AddPredefinedNodeAsync(state, pending.Token).ConfigureAwait(false);
+                await Manager.AddressSpace.AddNodeAsync(state, pending.Token).ConfigureAwait(false);
                 Manager.AddRootNotifier(state);
                 if (RegisteredForTest != null)
                 {
@@ -229,7 +229,7 @@ namespace Opc.Ua.GranulateDrying.Server
                     await device.DisposeAsync().ConfigureAwait(false);
                     if (ReferenceEquals(Manager.FindPredefinedNode(device.NodeId), device.State))
                     {
-                        await Manager.DeleteNodeAsync(Manager.SystemContext, device.NodeId, CancellationToken.None)
+                        await Manager.AddressSpace.RemoveNodeAsync(device.NodeId, CancellationToken.None)
                             .ConfigureAwait(false);
                     }
                     Machines.RemoveChild(device.State);

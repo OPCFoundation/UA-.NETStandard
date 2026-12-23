@@ -216,8 +216,8 @@ namespace Opc.Ua.Robotics.Server.Builders
 
                 m_publicationStarted = true;
                 BuildContext.DeviceSet.AddChild(Root);
-                await BuildContext.Manager
-                    .AddPredefinedNodeAsync(Root, cancellationToken)
+                await BuildContext.Manager.AddressSpace
+                    .AddNodeAsync(Root, cancellationToken)
                     .ConfigureAwait(false);
 
                 CacheNodeBuilders();
@@ -496,9 +496,7 @@ namespace Opc.Ua.Robotics.Server.Builders
                 if (m_publicationStarted && !Root.NodeId.IsNull &&
                     ReferenceEquals(BuildContext.Manager.FindPredefinedNode(Root.NodeId), Root))
                 {
-                    await BuildContext.Manager.DeleteNodeAsync(
-                        BuildContext.Manager.SystemContext,
-                        Root.NodeId,
+                    await BuildContext.Manager.AddressSpace.RemoveNodeAsync(Root.NodeId,
                         CancellationToken.None).ConfigureAwait(false);
                 }
             }

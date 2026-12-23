@@ -48,7 +48,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             probe.As<IDisposable>();
             probe.Setup(owner => owner.NamespaceUris).Returns(["urn:wot:reference-conflict-probe"]);
             probe.Setup(owner => owner.CreateAddressSpaceAsync(
-                It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()))
+                It.IsAny<ExternalReferences>(), It.IsAny<CancellationToken>()))
                 .Returns(default(ValueTask));
             probe.Setup(owner => owner.GetManagerHandleAsync(
                 Ua.ObjectIds.ObjectsFolder, It.IsAny<CancellationToken>()))
