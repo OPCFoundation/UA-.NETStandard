@@ -235,7 +235,8 @@ namespace Opc.Ua.Server.Hosting
         /// configuration builder (<see cref="ApplicationName"/>,
         /// <see cref="EndpointUrls"/>, <see cref="PkiRoot"/>, the policy
         /// toggles, transport quotas, <see cref="ConfigureBuilder"/>, ...)
-        /// are not applied on this path. Use
+        /// are not applied on this path. The hosted service logs a warning
+        /// that names each one that was changed from its default. Use
         /// <see cref="ConfigureLoadedConfiguration"/> for programmatic
         /// overrides of the loaded file. Options that act on the hosted
         /// server rather than the configuration (<see cref="Identity"/>,

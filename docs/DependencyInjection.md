@@ -742,13 +742,24 @@ On this path, the file is authoritative and takes precedence over any
 application registered with `ConfigureApplication(...)`. The file also
 overrides configuration-builder settings from `OpcUaServerOptions`, including:
 
-- `ApplicationName`, `EndpointUrls`, and `PkiRoot`
-- Security-policy toggles and transport quotas
-- `ReverseConnect` and `ConfigureBuilder`
+- `ApplicationName`, `ApplicationUri`, `ProductUri`, `SubjectName`,
+  `EndpointUrls`, and `PkiRoot`
+- Security-policy toggles, `UserTokenPolicies`, certificate-validation
+  settings, `DiagnosticsEnabled`, and transport quotas
+- `ReverseConnect`, `OperationLimits`, `RegistrationEndpointUrl`, and
+  `ConfigureBuilder`
 
-Hosted-server settings such as `Identity` and `ConfigureRateLimits` still
-apply, as do runtime registrations such as node managers, startup tasks,
-authenticators, metadata, resources, and alias settings. Configuration
+At startup the server logs one warning that names every such option that was
+changed from its default. The option still has no effect: move the setting
+into the file, or set it in `ConfigureLoadedConfiguration`. An option that is
+explicitly set to its default value is not reported, because it cannot be
+told apart from one that was never set.
+
+Hosted-server settings still apply: `Identity`, `AnonymousAccess`,
+`ConfigureRateLimits`, `ResourceIsolation`, and
+`ServeClientsDuringStartupTasks`. So do runtime registrations such as node
+managers, startup tasks, authenticators, metadata, resources, and alias
+settings. Configuration
 shortcuts such as `AddReverseConnect` and `ConfigureOperationLimits` do not
 override file settings.
 
@@ -1783,6 +1794,14 @@ conflicts when multiple servers coexist in one process. `AddServer` /
 `AddGdsServer` / `AddLdsServer` register the factory automatically, so
 calling `AddApplicationInstance()` explicitly is only needed when you
 want the factory available outside the hosted-server context.
+
+The three hosted servers run the same startup sequence: build the
+configuration, check the application certificates, start the server, run the
+startup tasks (regular server and GDS), and only then serve clients. A failure or a host shutdown
+during any of these steps ends the startup without serving clients, and the
+application instance is stopped and disposed. Only the regular server can
+load its configuration from an XML file or stream; the GDS and the LDS always
+build it from their options.
 
 ## GDS Client
 

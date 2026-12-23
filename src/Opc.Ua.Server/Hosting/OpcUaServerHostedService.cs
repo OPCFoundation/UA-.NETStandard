@@ -193,6 +193,7 @@ namespace Opc.Ua.Server.Hosting
                 // An explicitly supplied configuration document is the most
                 // specific intent and therefore wins over a shared
                 // application registered via ConfigureApplication(...).
+                WarnForIgnoredOptions();
                 await LoadSuppliedApplicationConfigurationAsync(
                     application,
                     certificateManager,
@@ -404,14 +405,27 @@ namespace Opc.Ua.Server.Hosting
         }
 
         /// <summary>
+        /// Names the options that have no effect because the supplied
+        /// configuration document is authoritative.
+        /// </summary>
+        private void WarnForIgnoredOptions()
+        {
+            List<string> ignored = IgnoredServerOptions.Find(m_options);
+            if (ignored.Count > 0)
+            {
+                m_logger.OptionsIgnoredForSuppliedConfiguration(string.Join(", ", ignored));
+            }
+        }
+
+        /// <summary>
         /// The endpoint URLs to report as listening: the configured
-        /// <see cref="OpcUaServerOptions.EndpointUrls"/> when present,
+        /// <see cref="OpcUaServerOptions.EndpointUrls"/> when they were applied,
         /// otherwise the base addresses of the effective configuration
         /// (e.g. when it was loaded from a configuration file).
         /// </summary>
         IEnumerable<string> IServerStartupHost.GetListenEndpointUrls(ApplicationConfiguration configuration)
         {
-            if (m_options.EndpointUrls.Count > 0)
+            if (m_options.EndpointUrls.Count > 0 && !HasSuppliedConfiguration)
             {
                 string[] urls = new string[m_options.EndpointUrls.Count];
                 m_options.EndpointUrls.CopyTo(urls, 0);
@@ -645,7 +659,7 @@ namespace Opc.Ua.Server.Hosting
         private IEnumerable<UserTokenType> GetAdvertisedUserTokenTypes(
             ApplicationConfiguration configuration)
         {
-            if (m_options.UserTokenPolicies.Count > 0)
+            if (m_options.UserTokenPolicies.Count > 0 && !HasSuppliedConfiguration)
             {
                 foreach (OpcUaUserTokenPolicy policy in m_options.UserTokenPolicies)
                 {
@@ -845,5 +859,16 @@ namespace Opc.Ua.Server.Hosting
         [LoggerMessage(EventId = ServerEventIds.OpcUaServerHostedService + 6, Level = LogLevel.Information,
             Message = "Loading OPC UA server configuration from a stream.")]
         public static partial void LoadingOPCUAServerConfigurationFromStream(this ILogger logger);
+
+        /// <summary>
+        /// Logs the options that a supplied configuration document makes ineffective.
+        /// </summary>
+        [LoggerMessage(EventId = ServerEventIds.OpcUaServerHostedService + 7, Level = LogLevel.Warning,
+            Message = "The OPC UA server configuration is loaded from a file or stream, so these " +
+                "OpcUaServerOptions are ignored: {IgnoredOptions}. Set them in the configuration " +
+                "document or through ConfigureLoadedConfiguration.")]
+        public static partial void OptionsIgnoredForSuppliedConfiguration(
+            this ILogger logger,
+            string ignoredOptions);
     }
 }
