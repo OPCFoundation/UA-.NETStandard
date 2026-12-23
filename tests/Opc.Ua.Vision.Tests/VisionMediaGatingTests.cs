@@ -27,6 +27,24 @@ namespace Opc.Ua.Vision.Tests
     [TestFixture]
     public sealed class VisionMediaGatingTests
     {
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task GetClipRejectsBothOrNeitherSelectorBeforeCallingProvider(bool specifyBoth)
+        {
+            var provider = new Mock<IVisionMediaProvider>(MockBehavior.Strict);
+            var harness = new MediaHarness(111, 511, true, 4096, provider.Object);
+
+            GetClipMethodStateResult result = await harness.InvokeGetClip(
+                harness.EndpointNodeId,
+                specifyBoth ? "result-1" : string.Empty,
+                requestInline: false,
+                specifyBoth ? DateTimeUtc.Now : DateTimeUtc.MinValue).ConfigureAwait(false);
+
+            Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
+            provider.Verify(p => p.GetClipAsync(It.IsAny<VisionClipRequest>(), It.IsAny<CancellationToken>()),
+                Times.Never);
+        }
+
         [Test]
         public async Task GetClipWithRequestInlineTrueAndInlineDeliveryDisabledReturnsBadNotSupportedBeforeProviderIsCalled()
         {
@@ -277,13 +295,19 @@ namespace Opc.Ua.Vision.Tests
                 sensorId: 110, endpointId: 510, inlineDeliveryEnabled: false, maxInlineClipSize: 4096,
                 mediaProvider.Object);
 
-            await harness.InvokeGetClip(
+            GetClipMethodStateResult result = await harness.InvokeGetClip(
                 endpoint: harness.EndpointNodeId,
                 resultId: "any",
                 requestInline: false).ConfigureAwait(false);
 
-            Assert.That(harness.Clip.LatestClip!.Value.IsNull, Is.True,
-                "LatestClip is the inline channel, so a Server with inline delivery off must leave it alone.");
+            Assert.Multiple(() =>
+            {
+                Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(result.InlineImage.IsEmpty, Is.True);
+                Assert.That(result.Image.Uri, Is.EqualTo("urn:test:clip"));
+                Assert.That(harness.Clip.LatestClip!.Value.IsNull, Is.True,
+                    "LatestClip is the inline channel, so a Server with inline delivery off must leave it alone.");
+            });
         }
 
         [Test]
@@ -365,7 +389,7 @@ namespace Opc.Ua.Vision.Tests
             public ClipEndpointState Clip { get; }
 
             public async Task<GetClipMethodStateResult> InvokeGetClip(
-                NodeId endpoint, string resultId, bool requestInline)
+                NodeId endpoint, string resultId, bool requestInline, DateTimeUtc timestamp = default)
             {
                 return await m_getClip!(
                     TestCallContext.Create(),
@@ -373,7 +397,7 @@ namespace Opc.Ua.Vision.Tests
                     SensorNodeId,
                     endpoint,
                     resultId,
-                    DateTimeUtc.Now,
+                    timestamp,
                     VisionClipFormatEnum.Png,
                     requestInline).ConfigureAwait(false);
             }
