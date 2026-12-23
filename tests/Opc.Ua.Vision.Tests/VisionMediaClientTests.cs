@@ -207,6 +207,40 @@ namespace Opc.Ua.Vision.Tests
             Assert.That(reading.State, Is.EqualTo(VisionInlineClipState.Available));
         }
 
+        [TestCase("missing")]
+        [TestCase("wrong-type")]
+        [TestCase("empty")]
+        public async Task ReadLatestClipDoesNotReportMissingOrMalformedBytesAsAvailable(string mode)
+        {
+            var harness = new VisionSessionHarness();
+            if (mode != "missing")
+            {
+                Variant body = mode == "wrong-type" ? Variant.From("not an image") : Variant.From(ByteString.Empty);
+                harness.AddValueChild(harness.ClipEndpointNodeId, Perception.BrowseNames.LatestClip,
+                    new(2400u, 3), body);
+            }
+
+            VisionInlineClipReading reading = await harness.Client.Media(harness.MediaNodeId)
+                .ReadLatestClipAsync(harness.ClipEndpointNodeId).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(reading.Bytes.IsEmpty, Is.True);
+                Assert.That(reading.State, Is.EqualTo(mode switch
+                {
+                    "missing" => VisionInlineClipState.InlineDisabled,
+                    "wrong-type" => VisionInlineClipState.Faulted,
+                    _ => VisionInlineClipState.NotYetAvailable
+                }));
+                Assert.That(reading.StatusCode, Is.EqualTo(mode switch
+                {
+                    "missing" => StatusCodes.BadNotSupported,
+                    "wrong-type" => StatusCodes.BadTypeMismatch,
+                    _ => StatusCodes.BadNoDataAvailable
+                }));
+            });
+        }
+
         [TestCase("valid")]
         [TestCase("digest-algorithm")]
         [TestCase("digest")]

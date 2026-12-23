@@ -292,6 +292,13 @@ namespace Opc.Ua.Vision.Tests
                     .ReturnsAsync((VisionClipRequest request, CancellationToken _) => new Server.VisionClipResult(
                         ServiceResult.Good, image, request.Endpoint,
                         request.RequestInline ? ByteString.From(s_clipJpeg) : default));
+                ServiceResultException? ambiguous = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                    await media.GetClipAsync(
+                        NodeId.Null, "retained-result", acquisition, VisionClipFormatEnum.Jpeg, false, ct)
+                        .ConfigureAwait(false));
+                Assert.That(ambiguous!.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
+                provider.Verify(p => p.GetClipAsync(It.IsAny<VisionClipRequest>(), It.IsAny<CancellationToken>()),
+                    Times.Never);
                 Client.VisionClipResult clip = await media.GetClipAsync(
                     NodeId.Null, resultId, selectorTime, VisionClipFormatEnum.Jpeg, false, ct).ConfigureAwait(false);
                 Assert.That(clip.Image.Uri, Is.EqualTo(clipUri.AbsoluteUri));
