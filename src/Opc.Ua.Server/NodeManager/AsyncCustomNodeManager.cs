@@ -9599,8 +9599,8 @@ namespace Opc.Ua.Server
         /// The registration of the all-events item <paramref name="monitoredItem"/> on the
         /// root notifiers of this node manager: the only one, or the one whose notifier has
         /// every effective access restriction of the others. A notifier without its own
-        /// AccessRestrictions has the DefaultAccessRestrictions of its namespace, as the
-        /// delivery check applies them. <c>Ambiguous</c> is set when no registration covers
+        /// AccessRestrictions has the DefaultAccessRestrictions of its namespace, read with the
+        /// subscriber context the delivery check uses. <c>Ambiguous</c> is set when no registration covers
         /// all restrictions, or when the namespace defaults cannot be read.
         /// </summary>
         internal async ValueTask<(MonitoredNode2? Registration, bool Ambiguous)> FindRootEventNotifierAsync(
@@ -9638,11 +9638,9 @@ namespace Opc.Ua.Server
                     }
                     else
                     {
-                        if (monitoredItem.Session is not { } session)
-                        {
-                            return (null, true);
-                        }
-                        operationContext ??= new OperationContext(session, DiagnosticsMasks.None);
+                        // the subscriber's accepted-channel context, as the delivery check
+                        // reads the namespace defaults with it.
+                        operationContext ??= MonitoredReadAuthorization.CreateContext(monitoredItem);
                         systemContext ??= new ServerSystemContext(Server, operationContext);
                         NamespaceDefaultPermissions defaults = await NamespaceDefaultPermissionReader.ReadAsync(
                             Server, systemContext, node.NodeId.NamespaceIndex, cancellationToken).ConfigureAwait(false);

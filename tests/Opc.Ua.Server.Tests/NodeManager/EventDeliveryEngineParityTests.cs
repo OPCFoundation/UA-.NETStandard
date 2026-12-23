@@ -371,11 +371,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// of the encryption-protected namespace through an unencrypted channel.
         /// </summary>
         [Test]
-        public async Task MixedRootRegistrationsApplyTheNamespaceDefaultAsync([Values] bool encryptedDefault)
+        public async Task MixedRootRegistrationsApplyTheNamespaceDefaultAsync(
+            [Values] bool encryptedDefault,
+            [Values] bool channelCallback)
         {
             await using var harness = new EventHarness(EntryPoint.EventManagerUnbound);
             await harness.InitializeAsync().ConfigureAwait(false);
-            harness.UseMixedRootRegistrations(encryptedDefault);
+            harness.UseMixedRootRegistrations(encryptedDefault, channelCallback);
 
             await harness.DeliverAsync("registered").ConfigureAwait(false);
 
@@ -787,15 +789,28 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// Registers the unbound receivers on two root notifiers: the condition, which has
             /// no AccessRestrictions of its own and so the namespace default, and a root that
             /// explicitly has none. The namespace default requires encryption when
-            /// <paramref name="encryptedDefault"/> is set.
+            /// <paramref name="encryptedDefault"/> is set; with <paramref name="channelCallback"/>
+            /// a read callback reports it only to a reader with the subscriber's channel.
             /// </summary>
-            public void UseMixedRootRegistrations(bool encryptedDefault)
+            public void UseMixedRootRegistrations(bool encryptedDefault, bool channelCallback = false)
             {
                 var metadata = new NamespaceMetadataState(null);
                 metadata.AddDefaultAccessRestrictions(m_nodes.SystemContext);
-                metadata.DefaultAccessRestrictions!.Value = (ushort)(encryptedDefault
+                ushort restrictions = (ushort)(encryptedDefault
                     ? AccessRestrictionType.EncryptionRequired
                     : AccessRestrictionType.None);
+                metadata.DefaultAccessRestrictions!.Value = restrictions;
+                if (channelCallback)
+                {
+                    metadata.DefaultAccessRestrictions.ValueSource = VariableValueSource.Callback(
+                        (NodeCallbackContext callbackContext, BaseVariableState _, ref Variant value) =>
+                    {
+                        bool channel = (callbackContext.SystemContext as ServerSystemContext)?
+                            .OperationContext?.ChannelContext != null;
+                        value = new Variant(channel ? restrictions : (ushort)AccessRestrictionType.None);
+                        return ServiceResult.Good;
+                    });
+                }
                 DeterministicServerMock.SetNamespaceMetadata(m_server, m_nodes.NamespaceIndex, metadata);
                 var open = new BaseObjectState(null)
                 {
