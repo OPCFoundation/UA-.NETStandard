@@ -32,7 +32,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
         /// <param name="configuration">The application configuration.</param>
         /// <param name="logger">The logger for the NodeManager.</param>
         public WotProjectionViewNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             ILogger logger)
             : base(server, configuration, logger, Namespaces.WotCon)

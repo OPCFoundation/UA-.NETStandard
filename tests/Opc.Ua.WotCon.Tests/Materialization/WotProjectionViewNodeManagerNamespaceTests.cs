@@ -89,7 +89,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 .Returns(new MonitoredItemQueueFactory(telemetry));
             server.SetupGet(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
             return new WotProjectionViewNodeManager(
-                server.Object,
+                server.Object.AsNodeProviderContext(),
                 new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
                 telemetry.CreateLogger<WotProjectionViewNodeManagerNamespaceTests>());
         }

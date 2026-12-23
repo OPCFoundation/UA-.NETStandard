@@ -389,7 +389,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         /// Supplies the fluent node manager and simulation lifetime for timed-transition logging tests.
         /// </summary>
         private sealed class TimedManager(IServerInternal server)
-            : FluentNodeManagerBase(server, "urn:timed-transition-logging")
+            : FluentNodeManagerBase(server.AsNodeProviderContext(), "urn:timed-transition-logging")
         {
         }
     }

@@ -488,7 +488,7 @@ namespace Opc.Ua.Robotics.Server.Builders
             // Session goes away. Without this subscription a client that crashes or is
             // killed keeps the robot locked, and the next client is refused with no way
             // to recover short of restarting the Server.
-            if (m_context.Manager.Server?.SessionManager is { } sessionManager)
+            if (m_context.Manager.Context.Services.SessionManager is { } sessionManager)
             {
                 host.AttachSessionManager(m_context.Context, sessionManager);
             }

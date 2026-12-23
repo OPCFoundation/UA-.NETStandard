@@ -98,7 +98,7 @@ namespace Opc.Ua.Machinery.Tests
             var machinesId = NodeId.Create(
                 Objects.Machines,
                 Namespaces.Machinery,
-                fixture.Manager.Server.NamespaceUris);
+                fixture.Manager.Context.NamespaceUris);
             NodeState? machines = fixture.Manager.FindPredefinedNode(machinesId);
 
             Assert.That(machines, Is.Not.Null);

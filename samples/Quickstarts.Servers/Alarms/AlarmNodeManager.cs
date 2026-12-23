@@ -22,7 +22,7 @@ namespace Alarms
     {
         /// <inheritdoc/>
         public ValueTask<IAsyncNodeManager> CreateAsync(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken = default)
         {
@@ -68,7 +68,7 @@ namespace Alarms
         /// Initializes the node manager.
         /// </summary>
         public AlarmNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             string[] namespaceUris)
             : this(server, configuration, namespaceUris, DefaultSimulationInterval)
@@ -79,7 +79,7 @@ namespace Alarms
         /// Initializes the node manager with the period of the alarm simulation in milliseconds.
         /// </summary>
         internal AlarmNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             string[] namespaceUris,
             int simulationInterval)
@@ -128,11 +128,11 @@ namespace Alarms
 
             // The sources step alike, so all alarms change their state on the same step.
             var analogController = new AlarmController(
-                analog.Node, m_simulationInterval, false, Server.Telemetry);
+                analog.Node, m_simulationInterval, false, Context.Telemetry);
             var booleanController = new AlarmController(
-                boolean.Node, m_simulationInterval, true, Server.Telemetry);
+                boolean.Node, m_simulationInterval, true, Context.Telemetry);
             var rateController = new RateOfChangeAlarmController(
-                rate.Node, m_simulationInterval, false, Server.Telemetry);
+                rate.Node, m_simulationInterval, false, Context.Telemetry);
             AlarmController[] controllers = [analogController, booleanController, rateController];
 
             Action<AlarmEvaluationOptions> analogEvents = ReportWith(
@@ -157,7 +157,7 @@ namespace Alarms
             });
             AddAlarm(BrowseNames.OffNormalAlarmType, new OffNormalAlarmState(boolean.Node))
                 .EvaluateState((_, _) => GetState(booleanController.Level), booleanEvents);
-            AddAlarm(BrowseNames.AlarmConditionType, new AlarmConditionState(Server.Telemetry, analog.Node))
+            AddAlarm(BrowseNames.AlarmConditionType, new AlarmConditionState(Context.Telemetry, analog.Node))
                 .EvaluateState((value, _) => GetState(value), analogEvents);
             AddAlarm(BrowseNames.DiscrepancyAlarmType, new DiscrepancyAlarmState(analog.Node))
                 .ConfigureAlarm(alarm => alarm.TargetValueNode!.Value = target.Node.NodeId)

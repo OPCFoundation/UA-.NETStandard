@@ -1804,19 +1804,19 @@ namespace Opc.Ua.Server.Tests.Fluent
         private sealed class TestVirtualManager : FluentNodeManagerBase
         {
             public TestVirtualManager()
-                : base(CreateMockServer(), kNamespaceUri)
+                : base(CreateMockServer().AsNodeProviderContext(), kNamespaceUri)
             {
                 Builder = CreateFluentBuilder(TestNamespaceIndex);
             }
 
             public TestVirtualManager(IServerInternal server)
-                : base(server, kNamespaceUri)
+                : base(server.AsNodeProviderContext(), kNamespaceUri)
             {
                 Builder = CreateFluentBuilder(TestNamespaceIndex);
             }
 
             public TestVirtualManager(ApplicationConfiguration configuration)
-                : base(CreateMockServer(), configuration, kNamespaceUri)
+                : base(CreateMockServer().AsNodeProviderContext(), configuration, kNamespaceUri)
             {
                 Builder = CreateFluentBuilder(TestNamespaceIndex);
             }

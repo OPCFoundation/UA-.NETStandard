@@ -33,7 +33,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
         // TODO: Remove when CA2000 recognizes lifecycle ownership through ValueTask<IAsyncNodeManager>.
 #pragma warning disable CA2000 // Canonical lifecycle preparation takes ownership of the manager.
         public ValueTask<IAsyncNodeManager> CreateAsync(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken)
         {
@@ -50,7 +50,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
     /// </summary>
     internal sealed class LifecyclePolledNodeManager : AsyncCustomNodeManager
     {
-        public LifecyclePolledNodeManager(IServerInternal server, ApplicationConfiguration configuration, int count)
+        public LifecyclePolledNodeManager(INodeProviderContext server, ApplicationConfiguration configuration, int count)
             : base(server, configuration, samplingPolicy: ValueSamplingPolicy.Always, LifecyclePolledFactory.Namespace)
         {
             m_count = count;

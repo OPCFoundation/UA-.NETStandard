@@ -203,13 +203,13 @@ namespace Opc.Ua.PlasticsRubber.Datasets.Tests
 
         /// <inheritdoc/>
         ValueTask<IAsyncNodeManager> IAsyncNodeManagerFactory.CreateAsync(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
             Manager = new ProductionDatasetTestNodeManager(
-                server, configuration, m_provider, m_policy, m_clock, m_options, m_select);
+                server.GetServer(), configuration, m_provider, m_policy, m_clock, m_options, m_select);
             return new ValueTask<IAsyncNodeManager>(Manager);
         }
 
@@ -245,7 +245,7 @@ namespace Opc.Ua.PlasticsRubber.Datasets.Tests
             TimeProvider clock,
             ProductionDatasetOptions options,
             Action<ProductionDatasetManagementState, ISystemContext>? select)
-            : base(server, configuration, InstanceNamespaceUri, Di.Namespaces.OpcUaDi, Namespaces.PlasticsRubber)
+            : base(server.AsNodeProviderContext(), configuration, InstanceNamespaceUri, Di.Namespaces.OpcUaDi, Namespaces.PlasticsRubber)
         {
             m_provider = provider;
             m_policy = policy;

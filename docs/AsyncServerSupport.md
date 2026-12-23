@@ -95,7 +95,7 @@ public sealed class MyNodeManagerFactory : IAsyncNodeManagerFactory
     public ArrayOf<string> NamespacesUris => ["http://my.org/UA/Data/"];
 
     public ValueTask<IAsyncNodeManager> CreateAsync(
-        IServerInternal server,
+        INodeProviderContext server,
         ApplicationConfiguration configuration,
         CancellationToken cancellationToken = default)
     {
@@ -183,11 +183,11 @@ decides per item, from the value source of its node and the
 
 ```csharp
 // Default: push, and sample only sources that cannot report their changes
-public MyNodeManager(IServerInternal server, ApplicationConfiguration config)
+public MyNodeManager(INodeProviderContext server, ApplicationConfiguration config)
     : base(server, config) { }
 
 // Sample every data-change item (the former useSamplingGroups: true)
-public MyNodeManager(IServerInternal server, ApplicationConfiguration config)
+public MyNodeManager(INodeProviderContext server, ApplicationConfiguration config)
     : base(server, config, ValueSamplingPolicy.Always) { }
 ```
 
@@ -272,7 +272,7 @@ Derive from `AsyncCustomNodeManager` and override only the virtual methods you n
 ```csharp
 public class MyNodeManager : AsyncCustomNodeManager
 {
-    public MyNodeManager(IServerInternal server, ApplicationConfiguration config)
+    public MyNodeManager(INodeProviderContext server, ApplicationConfiguration config)
         : base(server, config, "http://my.org/UA/Data/")
     {
     }

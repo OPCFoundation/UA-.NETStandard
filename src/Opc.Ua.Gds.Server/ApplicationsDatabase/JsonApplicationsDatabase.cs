@@ -98,57 +98,7 @@ namespace Opc.Ua.Gds.Server.Database.Linq
         {
             string json = JsonSerializer.Serialize(
                 this, GdsApplicationsDatabaseJsonContext.Default.JsonApplicationsDatabase);
-            string fileName = ResolveLinkTarget(FileName);
-            string tempFileName = fileName + ".tmp";
-            File.WriteAllText(tempFileName, json);
-            try
-            {
-                if (File.Exists(fileName))
-                {
-#if NET8_0_OR_GREATER
-                    if (!OperatingSystem.IsWindows())
-                    {
-                        File.SetUnixFileMode(tempFileName, File.GetUnixFileMode(fileName));
-                    }
-#endif
-                    File.Replace(tempFileName, fileName, null);
-                }
-                else
-                {
-                    File.Move(tempFileName, fileName);
-                }
-            }
-            catch (IOException)
-            {
-                // The database file cannot be replaced by another file (a
-                // bind mount, or a handle open without delete sharing):
-                // update it in place as a last resort.
-                File.WriteAllText(fileName, json);
-                File.Delete(tempFileName);
-            }
-        }
-
-        /// <summary>
-        /// Returns the final target of <paramref name="fileName"/> when it is
-        /// a symbolic link, so a save replaces the target and not the link.
-        /// </summary>
-        private static string ResolveLinkTarget(string fileName)
-        {
-#if NET8_0_OR_GREATER
-            try
-            {
-                FileSystemInfo? target = new FileInfo(fileName).ResolveLinkTarget(returnFinalTarget: true);
-                if (target != null)
-                {
-                    return target.FullName;
-                }
-            }
-            catch (IOException)
-            {
-                // The database file does not exist yet.
-            }
-#endif
-            return fileName;
+            ReplacedFile.WriteAllText(FileName, json);
         }
 
         /// <summary>

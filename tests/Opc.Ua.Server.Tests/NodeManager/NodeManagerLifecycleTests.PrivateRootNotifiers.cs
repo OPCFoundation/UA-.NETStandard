@@ -309,12 +309,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// <param name="cancellationToken">Cancels manager creation.</param>
             /// <returns>The created manager.</returns>
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
                 Manager = new LifecycleRootNotifierNodeManager(
-                    server,
+                    server.GetServer(),
                     configuration,
                     m_namespaceUri,
                     m_identifier);
@@ -346,7 +346,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 ApplicationConfiguration configuration,
                 string namespaceUri,
                 uint identifier)
-                : base(server, configuration, NullLogger.Instance, namespaceUri)
+                : base(server.AsNodeProviderContext(), configuration, NullLogger.Instance, namespaceUri)
             {
                 RootNotifierId = new NodeId(identifier, NamespaceIndexes[0]);
             }
@@ -419,7 +419,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// <param name="cancellationToken">Cancels manager creation.</param>
             /// <returns>Does not return.</returns>
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {

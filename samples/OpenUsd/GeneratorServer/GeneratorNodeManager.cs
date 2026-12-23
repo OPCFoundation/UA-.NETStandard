@@ -90,7 +90,7 @@ namespace Generators
         /// <param name="server">The server the manager belongs to.</param>
         /// <param name="configuration">The application configuration.</param>
         public GeneratorNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration)
             : this(server, configuration, postSetupRunner: null, options: null)
         {
@@ -108,7 +108,7 @@ namespace Generators
         /// The configured generator count or simulation interval is out of range.
         /// </exception>
         public GeneratorNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             IDiPostSetupRunner? postSetupRunner,
             IOptions<GeneratorDeviceIntegrationOptions>? options = null)
@@ -267,7 +267,7 @@ namespace Generators
                 NodeId.Create(
                     Opc.Ua.Generators.ObjectTypes.GeneratorSetType,
                     Opc.Ua.Generators.Namespaces.Generators,
-                    Server.NamespaceUris),
+                    Context.NamespaceUris),
                 parent => SystemContext.CreateInstanceOfGeneratorSetType(parent, browseName),
                 parent: null,
                 cancellationToken).ConfigureAwait(false);
@@ -544,7 +544,7 @@ namespace Generators
 
         /// <inheritdoc/>
         public ValueTask<IAsyncNodeManager> CreateAsync(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken = default)
         {

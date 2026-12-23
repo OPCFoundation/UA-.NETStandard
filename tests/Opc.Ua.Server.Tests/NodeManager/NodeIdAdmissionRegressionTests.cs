@@ -637,7 +637,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// Creates a node manager that permits AddNodes requests in an isolated test namespace.
             /// </summary>
             public AdmissionHooks(IServerInternal server)
-                : base(server, NullLogger.Instance, "urn:tests:node-admission")
+                : base(server.AsNodeProviderContext(), NullLogger.Instance, "urn:tests:node-admission")
             {
             }
 

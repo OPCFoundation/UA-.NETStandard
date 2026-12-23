@@ -80,7 +80,7 @@ namespace SiteComposition
         /// <param name="configuration">The application configuration.</param>
         /// <param name="options">Sample options naming the subordinate servers.</param>
         public SiteNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             IOptions<SiteCompositionOptions>? options = null)
             : base(
@@ -206,7 +206,7 @@ namespace SiteComposition
             {
                 return;
             }
-            ushort ns = (ushort)Server.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
+            ushort ns = (ushort)Context.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
 
             OpenUsdRepresentationState site = SystemContext.CreateRepresentation(
                 m_areas, m_siteStage.NodeId, SitePrimPath, ns);
@@ -274,7 +274,7 @@ namespace SiteComposition
         {
             try
             {
-                ushort ns = (ushort)Server.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
+                ushort ns = (ushort)Context.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
 
                 OpenUsdRootState root = SystemContext.CreateInstanceOfOpenUsdRootType(
                     null!, new QualifiedName("OpenUSD", ns));
@@ -419,7 +419,7 @@ namespace SiteComposition
 
         /// <inheritdoc/>
         public ValueTask<IAsyncNodeManager> CreateAsync(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken = default)
         {

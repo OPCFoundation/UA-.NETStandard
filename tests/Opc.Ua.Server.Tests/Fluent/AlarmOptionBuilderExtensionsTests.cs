@@ -356,7 +356,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             alarm = manager.Builder.Node(manager.Root.NodeId)
                 .CreateAlarm(
                     new QualifiedName("Alarm", 1),
-                    parent => new AlarmConditionState(manager.Server.Telemetry, parent, manager.Clock))
+                    parent => new AlarmConditionState(manager.Context.Telemetry, parent, manager.Clock))
                 .WithShelving(TimeSpan.FromHours(1))
                 .Alarm;
             alarm.AutoReportStateChanges = true;

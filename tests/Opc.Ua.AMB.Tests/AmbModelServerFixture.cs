@@ -103,7 +103,7 @@ namespace Opc.Ua.AMB.Tests
         /// </summary>
         internal sealed class ModelOnlyNodeManager : AsyncCustomNodeManager
         {
-            public ModelOnlyNodeManager(IServerInternal server, ApplicationConfiguration configuration)
+            public ModelOnlyNodeManager(INodeProviderContext server, ApplicationConfiguration configuration)
                 : base(server, configuration, Namespaces.AMB)
             {
             }
@@ -111,7 +111,7 @@ namespace Opc.Ua.AMB.Tests
             public NodeState? Find(ExpandedNodeId nodeId)
             {
                 return FindPredefinedNode<NodeState>(
-                    ExpandedNodeId.ToNodeId(nodeId, Server.NamespaceUris));
+                    ExpandedNodeId.ToNodeId(nodeId, Context.NamespaceUris));
             }
 
             protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
@@ -128,7 +128,7 @@ namespace Opc.Ua.AMB.Tests
             public ArrayOf<string> NamespacesUris => [Namespaces.AMB];
 
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {

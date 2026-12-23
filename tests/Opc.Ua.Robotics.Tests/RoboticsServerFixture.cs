@@ -41,7 +41,7 @@ namespace Opc.Ua.Robotics.Server.Tests
             Server = await m_fixture.StartAsync().ConfigureAwait(false);
 
             Manager = new RoboticsNodeManager(
-                Server.CurrentInstance,
+                Server.CurrentInstance.AsNodeProviderContext(),
                 m_fixture.Config);
             var externalReferences = new Dictionary<NodeId, IList<IReference>>();
             await Manager.CreateAddressSpaceAsync(externalReferences)

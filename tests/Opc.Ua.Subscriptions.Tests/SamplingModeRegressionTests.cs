@@ -171,11 +171,11 @@ namespace Opc.Ua.Subscriptions.Tests
 
             /// <inheritdoc/>
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
-                return new ValueTask<IAsyncNodeManager>(new SamplingManager(server, configuration));
+                return new ValueTask<IAsyncNodeManager>(new SamplingManager(server.GetServer(), configuration));
             }
         }
 
@@ -188,7 +188,7 @@ namespace Opc.Ua.Subscriptions.Tests
             /// Enables sampling-group management for the test namespace.
             /// </summary>
             public SamplingManager(IServerInternal server, ApplicationConfiguration configuration)
-                : base(server, configuration, ValueSamplingPolicy.Always, kNamespaceUri)
+                : base(server.AsNodeProviderContext(), configuration, ValueSamplingPolicy.Always, kNamespaceUri)
             {
             }
 

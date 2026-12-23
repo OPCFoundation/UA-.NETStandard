@@ -149,7 +149,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
             });
 
             return await factory.CreateAsync(
-                BuildMockServer().Object,
+                BuildMockServer().Object.AsNodeProviderContext(),
                 new ApplicationConfiguration(),
                 CancellationToken.None).ConfigureAwait(false);
         }

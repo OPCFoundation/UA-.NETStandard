@@ -22,7 +22,7 @@ namespace Opc.Ua.Di.Tests
         public static Mock<ISession> Build(DiServerFixture fixture)
         {
             var mock = new Mock<ISession>();
-            NamespaceTable nsTable = fixture.Manager.Server.NamespaceUris;
+            NamespaceTable nsTable = fixture.Manager.Context.NamespaceUris;
             mock.SetupGet(s => s.NamespaceUris).Returns(nsTable);
             var ctx = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             ctx.NamespaceUris = nsTable;

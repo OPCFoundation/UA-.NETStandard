@@ -72,7 +72,7 @@ namespace Opc.Ua.Server.Tests
         public ServerComplexTypesTestNodeManager(
             IServerInternal server,
             ApplicationConfiguration configuration)
-            : base(server, configuration, NamespaceUri)
+            : base(server.AsNodeProviderContext(), configuration, NamespaceUri)
         {
         }
 

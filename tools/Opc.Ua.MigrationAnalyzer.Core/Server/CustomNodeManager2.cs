@@ -61,7 +61,7 @@ namespace Opc.Ua.Server
         /// <param name="server">The server.</param>
         /// <param name="namespaceUris">The namespaces of the node manager.</param>
         protected CustomNodeManager2(IServerInternal server, params string[] namespaceUris)
-            : base(server, namespaceUris)
+            : base(server.AsNodeProviderContext(), namespaceUris)
         {
         }
 
@@ -72,7 +72,7 @@ namespace Opc.Ua.Server
         /// <param name="logger">The logger.</param>
         /// <param name="namespaceUris">The namespaces of the node manager.</param>
         protected CustomNodeManager2(IServerInternal server, ILogger logger, params string[] namespaceUris)
-            : base(server, logger, namespaceUris)
+            : base(server.AsNodeProviderContext(), logger, namespaceUris)
         {
         }
 
@@ -86,7 +86,7 @@ namespace Opc.Ua.Server
             IServerInternal server,
             ApplicationConfiguration configuration,
             params string[] namespaceUris)
-            : base(server, configuration, namespaceUris)
+            : base(server.AsNodeProviderContext(), configuration, namespaceUris)
         {
         }
 
@@ -102,7 +102,7 @@ namespace Opc.Ua.Server
             ApplicationConfiguration configuration,
             ILogger logger,
             params string[] namespaceUris)
-            : base(server, configuration, logger, namespaceUris)
+            : base(server.AsNodeProviderContext(), configuration, logger, namespaceUris)
         {
         }
 
@@ -118,7 +118,7 @@ namespace Opc.Ua.Server
             ApplicationConfiguration configuration,
             bool useSamplingGroups,
             params string[] namespaceUris)
-            : base(server, configuration, ToSamplingPolicy(useSamplingGroups), namespaceUris)
+            : base(server.AsNodeProviderContext(), configuration, ToSamplingPolicy(useSamplingGroups), namespaceUris)
         {
         }
 
@@ -136,7 +136,7 @@ namespace Opc.Ua.Server
             bool useSamplingGroups,
             ILogger logger,
             params string[] namespaceUris)
-            : base(server, configuration, ToSamplingPolicy(useSamplingGroups), logger, namespaceUris)
+            : base(server.AsNodeProviderContext(), configuration, ToSamplingPolicy(useSamplingGroups), logger, namespaceUris)
         {
         }
 
@@ -149,6 +149,13 @@ namespace Opc.Ua.Server
         {
             return useSamplingGroups ? ValueSamplingPolicy.Always : ValueSamplingPolicy.Never;
         }
+
+        /// <summary>
+        /// The server the node manager runs in.
+        /// </summary>
+        [Obsolete(MigrationShim.Removed + "Use Context, the INodeProviderContext of the node manager." +
+            MigrationShim.NodeManagerGuide)]
+        public new IServerInternal Server => base.Server;
 
         /// <summary>
         /// The lock the 2.0.3 subclasses take around their own state.

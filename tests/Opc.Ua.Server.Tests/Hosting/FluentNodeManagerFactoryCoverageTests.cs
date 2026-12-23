@@ -84,7 +84,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             var factory = new FluentNodeManagerFactory(TestNamespaceUri, _ => { });
 
             IAsyncNodeManager manager = await factory.CreateAsync(
-                mockServer.Object,
+                mockServer.Object.AsNodeProviderContext(),
                 new ApplicationConfiguration(),
                 CancellationToken.None)
                 .ConfigureAwait(false);
@@ -105,7 +105,7 @@ namespace Opc.Ua.Server.Tests.Hosting
                 _ => buildCalled = true);
 
             IAsyncNodeManager manager = await factory.CreateAsync(
-                mockServer.Object,
+                mockServer.Object.AsNodeProviderContext(),
                 new ApplicationConfiguration(),
                 CancellationToken.None)
                 .ConfigureAwait(false);
@@ -125,7 +125,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             var factory = new FluentNodeManagerFactory(TestNamespaceUri, _ => { });
 
             IAsyncNodeManager manager = await factory.CreateAsync(
-                mockServer.Object,
+                mockServer.Object.AsNodeProviderContext(),
                 new ApplicationConfiguration(),
                 CancellationToken.None)
                 .ConfigureAwait(false);
@@ -156,7 +156,7 @@ namespace Opc.Ua.Server.Tests.Hosting
                 "ReferenceServer");
 
             IAsyncNodeManager manager = await factory.CreateAsync(
-                mockServer.Object,
+                mockServer.Object.AsNodeProviderContext(),
                 new ApplicationConfiguration(),
                 CancellationToken.None)
                 .ConfigureAwait(false);
@@ -196,7 +196,7 @@ namespace Opc.Ua.Server.Tests.Hosting
                     .Node.NodeId);
 
             IAsyncNodeManager manager = await factory.CreateAsync(
-                mockServer.Object,
+                mockServer.Object.AsNodeProviderContext(),
                 new ApplicationConfiguration(),
                 CancellationToken.None)
                 .ConfigureAwait(false);
@@ -370,7 +370,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             IAsyncNodeManagerFactory factory = registration.AsyncFactory!;
             Mock<IServerInternal> mockServer = BuildMockServer(referenceNamespaceUri);
             IAsyncNodeManager manager = await factory.CreateAsync(
-                mockServer.Object,
+                mockServer.Object.AsNodeProviderContext(),
                 new ApplicationConfiguration(),
                 CancellationToken.None)
                 .ConfigureAwait(false);

@@ -53,7 +53,7 @@ namespace Opc.Ua.Server.Tests.Alarms
         public const string NamespaceUri = "urn:test:alarm-evaluation";
 
         public AlarmTestManager(FakeTimeProvider clock)
-            : base(CreateServer(clock), NamespaceUri)
+            : base(CreateServer(clock).AsNodeProviderContext(), NamespaceUri)
         {
             Clock = clock;
             Root = new BaseObjectState(null)

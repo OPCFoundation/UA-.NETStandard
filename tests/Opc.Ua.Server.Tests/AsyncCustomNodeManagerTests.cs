@@ -11149,7 +11149,7 @@ namespace Opc.Ua.Server.Tests
            ApplicationConfiguration configuration,
            ILogger logger,
            params string[] namespaceUris)
-           : base(server, configuration, logger, namespaceUris)
+           : base(server.AsNodeProviderContext(), configuration, logger, namespaceUris)
         {
             m_testServer = server;
         }
@@ -11163,7 +11163,12 @@ namespace Opc.Ua.Server.Tests
            bool useSamplingGroups,
            ILogger logger,
            params string[] namespaceUris)
-           : base(server, configuration, useSamplingGroups ? ValueSamplingPolicy.Always : ValueSamplingPolicy.Never, logger, namespaceUris)
+           : base(
+               server.AsNodeProviderContext(),
+               configuration,
+               useSamplingGroups ? ValueSamplingPolicy.Always : ValueSamplingPolicy.Never,
+               logger,
+               namespaceUris)
         {
             m_testServer = server;
         }
@@ -11177,7 +11182,7 @@ namespace Opc.Ua.Server.Tests
            ValueSamplingPolicy samplingPolicy,
            ILogger logger,
            params string[] namespaceUris)
-           : base(server, configuration, samplingPolicy, logger, namespaceUris)
+           : base(server.AsNodeProviderContext(), configuration, samplingPolicy, logger, namespaceUris)
         {
             m_testServer = server;
         }
@@ -11190,7 +11195,7 @@ namespace Opc.Ua.Server.Tests
            ApplicationConfiguration configuration,
            bool useSamplingGroups,
            params string[] namespaceUris)
-           : base(server, configuration, useSamplingGroups ? ValueSamplingPolicy.Always : ValueSamplingPolicy.Never, namespaceUris)
+           : base(server.AsNodeProviderContext(), configuration, useSamplingGroups ? ValueSamplingPolicy.Always : ValueSamplingPolicy.Never, namespaceUris)
         {
             m_testServer = server;
         }

@@ -263,7 +263,7 @@ namespace Opc.Ua.Pumps.Server
         private bool HasServerProfiles(ArrayOf<string> requiredProfiles)
         {
             BaseVariableState? profileArray =
-                m_runtime.Manager.Server.ServerObject.ServerCapabilities?.ServerProfileArray;
+                m_runtime.Manager.Context.ServerObject.ServerCapabilities?.ServerProfileArray;
             if (profileArray is null ||
                 !profileArray.Value.TryGetValue(out ArrayOf<string> advertisedProfiles) ||
                 advertisedProfiles.IsNull)
@@ -400,7 +400,7 @@ namespace Opc.Ua.Pumps.Server
                 (variable.AccessLevel & AccessLevels.HistoryRead) != 0 &&
                 m_runtime.SystemContext.TypeTable.IsTypeOf(
                     variable.TypeDefinitionId, Opc.Ua.VariableTypeIds.BaseAnalogType) &&
-                m_runtime.Manager.Server is IHistorianRegistryProvider registry &&
+                m_runtime.Manager.Context.Services.GetService<IHistorianRegistryProvider>() is { } registry &&
                 registry.HistorianRegistry.Resolve(variable.NodeId) is IHistorianDataProvider;
         }
 
