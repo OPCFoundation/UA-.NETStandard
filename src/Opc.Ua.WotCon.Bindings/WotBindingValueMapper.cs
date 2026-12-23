@@ -161,6 +161,24 @@ namespace Opc.Ua.WotCon.Bindings
                 translated = Variant.Null;
                 return false;
             }
+            using var decoder = new JsonDecoder(GetPortableText(value, source), target, new JsonDecoderOptions
+            {
+                ParseStrict = true,
+                UpdateNamespaceTable = false
+            });
+            translated = decoder.ReadVariant("Value");
+            return true;
+        }
+
+        /// <summary>
+        /// Gets a text that names the namespaces and servers of a value by their URIs. It does not
+        /// depend on the tables of the source, so equal texts mean equal values.
+        /// </summary>
+        /// <exception cref="ServiceResultException">The text exceeds the limits of the source.</exception>
+        /// <param name="value">The value, which is valid in its source context.</param>
+        /// <param name="source">The context the value was received in.</param>
+        internal static string GetPortableText(in Variant value, IServiceMessageContext source)
+        {
             using var encoder = new JsonEncoder(source, s_encoding);
             encoder.WriteVariant("Value", value);
             string encoded = encoder.CloseAndReturnText();
@@ -168,13 +186,7 @@ namespace Opc.Ua.WotCon.Bindings
             {
                 throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded);
             }
-            using var decoder = new JsonDecoder(encoded, target, new JsonDecoderOptions
-            {
-                ParseStrict = true,
-                UpdateNamespaceTable = false
-            });
-            translated = decoder.ReadVariant("Value");
-            return true;
+            return encoded;
         }
 
         /// <summary>

@@ -319,34 +319,97 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         }
 
         /// <summary>
-        /// Verifies that the events of a source with many namespaces do not each keep a copy of them.
+        /// Verifies that a replay is recognized when a field names a server the local server does not
+        /// know, although the tables of the source changed meanwhile.
+        /// </summary>
+        /// <param name="absolute">Whether the field names its namespace by its URI.</param>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ReplayWithUnknownServerIsRecognizedAsync(bool absolute)
+        {
+            await using var h = new EventHarness(new EventIdentityAdmissionOptions(), declarations: 1, maxRoutes: 8);
+            Assert.That(await ProjectAsync(["urn:device:known"], absolute).ConfigureAwait(false), Is.Not.Null);
+
+            BaseEventState? replay = await ProjectAsync(
+                ["urn:device:known", "urn:device:unused"], absolute).ConfigureAwait(false);
+            BaseEventState? otherForm = await ProjectAsync(["urn:device:known"], !absolute).ConfigureAwait(false);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(replay, Is.Null);
+                Assert.That(otherForm, Is.Null);
+                Assert.That(h.Bindings[0].IsFaulted, Is.False);
+            }
+
+            ValueTask<BaseEventState?> ProjectAsync(string[] namespaces, bool uri)
+            {
+                ServiceMessageContext source = CreateContext(namespaces);
+                source.ServerUris = new StringTable(["urn:device", "urn:device:remote"]);
+                var node = new Variant(uri
+                    ? new ExpandedNodeId("Node", 0, "urn:device:known", 1) : new ExpandedNodeId("Node", 1, null, 1));
+                return h.Bindings[0].ProjectAsync(
+                    h.CreateNotification(1, node).WithContext(source), CancellationToken.None);
+            }
+        }
+
+        /// <summary>
+        /// Verifies that the events of a source with many namespaces keep only those they use, also
+        /// when other namespaces of the source change with every event.
         /// </summary>
         [Test]
         [NonParallelizable]
-        public async Task RetainedEventsShareTheNamespacesOfTheirSourceAsync()
+        public async Task RetainedEventsKeepOnlyTheNamespacesTheyUseAsync()
         {
             const int count = 200;
             await using var h = new EventHarness(
                 new EventIdentityAdmissionOptions(), declarations: 1, maxRoutes: count);
-            var namespaces = new string[10_000];
-            for (int i = 0; i < namespaces.Length; i++)
-            {
-                namespaces[i] = "urn:device:" + i;
-            }
+            string[] namespaces = CreateNamespaces();
             long before = GC.GetTotalMemory(forceFullCollection: true);
             for (int i = 0; i < count; i++)
             {
+                string[] changed = [.. namespaces];
+                changed[^1] = "urn:device:changed:" + i;
                 await h.Bindings[0].ProjectAsync(
-                    h.CreateNotification(i, new Variant(new NodeId("Source", 1)), namespaces),
+                    h.CreateNotification(i, new Variant(new NodeId("Source", 1)), changed),
                     CancellationToken.None).ConfigureAwait(false);
             }
 
             long retained = GC.GetTotalMemory(forceFullCollection: true) - before;
 
             TestContext.Out.WriteLine("Retained {0} bytes.", retained);
-            // with one copy for all events this is below 1 MB, with separate copies above 16 MB.
+            // with a copy of the tables for each event this is above 16 MB.
             Assert.That(retained, Is.LessThan(8_000_000));
             GC.KeepAlive(namespaces);
+        }
+
+        /// <summary>
+        /// Verifies that an event does not copy the namespaces of its source.
+        /// </summary>
+        [Test]
+        public async Task EventsDoNotCopyTheNamespacesOfTheirSourceAsync()
+        {
+            const int count = 50;
+            await using var h = new EventHarness(new EventIdentityAdmissionOptions(), declarations: 1, maxRoutes: count);
+            ServiceMessageContext source = CreateContext(CreateNamespaces());
+            var notifications = new List<WotNotification>();
+            for (int i = 0; i < count; i++)
+            {
+                notifications.Add(
+                    h.CreateNotification(i, new Variant(new NodeId("Source", 1))).WithContext(source));
+            }
+            int thread = Environment.CurrentManagedThreadId;
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            foreach (WotNotification notification in notifications)
+            {
+                await h.Bindings[0].ProjectAsync(notification, CancellationToken.None).ConfigureAwait(false);
+            }
+
+            long perEvent = (GC.GetAllocatedBytesForCurrentThread() - before) / count;
+
+            TestContext.Out.WriteLine("Allocated {0} bytes for each event.", perEvent);
+            Assert.That(Environment.CurrentManagedThreadId, Is.EqualTo(thread), "The events complete at once.");
+            // one copy of the namespaces has 80 KB.
+            Assert.That(perEvent, Is.LessThan(70_000));
         }
 
         /// <summary>
@@ -378,6 +441,23 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             native.Initialize(h.Context, h.Bindings[0].Notifier, EventSeverity.Medium, new LocalizedText("Native"));
 
             Assert.That(() => h.EventManager.AdmitEvent(h.Context, native), Throws.Nothing);
+        }
+
+        private static string[] CreateNamespaces()
+        {
+            var namespaces = new string[10_000];
+            for (int i = 0; i < namespaces.Length; i++)
+            {
+                namespaces[i] = "urn:device:" + i;
+            }
+            return namespaces;
+        }
+
+        private static ServiceMessageContext CreateContext(string[] namespaces)
+        {
+            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            context.NamespaceUris = new NamespaceTable([Ua.Namespaces.OpcUa, .. namespaces]);
+            return context;
         }
 
         private static WotAddressingDescriptor CreateAddressing(string place, string declared)

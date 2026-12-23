@@ -561,7 +561,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         ? new NamespaceTable() : new NamespaceTable(notification.NamespaceUris.Span.ToArray())
                 };
             ArrayOf<DataValue> sourceFields = CaptureFields(
-                notification, sourceContext, out UnresolvedFields? unresolved);
+                notification, sourceContext, out Dictionary<int, SourceField>? unresolved);
             DateTimeUtc now = m_timeProvider.GetUtcNow().UtcDateTime;
             if (!originalEventId.IsEmpty && m_sourceEventIds.TryGetValue(originalEventId, out ByteString retainedId))
             {
@@ -779,7 +779,9 @@ namespace Opc.Ua.WotCon.Server.Materialization
         }
 
         private ArrayOf<DataValue> CaptureFields(
-            WotNotification notification, IServiceMessageContext sourceContext, out UnresolvedFields? unresolved)
+            WotNotification notification,
+            IServiceMessageContext sourceContext,
+            out Dictionary<int, SourceField>? unresolved)
         {
             unresolved = null;
             var result = new DataValue[m_fields.Count];
@@ -793,8 +795,10 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 result[index] = MapField(value, sourceContext, out bool resolved);
                 if (!resolved)
                 {
-                    unresolved ??= new UnresolvedFields(CopySourceTables(sourceContext));
-                    unresolved.Values.Add(index, value);
+                    unresolved ??= [];
+                    unresolved.Add(index, new SourceField(
+                        WotBindingValueMapper.GetPortableText(value.WrappedValue, sourceContext),
+                        value.WrappedValue.TypeInfo, value.StatusCode, value.SourceTimestamp));
                 }
             }
             return result;
@@ -846,27 +850,30 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 }
                 DataValue left = previous[index];
                 DataValue right = current[index];
+                TypeInfo type = left.WrappedValue.TypeInfo;
+                StatusCode status = left.StatusCode;
+                DateTimeUtc sourceTimestamp = left.SourceTimestamp;
                 bool sameValue;
-                if (origin.Unresolved is { } unresolved && unresolved.Values.TryGetValue(index, out DataValue source))
+                if (origin.Unresolved is { } unresolved && unresolved.TryGetValue(index, out SourceField? source))
                 {
                     // compare what the source sent: this server can know the namespace meanwhile.
-                    left = source;
                     _ = notification.Data.TryGetValue(field.MemberPath, out right);
-                    sameValue = unresolved.IsSameValue(left.WrappedValue, right.WrappedValue, sourceContext);
+                    (string value, type, status, sourceTimestamp) = source;
+                    sameValue = value == WotBindingValueMapper.GetPortableText(right.WrappedValue, sourceContext);
                 }
                 else
                 {
                     sameValue = left.WrappedValue.Equals(right.WrappedValue);
                 }
-                if (!left.StatusCode.Equals(right.StatusCode, StatusCodeComparison.AllBits) ||
-                    left.SourceTimestamp != right.SourceTimestamp)
+                if (!status.Equals(right.StatusCode, StatusCodeComparison.AllBits) ||
+                    sourceTimestamp != right.SourceTimestamp)
                 {
                     return false;
                 }
                 if (!sameValue)
                 {
                     if (refreshableFields.Count != m_fields.Count || !refreshableFields[index] ||
-                        left.WrappedValue.TypeInfo != right.WrappedValue.TypeInfo)
+                        type != right.WrappedValue.TypeInfo)
                     {
                         return false;
                     }
@@ -1265,7 +1272,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             /// <summary>
             /// Gets the fields that this server could not translate, as the source sent them.
             /// </summary>
-            public UnresolvedFields? Unresolved { get; init; }
+            public IReadOnlyDictionary<int, SourceField>? Unresolved { get; init; }
 
             /// <summary>
             /// Gets or sets the is retained refresh for <c>PreparedOccurrence</c>.
