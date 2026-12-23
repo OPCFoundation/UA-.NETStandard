@@ -403,6 +403,24 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(harness.BobEvents.ToArray(), Is.EqualTo(s_moved));
         }
 
+        /// <summary>
+        /// A registration chosen among several roots queues the event only while the roots'
+        /// restrictions are those it was chosen by: when the other root becomes stricter
+        /// before the event is queued (such as during the awaited role check), the event is
+        /// not queued through the chosen one.
+        /// </summary>
+        [Test]
+        public async Task RootRestrictionChangeAfterTheChoiceDropsTheEventAsync([Values] bool changed)
+        {
+            await using var harness = new EventHarness(EntryPoint.EventManagerUnbound);
+            await harness.InitializeAsync().ConfigureAwait(false);
+            harness.UseMixedRootRegistrations(encryptedDefault: false);
+
+            await harness.DeliverAfterOtherRootChangeAsync("registered", changed).ConfigureAwait(false);
+
+            Assert.That(harness.AliceEvents.ToArray(), Is.EqualTo(changed ? Array.Empty<string>() : s_registered));
+        }
+
         private static readonly string[] s_moved = ["moved"];
         private static readonly string[] s_revoked = ["revoked"];
         private static readonly string[] s_registered = ["registered"];
@@ -820,6 +838,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     AccessRestrictions = AccessRestrictionType.None
                 };
                 m_nodes.AddRefreshRoot(open);
+                m_open = open;
                 m_condition!.EventNotifier = EventNotifiers.SubscribeToEvents;
                 foreach ((_, Mock<IEventMonitoredItem> unbound) in m_receivers)
                 {
@@ -827,6 +846,29 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     m_nodes.RegisterEventItem(m_condition, unbound.Object);
                 }
                 m_useBound = false;
+            }
+
+            /// <summary>
+            /// Chooses Alice's root registration, requires encryption on the other root when
+            /// <paramref name="change"/> is set, then delivers through the chosen one.
+            /// </summary>
+            public async ValueTask DeliverAfterOtherRootChangeAsync(string message, bool change)
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                IEventMonitoredItem alice = m_receivers[0].Unbound.Object;
+                (MonitoredNode2? chosen, bool ambiguous, RootRestrictionSnapshot? roots) =
+                    await m_nodes.FindRootEventNotifierAsync(alice, timeout.Token).ConfigureAwait(false);
+                Assert.That(ambiguous, Is.False);
+                Assert.That(chosen, Is.Not.Null);
+                Assert.That(roots, Is.Not.Null);
+                if (change)
+                {
+                    NodeState other = ReferenceEquals(chosen!.Node, m_open) ? m_condition! : m_open!;
+                    other.AccessRestrictions = AccessRestrictionType.EncryptionRequired;
+                }
+                await chosen!.DeliverEventAsync(
+                    CreateEvent(message, false), alice, EventDeliveryAdmission.ForRoots(roots!), timeout.Token)
+                    .ConfigureAwait(false);
             }
 
             /// <summary>
@@ -1080,6 +1122,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             private readonly ApplicationConfiguration m_configuration;
             private RefreshNodeManager? m_other;
             private Func<Task>? m_afterAliceRoleCheck;
+            private BaseObjectState? m_open;
             private EntryPoint m_entryPoint;
             private bool m_useBound = true;
             private ConditionState? m_condition;

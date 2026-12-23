@@ -9601,9 +9601,12 @@ namespace Opc.Ua.Server
         /// every effective access restriction of the others. A notifier without its own
         /// AccessRestrictions has the DefaultAccessRestrictions of its namespace, read with the
         /// subscriber context the delivery check uses. <c>Ambiguous</c> is set when no registration covers
-        /// all restrictions, or when the namespace defaults cannot be read.
+        /// all restrictions, or when the namespace defaults cannot be read. A registration
+        /// chosen among several comes with the root restrictions it was chosen by, which must
+        /// still hold when the event is queued.
         /// </summary>
-        internal async ValueTask<(MonitoredNode2? Registration, bool Ambiguous)> FindRootEventNotifierAsync(
+        internal async ValueTask<(MonitoredNode2? Registration, bool Ambiguous, RootRestrictionSnapshot? Roots)>
+            FindRootEventNotifierAsync(
             IEventMonitoredItem monitoredItem,
             CancellationToken cancellationToken)
         {
@@ -9617,12 +9620,18 @@ namespace Opc.Ua.Server
             }
             if (registrations == null)
             {
-                return (null, false);
+                return (null, false, null);
             }
             if (registrations.Count == 1)
             {
-                return (registrations[0], false);
+                return (registrations[0], false, null);
             }
+            var nodes = new NodeState[registrations.Count];
+            for (int ii = 0; ii < nodes.Length; ii++)
+            {
+                nodes[ii] = registrations[ii].Node;
+            }
+            var snapshot = new RootRestrictionSnapshot(nodes);
             var effective = new AccessRestrictionType[registrations.Count];
             AccessRestrictionType all = AccessRestrictionType.None;
             OperationContext? operationContext = null;
@@ -9646,7 +9655,7 @@ namespace Opc.Ua.Server
                             Server, systemContext, node.NodeId.NamespaceIndex, cancellationToken).ConfigureAwait(false);
                         if (ServiceResult.IsBad(defaults.Status))
                         {
-                            return (null, true);
+                            return (null, true, null);
                         }
                         effective[ii] = defaults.DefaultAccessRestrictions;
                     }
@@ -9661,10 +9670,10 @@ namespace Opc.Ua.Server
             {
                 if (effective[ii] == all)
                 {
-                    return (registrations[ii], false);
+                    return (registrations[ii], false, snapshot);
                 }
             }
-            return (null, true);
+            return (null, true, null);
         }
 
         /// <summary>

@@ -23,6 +23,12 @@ namespace Opc.Ua.Server
         {
             Session = session;
             Authorization = authorization;
+            BindsRequest = true;
+        }
+
+        private EventDeliveryAdmission(RootRestrictionSnapshot roots)
+        {
+            Roots = roots;
         }
 
         /// <summary>
@@ -33,11 +39,77 @@ namespace Opc.Ua.Server
             return new EventDeliveryAdmission(context.Session, context.NotificationAuthorization);
         }
 
+        /// <summary>
+        /// An admission bound to no request that holds only while the root notifier
+        /// restrictions <paramref name="roots"/> a registration was chosen by are unchanged.
+        /// </summary>
+        public static EventDeliveryAdmission ForRoots(RootRestrictionSnapshot roots)
+        {
+            return new EventDeliveryAdmission(roots);
+        }
+
         /// <summary>The session of the request.</summary>
         public ISession? Session { get; }
 
         /// <summary>The authorization epoch of the request.</summary>
         public NotificationAuthorization? Authorization { get; }
+
+        /// <summary>Whether the admission is bound to the session and epoch of a request.</summary>
+        public bool BindsRequest { get; }
+
+        /// <summary>
+        /// The root notifier restrictions the delivering registration was chosen by, if it
+        /// was chosen among several.
+        /// </summary>
+        public RootRestrictionSnapshot? Roots { get; }
+    }
+
+    /// <summary>
+    /// The access restrictions of the root notifiers an all-events registration was chosen
+    /// among, and the generation of the namespace defaults, when it was chosen. A change of
+    /// either after the choice (for example during the awaited role check) can make another
+    /// root the stricter one, so an event is then not queued through the chosen one.
+    /// </summary>
+    internal sealed class RootRestrictionSnapshot
+    {
+        /// <summary>
+        /// Captures the current restrictions of <paramref name="roots"/>. Taken before the
+        /// namespace defaults are read, so a change while they are read is seen.
+        /// </summary>
+        public RootRestrictionSnapshot(IReadOnlyList<NodeState> roots)
+        {
+            m_generation = NamespaceDefaultPermissionReader.Generation;
+            m_roots = new NodeState[roots.Count];
+            m_restrictions = new AccessRestrictionType?[roots.Count];
+            for (int ii = 0; ii < roots.Count; ii++)
+            {
+                m_roots[ii] = roots[ii];
+                m_restrictions[ii] = roots[ii].AccessRestrictions;
+            }
+        }
+
+        /// <summary>
+        /// Whether no root's AccessRestrictions and no namespace default changed since capture.
+        /// </summary>
+        public bool IsCurrent()
+        {
+            if (NamespaceDefaultPermissionReader.Generation != m_generation)
+            {
+                return false;
+            }
+            for (int ii = 0; ii < m_roots.Length; ii++)
+            {
+                if (m_roots[ii].AccessRestrictions != m_restrictions[ii])
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private readonly NodeState[] m_roots;
+        private readonly AccessRestrictionType?[] m_restrictions;
+        private readonly long m_generation;
     }
 
     /// <summary>
@@ -101,6 +173,7 @@ namespace Opc.Ua.Server
         /// the authorization must still be current: a receiver that is not an
         /// <see cref="EventMonitoredItem"/> has no admission check of its own when queuing, so
         /// a revocation during the permission check must not let a stale approval through.
+        /// An admission that holds root restrictions also requires them to be unchanged.
         /// </summary>
         public static bool TryAdmit(
             EventDeliveryAdmission? admission,
@@ -109,7 +182,13 @@ namespace Opc.Ua.Server
             out ISession? admittedSession,
             out NotificationAuthorization? admittedAuthorization)
         {
-            if (admission == null)
+            if (admission?.Roots is { } roots && !roots.IsCurrent())
+            {
+                admittedSession = null;
+                admittedAuthorization = null;
+                return false;
+            }
+            if (admission is not { BindsRequest: true })
             {
                 admittedSession = session;
                 admittedAuthorization = authorization;
@@ -159,9 +238,10 @@ namespace Opc.Ua.Server
                 {
                     continue;
                 }
-                (MonitoredNode2? current, bool denied) = await ResolveNotifierAsync(
+                (MonitoredNode2? current, bool denied, RootRestrictionSnapshot? roots) = await ResolveNotifierAsync(
                     monitoredItem, nodeManager, cancellationToken).ConfigureAwait(false);
-                if (current == null || denied || (notifier != null && !ReferenceEquals(current, notifier)))
+                if (current == null || denied || roots != null ||
+                    (notifier != null && !ReferenceEquals(current, notifier)))
                 {
                     single = false;
                     break;
@@ -188,10 +268,18 @@ namespace Opc.Ua.Server
                 {
                     continue;
                 }
-                (MonitoredNode2? current, bool denied) = await ResolveNotifierAsync(
+                (MonitoredNode2? current, bool denied, RootRestrictionSnapshot? roots) = await ResolveNotifierAsync(
                     monitoredItem, nodeManager, cancellationToken).ConfigureAwait(false);
                 if (denied)
                 {
+                    continue;
+                }
+                if (current != null && roots != null)
+                {
+                    // chosen among several roots: queued only while their restrictions hold.
+                    await current.DeliverEventAsync(
+                        e, monitoredItem, EventDeliveryAdmission.ForRoots(roots), cancellationToken)
+                        .ConfigureAwait(false);
                     continue;
                 }
                 if (current == null)
@@ -258,26 +346,28 @@ namespace Opc.Ua.Server
         /// <c>Denied</c> is set when the item is registered on several root notifiers and none
         /// of them has every effective access restriction (namespace defaults included) of the
         /// others: the event is then not delivered rather than checked against the weaker
-        /// restrictions.
+        /// restrictions. <c>Roots</c> holds the restrictions a registration chosen among
+        /// several roots was chosen by.
         /// </summary>
-        private static async ValueTask<(MonitoredNode2? Notifier, bool Denied)> ResolveNotifierAsync(
+        private static async ValueTask<(MonitoredNode2? Notifier, bool Denied, RootRestrictionSnapshot? Roots)>
+            ResolveNotifierAsync(
             IEventMonitoredItem monitoredItem,
             IAsyncNodeManager? sourceManager,
             CancellationToken cancellationToken)
         {
             if (monitoredItem.ManagerHandle?.MonitoredNode is { } linked)
             {
-                return (linked, false);
+                return (linked, false, null);
             }
             var source = sourceManager as AsyncCustomNodeManager;
             if (source != null && monitoredItem.NodeId == ObjectIds.Server)
             {
-                (MonitoredNode2? root, bool ambiguous) = await source
+                (MonitoredNode2? root, bool ambiguous, RootRestrictionSnapshot? roots) = await source
                     .FindRootEventNotifierAsync(monitoredItem, cancellationToken)
                     .ConfigureAwait(false);
                 if (root != null || ambiguous)
                 {
-                    return (root, ambiguous);
+                    return (root, ambiguous, roots);
                 }
             }
             var owner = monitoredItem.NodeManager as AsyncCustomNodeManager;
@@ -286,7 +376,7 @@ namespace Opc.Ua.Server
             {
                 registered = source.FindEventNotifier(monitoredItem.NodeId, monitoredItem.Id);
             }
-            return (registered, false);
+            return (registered, false, null);
         }
 
         /// <summary>
