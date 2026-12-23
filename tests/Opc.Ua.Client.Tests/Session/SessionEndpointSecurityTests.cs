@@ -77,6 +77,44 @@ namespace Opc.Ua.Client.Tests
             VerifyNothingSent(session);
         }
 
+        /// <summary>
+        /// The mismatch is reported as such for every spelling of the None
+        /// policy, not as a missing certificate for an unknown policy.
+        /// </summary>
+        [Test]
+        public async Task OpenRejectsEveryNonePolicyFormBeforeLoadingCertificateAsync(
+            [Values(null, "", "None", SecurityPolicies.None)] string? policy,
+            [Values(MessageSecurityMode.Sign, MessageSecurityMode.SignAndEncrypt)] MessageSecurityMode mode)
+        {
+            using SessionMock session = CreateSession(kTcpUrl, mode, true);
+            session.ConfiguredEndpoint.Description.SecurityPolicyUri = policy;
+
+            ServiceResultException exception = await OpenAsync(session, UserTokenType.Anonymous)
+                .ConfigureAwait(false);
+
+            Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadSecurityChecksFailed));
+            Assert.That(exception.Message, Does.Contain("security policy other than None"));
+            VerifyNothingSent(session);
+        }
+
+        [Test]
+        public async Task ReconnectRejectsEveryNonePolicyFormBeforeLoadingCertificateAsync(
+            [Values(null, "", "None", SecurityPolicies.None)] string? policy,
+            [Values(MessageSecurityMode.Sign, MessageSecurityMode.SignAndEncrypt)] MessageSecurityMode mode)
+        {
+            using SessionMock session = CreateSession(kTcpUrl, mode, true);
+            session.ConfiguredEndpoint.Description.SecurityPolicyUri = policy;
+            session.SetConnected();
+
+            ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await session.ReconnectAsync(null, null, CancellationToken.None)
+                    .ConfigureAwait(false)).ConfigureAwait(false))!;
+
+            Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadSecurityChecksFailed));
+            Assert.That(exception.Message, Does.Contain("security policy other than None"));
+            VerifyNothingSent(session);
+        }
+
         [Test]
         public async Task UpdateSessionRejectsMismatchBeforeActivationAsync(
             [Values(UserTokenType.Anonymous, UserTokenType.UserName, UserTokenType.IssuedToken)]

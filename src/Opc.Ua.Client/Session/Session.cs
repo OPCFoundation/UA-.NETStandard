@@ -4835,7 +4835,6 @@ namespace Opc.Ua.Client
                 string securityPolicyUri = m_endpoint.Description.SecurityPolicyUri ?? SecurityPolicies.None;
                 SecurityPolicyInfo? securityPolicy = m_securityPolicies.GetInfo(securityPolicyUri);
                 EndpointDescription endpoint = m_endpoint.Description;
-                MessageSecurityRules.ThrowIfMismatch(endpoint.SecurityMode, securityPolicyUri);
 
                 // check that the user identity is supported by the endpoint. The
                 // stored token policy is the normalized URI, so prefer the policy
@@ -6654,11 +6653,6 @@ namespace Opc.Ua.Client
 
             securityPolicyUri = m_endpoint.Description.SecurityPolicyUri ?? SecurityPolicies.None;
 
-            // the mode must not promise security that the policy does not provide.
-            MessageSecurityRules.ThrowIfMismatch(
-                m_endpoint.Description.SecurityMode,
-                securityPolicyUri);
-
             // catch security policies which are not supported by core
             if (m_securityPolicies.GetDisplayName(securityPolicyUri) == null)
             {
@@ -7383,6 +7377,12 @@ namespace Opc.Ua.Client
             CancellationToken ct,
             bool throwIfConfigurationChangedFromLastLoad = false)
         {
+            // reject before loading: a None policy given as "" or "None" would otherwise
+            // fail with a misleading certificate configuration error.
+            MessageSecurityRules.ThrowIfMismatch(
+                endpoint.Description.SecurityMode,
+                endpoint.Description.SecurityPolicyUri);
+
             endpoint.Description.SecurityPolicyUri ??= SecurityPolicies.None;
             if (endpoint.Description.SecurityPolicyUri == SecurityPolicies.None)
             {
