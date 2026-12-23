@@ -1906,6 +1906,10 @@ horizon update that assigns `Retry` to a step whose intent type does not adverti
 For an admitted step, only a `Retriable` outcome starts a new attempt. The server fixes the retry
 limit before the first attempt; a `Failed` outcome ends the mission without retrying.
 
+In a mission graph, the entry is the lowest-sequence step and cannot be a transition or recovery
+target. A `Fallback` or `Compensate` target must declare `Abort`, have a single owner and have no
+normal incoming transition. The server rejects cycles formed by normal and recovery edges together.
+
 Where a step has outgoing transitions and none of their conditions holds, the mission terminates `Failed` with
 `NoTransition` (`IntentFailureEnum` value 20). The same outcome is reported if the selected transition target no
 longer resolves to a step of the mission, rather than reporting success while leaving requested work unexecuted.

@@ -489,24 +489,14 @@ namespace Opc.Ua.Robotics.Tests
             });
         }
 
-        [TestCaseSource(nameof(RevisitedErrorPolicies))]
-        public async Task RevisitedFallbackOrCompensationStepUsesNextStableAttemptIdentity(
-            ErrorPolicyEnum policy,
-            ExecutionStateEnum expectedState)
+        [TestCase(ErrorPolicyEnum.Fallback)]
+        [TestCase(ErrorPolicyEnum.Compensate)]
+        public void RecoveryTargetsCannotDeclareTheirOwnRecovery(ErrorPolicyEnum policy)
         {
             m_host = NewHost(Options());
-            var executed = new List<string>();
-            m_executor.OnExecute = execution => executed.Add(execution.IntentId);
-            m_executor.OutcomeFunc = execution => execution.IntentId switch
-            {
-                "root" => IntentOutcome.Fail(IntentFailureEnum.Other, "root fault"),
-                "recovery" => IntentOutcome.Fail(IntentFailureEnum.Other, "revisit recovery"),
-                _ => IntentOutcome.Success
-            };
-
             MissionAdmission admission = m_host.SubmitMission(m_context, null, new MissionDataType
             {
-                MissionId = "revisit",
+                MissionId = "nested-recovery",
                 Steps =
                 [
                     new MissionStepDataType
@@ -524,35 +514,24 @@ namespace Opc.Ua.Robotics.Tests
                         SequenceId = 2,
                         Released = true,
                         ErrorPolicy = policy,
-                        FallbackStepId = "recovery",
+                        FallbackStepId = "nested",
                         Intent = MoveWithId("recovery")
+                    },
+                    new MissionStepDataType
+                    {
+                        StepId = "nested",
+                        SequenceId = 3,
+                        Released = true,
+                        Intent = MoveWithId("nested")
                     }
                 ]
             });
 
-            Assert.That(admission.Accepted, Is.True);
-            await WaitForCompletion(admission.Operation).ConfigureAwait(false);
-
-            MissionObjectState? node = FindMissionNode(admission.Operation);
-            MissionDataType mission = node!.Mission?.Value is MissionDataType missionData
-                ? missionData
-                : new MissionDataType();
-            MissionStepDataType recovery = mission.Steps[1];
-            ExecutionStateEnum missionState = node.ExecutionState?.Value is ExecutionStateEnum stateValue
-                ? stateValue
-                : ExecutionStateEnum.Accepted;
-
             Assert.Multiple(() =>
             {
-                Assert.That(executed, Is.EqualTo(["root", "recovery", "recovery#attempt-2"]));
-                Assert.That(recovery.Intent!.IntentId, Is.EqualTo("recovery#attempt-2"));
-                Assert.That(recovery.Operation.IsNull, Is.False);
-                Assert.That(recovery.Status, Is.EqualTo(expectedState));
-                Assert.That(
-                    missionState,
-                    Is.EqualTo(policy == ErrorPolicyEnum.Compensate
-                        ? ExecutionStateEnum.Failed
-                        : ExecutionStateEnum.Succeeded));
+                Assert.That(admission.Accepted, Is.False);
+                Assert.That(admission.Failure, Is.EqualTo(IntentFailureEnum.ParameterInvalid));
+                Assert.That(admission.Operation.IsNull, Is.True);
             });
         }
 
@@ -1337,16 +1316,6 @@ namespace Opc.Ua.Robotics.Tests
                 await Task.Delay(10).ConfigureAwait(false);
             }
             Assert.Fail("Mission did not reach terminal state within 2 seconds");
-        }
-
-        private static IEnumerable<TestCaseData> RevisitedErrorPolicies()
-        {
-            yield return new TestCaseData(
-                ErrorPolicyEnum.Fallback,
-                ExecutionStateEnum.Succeeded);
-            yield return new TestCaseData(
-                ErrorPolicyEnum.Compensate,
-                ExecutionStateEnum.Succeeded);
         }
 
         private ServiceMessageContext m_messageContext = null!;
