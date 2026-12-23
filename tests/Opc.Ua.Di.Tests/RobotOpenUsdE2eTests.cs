@@ -181,7 +181,9 @@ namespace Opc.Ua.Di.Tests
                         m_telemetry, timeout.Token).ConfigureAwait(false);
                 }
                 catch (ServiceResultException ex) when (attempt < attempts &&
-                    (ex.StatusCode == StatusCodes.BadRequestTimeout || ex.StatusCode == StatusCodes.BadConnectionClosed))
+                    (ex.StatusCode == StatusCodes.BadNotConnected ||
+                        ex.StatusCode == StatusCodes.BadRequestTimeout ||
+                        ex.StatusCode == StatusCodes.BadConnectionClosed))
                 {
                     await Task.Delay(250, timeout.Token).ConfigureAwait(false);
                 }
