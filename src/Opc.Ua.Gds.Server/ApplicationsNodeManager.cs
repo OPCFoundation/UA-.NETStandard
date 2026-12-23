@@ -129,6 +129,7 @@ namespace Opc.Ua.Gds.Server
                 ?? new GlobalDiscoveryServerConfiguration();
             AliasNameAggregationEnabled =
                 m_globalDiscoveryServerConfiguration.EnableAliasNameAggregation;
+            LdsImport = m_globalDiscoveryServerConfiguration.LdsImport;
 
             // use suitable defaults if no configuration exists.
 
@@ -258,6 +259,8 @@ namespace Opc.Ua.Gds.Server
         public ValueTask OnServerReadyAsync(CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            // First, because it knows which records must not be read for AliasNames.
+            InitializeLdsImport();
             TaskCompletionSource<bool> operation = BeginAliasNameOperation();
             try
             {
@@ -1202,7 +1205,10 @@ namespace Opc.Ua.Gds.Server
 
             try
             {
-                applicationId = m_database.RegisterApplication(application);
+                applicationId = LdsRegistrationImporter.Maintain(
+                    m_database,
+                    application.ApplicationUri,
+                    () => m_database.RegisterApplication(application));
             }
             catch (ArgumentException ex)
             {
@@ -1257,7 +1263,10 @@ namespace Opc.Ua.Gds.Server
 
             try
             {
-                m_database.UpdateApplication(application);
+                LdsRegistrationImporter.Maintain(
+                    m_database,
+                    application.ApplicationUri,
+                    () => m_database.UpdateApplication(application));
             }
             catch (ArgumentException ex)
             {
@@ -1334,7 +1343,14 @@ namespace Opc.Ua.Gds.Server
                     }
                 }
 
-                m_database.UnregisterApplication(applicationId);
+                LdsRegistrationImporter.Maintain(
+                    m_database,
+                    application.ApplicationUri,
+                    () =>
+                    {
+                        m_database.UnregisterApplication(applicationId);
+                        return true;
+                    });
             }
             finally
             {
@@ -3671,6 +3687,7 @@ namespace Opc.Ua.Gds.Server
         /// </remarks>
         public override async ValueTask DeleteAddressSpaceAsync(CancellationToken cancellationToken = default)
         {
+            await StopLdsImportAsync().ConfigureAwait(false);
             await StopAliasNameAggregationAsync().ConfigureAwait(false);
             await base.DeleteAddressSpaceAsync(cancellationToken).ConfigureAwait(false);
         }
@@ -3679,6 +3696,14 @@ namespace Opc.Ua.Gds.Server
         protected override async ValueTask DisposeAsyncCore()
         {
             var failures = new List<Exception>();
+            try
+            {
+                await StopLdsImportAsync().ConfigureAwait(false);
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                failures.Add(error);
+            }
             try
             {
                 await StopAliasNameAggregationAsync().ConfigureAwait(false);
