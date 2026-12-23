@@ -158,6 +158,102 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             await answer.ConfigureAwait(false);
         }
 
+        /// <summary>
+        /// The limit in blocks depends on the signature size of the sender and
+        /// the block size of the receiver, so the keys differ in size.
+        /// </summary>
+        [Test]
+        [CancelAfter(60000)]
+        public async Task ServerLimitsRequestToTheBlocksItsContentNeedsAsync(
+            [Values(
+                SecurityPolicies.Basic256Sha256,
+                SecurityPolicies.Aes256_Sha256_RsaPss)] string securityPolicyUri,
+            [Values(2048, 4096)] int serverKeySize,
+            [Values(2048, 4096)] int clientKeySize,
+            [Values(0, 1)] int extraBlocks)
+        {
+            await using var server = new Server(securityPolicyUri, serverKeySize, clientKeySize);
+            await server.StartAsync().ConfigureAwait(false);
+
+            byte[] answer = await server.ExchangeAsync(
+                server.CreateRequestAtLimit(1024, extraBlocks),
+                TestContext.CurrentContext.CancellationToken).ConfigureAwait(false);
+
+            if (extraBlocks > 0)
+            {
+                AssertSecurityChecksFailed(answer);
+                Assert.That(server.DecryptCount, Is.Zero);
+                return;
+            }
+            Assert.That(GetMessageType(answer), Is.EqualTo("OPN"));
+            Assert.That(server.DecodeResponse(answer), Is.InstanceOf<OpenSecureChannelResponse>());
+        }
+
+        /// <summary>
+        /// The same boundary for the response a client receives.
+        /// </summary>
+        [Test]
+        [CancelAfter(60000)]
+        public async Task ClientLimitsResponseToTheBlocksItsContentNeedsAsync(
+            [Values(
+                SecurityPolicies.Basic256Sha256,
+                SecurityPolicies.Aes256_Sha256_RsaPss)] string securityPolicyUri,
+            [Values(2048, 4096)] int serverKeySize,
+            [Values(2048, 4096)] int clientKeySize,
+            [Values(0, 1)] int extraBlocks)
+        {
+            using var peer = new ClientPeer(securityPolicyUri, serverKeySize, clientKeySize);
+            using UaSCUaBinaryTransportChannel channel = peer.CreateChannel();
+            CancellationToken ct = TestContext.CurrentContext.CancellationToken;
+
+            Task answer = peer.AnswerAsync(
+                request => peer.CreateResponseAtLimit(request, 8192, extraBlocks), ct);
+
+            if (extraBlocks > 0)
+            {
+                Assert.That(
+                    async () => await peer.OpenAsync(channel, ct).ConfigureAwait(false),
+                    Throws.InstanceOf<ServiceResultException>()
+                        .With.Property(nameof(ServiceResultException.StatusCode))
+                        .EqualTo((StatusCode)StatusCodes.BadSecurityChecksFailed));
+                Assert.That(peer.DecryptCount, Is.Zero);
+            }
+            else
+            {
+                await peer.OpenAsync(channel, ct).ConfigureAwait(false);
+                Assert.That(peer.DecryptCount, Is.GreaterThan(0));
+                await channel.CloseAsync(ct).ConfigureAwait(false);
+            }
+            peer.Release();
+            await answer.ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Returns the length of the string that makes a message fill the
+        /// allowed number of blocks, plus <paramref name="extraBlocks"/>.
+        /// </summary>
+        private static int GetFillLength(
+            string securityPolicyUri,
+            Certificate sender,
+            Certificate receiver,
+            int bodyLengthWithoutString,
+            int optionalFieldsSize,
+            int extraBlocks)
+        {
+            using RSA signingKey = sender.GetRSAPublicKey()!;
+            using RSA encryptingKey = receiver.GetRSAPublicKey()!;
+            GetPadding(securityPolicyUri, out int overhead);
+            int plainBlock = (encryptingKey.KeySize / 8) - overhead;
+            int nonceLength = SecurityPolicies.Default.GetInfo(securityPolicyUri)!.SecureChannelNonceLength;
+
+            // the sequence header, the padding size fields and the signature.
+            int framing = 8 + (encryptingKey.KeySize > 2048 ? 2 : 1) + (signingKey.KeySize / 8);
+            // 256 bytes are allowed for the fixed fields besides the nonce.
+            int maxPlainText = framing + 256 + nonceLength + optionalFieldsSize;
+            int maxBlocks = (maxPlainText + plainBlock - 1) / plainBlock;
+            return ((maxBlocks + extraBlocks) * plainBlock) - framing - bodyLengthWithoutString;
+        }
+
         private static void AssertSecurityChecksFailed(byte[] answer)
         {
             Assert.That(GetMessageType(answer), Is.EqualTo("ERR"));
@@ -413,11 +509,16 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         private sealed class Server : IAsyncDisposable
         {
             public Server(string securityPolicyUri, int keySize)
+                : this(securityPolicyUri, keySize, keySize)
+            {
+            }
+
+            public Server(string securityPolicyUri, int serverKeySize, int clientKeySize)
             {
                 m_telemetry = NUnitTelemetryContext.Create();
                 m_securityPolicyUri = securityPolicyUri;
-                m_certificate = CreateCertificate("CN=server", keySize);
-                m_clientCertificate = CreateCertificate("CN=client", keySize);
+                m_certificate = CreateCertificate("CN=server", serverKeySize);
+                m_clientCertificate = CreateCertificate("CN=client", clientKeySize);
                 m_key = new CountingRsa(m_certificate.GetRSAPrivateKey()!);
                 m_countingCertificate = m_certificate.CopyWithDetachedPrivateKey(m_key, ownsPrivateKey: false);
                 m_listener = new TcpTransportListener(m_telemetry);
@@ -501,8 +602,28 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             /// </summary>
             public byte[] CreateRequest(int auditEntryIdLength)
             {
+                return CreateSignedMessage(
+                    m_securityPolicyUri, m_clientCertificate, m_certificate, 0, 1, EncodeRequest(auditEntryIdLength));
+            }
+
+            /// <summary>
+            /// A valid request of the allowed number of blocks plus some.
+            /// </summary>
+            public byte[] CreateRequestAtLimit(int optionalFieldsSize, int extraBlocks)
+            {
+                return CreateRequest(GetFillLength(
+                    m_securityPolicyUri,
+                    m_clientCertificate,
+                    m_certificate,
+                    EncodeRequest(1).Length - 1,
+                    optionalFieldsSize,
+                    extraBlocks));
+            }
+
+            private byte[] EncodeRequest(int auditEntryIdLength)
+            {
                 SecurityPolicyInfo policy = SecurityPolicies.Default.GetInfo(m_securityPolicyUri)!;
-                byte[] body = BinaryEncoder.EncodeMessage(
+                return BinaryEncoder.EncodeMessage(
                     new OpenSecureChannelRequest
                     {
                         RequestHeader = new RequestHeader
@@ -517,9 +638,6 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                         RequestedLifetime = 60000
                     },
                     ServiceMessageContext.CreateEmpty(m_telemetry));
-
-                return CreateSignedMessage(
-                    m_securityPolicyUri, m_clientCertificate, m_certificate, 0, 1, body);
             }
 
             /// <summary>
@@ -576,11 +694,16 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         private sealed class ClientPeer : IDisposable
         {
             public ClientPeer(string securityPolicyUri, int keySize)
+                : this(securityPolicyUri, keySize, keySize)
+            {
+            }
+
+            public ClientPeer(string securityPolicyUri, int serverKeySize, int clientKeySize)
             {
                 m_telemetry = NUnitTelemetryContext.Create();
                 m_securityPolicyUri = securityPolicyUri;
-                m_serverCertificate = CreateCertificate("CN=server", keySize);
-                m_clientCertificate = CreateCertificate("CN=client", keySize);
+                m_serverCertificate = CreateCertificate("CN=server", serverKeySize);
+                m_clientCertificate = CreateCertificate("CN=client", clientKeySize);
                 m_clientKey = new CountingRsa(m_clientCertificate.GetRSAPrivateKey()!);
                 m_countingClient = m_clientCertificate.CopyWithDetachedPrivateKey(m_clientKey, ownsPrivateKey: false);
                 m_listener = new TcpListener(IPAddress.Loopback, 0);
@@ -666,10 +789,35 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             /// </summary>
             public byte[] CreateResponse(byte[] request, int additionalInfoLength)
             {
-                SecurityPolicyInfo policy = SecurityPolicies.Default.GetInfo(m_securityPolicyUri)!;
                 byte[] requestText = DecryptMessage(m_securityPolicyUri, m_serverCertificate, request);
                 uint requestId = BinaryPrimitives.ReadUInt32LittleEndian(requestText.AsSpan(4));
-                byte[] body = BinaryEncoder.EncodeMessage(
+                return CreateSignedMessage(
+                    m_securityPolicyUri,
+                    m_serverCertificate,
+                    m_clientCertificate,
+                    1,
+                    requestId,
+                    EncodeResponse(additionalInfoLength));
+            }
+
+            /// <summary>
+            /// A valid response of the allowed number of blocks plus some.
+            /// </summary>
+            public byte[] CreateResponseAtLimit(byte[] request, int optionalFieldsSize, int extraBlocks)
+            {
+                return CreateResponse(request, GetFillLength(
+                    m_securityPolicyUri,
+                    m_serverCertificate,
+                    m_clientCertificate,
+                    EncodeResponse(1).Length - 1,
+                    optionalFieldsSize,
+                    extraBlocks));
+            }
+
+            private byte[] EncodeResponse(int additionalInfoLength)
+            {
+                SecurityPolicyInfo policy = SecurityPolicies.Default.GetInfo(m_securityPolicyUri)!;
+                return BinaryEncoder.EncodeMessage(
                     new OpenSecureChannelResponse
                     {
                         ResponseHeader = new ResponseHeader
@@ -690,8 +838,6 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                         ServerNonce = Nonce.CreateNonce(policy).Data!.ToByteString()
                     },
                     ServiceMessageContext.CreateEmpty(m_telemetry));
-                return CreateSignedMessage(
-                    m_securityPolicyUri, m_serverCertificate, m_clientCertificate, 1, requestId, body);
             }
 
             public void Dispose()
