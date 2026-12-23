@@ -27,6 +27,11 @@ namespace Opc.Ua.Server.Tests
         /// clearing, and pool reuse, and that a message shared with its response is recycled
         /// only once the response was sent.
         /// </summary>
+        /// <remarks>
+        /// The message recycles into a pool of its own. The process-wide activator pool has
+        /// other renters, among them every constructed <see cref="PublishResponse"/>: the
+        /// decoder below could rent the recycled message and fill it before it is inspected.
+        /// </remarks>
         [Test]
         public async Task ReturnedNotificationSurvivesPoolReuseUntilEncodingCompletesAsync(
             [Values("publish", "queued", "republish", "fullMirror", "deltaMirror")] string surface,
@@ -50,8 +55,7 @@ namespace Opc.Ua.Server.Tests
                 _ => null
             };
             var queue = new SentMessageQueue(() => 1, 2, store, NullLogger.Instance);
-            var source = (NotificationMessage)NotificationMessageActivator.Instance.CreateInstance();
-            source.SequenceNumber = surface == "queued" ? 2u : 1u;
+            var source = new PrivatelyPooledNotificationMessage { SequenceNumber = surface == "queued" ? 2u : 1u };
             var item = (MonitoredItemNotification)MonitoredItemNotificationActivator.Instance.CreateInstance();
             item.ClientHandle = 77;
             item.Value = new DataValue(42);
@@ -112,26 +116,30 @@ namespace Opc.Ua.Server.Tests
 
                 // a payload still owned by a response being sent is not recycled.
                 Assert.That(source.IsEmpty, Is.EqualTo(!shared));
+                Assert.That(source.ReuseCount, Is.EqualTo(shared ? 0 : 1));
+
+                // the next owner fills a recycled message before the response is encoded.
+                Assert.That(source.TryRentAgain(), Is.EqualTo(!shared));
+                if (!shared)
+                {
+                    source.SequenceNumber = 999;
+                }
             }
             finally
             {
                 releaseEncoder.TrySetResult(true);
             }
-            var reused = (NotificationMessage)NotificationMessageActivator.Instance.CreateInstance();
-            reused.SequenceNumber = 999;
-            PublishResponse decoded;
-            try
+            PublishResponse decoded = await encoding.ConfigureAwait(false);
+            if (!shared)
             {
-                decoded = await encoding.ConfigureAwait(false);
-            }
-            finally
-            {
-                reused.Reuse();
+                Assert.That(source.SequenceNumber, Is.EqualTo(999u), "still owned by the next owner");
+                source.Reuse();
             }
 
             // the transport has sent the response: the last owner recycles the payload.
             ((IPooledEncodeable)response).Reuse();
             Assert.That(source.IsEmpty, Is.True);
+            Assert.That(source.ReuseCount, Is.EqualTo(shared ? 1 : 2));
 
             Assert.That(decoded.NotificationMessage.SequenceNumber, Is.EqualTo(expectedSequence));
             Assert.That(decoded.NotificationMessage.NotificationData, Has.Count.EqualTo(1));
@@ -501,6 +509,34 @@ namespace Opc.Ua.Server.Tests
         {
             await release.ConfigureAwait(false);
             return Encode(response);
+        }
+
+        /// <summary>
+        /// Resets on recycling like a pooled message, but into a pool of its own that only the
+        /// test rents from, so the recycled instance can still be inspected.
+        /// </summary>
+        private sealed class PrivatelyPooledNotificationMessage : NotificationMessage
+        {
+            public int ReuseCount { get; private set; }
+
+            /// <summary>
+            /// Rents the instance again if it was recycled, as its next owner would.
+            /// </summary>
+            public bool TryRentAgain()
+            {
+                bool pooled = m_pooled;
+                m_pooled = false;
+                return pooled;
+            }
+
+            protected override void ReuseCore()
+            {
+                ReuseCount++;
+                m_pooled = true;
+                ResetForReuse();
+            }
+
+            private bool m_pooled;
         }
 
         /// <summary>
