@@ -1909,6 +1909,9 @@ limit before the first attempt; a `Failed` outcome ends the mission without retr
 In a mission graph, the entry is the lowest-sequence step and cannot be a transition or recovery
 target. A `Fallback` or `Compensate` target must declare `Abort`, have a single owner and have no
 normal incoming transition. The server rejects cycles formed by normal and recovery edges together.
+A sequential mission skips dedicated recovery steps unless the owning step fails and selects them.
+A pending recovery keeps its selected step identifier across horizon revisions, even if its position
+changes. An update cannot reclassify a released step as ordinary or recovery-only.
 
 Where a step has outgoing transitions and none of their conditions holds, the mission terminates `Failed` with
 `NoTransition` (`IntentFailureEnum` value 20). The same outcome is reported if the selected transition target no
