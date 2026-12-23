@@ -43,23 +43,24 @@ namespace Opc.Ua.Vision.Server
 
         public void AttachFeedbackMethods(NodeId pipelineNodeId, VisionFeedbackState feedback)
         {
-            feedback.SubmitDetections?.OnCall = CreateSubmitDetectionsHandler(pipelineNodeId);
-            feedback.SubmitCorrection?.OnCall = CreateSubmitCorrectionHandler(pipelineNodeId);
+            feedback.SubmitDetections?.OnCall = CreateSubmitDetectionsHandler(pipelineNodeId, feedback);
+            feedback.SubmitCorrection?.OnCall = CreateSubmitCorrectionHandler(pipelineNodeId, feedback);
             feedback.SubmitImageReference?.OnCall = CreateSubmitImageReferenceHandler(pipelineNodeId);
         }
 
         /// <summary>
-        /// Applies the advertised and effective server ByteString caps without enlarging the endpoint cap.
+        /// Applies the advertised and effective server ByteString caps without enlarging the configured cap.
         /// </summary>
-        internal static uint BoundInlineClipSize(uint endpointLimit, IServerInternal? server)
+        internal static uint BoundInlineImageSize(
+            uint limit, ServerObjectState? serverObject, IServiceMessageContext? messageContext)
         {
-            uint advertised = server?.ServerObject?.ServerCapabilities?.MaxByteStringLength?.Value ?? 0;
+            uint advertised = serverObject?.ServerCapabilities?.MaxByteStringLength?.Value ?? 0;
             if (advertised > 0)
             {
-                endpointLimit = Math.Min(endpointLimit, advertised);
+                limit = Math.Min(limit, advertised);
             }
-            int encoding = server?.MessageContext?.MaxByteStringLength ?? 0;
-            return encoding > 0 ? Math.Min(endpointLimit, (uint)encoding) : endpointLimit;
+            int encoding = messageContext?.MaxByteStringLength ?? 0;
+            return encoding > 0 ? Math.Min(limit, (uint)encoding) : limit;
         }
 
         private GetStreamEndpointMethodStateMethodCallHandler CreateGetStreamEndpointHandler(NodeId sensorNodeId)
@@ -311,7 +312,9 @@ namespace Opc.Ua.Vision.Server
                 {
                     return new GetClipMethodStateResult { ServiceResult = status };
                 }
-                uint inlineLimit = BoundInlineClipSize(clipEndpoint.MaxInlineClipSize?.Value ?? 0, context.Server);
+                IServerInternal? server = context.Server;
+                uint inlineLimit = BoundInlineImageSize(clipEndpoint.MaxInlineClipSize?.Value ?? 0,
+                    server?.ServerObject, server?.MessageContext);
                 bool requestProviderBytes = requestInline && inlineLimit != 0;
                 try
                 {
@@ -490,7 +493,8 @@ namespace Opc.Ua.Vision.Server
             };
         }
 
-        private SubmitDetectionsMethodStateMethodCallHandler CreateSubmitDetectionsHandler(NodeId pipelineNodeId)
+        private SubmitDetectionsMethodStateMethodCallHandler CreateSubmitDetectionsHandler(
+            NodeId pipelineNodeId, VisionFeedbackState feedback)
         {
             return async (context, method, objectId, purpose, detections, frameRef, inlineImage, sceneIsEmpty) =>
             {
@@ -502,6 +506,13 @@ namespace Opc.Ua.Vision.Server
                     return new SubmitDetectionsMethodStateResult
                     {
                         ServiceResult = StatusCodes.BadNotSupported
+                    };
+                }
+                if (ExceedsInlineFeedbackLimit(feedback, context.Server, inlineImage))
+                {
+                    return new SubmitDetectionsMethodStateResult
+                    {
+                        ServiceResult = StatusCodes.BadEncodingLimitsExceeded
                     };
                 }
                 if (detections.Count == 0 != sceneIsEmpty)
@@ -551,7 +562,8 @@ namespace Opc.Ua.Vision.Server
             };
         }
 
-        private SubmitCorrectionMethodStateMethodCallHandler CreateSubmitCorrectionHandler(NodeId pipelineNodeId)
+        private SubmitCorrectionMethodStateMethodCallHandler CreateSubmitCorrectionHandler(
+            NodeId pipelineNodeId, VisionFeedbackState feedback)
         {
             return async (context, method, objectId, resultId, purpose, detections, characteristics, reason, inlineImage, retractAll) =>
             {
@@ -563,6 +575,13 @@ namespace Opc.Ua.Vision.Server
                     return new SubmitCorrectionMethodStateResult
                     {
                         ServiceResult = StatusCodes.BadNotSupported
+                    };
+                }
+                if (ExceedsInlineFeedbackLimit(feedback, context.Server, inlineImage))
+                {
+                    return new SubmitCorrectionMethodStateResult
+                    {
+                        ServiceResult = StatusCodes.BadEncodingLimitsExceeded
                     };
                 }
                 if (string.IsNullOrEmpty(resultId))
@@ -633,6 +652,13 @@ namespace Opc.Ua.Vision.Server
                     };
                 }
             };
+        }
+
+        private static bool ExceedsInlineFeedbackLimit(
+            VisionFeedbackState feedback, IServerInternal? server, ByteString image)
+        {
+            return !image.IsEmpty && image.Length > BoundInlineImageSize(
+                feedback.MaxInlineFeedbackImageSize?.Value ?? 0, server?.ServerObject, server?.MessageContext);
         }
 
         private SubmitImageReferenceMethodStateMethodCallHandler CreateSubmitImageReferenceHandler(NodeId pipelineNodeId)

@@ -985,6 +985,14 @@ The provider abstractions live in `Opc.Ua.Vision.Server`:
   and `SubmitImageReference`. The SDK server does not expose
   `SubmitInspectionResult` until it can return a retained reconciliation record.
 
+When a feedback sink is bound, the server publishes `MaxInlineFeedbackImageSize`.
+Set `VisionServerOptions.MaxInlineFeedbackImageSize` to lower the limit, or to zero
+to allow feedback only without inline bytes. The advertised value cannot exceed the
+server's ByteString limits. If a method receives a larger image, it returns
+`Bad_EncodingLimitsExceeded` without calling the sink. The client can separately
+submit an image descriptor with `SubmitImageReference`; doing so does not accept or
+replay rejected feedback. The complete request remains subject to transport limits.
+
 Every provider is registered as a DI singleton and constructed with the
 same lifetime as the server host — the framework never re-creates them
 per call.

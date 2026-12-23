@@ -37,6 +37,12 @@ namespace Opc.Ua.Vision.Server
         public string SpecificationVersion { get; set; } = DefaultSpecificationVersion;
 
         /// <summary>
+        /// Gets or sets the maximum inline feedback image size, in bytes. Null follows the server's
+        /// ByteString limit; zero permits only feedback without inline image bytes.
+        /// </summary>
+        public uint? MaxInlineFeedbackImageSize { get; set; }
+
+        /// <summary>
         /// Gets or sets the released OPC 40100 models to serve in addition to the Perception model.
         /// Existing applications retain their address space unless they explicitly enable a part.
         /// </summary>

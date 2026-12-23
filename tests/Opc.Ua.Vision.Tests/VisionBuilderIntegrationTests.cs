@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server;
 using Opc.Ua.Vision.Perception;
 using Opc.Ua.Vision.Server;
 
@@ -315,9 +316,12 @@ namespace Opc.Ua.Vision.Tests
                     .UseFeedbackSink(feedbackSink));
 
             Assert.That(fixture.Manager.Root.Pipelines, Is.Not.Null);
-            Assert.That(
-                FindChild(fixture.Manager.Root.Pipelines!, "Pipe1"),
-                Is.Not.Null);
+            var pipeline = (InferencePipelineState)FindChild(fixture.Manager.Root.Pipelines!, "Pipe1")!;
+            IServerInternal server = fixture.Server.CurrentInstance;
+            uint advertisedLimit = server.ServerObject.ServerCapabilities!.MaxByteStringLength!.Value;
+            uint encodingLimit = (uint)server.MessageContext.MaxByteStringLength;
+            Assert.That(pipeline.Feedback?.MaxInlineFeedbackImageSize?.Value,
+                Is.EqualTo(Math.Min(advertisedLimit, encodingLimit)));
         }
 
         [Test]

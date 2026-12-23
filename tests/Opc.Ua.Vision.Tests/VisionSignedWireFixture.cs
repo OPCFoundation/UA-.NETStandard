@@ -22,7 +22,7 @@ using Opc.Ua.Vision.Server.Hosting;
 namespace Opc.Ua.Vision.Tests
 {
     /// <summary>
-    /// Runs a configured Vision server and a read-only signed client on loopback.
+    /// Runs a configured Vision server and a signed client on loopback.
     /// </summary>
     internal static class VisionSignedWireFixture
     {
@@ -31,7 +31,9 @@ namespace Opc.Ua.Vision.Tests
         /// </summary>
         internal static async Task WithSessionAsync<T>(
             Func<IVisionBuildContext, T> configure,
-            Func<ManagedSession, T, CancellationToken, Task> observe)
+            Func<ManagedSession, T, CancellationToken, Task> observe,
+            Action<VisionServerOptions>? configureOptions = null,
+            AnonymousAccess anonymousAccess = AnonymousAccess.ReadOnly)
             where T : class
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
@@ -51,10 +53,10 @@ namespace Opc.Ua.Vision.Tests
                 options.ApplicationUri = "urn:localhost:OPCFoundation:VisionWireServer";
                 options.PkiRoot = Path.Combine(pki, "server");
                 options.AutoAcceptUntrustedCertificates = true;
-                options.AnonymousAccess = AnonymousAccess.ReadOnly;
+                options.AnonymousAccess = anonymousAccess;
                 options.IncludeUnsecurePolicyNone = false;
                 options.EndpointUrls.Add(url);
-            }).AddVision().ConfigureVision(context => fixture = configure(context));
+            }).AddVision(configureOptions).ConfigureVision(context => fixture = configure(context));
 
             using IHost host = hostBuilder.Build();
             try
