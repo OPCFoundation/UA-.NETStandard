@@ -67,13 +67,24 @@ namespace Opc.Ua.Client.Historian
                         }
                     };
 
-                    HistoryReadResponse response = await session.HistoryReadAsync(
-                        null,
-                        historyReadDetails,
-                        timestampsToReturn,
-                        releaseContinuationPoints: false,
-                        nodesToRead,
-                        cancellationToken).ConfigureAwait(false);
+                    HistoryReadResponse response;
+                    try
+                    {
+                        response = await session.HistoryReadAsync(
+                            null,
+                            historyReadDetails,
+                            timestampsToReturn,
+                            releaseContinuationPoints: false,
+                            nodesToRead,
+                            cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (ComplexTypeDeliveryException ex) when (ex.Response is HistoryReadResponse
+                        { Results.Count: > 0 })
+                    {
+                        // The server consumed the old point. The delivery boundary owns its replacement.
+                        liveContinuationPoint = ByteString.Empty;
+                        throw;
+                    }
 
                     if (response.ResponseHeader != null &&
                         StatusCode.IsBad(response.ResponseHeader.ServiceResult))

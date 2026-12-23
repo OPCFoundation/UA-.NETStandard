@@ -755,8 +755,11 @@ namespace Opc.Ua
             m_segmentStart = 0;
             m_inputLength = 0;
             ReturnStraddleBuffer();
-            // the logger is only used on error paths; a thread keeps no logger of a
-            // channel that may be gone. The context stays until the next message.
+            // A thread must not hold a request's origin after returning its decoder.
+            if (Context is ServiceMessageContext { RetainedBodyPolicy: not null })
+            {
+                Context = null!;
+            }
             m_logger = null;
             m_namespaceMappings = null;
             m_serverMappings = null;
@@ -1470,6 +1473,11 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public ExtensionObject ReadExtensionObject(string? fieldName)
         {
+            return ReadExtensionObject(fieldName, inVariant: false);
+        }
+
+        private ExtensionObject ReadExtensionObject(string? fieldName, bool inVariant, bool typed = false)
+        {
             // read type id.
             NodeId typeId = ReadNodeId(null);
 
@@ -1499,6 +1507,36 @@ namespace Opc.Ua
                     StatusCodes.BadDecodingError,
                     "Invalid encoding byte (0x{0:X2}) for ExtensionObject.",
                     encoding);
+            }
+
+            IRetainedBodyPolicy? policy = RetainedExtensionObjectBody.SelectPolicy(
+                this, extension.TypeId, fieldName, inVariant, typed);
+            if (policy != null)
+            {
+                CheckNestingLevel(m_nestingLevel);
+                if (encoding == (byte)ExtensionObjectEncoding.Binary)
+                {
+                    ByteString bytes = ReadByteString(Context.MaxByteStringLength);
+                    if (bytes.IsNull)
+                    {
+                        throw new ServiceResultException(
+                            StatusCodes.BadDecodingError,
+                            "Cannot retain a binary ExtensionObject without a known length.");
+                    }
+                    extension = new ExtensionObject(extension.TypeId, bytes);
+                }
+                else
+                {
+                    XmlElement xml = ReadXmlElement(null);
+                    if (xml.IsEmpty)
+                    {
+                        throw new ServiceResultException(StatusCodes.BadDecodingError, "Missing XML body.");
+                    }
+                    extension = new ExtensionObject(extension.TypeId, xml);
+                }
+                return new ExtensionObject(new RetainedExtensionObjectBody(
+                    extension, policy, this, m_nestingLevel, m_namespaceMappings, m_serverMappings,
+                    ShareEncodeableCount()));
             }
 
             // check for known type.
@@ -2007,12 +2045,7 @@ namespace Opc.Ua
         public T ReadEncodeableAsExtensionObject<T>(string? fieldName)
             where T : IEncodeable
         {
-            ExtensionObject extensionObject = ReadExtensionObject(fieldName);
-            if (extensionObject.TryGetValue(out T? value))
-            {
-                return value!;
-            }
-            return default!;
+            return ReadExtensionObject(fieldName, inVariant: false, typed: true).GetTypedBody<T>(Context);
         }
 
         /// <inheritdoc/>
@@ -2174,7 +2207,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public ArrayOf<ExtensionObject> ReadExtensionObjectArray(string? fieldName)
         {
-            return ReadArray<ExtensionObject, ExtensionObjectElementReader>(default);
+            return ReadArray<ExtensionObject, ExtensionObjectElementReader>(new(fieldName, false));
         }
 
         /// <inheritdoc/>
@@ -2210,7 +2243,7 @@ namespace Opc.Ua
         public ArrayOf<T> ReadEncodeableArrayAsExtensionObjects<T>(string? fieldName)
             where T : IEncodeable
         {
-            return ReadArray<T, EncodeableAsExtensionObjectElementReader<T>>(default);
+            return ReadArray<T, EncodeableAsExtensionObjectElementReader<T>>(new(fieldName));
         }
 
         /// <inheritdoc/>
@@ -2350,7 +2383,7 @@ namespace Opc.Ua
                 case BuiltInType.LocalizedText:
                     return Variant.From(ReadLocalizedText(null));
                 case BuiltInType.ExtensionObject:
-                    return Variant.From(ReadExtensionObject(null));
+                    return Variant.From(ReadExtensionObject(null, inVariant: true));
                 case BuiltInType.DataValue:
                     return Variant.From(ReadDataValue(null));
                 case BuiltInType.Variant:
@@ -2427,7 +2460,7 @@ namespace Opc.Ua
                 case BuiltInType.LocalizedText:
                     return Variant.From(ReadLocalizedTextArray(null));
                 case BuiltInType.ExtensionObject:
-                    return Variant.From(ReadExtensionObjectArray(null));
+                    return Variant.From(ReadArray<ExtensionObject, ExtensionObjectElementReader>(new(null, true)));
                 case BuiltInType.DataValue:
 #pragma warning disable CS8620 // Argument cannot be used due to differences in nullability
                     return Variant.From(ReadDataValueArray(null));
@@ -2613,7 +2646,7 @@ namespace Opc.Ua
                         typeInfo));
                 case BuiltInType.ExtensionObject:
                     return Variant.From(ToMatrix(
-                        ReadExtensionObjectArray(null),
+                        ReadArray<ExtensionObject, ExtensionObjectElementReader>(new(null, true)),
                         ReadDims(),
                         typeInfo));
                 case BuiltInType.DataValue:
@@ -2716,7 +2749,7 @@ namespace Opc.Ua
                         ReadInlineMatrix<LocalizedText, LocalizedTextElementReader>(typeInfo, default));
                 case BuiltInType.ExtensionObject:
                     return Variant.From(
-                        ReadInlineMatrix<ExtensionObject, ExtensionObjectElementReader>(typeInfo, default));
+                        ReadInlineMatrix<ExtensionObject, ExtensionObjectElementReader>(typeInfo, new(null, true)));
                 case BuiltInType.DataValue:
 #pragma warning disable CS8620 // Argument cannot be used due to differences in nullability
                     return Variant.From(

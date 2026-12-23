@@ -913,9 +913,11 @@ namespace Opc.Ua.Client
 
                 // update subscription cache with the scope tracked at receipt, so the
                 // delivered notifications carry the handle the engine acknowledges.
+                var delivery = m_context as INotificationDelivery;
                 bool raiseNotification = republished
-                    ? subscription.SaveRepublishedMessageInCache(notificationMessage, receivedScope)
-                    : subscription.SaveMessageInCache(availableSequenceNumbers, notificationMessage, receivedScope);
+                    ? subscription.SaveRepublishedMessageInCache(notificationMessage, receivedScope, delivery)
+                    : subscription.SaveMessageInCache(
+                        availableSequenceNumbers, notificationMessage, receivedScope, delivery);
 
                 // raise the notification, when a handler was attached when the message
                 // was saved: the subscription can return the buffers of a message that

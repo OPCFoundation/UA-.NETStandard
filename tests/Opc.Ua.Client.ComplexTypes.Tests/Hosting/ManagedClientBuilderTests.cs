@@ -69,6 +69,23 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Hosting
         }
 
         [Test]
+        public void AddManagedClientPreservesLazyDeliveryInsteadOfEnablingEagerLoading()
+        {
+            var services = new ServiceCollection();
+            var lazy = new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit };
+            services.AddOpcUa().AddManagedClient(options =>
+            {
+                ConfigureValidClient(options);
+                options.Session = options.Session with { LazyComplexTypes = lazy };
+            });
+
+            using ServiceProvider sp = services.BuildServiceProvider();
+            ManagedSessionOptions session = sp.GetRequiredService<OpcUaClientOptions>().Session;
+            Assert.That(session.LoadComplexTypes, Is.False);
+            Assert.That(session.LazyComplexTypes, Is.SameAs(lazy));
+        }
+
+        [Test]
         public void AddManagedClientConfigurationOverloadEnablesComplexTypes()
         {
             var services = new ServiceCollection();

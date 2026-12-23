@@ -1,0 +1,470 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Extensions.Time.Testing;
+using Moq;
+using NUnit.Framework;
+using Opc.Ua.Client.TestFramework;
+
+namespace Opc.Ua.Client.Tests.ComplexTypes
+{
+    /// <summary>
+    /// Exercises the real private type builder and borrowed session through a scripted transport.
+    /// DataTypes 1 and 2 share inline DataType 3; their binary and XML ids add 100 and 200.
+    /// </summary>
+    [TestFixture]
+    [Category("Client")]
+    public sealed class LazyTypeCacheTests
+    {
+        /// <summary>
+        /// The first request loads an exact closure once; later requests by any supported alias are local.
+        /// </summary>
+        [TestCase(101u, EncodingType.Binary)]
+        [TestCase(1u, EncodingType.Xml)]
+        [TestCase(201u, EncodingType.Xml)]
+        [TestCase(1u, EncodingType.Json)]
+        public async Task WireIdsShareAnIsolatedImageAsync(uint id, EncodingType encoding)
+        {
+            await using var model = new Model(new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit });
+            model.Cache.Prefetch([model.Id(1001)]);
+            IServiceMessageContext first = await model.LoadAsync(id, encoding).ConfigureAwait(false);
+            Assert.That(first.Factory.TryGetEncodeableType(model.Id(1), out IEncodeableType? structure), Is.True);
+            Assert.That(first.Factory.ContainsEncodeableType(model.Id(3)), Is.True);
+            Assert.That(first.Factory.ContainsEncodeableType(model.Id(2)), Is.False);
+            Assert.That(model.Owner.Factory.ContainsEncodeableType(model.Expand(1)), Is.False);
+            Assert.That(model.VariableReads, Is.Empty);
+            Assert.That(model.InverseBrowses, Is.EqualTo(encoding == EncodingType.Json ? 0 : 1));
+            Assert.That(() => first.Factory.Builder, Throws.TypeOf<NotSupportedException>());
+            ValueTask<IServiceMessageContext> warm = model.LoadAsync(101, EncodingType.Binary);
+            Assert.That(warm.IsCompletedSuccessfully, Is.True);
+            IServiceMessageContext image = await warm.ConfigureAwait(false);
+            Assert.That(image.Factory.TryGetEncodeableType(model.Expand(201), out IEncodeableType? alias), Is.True);
+            Assert.That(alias, Is.SameAs(structure));
+            Assert.That(model.Builds, Is.EqualTo(1));
+            Assert.That(() => model.LoadAsync(101, EncodingType.Json).AsTask(),
+                Throws.TypeOf<ServiceResultException>());
+        }
+
+        /// <summary>
+        /// Refreshing an older root through an alias protects its warm dependency without retaining siblings.
+        /// </summary>
+        [Test]
+        public async Task CapacityCountsSharedDependenciesOnceAndEvictsActualAliasesAsync()
+        {
+            await using var model = new Model(s_options with { MaxCachedTypes = 3, TypeIdleTimeout = null });
+            await model.LoadAsync(1).ConfigureAwait(false);
+            IServiceMessageContext both = await model.LoadAsync(2).ConfigureAwait(false);
+            Assert.That(both.Factory.ContainsEncodeableType(model.Id(1)), Is.True);
+            Assert.That(both.Factory.ContainsEncodeableType(model.Id(2)), Is.True);
+            await model.LoadAsync(101, EncodingType.Binary).ConfigureAwait(false);
+            IServiceMessageContext current = await model.LoadAsync(4).ConfigureAwait(false);
+            Assert.That(current.Factory.ContainsEncodeableType(model.Id(1)), Is.True);
+            Assert.That(current.Factory.ContainsEncodeableType(model.Id(103)), Is.True);
+            Assert.That(current.Factory.ContainsEncodeableType(model.Id(2)), Is.False);
+            Assert.That(current.Factory.ContainsEncodeableType(model.Id(202)), Is.False);
+            Assert.That(both.Factory.ContainsEncodeableType(model.Id(202)), Is.True);
+            await model.LoadAsync(5).ConfigureAwait(false);
+            current = await model.SnapshotAsync().ConfigureAwait(false);
+            Assert.That(current.Factory.ContainsEncodeableType(model.Id(3)), Is.False);
+            Assert.That(current.Factory.ContainsEncodeableType(model.Id(4)), Is.True);
+            Assert.That(model.Builds, Is.EqualTo(4));
+        }
+
+        /// <summary>
+        /// Independent idle expiry leaves the dependency of a different, newer root live.
+        /// </summary>
+        [Test]
+        public async Task IdleExpirySlidesAndPreservesWarmSharedDependenciesAsync()
+        {
+            await using var model = new Model(s_options with { TypeIdleTimeout = TimeSpan.FromSeconds(10) });
+            await model.LoadAsync(1).ConfigureAwait(false);
+            model.Clock.Advance(TimeSpan.FromSeconds(5));
+            await model.LoadAsync(2).ConfigureAwait(false);
+            model.Clock.Advance(TimeSpan.FromSeconds(5));
+            IServiceMessageContext image = await model.LoadAsync(2).ConfigureAwait(false);
+            Assert.That(image.Factory.ContainsEncodeableType(model.Id(101)), Is.False);
+            Assert.That(image.Factory.ContainsEncodeableType(model.Id(3)), Is.True);
+            model.Clock.Advance(TimeSpan.FromSeconds(9));
+            Assert.That((await model.SnapshotAsync().ConfigureAwait(false)).Factory.ContainsType(model.Id(2)), Is.True);
+            model.Clock.Advance(TimeSpan.FromSeconds(1));
+            image = await model.SnapshotAsync().ConfigureAwait(false);
+            Assert.That(image.Factory.ContainsType(model.Id(2)), Is.False);
+            Assert.That(image.Factory.ContainsType(model.Id(3)), Is.False);
+            await model.LoadAsync(2).ConfigureAwait(false);
+            Assert.That(model.Builds, Is.EqualTo(3));
+        }
+
+        /// <summary>
+        /// An oversized closure is returned to the requester but does not displace a smaller warm entry.
+        /// </summary>
+        [Test]
+        public async Task OversizedClosureIsTemporaryAsync()
+        {
+            await using var model = new Model(s_options with { MaxCachedTypes = 1 });
+            await model.LoadAsync(4).ConfigureAwait(false);
+            IServiceMessageContext large = await model.LoadAsync(1).ConfigureAwait(false);
+            IServiceMessageContext current = await model.SnapshotAsync().ConfigureAwait(false);
+            Assert.That(large.Factory.ContainsType(model.Id(1)), Is.True);
+            Assert.That(large.Factory.ContainsType(model.Id(3)), Is.True);
+            Assert.That(current.Factory.ContainsType(model.Id(4)), Is.True);
+            Assert.That(current.Factory.ContainsType(model.Id(1)), Is.False);
+            Assert.That(current.Factory.ContainsType(model.Id(3)), Is.False);
+        }
+
+        /// <summary>
+        /// A caller-provided local id is available even through its absolute form. Discovery
+        /// cannot overwrite it with the server's default encoding for another type.
+        /// </summary>
+        [Test]
+        public async Task ApplicationRegistrationWinsConflictingDiscoveryAsync()
+        {
+            await using var model = new Model(s_options, pinAlias: true);
+            IServiceMessageContext registered = await model.LoadAsync(101, EncodingType.Binary).ConfigureAwait(false);
+            Assert.That(model.Borrowed, Is.Null);
+            Assert.That(registered.Factory.TryGetEncodeableType(model.Expand(101), out IEncodeableType? codec),
+                Is.True);
+            Assert.That(() => model.LoadAsync(1).AsTask(), Throws.TypeOf<ServiceResultException>());
+            IServiceMessageContext after = await model.SnapshotAsync().ConfigureAwait(false);
+            Assert.That(after.Factory.TryGetEncodeableType(model.Id(101), out IEncodeableType? retained), Is.True);
+            Assert.That(retained, Is.SameAs(codec));
+            Assert.That(after.Factory.ContainsType(model.Id(1)), Is.False);
+            Assert.That(after.Factory.ContainsType(model.Id(3)), Is.False);
+        }
+
+        /// <summary>
+        /// Warm dependencies count against the same closure limit as newly built dependencies.
+        /// </summary>
+        [Test]
+        public async Task WarmDependencyCannotBypassLoadLimitAsync()
+        {
+            await using var model = new Model(s_options with { MaxTypesPerLoad = 1 });
+            await model.LoadAsync(3).ConfigureAwait(false);
+            Assert.That(() => model.LoadAsync(1).AsTask(), Throws.TypeOf<ServiceResultException>()
+                .With.Property(nameof(ServiceResultException.StatusCode))
+                .EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+            IServiceMessageContext after = await model.SnapshotAsync().ConfigureAwait(false);
+            Assert.That(after.Factory.ContainsType(model.Id(1)), Is.False);
+            Assert.That(after.Factory.ContainsType(model.Id(3)), Is.True);
+        }
+
+        /// <summary>
+        /// A waiter that joined a running miss and queued another obtains both closures, even
+        /// if intermediate publications already displaced the first one.
+        /// </summary>
+        [Test]
+        public async Task OverlappingBatchesKeepEveryRequestedClosureAsync()
+        {
+            await using var model = new Model(s_options with { MaxCachedTypes = 1 }, pause: true);
+            Task<IServiceMessageContext> first = model.LoadAsync(1).AsTask();
+            await model.Started.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            Task<IServiceMessageContext> both = model.Cache.EnsureAsync(
+                [model.Id(1), model.Id(4), model.Id(4)], EncodingType.Json, CancellationToken.None).AsTask();
+            model.Release.TrySetResult(true);
+            await first.ConfigureAwait(false);
+            IServiceMessageContext image = await both.ConfigureAwait(false);
+            Assert.That(image.Factory.ContainsType(model.Id(1)), Is.True);
+            Assert.That(image.Factory.ContainsType(model.Id(3)), Is.True);
+            Assert.That(image.Factory.ContainsType(model.Id(4)), Is.True);
+            Assert.That(model.Builds, Is.EqualTo(2));
+        }
+
+        /// <summary>
+        /// An in-flight key admits another waiter even at capacity. Its cancellation never owns metadata work.
+        /// </summary>
+        [Test]
+        public async Task WaitersAndAliasesCoalesceWithIndependentCancellationAsync()
+        {
+            await using var model = new Model(s_options with { MaxPendingTypes = 2 }, pause: true);
+            using var cancellation = new CancellationTokenSource();
+            Task<IServiceMessageContext> first = model.Cache.EnsureAsync(
+                [model.Id(1)], EncodingType.Json, cancellation.Token).AsTask();
+            await model.Started.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            Task<IServiceMessageContext> alias = model.LoadAsync(101, EncodingType.Binary).AsTask();
+            Task<IServiceMessageContext> joined = model.LoadAsync(1).AsTask();
+            Assert.That(() => model.LoadAsync(4).AsTask(), Throws.TypeOf<ServiceResultException>()
+                .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadTooManyOperations));
+            await cancellation.CancelAsync().ConfigureAwait(false);
+            Assert.That(() => first, Throws.InstanceOf<OperationCanceledException>());
+            Assert.That(joined.IsCompleted, Is.False);
+            model.Release.TrySetResult(true);
+            IServiceMessageContext json = await joined.ConfigureAwait(false);
+            IServiceMessageContext binary = await alias.ConfigureAwait(false);
+            Assert.That(binary.Factory, Is.SameAs(json.Factory));
+            Assert.That(model.Builds, Is.EqualTo(1));
+            Assert.That(model.InverseBrowses, Is.Zero);
+        }
+
+        /// <summary>
+        /// A single bounded metadata read seeds both requested types without any Value reads.
+        /// </summary>
+        [Test]
+        public async Task PrefetchBatchesDistinctDataTypeReadsWithoutBlockingAsync()
+        {
+            await using var model = new Model(s_options with { MaxPendingTypes = 2 }, pause: true);
+            model.Cache.Prefetch([model.Id(1001), model.Id(1001), model.Id(1002), model.Id(1004)]);
+            await model.Started.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            model.Cache.Prefetch([model.Id(1001)]);
+            Task<IServiceMessageContext> demand = model.LoadAsync(101, EncodingType.Binary).AsTask();
+            model.Release.TrySetResult(true);
+            IServiceMessageContext image = await demand.ConfigureAwait(false);
+            Assert.That(model.VariableReads, Is.EqualTo(new[] { model.Id(1001), model.Id(1002) }));
+            Assert.That(model.ReadBatches, Is.EqualTo(1));
+            Assert.That(model.ValueReads, Is.Zero);
+            Assert.That(model.Builds, Is.EqualTo(1));
+            Assert.That(model.InverseBrowses, Is.Zero);
+            Assert.That(image.Factory.ContainsType(model.Id(2)), Is.True);
+            Assert.That(image.Factory.ContainsType(model.Id(4)), Is.False);
+        }
+
+        /// <summary>
+        /// An inverse edge that does not match the owner's forward encoding cannot publish partial work.
+        /// </summary>
+        [Test]
+        public async Task InvalidForwardAliasIsBrieflyNegativelyCachedAsync()
+        {
+            await using var model = new Model(s_options);
+            Assert.That(() => model.LoadAsync(199, EncodingType.Binary).AsTask(),
+                Throws.TypeOf<ServiceResultException>());
+            Assert.That(() => model.LoadAsync(199, EncodingType.Binary).AsTask(),
+                Throws.TypeOf<ServiceResultException>());
+            Assert.That(model.InverseBrowses, Is.EqualTo(1));
+            IServiceMessageContext failed = await model.SnapshotAsync().ConfigureAwait(false);
+            Assert.That(failed.Factory.ContainsType(model.Id(1)), Is.False);
+            model.Clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.That(() => model.LoadAsync(199, EncodingType.Binary).AsTask(),
+                Throws.TypeOf<ServiceResultException>());
+            Assert.That(model.InverseBrowses, Is.EqualTo(2));
+            IServiceMessageContext image = await model.LoadAsync(101, EncodingType.Binary).ConfigureAwait(false);
+            Assert.That(image.Factory.ContainsType(model.Id(1)), Is.True);
+        }
+
+        /// <summary>
+        /// A stalled transport cannot extend the caller's deadline or later publish its timed-out candidate.
+        /// </summary>
+        [Test]
+        public async Task DeadlineRejectsLatePublicationAsync()
+        {
+            await using var model = new Model(s_options, pause: true);
+            Task<IServiceMessageContext> load = model.LoadAsync(1).AsTask();
+            await model.Started.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            model.Clock.Advance(s_options.ResolutionTimeout);
+            Assert.That(() => load, Throws.TypeOf<ServiceResultException>()
+                .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadTimeout));
+            model.Release.TrySetResult(true);
+            IServiceMessageContext image = await model.LoadAsync(4).ConfigureAwait(false);
+            Assert.That(image.Factory.ContainsType(model.Id(1)), Is.False);
+        }
+
+        /// <summary>
+        /// Retiring a blocked worker releases all waiters immediately and only disposes its borrow after drain.
+        /// </summary>
+        [Test]
+        public async Task RetirementCancelsDemandAndDrainsBorrowWithoutClosingOwnerAsync()
+        {
+            await using var model = new Model(s_options, pause: true);
+            Task<IServiceMessageContext> load = model.LoadAsync(1).AsTask();
+            await model.Started.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            model.Cache.Retire();
+            model.Cache.Retire();
+            Task shutdown = model.Cache.DisposeAsync().AsTask();
+            Assert.That(shutdown.IsCompleted, Is.False);
+            Assert.That(() => load, Throws.TypeOf<ServiceResultException>()
+                .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadSessionIdInvalid));
+            model.Release.TrySetResult(true);
+            await shutdown.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            Assert.That(model.Borrowed!.Invalidated.IsCompleted, Is.True);
+            Assert.That(model.Owner.Connected, Is.True);
+            model.Owner.Channel.Verify(c => c.CloseAsync(It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        private sealed class Model : IAsyncDisposable
+        {
+            public Model(LazyComplexTypeOptions options, bool pause = false, bool pinAlias = false)
+            {
+                Owner.SetConnected();
+                m_ns = Owner.NamespaceUris.GetIndexOrAppend("urn:test:lazy-cache");
+                if (pinAlias)
+                {
+                    if (!Owner.Factory.TryGetEncodeableType(DataTypeIds.Range, out IEncodeableType? codec))
+                    {
+                        throw new InvalidOperationException("The test needs the standard Range codec.");
+                    }
+                    Owner.Factory.Builder.AddEncodeableType(Id(101), codec).Commit();
+                }
+                Owner.Channel.Setup(c => c.SendRequestAsync(It.IsAny<ReadRequest>(), It.IsAny<CancellationToken>()))
+                    .Returns((ReadRequest request, CancellationToken _) =>
+                    {
+                        if (request.NodesToRead[0].AttributeId == Attributes.DataType)
+                        {
+                            ReadBatches++;
+                        }
+                        return new ValueTask<IServiceResponse>(new ReadResponse
+                        {
+                            Results = request.NodesToRead.ConvertAll(Read)
+                        });
+                    });
+                Owner.Channel.Setup(c => c.SendRequestAsync(It.IsAny<BrowseRequest>(), It.IsAny<CancellationToken>()))
+                    .Returns((BrowseRequest request, CancellationToken _) =>
+                        new ValueTask<IServiceResponse>(new BrowseResponse
+                        {
+                            Results = request.NodesToBrowse.ConvertAll(Browse)
+                        }));
+                if (!pause)
+                {
+                    Release.TrySetResult(true);
+                }
+                Cache = new LazyTypeCache(CaptureAsync, Owner.MessageContext, options with
+                {
+                    TypeBuilderFactory = () =>
+                    {
+                        Builds++;
+                        return new DefaultComplexTypeFactory();
+                    }
+                }, Clock);
+            }
+
+            public SessionMock Owner { get; } = SessionMock.Create();
+            public FakeTimeProvider Clock { get; } = new();
+            public LazyTypeCache Cache { get; }
+            public SessionRequestContext? Borrowed { get; private set; }
+            public List<NodeId> VariableReads { get; } = [];
+            public int ReadBatches { get; private set; }
+            public int ValueReads { get; private set; }
+            public int InverseBrowses { get; private set; }
+            public int Builds { get; private set; }
+            public TaskCompletionSource<bool> Started { get; } =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public TaskCompletionSource<bool> Release { get; } =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public async ValueTask DisposeAsync()
+            {
+                Release.TrySetResult(true);
+                await Cache.DisposeAsync().ConfigureAwait(false);
+                Owner.Dispose();
+            }
+
+            public NodeId Id(uint number) => new(number, m_ns);
+
+            public ExpandedNodeId Expand(uint number) => NodeId.ToExpandedNodeId(Id(number), Owner.NamespaceUris);
+
+            public ValueTask<IServiceMessageContext> LoadAsync(uint id, EncodingType encoding = EncodingType.Json)
+            {
+                return Cache.EnsureAsync([Id(id)], encoding, CancellationToken.None);
+            }
+
+            public ValueTask<IServiceMessageContext> SnapshotAsync()
+            {
+                return Cache.EnsureAsync([], EncodingType.Json, CancellationToken.None);
+            }
+
+            private async ValueTask<SessionRequestContext> CaptureAsync(CancellationToken ct)
+            {
+                ct.ThrowIfCancellationRequested();
+                Borrowed = Owner.CreateRequestContext(owner: null);
+                Started.TrySetResult(true);
+                await Release.Task.ConfigureAwait(false);
+                return Borrowed;
+            }
+
+            private BrowseResult Browse(BrowseDescription request)
+            {
+                request.NodeId.TryGetValue(out uint number);
+                if (request.ReferenceTypeId == ReferenceTypeIds.HasEncoding &&
+                    request.BrowseDirection == BrowseDirection.Inverse)
+                {
+                    InverseBrowses++;
+                    return new BrowseResult
+                    {
+                        References = number < 100 ? [] :
+                        [
+                            new ReferenceDescription
+                            {
+                                NodeId = Id(number == 199 ? 1 : number % 100),
+                                ReferenceTypeId = ReferenceTypeIds.HasEncoding,
+                                NodeClass = NodeClass.DataType,
+                                IsForward = false
+                            }
+                        ]
+                    };
+                }
+                return new BrowseResult
+                {
+                    References =
+                    [
+                        new ReferenceDescription
+                        {
+                            ReferenceTypeId = ReferenceTypeIds.HasSubtype,
+                            NodeId = DataTypeIds.Structure,
+                            NodeClass = NodeClass.DataType,
+                            IsForward = false
+                        },
+                        Encoding(number + 100, BrowseNames.DefaultBinary),
+                        Encoding(number + 200, BrowseNames.DefaultXml)
+                    ]
+                };
+            }
+
+            private ReferenceDescription Encoding(uint id, string name)
+            {
+                return new ReferenceDescription
+                {
+                    ReferenceTypeId = ReferenceTypeIds.HasEncoding,
+                    NodeId = Id(id),
+                    NodeClass = NodeClass.Object,
+                    IsForward = true,
+                    BrowseName = new QualifiedName(name)
+                };
+            }
+
+            private DataValue Read(ReadValueId item)
+            {
+                item.NodeId.TryGetValue(out uint number);
+                if (item.AttributeId == Attributes.DataType)
+                {
+                    VariableReads.Add(item.NodeId);
+                    return new DataValue(Id(number - 1000));
+                }
+                if (item.AttributeId == Attributes.Value)
+                {
+                    ValueReads++;
+                }
+                string name = "Type" + item.NodeId.IdentifierAsString;
+                return item.AttributeId switch
+                {
+                    Attributes.NodeClass => new DataValue((int)NodeClass.DataType),
+                    Attributes.NodeId => new DataValue(item.NodeId),
+                    Attributes.BrowseName => new DataValue(new QualifiedName(name, m_ns)),
+                    Attributes.DisplayName => new DataValue(new LocalizedText(name)),
+                    Attributes.IsAbstract => new DataValue(false),
+                    Attributes.DataTypeDefinition => new DataValue(new ExtensionObject(new StructureDefinition
+                    {
+                        BaseDataType = DataTypeIds.Structure,
+                        DefaultEncodingId = Id(number + 100),
+                        Fields =
+                        [
+                            new StructureField
+                            {
+                                Name = "Inline",
+                                DataType = number is 1 or 2 ? Id(3) : DataTypeIds.Int32,
+                                ValueRank = ValueRanks.Scalar
+                            }
+                        ]
+                    })),
+                    _ => DataValue.FromStatusCode(StatusCodes.BadAttributeIdInvalid)
+                };
+            }
+
+            private readonly ushort m_ns;
+        }
+
+        private static readonly LazyComplexTypeOptions s_options = new()
+        {
+            Delivery = ComplexTypeDelivery.Materialized
+        };
+    }
+}

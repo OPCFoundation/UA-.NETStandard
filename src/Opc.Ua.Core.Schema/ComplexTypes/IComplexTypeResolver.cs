@@ -9,6 +9,18 @@ using System.Threading.Tasks;
 namespace Opc.Ua
 {
     /// <summary>
+    /// Fetches one dependency frontier in input order without expanding subtypes.
+    /// Resolvers without this capability use individual <see cref="IComplexTypeResolver.FindAsync"/> calls.
+    /// </summary>
+    internal interface IExactTypeResolver
+    {
+        /// <summary>
+        /// Reads the requested nodes directly in the current discovery scope.
+        /// </summary>
+        ValueTask<ArrayOf<INode>> FindDataTypesAsync(ArrayOf<NodeId> nodeIds, CancellationToken ct);
+    }
+
+    /// <summary>
     /// Keeps discovery results available for one load without extending the lifetime of the session cache.
     /// </summary>
     internal interface IComplexTypeLoadScope : IDisposable

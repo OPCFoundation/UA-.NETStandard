@@ -44,6 +44,20 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
         }
 
         [Test]
+        public void LazyDeliveryRejectsConflictingModesAndInvalidLimits()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var builder = new ManagedSessionBuilder(CreateConfig(telemetry), telemetry);
+            Assert.That(() => builder.WithLazyComplexTypes(
+                ComplexTypeDelivery.Materialized, o => o with { MaxCachedTypes = 0 }), Throws.ArgumentException);
+            Assert.That(() => builder.WithLazyComplexTypes(
+                ComplexTypeDelivery.Explicit, o => o with { ResolutionTimeout = TimeSpan.Zero }),
+                Throws.InstanceOf<ArgumentException>());
+            Assert.That(() => builder.WithLoadComplexTypes().WithLazyComplexTypes(ComplexTypeDelivery.Explicit),
+                Throws.ArgumentException);
+        }
+
+        [Test]
         public void WithMethodsCaptureValuesIntoSnapshot()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();

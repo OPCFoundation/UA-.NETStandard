@@ -726,6 +726,19 @@ namespace Opc.Ua.SourceGeneration
                 }
             }
 
+            foreach (Parameter output in outputs)
+            {
+                if (output.DataTypeNode!.BasicDataType == BasicDataType.UserDefined &&
+                    output.DataTypeNode.GetMethodArgumentTypeAsCode(
+                        output.ValueRank, targetNamespace, namespaces, output.IsOptional) != "global::Opc.Ua.Variant")
+                {
+                    context.Out.WriteLine("#if !OPCUA_OMIT_APPLICATION_VALUE_VISITORS");
+                    context.Out.WriteLine("    base.EnsureTypedOutputsSupported();");
+                    context.Out.WriteLine("#endif");
+                    break;
+                }
+            }
+
             // Invoke the inherited CallMethodAsync helper with boxed inputs.
             if (withStatus)
             {

@@ -83,6 +83,165 @@ namespace Opc.Ua.Schema.Tests
         }
 
         [Test]
+        public async Task ExactLoadClassifiesColdEnumBeforeItsParentAsync()
+        {
+            TestComplexTypeResolver resolver = CreateExactResolver();
+            using var system = new ComplexTypeSystem(resolver, null!);
+
+            await system.LoadExactTypesAsync([TestIds.StructureType, TestIds.StructureNodeId], default);
+
+            Assert.That(system.GetDefinedDataTypeIds(), Is.EquivalentTo([TestIds.EnumType, TestIds.StructureType]));
+            Assert.That(resolver.Factory.TryGetEnumeratedType(TestIds.EnumType, out _), Is.True);
+            Assert.That(resolver.Factory.TryGetEncodeableType(TestIds.StructureType, out var type), Is.True);
+            Assert.That(resolver.Factory.TryGetEncodeableType(type!.CreateInstance().BinaryEncodingId, out var alias),
+                Is.True);
+            Assert.That(alias, Is.SameAs(type));
+            Assert.That(resolver.PrefetchedEncodingTypes, Is.EqualTo([TestIds.StructureNodeId]));
+            Assert.That(resolver.DictionaryLoadCount, Is.Zero);
+            Assert.That(resolver.StructureDiscoveryCount, Is.Zero);
+        }
+
+        [Test]
+        public async Task ExactLoadBuildsInlineDependenciesButNotSubtypeEnvelopesAsync()
+        {
+            TestComplexTypeResolver resolver = CreateExactResolver();
+            var child = new NodeId(7010, SchemaTestData.TestNamespaceIndex);
+            var alias = new NodeId(7011, SchemaTestData.TestNamespaceIndex);
+            var envelope = new NodeId(7012, SchemaTestData.TestNamespaceIndex);
+            resolver.AddDataType(new DataTypeNode
+            {
+                NodeId = alias,
+                BrowseName = new QualifiedName("CounterAlias", alias.NamespaceIndex)
+            }, DataTypeIds.Int32);
+            resolver.AddDataType(CreateConcreteStructure(child, "Child", alias), DataTypeIds.Structure);
+            resolver.AddDataType(CreateStructureNode(envelope, "RuntimeOnly"), DataTypeIds.Structure);
+            StructureField dynamicField = CreateStructureField("Runtime", envelope);
+            dynamicField.IsOptional = true;
+            var root = new StructureDefinition
+            {
+                StructureType = StructureType.StructureWithSubtypedValues,
+                BaseDataType = DataTypeIds.Structure,
+                Fields =
+                [
+                    CreateStructureField("Child", child),
+                    CreateStructureField("Flags", TestIds.OptionSetNodeId),
+                    dynamicField
+                ]
+            };
+            resolver.AddDataType(new DataTypeNode
+            {
+                NodeId = TestIds.StructureNodeId,
+                BrowseName = new QualifiedName("Parent", child.NamespaceIndex),
+                IsAbstract = false,
+                DataTypeDefinition = new ExtensionObject(root)
+            }, DataTypeIds.Structure);
+            using var system = new ComplexTypeSystem(resolver, null!);
+
+            await system.LoadExactTypesAsync([TestIds.StructureType], default);
+
+            NodeIdDictionary<DataTypeDefinition> definitions = system.GetDataTypeDefinitionsForDataType(
+                TestIds.StructureType);
+            Assert.That(definitions.Keys, Is.EquivalentTo([TestIds.StructureNodeId, child, TestIds.OptionSetNodeId]));
+            Assert.That(((StructureDefinition)definitions[child]).Fields[0].DataType, Is.EqualTo(DataTypeIds.Int32));
+            Assert.That(((EnumDefinition)definitions[TestIds.OptionSetNodeId]).IsOptionSet, Is.True);
+            Assert.That(((StructureDefinition)definitions[TestIds.StructureNodeId]).Fields[2].DataType,
+                Is.EqualTo(DataTypeIds.Structure));
+            Assert.That(root.Fields[2].DataType, Is.EqualTo(envelope));
+            Assert.That(system.GetDefinedTypes(), Has.Count.EqualTo(3));
+        }
+
+        [Test]
+        public async Task ExactLoadBoundsColdDependenciesAndRetainsWarmFieldIdsAsync()
+        {
+            TestComplexTypeResolver resolver = CreateExactResolver();
+            using var system = new ComplexTypeSystem(resolver, null!);
+            await Assert.ThatAsync(
+                () => system.LoadExactTypesAsync([TestIds.StructureType], maxTypesPerLoad: 1, default),
+                Throws.InstanceOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+            Assert.That(resolver.Factory.TryGetEncodeableType(TestIds.StructureType, out _), Is.False);
+
+            await system.LoadExactTypesAsync([TestIds.EnumType], default);
+            using var next = new ComplexTypeSystem(resolver, null!);
+            await next.LoadExactTypesAsync([TestIds.StructureType], maxTypesPerLoad: 1, default);
+
+            Assert.That(next.GetDefinedDataTypeIds(), Is.EqualTo([TestIds.StructureType]));
+            NodeIdDictionary<DataTypeDefinition> definitions = next.GetDataTypeDefinitionsForDataType(
+                TestIds.StructureType);
+            var structure = (StructureDefinition)definitions[TestIds.StructureNodeId];
+            Assert.That(structure.Fields[1].DataType, Is.EqualTo(TestIds.EnumNodeId));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ExactLoadDoesNotCommitMissingOrCyclicDefinitionsAsync(bool cycle)
+        {
+            TestComplexTypeResolver resolver = CreateExactResolver();
+            var second = new NodeId(7010, SchemaTestData.TestNamespaceIndex);
+            resolver.AddDataType(
+                CreateConcreteStructure(TestIds.StructureNodeId, "Parent", second), DataTypeIds.Structure);
+            DataTypeNode child = CreateConcreteStructure(second, "Child", TestIds.StructureNodeId);
+            if (!cycle)
+            {
+                child.DataTypeDefinition = default;
+            }
+            resolver.AddDataType(child, DataTypeIds.Structure);
+            using var system = new ComplexTypeSystem(resolver, null!);
+
+            await Assert.ThatAsync(
+                () => system.LoadExactTypesAsync([TestIds.EnumType, TestIds.StructureType], default),
+                Throws.TypeOf<DataTypeNotSupportedException>());
+
+            Assert.That(resolver.Factory.TryGetEnumeratedType(TestIds.EnumType, out _), Is.False);
+            Assert.That(resolver.Factory.TryGetEncodeableType(TestIds.StructureType, out _), Is.False);
+            Assert.That(resolver.DictionaryLoadCount, Is.Zero);
+        }
+
+        [Test]
+        public async Task ExactLoadRejectsInvalidIdentifiersBeforeDiscoveryAsync()
+        {
+            var resolver = new Mock<IComplexTypeResolver>(MockBehavior.Strict);
+            resolver.SetupGet(value => value.NamespaceUris).Returns(new NamespaceTable());
+            using var system = new ComplexTypeSystem(resolver.Object, null!);
+            ExpandedNodeId[] invalid =
+            [
+                ExpandedNodeId.Null,
+                new NodeId(100, 123),
+                new ExpandedNodeId(new NodeId(100), "urn:test:unknown"),
+                new ExpandedNodeId(new NodeId(100), Namespaces.OpcUa, 1)
+            ];
+            foreach (ExpandedNodeId id in invalid)
+            {
+                await Assert.ThatAsync(
+                    () => system.LoadExactTypesAsync([id], default),
+                    Throws.InstanceOf<ServiceResultException>()
+                        .With.Property(nameof(ServiceResultException.StatusCode))
+                        .EqualTo(StatusCodes.BadNodeIdInvalid));
+            }
+            await Assert.ThatAsync(
+                () => system.LoadExactTypesAsync([TestIds.StructureType], new CancellationToken(canceled: true)),
+                Throws.InstanceOf<OperationCanceledException>());
+        }
+
+        [Test]
+        public async Task ExactLoadDiscardsInvalidatedBatchAsync()
+        {
+            TestComplexTypeResolver resolver = CreateExactResolver();
+            resolver.UseLoadScope = true;
+            resolver.AdvanceGenerationDuringEncodingBrowse(TestIds.StructureNodeId);
+            using var system = new ComplexTypeSystem(resolver, null!);
+
+            await Assert.ThatAsync(
+                () => system.LoadExactTypesAsync([TestIds.StructureType], default),
+                Throws.InstanceOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadInvalidState));
+
+            Assert.That(resolver.Factory.TryGetEnumeratedType(TestIds.EnumType, out _), Is.False);
+            Assert.That(resolver.Factory.TryGetEncodeableType(TestIds.StructureType, out _), Is.False);
+        }
+
+        [Test]
         public async Task LoadAsyncPrefetchesEncodingsInOneBatchWithoutScopedResolver()
         {
             TestComplexTypeResolver resolver = CreateResolverWithEnumStructureAndOptionSet();
@@ -986,6 +1145,21 @@ namespace Opc.Ua.Schema.Tests
             InvokeValidate(xmlDictionary, schema, throwOnError: true);
 
             Assert.That(xmlDictionary.GetSchema(NodeId.Null), Does.Contain("c20000"));
+        }
+
+        private static TestComplexTypeResolver CreateExactResolver()
+        {
+            var resolver = new TestComplexTypeResolver();
+            DataTypeNode structure = CreateStructureNode(TestIds.StructureNodeId);
+            structure.IsAbstract = false;
+            resolver.AddDataType(structure, DataTypeIds.Structure);
+            DataTypeNode enumeration = CreateEnumNode(TestIds.EnumNodeId, "TestEnum", CreateEnumDefinition("First"));
+            enumeration.IsAbstract = false;
+            resolver.AddDataType(enumeration, DataTypeIds.Enumeration);
+            DataTypeNode flags = CreateEnumNode(TestIds.OptionSetNodeId, "TestFlags", CreateEnumDefinition("Bit"));
+            flags.IsAbstract = false;
+            resolver.AddDataType(flags, DataTypeIds.OptionSet);
+            return resolver;
         }
 
         private static TestComplexTypeResolver CreateResolverWithEnumStructureAndOptionSet()

@@ -36,6 +36,23 @@ namespace Opc.Ua
             InitializeChannel(channel);
         }
 
+        /// <summary>
+        /// Optional local operation policy. Nothing is attached to the shared channel or wire header.
+        /// </summary>
+        internal Func<ITransportChannel, IServiceRequest, CancellationToken, ValueTask<IServiceResponse>>?
+            ServiceDispatch { get; set; }
+
+        /// <summary>
+        /// Sends one generated service request through this client's dispatch policy.
+        /// </summary>
+        protected ValueTask<IServiceResponse> SendServiceRequestAsync(IServiceRequest request, CancellationToken ct)
+        {
+            ITransportChannel channel = TransportChannel;
+            return ServiceDispatch is { } dispatch
+                ? dispatch(channel, request, ct)
+                : channel.SendRequestAsync(request, ct);
+        }
+
         /// <inheritdoc/>
         public ClientTraceFlags ActivityTraceFlags { get; set; }
 

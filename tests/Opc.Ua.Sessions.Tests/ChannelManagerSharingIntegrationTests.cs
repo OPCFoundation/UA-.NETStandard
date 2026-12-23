@@ -203,6 +203,57 @@ namespace Opc.Ua.Sessions.Tests
     public sealed class ChannelManagerSharingIntegrationTests
         : ChannelManagerIntegrationTestBase
     {
+        /// <summary>
+        /// A built-in structured application value must stay opaque on one session even
+        /// though the other session and their shared transport know the codec.
+        /// </summary>
+        [Test]
+        [CancelAfter(120_000)]
+        public async Task OppositeDeliveryPoliciesShareOneChannelAsync(CancellationToken ct)
+        {
+            await using ClientChannelManager manager = CreateChannelManager();
+            ConfiguredEndpoint endpoint = await GetEndpointAsync(SecurityPolicies.None).ConfigureAwait(false);
+            Task<ManagedSessionType> ConnectAsync(ComplexTypeDelivery delivery)
+            {
+                return new ManagedSessionBuilder(ClientFixture.Config, Telemetry)
+                    .UseEndpoint(endpoint)
+                    .WithChannelManager(manager)
+                    .WithSessionName(delivery.ToString())
+                    .WithLazyComplexTypes(delivery)
+                    .ConnectAsync(ct);
+            }
+
+            await using ManagedSessionType typed = await ConnectAsync(ComplexTypeDelivery.Materialized)
+                .ConfigureAwait(false);
+            await using ManagedSessionType raw = await ConnectAsync(ComplexTypeDelivery.Explicit)
+                .ConfigureAwait(false);
+            Assert.That(GetManagedChannel(raw).Key, Is.EqualTo(GetManagedChannel(typed).Key));
+            Assert.That(GetDiagnostic(manager, GetManagedChannel(raw).Key).ParticipantCount, Is.EqualTo(2));
+
+            using ISessionClient binding = await raw.CreateBindingAsync(ct).ConfigureAwait(false);
+            DataValue captured = await binding.ReadValueAsync(VariableIds.Server_ServerStatus_BuildInfo, ct)
+                .ConfigureAwait(false);
+            Assert.That(captured.WrappedValue.GetExtensionObject().TryGetAsBinary(out _), Is.True);
+            await binding.CloseAsync(ct).ConfigureAwait(false);
+
+            for (int i = 0; i < 2; i++)
+            {
+                Task<DataValue> first = typed.ReadValueAsync(VariableIds.Server_ServerStatus_BuildInfo, ct);
+                Task<DataValue> second = raw.ReadValueAsync(VariableIds.Server_ServerStatus_BuildInfo, ct);
+                DataValue[] values = await Task.WhenAll(first, second).ConfigureAwait(false);
+                Assert.That(values[0].WrappedValue.TryGetStructure<BuildInfo>(out BuildInfo? build), Is.True);
+                Assert.That(values[1].WrappedValue.TryGetValue(out ExtensionObject body), Is.True);
+                Assert.That(body.TryGetAsBinary(out ByteString bytes), Is.True);
+                Assert.That(body.TryGetValue(out IEncodeable? _, raw.MessageContext), Is.False);
+                ExtensionObject resolved = await body.ResolveAsync(ct).ConfigureAwait(false);
+                Assert.That(resolved.TryGetValue(out BuildInfo? converted), Is.True);
+                Assert.That(converted!.ProductUri, Is.EqualTo(build!.ProductUri));
+                Assert.That(body.TryGetValue(out IEncodeable? _), Is.False);
+                Assert.That(body.TryGetAsBinary(out ByteString unchanged), Is.True);
+                Assert.That(unchanged, Is.EqualTo(bytes));
+            }
+        }
+
         [Test]
         [CancelAfter(120_000)]
         public async Task TwoManagedSessionsShareOneManagedChannelAsync(

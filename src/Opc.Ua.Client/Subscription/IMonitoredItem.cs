@@ -7,6 +7,24 @@ using System.Collections.Generic;
 namespace Opc.Ua.Client.Subscriptions.MonitoredItems
 {
     /// <summary>
+    /// Optional filter-result information on a monitored item or classic item status.
+    /// </summary>
+    public interface IMonitoredItemFilterResult
+    {
+        /// <summary>
+        /// The last filter result when the typed property cannot represent it, including
+        /// opaque results in Explicit mode. Null when no such result is available.
+        /// </summary>
+        ExtensionObject RawFilterResult { get; }
+
+        /// <summary>
+        /// Local delivery failure of the last create or modify response. Server-issued
+        /// identifiers and revised settings still apply; do not replay the operation.
+        /// </summary>
+        ComplexTypeDeliveryException? FilterResultError { get; }
+    }
+
+    /// <summary>
     /// Exposes whether a monitored item still has desired-state changes
     /// waiting to be applied to the server.
     /// </summary>

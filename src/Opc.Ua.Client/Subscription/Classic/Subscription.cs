@@ -8,6 +8,7 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -440,6 +441,7 @@ namespace Opc.Ua.Client
                     // that worker here would deadlock. Stop the loop and let
                     // the teardown finish once the callback returns.
                     m_disposed = true;
+                    ClearIncomingMessages();
                     _ = ResetPublishTimerAndWorkerStateAsync();
                     m_backgroundWork.Dispose();
                     return;
@@ -457,6 +459,7 @@ namespace Opc.Ua.Client
                 m_backgroundWork.Dispose();
 
                 m_disposed = true;
+                ClearIncomingMessages();
             }
         }
 
@@ -1363,8 +1366,8 @@ namespace Opc.Ua.Client
             try
             {
                 // create monitored items.
-                CreateMonitoredItemsResponse response = await Session
-                    .CreateMonitoredItemsAsync(null, Id, TimestampsToReturn, requestItems, ct)
+                (CreateMonitoredItemsResponse response, ComplexTypeDeliveryException? error) =
+                    await MonitoredItemDelivery.CreateAsync(Session, Id, TimestampsToReturn, requestItems, ct)
                     .ConfigureAwait(false);
 
                 ArrayOf<MonitoredItemCreateResult> results = response.Results;
@@ -1381,6 +1384,7 @@ namespace Opc.Ua.Client
                             ii,
                             response.DiagnosticInfos,
                             response.ResponseHeader);
+                    itemsToCreate[ii].Status.FilterResultError = error;
                 }
 
                 // An item removed while its create request was in flight was
@@ -1398,6 +1402,10 @@ namespace Opc.Ua.Client
                             m_deletedItems.Add(monitoredItem);
                         }
                     }
+                }
+                if (error != null)
+                {
+                    ExceptionDispatchInfo.Capture(error).Throw();
                 }
             }
             finally
@@ -1433,8 +1441,8 @@ namespace Opc.Ua.Client
 
             using Activity? activity = CachedActivitySource.StartActivity();
             // modify the subscription.
-            ModifyMonitoredItemsResponse response = await Session
-                .ModifyMonitoredItemsAsync(null, Id, TimestampsToReturn, requestItems, ct)
+            (ModifyMonitoredItemsResponse response, ComplexTypeDeliveryException? error) =
+                await MonitoredItemDelivery.ModifyAsync(Session, Id, TimestampsToReturn, requestItems, ct)
                 .ConfigureAwait(false);
 
             ArrayOf<MonitoredItemModifyResult> results = response.Results;
@@ -1451,6 +1459,11 @@ namespace Opc.Ua.Client
                         ii,
                         response.DiagnosticInfos,
                         response.ResponseHeader);
+                itemsToModify[ii].Status.FilterResultError = error;
+            }
+            if (error != null)
+            {
+                ExceptionDispatchInfo.Capture(error).Throw();
             }
 
             m_changeMask |= SubscriptionChangeMask.ItemsModified;
@@ -2202,7 +2215,7 @@ namespace Opc.Ua.Client
             ArrayOf<uint> availableSequenceNumbers,
             NotificationMessage message)
         {
-            SaveMessageInCache(availableSequenceNumbers, message, true, null, out _);
+            SaveMessageInCache(availableSequenceNumbers, message, true, null, out _, null);
         }
 
         /// <summary>
@@ -2214,10 +2227,11 @@ namespace Opc.Ua.Client
         internal bool SaveMessageInCache(
             ArrayOf<uint> availableSequenceNumbers,
             NotificationMessage message,
-            AcknowledgementScope? acknowledgementScope)
+            AcknowledgementScope? acknowledgementScope,
+            INotificationDelivery? delivery = null)
         {
             SaveMessageInCache(
-                availableSequenceNumbers, message, true, acknowledgementScope, out bool raiseNotification);
+                availableSequenceNumbers, message, true, acknowledgementScope, out bool raiseNotification, delivery);
             return raiseNotification;
         }
 
@@ -2232,9 +2246,10 @@ namespace Opc.Ua.Client
         /// the message: only when a handler was attached when it was saved.</returns>
         internal bool SaveRepublishedMessageInCache(
             NotificationMessage message,
-            AcknowledgementScope? acknowledgementScope = null)
+            AcknowledgementScope? acknowledgementScope = null,
+            INotificationDelivery? delivery = null)
         {
-            SaveMessageInCache(default, message, false, acknowledgementScope, out bool raiseNotification);
+            SaveMessageInCache(default, message, false, acknowledgementScope, out bool raiseNotification, delivery);
             return raiseNotification;
         }
 
@@ -2249,13 +2264,16 @@ namespace Opc.Ua.Client
         /// <param name="raiseNotification">Whether the session raises
         /// <see cref="ISession.Notification"/> with the message: only when a handler was
         /// attached when it was saved.</param>
+        /// <param name="delivery">The receiving session's optional delivery policy.</param>
         /// <returns><c>true</c> when the message was taken.</returns>
         internal bool TrySaveRepublishedMessageInCache(
             NotificationMessage message,
             AcknowledgementScope requiredScope,
-            out bool raiseNotification)
+            out bool raiseNotification,
+            INotificationDelivery? delivery = null)
         {
-            return SaveMessageInCache(default, message, false, requiredScope, out raiseNotification, requiredScope);
+            return SaveMessageInCache(
+                default, message, false, requiredScope, out raiseNotification, delivery, requiredScope);
         }
 
         /// <summary>
@@ -2272,6 +2290,7 @@ namespace Opc.Ua.Client
         /// <see cref="ISession.Notification"/> with the message. Decided here, per
         /// message: a handler attached later must not get a message whose buffers the
         /// subscription can already have returned.</param>
+        /// <param name="delivery">The receiving session's optional delivery policy.</param>
         /// <param name="requiredScope">The lifetime the subscription must still be in
         /// for the message to be taken, or <c>null</c> to take it in any lifetime.</param>
         /// <returns><c>false</c> when the subscription left the required lifetime.</returns>
@@ -2281,6 +2300,7 @@ namespace Opc.Ua.Client
             bool updateAvailableSequenceNumbers,
             AcknowledgementScope? acknowledgementScope,
             out bool raiseNotification,
+            INotificationDelivery? delivery,
             AcknowledgementScope? requiredScope = null)
         {
             PublishStateChangedEventHandler? callback = null;
@@ -2307,7 +2327,13 @@ namespace Opc.Ua.Client
                 // The session raises Notification with this message after it is saved,
                 // when a handler is attached now. The mark stays with the subscription,
                 // also when it moves to another session.
-                if (Session is not Session { NotificationHandlerAttached: false })
+                delivery ??= (Session as Session)?.GetNotificationDelivery();
+                if (delivery is not { RequiresMaterializedNotifications: true } || message.NotificationData.Count == 0)
+                {
+                    delivery = null;
+                }
+                bool notifySession = Session is not Session { NotificationHandlerAttached: false };
+                if (notifySession && delivery == null)
                 {
                     m_messagesHandedOut = true;
                     raiseNotification = true;
@@ -2339,6 +2365,10 @@ namespace Opc.Ua.Client
                     !IsNewerSequenceNumber(message.SequenceNumber, m_lastSequenceNumberProcessed) &&
                     FindEntry(message.SequenceNumber) == null)
                 {
+                    if (delivery != null)
+                    {
+                        ReleaseUndeliveredMessage(message);
+                    }
                     m_logger.SubscriptionIdIgnoredAlreadyProcessedSequenceNumber(
                         Id,
                         message.SequenceNumber,
@@ -2354,7 +2384,18 @@ namespace Opc.Ua.Client
                     // already processed to the worker again.
                     if (message.NotificationData.Count > 0 && !newEntry.Processed)
                     {
+                        if (newEntry.Delivery != null && newEntry.Message != null &&
+                            !ReferenceEquals(newEntry.Message, message))
+                        {
+                            ReleaseUndeliveredMessage(newEntry.Message);
+                        }
                         newEntry.Message = message;
+                        newEntry.Delivery = delivery;
+                        if (delivery != null)
+                        {
+                            newEntry.NotifySession = notifySession;
+                            newEntry.Claim = IdClaim;
+                        }
                         newEntry.IsRepublishResponse = !updateAvailableSequenceNumbers;
                         newEntry.SavedDuringTransfer = Volatile.Read(ref m_transfersInProgress) != 0;
                         newEntry.TransferGeneration = Volatile.Read(ref m_transferGeneration);
@@ -2362,6 +2403,10 @@ namespace Opc.Ua.Client
                             acknowledgementScope != null && ReferenceEquals(acknowledgementScope.Owner, this)
                                 ? acknowledgementScope
                                 : null;
+                    }
+                    else if (delivery != null)
+                    {
+                        ReleaseUndeliveredMessage(message);
                     }
                 }
 
@@ -2469,6 +2514,10 @@ namespace Opc.Ua.Client
                     entry = m_incomingMessages.First!.Value;
                     if (!entry.Processed)
                     {
+                        if (entry.Delivery != null && entry.Message != null)
+                        {
+                            ReleaseUndeliveredMessage(entry.Message);
+                        }
                         m_logger.SubscriptionIdSubscriptionIdSkippingPublishResponseSequenceNumber(
                             Id,
                             entry.SequenceNumber,
@@ -2499,6 +2548,32 @@ namespace Opc.Ua.Client
             return true;
         }
 
+        private static void ReleaseUndeliveredMessage(NotificationMessage message)
+        {
+            foreach (ExtensionObject body in message.NotificationData)
+            {
+                body.ReleaseDeferredBody();
+            }
+        }
+
+        private void ClearIncomingMessages()
+        {
+            lock (m_cache)
+            {
+                if (m_incomingMessages != null)
+                {
+                    foreach (IncomingMessage entry in m_incomingMessages)
+                    {
+                        if (entry.Delivery != null && entry.Message != null)
+                        {
+                            ReleaseUndeliveredMessage(entry.Message);
+                        }
+                    }
+                    m_incomingMessages.Clear();
+                }
+            }
+        }
+
         /// <summary>
         /// Removes the entries at the head of the incoming queue that are processed
         /// or whose recovery was given up. The caller holds the cache lock.
@@ -2514,12 +2589,10 @@ namespace Opc.Ua.Client
 
                 // can only pull off processed or expired or missing messages.
                 if (!entry.Processed &&
-                    !(
-                        entry.Republished &&
-                        (
-                            entry.RepublishStatus != StatusCodes.Good ||
+                    (entry.Delivery != null || !entry.Republished ||
+                        (entry.RepublishStatus == StatusCodes.Good &&
                             m_timeProvider.GetElapsedTime(entry.MonotonicTimestamp)
-                                .TotalMilliseconds > kRepublishMessageExpiredTimeout)))
+                                .TotalMilliseconds <= kRepublishMessageExpiredTimeout)))
                 {
                     break;
                 }
@@ -3134,10 +3207,29 @@ namespace Opc.Ua.Client
             m_dispatchContext.Value = true;
             try
             {
+                bool orderedGap = false;
                 while (!ct.IsCancellationRequested && !m_disposed)
                 {
-                    await m_messageWorkerEvent.WaitAsync(ct).ConfigureAwait(false);
-                    await OnMessageReceivedAsync(ct).ConfigureAwait(false);
+                    if (orderedGap)
+                    {
+                        // A quiet subscription may never produce another message to trigger
+                        // recovery of the hole in front of an ordered delivery.
+                        using CancellationTokenSource timeout = m_timeProvider.CreateCancellationTokenSource(
+                            TimeSpan.FromMilliseconds(RepublishMessageTimeout));
+                        using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
+                        try
+                        {
+                            await m_messageWorkerEvent.WaitAsync(wait.Token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                        {
+                        }
+                    }
+                    else
+                    {
+                        await m_messageWorkerEvent.WaitAsync(ct).ConfigureAwait(false);
+                    }
+                    orderedGap = await OnMessageReceivedAsync(orderedGap, ct).ConfigureAwait(false);
                     m_incomingRoomEvent.Set();
                 }
             }
@@ -3257,7 +3349,7 @@ namespace Opc.Ua.Client
                 {
                     m_lastSequenceNumberProcessed = 0;
                     m_resyncLastSequenceNumberProcessed = false;
-                    m_incomingMessages?.Clear();
+                    ClearIncomingMessages();
                 }
 
                 CurrentPublishingEnabled = PublishingEnabled;
@@ -3475,11 +3567,27 @@ namespace Opc.Ua.Client
             }
         }
 
+        private bool CacheMessage(NotificationMessage message)
+        {
+            Debug.Assert(m_cache.IsHeldByCurrentThread);
+            m_messageCache.AddLast(message);
+            bool evicted = false;
+            // LastNotification needs the newest message even when MaxMessageCount is zero.
+            while (m_messageCache.Count > 1 && m_messageCache.Count > MaxMessageCount)
+            {
+                EvictMessage(m_messageCache.First!.Value);
+                evicted = true;
+                m_messageCache.RemoveFirst();
+            }
+            return evicted;
+        }
+
         /// <summary>
         /// Processes the incoming messages.
         /// </summary>
-        private async Task OnMessageReceivedAsync(CancellationToken ct)
+        private async Task<bool> OnMessageReceivedAsync(bool checkOrderedGap, CancellationToken ct)
         {
+            bool orderedGap = false;
             try
             {
                 Interlocked.Increment(ref m_outstandingMessageWorkers);
@@ -3489,9 +3597,7 @@ namespace Opc.Ua.Client
                 PublishStateChangedEventHandler? callback = null;
 
                 // list of new messages to process.
-                List<(NotificationMessage Message, bool SavedDuringTransfer, int TransferGeneration,
-                    AcknowledgementScope? AcknowledgementScope, bool IsRepublishResponse)>?
-                    messagesToProcess = null;
+                List<(NotificationMessage Message, IncomingMessage Entry)>? messagesToProcess = null;
 
                 // list of keep alive messages to process.
 
@@ -3507,7 +3613,11 @@ namespace Opc.Ua.Client
                 {
                     if (m_incomingMessages == null)
                     {
-                        return;
+                        return false;
+                    }
+                    if (checkOrderedGap)
+                    {
+                        RemoveResolvedIncomingMessages();
                     }
 
                     for (LinkedListNode<IncomingMessage>? ii = m_incomingMessages.First;
@@ -3517,31 +3627,20 @@ namespace Opc.Ua.Client
                         // update monitored items with unprocessed messages.
                         if (ii.Value.Message != null &&
                             !ii.Value.Processed &&
-                            (!State.SequentialPublishing || ValidSequentialPublishMessage(ii.Value)))
+                            ((!State.SequentialPublishing && ii.Value.Delivery == null) ||
+                                ValidSequentialPublishMessage(ii.Value)))
                         {
-                            (messagesToProcess ??= []).Add(
-                                (ii.Value.Message, ii.Value.SavedDuringTransfer, ii.Value.TransferGeneration,
-                                    ii.Value.AcknowledgementScope, ii.Value.IsRepublishResponse));
-
-                            m_messageCache.AddLast(ii.Value.Message);
-
-                            // remove the oldest items. The newest message always
-                            // stays cached because the last notification properties
-                            // read it, also when MaxMessageCount is zero or negative.
-                            while (m_messageCache.Count > 1 &&
-                                m_messageCache.Count > MaxMessageCount)
+                            (messagesToProcess ??= []).Add((ii.Value.Message, ii.Value));
+                            if (ii.Value.Delivery == null)
                             {
-                                EvictMessage(m_messageCache.First!.Value);
-                                messagesEvicted = true;
-                                m_messageCache.RemoveFirst();
+                                messagesEvicted |= CacheMessage(ii.Value.Message);
                             }
 
                             ii.Value.Processed = true;
 
                             // The entry stays queued until the messages before it
                             // are resolved. It only needs its sequence number for
-                            // that; the message is cached above and handed to the
-                            // dispatch below.
+                            // that; the dispatch below owns the complete message.
                             ii.Value.Message = null;
 
                             // Keep the last sequence number processed going up
@@ -3557,6 +3656,10 @@ namespace Opc.Ua.Client
                                     m_resyncLastSequenceNumberProcessed = false;
                                 }
                             }
+                        }
+                        else if (ii.Value.Delivery != null && ii.Value.Message != null)
+                        {
+                            orderedGap = true;
                         }
                         // process keep alive messages
                         else if (ii.Next == null &&
@@ -3574,9 +3677,9 @@ namespace Opc.Ua.Client
                         {
                             // tolerate if a single request was received out of order
                             if (ii.Value.RepublishImmediately ||
-                                (ii.Next?.Next != null &&
+                                ((checkOrderedGap || ii.Next?.Next != null) &&
                                     m_timeProvider.GetElapsedTime(ii.Value.MonotonicTimestamp)
-                                        .TotalMilliseconds > RepublishMessageTimeout))
+                                        .TotalMilliseconds >= RepublishMessageTimeout))
                             {
                                 ii.Value.Republished = true;
                                 publishStateChangedMask |= PublishStateChangedMask.Republish;
@@ -3593,6 +3696,11 @@ namespace Opc.Ua.Client
                                         ii.Value.SequenceNumber,
                                         Session?.SessionId);
                                     ii.Value.RepublishStatus = StatusCodes.BadMessageNotAvailable;
+                                    if (checkOrderedGap)
+                                    {
+                                        publishStateChangedMask |= PublishStateChangedMask.MessagesLost;
+                                        m_messageWorkerEvent.Set();
+                                    }
                                 }
                             }
                         }
@@ -3620,15 +3728,58 @@ namespace Opc.Ua.Client
                     int noNotificationsReceived;
                     Subscriptions.ISubscriptionNotificationMessageHandler? messageHandler = NotificationMessageHandler;
 
-                    foreach ((NotificationMessage message, bool savedDuringTransfer, int transferGeneration,
-                        AcknowledgementScope? acknowledgementScope, bool isRepublishResponse) in messagesToProcess)
+                    foreach ((NotificationMessage received, IncomingMessage entry) in messagesToProcess)
                     {
+                        NotificationMessage message = received;
+                        AcknowledgementScope? acknowledgementScope = entry.AcknowledgementScope;
+                        ServiceResult? failure = null;
+                        if (entry.Delivery is INotificationDelivery delivery)
+                        {
+                            if (ct.IsCancellationRequested || m_disposed)
+                            {
+                                ReleaseUndeliveredMessage(received);
+                                continue;
+                            }
+                            try
+                            {
+                                (message, failure) = await NotificationDelivery.PrepareAsync(delivery, received, ct)
+                                    .ConfigureAwait(false);
+                            }
+                            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                            {
+                                continue;
+                            }
+                            lock (m_cache)
+                            {
+                                if (ct.IsCancellationRequested || m_disposed || entry.Claim != IdClaim ||
+                                    IsIdClaimSuperseded || !ReferenceEquals(Session, session))
+                                {
+                                    continue;
+                                }
+                                if (failure == null)
+                                {
+                                    m_messagesHandedOut |= entry.NotifySession;
+                                    messagesEvicted |= CacheMessage(message);
+                                }
+                            }
+                            if (failure != null)
+                            {
+                                delivery.ReportDeliveryFailure(subscriptionId, received, failure,
+                                    acknowledgementScope == null ? default :
+                                        new AcknowledgementHandle(acknowledgementScope, received.SequenceNumber));
+                            }
+                            else if (entry.NotifySession)
+                            {
+                                delivery.OnMaterializedNotification(this, message);
+                            }
+                        }
                         noNotificationsReceived = 0;
                         try
                         {
                             foreach (ExtensionObject notificationData in message.NotificationData)
                             {
-                                if (notificationData.TryGetValue(out DataChangeNotification? datachange))
+                                if (failure == null &&
+                                    notificationData.TryGetValue(out DataChangeNotification? datachange))
                                 {
                                     datachange.PublishTime = message.PublishTime;
                                     datachange.SequenceNumber = message.SequenceNumber;
@@ -3642,7 +3793,8 @@ namespace Opc.Ua.Client
                                         SaveDataChange(message, datachange);
                                     }
                                 }
-                                else if (notificationData.TryGetValue(out EventNotificationList? events))
+                                else if (failure == null &&
+                                    notificationData.TryGetValue(out EventNotificationList? events))
                                 {
                                     events.PublishTime = message.PublishTime;
                                     events.SequenceNumber = message.SequenceNumber;
@@ -3677,8 +3829,8 @@ namespace Opc.Ua.Client
                                             |= PublishStateChangedMask.Transferred;
 
                                         HandleGoodSubscriptionTransferred(
-                                            savedDuringTransfer,
-                                            transferGeneration);
+                                            entry.SavedDuringTransfer,
+                                            entry.TransferGeneration);
                                     }
                                     else if (statusChanged.Status == StatusCodes.BadTimeout)
                                     {
@@ -3686,13 +3838,13 @@ namespace Opc.Ua.Client
                                     }
                                 }
                             }
-                            if (messageHandler != null)
+                            if (failure == null && messageHandler != null)
                             {
                                 AcknowledgementScope scope = acknowledgementScope ?? GetAcknowledgementScope();
                                 var handle = new AcknowledgementHandle(scope, message.SequenceNumber);
                                 await messageHandler.OnNotificationMessageAsync(
                                     Subscriptions.NotificationMessageDispatch.CreateClassic(
-                                        message, handle, isRepublishResponse), ct)
+                                        message, handle, entry.IsRepublishResponse), ct)
                                     .ConfigureAwait(false);
                             }
                         }
@@ -3711,7 +3863,7 @@ namespace Opc.Ua.Client
                         // every cached message would be promoted, and under Workstation
                         // GC the client falls behind the server (#5003). A later read of
                         // a cached message decodes it again, with what the dispatch set.
-                        for (int jj = 0; jj < message.NotificationData.Count; jj++)
+                        for (int jj = 0; entry.Delivery == null && jj < message.NotificationData.Count; jj++)
                         {
                             message.NotificationData[jj].RewindDeferredBody(s_restoreDispatchState, message);
                         }
@@ -3781,6 +3933,7 @@ namespace Opc.Ua.Client
             {
                 Interlocked.Decrement(ref m_outstandingMessageWorkers);
             }
+            return orderedGap;
         }
 
         /// <summary>
@@ -4582,6 +4735,9 @@ namespace Opc.Ua.Client
             public bool SavedDuringTransfer;
             public int TransferGeneration;
             public AcknowledgementScope? AcknowledgementScope;
+            public INotificationDelivery? Delivery;
+            public bool NotifySession;
+            public long Claim;
         }
     }
 

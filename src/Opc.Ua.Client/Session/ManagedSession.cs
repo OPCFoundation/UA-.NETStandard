@@ -309,6 +309,7 @@ namespace Opc.Ua.Client
             {
                 throw new ArgumentNullException(nameof(options));
             }
+            options.LazyComplexTypes?.Validate(options.LoadComplexTypes);
             if (sessionFactory == null)
             {
                 throw new ArgumentNullException(nameof(sessionFactory));
@@ -387,7 +388,8 @@ namespace Opc.Ua.Client
                 options.Takeover,
                 ct,
                 options.ModelChangeTracking,
-                options.LoadComplexTypes).ConfigureAwait(false);
+                options.LoadComplexTypes,
+                options.LazyComplexTypes).ConfigureAwait(false);
             try
             {
                 await InitializeAfterConnectAsync(
@@ -439,13 +441,22 @@ namespace Opc.Ua.Client
             SessionTakeoverOptions? takeoverOptions,
             CancellationToken ct,
             bool modelChangeTracking = false,
-            bool loadComplexTypes = false)
+            bool loadComplexTypes = false,
+            LazyComplexTypeOptions? lazyComplexTypes = null)
         {
             if (sessionFactory == null)
             {
                 throw new ArgumentNullException(nameof(sessionFactory));
             }
             telemetry ??= sessionFactory.Telemetry;
+            lazyComplexTypes ??= sessionFactory switch
+            {
+                DefaultSessionFactory direct => direct.LazyComplexTypes,
+                ChannelManagerSessionFactory shared => shared.LazyComplexTypes,
+                ManagedSessionFactory wrapper => wrapper.LazyComplexTypes,
+                _ => null
+            };
+            lazyComplexTypes?.Validate(loadComplexTypes);
             ILogger<ManagedSession> logger = telemetry.CreateLogger<ManagedSession>();
 
             if (redundancyHandler != null || enableTokenReuseFailover)
@@ -491,6 +502,7 @@ namespace Opc.Ua.Client
                 connectGate)
             {
                 m_deferNotificationDecoding = deferNotificationDecoding,
+                m_lazyComplexTypes = lazyComplexTypes,
                 m_engineFactory = engineFactory,
                 m_securityPolicies = ResolveSecurityPolicies(sessionFactory),
                 m_reverseConnectManager = reverseConnectManager,
@@ -558,7 +570,8 @@ namespace Opc.Ua.Client
                     options,
                     token,
                     modelChangeTracking,
-                    loadComplexTypes).ConfigureAwait(false);
+                    loadComplexTypes,
+                    lazyComplexTypes).ConfigureAwait(false);
                 try
                 {
                     await InitializeAfterConnectAsync(
@@ -1823,6 +1836,7 @@ namespace Opc.Ua.Client
                         }
                     }
 
+                    session.ConfigureComplexTypes(m_lazyComplexTypes, this);
                     session.ConfigureChannelReconnectTimeout(m_channelReconnectTimeout, m_sessionTimeout);
                     WireSessionEvents(session);
                     m_publicationTarget = source;
@@ -2206,7 +2220,10 @@ namespace Opc.Ua.Client
                 SessionFactory.ReturnDiagnostics,
                 m_timeProvider,
                 m_engineFactory,
-                m_securityPolicies);
+                m_securityPolicies)
+            {
+                LazyComplexTypes = m_lazyComplexTypes
+            };
         }
 
         private ConfiguredEndpoint? SelectNextNetworkEndpoint(
@@ -3332,6 +3349,7 @@ namespace Opc.Ua.Client
             session.KeepAlive += OnInnerKeepAlive;
             session.Notification += OnInnerNotification;
             session.PublishError += OnInnerPublishError;
+            session.ComplexTypeDeliveryFailed += OnComplexTypeDeliveryFailed;
             session.SessionGenerationChanged += OnInnerSessionGenerationChanged;
             session.SubscriptionsChanged +=
                 OnInnerSubscriptionsChanged;
@@ -3350,6 +3368,7 @@ namespace Opc.Ua.Client
             session.KeepAlive -= OnInnerKeepAlive;
             session.Notification -= OnInnerNotification;
             session.PublishError -= OnInnerPublishError;
+            session.ComplexTypeDeliveryFailed -= OnComplexTypeDeliveryFailed;
             session.SessionGenerationChanged -= OnInnerSessionGenerationChanged;
             session.SubscriptionsChanged -=
                 OnInnerSubscriptionsChanged;
@@ -3405,6 +3424,10 @@ namespace Opc.Ua.Client
             if (!ReferenceEquals(m_session?.ManagedChannel, channel))
             {
                 return;
+            }
+            if (change.NewState != ChannelState.Ready)
+            {
+                m_session?.RetireComplexTypes();
             }
             RaiseChannelStateChanged(change);
 
@@ -3521,6 +3544,16 @@ namespace Opc.Ua.Client
             m_publishError?.Invoke(this, e);
         }
 
+        /// <summary>
+        /// Reports failure to materialize an entire notification without replacing the Publish outcome.
+        /// </summary>
+        public event EventHandler<ComplexTypeDeliveryFailedEventArgs>? ComplexTypeDeliveryFailed;
+
+        private void OnComplexTypeDeliveryFailed(object? sender, ComplexTypeDeliveryFailedEventArgs e)
+        {
+            ComplexTypeDeliveryFailed?.Invoke(this, e);
+        }
+
         private void OnInnerSubscriptionsChanged(object? sender, EventArgs e)
         {
             m_subscriptionsChanged?.Invoke(this, e);
@@ -3545,6 +3578,10 @@ namespace Opc.Ua.Client
 
         private void OnStateChanged(object? sender, ConnectionStateChangedEventArgs e)
         {
+            if (e.NewState != ConnectionState.Connected)
+            {
+                m_session?.RetireComplexTypes();
+            }
             ConnectionStateChanged?.Invoke(this, e);
         }
 
@@ -3995,6 +4032,7 @@ namespace Opc.Ua.Client
         private int m_serverSessionFate;
         private IDisposable? m_ownedTransportResources;
         private readonly AsyncReaderWriterLock m_serviceLock = new();
+        private LazyComplexTypeOptions? m_lazyComplexTypes;
         private readonly ApplicationConfiguration m_configuration;
         private readonly ConfiguredEndpoint m_configuredEndpoint;
         private readonly string? m_configuredRedundancyPeerUri;

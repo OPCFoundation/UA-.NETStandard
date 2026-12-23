@@ -21,6 +21,11 @@ namespace Opc.Ua.Client.Subscriptions
         ISubscriptionServiceSetClientMethods SubscriptionServiceSet { get; }
 
         /// <summary>
+        /// Optional notification delivery policy of the receiving session.
+        /// </summary>
+        INotificationDelivery? NotificationDelivery { get; }
+
+        /// <summary>
         /// Get monitored item services
         /// </summary>
         IMonitoredItemServiceSetClientMethods MonitoredItemServiceSet { get; }

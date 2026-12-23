@@ -44,7 +44,7 @@ namespace Opc.Ua.Client.WebApi
     /// channel appends it to the negotiated sub-protocol.
     /// </para>
     /// </remarks>
-    public sealed class WebApiWssTransportChannel : ITransportChannel, ISecureChannel
+    public sealed class WebApiWssTransportChannel : ITransportChannel, ISecureChannel, IResponsePolicyChannel
     {
         private readonly ITelemetryContext m_telemetry;
         private readonly ILogger m_logger;
@@ -425,9 +425,26 @@ namespace Opc.Ua.Client.WebApi
         }
 
         /// <inheritdoc/>
-        public async ValueTask<IServiceResponse> SendRequestAsync(
+        public ValueTask<IServiceResponse> SendRequestAsync(
             IServiceRequest request,
             CancellationToken ct = default)
+        {
+            return SendRequestCoreAsync(request, null, ct);
+        }
+
+        /// <inheritdoc/>
+        ValueTask<IServiceResponse> IResponsePolicyChannel.SendRequestAsync(
+            IServiceRequest request,
+            Func<IServiceMessageContext, IServiceMessageContext> responseContext,
+            CancellationToken ct)
+        {
+            return SendRequestCoreAsync(request, responseContext, ct);
+        }
+
+        private async ValueTask<IServiceResponse> SendRequestCoreAsync(
+            IServiceRequest request,
+            Func<IServiceMessageContext, IServiceMessageContext>? responseContext,
+            CancellationToken ct)
         {
             if (request == null)
             {
@@ -443,7 +460,7 @@ namespace Opc.Ua.Client.WebApi
             IServiceRequest wireRequest = CoreUtils.Clone(request) ??
                 throw new ServiceResultException(
                     StatusCodes.BadEncodingError, "The service request could not be cloned.");
-            PendingRequest pending = connection.Register(wireRequest);
+            PendingRequest pending = connection.Register(wireRequest, responseContext);
             try
             {
                 byte[] requestBytes;
@@ -544,10 +561,14 @@ namespace Opc.Ua.Client.WebApi
             m_settings?.ClientCertificateChain?.Dispose();
         }
 
-        private sealed class PendingRequest(uint callerHandle, uint wireHandle)
+        private sealed class PendingRequest(
+            uint callerHandle,
+            uint wireHandle,
+            Func<IServiceMessageContext, IServiceMessageContext>? responseContext)
         {
             public uint CallerHandle { get; } = callerHandle;
             public uint WireHandle { get; } = wireHandle;
+            public Func<IServiceMessageContext, IServiceMessageContext>? ResponseContext { get; } = responseContext;
 
             public TaskCompletionSource<IServiceResponse> Completion { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -594,7 +615,9 @@ namespace Opc.Ua.Client.WebApi
                 }
             }
 
-            public PendingRequest Register(IServiceRequest wireRequest)
+            public PendingRequest Register(
+                IServiceRequest wireRequest,
+                Func<IServiceMessageContext, IServiceMessageContext>? responseContext)
             {
                 lock (m_lock)
                 {
@@ -621,7 +644,7 @@ namespace Opc.Ua.Client.WebApi
                                 : kUnknownCancelTargetHandle;
                         }
                         wireRequest.RequestHeader.RequestHandle = wireHandle;
-                        var pending = new PendingRequest(callerHandle, wireHandle);
+                        var pending = new PendingRequest(callerHandle, wireHandle, responseContext);
                         m_pending.Add(wireHandle, pending);
                         m_callers.Add(callerHandle, pending);
                         return pending;
@@ -634,55 +657,42 @@ namespace Opc.Ua.Client.WebApi
                 throw failure;
             }
 
-            public void Complete(IServiceResponse response)
+            private PendingRequest? MatchResponse(byte[] bytes)
             {
-                PendingRequest? pending;
+                uint wireHandle = RequestHandleReader.FromJsonResponse(bytes);
                 lock (m_lock)
                 {
-                    uint wireHandle = response.ResponseHeader.RequestHandle;
-                    if (!m_pending.TryGetValue(wireHandle, out pending))
+                    if (m_pending.TryGetValue(wireHandle, out PendingRequest? pending))
                     {
-                        if (wireHandle > kUnknownCancelTargetHandle && wireHandle <= m_lastRequestHandle)
-                        {
-                            return;
-                        }
-                        throw new ServiceResultException(StatusCodes.BadUnknownResponse);
+                        return pending.Completion.Task.IsCompleted ? null : pending;
                     }
-                    m_pending.Remove(wireHandle);
-                    m_callers.Remove(pending.CallerHandle);
+                    if (wireHandle > kUnknownCancelTargetHandle && wireHandle <= m_lastRequestHandle)
+                    {
+                        return null;
+                    }
                 }
-                response.ResponseHeader.RequestHandle = pending.CallerHandle;
-                pending.Completion.TrySetResult(response);
+
+                // Distinguish a malformed envelope from an unsolicited response without
+                // activating any service or application fields for an unissued handle.
+                using var decoder = new JsonDecoder(
+                    new System.Buffers.ReadOnlySequence<byte>(bytes), Quotas.MessageContext);
+                NodeId typeId = decoder.ReadNodeId("UaTypeId");
+                throw new ServiceResultException(Quotas.MessageContext.Factory.TryGetEncodeableType(typeId, out _)
+                    ? StatusCodes.BadUnknownResponse
+                    : StatusCodes.BadDecodingError);
             }
 
-            public void Remove(PendingRequest pending)
+            public bool Remove(PendingRequest pending)
             {
                 lock (m_lock)
                 {
-                    if (m_pending.Remove(pending.WireHandle))
+                    if (!m_pending.Remove(pending.WireHandle))
                     {
-                        m_callers.Remove(pending.CallerHandle);
+                        return false;
                     }
-                }
-            }
-
-            private bool TryFailResponse(uint wireHandle, Exception failure)
-            {
-                PendingRequest? pending;
-                lock (m_lock)
-                {
-                    if (!m_pending.TryGetValue(wireHandle, out pending))
-                    {
-                        return wireHandle > kUnknownCancelTargetHandle && wireHandle <= m_lastRequestHandle;
-                    }
-                    m_pending.Remove(wireHandle);
                     m_callers.Remove(pending.CallerHandle);
+                    return true;
                 }
-                pending.Completion.TrySetException(failure is ServiceResultException
-                    ? failure
-                    : new ServiceResultException(StatusCodes.BadDecodingError, "The response could not be decoded.",
-                        failure));
-                return true;
             }
 
             public async Task SendAsync(byte[] bytes, CancellationToken ct)
@@ -837,6 +847,45 @@ namespace Opc.Ua.Client.WebApi
                 }
             }
 
+            private void ProcessResponse(byte[] bytes)
+            {
+                PendingRequest? pending = MatchResponse(bytes);
+                if (pending == null)
+                {
+                    return;
+                }
+                IServiceResponse response;
+                try
+                {
+                    IServiceMessageContext context = Quotas.MessageContext;
+                    response = DecodeServiceResponse(
+                        bytes, pending.ResponseContext == null ? context : pending.ResponseContext(context));
+                    if (response.ResponseHeader.RequestHandle != pending.WireHandle)
+                    {
+                        throw new ServiceResultException(
+                            StatusCodes.BadDecodingError, "The decoded response handle is inconsistent.");
+                    }
+                }
+                catch (Exception exception) when (
+                    exception is ServiceResultException or FormatException or InvalidOperationException or
+                        System.Text.Json.JsonException)
+                {
+                    if (Remove(pending))
+                    {
+                        pending.Completion.TrySetException(exception is ServiceResultException
+                            ? exception
+                            : new ServiceResultException(
+                                StatusCodes.BadDecodingError, "The response could not be decoded.", exception));
+                    }
+                    return;
+                }
+                response.ResponseHeader.RequestHandle = pending.CallerHandle;
+                if (!Remove(pending) || !pending.Completion.TrySetResult(response))
+                {
+                    (response as IPooledEncodeable)?.Reuse();
+                }
+            }
+
             private async Task ReceiveResponsesAsync()
             {
                 Exception failure = new ServiceResultException(StatusCodes.BadConnectionClosed);
@@ -847,22 +896,7 @@ namespace Opc.Ua.Client.WebApi
                     while (!ShutdownToken.IsCancellationRequested)
                     {
                         byte[] bytes = await ReceiveMessageAsync(Socket, maxSize, ShutdownToken).ConfigureAwait(false);
-                        IServiceResponse response;
-                        try
-                        {
-                            response = DecodeServiceResponse(bytes, Quotas.MessageContext);
-                        }
-                        catch (Exception exception) when (
-                            exception is ServiceResultException or FormatException or InvalidOperationException or
-                                System.Text.Json.JsonException)
-                        {
-                            if (!TryFailResponse(RequestHandleReader.FromJsonResponse(bytes), exception))
-                            {
-                                throw;
-                            }
-                            continue;
-                        }
-                        Complete(response);
+                        ProcessResponse(bytes);
                     }
                 }
                 catch (OperationCanceledException) when (ShutdownToken.IsCancellationRequested)

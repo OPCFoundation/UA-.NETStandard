@@ -1170,6 +1170,15 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public ExtensionObject ReadExtensionObject(string? fieldName)
         {
+            return ReadExtensionObject(fieldName, inVariant: false);
+        }
+
+        private ExtensionObject ReadExtensionObject(
+            string? fieldName,
+            bool inVariant,
+            string? containingField = null,
+            bool typed = false)
+        {
             if (!BeginField(fieldName, true))
             {
                 return ExtensionObject.Null;
@@ -1201,7 +1210,9 @@ namespace Opc.Ua
             }
 
             // read the body.
-            ExtensionObject result = ReadExtensionObjectBody(absoluteId);
+            IRetainedBodyPolicy? policy = RetainedExtensionObjectBody.SelectPolicy(
+                this, absoluteId, containingField ?? fieldName, inVariant, typed);
+            ExtensionObject result = ReadExtensionObjectBody(absoluteId, policy);
 
             // read end of body.
             EndField("Body");
@@ -1249,14 +1260,7 @@ namespace Opc.Ua
         public T ReadEncodeableAsExtensionObject<T>(string? fieldName)
             where T : IEncodeable
         {
-            ExtensionObject extensionObject = ReadExtensionObject(fieldName);
-#pragma warning disable CS8600 // out T may be null when false is returned
-            if (extensionObject.TryGetValue(out T value))
-            {
-                return value!;
-            }
-#pragma warning restore CS8600
-            return default!;
+            return ReadExtensionObject(fieldName, inVariant: false, typed: true).GetTypedBody<T>(Context);
         }
 
         /// <inheritdoc/>
@@ -1906,6 +1910,11 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public ArrayOf<ExtensionObject> ReadExtensionObjectArray(string? fieldName)
         {
+            return ReadExtensionObjectArray(fieldName, inVariant: false);
+        }
+
+        private ArrayOf<ExtensionObject> ReadExtensionObjectArray(string? fieldName, bool inVariant)
+        {
             if (BeginField(fieldName, true, out bool isNil))
             {
                 var values = new List<ExtensionObject>();
@@ -1914,7 +1923,7 @@ namespace Opc.Ua
                 while (MoveToElement("ExtensionObject"))
                 {
                     CheckArrayLength(values.Count);
-                    values.Add(ReadExtensionObject("ExtensionObject"));
+                    values.Add(ReadExtensionObject("ExtensionObject", inVariant, fieldName));
                 }
 
                 PopNamespace();
@@ -1938,7 +1947,8 @@ namespace Opc.Ua
                 while (MoveToElement("ExtensionObject"))
                 {
                     CheckArrayLength(values.Count);
-                    values.Add(ReadEncodeableAsExtensionObject<T>("ExtensionObject"));
+                    values.Add(ReadExtensionObject("ExtensionObject", false, fieldName, typed: true)
+                        .GetTypedBody<T>(Context));
                 }
 
                 PopNamespace();
@@ -2218,7 +2228,11 @@ namespace Opc.Ua
                     if (m_reader.NodeType != XmlNodeType.Element ||
                         !IsVariantBodyElement(m_reader.LocalName, m_reader.NamespaceURI, typeInfo))
                     {
-                        value = ReadTypedFieldValue(this, typeInfo);
+                        value = typeInfo.BuiltInType != BuiltInType.ExtensionObject
+                            ? ReadTypedFieldValue(this, typeInfo)
+                            : typeInfo.IsScalar
+                                ? Variant.From(ReadExtensionObject(null, true, fieldName))
+                                : Variant.From(ReadExtensionObjectArray(null, true));
                         EndField(fieldName);
                         return value;
                     }
@@ -2447,7 +2461,6 @@ namespace Opc.Ua
                     BuiltInType.StatusCode => decoder.ReadStatusCode(null),
                     BuiltInType.QualifiedName => decoder.ReadQualifiedName(null),
                     BuiltInType.LocalizedText => decoder.ReadLocalizedText(null),
-                    BuiltInType.ExtensionObject => decoder.ReadExtensionObject(null),
                     BuiltInType.DataValue => decoder.ReadDataValue(null),
                     BuiltInType.Enumeration => decoder.ReadEnumerated(null),
                     _ => Variant.Null
@@ -2478,7 +2491,6 @@ namespace Opc.Ua
                 BuiltInType.StatusCode => Variant.From(decoder.ReadStatusCodeArray(null)),
                 BuiltInType.QualifiedName => Variant.From(decoder.ReadQualifiedNameArray(null)),
                 BuiltInType.LocalizedText => Variant.From(decoder.ReadLocalizedTextArray(null)),
-                BuiltInType.ExtensionObject => Variant.From(decoder.ReadExtensionObjectArray(null)),
 #pragma warning disable CS8620 // Argument cannot be used due to differences in nullability
                 BuiltInType.DataValue => Variant.From(decoder.ReadDataValueArray(null)),
 #pragma warning restore CS8620
@@ -2577,7 +2589,7 @@ namespace Opc.Ua
                         case "LocalizedText":
                             return ReadLocalizedText(typeName);
                         case "ExtensionObject":
-                            return ReadExtensionObject(typeName);
+                            return ReadExtensionObject(typeName, inVariant: true);
                         case "DataValue":
                             return ReadDataValue(typeName);
                         case "Matrix":
@@ -2647,7 +2659,7 @@ namespace Opc.Ua
                         case "LocalizedText":
                             return Variant.From(ReadLocalizedTextArray(typeName));
                         case "ExtensionObject":
-                            return Variant.From(ReadExtensionObjectArray(typeName));
+                            return Variant.From(ReadExtensionObjectArray(typeName, inVariant: true));
                         case "DataValue":
 #pragma warning disable CS8620 // Argument cannot be used due to differences in nullability
                             return Variant.From(ReadDataValueArray(typeName));
@@ -2676,6 +2688,12 @@ namespace Opc.Ua
         /// <param name="typeId">The type identifier.</param>
         public ExtensionObject ReadExtensionObjectBody(ExpandedNodeId typeId)
         {
+            return ReadExtensionObjectBody(typeId,
+                RetainedExtensionObjectBody.SelectPolicy(this, typeId, null, inVariant: false));
+        }
+
+        private ExtensionObject ReadExtensionObjectBody(ExpandedNodeId typeId, IRetainedBodyPolicy? policy)
+        {
             m_reader.MoveToContent();
 
             // check for binary encoded body.
@@ -2690,11 +2708,11 @@ namespace Opc.Ua
                 ByteString bytes = ReadByteString("ByteString");
                 PopNamespace();
 
-                return new ExtensionObject(typeId, bytes);
+                return BindBody(new ExtensionObject(typeId, bytes));
             }
 
             // lookup type.
-            if (Context.Factory.TryGetEncodeableType(typeId, out _))
+            if (policy == null && Context.Factory.TryGetEncodeableType(typeId, out _))
             {
                 // decode known type.
                 PushNamespace(m_reader.NamespaceURI);
@@ -2746,7 +2764,13 @@ namespace Opc.Ua
                     "Invalid xml in extension object body: {0}",
                     xmlElement);
             }
-            return new ExtensionObject(typeId, xmlElement);
+            return BindBody(new ExtensionObject(typeId, xmlElement));
+
+            ExtensionObject BindBody(ExtensionObject raw)
+            {
+                return policy == null ? raw : new ExtensionObject(new RetainedExtensionObjectBody(
+                    raw, policy, this, m_nestingLevel, m_namespaceMappings, m_serverMappings, xmlOptions: Options));
+            }
         }
 
         private static ExpandedNodeId GetXmlEncodingIdOrTypeId(IEncodeable encodeable)
@@ -2996,7 +3020,7 @@ namespace Opc.Ua
                     case "LocalizedText":
                         return Variant.From(ToMatrix(ReadLocalizedTextArray(null), dimensions));
                     case "ExtensionObject":
-                        return Variant.From(ToMatrix(ReadExtensionObjectArray(null), dimensions));
+                        return Variant.From(ToMatrix(ReadExtensionObjectArray(null, inVariant: true), dimensions));
                     case "DataValue":
 #pragma warning disable CS8620 // Argument cannot be used due to differences in nullability
                         return Variant.From(ToMatrix(ReadDataValueArray(null), dimensions));
@@ -3044,7 +3068,7 @@ namespace Opc.Ua
                                 typeof(T).FullName ?? string.Empty);
                         }
 
-                        if (Options.RequireCompleteValue)
+                        if (Options.RequireCompleteValue || Context is ServiceMessageContext { IsRetainedDecode: true })
                         {
                             throw new ServiceResultException(
                                 StatusCodes.BadDecodingError,

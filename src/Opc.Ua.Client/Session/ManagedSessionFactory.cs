@@ -30,6 +30,19 @@ namespace Opc.Ua.Client
         /// <inheritdoc/>
         public ITelemetryContext Telemetry { get; init; }
 
+        /// <summary>
+        /// Gets the optional lazy delivery policy for managed and direct creation.
+        /// </summary>
+        public LazyComplexTypeOptions? LazyComplexTypes
+        {
+            get => m_innerFactory.LazyComplexTypes;
+            init => m_innerFactory = new DefaultSessionFactory(Telemetry)
+            {
+                LazyComplexTypes = value,
+                ReturnDiagnostics = m_innerFactory.ReturnDiagnostics
+            };
+        }
+
         /// <inheritdoc/>
         public ISubscriptionEngineFactory? SubscriptionEngineFactory
             => m_innerFactory.SubscriptionEngineFactory;

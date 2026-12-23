@@ -10,7 +10,8 @@ namespace Opc.Ua
     /// <summary>
     /// Keeps a participant attached to a shared channel and routes its requests through the ready gate.
     /// </summary>
-    internal sealed class ManagedTransportChannelLease : IManagedTransportChannel, ITransportChannelBindingProvider
+    internal sealed class ManagedTransportChannelLease :
+        IManagedTransportChannel, ITransportChannelBindingProvider, IResponsePolicyChannel
     {
         internal ManagedTransportChannelLease(
             ChannelEntry entry, IReconnectParticipant participant)
@@ -241,9 +242,17 @@ namespace Opc.Ua
         }
 
         /// <inheritdoc/>
+        public ValueTask<IServiceResponse> SendRequestAsync(
+            IServiceRequest request, CancellationToken ct = default)
+        {
+            return SendRequestAsync(request, null, ct);
+        }
+
         /// <inheritdoc/>
         public async ValueTask<IServiceResponse> SendRequestAsync(
-            IServiceRequest request, CancellationToken ct = default)
+            IServiceRequest request,
+            Func<IServiceMessageContext, IServiceMessageContext>? responseContext,
+            CancellationToken ct)
         {
             int attempt = 0;
             while (true)
@@ -258,7 +267,8 @@ namespace Opc.Ua
                         "Channel has no underlying transport.");
                 try
                 {
-                    return await SendTransportRequestAsync(underlying, request, ct).ConfigureAwait(false);
+                    return await SendTransportRequestAsync(underlying, request, responseContext, ct)
+                        .ConfigureAwait(false);
                 }
                 catch (ServiceResultException sre) when (
                     IsActive &&
@@ -317,14 +327,18 @@ namespace Opc.Ua
         private static async ValueTask<IServiceResponse> SendTransportRequestAsync(
             ITransportChannel transport,
             IServiceRequest request,
+            Func<IServiceMessageContext, IServiceMessageContext>? responseContext,
             CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
+            ValueTask<IServiceResponse> pending = responseContext == null
+                ? transport.SendRequestAsync(request, ct)
+                : ResponsePolicyChannel.SendAsync(transport, request, responseContext, ct);
             if (!ct.CanBeCanceled)
             {
-                return await transport.SendRequestAsync(request, ct).ConfigureAwait(false);
+                return await pending.ConfigureAwait(false);
             }
-            Task<IServiceResponse> work = transport.SendRequestAsync(request, ct).AsTask();
+            Task<IServiceResponse> work = pending.AsTask();
             ChannelEntry.ObserveRecoveryTask(work);
             IServiceResponse response = await work.WaitAsync(ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
@@ -421,7 +435,7 @@ namespace Opc.Ua
             ChannelEntry entry,
             ITransportChannel transport,
             long generation,
-            CancellationToken scopeToken) : IManagedTransportChannel
+            CancellationToken scopeToken) : IManagedTransportChannel, IResponsePolicyChannel
         {
             public ManagedChannelKey Key => owner.Key;
             public ChannelState State => entry.State;
@@ -455,9 +469,18 @@ namespace Opc.Ua
             }
 
             /// <inheritdoc/>
-            public async ValueTask<IServiceResponse> SendRequestAsync(
+            public ValueTask<IServiceResponse> SendRequestAsync(
                 IServiceRequest request,
                 CancellationToken ct = default)
+            {
+                return SendRequestAsync(request, null, ct);
+            }
+
+            /// <inheritdoc/>
+            public async ValueTask<IServiceResponse> SendRequestAsync(
+                IServiceRequest request,
+                Func<IServiceMessageContext, IServiceMessageContext>? responseContext,
+                CancellationToken ct)
             {
                 if (Volatile.Read(ref m_disposed) != 0 ||
                     !owner.IsActive ||
@@ -468,7 +491,8 @@ namespace Opc.Ua
                         StatusCodes.BadInvalidState, "The recovery send channel has expired.");
                 }
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(scopeToken, ct);
-                return await SendTransportRequestAsync(transport, request, linked.Token).ConfigureAwait(false);
+                return await SendTransportRequestAsync(transport, request, responseContext, linked.Token)
+                    .ConfigureAwait(false);
             }
 
             public ValueTask CloseAsync(CancellationToken ct = default)

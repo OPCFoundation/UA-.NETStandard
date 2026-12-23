@@ -13,11 +13,20 @@ namespace Opc.Ua.Client
     public partial class Session
     {
         /// <summary>
+        /// Gets the delivery policy for a classic message saved outside an engine callback.
+        /// </summary>
+        internal INotificationDelivery? GetNotificationDelivery()
+        {
+            return RequiresMaterializedNotifications ? new SessionEngineContext(this) : null;
+        }
+
+        /// <summary>
         /// Adapter that implements <see cref="ISubscriptionEngineContext"/>
         /// by delegating to the owning <see cref="Session"/> instance.
         /// </summary>
         private sealed class SessionEngineContext : ISubscriptionEngineContext,
             IAcknowledgementPolicyCapability,
+            INotificationDelivery,
             ISessionTakeoverContext
         {
             public SessionEngineContext(Session session)
@@ -117,6 +126,35 @@ namespace Opc.Ua.Client
                 => m_session;
 
             /// <inheritdoc/>
+            public bool RequiresMaterializedNotifications => m_session.RequiresMaterializedNotifications;
+
+            /// <inheritdoc/>
+            public ValueTask<NotificationMessage> MaterializeNotificationAsync(
+                NotificationMessage message, CancellationToken ct)
+            {
+                return m_session.MaterializeNotificationAsync(message, ct);
+            }
+
+            /// <inheritdoc/>
+            public void ReportDeliveryFailure(
+                uint subscriptionId, NotificationMessage message, ServiceResult error,
+                AcknowledgementHandle acknowledgement)
+            {
+                m_session.ReportDeliveryFailure(subscriptionId, message, error, acknowledgement);
+            }
+
+            /// <inheritdoc/>
+            public void OnMaterializedNotification(Subscription subscription, NotificationMessage message)
+            {
+                NotificationEventHandler? handler = m_session.m_Publish;
+                if (handler != null)
+                {
+                    RaisePublishNotification(
+                        handler, new NotificationEventArgs(subscription, message, message.StringTable));
+                }
+            }
+
+            /// <inheritdoc/>
             public ValueTask<PublishResponse> PublishAsync(
                 RequestHeader requestHeader,
                 ArrayOf<SubscriptionAcknowledgement>
@@ -124,7 +162,7 @@ namespace Opc.Ua.Client
                 CancellationToken ct = default)
             {
                 m_session.ApplyDeferNotificationDecoding();
-                return m_session.PublishAsync(
+                return m_session.ReceivePublishAsync(
                     requestHeader,
                     acknowledgements,
                     ct);
@@ -291,7 +329,7 @@ namespace Opc.Ua.Client
                 message.MoreNotifications = moreNotifications;
                 message.StringTable = stringTable;
                 // raised only when a handler was attached when the message was saved.
-                if (target.SaveMessageInCache(availableSequenceNumbers, message, null))
+                if (target.SaveMessageInCache(availableSequenceNumbers, message, null, this))
                 {
                     OnPublishNotification(
                         target,
@@ -325,7 +363,7 @@ namespace Opc.Ua.Client
                     {
                         message.StringTable = stringTable;
                         if (!subscription.TrySaveRepublishedMessageInCache(
-                            message, requiredScope, out bool raiseNotification))
+                            message, requiredScope, out bool raiseNotification, this))
                         {
                             return false;
                         }

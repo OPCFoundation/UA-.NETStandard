@@ -184,7 +184,7 @@ namespace Opc.Ua.Client.Subscriptions
             SubscriptionLoadState? loadState = null,
             TimeProvider? timeProvider = null,
             Action<IManagedSubscription>? initialize = null)
-            : base(context.SubscriptionServiceSet, completion, telemetry, timeProvider)
+            : base(context.SubscriptionServiceSet, completion, telemetry, timeProvider, context.NotificationDelivery)
         {
             m_handler = handler;
             m_context = context;

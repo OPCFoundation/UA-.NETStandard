@@ -22,8 +22,15 @@ namespace Opc.Ua
     /// <summary>
     /// Retains isolated transport observations and rejects generation invalidation.
     /// </summary>
-    internal sealed class TransportChannelBinding : ITransportChannel
+    internal sealed class TransportChannelBinding : ITransportChannel, IResponsePolicyChannel
     {
+        /// <summary>
+        /// Validation and local response decoding instructions for a single bound send.
+        /// </summary>
+        internal readonly record struct DispatchContext(
+            Func<bool> IsCurrent,
+            Func<IServiceMessageContext, IServiceMessageContext>? ResponseContext);
+
         /// <summary>
         /// Initializes a new <c>TransportChannelBinding</c> instance.
         /// </summary>
@@ -33,7 +40,7 @@ namespace Opc.Ua
         internal TransportChannelBinding(
             ITransportChannel source,
             Func<bool> valid,
-            Func<IServiceRequest, Func<bool>, CancellationToken, ValueTask<IServiceResponse>> send)
+            Func<IServiceRequest, DispatchContext, CancellationToken, ValueTask<IServiceResponse>> send)
         {
             m_sourceContext = source.MessageContext;
             m_valid = () => valid() && ReferenceEquals(source.MessageContext, m_sourceContext);
@@ -106,9 +113,18 @@ namespace Opc.Ua
         /// <param name="ct">The cancellation token supplied by the caller.</param>
         public ValueTask<IServiceResponse> SendRequestAsync(IServiceRequest request, CancellationToken ct = default)
         {
+            return SendRequestAsync(request, null, ct);
+        }
+
+        /// <inheritdoc/>
+        public ValueTask<IServiceResponse> SendRequestAsync(
+            IServiceRequest request,
+            Func<IServiceMessageContext, IServiceMessageContext>? responseContext,
+            CancellationToken ct)
+        {
             ct.ThrowIfCancellationRequested();
             ThrowIfInvalid();
-            return m_send(request, () => IsCurrent, ct);
+            return m_send(request, new DispatchContext(() => IsCurrent, responseContext), ct);
         }
 
         /// <inheritdoc/>
@@ -236,7 +252,7 @@ namespace Opc.Ua
         private readonly byte[] m_serverCertificate;
         private readonly IServiceMessageContext m_sourceContext;
         private Func<bool> m_valid;
-        private readonly Func<IServiceRequest, Func<bool>, CancellationToken, ValueTask<IServiceResponse>> m_send;
+        private readonly Func<IServiceRequest, DispatchContext, CancellationToken, ValueTask<IServiceResponse>> m_send;
         private int m_invalidated;
     }
 }

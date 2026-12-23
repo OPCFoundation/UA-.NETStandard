@@ -23,14 +23,45 @@ namespace Opc.Ua.Client
         internal bool IsGenerationBound => this is RequestContextSession;
 
         /// <summary>
-        /// Captures one identity consistently, including when recovery recreates this object in place.
+        /// Borrows a metadata-only session under the identity guard. Ownership transfers to
+        /// the generation's cache; no metadata fetch can follow a replacement.
         /// </summary>
-        internal SessionRequestContext CreateRequestContext(
-            ManagedSession? owner, bool requireConfidentiality = false)
+        internal async ValueTask<SessionRequestContext> CaptureTypeMetadataAsync(
+            ComplexTypeCoordinator expected, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (m_complexTypeOwner != null)
+            {
+                return await m_complexTypeOwner.CaptureMetadataAsync(expected, ct).ConfigureAwait(false);
+            }
+            return CaptureMetadata(expected, null);
+        }
+
+        /// <summary>
+        /// Verifies the selected generation before creating its private metadata client.
+        /// </summary>
+        internal SessionRequestContext CaptureMetadata(ComplexTypeCoordinator expected, ManagedSession? owner)
         {
             lock (m_requestContextIdentity)
             {
-                return new SessionRequestContext(owner, this, m_requestContextGeneration, requireConfidentiality);
+                if (!ReferenceEquals(m_complexTypes, expected) || !expected.IsCurrent)
+                {
+                    throw new ServiceResultException(StatusCodes.BadInvalidState);
+                }
+                return CreateRequestContext(owner, metadataOwner: expected);
+            }
+        }
+
+        /// <summary>
+        /// Captures one identity consistently, including when recovery recreates this object in place.
+        /// </summary>
+        internal SessionRequestContext CreateRequestContext(
+            ManagedSession? owner, bool requireConfidentiality = false, ComplexTypeCoordinator? metadataOwner = null)
+        {
+            lock (m_requestContextIdentity)
+            {
+                return new SessionRequestContext(
+                    owner, this, m_requestContextGeneration, requireConfidentiality, metadataOwner);
             }
         }
 
@@ -38,11 +69,13 @@ namespace Opc.Ua.Client
         /// Begins dispatch before another session identity can replace the captured one.
         /// </summary>
         internal ValueTask<IServiceResponse> SendRequestContextAsync(
-            SessionRequestContext context, IServiceRequest request, CancellationToken ct)
+            SessionRequestContext context, IServiceRequest request, CancellationToken ct,
+            Func<IServiceMessageContext, IServiceMessageContext>? responseContext = null)
         {
             lock (m_requestContextIdentity)
             {
-                return context.SendAsync(this, m_requestContextGeneration, AuthenticationToken, request, ct);
+                return context.SendAsync(
+                    this, m_requestContextGeneration, AuthenticationToken, request, ct, responseContext);
             }
         }
 

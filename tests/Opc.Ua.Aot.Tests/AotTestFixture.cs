@@ -124,7 +124,8 @@ namespace Opc.Ua.Aot.Tests
         /// The client fixture is not initialized or no suitable endpoint is available.
         /// </exception>
         public async Task<ISession> CreateSessionAsync(
-            string sessionName = "AotTestNewSession")
+            string sessionName = "AotTestNewSession",
+            LazyComplexTypeOptions? lazyComplexTypes = null)
         {
             ApplicationConfiguration clientConfiguration = m_clientConfiguration
                 ?? throw new InvalidOperationException("The client fixture has not been initialized.");
@@ -136,7 +137,7 @@ namespace Opc.Ua.Aot.Tests
                 null, endpointDescription,
                 EndpointConfiguration.Create(clientConfiguration));
 
-            var sessionFactory = new DefaultSessionFactory(Telemetry);
+            var sessionFactory = new DefaultSessionFactory(Telemetry) { LazyComplexTypes = lazyComplexTypes };
 #pragma warning disable CA2000 // Dispose objects before losing scope
             return await sessionFactory.CreateAsync(
                 clientConfiguration,

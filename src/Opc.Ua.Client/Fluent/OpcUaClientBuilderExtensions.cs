@@ -1061,10 +1061,12 @@ namespace Microsoft.Extensions.DependencyInjection
                 options.Configuration ??= providedConfiguration;
             }
             ValidateClientOptions(options, sessionOptions);
+            sessionOptions.LazyComplexTypes?.Validate(sessionOptions.LoadComplexTypes);
             ITelemetryContext telemetry = sp.GetRequiredService<ITelemetryContext>();
             var builder = new ManagedSessionBuilder(options.Configuration!, telemetry);
             ApplyManagedSessionOptions(sp, builder, sessionOptions);
             configure(builder);
+            builder.Build().LazyComplexTypes?.Validate(sessionOptions.LoadComplexTypes);
 
             ManagedSession session = await builder.ConnectAsync(ct).ConfigureAwait(false);
             try
@@ -1324,6 +1326,13 @@ namespace Microsoft.Extensions.DependencyInjection
             ManagedSessionBuilder builder,
             ManagedSessionOptions sessionOptions)
         {
+            if (sessionOptions.LazyComplexTypes is { } lazy)
+            {
+                Func<IComplexTypeFactory>? factory = sp.GetService<Func<IComplexTypeFactory>>();
+                builder.WithLazyComplexTypes(lazy.Delivery, _ => factory == null
+                    ? lazy
+                    : lazy with { TypeBuilderFactory = factory });
+            }
             if (sessionOptions.Endpoint != null)
             {
                 builder.UseEndpoint(sessionOptions.Endpoint);

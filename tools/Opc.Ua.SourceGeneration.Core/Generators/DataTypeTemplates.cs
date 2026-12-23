@@ -21,6 +21,10 @@ namespace Opc.Ua.SourceGeneration
             {
                 {{Tokens.ListOfTypes}}
 
+                #if !OPCUA_OMIT_APPLICATION_VALUE_VISITORS
+                {{ApplicationValueContainers}}
+                #endif
+
                 {{Tokens.ListOfPooledExtensions}}
 
                 {{Tokens.ListOfTypeActivators}}
@@ -59,6 +63,37 @@ namespace Opc.Ua.SourceGeneration
 
                         return builder;
                     }
+                }
+            }
+            """);
+
+        /// <summary>
+        /// Template token for the additional partial declarations.
+        /// </summary>
+        internal const string ApplicationValueContainers = nameof(ApplicationValueContainers);
+
+        /// <summary>
+        /// Template token for the active fields of a structure.
+        /// </summary>
+        internal const string ApplicationValueFields = nameof(ApplicationValueFields);
+
+        /// <summary>
+        /// Separate from the wire contracts so older targets can omit the traversal API.
+        /// </summary>
+        internal static readonly TemplateString ApplicationValueContainer = TemplateString.Parse(
+            $$"""
+            {{Tokens.AccessModifier}} partial {{Tokens.NodeClass}} {{Tokens.ClassName}} :
+                global::Opc.Ua.IApplicationValueContainer
+            {
+                /// <inheritdoc/>
+                void global::Opc.Ua.IApplicationValueContainer.VisitApplicationValues(
+                    global::Opc.Ua.IApplicationValueVisitor visitor)
+                {
+                    if (visitor is null)
+                    {
+                        throw new global::System.ArgumentNullException(nameof(visitor));
+                    }
+                    {{ApplicationValueFields}}
                 }
             }
             """);

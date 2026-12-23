@@ -34,7 +34,10 @@ namespace Opc.Ua
             m_buffer = buffer;
             m_length = length;
             m_activator = activator;
-            m_context = context;
+            // A rewind can run long after the wire request released its context.
+            m_context = context is ServiceMessageContext { RetainedBodyPolicy: not null }
+                ? new ServiceMessageContext(context, context.Telemetry)
+                : context;
             m_nestingLevel = nestingLevel;
             m_recoveries = recoveries;
         }

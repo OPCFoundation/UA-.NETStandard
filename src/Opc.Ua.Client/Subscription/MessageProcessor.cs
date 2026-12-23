@@ -67,9 +67,10 @@ namespace Opc.Ua.Client.Subscriptions
         /// dispatch completes. Reflects the current
         /// <see cref="IMessageAckQueue.PoolNotifications"/> setting on the
         /// subscription manager; toggling the manager-level setting takes
-        /// effect on the next dispatch.
+        /// effect on the next dispatch. A materialized message is owned and may
+        /// escape through the failure callback, so its payloads are not recycled.
         /// </summary>
-        protected bool PoolNotifications => AckQueue.PoolNotifications;
+        protected bool PoolNotifications => AckQueue.PoolNotifications && m_delivery == null;
 
         /// <summary>
         /// Create subscription
@@ -80,17 +81,20 @@ namespace Opc.Ua.Client.Subscriptions
         /// <param name="timeProvider">Optional <see cref="TimeProvider"/>
         /// for elapsed-time and timestamp calculations. Defaults to
         /// <see cref="TimeProvider.System"/> when <c>null</c>.</param>
+        /// <param name="delivery">The session's optional notification delivery policy.</param>
         protected MessageProcessor(
             ISubscriptionServiceSetClientMethods services,
             IMessageAckQueue completion,
             ITelemetryContext telemetry,
-            TimeProvider? timeProvider = null)
+            TimeProvider? timeProvider = null,
+            INotificationDelivery? delivery = null)
         {
             TimeProvider = timeProvider ?? TimeProvider.System;
             Observability = telemetry;
             AvailableInRetransmissionQueue = [];
             Logger = Observability.LoggerFactory.CreateLogger<Subscription>();
             m_services = services;
+            m_delivery = delivery is { RequiresMaterializedNotifications: true } ? delivery : null;
             AckQueue = completion;
             m_messages = new SingleReaderPriorityQueue<IncomingMessage>(
                 IncomingMessage.Compare);
@@ -375,6 +379,7 @@ namespace Opc.Ua.Client.Subscriptions
                     {
                         ReleaseDeferredBodies(queued.Message);
                     }
+                    m_transfer = null;
                     m_messages.Dispose();
                     ClearPendingMessages();
                     Disposed = true;
@@ -509,6 +514,25 @@ namespace Opc.Ua.Client.Subscriptions
                 {
                     if (m_messages.TryRead(out IncomingMessage incoming))
                     {
+                        if (incoming.IsTransfer)
+                        {
+                            TransferRecovery? transfer = Interlocked.Exchange(ref m_transfer, null);
+                            if (transfer != null)
+                            {
+                                try
+                                {
+                                    await RecoverTransferredMessagesCoreAsync(
+                                        transfer.Available, transfer.Generation, ct).ConfigureAwait(false);
+                                }
+                                catch (Exception ex) when (
+                                    !ct.IsCancellationRequested && ex is not OutOfMemoryException)
+                                {
+                                    // Match inline transfer recovery: a failed walk does not stop Publish.
+                                    Logger.SubscriptionFailedToRecoverTransferredMessages(ex, Id);
+                                }
+                            }
+                            continue;
+                        }
                         try
                         {
                             await ProcessMessageAsync(incoming, ct).ConfigureAwait(false);
@@ -648,6 +672,11 @@ namespace Opc.Ua.Client.Subscriptions
                     return;
                 }
                 await ProcessMessageCoreAsync(incoming, ct).ConfigureAwait(false);
+            }
+            catch (DeliveryRetiredException)
+            {
+                // A preceding Republish may have been interrupted before we reached this original.
+                ReleaseDeferredBodies(incoming.Message);
             }
             finally
             {
@@ -1090,6 +1119,10 @@ namespace Opc.Ua.Client.Subscriptions
                 await DrainPendingMessagesAsync(
                     ct, advanced: LastDataSequenceNumberProcessed != previous).ConfigureAwait(false);
             }
+            catch (DeliveryRetiredException)
+            {
+                // Reset cleared this generation's gap state while conversion was in progress.
+            }
             finally
             {
                 m_messageDispatchGate.Release();
@@ -1151,6 +1184,10 @@ namespace Opc.Ua.Client.Subscriptions
                 // A hole left behind the skipped range is a new gap and gets
                 // its own recovery window.
                 UpdateGapTimer(advanced: true);
+            }
+            catch (DeliveryRetiredException)
+            {
+                // Do not advance the replacement generation's cursors.
             }
             finally
             {
@@ -1634,6 +1671,10 @@ namespace Opc.Ua.Client.Subscriptions
                 OnDispatchGateAcquired();
                 await retireAsync(ct).ConfigureAwait(false);
                 Interlocked.Increment(ref m_generation);
+                if (m_cancelDelivery != null)
+                {
+                    await m_cancelDelivery().ConfigureAwait(false);
+                }
                 LastSequenceNumberProcessed = 0;
                 LastDataSequenceNumberProcessed = 0;
                 LastNotificationTimestamp = 0;
@@ -1709,9 +1750,36 @@ namespace Opc.Ua.Client.Subscriptions
             {
                 return;
             }
+            if (m_delivery != null)
+            {
+                // Transfer may own the session's recovery writer. Let the partition's sole
+                // reader perform the walk after transfer returns, ahead of new Publish data.
+                // One reserved wake-up and the latest availability snapshot suffice even
+                // when a second recovery happens while discovery is still pending.
+                ct.ThrowIfCancellationRequested();
+                var transfer = new TransferRecovery([.. availableSequenceNumbers], MessageGeneration);
+                if (Interlocked.Exchange(ref m_transfer, transfer) == null &&
+                    !m_messages.TryWrite(new IncomingMessage(new NotificationMessage(), [], [], default, 0, 0, true)))
+                {
+                    Interlocked.Exchange(ref m_transfer, null);
+                    throw new ChannelClosedException();
+                }
+                return;
+            }
+            await RecoverTransferredMessagesCoreAsync(availableSequenceNumbers, MessageGeneration, ct)
+                .ConfigureAwait(false);
+        }
+
+        private async ValueTask RecoverTransferredMessagesCoreAsync(
+            IReadOnlyList<uint> availableSequenceNumbers, long generation, CancellationToken ct)
+        {
             await m_messageDispatchGate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
+                if (m_delivery != null && generation != MessageGeneration)
+                {
+                    return;
+                }
                 BeginRecovery();
                 uint previousDataSequenceNumber = LastDataSequenceNumberProcessed;
                 // Buffered originals older than the newest advertised
@@ -1800,6 +1868,10 @@ namespace Opc.Ua.Client.Subscriptions
                 }
                 await DrainPendingMessagesAsync(
                     ct, advanced: LastDataSequenceNumberProcessed != previousDataSequenceNumber).ConfigureAwait(false);
+            }
+            catch (DeliveryRetiredException)
+            {
+                // The replacement subscription owns a different retransmission queue.
             }
             finally
             {
@@ -1940,6 +2012,10 @@ namespace Opc.Ua.Client.Subscriptions
                     missing);
                 CountRepublishFailure(republish.ResponseHeader.ServiceResult);
             }
+            catch (DeliveryRetiredException)
+            {
+                throw;
+            }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 RememberNotDispatched(missing);
@@ -2031,6 +2107,17 @@ namespace Opc.Ua.Client.Subscriptions
             // read once: the handlers of this message saw the same setting.
             bool recycle = PoolNotifications;
             bool shouldAcknowledge = message.NotificationData.Count != 0;
+            uint sequenceNumber = message.SequenceNumber;
+            ServiceResult? error = null;
+            if (shouldAcknowledge && m_delivery != null)
+            {
+                message.StringTable = [.. stringTable];
+                (message, error) = await PrepareDeliveryAsync(m_delivery, message).ConfigureAwait(false);
+                if (m_cts.IsCancellationRequested || AckQueue.ShutdownToken.IsCancellationRequested || IsShuttingDown)
+                {
+                    return;
+                }
+            }
             try
             {
                 if (!shouldAcknowledge)
@@ -2045,7 +2132,28 @@ namespace Opc.Ua.Client.Subscriptions
                 else
                 {
                     AckQueue.TrackAcknowledgement(this, MessageGeneration, message.SequenceNumber);
-                    if (HandlesNotificationMessages)
+                    if (error != null)
+                    {
+                        var handle = new AcknowledgementHandle(
+                            GetAcknowledgementScope(MessageGeneration), message.SequenceNumber);
+                        await DispatchCallbackAsync(() =>
+                        {
+                            m_delivery!.ReportDeliveryFailure(Id, message, error, handle);
+                            return default;
+                        }).ConfigureAwait(false);
+                        // Status changes still drive timeout and transfer recovery. Never
+                        // project data, events or a partial whole-message on this path.
+                        for (int i = 0; i < message.NotificationData.Count; i++)
+                        {
+                            ExtensionObject payload = message.NotificationData[i];
+                            if (payload.TryGetValue(out StatusChangeNotification? _))
+                            {
+                                await DispatchAsync(message, publishStateMask, payload, stringTable)
+                                    .ConfigureAwait(false);
+                            }
+                        }
+                    }
+                    else if (HandlesNotificationMessages)
                     {
                         await DispatchCallbackAsync(() => OnNotificationMessageAsync(
                             message, publishStateMask, stringTable, ct)).ConfigureAwait(false);
@@ -2075,7 +2183,6 @@ namespace Opc.Ua.Client.Subscriptions
             // collected, although nothing can reach the message any more. With pooling
             // the handlers are done with the notifications: the arrays their decode
             // rented go back to the pool and the message to its activator.
-            uint sequenceNumber = message.SequenceNumber;
             ReleaseDeferredBodies(message, recycle);
             if (recycle)
             {
@@ -2111,6 +2218,40 @@ namespace Opc.Ua.Client.Subscriptions
                         Id);
                 }
             }
+        }
+
+        private async ValueTask<(NotificationMessage Message, ServiceResult? Error)> PrepareDeliveryAsync(
+            INotificationDelivery delivery, NotificationMessage message)
+        {
+            // Only the partition reader walks sequence numbers. While it waits the reset
+            // path can retire this lifetime; no callback or snapshot may pass this point.
+            long generation = MessageGeneration;
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(
+                m_cts.Token, AckQueue.ShutdownToken);
+            m_cancelDelivery = cancellation.CancelAsync;
+            m_messageDispatchGate.Release();
+            (NotificationMessage Message, ServiceResult? Error) result;
+            try
+            {
+                result = await NotificationDelivery.PrepareAsync(delivery, message, cancellation.Token)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+            {
+                result = (message, StatusCodes.BadRequestCancelledByClient);
+            }
+            finally
+            {
+                await m_messageDispatchGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+                m_cancelDelivery = null;
+                m_deliveryCompleted?.TrySetResult(true);
+                m_deliveryCompleted = null;
+            }
+            if (generation != MessageGeneration)
+            {
+                throw new DeliveryRetiredException();
+            }
+            return result;
         }
 
         /// <summary>
@@ -2184,6 +2325,14 @@ namespace Opc.Ua.Client.Subscriptions
         protected async ValueTask DispatchValueSnapshotsAsync(Func<ValueTask> callback, CancellationToken ct)
         {
             await m_messageDispatchGate.WaitAsync(ct).ConfigureAwait(false);
+            while (m_cancelDelivery != null)
+            {
+                Task pending = (m_deliveryCompleted ??=
+                    new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
+                m_messageDispatchGate.Release();
+                await pending.WaitAsync(ct).ConfigureAwait(false);
+                await m_messageDispatchGate.WaitAsync(ct).ConfigureAwait(false);
+            }
             try
             {
                 await DispatchCallbackAsync(callback).ConfigureAwait(false);
@@ -2217,6 +2366,12 @@ namespace Opc.Ua.Client.Subscriptions
             public int Active = 1;
         }
 
+        private sealed class DeliveryRetiredException : OperationCanceledException
+        {
+        }
+
+        private sealed record TransferRecovery(IReadOnlyList<uint> Available, long Generation);
+
         /// <summary>
         /// A message received from the server cached until is processed or discarded.
         /// </summary>
@@ -2226,16 +2381,22 @@ namespace Opc.Ua.Client.Subscriptions
         /// <param name="Enqueued"></param>
         /// <param name="Generation"></param>
         /// <param name="Size">The estimated bytes the message retains.</param>
+        /// <param name="IsTransfer">A reserved wake-up for coalesced transfer recovery.</param>
         private readonly record struct IncomingMessage(
             NotificationMessage Message,
             IReadOnlyList<string> StringTable,
             IReadOnlyList<uint> AvailableSequenceNumbers,
             DateTimeOffset Enqueued,
             long Generation,
-            int Size)
+            int Size,
+            bool IsTransfer = false)
         {
             public static int Compare(IncomingMessage message, IncomingMessage other)
             {
+                if (message.IsTransfer || other.IsTransfer)
+                {
+                    return other.IsTransfer.CompareTo(message.IsTransfer);
+                }
                 // Greater than zero � message follows the
                 // other message in sort order.
                 return
@@ -2315,6 +2476,10 @@ namespace Opc.Ua.Client.Subscriptions
 
         private static readonly AsyncLocal<DispatchScope?> s_dispatchScope = new();
         private readonly ISubscriptionServiceSetClientMethods m_services;
+        private readonly INotificationDelivery? m_delivery;
+        private TransferRecovery? m_transfer;
+        private Func<Task>? m_cancelDelivery;
+        private TaskCompletionSource<bool>? m_deliveryCompleted;
         // CA2213: fields are disposed in DisposeAsync(bool) — suppressed
         // because the analyzer does not track IAsyncDisposable disposal paths.
 #pragma warning disable CA2213

@@ -10,6 +10,7 @@
 //           [--subs S] [--pub ms] [--write-interval ms] [--write-nodes K]
 //           [--trace file] [--trace-profile p] [--out file]
 //           [--client managed|classic|shared] [--callback fast|item] [--trace-side server|client]
+//           [--complex-types off|eager|materialized|explicit] [--node-type structure]
 //           [--security-policy name|uri] [--security-mode None|Sign|SignAndEncrypt]
 //           [--identity anonymous|username|issued] [--password-length B] [--token-length B]
 //           [--token-encryption auto|legacy|secret] [--wrong-credentials 0|1]
@@ -471,6 +472,20 @@ namespace Opc.Ua.Perf.ServerLoadHarness
         private static async Task<int> RunDriverAsync(string[] args)
         {
             string scenario = Arg("scenario", "read");
+            string clientKind = Arg("client", "managed");
+            string complexTypes = Arg("complex-types", "off");
+            if (complexTypes is not ("off" or "eager" or "materialized" or "explicit") ||
+                (complexTypes != "off" && (clientKind != "managed" || scenario is "connect" or "channel")))
+            {
+                Console.WriteLine(
+                    "--complex-types requires a managed workload and off, eager, materialized or explicit.");
+                return 1;
+            }
+            if (Arg("node-type", "int") == "structure" && scenario != "read")
+            {
+                Console.WriteLine("--node-type structure requires --scenario read.");
+                return 1;
+            }
             bool counters = scenario == "counters";
             int sessionCount = ArgInt("sessions", counters ? 1 : 20);
             // lifecycle-reload: --sessions subscriber sessions of the sub load (none with --load 0),
@@ -639,7 +654,6 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             // managed (default): ManagedSession with the default V2 subscription engine.
             // classic: Session from the default session factory (classic subscription engine).
             // shared: classic Sessions whose secure channels come from one ClientChannelManager.
-            string clientKind = Arg("client", "managed");
             bool connectScenario = scenario is "connect" or "channel";
             ConfiguredEndpoint? endpointForBuilder = clientKind is "managed" or "shared" || connectScenario ||
                 (lifecycleScenario && ArgInt("probe", 0) > 0)
@@ -657,18 +671,27 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             // Shared sessions connect one at a time by default: concurrent creation
             // on one ClientChannelManager fails with BadSecureChannelClosed.
             int connectParallel = clientKind == "shared" ? ArgInt("connect-parallel", 1) : 32;
+            ManagedSessionBuilder CreateManagedClient()
+            {
+                var builder = new ManagedSessionBuilder(client.Config, telemetry)
+                    .UseEndpoint(endpointForBuilder!)
+                    .WithSessionTimeout(TimeSpan.FromSeconds(60))
+                    .WithPoolNotifications(ArgInt("pool-notifications", 0) != 0);
+                return complexTypes switch
+                {
+                    "eager" => builder.WithLoadComplexTypes(),
+                    "materialized" => builder.WithLazyComplexTypes(ComplexTypeDelivery.Materialized),
+                    "explicit" => builder.WithLazyComplexTypes(ComplexTypeDelivery.Explicit),
+                    _ => builder
+                };
+            }
             await Parallel.ForAsync(
                 0,
                 sessions.Length,
                 new ParallelOptions { MaxDegreeOfParallelism = connectParallel },
                 async (i, ct) => sessions[i] = clientKind switch
                 {
-                    "managed" => await new ManagedSessionBuilder(client.Config, telemetry)
-                        .UseEndpoint(endpointForBuilder!)
-                        .WithSessionTimeout(TimeSpan.FromSeconds(60))
-                        .WithPoolNotifications(ArgInt("pool-notifications", 0) != 0)
-                        .ConnectAsync(ct)
-                        .ConfigureAwait(false),
+                    "managed" => await CreateManagedClient().ConnectAsync(ct).ConfigureAwait(false),
                     "shared" => await Session.CreateAsync(
                             channelManager,
                             client.Config,
@@ -1341,7 +1364,9 @@ namespace Opc.Ua.Perf.ServerLoadHarness
 
         public override Task SetupAsync()
         {
-            List<NodeId> nodes = Program.GetNodes(m_sessions[0], m_nodes, m_kind == "write" ? typeof(int) : null);
+            List<NodeId> nodes = m_kind == "read" && Program.Arg("node-type", "int") == "structure"
+                ? [.. Enumerable.Repeat<NodeId>(VariableIds.Server_ServerStatus_BuildInfo, m_nodes)]
+                : Program.GetNodes(m_sessions[0], m_nodes, m_kind == "write" ? typeof(int) : null);
             m_read = nodes.Select(n => new ReadValueId { NodeId = n, AttributeId = Attributes.Value }).ToArray();
             m_write = nodes.Select(n => new WriteValue
             {

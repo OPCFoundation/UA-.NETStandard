@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using Opc.Ua.Client.Subscriptions.MonitoredItems;
 
 namespace Opc.Ua.Client
 {
     /// <summary>
     /// The current status of monitored item.
     /// </summary>
-    public sealed record class MonitoredItemStatus
+    public sealed record class MonitoredItemStatus : IMonitoredItemFilterResult
     {
         /// <summary>
         /// The identifier assigned by the server.
@@ -76,6 +77,12 @@ namespace Opc.Ua.Client
         /// </summary>
         public MonitoringFilterResult? FilterResult { get; private set; }
 
+        /// <inheritdoc/>
+        public ExtensionObject RawFilterResult { get; private set; }
+
+        /// <inheritdoc/>
+        public ComplexTypeDeliveryException? FilterResultError { get; internal set; }
+
         /// <summary>
         /// The length of the queue used to buffer values.
         /// </summary>
@@ -140,6 +147,8 @@ namespace Opc.Ua.Client
             DiscardOldest = request.RequestedParameters.DiscardOldest;
             Filter = null;
             FilterResult = null;
+            RawFilterResult = default;
+            FilterResultError = null;
             Error = error;
 
             if (request.RequestedParameters.Filter.TryGetValue(out MonitoringFilter? filter))
@@ -156,6 +165,10 @@ namespace Opc.Ua.Client
                 if (result.FilterResult.TryGetValue(out MonitoringFilterResult? filterResult))
                 {
                     FilterResult = CoreUtils.Clone(filterResult);
+                }
+                else
+                {
+                    RawFilterResult = result.FilterResult;
                 }
             }
 
@@ -185,6 +198,8 @@ namespace Opc.Ua.Client
             DiscardOldest = monitoredItem.DiscardOldest;
             Filter = null;
             FilterResult = null;
+            RawFilterResult = default;
+            FilterResultError = null;
 
             if (monitoredItem.Filter != null)
             {
@@ -221,6 +236,8 @@ namespace Opc.Ua.Client
                 DiscardOldest = request.RequestedParameters.DiscardOldest;
                 Filter = null;
                 FilterResult = null;
+                RawFilterResult = default;
+                FilterResultError = null;
 
                 if (request.RequestedParameters.Filter.TryGetValue(out MonitoringFilter? filter))
                 {
@@ -234,6 +251,10 @@ namespace Opc.Ua.Client
                 {
                     FilterResult = CoreUtils.Clone(filterResult);
                 }
+                else
+                {
+                    RawFilterResult = result.FilterResult;
+                }
             }
         }
 
@@ -246,6 +267,8 @@ namespace Opc.Ua.Client
             {
                 Id = 0;
                 NodeId = NodeId.Null;
+                RawFilterResult = default;
+                FilterResultError = null;
             }
             Error = error;
         }

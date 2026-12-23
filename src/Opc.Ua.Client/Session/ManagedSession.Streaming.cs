@@ -112,6 +112,7 @@ namespace Opc.Ua.Client
                     }
                     m_modelChangeTracker = new ModelChangeTracker(
                         manager, this, NodeCache, m_logger, namespaceTables: this);
+                    m_modelChangeTracker.ModelChanged += OnComplexTypeModelChanged;
                 }
                 m_modelChangeTrackingEnabled = true;
                 tracker = m_modelChangeTracker;
@@ -132,6 +133,11 @@ namespace Opc.Ua.Client
                 }
                 throw;
             }
+        }
+
+        private void OnComplexTypeModelChanged(object? sender, ModelChangedEventArgs e)
+        {
+            m_session?.RetireComplexTypes();
         }
 
         /// <summary>
@@ -171,6 +177,10 @@ namespace Opc.Ua.Client
             {
                 tracker = m_modelChangeTracker;
                 streaming = m_defaultStreaming;
+                if (tracker != null)
+                {
+                    tracker.ModelChanged -= OnComplexTypeModelChanged;
+                }
                 m_modelChangeTracker = null;
                 m_defaultStreaming = null;
                 m_modelChangeTrackingEnabled = false;

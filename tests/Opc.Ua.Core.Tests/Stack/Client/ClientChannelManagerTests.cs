@@ -26,6 +26,29 @@ namespace Opc.Ua.Core.Tests.Stack.Client
     {
         private static readonly ICertificateFactory s_factory = DefaultCertificateFactory.Instance;
 
+        /// <summary>
+        /// A manager wrapper must not downgrade an opted-in send to an ordinary send.
+        /// </summary>
+        [Test]
+        public async Task WrappedCustomChannelRejectsResponsePolicyBeforeSendingAsync()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var transport = new Mock<ITransportChannel>();
+            await using var manager = new ClientChannelManager(
+                new ApplicationConfiguration(telemetry), Mock.Of<ITransportChannelBindings>());
+            using var channel = new ClientChannel(manager, transport.Object);
+
+            await Assert.ThatAsync(
+                async () => await ResponsePolicyChannel.SendAsync(
+                    channel, new WriteRequest(), static context => context, CancellationToken.None)
+                    .ConfigureAwait(false),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported));
+            transport.Verify(
+                value => value.SendRequestAsync(It.IsAny<IServiceRequest>(), It.IsAny<CancellationToken>()),
+                Times.Never);
+        }
+
         [Test]
         public async Task CreateChannelShouldCreateChannelWithConnectionAsync()
         {

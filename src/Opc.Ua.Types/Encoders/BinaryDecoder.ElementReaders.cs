@@ -168,13 +168,14 @@ namespace Opc.Ua
             }
         }
 
-        private readonly struct ExtensionObjectElementReader : IElementReader<ExtensionObject>
+        private readonly struct ExtensionObjectElementReader(string? fieldName, bool inVariant)
+            : IElementReader<ExtensionObject>
         {
             public int MinElementSize => 3;
 
             public ExtensionObject Read(BinaryDecoder decoder)
             {
-                return decoder.ReadExtensionObject(null);
+                return decoder.ReadExtensionObject(fieldName, inVariant);
             }
         }
 
@@ -232,14 +233,14 @@ namespace Opc.Ua
             private readonly ExpandedNodeId m_encodeableTypeId;
         }
 
-        private readonly struct EncodeableAsExtensionObjectElementReader<T> : IElementReader<T>
+        private readonly struct EncodeableAsExtensionObjectElementReader<T>(string? fieldName) : IElementReader<T>
             where T : IEncodeable
         {
             public int MinElementSize => 3;
 
             public T Read(BinaryDecoder decoder)
             {
-                return decoder.ReadEncodeableAsExtensionObject<T>(null);
+                return decoder.ReadEncodeableAsExtensionObject<T>(fieldName);
             }
         }
     }

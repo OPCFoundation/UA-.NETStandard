@@ -7,6 +7,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -31,6 +32,42 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                         (OptionsMonitor<MonitoredItemOptions>)options,
                         m_telemetry.CreateLogger("TestMonitoredItem"))
             };
+        }
+
+        /// <summary>
+        /// A completed create may return an opaque filter or fail locally. In both
+        /// cases the monitored item remains bound and no second create is issued.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task FilterDeliveryFailureDoesNotRequeueCreatedItemAsync(bool failed)
+        {
+            var services = new Mock<IMonitoredItemServiceSetClientMethods>(MockBehavior.Strict);
+            m_context.MonitoredItemServiceSet = services.Object;
+            var raw = new ExtensionObject(new ExpandedNodeId(6001u, 2), ByteString.From(1, 2));
+            var response = new CreateMonitoredItemsResponse
+            {
+                Results = [new MonitoredItemCreateResult { MonitoredItemId = 123, FilterResult = raw }]
+            };
+            var failure = new ComplexTypeDeliveryException(
+                response, ["Results[0].FilterResult"], new ServiceResultException(StatusCodes.BadDecodingError));
+            services.Setup(service => service.CreateMonitoredItemsAsync(
+                    It.IsAny<RequestHeader>(), It.IsAny<uint>(), It.IsAny<TimestampsToReturn>(),
+                    It.IsAny<ArrayOf<MonitoredItemCreateRequest>>(), It.IsAny<CancellationToken>()))
+                .Returns(() => failed ? throw failure : new ValueTask<CreateMonitoredItemsResponse>(response));
+            await using var manager = new MonitoredItemManager(m_context, m_telemetry);
+            Assert.That(manager.TryAdd("Item", OptionsFactory.Create<MonitoredItemOptions>(),
+                out IMonitoredItem? item), Is.True);
+            await manager.ApplyChangesAsync(false, false, default).ConfigureAwait(false);
+            Assert.That(item!.ServerId, Is.EqualTo(123));
+            Assert.That(item.FilterResult, Is.Null);
+            var filter = (IMonitoredItemFilterResult)item;
+            Assert.That(filter.RawFilterResult, Is.EqualTo(failed ? ExtensionObject.Null : raw));
+            Assert.That(filter.FilterResultError, Is.SameAs(failed ? failure : null));
+            Assert.That(manager.HasPendingChanges, Is.False);
+            services.Verify(service => service.CreateMonitoredItemsAsync(
+                It.IsAny<RequestHeader>(), It.IsAny<uint>(), It.IsAny<TimestampsToReturn>(),
+                It.IsAny<ArrayOf<MonitoredItemCreateRequest>>(), It.IsAny<CancellationToken>()), Times.Once);
         }
 
         [Test]

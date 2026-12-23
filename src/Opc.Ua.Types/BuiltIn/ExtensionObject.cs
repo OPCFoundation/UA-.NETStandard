@@ -58,6 +58,20 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Keeps the wire identity separate from a subsequent WithTypeId override.
+        /// </summary>
+        internal ExtensionObject(RetainedExtensionObjectBody body)
+            : this(body.Raw.TypeId, body)
+        {
+        }
+
+        private ExtensionObject(ExpandedNodeId typeId, RetainedExtensionObjectBody body)
+        {
+            TypeId = typeId;
+            m_rawBody = body;
+        }
+
+        /// <summary>
         /// Initializes the object with a <paramref name="typeId"/>.
         /// </summary>
         /// <param name="typeId">The type to copy and create an
@@ -148,6 +162,24 @@ namespace Opc.Ua
         /// The data type node id for the extension object.
         /// </summary>
         public ExpandedNodeId TypeId { get; }
+
+        /// <summary>
+        /// The origin policy, if this body must stay raw until explicitly resolved.
+        /// </summary>
+        internal IRetainedBodyPolicy? RetentionPolicy => (m_rawBody as RetainedExtensionObjectBody)?.Policy;
+
+        /// <summary>
+        /// The wire envelope, distinct from the encoding of an opaque JSON UaBody.
+        /// </summary>
+        internal EncodingType? RetainedEnvelopeEncoding => (m_rawBody as RetainedExtensionObjectBody)?.EnvelopeEncoding;
+
+        /// <summary>
+        /// Validates the retained identity and quotas before starting a batched request.
+        /// </summary>
+        internal void ValidateDestination(IServiceMessageContext context)
+        {
+            (m_rawBody as RetainedExtensionObjectBody)?.ValidateDestination(TypeId, context);
+        }
 
         /// <inheritdoc/>
         public override int GetHashCode()
@@ -275,21 +307,7 @@ namespace Opc.Ua
         {
             try
             {
-                encodeable = ResolvedBody switch
-                {
-                    ByteString binary when !binary.IsNull =>
-                        DecodeBinary(binary, messageContext),
-                    XmlElement xml =>
-                        DecodeXml(xml, messageContext),
-                    string json =>
-                        DecodeJson(json, messageContext),
-                    _ => default
-                };
-                return encodeable != null &&
-                    IsMatchingStructureIdentifier(
-                        TypeId,
-                        encodeable,
-                        messageContext.NamespaceUris);
+                return TryDecodeRetained(messageContext, out encodeable);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -301,19 +319,86 @@ namespace Opc.Ua
             }
         }
 
-        private IEncodeable? DecodeBinary(ByteString binary, IServiceMessageContext messageContext)
+        /// <summary>
+        /// Decodes a new instance without replacing the original body. Unlike the public
+        /// probes, a conversion requested by the owner must preserve decoder failures.
+        /// </summary>
+        internal bool TryDecodeRetained(
+            IServiceMessageContext context,
+            [NotNullWhen(true)] out IEncodeable? value)
+        {
+            value = null;
+            var retained = m_rawBody as RetainedExtensionObjectBody;
+            if (retained != null)
+            {
+                if (TypeId != retained.Raw.TypeId)
+                {
+                    return false;
+                }
+                context = retained.CreateDecodeContext(context);
+            }
+            IEncodeable? decoded = ResolvedBody switch
+            {
+                ByteString binary when !binary.IsNull => DecodeBinary(binary, context, retained),
+                XmlElement xml => DecodeXml(xml, context, retained),
+                string json => DecodeJson(json, context, retained),
+                _ => null
+            };
+            if (decoded == null)
+            {
+                return false;
+            }
+
+            // A wire id has a specific role. User-constructed bodies and legacy
+            // probes continue to accept any of the encodeable's identifiers.
+            bool matches = retained?.EnvelopeEncoding switch
+            {
+                EncodingType.Json => AreEquivalentStructureIdentifiers(TypeId, decoded.TypeId, context.NamespaceUris),
+                EncodingType.Xml when AreEquivalentStructureIdentifiers(
+                    TypeId, decoded.TypeId, context.NamespaceUris) => true,
+                EncodingType.Binary or EncodingType.Xml => AreEquivalentStructureIdentifiers(
+                    TypeId,
+                    Encoding == ExtensionObjectEncoding.Binary ? decoded.BinaryEncodingId : decoded.XmlEncodingId,
+                    context.NamespaceUris),
+                _ => IsMatchingStructureIdentifier(TypeId, decoded, context.NamespaceUris)
+            };
+            if (matches)
+            {
+                value = decoded;
+            }
+            return matches;
+        }
+
+        private IEncodeable? DecodeBinary(
+            ByteString binary,
+            IServiceMessageContext messageContext,
+            RetainedExtensionObjectBody? retained)
         {
             if (!messageContext.Factory.TryGetEncodeableType(TypeId, out IEncodeableType? activator))
             {
                 return default;
             }
 
-            IEncodeable encodeable = activator.CreateInstance();
             ReadOnlyMemory<byte> memory = binary;
             using BinaryDecoder decoder = MemoryMarshal.TryGetArray(memory, out ArraySegment<byte> segment)
                 ? new BinaryDecoder(segment, messageContext)
                 : new BinaryDecoder(memory.ToArray(), messageContext);
-            encodeable.Decode(decoder);
+            IEncodeable encodeable;
+            if (retained != null)
+            {
+                decoder.InheritDecodingState(
+                    retained.NamespaceMappings,
+                    retained.ServerMappings,
+                    retained.NestingLevel,
+                    binary.Length,
+                    retained.Recoveries);
+                encodeable = decoder.ReadEncodeable<IEncodeable>(null, TypeId);
+            }
+            else
+            {
+                encodeable = activator.CreateInstance();
+                encodeable.Decode(decoder);
+            }
 
             // The body is the whole encodeable (OPC 10000-6 5.2.2.15), as the
             // eager decoder enforces with its Length check; trailing bytes mean
@@ -325,7 +410,10 @@ namespace Opc.Ua
             return encodeable;
         }
 
-        private IEncodeable? DecodeXml(XmlElement xml, IServiceMessageContext messageContext)
+        private IEncodeable? DecodeXml(
+            XmlElement xml,
+            IServiceMessageContext messageContext,
+            RetainedExtensionObjectBody? retained)
         {
             if (!messageContext.Factory.TryGetEncodeableType(TypeId, out _))
             {
@@ -338,7 +426,13 @@ namespace Opc.Ua
                 return default;
             }
 
-            using var decoder = new XmlDecoder(xmlElement, messageContext);
+            using var decoder = new XmlDecoder(
+                xmlElement, messageContext, retained?.XmlOptions ?? XmlDecoderOptions.Default);
+            if (retained != null)
+            {
+                decoder.InheritDecodingState(
+                    retained.NamespaceMappings, retained.ServerMappings, retained.NestingLevel);
+            }
             decoder.PushNamespace(xmlElement.NamespaceURI);
             try
             {
@@ -352,13 +446,21 @@ namespace Opc.Ua
             }
         }
 
-        private IEncodeable? DecodeJson(string json, IServiceMessageContext messageContext)
+        private IEncodeable? DecodeJson(
+            string json,
+            IServiceMessageContext messageContext,
+            RetainedExtensionObjectBody? retained)
         {
             if (!messageContext.Factory.TryGetEncodeableType(TypeId, out _))
             {
                 return default;
             }
 
+            if (retained != null)
+            {
+                using var bodyDecoder = new JsonDecoder(json, messageContext, retained.JsonOptions);
+                return bodyDecoder.ReadRetainedBody(TypeId, retained);
+            }
             using var decoder = new JsonDecoder(
                 "{\"" + JsonProperties.UaBody + "\":" + json + "}",
                 messageContext);
@@ -490,7 +592,7 @@ namespace Opc.Ua
                 return true;
             }
 
-            if (messageContext == null)
+            if (messageContext == null || m_rawBody is RetainedExtensionObjectBody)
             {
                 encodeable = default;
                 return false;
@@ -639,6 +741,10 @@ namespace Opc.Ua
         [Pure]
         public ExtensionObject WithTypeId(ExpandedNodeId typeId)
         {
+            if (m_rawBody is RetainedExtensionObjectBody retained)
+            {
+                return new ExtensionObject(typeId, retained);
+            }
             return ResolvedBody switch
             {
                 ByteString v => new ExtensionObject(typeId, v),
@@ -647,6 +753,52 @@ namespace Opc.Ua
                 IEncodeable v => new ExtensionObject(typeId, v),
                 _ => new ExtensionObject(typeId)
             };
+        }
+
+        /// <summary>
+        /// Binds a previously unbound opaque body. A caller-supplied byte slice may
+        /// outlive its backing store; decoder-owned buffers are bound at the read site.
+        /// </summary>
+        internal ExtensionObject WithRetentionPolicy(IRetainedBodyPolicy policy)
+        {
+            if (m_rawBody is not (ByteString or string or XmlElement))
+            {
+                return this;
+            }
+            ExtensionObject raw = m_rawBody is ByteString bytes ? new ExtensionObject(TypeId, bytes.Copy()) : this;
+            return new ExtensionObject(new RetainedExtensionObjectBody(raw, policy));
+        }
+
+        /// <summary>
+        /// Checks the origin and codec mappings before a writer emits an opaque envelope.
+        /// </summary>
+        internal void ValidateForwarding(IEncoder encoder, ushort[]? namespaceMappings, ushort[]? serverMappings)
+        {
+            if (m_rawBody is RetainedExtensionObjectBody retained)
+            {
+                retained.ValidateForwarding(TypeId, encoder, namespaceMappings, serverMappings);
+            }
+        }
+
+        /// <summary>
+        /// Typed-only fields cannot report a retained or unknown subtype as a successful null.
+        /// </summary>
+        /// <typeparam name="T">The required field type.</typeparam>
+        internal T GetTypedBody<T>(IServiceMessageContext context) where T : IEncodeable
+        {
+            if (TryGetValue(out T? value))
+            {
+                return value;
+            }
+            if (!IsNull && context is ServiceMessageContext { RetainedBodyPolicy: not null } or
+                ServiceMessageContext { IsRetainedDecode: true })
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadDecodingError,
+                    "Cannot represent ExtensionObject '{0}' as '{1}'.",
+                    TypeId, typeof(T).Name);
+            }
+            return default!;
         }
 
         /// <summary>
@@ -698,8 +850,12 @@ namespace Opc.Ua
         /// <summary>
         /// The body, decoding a deferred one on first use.
         /// </summary>
-        private object? ResolvedBody =>
-            m_rawBody is DeferredExtensionObjectBody deferred ? deferred.Value : m_rawBody;
+        private object? ResolvedBody => m_rawBody switch
+        {
+            DeferredExtensionObjectBody deferred => deferred.Value,
+            RetainedExtensionObjectBody retained => retained.Raw.m_rawBody,
+            _ => m_rawBody
+        };
 
         private readonly object? m_rawBody;
     }

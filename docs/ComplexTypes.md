@@ -735,6 +735,9 @@ if (systemType == null)
 
 ### Type System Caching
 
+For a client that uses only a few types, see [lazy complex types](LazyComplexTypes.md).
+The session-local lazy cache is separate from the eager registrations described below.
+
 - The `ComplexTypeSystem` loads types once and caches them in the session's factory
 - Subsequent reads/writes use the cached types automatically
 - Types remain available for the lifetime of the session

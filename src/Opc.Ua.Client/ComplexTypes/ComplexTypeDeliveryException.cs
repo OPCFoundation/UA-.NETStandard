@@ -1,0 +1,101 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+
+namespace Opc.Ua.Client
+{
+    /// <summary>
+    /// A service response was received, but its application values could not be delivered.
+    /// This does not mean that a server-side change failed or that it is safe to retry.
+    /// </summary>
+    public sealed class ComplexTypeDeliveryException : ServiceResultException
+    {
+        /// <summary>
+        /// Records the unmodified service outcome and the failing value paths.
+        /// </summary>
+        internal ComplexTypeDeliveryException(
+            IServiceResponse response,
+            ArrayOf<string> paths,
+            Exception cause)
+            : base(cause is ServiceResultException error ? error.StatusCode :
+                cause is OperationCanceledException ? StatusCodes.BadRequestCancelledByClient :
+                StatusCodes.BadDecodingError,
+                $"Received {response.GetType().Name}, but local complex value delivery failed.", cause)
+        {
+            Response = response;
+            Paths = paths;
+        }
+
+        /// <summary>
+        /// Gets the original response, including operation results and any server-assigned identifiers.
+        /// </summary>
+        public IServiceResponse Response { get; }
+
+        /// <summary>
+        /// Gets the application fields whose conversion could not complete.
+        /// </summary>
+        public ArrayOf<string> Paths { get; }
+
+        /// <summary>
+        /// Gets the cleanup outcome when a response contained undisclosed continuation points.
+        /// </summary>
+        public ServiceResult? CleanupResult { get; internal set; }
+    }
+
+    /// <summary>
+    /// Carries conversion paths through the subscription engine's ordered error dispatch.
+    /// </summary>
+    internal sealed class NotificationConversionError(Exception cause, ArrayOf<string> paths)
+        : ServiceResult(cause is ServiceResultException error ? error.StatusCode : StatusCodes.BadDecodingError, cause)
+    {
+        /// <summary>
+        /// Gets the fields that could not be delivered.
+        /// </summary>
+        internal ArrayOf<string> Paths { get; } = paths;
+    }
+
+    /// <summary>
+    /// An ordered notification could not be delivered as a complete set of typed values.
+    /// </summary>
+    public sealed class ComplexTypeDeliveryFailedEventArgs : EventArgs
+    {
+        /// <summary>
+        /// Records a failed delivery without claiming that the server failed to publish.
+        /// </summary>
+        internal ComplexTypeDeliveryFailedEventArgs(
+            uint subscriptionId, NotificationMessage message, ServiceResult error,
+            AcknowledgementHandle acknowledgement)
+        {
+            SubscriptionId = subscriptionId;
+            Message = message;
+            Error = error;
+            Acknowledgement = acknowledgement;
+        }
+
+        /// <summary>
+        /// Gets the physical subscription identifier.
+        /// </summary>
+        public uint SubscriptionId { get; }
+
+        /// <summary>
+        /// Gets the original message with the bodies the decoder was able to retain.
+        /// </summary>
+        public NotificationMessage Message { get; }
+
+        /// <summary>
+        /// Gets the local conversion error.
+        /// </summary>
+        public ServiceResult Error { get; }
+
+        /// <summary>
+        /// Gets the fields awaiting conversion, if the notification was retained and could be inspected.
+        /// </summary>
+        public ArrayOf<string> Paths => Error is NotificationConversionError error ? error.Paths : default;
+
+        /// <summary>
+        /// Gets the acknowledgement handle for the whole message, where supported.
+        /// </summary>
+        public AcknowledgementHandle Acknowledgement { get; }
+    }
+}

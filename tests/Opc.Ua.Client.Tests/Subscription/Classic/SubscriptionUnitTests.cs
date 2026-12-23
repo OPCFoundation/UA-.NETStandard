@@ -11,6 +11,7 @@ using Microsoft.Extensions.Logging;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Client.Subscriptions;
+using Opc.Ua.Client.Subscriptions.Fakes;
 using Opc.Ua.Client.TestFramework;
 using Opc.Ua.Tests;
 
@@ -151,6 +152,135 @@ namespace Opc.Ua.Client.Tests
                     });
             setup?.Invoke(session);
             return session.Object;
+        }
+
+        /// <summary>
+        /// The session notification and classic caches must wait for conversion, including
+        /// deferred and republished messages. A failed message must not reach either.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [CancelAfter(10_000)]
+        public async Task MaterializedClassicDeliveryGatesCachesAndSessionEventsAsync(
+            bool tracked, CancellationToken ct)
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var delivered = new TaskCompletionSource<SubscriptionNotificationMessage>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var order = new ConcurrentQueue<uint>();
+            var errors = new ConcurrentQueue<ComplexTypeDeliveryFailedEventArgs>();
+            var notifications = new ConcurrentQueue<NotificationMessage>();
+            using var subscription = new Subscription(telemetry, new() { PublishingEnabled = true })
+            {
+                Session = BuildSessionMock(),
+                NotificationMessageHandler = new NotificationMessageCallback(message => delivered.TrySetResult(message))
+            };
+            await subscription.CreateAsync(ct).ConfigureAwait(false);
+            var item = new MonitoredItem(telemetry);
+            subscription.AddItem(item);
+            var delivery = new FakeNotificationDelivery(async (message, token) =>
+            {
+                if (message.SequenceNumber == 1)
+                {
+                    entered.TrySetResult(true);
+                    await release.Task.WaitAsync(token).ConfigureAwait(false);
+                    throw new ServiceResultException(StatusCodes.BadDecodingError);
+                }
+                return new NotificationMessage
+                {
+                    SequenceNumber = message.SequenceNumber,
+                    NotificationData = [new(new DataChangeNotification
+                    {
+                        MonitoredItems = [new MonitoredItemNotification
+                        {
+                            ClientHandle = item.ClientHandle,
+                            Value = new DataValue(Variant.From("typed"))
+                        }]
+                    })]
+                };
+            })
+            {
+                Failed = failed =>
+                {
+                    errors.Enqueue(failed);
+                    order.Enqueue(failed.Message.SequenceNumber);
+                },
+                Notified = message =>
+                {
+                    notifications.Enqueue(message);
+                    order.Enqueue(message.SequenceNumber);
+                }
+            };
+            AcknowledgementScope? scope = tracked ? subscription.GetAcknowledgementScope() : null;
+            NotificationMessage first = DeferredEventMessage(telemetry, 1, item.ClientHandle);
+            ExtensionObject rental = first.NotificationData[0];
+            Assert.That(subscription.SaveMessageInCache([1], first, scope, delivery), Is.False);
+            await entered.Task.WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(subscription.SaveRepublishedMessageInCache(
+                DeferredEventMessage(telemetry, 2, item.ClientHandle), scope, delivery), Is.False);
+            Assert.That(subscription.LastNotification, Is.Null);
+            Assert.That(item.LastMessage, Is.Null);
+            Assert.That(order, Is.Empty);
+            release.TrySetResult(true);
+            SubscriptionNotificationMessage completed = await delivered.Task.WaitAsync(ct).ConfigureAwait(false);
+
+            Assert.That(order, Is.EqualTo(new uint[] { 1, 2 }));
+            Assert.That(completed.Acknowledgement.SequenceNumber, Is.EqualTo(2));
+            Assert.That(completed.MoreNotifications, Is.Null);
+            Assert.That(completed.Notifications[0].DataChanges[0].Value.WrappedValue,
+                Is.EqualTo(Variant.From("typed")));
+            Assert.That(subscription.Notifications.Single(), Is.SameAs(notifications.Single()));
+            Assert.That(item.LastMessage, Is.SameAs(subscription.LastNotification));
+            ComplexTypeDeliveryFailedEventArgs failed = errors.Single();
+            Assert.That(failed.Acknowledgement, Is.EqualTo(
+                scope == null ? default : new AcknowledgementHandle(scope, 1)));
+            Assert.That(failed.Message.NotificationData[0].TryGetValue(out EventNotificationList? events), Is.True);
+            Assert.That(events!.Events[0].EventFields[0], Is.EqualTo(Variant.From("first")));
+            Assert.That(rental.TryGetValue(out EventNotificationList? _), Is.False);
+        }
+
+        /// <summary>
+        /// A failed local filter conversion does not undo or repeat a completed create.
+        /// </summary>
+        [Test]
+        [CancelAfter(10_000)]
+        public async Task FilterDeliveryFailurePreservesClassicServerIdWithoutRetryAsync(CancellationToken ct)
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var received = new CreateMonitoredItemsResponse
+            {
+                Results = [new MonitoredItemCreateResult
+                {
+                    MonitoredItemId = 41,
+                    RevisedQueueSize = 12,
+                    FilterResult = new ExtensionObject(new ExpandedNodeId(6001u, 2), ByteString.From(1, 2))
+                }]
+            };
+            var failure = new ComplexTypeDeliveryException(
+                received, ["Results[0].FilterResult"], new ServiceResultException(StatusCodes.BadDecodingError));
+            ISession session = BuildSessionMock(setup: mock =>
+                mock.Setup(service => service.CreateMonitoredItemsAsync(
+                    It.IsAny<RequestHeader>(), It.IsAny<uint>(), It.IsAny<TimestampsToReturn>(),
+                    It.IsAny<ArrayOf<MonitoredItemCreateRequest>>(), It.IsAny<CancellationToken>()))
+                    .Throws(failure));
+            using var subscription = new Subscription(telemetry, new() { PublishingEnabled = true })
+            {
+                Session = session
+            };
+            await subscription.CreateAsync(ct).ConfigureAwait(false);
+            var item = new MonitoredItem(telemetry) { StartNodeId = new NodeId(123u, 2) };
+            subscription.AddItem(item);
+            ComplexTypeDeliveryException thrown = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                async () => await subscription.CreateItemsAsync(ct).ConfigureAwait(false));
+            Assert.That(thrown.Response, Is.SameAs(received));
+            Assert.That(item.Status.Id, Is.EqualTo(41));
+            Assert.That(item.Status.QueueSize, Is.EqualTo(12));
+            Assert.That(item.Status.FilterResultError, Is.SameAs(thrown));
+            Assert.That(item.Status.RawFilterResult.IsNull, Is.True);
+            Assert.That(received.Results[0].FilterResult.IsNull, Is.False);
+            Assert.That((await subscription.CreateItemsAsync(ct).ConfigureAwait(false)).Count, Is.Zero);
         }
 
         private static NotificationMessage[] BuildMessages(int count)

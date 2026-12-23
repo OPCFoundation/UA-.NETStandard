@@ -677,13 +677,16 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                     group.Select(c => c.BindModifyRequest()!).ToArray());
                 if (requests.Count > 0)
                 {
-                    ModifyMonitoredItemsResponse response = await m_context.MonitoredItemServiceSet.ModifyMonitoredItemsAsync(null, m_context.Id,
-                        group.Key, requests, ct).ConfigureAwait(false);
+                    (ModifyMonitoredItemsResponse response, ComplexTypeDeliveryException? error) =
+                        await MonitoredItemDelivery.ModifyAsync(
+                            m_context.MonitoredItemServiceSet, m_context.Id, group.Key, requests, ct)
+                            .ConfigureAwait(false);
                     ClientBase.ValidateResponse(response.Results, requests);
                     ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, requests);
                     // update results.
                     for (int index = 0; index < response.Results.Count; index++)
                     {
+                        monitoredItems[index].Item.FilterResultError = error;
                         monitoredItems[index].SetModifyResult(requests[index],
                             response.Results[index], index, response.DiagnosticInfos,
                             response.ResponseHeader);
@@ -734,13 +737,16 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                 var requests = new ArrayOf<MonitoredItemCreateRequest>(group.Select(c => c.Create!).ToArray());
                 if (requests.Count > 0)
                 {
-                    CreateMonitoredItemsResponse response = await m_context.MonitoredItemServiceSet.CreateMonitoredItemsAsync(null, m_context.Id,
-                        group.Key, requests, ct).ConfigureAwait(false);
+                    (CreateMonitoredItemsResponse response, ComplexTypeDeliveryException? error) =
+                        await MonitoredItemDelivery.CreateAsync(
+                            m_context.MonitoredItemServiceSet, m_context.Id, group.Key, requests, ct)
+                            .ConfigureAwait(false);
                     ClientBase.ValidateResponse(response.Results, requests);
                     ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, requests);
                     // update results.
                     for (int index = 0; index < response.Results.Count; index++)
                     {
+                        monitoredItems[index].Item.FilterResultError = error;
                         monitoredItems[index].SetCreateResult(requests[index],
                             response.Results[index], index, response.DiagnosticInfos,
                             response.ResponseHeader);

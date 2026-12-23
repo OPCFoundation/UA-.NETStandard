@@ -28,6 +28,11 @@ namespace Opc.Ua.Client
         public DiagnosticsMasks ReturnDiagnostics { get; set; }
 
         /// <summary>
+        /// Gets the optional delivery policy installed before a session opens.
+        /// </summary>
+        public LazyComplexTypeOptions? LazyComplexTypes { get; init; }
+
+        /// <summary>
         /// Optional subscription engine factory to use when constructing
         /// a <see cref="Session"/>. When <c>null</c>, the session uses
         /// the classic engine (<see cref="ClassicSubscriptionEngineFactory"/>).
@@ -491,7 +496,8 @@ namespace Opc.Ua.Client
                 TimeProvider,
                 SecurityPolicyRegistry)
             {
-                ReturnDiagnostics = ReturnDiagnostics
+                ReturnDiagnostics = ReturnDiagnostics,
+                LazyComplexTypes = LazyComplexTypes
             };
         }
 

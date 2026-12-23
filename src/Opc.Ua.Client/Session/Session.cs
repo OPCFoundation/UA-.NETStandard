@@ -142,6 +142,7 @@ namespace Opc.Ua.Client
             m_expectedServerApplicationUri = template.m_expectedServerApplicationUri;
             m_redundantPeerUri = template.m_redundantPeerUri;
             SessionFactory = template.SessionFactory;
+            LazyComplexTypes = template.LazyComplexTypes;
             DeleteSubscriptionsOnClose = template.DeleteSubscriptionsOnClose;
             TransferSubscriptionsOnReconnect = template.TransferSubscriptionsOnReconnect;
             EnableTokenReuseFailover = template.EnableTokenReuseFailover;
@@ -478,6 +479,7 @@ namespace Opc.Ua.Client
                 return;
             }
             m_disposeAsyncCalled = true;
+            await DisposeComplexTypesAsync().ConfigureAwait(false);
 
             if (disposing)
             {
@@ -2685,6 +2687,7 @@ namespace Opc.Ua.Client
                 m_systemContext.UserIdentity = identity;
             }
 
+            RetireComplexTypes();
             IndicateSessionConfigurationChanged();
         }
 
@@ -3868,6 +3871,7 @@ namespace Opc.Ua.Client
                         "Session is already attempting to reconnect.");
                 }
 
+                RetireComplexTypes();
                 Reconnecting = true;
                 resetReconnect = true;
                 m_reconnectLock.Release();
@@ -4513,6 +4517,7 @@ namespace Opc.Ua.Client
             StatusCode result = StatusCodes.Good;
 
             Closing = true;
+            RetireComplexTypes();
 
             using Activity? activity = CachedActivitySource.StartActivity();
             try
@@ -4795,6 +4800,7 @@ namespace Opc.Ua.Client
                         HasSessionClientCertificateChanged(entry.Certificate.RawData);
                     if (!recreateForCertificateChange)
                     {
+                        RetireComplexTypes();
                         Reconnecting = true;
                         resetReconnect = true;
                     }
@@ -5192,7 +5198,7 @@ namespace Opc.Ua.Client
                     SessionId);
 
                 // request republish.
-                RepublishResponse response = await RepublishAsync(
+                RepublishResponse response = await ReceiveRepublishAsync(
                     requestHeader,
                     subscriptionId,
                     sequenceNumber,
@@ -5253,7 +5259,7 @@ namespace Opc.Ua.Client
                     subscriptionId,
                     sequenceNumber,
                     SessionId);
-                RepublishResponse response = await RepublishAsync(
+                RepublishResponse response = await ReceiveRepublishAsync(
                     requestHeader,
                     subscriptionId,
                     sequenceNumber,
@@ -5598,6 +5604,7 @@ namespace Opc.Ua.Client
         {
             lock (m_requestContextIdentity)
             {
+                RetireComplexTypes();
                 base.SessionCreated(sessionId, sessionCookie);
                 if (!sessionCookie.IsNull)
                 {

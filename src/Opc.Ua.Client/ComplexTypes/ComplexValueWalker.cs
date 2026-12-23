@@ -1,0 +1,240 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Collections.Generic;
+using System.Text;
+
+namespace Opc.Ua.Client
+{
+    /// <summary>
+    /// Visits a private copy of a logical unit in wire order. Each round collects the
+    /// next opaque frontier, then replaces it in exactly the same order after discovery.
+    /// </summary>
+    internal sealed class ComplexValueWalker : IApplicationValueVisitor, IApplicationValueInspection
+    {
+        /// <summary>
+        /// Creates an operation-local walker, optionally validating an outgoing explicit relay.
+        /// </summary>
+        internal ComplexValueWalker(ComplexTypeCoordinator owner, bool relay)
+        {
+            m_owner = owner;
+            m_relay = relay;
+        }
+
+        /// <summary>
+        /// Gets the next frontier of application bodies.
+        /// </summary>
+        internal List<ExtensionObject> Bodies { get; } = [];
+
+        /// <summary>
+        /// Gets the corresponding field paths in the logical unit.
+        /// </summary>
+        internal List<string> Paths { get; } = [];
+
+        /// <inheritdoc/>
+        public int ElementIndex { get; set; } = -1;
+
+        /// <inheritdoc/>
+        public bool InspectOnly => m_replacements == null;
+
+        /// <summary>
+        /// Visits the unit and either collects or installs the current frontier.
+        /// </summary>
+        internal void Walk(IEncodeable root, ExtensionObject[]? replacements = null)
+        {
+            m_replacements = replacements;
+            m_position = 0;
+            ElementIndex = -1;
+            if (replacements == null)
+            {
+                Bodies.Clear();
+                Paths.Clear();
+            }
+            VisitEncodeable(root.GetType().Name, root);
+            if (replacements != null && m_position != replacements.Length)
+            {
+                throw new ServiceResultException(StatusCodes.BadDecodingError, "The application value graph changed.");
+            }
+        }
+
+        /// <inheritdoc/>
+        public void VisitEncodeable(string fieldName, IEncodeable value)
+        {
+            if (value is not IApplicationValueContainer && value is not IStructure)
+            {
+                return;
+            }
+            Enter(fieldName);
+            try
+            {
+                if (value is IApplicationValueContainer container)
+                {
+                    container.VisitApplicationValues(this);
+                }
+                else if (value is IStructure structure)
+                {
+                    IReadOnlyList<IStructureField> fields = structure.GetFields();
+                    for (int i = 0; i < fields.Count; i++)
+                    {
+                        Variant field = structure[i];
+                        if (!field.IsNull)
+                        {
+                            Variant visited = VisitVariant(fields[i].Name ?? fieldName, field);
+                            if (m_replacements != null)
+                            {
+                                structure[i] = visited;
+                            }
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                m_path.RemoveAt(m_path.Count - 1);
+            }
+        }
+
+        /// <inheritdoc/>
+        public ExtensionObject VisitExtensionObject(string fieldName, ExtensionObject value)
+        {
+            if (value.TryGetValue(out IEncodeable? child))
+            {
+                VisitEncodeable(fieldName, child);
+                return value;
+            }
+            if (value.Encoding == ExtensionObjectEncoding.None)
+            {
+                return value;
+            }
+            if (m_relay)
+            {
+                m_owner.ValidateRelay(value);
+                return value;
+            }
+            if (m_replacements != null)
+            {
+                if (m_position >= m_replacements.Length)
+                {
+                    throw new ServiceResultException(StatusCodes.BadDecodingError,
+                        "Invalid application value frontier.");
+                }
+                return m_replacements[m_position++];
+            }
+            Paths.Add(FormatPath(fieldName));
+            if (++m_totalBodies > m_owner.Options.MaxBodiesPerDelivery)
+            {
+                throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,
+                    "Too many opaque bodies in this delivery.");
+            }
+            Bodies.Add(value);
+            return value;
+        }
+
+        /// <inheritdoc/>
+        public DataValue VisitDataValue(string fieldName, in DataValue value)
+        {
+            if (value.WrappedValue.IsNull)
+            {
+                return value;
+            }
+            Variant visited = VisitVariant(fieldName, value.WrappedValue);
+            return m_replacements != null ? value.WithWrappedValue(visited) : value;
+        }
+
+        /// <inheritdoc/>
+        public Variant VisitVariant(string fieldName, Variant value)
+        {
+            if (value.TypeInfo.BuiltInType is not (BuiltInType.ExtensionObject or BuiltInType.DataValue
+                or BuiltInType.Variant))
+            {
+                return value;
+            }
+            Enter(fieldName);
+            try
+            {
+                if (value.TryGetValue(out ExtensionObject scalar))
+                {
+                    return Variant.From(VisitExtensionObject("Body", scalar));
+                }
+                if (value.TryGetValue(out ArrayOf<ExtensionObject> bodies) && !bodies.IsNull)
+                {
+                    return Variant.From(ApplicationValueTraversal.VisitArray(this, "Body", bodies,
+                        static (visitor, name, item) => visitor.VisitExtensionObject(name, item)));
+                }
+                if (value.TryGetValue(out MatrixOf<ExtensionObject> matrix) && !matrix.IsNull)
+                {
+                    return Variant.From(ApplicationValueTraversal.VisitMatrix(this, "Body", matrix,
+                        static (visitor, name, item) => visitor.VisitExtensionObject(name, item)));
+                }
+                if (value.TryGetValue(out DataValue data))
+                {
+                    return Variant.From(VisitDataValue("Value", data));
+                }
+                if (value.TryGetValue(out ArrayOf<DataValue> values) && !values.IsNull)
+                {
+                    return Variant.From(ApplicationValueTraversal.VisitArray(this, "Value", values,
+                        static (visitor, name, item) => visitor.VisitDataValue(name, item)));
+                }
+                if (value.TryGetValue(out MatrixOf<DataValue> dataMatrix) && !dataMatrix.IsNull)
+                {
+                    return Variant.From(ApplicationValueTraversal.VisitMatrix(this, "Value", dataMatrix,
+                        static (visitor, name, item) => visitor.VisitDataValue(name, item)));
+                }
+                if (value.TryGetValue(out ArrayOf<Variant> variants) && !variants.IsNull)
+                {
+                    return Variant.From(ApplicationValueTraversal.VisitArray(this, "Value", variants,
+                        static (visitor, name, item) => visitor.VisitVariant(name, item)));
+                }
+                if (value.TryGetValue(out MatrixOf<Variant> variantMatrix) && !variantMatrix.IsNull)
+                {
+                    return Variant.From(ApplicationValueTraversal.VisitMatrix(this, "Value", variantMatrix,
+                        static (visitor, name, item) => visitor.VisitVariant(name, item)));
+                }
+                return value;
+            }
+            finally
+            {
+                m_path.RemoveAt(m_path.Count - 1);
+            }
+        }
+
+        private void Enter(string name)
+        {
+            if (m_path.Count >= m_owner.Source.MaxEncodingNestingLevels)
+            {
+                throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,
+                    "Complex value traversal exceeded the configured nesting limit.");
+            }
+            m_path.Add((name, ElementIndex));
+            ElementIndex = -1;
+        }
+
+        private string FormatPath(string fieldName)
+        {
+            var path = new StringBuilder();
+            foreach ((string name, int index) in m_path)
+            {
+                path.Append(name);
+                if (index >= 0)
+                {
+                    path.Append('[').Append(index).Append(']');
+                }
+                path.Append('.');
+            }
+            path.Append(fieldName);
+            if (ElementIndex >= 0)
+            {
+                path.Append('[').Append(ElementIndex).Append(']');
+            }
+            return path.ToString();
+        }
+
+        private readonly ComplexTypeCoordinator m_owner;
+        private readonly bool m_relay;
+        private readonly List<(string Name, int Index)> m_path = [];
+        private ExtensionObject[]? m_replacements;
+        private int m_position;
+        private int m_totalBodies;
+    }
+}

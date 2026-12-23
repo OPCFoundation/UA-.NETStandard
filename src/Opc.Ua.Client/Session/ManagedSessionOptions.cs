@@ -291,6 +291,12 @@ namespace Opc.Ua.Client
         public bool LoadComplexTypes { get; init; }
 
         /// <summary>
+        /// Gets the optional session-wide delivery policy for application structures.
+        /// Cannot be combined with <see cref="LoadComplexTypes"/>.
+        /// </summary>
+        public LazyComplexTypeOptions? LazyComplexTypes { get; init; }
+
+        /// <summary>
         /// <para>
         /// The server session to take over when the session connects, as returned by
         /// <see cref="ManagedSession.RetireAsync"/> of its previous owner. The session then

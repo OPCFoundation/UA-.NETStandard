@@ -984,6 +984,7 @@ namespace Opc.Ua
         /// <exception cref="ServiceResultException"></exception>
         private void WriteExtensionObject(string? fieldName, ExtensionObject value, bool isArrayElement)
         {
+            value.ValidateForwarding(this, m_namespaceMappings, m_serverMappings);
             if (BeginField(fieldName, value.IsNull, true, isArrayElement))
             {
                 PushNamespace(Namespaces.OpcUaXsd);
@@ -1000,6 +1001,10 @@ namespace Opc.Ua
 
                 if (localTypeId.IsNull && !typeId.IsNull)
                 {
+                    if (value.RetentionPolicy != null)
+                    {
+                        throw new ServiceResultException(StatusCodes.BadEncodingError, "Unmapped retained TypeId.");
+                    }
                     if (encodeable != null)
                     {
                         throw ServiceResultException.Create(
@@ -1021,7 +1026,7 @@ namespace Opc.Ua
                     // write the body.
                     m_writer.WriteStartElement("Body", Namespaces.OpcUaXsd);
 
-                    WriteExtensionObjectBody(value);
+                    WriteExtensionObjectBodyCore(value);
 
                     // end of body.
                     m_writer.WriteEndElement();
@@ -2214,6 +2219,12 @@ namespace Opc.Ua
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
         public void WriteExtensionObjectBody(ExtensionObject extensionObject)
+        {
+            extensionObject.ValidateForwarding(this, m_namespaceMappings, m_serverMappings);
+            WriteExtensionObjectBodyCore(extensionObject);
+        }
+
+        private void WriteExtensionObjectBodyCore(ExtensionObject extensionObject)
         {
             // nothing to do for null bodies.
             if (!extensionObject.IsNull)

@@ -17,7 +17,8 @@ namespace Opc.Ua.Bindings
     /// The byte transport layer requires an IUaSCByteTransportFactory implementation.
     /// </summary>
     public class UaSCUaBinaryTransportChannel
-        : ITransportChannel, ISecureChannel, ITransportChannelBindingProvider, IServerRetryAfterHintProvider
+        : ITransportChannel, ISecureChannel, ITransportChannelBindingProvider, IServerRetryAfterHintProvider,
+            IResponsePolicyChannel
     {
         private const int kChannelCloseDefault = 1_000;
 
@@ -319,7 +320,7 @@ namespace Opc.Ua.Bindings
                 return new TransportChannelBinding(
                     this,
                     () => !Volatile.Read(ref m_disposed) && ReferenceEquals(Volatile.Read(ref m_channel), channel),
-                    (request, valid, token) => SendBoundRequestAsync(channel, request, valid, token));
+                    (request, dispatch, token) => SendBoundRequestAsync(channel, request, dispatch, token));
             }
             finally
             {
@@ -330,7 +331,7 @@ namespace Opc.Ua.Bindings
         private async ValueTask<IServiceResponse> SendBoundRequestAsync(
             UaSCUaBinaryClientChannel captured,
             IServiceRequest request,
-            Func<bool> valid,
+            TransportChannelBinding.DispatchContext dispatch,
             CancellationToken ct)
         {
             ValueTask<IServiceResponse> pending;
@@ -340,13 +341,13 @@ namespace Opc.Ua.Bindings
                 ct.ThrowIfCancellationRequested();
                 if (Volatile.Read(ref m_disposed) ||
                     !ReferenceEquals(Volatile.Read(ref m_channel), captured) ||
-                    !valid())
+                    !dispatch.IsCurrent())
                 {
                     throw TransportChannelBinding.InvalidBinding();
                 }
                 // Submission and validation share the owner's replacement gate.
                 // Completion is awaited outside it so reconnect/disposal can drain.
-                pending = captured.SendRequestAsync(request, OperationTimeout, ct);
+                pending = captured.SendRequestAsync(request, OperationTimeout, dispatch.ResponseContext, ct);
             }
             finally
             {
@@ -361,19 +362,36 @@ namespace Opc.Ua.Bindings
             {
                 throw new OperationCanceledException("The bound request was cancelled.", exception, ct);
             }
-            catch (ServiceResultException exception) when (!ct.IsCancellationRequested && !valid())
+            catch (ServiceResultException exception) when (!ct.IsCancellationRequested && !dispatch.IsCurrent())
             {
                 throw new ServiceResultException(
                     StatusCodes.BadSecurityChecksFailed,
                     "The captured binding was invalidated while its request was in flight.",
                     exception);
             }
-            return TransportChannelBinding.ValidateResponse(response, valid, ct);
+            return TransportChannelBinding.ValidateResponse(response, dispatch.IsCurrent, ct);
         }
 
         /// <inheritdoc/>
         public ValueTask<IServiceResponse> SendRequestAsync(
             IServiceRequest request,
+            CancellationToken ct)
+        {
+            return SendRequestCoreAsync(request, null, ct);
+        }
+
+        /// <inheritdoc/>
+        ValueTask<IServiceResponse> IResponsePolicyChannel.SendRequestAsync(
+            IServiceRequest request,
+            Func<IServiceMessageContext, IServiceMessageContext> responseContext,
+            CancellationToken ct)
+        {
+            return SendRequestCoreAsync(request, responseContext, ct);
+        }
+
+        private ValueTask<IServiceResponse> SendRequestCoreAsync(
+            IServiceRequest request,
+            Func<IServiceMessageContext, IServiceMessageContext>? responseContext,
             CancellationToken ct)
         {
             // A UA-TCP server retry-after hint arrives on an Error message that faults the
@@ -383,9 +401,9 @@ namespace Opc.Ua.Bindings
             UaSCUaBinaryClientChannel? channel = m_channel;
             if (channel != null)
             {
-                return channel.SendRequestAsync(request, OperationTimeout, ct);
+                return channel.SendRequestAsync(request, OperationTimeout, responseContext, ct);
             }
-            return SendRequestInternalAsync(request, ct);
+            return SendRequestInternalAsync(request, responseContext, ct);
         }
 
         /// <summary>
@@ -396,6 +414,7 @@ namespace Opc.Ua.Bindings
         /// <exception cref="ServiceResultException"></exception>
         private async ValueTask<IServiceResponse> SendRequestInternalAsync(
             IServiceRequest request,
+            Func<IServiceMessageContext, IServiceMessageContext>? responseContext,
             CancellationToken ct)
         {
             if (m_disposed)
@@ -422,6 +441,7 @@ namespace Opc.Ua.Bindings
             return await channel.SendRequestAsync(
                 request,
                 OperationTimeout,
+                responseContext,
                 ct).ConfigureAwait(false);
         }
 

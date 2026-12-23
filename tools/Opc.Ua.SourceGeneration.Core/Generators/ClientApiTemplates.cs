@@ -120,7 +120,7 @@ namespace Opc.Ua.SourceGeneration
                 try
                 {
                     global::Opc.Ua.IServiceResponse? genericResponse =
-                        await TransportChannel.SendRequestAsync(request, ct).ConfigureAwait(false);
+                        await SendServiceRequestAsync(request, ct).ConfigureAwait(false);
 
                     if (genericResponse == null)
                     {

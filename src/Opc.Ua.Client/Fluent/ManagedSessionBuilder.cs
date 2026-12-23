@@ -799,6 +799,24 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
+        /// Selects lazy discovery and the delivery contract for all client services and subscriptions.
+        /// </summary>
+        public ManagedSessionBuilder WithLazyComplexTypes(
+            ComplexTypeDelivery delivery,
+            Func<LazyComplexTypeOptions, LazyComplexTypeOptions>? configure = null)
+        {
+            var options = new LazyComplexTypeOptions { Delivery = delivery };
+            if (configure != null)
+            {
+                options = configure(options) ??
+                    throw new ArgumentException("Missing lazy settings.", nameof(configure));
+            }
+            options.Validate(m_options.LoadComplexTypes);
+            m_options = m_options with { LazyComplexTypes = options };
+            return this;
+        }
+
+        /// <summary>
         /// Use a specific session factory. By default, the builder
         /// creates a new <see cref="DefaultSessionFactory"/> configured with
         /// the V2 subscription engine.
@@ -868,6 +886,7 @@ namespace Opc.Ua.Client
         public async Task<ManagedSession> ConnectAsync(CancellationToken ct = default)
         {
             ManagedSessionOptions opts = m_options;
+            opts.LazyComplexTypes?.Validate(opts.LoadComplexTypes);
             if (opts.Endpoint == null && opts.TakeoverFrom?.Session.ConfiguredEndpoint == null)
             {
                 throw new InvalidOperationException(

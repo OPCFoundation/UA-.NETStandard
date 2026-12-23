@@ -464,6 +464,158 @@ namespace Opc.Ua
         public bool DisableDataTypeDictionary { get; set; }
 
         /// <summary>
+        /// Loads exact DataTypes and their inline dependencies into the resolver's candidate factory.
+        /// The caller must discard the candidate and its builder if the load fails.
+        /// </summary>
+        internal Task LoadExactTypesAsync(ArrayOf<ExpandedNodeId> dataTypeIds, CancellationToken ct)
+        {
+            return LoadExactTypesAsync(dataTypeIds, maxTypesPerLoad: 4096, ct);
+        }
+
+        /// <summary>
+        /// Bounds the number of distinct cold nodes across all dependency frontiers, including aliases.
+        /// No subtype sweep or dictionary fallback is permitted on this path.
+        /// </summary>
+        internal async Task LoadExactTypesAsync(
+            ArrayOf<ExpandedNodeId> dataTypeIds,
+            int maxTypesPerLoad,
+            CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            NamespaceTable namespaces = m_complexTypeResolver.NamespaceUris;
+            var pending = new HashSet<NodeId>();
+            var required = new Dictionary<NodeId, bool>();
+            foreach (ExpandedNodeId id in dataTypeIds)
+            {
+                Include(GetLocalTypeId(id, namespaces), inline: true);
+            }
+            if (pending.Count == 0)
+            {
+                return;
+            }
+            if (DisableDataTypeDefinition)
+            {
+                throw new ServiceResultException(StatusCodes.BadNotSupported, "DataTypeDefinition is disabled.");
+            }
+
+            using var load = new TypeLoad(m_complexTypeResolver, exact: true);
+            var enums = new List<INode>();
+            var structures = new List<INode>();
+            for (int depth = 0; pending.Count > 0; depth++)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (depth >= MaxLoopCount)
+                {
+                    throw new ServiceResultException(
+                        StatusCodes.BadEncodingLimitsExceeded, "DataType dependency hierarchy is too deep.");
+                }
+
+                var ids = pending.ToArrayOf();
+                pending.Clear();
+                ArrayOf<INode> nodes = default;
+                if (m_complexTypeResolver is IExactTypeResolver bulk)
+                {
+                    nodes = await bulk.FindDataTypesAsync(ids, ct).ConfigureAwait(false);
+                    if (nodes.Count != ids.Count)
+                    {
+                        throw new ServiceResultException(StatusCodes.BadUnexpectedError, "Incomplete DataType batch.");
+                    }
+                }
+                for (int i = 0; i < ids.Count; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    NodeId id = ids[i];
+                    INode? node = nodes.IsNull
+                        ? await m_complexTypeResolver.FindAsync(id, ct).ConfigureAwait(false)
+                        : nodes[i];
+                    if (node is not DataTypeNode type || type.NodeId != id ||
+                        string.IsNullOrEmpty(type.BrowseName.Name))
+                    {
+                        throw new ServiceResultException(StatusCodes.BadNodeIdUnknown, $"DataType {id} unavailable.");
+                    }
+
+                    // A subtype-capable field needs only its wire classification. If another field
+                    // later requires that same type inline, include its definition at that frontier.
+                    pending.Remove(id);
+                    NodeId baseType = await FindBaseTypeAsync(id, ct).ConfigureAwait(false);
+                    if (baseType == DataTypeIds.Enumeration)
+                    {
+                        required[id] = true;
+                        enums.Add(type);
+                    }
+                    else if (baseType == DataTypeIds.Structure && required[id])
+                    {
+                        if (type.IsAbstract)
+                        {
+                            throw new DataTypeNotSupportedException(id, "An inline structure must be concrete.");
+                        }
+                        structures.Add(type);
+                        if (GetStructureDefinition(type) is StructureDefinition definition)
+                        {
+                            bool allowSubtypes = IsAllowSubTypes(definition);
+                            foreach (StructureField field in definition.Fields)
+                            {
+                                Include(
+                                    GetLocalTypeId(field.DataType, namespaces),
+                                    inline: !allowSubtypes || !field.IsOptional);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Start at the deepest frontier. The shared retry loop handles dependencies between
+            // roots at the same depth; a cycle that makes no progress must not commit partial work.
+            structures.Reverse();
+            await load.PrefetchEncodingsAsync(structures, ct).ConfigureAwait(false);
+            _ = await LoadBaseEnumDataTypesAsync(enums, ct).ConfigureAwait(false);
+            _ = await LoadBaseStructureDataTypesAsync(load, structures, ct).ConfigureAwait(false);
+            foreach (INode node in enums.Concat(structures))
+            {
+                if (GetSystemType(node.NodeId) == null)
+                {
+                    throw new DataTypeNotSupportedException(node.NodeId, "DataType definition unavailable or cyclic.");
+                }
+            }
+            ct.ThrowIfCancellationRequested();
+            if (load.InitialGeneration != load.Generation)
+            {
+                throw new UnstableTypeDiscoveryException();
+            }
+            m_complexTypeResolver.FactoryBuilder.Commit();
+
+            void Include(NodeId id, bool inline)
+            {
+                if (GetKnownFieldType(id) != null ||
+                    (required.TryGetValue(id, out bool isRequired) && (isRequired || !inline)))
+                {
+                    return;
+                }
+                required[id] = inline;
+                if (required.Count > maxTypesPerLoad)
+                {
+                    throw new ServiceResultException(
+                        StatusCodes.BadEncodingLimitsExceeded, "Too many DataTypes in the dependency closure.");
+                }
+                pending.Add(id);
+            }
+        }
+
+        /// <summary>
+        /// Resolves a type or encoding against the current namespace table without appending mappings.
+        /// </summary>
+        internal static NodeId GetLocalTypeId(ExpandedNodeId id, NamespaceTable namespaces)
+        {
+            var localId = ExpandedNodeId.ToNodeId(id, namespaces);
+            if (id.ServerIndex != 0 || localId.IsNull ||
+                string.IsNullOrEmpty(namespaces.GetString(localId.NamespaceIndex)))
+            {
+                throw new ServiceResultException(StatusCodes.BadNodeIdInvalid, $"Invalid local type identifier {id}.");
+            }
+            return localId;
+        }
+
+        /// <summary>
         /// Load listed custom types from dictionaries
         /// into the sessions system type factory.
         /// </summary>
@@ -866,7 +1018,7 @@ namespace Opc.Ua
                                     .ConfigureAwait(false);
                                 try
                                 {
-                                    if (missingTypeIds?.Count > 0)
+                                    if (!load.Exact && missingTypeIds?.Count > 0)
                                     {
                                         var missingTypeIdsFromWorkList
                                             = new List<ExpandedNodeId>();
@@ -939,7 +1091,7 @@ namespace Opc.Ua
                                                 ct)
                                             .ConfigureAwait(false);
                                     }
-                                    catch (Exception ex) when (
+                                    catch (Exception ex) when (!load.Exact &&
                                         ex is NotSupportedException or DataTypeNotSupportedException)
                                     {
                                         // a type the builder cannot create must not abort
@@ -1048,9 +1200,23 @@ namespace Opc.Ua
             IList<INode> serverStructTypes,
             CancellationToken ct = default)
         {
-            var superType = ExpandedNodeId.ToNodeId(
+            var id = ExpandedNodeId.ToNodeId(
                 dataTypeNode.NodeId,
                 m_complexTypeResolver.NamespaceUris);
+            NodeId baseType = await FindBaseTypeAsync(id, ct).ConfigureAwait(false);
+            if (baseType == DataTypeIds.Enumeration)
+            {
+                serverEnumTypes.Insert(0, dataTypeNode);
+            }
+            else if (baseType == DataTypeIds.Structure)
+            {
+                serverStructTypes.Insert(0, dataTypeNode);
+            }
+        }
+
+        private async Task<NodeId> FindBaseTypeAsync(NodeId id, CancellationToken ct)
+        {
+            NodeId superType = id;
             int iterations = 0;
             while (true)
             {
@@ -1059,7 +1225,7 @@ namespace Opc.Ua
                 {
                     throw new ServiceResultException(
                         StatusCodes.BadNodeIdInvalid,
-                        $"SuperType hierarchy of {dataTypeNode.NodeId} is too deep or cyclic.");
+                        $"SuperType hierarchy of {id} is too deep or cyclic.");
                 }
                 ct.ThrowIfCancellationRequested();
                 superType = await m_complexTypeResolver.FindSuperTypeAsync(superType, ct)
@@ -1068,21 +1234,11 @@ namespace Opc.Ua
                 {
                     throw new ServiceResultException(
                         StatusCodes.BadNodeIdInvalid,
-                        $"SuperType for {dataTypeNode.NodeId} not found.");
+                        $"SuperType for {id} not found.");
                 }
-                if (superType == DataTypeIds.Enumeration)
+                if (TypeInfo.GetBuiltInType(superType) != BuiltInType.Null)
                 {
-                    serverEnumTypes.Insert(0, dataTypeNode);
-                    break;
-                }
-                else if (superType == DataTypeIds.Structure)
-                {
-                    serverStructTypes.Insert(0, dataTypeNode);
-                    break;
-                }
-                else if (TypeInfo.GetBuiltInType(superType) != BuiltInType.Null)
-                {
-                    break;
+                    return superType;
                 }
             }
         }
@@ -1422,7 +1578,7 @@ namespace Opc.Ua
                     {
                         continue;
                     }
-                    if (dictionary != null || definition == null)
+                    if (load.Exact || dictionary != null || definition == null)
                     {
                         throw;
                     }
@@ -1759,6 +1915,13 @@ namespace Opc.Ua
             return fieldDataType.Equals(structureDataType);
         }
 
+        private IType? GetKnownFieldType(NodeId dataType)
+        {
+            return dataType.NamespaceIndex == 0
+                ? TypeInfo.GetSystemType(dataType, m_complexTypeResolver.FactoryBuilder)
+                : GetSystemType(dataType);
+        }
+
         /// <summary>
         /// Determine the type of a field in a StructureField definition.
         /// </summary>
@@ -1775,10 +1938,7 @@ namespace Opc.Ua
                     $"The ValueRank {field.ValueRank} is not supported.");
             }
 
-            IType? fieldType =
-                field.DataType.NamespaceIndex == 0
-                    ? TypeInfo.GetSystemType(field.DataType, m_complexTypeResolver.FactoryBuilder)
-                    : GetSystemType(field.DataType);
+            IType? fieldType = GetKnownFieldType(field.DataType);
 
             if (fieldType == null)
             {
@@ -1943,13 +2103,16 @@ namespace Opc.Ua
         /// </summary>
         private sealed class TypeLoad : IDisposable
         {
-            public TypeLoad(IComplexTypeResolver resolver)
+            public TypeLoad(IComplexTypeResolver resolver, bool exact = false)
             {
                 m_resolver = resolver;
                 m_scope = (resolver as IComplexTypeLoadScopeProvider)?.BeginLoad();
                 InitialGeneration = Generation;
                 m_generation = InitialGeneration;
+                Exact = exact;
             }
+
+            public bool Exact { get; }
 
             public long InitialGeneration { get; }
 

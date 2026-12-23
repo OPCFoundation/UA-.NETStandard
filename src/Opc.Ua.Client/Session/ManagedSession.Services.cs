@@ -14,8 +14,12 @@ namespace Opc.Ua.Client
     /// calls block during reconnection. Obsolete sync and APM methods
     /// delegate directly to the inner session without gating.
     /// </summary>
-    public partial class ManagedSession
+    public partial class ManagedSession : IApplicationValueDelivery
     {
+        /// <inheritdoc/>
+        bool IApplicationValueDelivery.RequiresExplicitResolution =>
+            m_lazyComplexTypes?.Delivery == ComplexTypeDelivery.Explicit;
+
         /// <inheritdoc/>
         public ValueTask<ReadResponse> ReadAsync(
             RequestHeader? requestHeader,
@@ -558,6 +562,35 @@ namespace Opc.Ua.Client
                 ct);
         }
 
+        private ValueTask<TResponse> CallServiceAsync<TArgs, TResponse>(
+            TArgs args,
+            Func<Session, TArgs, CancellationToken, ValueTask<TResponse>> call,
+            CancellationToken ct)
+        {
+            // The borrowed client enters the reader for each wire send, never while
+            // waiting for discovery. Lifecycle calls cannot run on a borrowed client.
+            if (m_lazyComplexTypes != null &&
+                typeof(TResponse) != typeof(CreateSessionResponse) &&
+                typeof(TResponse) != typeof(ActivateSessionResponse) &&
+                typeof(TResponse) != typeof(CloseSessionResponse))
+            {
+                return CallBoundAsync(args, call, ct);
+            }
+            return CallServiceCoreAsync(args, call, ct);
+        }
+
+        private async ValueTask<TResponse> CallBoundAsync<TArgs, TResponse>(
+            TArgs args,
+            Func<Session, TArgs, CancellationToken, ValueTask<TResponse>> call,
+            CancellationToken ct)
+        {
+            Session client = await CallServiceCoreAsync(
+                this,
+                static (session, owner, _) => new ValueTask<Session>(session.GetApplicationClient(owner)),
+                ct).ConfigureAwait(false);
+            return await call(client, args, ct).ConfigureAwait(false);
+        }
+
         /// <summary>
         /// Calls a service on the inner session under the reader lock.
         /// </summary>
@@ -570,7 +603,7 @@ namespace Opc.Ua.Client
         /// </remarks>
         /// <typeparam name="TArgs">The service arguments, passed to the static call.</typeparam>
         /// <typeparam name="TResponse">The service response.</typeparam>
-        private ValueTask<TResponse> CallServiceAsync<TArgs, TResponse>(
+        private ValueTask<TResponse> CallServiceCoreAsync<TArgs, TResponse>(
             TArgs args,
             Func<Session, TArgs, CancellationToken, ValueTask<TResponse>> call,
             CancellationToken ct)

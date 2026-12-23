@@ -84,7 +84,10 @@ namespace Microsoft.Extensions.DependencyInjection
             IOpcUaClientBuilder clientBuilder = builder.AddClient(options =>
             {
                 configure(options);
-                options.Session = options.Session with { LoadComplexTypes = true };
+                if (options.Session.LazyComplexTypes == null)
+                {
+                    options.Session = options.Session with { LoadComplexTypes = true };
+                }
             });
             return clientBuilder.AddComplexTypes();
         }
@@ -129,7 +132,13 @@ namespace Microsoft.Extensions.DependencyInjection
 
             IOpcUaClientBuilder clientBuilder = builder.AddClient(
                 section,
-                options => options.Session = options.Session with { LoadComplexTypes = true });
+                options =>
+                {
+                    if (options.Session.LazyComplexTypes == null)
+                    {
+                        options.Session = options.Session with { LoadComplexTypes = true };
+                    }
+                });
             return clientBuilder.AddComplexTypes();
         }
 

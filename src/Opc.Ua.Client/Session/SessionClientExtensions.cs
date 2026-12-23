@@ -495,6 +495,12 @@ namespace Opc.Ua.Client
             DataValue dataValue = await session.ReadValueAsync(nodeId, ct).ConfigureAwait(false);
             object? value;
 
+            if (dataValue.WrappedValue.TryGetValue(out ExtensionObject raw) &&
+                raw.RetentionPolicy != null && typeof(T) != typeof(ExtensionObject))
+            {
+                throw new ServiceResultException(StatusCodes.BadNotSupported,
+                    "Read the ExtensionObject and call ResolveAsync to request a typed value in Explicit mode.");
+            }
             if (dataValue.WrappedValue.TryGetValue(out ExtensionObject extension) &&
                 extension.TryGetValue(out IEncodeable? encodeable))
             {

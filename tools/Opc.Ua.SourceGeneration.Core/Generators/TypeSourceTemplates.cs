@@ -23,6 +23,10 @@ namespace Opc.Ua.SourceGeneration
             {
                 {{Tokens.ListOfTypes}}
 
+                #if !OPCUA_OMIT_APPLICATION_VALUE_VISITORS
+                {{DataTypeTemplates.ApplicationValueContainers}}
+                #endif
+
                 {{Tokens.ListOfTypeActivators}}
 
                 /// <summary>
@@ -56,6 +60,38 @@ namespace Opc.Ua.SourceGeneration
 
                         return builder;
                     }
+                }
+            }
+            """);
+
+        /// <summary>
+        /// A source-annotated type may have private init-only backing fields. Keep
+        /// each level's assignments in its declaring type, as in Decode.
+        /// </summary>
+        internal static readonly TemplateString ApplicationValueContainer = TemplateString.Parse(
+            $$"""
+            {{Tokens.AccessModifier}} partial {{Tokens.NodeClass}} {{Tokens.ClassName}} :
+                global::Opc.Ua.IApplicationValueContainer
+            {
+                /// <inheritdoc/>
+                void global::Opc.Ua.IApplicationValueContainer.VisitApplicationValues(
+                    global::Opc.Ua.IApplicationValueVisitor visitor)
+                {
+                    if (visitor is null)
+                    {
+                        throw new global::System.ArgumentNullException(nameof(visitor));
+                    }
+                    Visit{{Tokens.ClassName}}ApplicationValues(visitor);
+                }
+
+                /// <summary>
+                /// Visits the inherited and declared fields of this type.
+                /// </summary>
+                {{Tokens.AccessorSymbol}} void Visit{{Tokens.ClassName}}ApplicationValues(
+                    global::Opc.Ua.IApplicationValueVisitor visitor)
+                {
+                    {{Tokens.BaseClassName}}
+                    {{DataTypeTemplates.ApplicationValueFields}}
                 }
             }
             """);

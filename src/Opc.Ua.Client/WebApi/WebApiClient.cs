@@ -290,6 +290,31 @@ namespace Opc.Ua.Client.WebApi
         }
 
         /// <summary>
+        /// Invokes a statically paired transport route, deriving the response decoder
+        /// from the same namespace tables and quotas used by this client.
+        /// </summary>
+        /// <typeparam name="TRequest">The route's request type.</typeparam>
+        /// <typeparam name="TResponse">The route's response type.</typeparam>
+        internal async ValueTask<IServiceResponse> InvokeServiceAsync<TRequest, TResponse>(
+            TRequest request,
+            Func<IServiceMessageContext, IServiceMessageContext>? responseContext,
+            CancellationToken ct)
+            where TRequest : IServiceRequest
+            where TResponse : IServiceResponse, new()
+        {
+            if (!WebApiServiceRoutes.TryGetByRequestType(typeof(TRequest), out WebApiServiceRoute route) ||
+                route.ResponseType != typeof(TResponse))
+            {
+                throw new ServiceResultException(StatusCodes.BadServiceUnsupported);
+            }
+            byte[] payload = await SendRouteAsync(route, request, ct).ConfigureAwait(false);
+            return WebApiBodyCodec.DecodeBody<TResponse>(
+                payload,
+                responseContext == null ? m_messageContext : responseContext(m_messageContext),
+                s_clientDecoderOptions);
+        }
+
+        /// <summary>
         /// Trim-unsafe core used by both InvokeAsync{,} and InvokeRouteAsync.
         /// Suppressed: the generic InvokeAsync{,} is trim-safe because TResponse
         /// is statically rooted by the caller. The InvokeRouteAsync entry point
@@ -308,6 +333,16 @@ namespace Opc.Ua.Client.WebApi
             Justification = "Generic InvokeAsync<,> roots TResponse statically; non-generic " +
                 "InvokeRouteAsync propagates the RequiresUnreferencedCode attribute to its callers.")]
         private async ValueTask<IServiceResponse> InvokeRouteUnsafeAsync(
+            WebApiServiceRoute route,
+            IServiceRequest request,
+            CancellationToken ct)
+        {
+            byte[] payload = await SendRouteAsync(route, request, ct).ConfigureAwait(false);
+            return (IServiceResponse)WebApiBodyCodec.DecodeBody(
+                route.ResponseType, payload, m_messageContext, s_clientDecoderOptions);
+        }
+
+        private async ValueTask<byte[]> SendRouteAsync(
             WebApiServiceRoute route,
             IServiceRequest request,
             CancellationToken ct)
@@ -384,7 +419,6 @@ namespace Opc.Ua.Client.WebApi
             // HTTP failures surface as a ServiceResultException with a
             // StatusCode, like in the transport channels. A cancellation the
             // caller requested stays an OperationCanceledException.
-            byte[] payload;
             try
             {
                 using HttpResponseMessage response = await m_httpClient
@@ -410,7 +444,7 @@ namespace Opc.Ua.Client.WebApi
 
                 // A gzip body (Part 6 §7.4.5) is inflated by the reader
                 // within the MaxMessageSize budget.
-                payload = await HttpResponseBodyReader.ReadAsync(
+                return await HttpResponseBodyReader.ReadAsync(
                     response.Content, m_messageContext.MaxMessageSize, linkedCts.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
@@ -421,14 +455,6 @@ namespace Opc.Ua.Client.WebApi
             {
                 throw WebApiHttpErrors.FromRequestFailure(ex, route.Path);
             }
-
-            IEncodeable decoded = WebApiBodyCodec
-                .DecodeBody(
-                    route.ResponseType,
-                    payload,
-                    m_messageContext,
-                    s_clientDecoderOptions);
-            return (IServiceResponse)decoded;
         }
 
         /// <summary>

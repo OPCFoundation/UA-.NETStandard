@@ -12,6 +12,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
+using Opc.Ua.Client;
 using Opc.Ua.Client.Historian;
 using Opc.Ua.Client.TestFramework;
 using Quickstarts.ConsoleReferenceClient;
@@ -53,6 +54,34 @@ namespace Opc.Ua.History.Tests
             ushort ns = (ushort)Session.NamespaceUris.GetIndex(
                 Quickstarts.ReferenceServer.Namespaces.ReferenceServer);
             m_doubleNodeId = new NodeId("Scalar_Static_Double", ns);
+        }
+
+        /// <summary>
+        /// HistoryData must remain a readable protocol container in both modes. Early disposal
+        /// exercises continuation-point release through a borrowed application session.
+        /// </summary>
+        [TestCase(ComplexTypeDelivery.Explicit)]
+        [TestCase(ComplexTypeDelivery.Materialized)]
+        [CancelAfter(60_000)]
+        public async Task LazyHistoryPreservesProtocolPageAsync(ComplexTypeDelivery mode, CancellationToken ct)
+        {
+            await using ManagedSession session = await new ManagedSessionBuilder(ClientFixture.Config, Telemetry)
+                .UseEndpoint(Session.ConfiguredEndpoint)
+                .WithLazyComplexTypes(mode)
+                .ConnectAsync(ct).ConfigureAwait(false);
+            var client = new HistoryClient(session, new HistoryClientOptions { BindSessionGeneration = true });
+            DateTime end = DateTime.UtcNow;
+            int count = 0;
+            await foreach (DataValue value in client.ReadRawAsync(
+                m_doubleNodeId, end.AddDays(-1), end, maxValuesPerNode: 2, cancellationToken: ct).ConfigureAwait(false))
+            {
+                Assert.That(value.WrappedValue.TryGetValue(out double _), Is.True);
+                if (++count == 3)
+                {
+                    break;
+                }
+            }
+            Assert.That(count, Is.EqualTo(3));
         }
 
         /// <summary>

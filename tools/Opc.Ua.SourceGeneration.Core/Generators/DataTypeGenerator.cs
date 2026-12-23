@@ -56,6 +56,12 @@ namespace Opc.Ua.SourceGeneration
                 LoadTemplate_ListOfTypes,
                 WriteTemplate_ListOfTypes);
             template.AddReplacement(
+                DataTypeTemplates.ApplicationValueContainers,
+                DataTypeTemplates.ApplicationValueContainer,
+                datatypes.Where(t =>
+                    t.BasicDataType == BasicDataType.UserDefined && !t.IsPartOfOpcUaTypesLibrary()),
+                WriteApplicationValueContainer);
+            template.AddReplacement(
                 Tokens.ListOfPooledExtensions,
                 datatypes,
                 LoadTemplate_ListOfPooledExtensions,
@@ -83,6 +89,117 @@ namespace Opc.Ua.SourceGeneration
                 return [fileName.AsTextFileResource(), initializers];
             }
             return [fileName.AsTextFileResource()];
+        }
+
+        private bool WriteApplicationValueContainer(IWriteContext context)
+        {
+            var type = (DataTypeDesign)context.Target;
+            context.Template.AddReplacement(Tokens.AccessModifier, "public");
+            context.Template.AddReplacement(Tokens.NodeClass, type.IsValueType ? "struct" : "class");
+            context.Template.AddReplacement(Tokens.ClassName, type.SymbolicName.Name);
+
+            // A referenced model may predate the visitor contract. Use its public
+            // properties rather than assuming it has a particular generated method.
+            var hierarchy = new Stack<DataTypeDesign>();
+            for (DataTypeDesign? current = type;
+                current?.BasicDataType == BasicDataType.UserDefined;
+                current = current.BaseTypeNode as DataTypeDesign)
+            {
+                hierarchy.Push(current);
+                if (current.IsUnion)
+                {
+                    break;
+                }
+            }
+            Parameter[] fields = [.. hierarchy.SelectMany(GetFields).Where(f => ApplicationValueKind(f) != null)];
+            if (fields.Length == 0)
+            {
+                return false;
+            }
+            context.Template.AddReplacement(
+                DataTypeTemplates.ApplicationValueFields, fields, fieldContext => WriteApplicationValueField(
+                    fieldContext, type));
+            return context.Template.Render();
+        }
+
+        private static string? ApplicationValueKind(Parameter field)
+        {
+            return IsEncodedAsVariant(field) ? "Variant" : field.DataTypeNode!.BasicDataType switch
+            {
+                BasicDataType.BaseDataType or BasicDataType.Number or
+                    BasicDataType.Integer or BasicDataType.UInteger => "Variant",
+                BasicDataType.DataValue => "DataValue",
+                BasicDataType.Structure => "ExtensionObject",
+                BasicDataType.UserDefined when !field.DataTypeNode.IsEnumeration => "Encodeable",
+                BasicDataType.Enumeration when IsConcreteEncodeableMatrix(field) => "Encodeable",
+                _ => null
+            };
+        }
+
+        private TemplateString? WriteApplicationValueField(ILoadContext context, DataTypeDesign type)
+        {
+            var field = (Parameter)context.Target;
+            var owner = (DataTypeDesign)field.Parent;
+            string? condition = null;
+            if (owner.IsUnion || field.IsOptional)
+            {
+                string fields = owner.SymbolicName.AsFullyQualifiedTypeSymbol(m_context.ModelDesign.Namespaces);
+                string member = $"{fields}Fields.{field.GetFieldsEnumMemberName()}";
+                condition = owner.IsUnion
+                    ? $"this.SwitchField == {member}"
+                    : $"(this.EncodingMask & (uint){member}) != 0";
+            }
+            WriteApplicationValue(
+                context.Out,
+                ApplicationValueKind(field)!,
+                field.Name.AsStringLiteral(),
+                ReferenceEquals(type, owner) ? field.GetChildFieldName() : field.GetPropertyName(),
+                field.ValueRank == ValueRank.Array,
+                !IsEncodedAsVariant(field) && field.ValueRank == ValueRank.OneOrMoreDimensions,
+                condition);
+            return null;
+        }
+
+        /// <summary>
+        /// Emits the same typed visit for model-design and source-annotated fields.
+        /// The element callback does not capture the visitor or the container.
+        /// </summary>
+        internal static void WriteApplicationValue(
+            ITemplateWriter writer,
+            string kind,
+            string wireName,
+            string member,
+            bool isArray,
+            bool isMatrix,
+            string? condition = null)
+        {
+            const string helper = "global::Opc.Ua.ApplicationValueTraversal";
+            string target = $"this.{member}";
+            string expression;
+            if (isArray || isMatrix)
+            {
+                string method = isArray ? "VisitArray" : "VisitMatrix";
+                string callback = kind == "Encodeable"
+                    ? $"{helper}.VisitEncodeable(v, name, item)"
+                    : $"v.Visit{kind}(name, item)";
+                expression = $"{helper}.{method}(visitor, {wireName}, {target}, (v, name, item) => {callback})";
+            }
+            else
+            {
+                expression = kind == "Encodeable"
+                    ? $"{helper}.VisitEncodeable(visitor, {wireName}, {target})"
+                    : $"visitor.Visit{kind}({wireName}, {target})";
+            }
+
+            if (condition is null)
+            {
+                writer.WriteLine($"{target} = {expression};");
+                return;
+            }
+            writer.WriteLine($"if ({condition})");
+            writer.WriteLine("{");
+            writer.WriteLine($"    {target} = {expression};");
+            writer.WriteLine("}");
         }
 
         private TemplateString? LoadTemplate_ListOfActivatorClasses(ILoadContext context)

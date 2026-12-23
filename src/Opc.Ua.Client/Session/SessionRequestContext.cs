@@ -25,9 +25,11 @@ namespace Opc.Ua.Client
         /// Captures a session under identity synchronization and, when present, its managed service gate.
         /// </summary>
         internal SessionRequestContext(
-            ManagedSession? owner, Session session, long generation, bool requireConfidentiality = false)
+            ManagedSession? owner, Session session, long generation, bool requireConfidentiality = false,
+            ComplexTypeCoordinator? metadataOwner = null)
         {
             m_owner = owner;
+            m_metadataOwner = metadataOwner;
             m_originalSession = session;
             m_generation = generation;
             m_requireConfidentiality = requireConfidentiality;
@@ -65,6 +67,10 @@ namespace Opc.Ua.Client
             try
             {
                 m_session = session.CreateRequestContextSession(m_requestTransport, configuration);
+                if (metadataOwner == null)
+                {
+                    m_session.BorrowComplexTypes(session);
+                }
             }
             catch
             {
@@ -212,9 +218,11 @@ namespace Opc.Ua.Client
         /// <exception cref="ServiceResultException"></exception>
         internal ValueTask<IServiceResponse> SendAsync(
             Session current, long generation, NodeId authenticationToken,
-            IServiceRequest request, CancellationToken ct)
+            IServiceRequest request, CancellationToken ct,
+            Func<IServiceMessageContext, IServiceMessageContext>? responseContext = null)
         {
             if (m_invalidated.Task.IsCompleted ||
+                m_metadataOwner is { IsCurrent: false } ||
                 !ReferenceEquals(current, m_originalSession) ||
                 generation != m_generation ||
                 current.SessionId != SessionId ||
@@ -250,10 +258,13 @@ namespace Opc.Ua.Client
                 ValidateConfidentiality(m_transport.EndpointDescription);
             }
             request.RequestHeader.AuthenticationToken = m_authenticationToken;
+            m_metadataOwner?.RecordMetadataRequest();
 
             // A managed lease may wait, swap transports, retry, or reject an already completed
             // response on cancellation. Send once on the physical transport captured above instead.
-            return m_transport.SendRequestAsync(request, ct);
+            return responseContext == null
+                ? m_transport.SendRequestAsync(request, ct)
+                : ResponsePolicyChannel.SendAsync(m_transport, request, responseContext, ct);
         }
 
         /// <summary>
@@ -458,7 +469,8 @@ namespace Opc.Ua.Client
         /// <summary>
         /// A non-owning transport for the existing generated Session implementation.
         /// </summary>
-        private sealed class RequestContextTransport(SessionRequestContext context) : ITransportChannel
+        private sealed class RequestContextTransport(SessionRequestContext context) :
+            ITransportChannel, IResponsePolicyChannel
         {
             /// <inheritdoc/>
             public TransportChannelFeatures SupportedFeatures => TransportChannelFeatures.None;
@@ -499,9 +511,21 @@ namespace Opc.Ua.Client
                 {
                     throw InvalidSession();
                 }
+
                 return context.m_owner != null
                     ? context.m_owner.SendRequestContextAsync(context, request, ct)
                     : context.m_originalSession.SendRequestContextAsync(context, request, ct);
+            }
+
+            /// <inheritdoc/>
+            ValueTask<IServiceResponse> IResponsePolicyChannel.SendRequestAsync(
+                IServiceRequest request,
+                Func<IServiceMessageContext, IServiceMessageContext> responseContext,
+                CancellationToken ct)
+            {
+                return context.m_owner != null
+                    ? context.m_owner.SendRequestContextAsync(context, request, ct, responseContext)
+                    : context.m_originalSession.SendRequestContextAsync(context, request, ct, responseContext);
             }
 
             /// <inheritdoc/>
@@ -533,6 +557,7 @@ namespace Opc.Ua.Client
         private readonly long m_generation;
         private readonly NodeId m_authenticationToken;
         private readonly ITransportChannel m_originalChannel;
+        private readonly ComplexTypeCoordinator? m_metadataOwner;
         private readonly ITransportChannel m_transport;
         private readonly ManagedTransportChannelLease? m_lease;
         private readonly ChannelEntry? m_entry;

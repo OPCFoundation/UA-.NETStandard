@@ -24,7 +24,7 @@ namespace Opc.Ua.Bindings
     /// channel always operates with <see cref="MessageSecurityMode.None"/>
     /// and relies on TLS at the WebSocket layer for transport security.
     /// </remarks>
-    public sealed class WssJsonTransportChannel : ITransportChannel, ISecureChannel
+    public sealed class WssJsonTransportChannel : ITransportChannel, ISecureChannel, IResponsePolicyChannel
     {
         /// <summary>
         /// Pseudo-scheme used internally by <see cref="ClientChannelManager"/>
@@ -185,12 +185,32 @@ namespace Opc.Ua.Bindings
         }
 
         /// <inheritdoc/>
-        public async ValueTask<IServiceResponse> SendRequestAsync(
+        public ValueTask<IServiceResponse> SendRequestAsync(
             IServiceRequest request,
             CancellationToken ct = default)
         {
+            return SendRequestCoreAsync(request, null, ct);
+        }
+
+        /// <inheritdoc/>
+        ValueTask<IServiceResponse> IResponsePolicyChannel.SendRequestAsync(
+            IServiceRequest request,
+            Func<IServiceMessageContext, IServiceMessageContext> responseContext,
+            CancellationToken ct)
+        {
+            return SendRequestCoreAsync(request, responseContext, ct);
+        }
+
+        private async ValueTask<IServiceResponse> SendRequestCoreAsync(
+            IServiceRequest request,
+            Func<IServiceMessageContext, IServiceMessageContext>? responseContext,
+            CancellationToken ct)
+        {
             _ = request ?? throw new ArgumentNullException(nameof(request));
             ServiceMessageContext messageContext = m_messageContext ?? throw BadNotConnected();
+            IServiceMessageContext decodeContext = responseContext == null
+                ? messageContext
+                : responseContext(messageContext);
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             if (OperationTimeout > 0)
             {
@@ -276,7 +296,7 @@ namespace Opc.Ua.Bindings
                     messageContext.MaxMessageSize,
                     cts.Token).ConfigureAwait(false);
 
-                IServiceResponse response = JsonDecoder.DecodeMessage<IServiceResponse>(responseBytes, messageContext);
+                IServiceResponse response = JsonDecoder.DecodeMessage<IServiceResponse>(responseBytes, decodeContext);
                 completed = true;
                 return response;
             }

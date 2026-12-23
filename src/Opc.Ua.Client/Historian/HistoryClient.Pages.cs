@@ -198,13 +198,23 @@ namespace Opc.Ua.Client.Historian
                             };
                         }
 
-                        HistoryReadResponse response = await session.HistoryReadAsync(
-                            null,
-                            historyReadDetails,
-                            timestampsToReturn,
-                            releaseContinuationPoints: false,
-                            nodesToRead.ToArrayOf(),
-                            cancellationToken).ConfigureAwait(false);
+                        HistoryReadResponse response;
+                        try
+                        {
+                            response = await session.HistoryReadAsync(
+                                null,
+                                historyReadDetails,
+                                timestampsToReturn,
+                                releaseContinuationPoints: false,
+                                nodesToRead.ToArrayOf(),
+                                cancellationToken).ConfigureAwait(false);
+                        }
+                        catch (ComplexTypeDeliveryException ex) when (ex.Response is HistoryReadResponse received)
+                        {
+                            // Only points for nodes without a result can still belong to this enumerator.
+                            open.RemoveRange(0, Math.Min(open.Count, received.Results.Count));
+                            throw;
+                        }
 
                         if (response.ResponseHeader != null &&
                             StatusCode.IsBad(response.ResponseHeader.ServiceResult))

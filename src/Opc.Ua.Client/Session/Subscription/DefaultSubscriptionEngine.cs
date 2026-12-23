@@ -486,6 +486,9 @@ namespace Opc.Ua.Client
             public ISubscriptionServiceSetClientMethods SubscriptionServiceSet => m_services;
 
             /// <inheritdoc/>
+            public INotificationDelivery? NotificationDelivery => m_context as INotificationDelivery;
+
+            /// <inheritdoc/>
             public IMonitoredItemServiceSetClientMethods MonitoredItemServiceSet => m_services;
 
             /// <inheritdoc/>
@@ -583,6 +586,10 @@ namespace Opc.Ua.Client
                 uint retransmitSequenceNumber,
                 CancellationToken ct)
             {
+                if (m_context.SubscriptionServiceSet is Session session)
+                {
+                    return session.ReceiveRepublishAsync(requestHeader, subscriptionId, retransmitSequenceNumber, ct);
+                }
                 return m_context.SubscriptionServiceSet.RepublishAsync(
                     requestHeader,
                     subscriptionId,

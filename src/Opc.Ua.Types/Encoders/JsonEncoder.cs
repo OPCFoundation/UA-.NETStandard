@@ -128,6 +128,11 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public IServiceMessageContext Context { get; }
 
+        /// <summary>
+        /// Destination profile for opaque body compatibility checks.
+        /// </summary>
+        internal JsonEncoderOptions Options => m_options;
+
         /// <inheritdoc/>
         public void Dispose()
         {
@@ -469,6 +474,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void WriteExtensionObject(string? fieldName, ExtensionObject value)
         {
+            value.ValidateForwarding(this, m_namespaceMappings, m_serverMappings);
             // check for null.
             if (value.IsNull)
             {
@@ -476,7 +482,7 @@ namespace Opc.Ua
                 return;
             }
             m_writer.WritePropertyName(fieldName!);
-            WriteExtensionObject(value);
+            WriteExtensionObjectCore(value);
         }
 
         /// <inheritdoc/>
@@ -1441,6 +1447,12 @@ namespace Opc.Ua
         /// </summary>
         private void WriteExtensionObject(ExtensionObject value)
         {
+            value.ValidateForwarding(this, m_namespaceMappings, m_serverMappings);
+            WriteExtensionObjectCore(value);
+        }
+
+        private void WriteExtensionObjectCore(ExtensionObject value)
+        {
             if (value.IsNull)
             {
                 m_writer.WriteNullValue();
@@ -1453,7 +1465,9 @@ namespace Opc.Ua
             // the factory does not know the encoding id it was received with is written:
             // the context has no type system to map it, and a peer decoding the body back
             // needs exactly that encoding id.
-            ExpandedNodeId typeId = encodeable?.TypeId ?? GetOpaqueBodyDataTypeId(value);
+            ExpandedNodeId typeId = value.RetentionPolicy == null
+                ? encodeable?.TypeId ?? GetOpaqueBodyDataTypeId(value)
+                : value.TypeId;
             bool hasTypeId = CanWriteUaTypeId(typeId);
 
             // A TypeId that cannot be written as a JSON NodeId (a server index, or no
@@ -1461,7 +1475,8 @@ namespace Opc.Ua
             // because then the envelope would collapse to {} and the type identity would be
             // lost entirely.
             if (!hasTypeId && !typeId.IsNull &&
-                value.Encoding == ExtensionObjectEncoding.None && encodeable == null)
+                (value.RetentionPolicy != null ||
+                    (value.Encoding == ExtensionObjectEncoding.None && encodeable == null)))
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadEncodingError,

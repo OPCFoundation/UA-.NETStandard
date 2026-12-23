@@ -16,7 +16,11 @@ namespace Opc.Ua.Client.ComplexTypes
     /// <summary>
     /// Implements the complex type resolver for a Session using a cache.
     /// </summary>
-    public class NodeCacheResolver : IComplexTypeResolver, IComplexTypeLoadScopeProvider, IDisposable
+    public class NodeCacheResolver :
+        IComplexTypeResolver,
+        IComplexTypeLoadScopeProvider,
+        IExactTypeResolver,
+        IDisposable
     {
         /// <summary>
         /// Initializes the type resolver with a session to load the custom type information.
@@ -93,12 +97,25 @@ namespace Opc.Ua.Client.ComplexTypes
             INodeCache nodeCache,
             ITelemetryContext telemetry,
             TimeProvider? timeProvider = null)
+            : this(session, nodeCache, telemetry, session.Factory.Builder)
         {
             m_timeProvider = timeProvider ?? TimeProvider.System;
+        }
+
+        /// <summary>
+        /// Uses a caller-owned cache and stages registrations on a private factory, not the session.
+        /// </summary>
+        internal NodeCacheResolver(
+            ISession session,
+            INodeCache nodeCache,
+            ITelemetryContext telemetry,
+            IEncodeableFactoryBuilder factoryBuilder)
+        {
+            m_timeProvider = TimeProvider.System;
             m_session = session;
             m_nodeCache = nodeCache;
             m_logger = telemetry.CreateLogger<NodeCacheResolver>();
-            FactoryBuilder = m_session.Factory.Builder;
+            FactoryBuilder = factoryBuilder ?? throw new ArgumentNullException(nameof(factoryBuilder));
         }
 
         /// <inheritdoc/>
@@ -558,6 +575,97 @@ namespace Opc.Ua.Client.ComplexTypes
         public async Task<INode?> FindAsync(ExpandedNodeId nodeId, CancellationToken ct = default)
         {
             return await GetNodeAsync(nodeId, ct).ConfigureAwait(false);
+        }
+
+        /// <inheritdoc/>
+        ValueTask<ArrayOf<INode>> IExactTypeResolver.FindDataTypesAsync(ArrayOf<NodeId> nodeIds, CancellationToken ct)
+        {
+            return m_nodeCache.GetNodesAsync(nodeIds, ct);
+        }
+
+        /// <summary>
+        /// Resolves each encoding to its unique local DataType, preserving duplicate inputs and their order.
+        /// </summary>
+        internal Task<ArrayOf<ExpandedNodeId>> ResolveEncodingIdsAsync(
+            ArrayOf<ExpandedNodeId> encodingIds,
+            CancellationToken ct)
+        {
+            return ResolveEncodingIdsAsync(encodingIds, allowDataTypeIds: false, ct);
+        }
+
+        /// <summary>
+        /// XML can carry the DataType itself. In that case a missing inverse reference returns a null
+        /// slot for the caller to verify as a DataType. A browse failure is never a missing reference.
+        /// </summary>
+        internal async Task<ArrayOf<ExpandedNodeId>> ResolveEncodingIdsAsync(
+            ArrayOf<ExpandedNodeId> encodingIds,
+            bool allowDataTypeIds,
+            CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (encodingIds.Count == 0)
+            {
+                return [];
+            }
+
+            var sources = new List<NodeId>();
+            var positions = new Dictionary<NodeId, int>();
+            var indices = new int[encodingIds.Count];
+            for (int i = 0; i < encodingIds.Count; i++)
+            {
+                NodeId id = ComplexTypeSystem.GetLocalTypeId(encodingIds[i], NamespaceUris);
+                if (!positions.TryGetValue(id, out int index))
+                {
+                    index = sources.Count;
+                    positions.Add(id, index);
+                    sources.Add(id);
+                }
+                indices[i] = index;
+            }
+
+            // INodeCache.GetReferencesAsync flattens the results, losing missing or ambiguous owners.
+            var browser = new Browser(m_session, new BrowserOptions
+            {
+                BrowseDirection = BrowseDirection.Inverse,
+                ReferenceTypeId = ReferenceTypeIds.HasEncoding,
+                IncludeSubtypes = false,
+                NodeClassMask = (int)NodeClass.DataType
+            });
+            ResultSet<ArrayOf<ReferenceDescription>> results =
+                await browser.BrowseAsync(sources.ToArrayOf(), ct).ConfigureAwait(false);
+            var owners = new ExpandedNodeId[sources.Count];
+            for (int i = 0; i < sources.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!ServiceResult.IsGood(results.Errors[i]))
+                {
+                    throw new ServiceResultException(results.Errors[i]);
+                }
+                NodeId owner = default;
+                foreach (ReferenceDescription reference in results.Results[i])
+                {
+                    if (reference is not { IsForward: false, NodeClass: NodeClass.DataType } ||
+                        reference.ReferenceTypeId != ReferenceTypeIds.HasEncoding)
+                    {
+                        throw new ServiceResultException(
+                            StatusCodes.BadTypeMismatch, $"Invalid encoding owner for {sources[i]}.");
+                    }
+                    NodeId id = ComplexTypeSystem.GetLocalTypeId(reference.NodeId, NamespaceUris);
+                    if (!owner.IsNull && id != owner)
+                    {
+                        throw new ServiceResultException(
+                            StatusCodes.BadTypeMismatch, $"Multiple encoding owners for {sources[i]}.");
+                    }
+                    owner = id;
+                }
+                if (owner.IsNull && !allowDataTypeIds)
+                {
+                    throw new ServiceResultException(
+                        StatusCodes.BadNodeIdUnknown, $"Missing encoding owner for {sources[i]}.");
+                }
+                owners[i] = NodeId.ToExpandedNodeId(owner, NamespaceUris);
+            }
+            return Array.ConvertAll(indices, index => owners[index]);
         }
 
         /// <summary>

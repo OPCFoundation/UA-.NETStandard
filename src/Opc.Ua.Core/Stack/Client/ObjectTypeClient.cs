@@ -9,6 +9,17 @@ using System.Threading.Tasks;
 namespace Opc.Ua
 {
     /// <summary>
+    /// Describes the application value contract of an opted-in client to generated proxies.
+    /// </summary>
+    internal interface IApplicationValueDelivery
+    {
+        /// <summary>
+        /// Whether a typed-only result would require caller-initiated resolution.
+        /// </summary>
+        bool RequiresExplicitResolution { get; }
+    }
+
+    /// <summary>
     /// Shared abstract base class for all source-generated OPC UA
     /// <c>ObjectType</c> client proxies.
     /// </summary>
@@ -63,6 +74,19 @@ namespace Opc.Ua
         /// Gets the telemetry context used for diagnostics.
         /// </summary>
         public ITelemetryContext Telemetry { get; }
+
+        /// <summary>
+        /// Rejects a method with typed structure outputs before it can have server-side effects
+        /// when the session only delivers encoded application values.
+        /// </summary>
+        protected void EnsureTypedOutputsSupported()
+        {
+            if (Session is IApplicationValueDelivery { RequiresExplicitResolution: true })
+            {
+                throw new ServiceResultException(StatusCodes.BadNotSupported,
+                    "Use CallAsync and resolve the returned ExtensionObjects explicitly.");
+            }
+        }
 
         /// <summary>
         /// Calls the method identified by <paramref name="methodId"/> on

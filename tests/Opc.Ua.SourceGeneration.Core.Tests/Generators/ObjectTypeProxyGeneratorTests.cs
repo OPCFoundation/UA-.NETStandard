@@ -473,6 +473,9 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(content, Does.Contain("global::Test.MyStruct _payload;"));
+                Assert.That(content, Does.Contain("base.EnsureTypedOutputsSupported();"));
+                Assert.That(content.IndexOf("base.EnsureTypedOutputsSupported();", StringComparison.Ordinal),
+                    Is.LessThan(content.IndexOf("await CallMethodAsync(", StringComparison.Ordinal)));
                 Assert.That(
                     content,
                     Does.Contain("TryGetValue(out _payload, base.Session.MessageContext)"));

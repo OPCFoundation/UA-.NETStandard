@@ -10,8 +10,16 @@ namespace Opc.Ua
     /// <summary>
     /// The client side interface with a UA server.
     /// </summary>
-    public partial class SessionClient
+    public partial class SessionClient : IApplicationValueDelivery
     {
+        /// <inheritdoc/>
+        bool IApplicationValueDelivery.RequiresExplicitResolution => RequiresExplicitResolution;
+
+        /// <summary>
+        /// Carries the typed helper restriction into generation-bound clients.
+        /// </summary>
+        internal bool RequiresExplicitResolution { get; set; }
+
         /// <summary>
         /// Captures a client for the current authenticated binding.
         /// </summary>
@@ -121,6 +129,8 @@ namespace Opc.Ua
                 captured.ThrowIfInvalid();
                 return new BoundSessionClient(captured, sessionId, authenticationToken, telemetry)
                 {
+                    ServiceDispatch = BindingDispatch ?? ServiceDispatch,
+                    RequiresExplicitResolution = RequiresExplicitResolution,
                     ReturnDiagnostics = ReturnDiagnostics,
                     DefaultTimeoutHint = DefaultTimeoutHint,
                     ActivityTraceFlags = ActivityTraceFlags
@@ -132,6 +142,12 @@ namespace Opc.Ua
                 throw;
             }
         }
+
+        /// <summary>
+        /// A bound client invokes generated services directly, without an enclosing session batch.
+        /// </summary>
+        internal Func<ITransportChannel, IServiceRequest, CancellationToken, ValueTask<IServiceResponse>>?
+            BindingDispatch { get; set; }
 
         private readonly Lock m_sessionBindingGate = new();
         private long m_sessionIncarnation;

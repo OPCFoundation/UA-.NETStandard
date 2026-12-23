@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -126,6 +127,179 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             await m_serverFixture.StopAsync().ConfigureAwait(false);
             m_clientFixture?.Dispose();
             m_server?.Dispose();
+        }
+
+        /// <summary>
+        /// The first monitored value must obey the session contract even if speculative
+        /// discovery has not finished when Publish returns.
+        /// </summary>
+        [TestCase(ComplexTypeDelivery.Materialized, false)]
+        [TestCase(ComplexTypeDelivery.Explicit, false)]
+        [TestCase(ComplexTypeDelivery.Materialized, true)]
+        [TestCase(ComplexTypeDelivery.Explicit, true)]
+        [CancelAfter(60_000)]
+        public async Task LazyFirstMonitoredStructureAsync(
+            ComplexTypeDelivery delivery, bool bridge, CancellationToken ct)
+        {
+            var factory = new DefaultSessionFactory(m_telemetry)
+            {
+                SubscriptionEngineFactory = bridge
+                    ? DefaultSubscriptionEngineFactory.Instance
+                    : ClassicSubscriptionEngineFactory.Instance,
+                LazyComplexTypes = new LazyComplexTypeOptions { Delivery = delivery }
+            };
+            using ISession client = await factory.CreateAsync(
+                m_clientFixture.Config, Session.ConfiguredEndpoint, false, delivery.ToString(), 60_000,
+                new UserIdentity(), default, ct).ConfigureAwait(false);
+            var first = new TaskCompletionSource<DataValue>(TaskCreationOptions.RunContinuationsAsynchronously);
+            ((Session)client).ComplexTypeDeliveryFailed += (_, failure) =>
+                first.TrySetException(failure.Error.GetServiceResultException());
+            using var subscription = new TestableSubscription(m_telemetry)
+            {
+                PublishingEnabled = true,
+                PublishingInterval = 100,
+                KeepAliveCount = 10,
+                LifetimeCount = 100
+            };
+            var item = new TestableMonitoredItem(subscription.DefaultItem)
+            {
+                StartNodeId = ExpandedNodeId.ToNodeId(
+                    TestData.VariableIds.Data_Static_Structure_ScalarStructure, client.NamespaceUris),
+                SamplingInterval = 100
+            };
+            item.Notification += (source, _) =>
+            {
+                foreach (DataValue sample in source.DequeueValues())
+                {
+                    first.TrySetResult(sample);
+                }
+            };
+            subscription.AddItem(item);
+            Assert.That(client.AddSubscription(subscription), Is.True);
+            await subscription.CreateAsync(ct).ConfigureAwait(false);
+            DataValue value = await first.Task.WaitAsync(TimeSpan.FromSeconds(20), ct).ConfigureAwait(false);
+            Assert.That(value.WrappedValue.TryGetValue(out ExtensionObject body), Is.True);
+            Assert.That(body.TryGetAsBinary(out ByteString _), Is.EqualTo(delivery == ComplexTypeDelivery.Explicit));
+            if (delivery == ComplexTypeDelivery.Explicit)
+            {
+                body = await body.ResolveAsync(ct).ConfigureAwait(false);
+            }
+            Assert.That(body.TryGetValue(out IEncodeable? decoded), Is.True);
+            Assert.That(decoded, Is.InstanceOf<IStructure>());
+            await client.RemoveSubscriptionAsync(subscription, ct).ConfigureAwait(false);
+            await client.CloseAsync(ct).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// A cold read of a server-defined type uses a private factory. Resolving one sample
+        /// must not affect the next one, even on the same session.
+        /// </summary>
+        [TestCase(ComplexTypeDelivery.Materialized)]
+        [TestCase(ComplexTypeDelivery.Explicit)]
+        [CancelAfter(60_000)]
+        public async Task LazyReadOfServerDefinedStructureAsync(ComplexTypeDelivery delivery, CancellationToken ct)
+        {
+            int loads = 0;
+            var factory = new DefaultSessionFactory(m_telemetry)
+            {
+                LazyComplexTypes = new LazyComplexTypeOptions
+                {
+                    Delivery = delivery,
+                    TypeBuilderFactory = () =>
+                    {
+                        Interlocked.Increment(ref loads);
+                        return new DefaultComplexTypeFactory();
+                    }
+                }
+            };
+            using ISession client = await factory.CreateAsync(
+                m_clientFixture.Config, Session.ConfiguredEndpoint, false, delivery.ToString(), 60_000,
+                new UserIdentity(), default, ct).ConfigureAwait(false);
+            var id = ExpandedNodeId.ToNodeId(TestData.VariableIds.Data_Static_Structure_ScalarStructure,
+                client.NamespaceUris);
+            Assert.That(id.IsNull, Is.False);
+            Assert.That(client.Factory.ContainsEncodeableType(TestData.DataTypeIds.ScalarStructureDataType), Is.False);
+            ExtensionObject original = default;
+            for (int i = 0; i < 2; i++)
+            {
+                var elapsed = Stopwatch.StartNew();
+                DataValue sample = await client.ReadValueAsync(id, ct).ConfigureAwait(false);
+                TimeSpan read = elapsed.Elapsed;
+                Assert.That(sample.WrappedValue.TryGetValue(out ExtensionObject body), Is.True);
+                if (delivery == ComplexTypeDelivery.Explicit)
+                {
+                    original = body;
+                    Assert.That(body.TryGetAsBinary(out ByteString _), Is.True);
+                    Assert.That(loads, Is.EqualTo(i));
+                    elapsed.Restart();
+                    body = await body.ResolveAsync(ct).ConfigureAwait(false);
+                    Assert.That(original.TryGetValue(out IEncodeable? _, client.MessageContext), Is.False);
+                }
+                TimeSpan resolve = delivery == ComplexTypeDelivery.Explicit ? elapsed.Elapsed : TimeSpan.Zero;
+                TestContext.Out.WriteLine("{0} sample {1}: read {2:F2} ms, explicit resolve {3:F2} ms, loads {4}",
+                    delivery, i, read.TotalMilliseconds, resolve.TotalMilliseconds, loads);
+                Assert.That(loads, Is.EqualTo(1));
+                Assert.That(body.TryGetValue(out IEncodeable? value), Is.True);
+                Assert.That(value, Is.InstanceOf<IStructure>());
+                var fields = (IStructure)value!;
+                fields["StringValue"] = Variant.From("edited");
+                Assert.That(fields["StringValue"].TryGetValue(out string? edited), Is.True);
+                Assert.That(edited, Is.EqualTo("edited"));
+                Assert.That(client.Factory.ContainsEncodeableType(value.TypeId), Is.False);
+                using var writer = new BinaryEncoder(client.MessageContext);
+                writer.WriteExtensionObject(null, body);
+                using var reader = new BinaryDecoder(writer.CloseAndReturnBuffer()!, client.MessageContext);
+                ExtensionObject encoded = reader.ReadExtensionObject(null);
+                Assert.That(encoded.TypeId, Is.EqualTo(value.BinaryEncodingId));
+                Assert.That(encoded.TryGetAsBinary(out ByteString bytes), Is.True);
+                Assert.That(bytes.IsEmpty, Is.False);
+            }
+            await client.CloseAsync(ct).ConfigureAwait(false);
+            if (delivery == ComplexTypeDelivery.Explicit)
+            {
+                ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await original.ResolveAsync(ct).ConfigureAwait(false)).ConfigureAwait(false);
+                Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+            }
+        }
+
+        /// <summary>
+        /// Local delivery failure happens after both wire batches, not on the first result.
+        /// </summary>
+        [Test]
+        [CancelAfter(60_000)]
+        public async Task LazyDeliveryFailurePreservesAllReadBatchesAsync(CancellationToken ct)
+        {
+            var factory = new DefaultSessionFactory(m_telemetry)
+            {
+                LazyComplexTypes = new LazyComplexTypeOptions
+                {
+                    Delivery = ComplexTypeDelivery.Materialized,
+                    MaxBodiesPerDelivery = 1
+                }
+            };
+            using ISession client = await factory.CreateAsync(
+                m_clientFixture.Config, Session.ConfiguredEndpoint, false, "BatchedRead", 60_000,
+                new UserIdentity(), default, ct).ConfigureAwait(false);
+            client.OperationLimits.MaxNodesPerRead = 1;
+            var item = new ReadValueId
+            {
+                AttributeId = Attributes.Value,
+                NodeId = ExpandedNodeId.ToNodeId(
+                    TestData.VariableIds.Data_Static_Structure_ScalarStructure, client.NamespaceUris)
+            };
+            ComplexTypeDeliveryException? failure = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                async () => await client.ReadAsync(null, 0, TimestampsToReturn.Both, [item, item], ct)
+                    .ConfigureAwait(false)).ConfigureAwait(false);
+            Assert.That(failure!.StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+            var response = (ReadResponse)failure.Response;
+            Assert.That(response.Results.Count, Is.EqualTo(2));
+            for (int i = 0; i < response.Results.Count; i++)
+            {
+                Assert.That(StatusCode.IsGood(response.Results[i].StatusCode), Is.True);
+                Assert.That(response.Results[i].WrappedValue.GetExtensionObject().TryGetAsBinary(out _), Is.True);
+            }
+            await client.CloseAsync(ct).ConfigureAwait(false);
         }
 
         [Test]

@@ -16,6 +16,8 @@ namespace Opc.Ua.Client.Subscriptions.Fakes
     {
         public TimeSpan SessionTimeout { get; set; } = TimeSpan.FromSeconds(60);
 
+        public INotificationDelivery? NotificationDelivery { get; set; }
+
         public ISubscriptionServiceSetClientMethods SubscriptionServiceSet { get; set; }
             = null!;
 

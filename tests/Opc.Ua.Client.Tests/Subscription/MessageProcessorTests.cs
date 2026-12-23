@@ -31,6 +31,60 @@ namespace Opc.Ua.Client.Subscriptions
             m_mockServices = new Mock<ISubscriptionServiceSetClientMethods>();
         }
 
+        /// <summary>
+        /// Transfer can finish before discovery. Reset cancels the old delivery and the
+        /// same sequence number remains deliverable by the replacement generation.
+        /// </summary>
+        [Test]
+        [CancelAfter(10_000)]
+        public async Task MaterializedDeliveryReleasesTransferAndResetGatesAsync(CancellationToken ct)
+        {
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int attempts = 0;
+            int errors = 0;
+            var policy = new FakeNotificationDelivery(async (message, token) =>
+            {
+                if (Interlocked.Increment(ref attempts) == 1)
+                {
+                    entered.TrySetResult(true);
+                    await release.Task.WaitAsync(token).ConfigureAwait(false);
+                }
+                return message;
+            })
+            {
+                Failed = _ => Interlocked.Increment(ref errors)
+            };
+            var message = new NotificationMessage
+            {
+                SequenceNumber = 1,
+                NotificationData = [new(new DataChangeNotification())]
+            };
+            m_mockServices.Setup(value => value.RepublishAsync(
+                    It.IsAny<RequestHeader>(), 7, 1, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new RepublishResponse
+                {
+                    ResponseHeader = new ResponseHeader(),
+                    NotificationMessage = message
+                });
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                delivery: policy) { Id = 7 };
+            await sut.RecoverTransferredMessagesAsync([1], ct).AsTask().WaitAsync(ct).ConfigureAwait(false);
+            await entered.Task.WaitAsync(ct).ConfigureAwait(false);
+            await sut.ResetGenerationAsync().AsTask().WaitAsync(ct).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(new NotificationMessage
+            {
+                SequenceNumber = 1,
+                NotificationData = [new(new DataChangeNotification())]
+            }, [1], []).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+
+            Assert.That(sut.ReceivedSequenceNumbers, Is.EqualTo(new uint[] { 1 }));
+            Assert.That(m_completion.QueuedAckGenerations, Is.EqualTo(new long[] { 1 }));
+            Assert.That(Volatile.Read(ref errors), Is.Zero);
+            Assert.That(Volatile.Read(ref attempts), Is.EqualTo(2));
+        }
+
         [Test]
         public async Task DisposeAsyncShouldCompleteMessageWriterAndCancelTokenAsync()
         {
@@ -3972,8 +4026,9 @@ namespace Opc.Ua.Client.Subscriptions
             public TestMessageProcessor(ISubscriptionServiceSetClientMethods session,
                 IMessageAckQueue completion,
                 ITelemetryContext telemetry,
-                TimeProvider? timeProvider = null)
-                : base(session, completion, telemetry, timeProvider)
+                TimeProvider? timeProvider = null,
+                INotificationDelivery? delivery = null)
+                : base(session, completion, telemetry, timeProvider, delivery)
             {
             }
 

@@ -86,7 +86,8 @@ namespace Opc.Ua.Bindings
     /// <summary>
     /// Wraps the HttpsTransportChannel and provides an ITransportChannel implementation.
     /// </summary>
-    public class HttpsTransportChannel : ITransportChannel, ISecureChannel, IHttpsServerCertificateValidation
+    public class HttpsTransportChannel :
+        ITransportChannel, ISecureChannel, IHttpsServerCertificateValidation, IResponsePolicyChannel
     {
         /// <summary>
         /// limit the number of concurrent service requests on the server
@@ -248,8 +249,25 @@ namespace Opc.Ua.Bindings
         }
 
         /// <inheritdoc/>
-        public async ValueTask<IServiceResponse> SendRequestAsync(
+        public ValueTask<IServiceResponse> SendRequestAsync(
             IServiceRequest request,
+            CancellationToken ct)
+        {
+            return SendRequestCoreAsync(request, null, ct);
+        }
+
+        /// <inheritdoc/>
+        ValueTask<IServiceResponse> IResponsePolicyChannel.SendRequestAsync(
+            IServiceRequest request,
+            Func<IServiceMessageContext, IServiceMessageContext> responseContext,
+            CancellationToken ct)
+        {
+            return SendRequestCoreAsync(request, responseContext, ct);
+        }
+
+        private async ValueTask<IServiceResponse> SendRequestCoreAsync(
+            IServiceRequest request,
+            Func<IServiceMessageContext, IServiceMessageContext>? responseContext,
             CancellationToken ct)
         {
             lock (m_certificatePolicyLock)
@@ -267,7 +285,7 @@ namespace Opc.Ua.Bindings
             }
             IServiceMessageContext context = m_quotas?.MessageContext ?? throw BadNotConnected();
             HttpClient client = m_client ?? throw BadNotConnected();
-            using Activity? activity = CachedActivitySource.StartRequestActivity(request);
+            using Activity? activity = CachedActivitySource.StartRequestActivity(request, nameof(SendRequestAsync));
             using CancellationTokenSource cts = m_timeProvider.CreateCancellationTokenSource(
                 TimeSpan.FromMilliseconds(OperationTimeout));
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cts.Token, ct);
@@ -310,7 +328,8 @@ namespace Opc.Ua.Bindings
                 byte[] responseBytes = await HttpResponseBodyReader.ReadAsync(
                     response.Content, context.MaxMessageSize, linkedCts.Token).ConfigureAwait(false);
                 using var responseContent = new MemoryStream(responseBytes, writable: false);
-                IServiceResponse serviceResponse = DecodeResponse(responseContent, context);
+                IServiceResponse serviceResponse = DecodeResponse(
+                    responseContent, responseContext == null ? context : responseContext(context));
                 if (serviceResponse != null)
                 {
                     return serviceResponse;

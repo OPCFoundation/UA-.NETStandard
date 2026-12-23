@@ -104,11 +104,13 @@ namespace Opc.Ua.SourceGeneration
             }
             else
             {
+                TypeSourceModel type = model with { Fields = validFields };
                 template.AddReplacement(
                     Tokens.ListOfTypes,
-                    [model with { Fields = validFields }],
+                    [type],
                     LoadTemplate_ListOfPartialClasses,
                     WriteTemplate_ListOfPartialClasses);
+                AddApplicationValueContainers(template, [type]);
 
                 template.AddReplacement(
                     Tokens.ListOfTypeActivators,
@@ -162,6 +164,7 @@ namespace Opc.Ua.SourceGeneration
                 allTypes,
                 LoadTemplate_ListOfPartialClasses,
                 WriteTemplate_ListOfPartialClasses);
+            AddApplicationValueContainers(template, allTypes);
             template.AddReplacement(
                 Tokens.ListOfTypeActivators,
                 allActivators,
@@ -180,6 +183,85 @@ namespace Opc.Ua.SourceGeneration
 
             template.Render();
             return stringWriter.ToString();
+        }
+
+        private static void AddApplicationValueContainers(Template template, IReadOnlyList<TypeSourceModel> types)
+        {
+            template.AddReplacement(
+                DataTypeTemplates.ApplicationValueContainers,
+                types,
+                LoadContainer,
+                WriteContainer);
+
+            static TemplateString? LoadContainer(ILoadContext context)
+            {
+                var model = (TypeSourceModel)context.Target;
+                if (model.IsEnum)
+                {
+                    return null;
+                }
+                return model.ContainingTypeDeclarations.Count > 0
+                    ? TypeSourceTemplates.ContainingType
+                    : TypeSourceTemplates.ApplicationValueContainer;
+            }
+
+            bool WriteContainer(IWriteContext context)
+            {
+                var model = (TypeSourceModel)context.Target;
+                if (model.ContainingTypeDeclarations.Count > 0)
+                {
+                    context.Template.AddReplacement(Tokens.TypeName, model.ContainingTypeDeclarations[0]);
+                    context.Template.AddReplacement(
+                        Tokens.ListOfTypes,
+                        [model with
+                        {
+                            ContainingTypeDeclarations = [.. model.ContainingTypeDeclarations.Skip(1)]
+                        }],
+                        LoadContainer,
+                        WriteContainer);
+                    return context.Template.Render();
+                }
+
+                TypeSourceModel? parent = model.IsDerived
+                    ? types.FirstOrDefault(t => model.BaseTypeReference != null
+                        ? (t.TypeReference ?? $"global::{t.Namespace}.{t.ClassName}") == model.BaseTypeReference
+                        : t.ClassName == model.BaseClassName)
+                    : null;
+                context.Template.AddReplacement(
+                    Tokens.BaseClassName,
+                    parent == null ? null : $"base.Visit{parent.ClassName}ApplicationValues(visitor);");
+                context.Template.AddReplacement(Tokens.NodeClass, model.IsRecord ? "record class" : "class");
+                context.Template.AddReplacement(Tokens.ClassName, model.ClassName);
+                context.Template.AddReplacement(
+                    Tokens.AccessorSymbol,
+                    model.IsSealed ? "private" : "private protected");
+                context.Template.AddReplacement(
+                    Tokens.AccessModifier,
+                    model.AccessModifier ?? (model.IsInternal ? "internal" : "public"));
+                context.Template.AddReplacement(
+                    DataTypeTemplates.ApplicationValueFields,
+                    model.Fields,
+                    WriteApplicationValueField);
+                return context.Template.Render();
+            }
+        }
+
+        private static TemplateString? WriteApplicationValueField(ILoadContext context)
+        {
+            var field = (TypeFieldModel)context.Target;
+            string? kind = field.IsEncodeable ? "Encodeable" :
+                field.IsArray || field.IsMatrix ? field.ElementShortTypeName : field.ShortTypeName;
+            if (!field.IsEnum && kind is "Variant" or "DataValue" or "ExtensionObject" or "Encodeable")
+            {
+                DataTypeGenerator.WriteApplicationValue(
+                    context.Out,
+                    kind,
+                    field.FieldName.AsStringLiteral(),
+                    field.BackingFieldName ?? field.PropertyName!,
+                    field.IsArray,
+                    field.IsMatrix);
+            }
+            return null;
         }
 
         private static TemplateString? LoadTemplate_ListOfPartialClasses(ILoadContext context)

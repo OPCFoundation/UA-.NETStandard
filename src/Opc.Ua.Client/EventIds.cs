@@ -60,6 +60,9 @@ namespace Opc.Ua
         /// </summary>
         public const int SubscriptionValueRefresh = 610;
 
+        /// <summary>Local complex value delivery diagnostics.</summary>
+        public const int ComplexTypeDelivery = 650;
+
         /// <summary>
         /// The <see cref="Microsoft.Extensions.Logging.ILogger"/> category name that
         /// preserves the identity of the legacy "OPC-UA-Client" EventSource provider

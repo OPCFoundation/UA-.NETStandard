@@ -25,6 +25,26 @@ namespace Opc.Ua.Aot.Tests
     public class ComplexTypeAotTests(AotTestFixture fixture)
     {
         /// <summary>
+        /// Resolve a retained TestData value without a generated CLR type or Reflection.Emit.
+        /// </summary>
+        [Test]
+        public async Task LazyResolveStructureAsync()
+        {
+            using ISession session = await fixture.CreateSessionAsync(nameof(LazyResolveStructureAsync),
+                new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit }).ConfigureAwait(false);
+            int index = session.NamespaceUris.GetIndex(TestDataConstants.TestDataNamespaceUri);
+            await Assert.That(index).IsGreaterThan(0);
+            // Data_Static_Structure_ScalarStructure in TestDataDesign.csv.
+            DataValue sample = await session.ReadValueAsync(new NodeId(2133, (ushort)index)).ConfigureAwait(false);
+            await Assert.That(sample.WrappedValue.TryGetValue(out ExtensionObject raw)).IsTrue();
+            await Assert.That(raw.TryGetAsBinary(out ByteString _)).IsTrue();
+            ExtensionObject resolved = await raw.ResolveAsync().ConfigureAwait(false);
+            await Assert.That(resolved.TryGetValue(out IEncodeable? value)).IsTrue();
+            await Assert.That(value is IStructure).IsTrue();
+            await session.CloseAsync().ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// Load the complex type system using DefaultComplexTypeFactory
         /// and verify that custom types from the TestData namespace
         /// are loaded into the session factory.
