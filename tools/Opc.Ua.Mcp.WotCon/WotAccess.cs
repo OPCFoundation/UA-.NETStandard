@@ -168,21 +168,10 @@ namespace Opc.Ua.Mcp
         private static void RegisterTypes(ISession session)
         {
             IEncodeableFactory factory = session.MessageContext.Factory;
-            IEncodeableFactoryBuilder builder = factory.Builder;
-            bool changed = false;
-            if (!factory.ContainsEncodeableType(XRegistry.DataTypeIds.RegistryCapabilitiesDataType))
-            {
-                builder = builder.AddOpcUaXRegistry();
-                changed = true;
-            }
+            factory.EnsureXRegistryTypes();
             if (!factory.ContainsEncodeableType(WotCon.DataTypeIds.WoTValidationOutcomeDataType))
             {
-                builder = builder.AddOpcUaWotCon();
-                changed = true;
-            }
-            if (changed)
-            {
-                builder.Commit();
+                factory.Builder.AddOpcUaWotCon().Commit();
             }
         }
     }

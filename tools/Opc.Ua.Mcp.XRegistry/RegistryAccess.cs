@@ -83,11 +83,7 @@ namespace Opc.Ua.Mcp
         {
             ISession session = manager.GetSessionOrThrow(name);
             _ = McpModelAccess.ModelNode(session, RegistryTypes.RegistryType);
-            IEncodeableFactory factory = session.MessageContext.Factory;
-            if (!factory.ContainsEncodeableType(XRegistry.DataTypeIds.RegistryCapabilitiesDataType))
-            {
-                factory.Builder.AddOpcUaXRegistry().Commit();
-            }
+            session.MessageContext.Factory.EnsureXRegistryTypes();
             return session;
         }
 

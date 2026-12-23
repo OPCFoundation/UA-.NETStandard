@@ -820,6 +820,10 @@ classDiagram
     note for WotRegistryClient "Domain registry"
 ```
 
+Tools that decode xRegistry structures on an existing session can call
+`session.MessageContext.Factory.EnsureXRegistryTypes()`. This registers the encodings
+from the compiled model; it does not negotiate compatibility with a different wire layout.
+
 `ResolveResourceAsync` reads through `ReadBytesAsync`, so a document larger than
 the session's `MaxByteStringLength` is fetched with
 range-based reads rather than failing. It returns a **null** `ByteString` — check `IsNull` — when no
