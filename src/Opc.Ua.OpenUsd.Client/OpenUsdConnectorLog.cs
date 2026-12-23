@@ -16,7 +16,7 @@ namespace Opc.Ua.OpenUsd.Client
         /// Reports a binding left unresolved because its source or conversion metadata is invalid.
         /// </summary>
         [LoggerMessage(EventId = OpenUsdEventIds.Connector + 23, Level = LogLevel.Warning,
-            Message = "OpenUSD telemetry binding {DescriptorId} has invalid source or conversion metadata " +
+            Message = "OpenUSD telemetry binding {DescriptorId} has invalid activation or binding metadata " +
                 "({StatusCode}).")]
         public static partial void BindingMetadataRejected(
             this ILogger logger, NodeId descriptorId, StatusCode statusCode);

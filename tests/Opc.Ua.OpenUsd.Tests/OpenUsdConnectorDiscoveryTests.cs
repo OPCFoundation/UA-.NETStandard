@@ -218,6 +218,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             NodeId rep = m_space.AddObject(registry, "Robot", RepresentationTypeId);
             m_space.AddVariable(rep, "PrimPath", new Variant("/World/Robot"));
             NodeId binding = m_space.AddObject(rep, "Speed", ValueChangeBindingTypeId);
+            AddTelemetryProperty(binding, "Enabled", Variant.From(true));
             AddTelemetryProperty(binding, "SourceSemanticId", Variant.From("SEM-SPEED"));
             OpenUsdConnector connector = Connector();
 
@@ -358,6 +359,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 ReferenceTypeIds.HasAddIn, 0, rep);
             m_space.AddVariable(rep, "PrimPath", new Variant("/World/Robot"));
             binding = m_space.AddObject(rep, "SpeedBinding", ValueChangeBindingTypeId);
+            AddTelemetryProperty(binding, "Enabled", Variant.From(true));
             m_space.AddVariable(binding, "TargetPropertyName", new Variant("speed"));
             return rep;
         }

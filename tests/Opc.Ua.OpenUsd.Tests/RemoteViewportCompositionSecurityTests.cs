@@ -277,6 +277,8 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 new NodeId(typeId, space.OpenUsdNamespaceIndex));
             if (typeId == OpenUsdModel.ValueChangeBindingTypeId)
             {
+                space.AddVariable(binding, "Enabled", Variant.From(true), ReferenceTypeIds.HasProperty,
+                    space.OpenUsdNamespaceIndex);
                 space.AddVariable(binding, "SourceNodeId", Variant.From(source), ReferenceTypeIds.HasProperty,
                     space.OpenUsdNamespaceIndex);
             }

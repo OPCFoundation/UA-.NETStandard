@@ -120,7 +120,7 @@ namespace Opc.Ua.OpenUsd.Client
 
             /// <summary>
             /// §5.4 <c>Enabled</c>: <c>false</c> is a tombstone that suppresses an
-            /// inherited binding. Absent means enabled, so the default is true.
+            /// inherited binding. Discovered telemetry requires an explicit Good Boolean.
             /// </summary>
             public bool Enabled { get; set; } = true;
 
@@ -148,6 +148,11 @@ namespace Opc.Ua.OpenUsd.Client
             /// §5.8 step (1) unit requested for the target value.
             /// </summary>
             public EUInformation? TargetEngineeringUnits { get; set; }
+
+            /// <summary>
+            /// Identifies the telemetry declaration even when it has no active source.
+            /// </summary>
+            internal NodeId DescriptorNodeId { get; set; }
         }
 
         public sealed class ComponentInfo
@@ -413,8 +418,26 @@ namespace Opc.Ua.OpenUsd.Client
             OpenUsdIntentProfile intent, CancellationToken ct)
         {
             bool telemetry = intent == OpenUsdIntentProfile.UaToUsdTelemetry;
+            ArrayOf<ReferenceDescription> telemetryProperties = default;
+            if (telemetry)
+            {
+                try
+                {
+                    telemetryProperties = await BrowseTelemetryPropertiesAsync(descriptorId, ct).ConfigureAwait(false);
+                    if (!await ReadTelemetryEnabledAsync(telemetryProperties, ct).ConfigureAwait(false))
+                    {
+                        return await InactiveTelemetryAsync().ConfigureAwait(false);
+                    }
+                }
+                catch (ServiceResultException ex) when (m_remotePeer is null)
+                {
+                    m_logger.BindingMetadataRejected(descriptorId, ex.StatusCode);
+                    return await InactiveTelemetryAsync().ConfigureAwait(false);
+                }
+            }
             var binding = new BindingInfo
             {
+                DescriptorNodeId = descriptorId,
                 SourceNodeId = telemetry ? NodeId.Null :
                     await ReadNodeIdAsync(properties, "SourceNodeId", ct).ConfigureAwait(false),
                 PrimPath = await ReadStringAsync(properties, "TargetPrimPath", ct).ConfigureAwait(false),
@@ -433,8 +456,7 @@ namespace Opc.Ua.OpenUsd.Client
                     .ConfigureAwait(false),
                 CommandTriggerPropertyName = await ReadStringAsync(properties, "CommandTriggerPropertyName", ct)
                     .ConfigureAwait(false),
-                // §5.4: Enabled = false is a tombstone; an absent property means enabled.
-                Enabled = await ReadBoolAsync(properties, "Enabled", true, ct).ConfigureAwait(false),
+                Enabled = telemetry || await ReadBoolAsync(properties, "Enabled", true, ct).ConfigureAwait(false),
                 BindingDefinitionId = await ReadGuidAsync(properties, "BindingDefinitionId", ct).ConfigureAwait(false),
                 SourceBrowsePath = telemetry ? null : await ReadRelativePathAsync(properties, "SourceBrowsePath", ct)
                     .ConfigureAwait(false),
@@ -455,7 +477,7 @@ namespace Opc.Ua.OpenUsd.Client
             {
                 try
                 {
-                    await ReadQualifiedLiveMetadataAsync(binding, descriptorId, ct).ConfigureAwait(false);
+                    await ReadQualifiedLiveMetadataAsync(binding, telemetryProperties, ct).ConfigureAwait(false);
                 }
                 catch (ServiceResultException ex) when (m_remotePeer is null)
                 {
@@ -465,6 +487,14 @@ namespace Opc.Ua.OpenUsd.Client
             }
             await ResolveBindingSourceAsync(info, binding, ct).ConfigureAwait(false);
             return binding;
+
+            async Task<BindingInfo> InactiveTelemetryAsync() => new()
+            {
+                DescriptorNodeId = descriptorId,
+                Intent = intent,
+                Enabled = false,
+                BindingDefinitionId = await ReadGuidAsync(properties, "BindingDefinitionId", ct).ConfigureAwait(false)
+            };
         }
 
         /// <summary>
