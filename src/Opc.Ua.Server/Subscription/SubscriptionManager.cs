@@ -65,6 +65,8 @@ namespace Opc.Ua.Server
                 serverConfiguration.MaxMonitoredItemsPerSubscription,
                 serverConfiguration.MaxMonitoredItemCount,
                 m_registry.CountMonitoredItems);
+            m_maxEventQueueMemoryPerSubscription = serverConfiguration.MaxEventQueueMemoryPerSubscription;
+            m_eventQueueBudget = new EventQueueBudget(serverConfiguration.MaxEventQueueMemory);
 
             m_subscriptionStore = server.SubscriptionStore;
 
@@ -668,8 +670,12 @@ namespace Opc.Ua.Server
                 storedSubscription.MaxNotificationsPerPublish);
 
             // create the subscription.
-            Subscription subscription = await Subscription.RestoreAsync(m_server, storedSubscription, cancellationToken)
-                .ConfigureAwait(false);
+            Subscription subscription = await Subscription.RestoreAsync(
+                m_server,
+                storedSubscription,
+                null,
+                CreateEventQueueBudget(),
+                cancellationToken).ConfigureAwait(false);
 
             uint publishingIntervalCount;
 
@@ -2042,7 +2048,22 @@ namespace Opc.Ua.Server
                 maxNotificationsPerPublish,
                 priority,
                 publishingEnabled,
-                m_maxMessageCount);
+                m_maxMessageCount)
+            {
+                EventQueueBudget = CreateEventQueueBudget()
+            };
+        }
+
+        /// <summary>
+        /// Creates the budget for the queued events of one subscription, which draws from the
+        /// budget of the server except for a small guaranteed part.
+        /// </summary>
+        private EventQueueBudget CreateEventQueueBudget()
+        {
+            return new EventQueueBudget(
+                m_maxEventQueueMemoryPerSubscription,
+                m_eventQueueBudget,
+                kGuaranteedEventQueueMemory);
         }
 
         /// <summary>
@@ -2195,6 +2216,14 @@ namespace Opc.Ua.Server
         private readonly int m_maxPublishRequestCount;
         private readonly int m_maxSubscriptionCount;
         private readonly MonitoredItemQuota m_monitoredItemQuota;
+        private readonly long m_maxEventQueueMemoryPerSubscription;
+        private readonly EventQueueBudget m_eventQueueBudget;
+
+        /// <summary>
+        /// The memory for queued events that every subscription has, even when the others use
+        /// up the memory of the server.
+        /// </summary>
+        private const long kGuaranteedEventQueueMemory = 64 * 1024;
         private readonly bool m_durableSubscriptionsEnabled;
         private readonly SessionStatusMessageQueues m_statusMessages;
         private readonly ConditionRefreshWorker m_conditionRefresh;

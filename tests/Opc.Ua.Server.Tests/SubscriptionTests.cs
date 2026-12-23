@@ -1103,7 +1103,7 @@ namespace Opc.Ua.Server.Tests
                     IList<ServiceResult> errors, CancellationToken _) =>
                 {
                     observed = context;
-                    context.PinRouting(routing);
+                    context.Execution.PinRouting(routing);
                     Assert.That(items, Is.EqualTo([item.Object]));
                     errors[0] = ServiceResult.Good;
                     if (failDelete)
@@ -1126,13 +1126,13 @@ namespace Opc.Ua.Server.Tests
             if (borrowedContext)
             {
                 Assert.That(observed, Is.SameAs(caller));
-                Assert.That(observed!.RoutingSnapshot, Is.SameAs(routing.Revision));
-                Assert.DoesNotThrow(() => observed.PinRouting(routing));
+                Assert.That(observed!.Execution.RoutingSnapshot, Is.SameAs(routing.Revision));
+                Assert.DoesNotThrow(() => observed.Execution.PinRouting(routing));
             }
             else
             {
-                Assert.That(observed!.RoutingSnapshot, Is.Null);
-                Assert.Throws<ObjectDisposedException>(() => observed.PinRouting(routing));
+                Assert.That(observed!.Execution.RoutingSnapshot, Is.Null);
+                Assert.Throws<ObjectDisposedException>(() => observed.Execution.PinRouting(routing));
             }
             item.Verify(value => value.Dispose(), Times.Once);
             Assert.That(subscription.MonitoredItemCount, Is.Zero);

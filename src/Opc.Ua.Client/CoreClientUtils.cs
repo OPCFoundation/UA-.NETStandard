@@ -278,7 +278,8 @@ namespace Opc.Ua.Client
         /// message security is never returned, except an HTTPS endpoint with
         /// SecurityMode None when the discovery URL is HTTPS (TLS protects it)
         /// and no endpoint with message security matches. An endpoint of the
-        /// OpenAPI mapping (REST) is never returned.</returns>
+        /// OpenAPI mapping (REST), or one that combines a SecurityMode other
+        /// than None with the SecurityPolicy None, is never returned.</returns>
         public static EndpointDescription? SelectEndpoint(
             ApplicationConfiguration configuration,
             Uri url,
@@ -300,6 +301,12 @@ namespace Opc.Ua.Client
                 // security mode of the binary HTTPS endpoint. Select by
                 // TransportProfileUri (Part 4 §5.5.4) instead of by list order.
                 if (IsOpenApiEndpoint(endpoint))
+                {
+                    continue;
+                }
+
+                // A mode that signs or encrypts with policy None protects nothing.
+                if (MessageSecurityRules.IsMismatch(endpoint.SecurityMode, endpoint.SecurityPolicyUri))
                 {
                     continue;
                 }
@@ -377,6 +384,7 @@ namespace Opc.Ua.Client
                 bool tlsDiscovery = IsHttpsScheme(url.Scheme);
                 selectedEndpoint = endpoints.Find(e =>
                     !IsOpenApiEndpoint(e) &&
+                    !MessageSecurityRules.IsMismatch(e.SecurityMode, e.SecurityPolicyUri) &&
                     e.EndpointUrl?.StartsWith(url.Scheme, StringComparison.Ordinal) == true &&
                     (!useSecurity ||
                         IsSecureMode(e.SecurityMode) ||
