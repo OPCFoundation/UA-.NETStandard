@@ -348,7 +348,8 @@ namespace Opc.Ua.Aot.Tests
                     IsExactModel ? ReferenceTypeIds.HasComponent : ReferenceTypeIds.HierarchicalReferences);
                 harness.Channel.EnqueueCall(StatusCodes.BadMethodInvalid, []);
             }
-            harness.Channel.EnqueueCall(StatusCodes.Good, InvokeOutputs(unsignedFinishReason: instanceFallback));
+            harness.Channel.EnqueueCall(StatusCodes.Good,
+                InvokeOutputs(unsignedFinishReason: instanceFallback && !IsExactModel));
             ArrayOf<KeyValuePair> parameters =
             [
                 new KeyValuePair { Key = new QualifiedName("temperature"), Value = Variant.From(0.25) }
@@ -408,6 +409,36 @@ namespace Opc.Ua.Aot.Tests
             {
                 await Assert.That(harness.Channel.Paths.Count).IsEqualTo(0);
             }
+        }
+
+        /// <summary>
+        /// Preserves the legacy unsigned compatibility case without weakening the exact binary Enumeration contract.
+        /// </summary>
+        [Test]
+        public async Task InvokeAppliesSelectedFinishReasonWireContractAsync()
+        {
+            using var harness = new AIClientHarness();
+            harness.Channel.EnqueueCall(StatusCodes.Good, InvokeOutputs(unsignedFinishReason: true));
+            AIDeploymentClient deployment = harness.Client.Deployment(s_deploymentId);
+
+            if (IsExactModel)
+            {
+                // Part 6 §5.2.4 encodes Enumeration as Int32, not UInt32.
+                ServiceResultException exception = await Assert.That(
+                    async () => await deployment.InvokeAsync(ByteString.Empty, "application/json", [], 1)
+                        .ConfigureAwait(false)).Throws<ServiceResultException>() ??
+                    throw new InvalidOperationException("The generated proxy accepted an unsigned Enumeration.");
+                await Assert.That(exception.StatusCode).IsEqualTo(StatusCodes.BadUnexpectedError);
+                await Assert.That(exception.Message.Contains("FinishReason", StringComparison.Ordinal)).IsTrue();
+            }
+            else
+            {
+                AIInvokeResult result = await deployment.InvokeAsync(ByteString.Empty, "application/json", [], 1)
+                    .ConfigureAwait(false);
+                await Assert.That(result.FinishReason).IsEqualTo(Ai.FinishReasonEnum.Filtered);
+            }
+            await Assert.That(harness.Channel.Calls.Count).IsEqualTo(1);
+            await Assert.That(harness.Channel.Paths.Count).IsEqualTo(0);
         }
 
         [Test]
