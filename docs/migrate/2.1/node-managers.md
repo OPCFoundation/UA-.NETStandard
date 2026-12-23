@@ -5,7 +5,7 @@
 
 2.1 completes issue
 [#4735](https://github.com/OPCFoundation/UA-.NETStandard/issues/4735) for
-node managers. Four breaking changes come together:
+node managers. Six breaking changes come together:
 
 1. The synchronous node manager API, deprecated in 2.0.3 (`UA0031`, see
    [`../2.0.3/node-managers.md`](../2.0.3/node-managers.md)), is removed.
@@ -23,11 +23,25 @@ node managers. Four breaking changes come together:
    sources use batched value I/O (`IValueIo`, which can also monitor its
    values), and the manager-wide write lock is gone: writes serialize per
    node. See [Monitoring, value I/O and write concurrency](#monitoring-value-io-and-write-concurrency).
+5. A manager describes its address space once in `DefineAddressSpace`; the
+   host activates it with a non-virtual `CreateAddressSpaceAsync`, and every
+   later change goes through one editor, `NodeManager.AddressSpace`. The
+   overlapping load, add, remove and reference methods are removed. See
+   [Declarative address space build and the address space editor](#declarative-address-space-build-and-the-address-space-editor).
+6. A manager declares the references it needs on nodes of other managers in an
+   `ExternalReferences` set of its own instead of a dictionary all managers
+   share. See [References across node managers](#references-across-node-managers).
 
 Node managers that derive from `AsyncCustomNodeManager`, `FluentNodeManagerBase`
 or the `[NodeManager]` source generator and only override per-node hooks
 usually need no change. Code that overrides the public service methods, or
 implements `IAsyncNodeManager` directly, must move to the new signatures.
+Code that overrides `LoadPredefinedNodesAsync`, `CreateAddressSpaceAsync` or
+`AddBehaviourToPredefinedNodeAsync`, or adds and removes nodes at runtime,
+moves to `DefineAddressSpace` and the editor. The runtime helpers remain as
+`[Obsolete]` forwarders, and the migration analyzer reports the overrides
+(`UA0032`–`UA0034`, see
+[Obsolete forwarders and analyzer rules](#obsolete-forwarders-and-analyzer-rules)).
 
 ## Contents
 
@@ -39,6 +53,8 @@ implements `IAsyncNodeManager` directly, must move to the new signatures.
 - [AsyncCustomNodeManager hooks](#asynccustomnodemanager-hooks)
 - [Value sources and method binding](#value-sources-and-method-binding)
 - [Monitoring, value I/O and write concurrency](#monitoring-value-io-and-write-concurrency)
+- [Declarative address space build and the address space editor](#declarative-address-space-build-and-the-address-space-editor)
+- [References across node managers](#references-across-node-managers)
 - [Behaviour changes](#behaviour-changes)
 
 ## Removed synchronous API
@@ -369,6 +385,271 @@ the I/O. Its `ServerTimestamp` is the time the server received it. A client that
 sends a `MaxAge` greater than 0 and expects a device read must send 0. The age
 is exposed to sources as `ValueReadRequest.CachedAt`. See
 [Value sources](../../NodeManagers.md#value-sources).
+
+## Declarative address space build and the address space editor
+
+Part of issue
+[#4735](https://github.com/OPCFoundation/UA-.NETStandard/issues/4735). In 2.0 a
+manager reached its address space through several overlapping paths: three
+virtual `LoadPredefinedNodesAsync` overloads, `CreateAddressSpaceAsync`
+overrides calling them in their own order, an `AddBehaviourToPredefinedNodeAsync`
+switch, four `AddPredefinedNodeAsync` overloads, `CreateNodeAsync`,
+`AddNodeAsync`, `DeleteNodeAsync` and several reference helpers. Each differed
+in whether it assigned NodeIds, ran behaviour replacement, published
+references to other managers, emitted a model change event or told the fluent
+dispatcher.
+
+In 2.1 a manager overrides
+`protected virtual void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)`
+(calling the base first) to describe its node sources, instance hooks, node
+bindings and activation steps. The host activates that definition once with
+`CreateAddressSpaceAsync`, which is no longer virtual. Every later add, remove,
+replace or reference change goes through `NodeManager.AddressSpace`
+(`IAddressSpaceEditor`), which keeps the address space consistent, emits model
+change events after activation and serializes edits. See
+[Declaring the address space](../../NodeManagers.md#declaring-the-address-space)
+for the activation order, the hook rules and the editor contract.
+
+### Porting table
+
+| 2.0 / early 2.1 code | 2.1 |
+| --- | --- |
+| `override LoadPredefinedNodesAsync(ctx, ct) => nodes` (any of the three overloads) | `DefineAddressSpace`: `definition.AddNodes(ctx => nodes)`, or `AddNodeSetResource(assembly, path)` |
+| `override CreateAddressSpaceAsync(ext, ct) { await base...; work(ext); }` | `DefineAddressSpace`: `base.DefineAddressSpace(definition); definition.Configure((activation, ct) => work(ct));` (work that must follow the seal: `OnActivated`) |
+| `override CreateAddressSpaceAsync` that builds its own `NodeManagerBuilder` | `definition.ConfigureFluent(builder => ...)`; a different default browse namespace overrides `DefaultBrowseNamespaceIndex` |
+| `override AddBehaviourToPredefinedNodeAsync` switch | `OnInstanceOf<T>(typeId, hook, create, includeSubtypes: false)` per type (a hook that adds children must be an instance hook), `OnNode<T>(nodeId, hook)` per node (wires `OnCall`, values); `BindValue`, `BindMethod`, `UseMiddleware` |
+| `override AddPredefinedNodeAsync(ctx, node, registration, ct)` (observer) | `override OnPredefinedNodeAdded(ctx, node)` (every node of a subtree, children first) |
+| `override RemovePredefinedNodeAsync(...)` (observer) | `override OnPredefinedNodeRemoved(ctx, node)` |
+| `AddPredefinedNodeAsync(node, ct)` / `AddPredefinedNodeSynchronously(node)` / `IAsyncNodeManager.AddNode` | `AddressSpace.AddNodeAsync(node, ct)` / `AddressSpace.AddNode(node)`; after activation the editor emits a model change event, which `AddPredefinedNodeAsync` did not: pass `new AddNodeOptions { EmitModelChange = false }` where you publish your own |
+| `AddNodeAsync(ctx, parentId, node, ct)` | `AddressSpace.AddNodeAsync(node, new AddNodeOptions { ParentId = parentId, NodeIds = NodeIdAssignment.Assign }, ct)` |
+| `CreateNodeAsync(ctx, parentId, refType, name, instance, ct)` | `AddressSpace.CreateInstanceAsync(parentId, refType, name, instance, ct)` |
+| `DeleteNodeAsync(SystemContext, id, ct)` | `AddressSpace.RemoveNodeAsync(id, ct)`; `new RemoveNodeOptions { EmitModelChange = false }` suppresses the model change event |
+| `ReplacePredefinedInstanceSubtypeAsync(ctx, existing, replacement, newChildNodeIds, onReplaced, ct)`, `IPredefinedNodeSubtypeReplacer` | `AddressSpace.ReplaceInstanceAsync(existing, replacement, new ReplaceInstanceOptions { NewChildNodeIds = ..., OnReplaced = ... }, ct)`, `IAddressSpaceEditorProvider` |
+| `AddReferenceFromNodeAsync` / `AddExternalReferenceAsync` | `AddressSpace.AddReferenceAsync(source, refType, isInverse, target, ct)` |
+| `NamespaceUris = [...]` / `SetNamespaces(...)` / `SetNamespaceIndexes(...)` in a constructor | pass the URIs to the base constructor |
+| `FluentNodeManagerBase`: `CreateAddressSpaceAsync` override, `CompleteConfigureAsync`, `RegisterAuthoredNodesAsync`, `SealConfigurationAsync`, `NotifyPredefinedNodeAdded` | the activation steps and the one activation builder (`ConfigureFluent`, `DefaultBrowseNamespaceIndex`); `ConfigureAsync` stays as the fluent seam |
+| generated `CreateAddressSpaceAsync`, `LoadPredefinedNodesAsync`, `OnPredefinedNodeAdded` / `RemovePredefinedNodeAsync` overrides, `__Find*` resolvers, `GetIndexOrAppend` | generated `DefineAddressSpace`; add hooks and steps in `partial void Define(AddressSpaceDefinitionBuilder definition)` |
+
+Kept: `IAsyncNodeManager.CreateAddressSpaceAsync` (the host entry),
+`OnPredefinedNodeAdded` (an observer), the node-management service methods
+of `IAsyncNodeManager` (they delegate to the editor core) and
+`ILocalAddressSpace` (an adapter whose writes go through the editor).
+
+### Loading nodes and adding behaviour
+
+```csharp
+// 2.0
+protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
+    ISystemContext context, CancellationToken cancellationToken = default)
+{
+    return new ValueTask<NodeStateCollection>(new NodeStateCollection().AddBoiler(context));
+}
+
+protected override async ValueTask<NodeState> AddBehaviourToPredefinedNodeAsync(
+    ISystemContext context, NodeState predefinedNode, CancellationToken cancellationToken = default)
+{
+    if (predefinedNode is BaseObjectState passive &&
+        passive.TypeDefinitionId == ObjectTypeIds.BoilerType)
+    {
+        var boiler = new BoilerState(passive.Parent);
+        boiler.Create(context, passive);
+        StartSimulation(boiler);
+        return boiler;
+    }
+    if (predefinedNode is MethodState method && method.NodeId == MethodIds.Boilers_Reset)
+    {
+        method.OnCall = OnReset;
+    }
+    return await base.AddBehaviourToPredefinedNodeAsync(context, predefinedNode, cancellationToken)
+        .ConfigureAwait(false);
+}
+
+// 2.1
+protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+{
+    base.DefineAddressSpace(definition);
+    definition
+        .AddNodes(context => new NodeStateCollection().AddBoiler(context))
+        .OnInstanceOf<BoilerState>(
+            ObjectTypeIds.BoilerType,
+            (ctx, boiler) => StartSimulation(boiler),
+            create: parent => new BoilerState(parent),
+            includeSubtypes: false)
+        .BindMethod(MethodIds.Boilers_Reset, OnReset);
+}
+```
+
+The instance hook also runs for boilers added later through the editor or the
+AddNodes service (`InstanceHookContext.IsActivation` is `false` then). A
+`BindMethod` or `OnNode` whose node does not exist fails activation with
+`Bad_ConfigurationError` unless it passes `optional: true`.
+
+### Adding and removing nodes at runtime
+
+```csharp
+// 2.0
+await AddPredefinedNodeAsync(SystemContext, pump, cancellationToken);
+await AddNodeAsync(SystemContext, deviceSetId, sensor, cancellationToken);
+await DeleteNodeAsync(SystemContext, pump.NodeId, cancellationToken);
+
+// 2.1
+await AddressSpace.AddNodeAsync(pump, cancellationToken);
+await AddressSpace.AddNodeAsync(
+    sensor,
+    new AddNodeOptions { ParentId = deviceSetId, NodeIds = NodeIdAssignment.Assign },
+    cancellationToken);
+await AddressSpace.RemoveNodeAsync(pump.NodeId, cancellationToken);
+```
+
+Calling `AddressSpace` from an instance hook, a node hook or
+`OnPredefinedNodeAdded` throws `InvalidOperationException`; change the node
+passed to the hook instead. The synchronous `AddressSpace.AddNode` requires
+every matching instance hook to complete synchronously.
+
+### Work after the nodes are loaded
+
+```csharp
+// 2.0
+public override async ValueTask CreateAddressSpaceAsync(
+    IDictionary<NodeId, IList<IReference>> externalReferences,
+    CancellationToken cancellationToken = default)
+{
+    await base.CreateAddressSpaceAsync(externalReferences, cancellationToken).ConfigureAwait(false);
+    var folder = new FolderState(null) { /* ... */ };
+    await AddPredefinedNodeAsync(SystemContext, folder, cancellationToken).ConfigureAwait(false);
+    StartTimers();
+}
+
+// 2.1
+protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+{
+    base.DefineAddressSpace(definition);
+    definition
+        .Configure(async (activation, ct) =>
+        {
+            var folder = new FolderState(null) { /* ... */ };
+            await activation.Editor.AddNodeAsync(folder, ct).ConfigureAwait(false);
+        })
+        .OnActivated((activation, ct) =>
+        {
+            StartTimers();
+            return default;
+        });
+}
+```
+
+Configure steps run against the indexed address space before references to
+other managers are published and the manager is sealed; edits made there emit
+no model change events. Activated steps run after the seal, once every earlier
+step succeeded.
+
+### Obsolete forwarders and analyzer rules
+
+Calls of the 2.0 runtime helpers keep compiling: they are `[Obsolete]`
+members that forward to the editor. Overrides of the activation virtuals
+cannot keep working, because activation no longer calls them; the
+`OPCFoundation.NetStandard.Opc.Ua.MigrationAnalyzer` package reports them.
+
+| 2.0 member | 2.1 | Fixed automatically |
+| --- | --- | --- |
+| `AddPredefinedNodeAsync(node, ct)` | forwarder to `AddressSpace.AddNodeAsync(node, new AddNodeOptions { EmitModelChange = false }, ct)` (`UA0032`) | yes |
+| `AddNode(node)`, `AddPredefinedNodeSynchronously(node)` | forwarder to `AddressSpace.AddNode(node, new AddNodeOptions { EmitModelChange = false })` (`UA0032`) | yes |
+| `AddNodeAsync(ctx, parentId, instance, ct)` | forwarder to `AddressSpace.AddNodeAsync(instance, new AddNodeOptions { ParentId = parentId, NodeIds = NodeIdAssignment.Assign }, ct)`; returns the NodeId (`UA0032`) | yes, when awaited (reads `.NodeId`) and evaluating `ctx` has no side effect |
+| `CreateNodeAsync(ctx, parentId, refType, name, instance, ct)` | forwarder to `AddressSpace.CreateInstanceAsync(parentId, refType, name, instance, ct)` (`UA0032`) | yes |
+| `DeleteNodeAsync(ctx, id, ct)`, `DeleteNodeAsync(ctx, id, emitModelChange, ct)` | forwarder to `AddressSpace.RemoveNodeAsync(id, ct)`, or with `new RemoveNodeOptions { EmitModelChange = emitModelChange }` (`UA0032`) | yes, when evaluating `ctx` has no side effect |
+| `ReplacePredefinedInstanceSubtypeAsync(...)`, `IPredefinedNodeSubtypeReplacer` | forwarder to the replacement of `AddressSpace.ReplaceInstanceAsync`; `AsyncCustomNodeManager` still implements the interface (`UA0032`) | yes, for the method |
+| `AddReferenceFromNodeAsync`, `AddExternalReferenceAsync` | forwarders that serialize with the editor and emit no model change event, as in 2.0 (`UA0032`) | no: `AddressSpace.AddReferenceAsync` also emits a model change event |
+| `SetNamespaces`, `SetNamespaceIndexes`, the `NamespaceUris` setter | forwarders that re-bind the namespaces; call them from the constructor only (`UA0032`) | no: pass the URIs to the base constructor |
+| `override LoadPredefinedNodesAsync`, `CreateAddressSpaceAsync`, `AddBehaviourToPredefinedNodeAsync`, `AddPredefinedNodeAsync(ctx, node, registration, ct)`, `RemovePredefinedNodeAsync`, `AddReverseReferencesAsync` | not called: `UA0033` names the replacement from the [porting table](#porting-table) | an override of `LoadPredefinedNodesAsync(ISystemContext, CancellationToken)` that only returns its nodes becomes `DefineAddressSpace` with `definition.AddNodes(context => nodes)` |
+| calls of `LoadPredefinedNodesAsync`, `AddPredefinedNodeAsync(ctx, node, externalReferences, ct)` or `(ctx, node, registration, ct)`, `AddReverseReferencesAsync`, `AddExternalReference`, `RemovePredefinedNodeAsync`, the `FluentNodeManagerBase` helpers `CompleteConfigureAsync`, `RegisterAuthoredNodesAsync`, `SealConfigurationAsync`, `NotifyPredefinedNodeAdded`, and `IAsyncNodeManager.AddNode` | removed: `UA0034` names the replacement | no |
+
+Each forwarder keeps the model change behaviour of the 2.0 member: the
+predefined-node registrations and the reference helpers emit no
+`GeneralModelChangeEvent`, while `AddNodeAsync`, `CreateNodeAsync` and
+`DeleteNodeAsync` emit one after activation. The code fix of `UA0032` keeps
+it too. Like every editor call, a forwarder throws
+`InvalidOperationException` when it is called from an instance hook, a node
+hook or `OnPredefinedNodeAdded`, and the `context` parameter of the
+forwarders is ignored (the editor uses `SystemContext`; `CreateNodeAsync`
+still creates NodeIds with a copy of it). `AddNodeAsync` still rejects a
+parent that is not a node of the manager with `Bad_NodeIdUnknown`; the
+editor call the code fix writes links a parent of another manager instead.
+Called from a `Configure` step, `AddReferenceFromNodeAsync` and
+`AddExternalReferenceAsync` stage the end in the other manager like
+`activation.Editor.AddReferenceAsync`: the host adds it only once activation
+succeeds.
+
+The code fix of `UA0032` is offered only where the rewrite means the same:
+for `AddPredefinedNodeAsync` only when the call is awaited or is a statement
+of its own (the editor returns `ValueTask<NodeState>`), and for
+`CreateNodeAsync` and `ReplacePredefinedInstanceSubtypeAsync` only when the
+context is `null` or the manager's own `SystemContext`, because the editor
+always uses that context. The code fix of `UA0033` is not offered when the
+returned value is a `Task<NodeStateCollection>` or when any part of a partial
+class already declares `DefineAddressSpace`.
+
+#### UA0032
+
+A use of an obsolete address space helper. On .NET 5 and later this is the
+DiagnosticId of the `[Obsolete]` attributes, reported by the compiler. On
+.NET Framework the attribute carries no id, so the compiler reports `CS0618`
+and the analyzer reports `UA0032` as well, so that the code fix applies on
+every target. Suppress both with `#pragma warning disable CS0618, UA0032`
+while a manager is ported.
+
+#### UA0033
+
+An override of a 2.0 activation virtual that activation no longer calls. The
+compiler also reports it (`CS0115`, or `CS0506` for `CreateAddressSpaceAsync`,
+which is no longer virtual). Move the code into `DefineAddressSpace`, as the
+[porting table](#porting-table) shows; an override that a base class of your
+own still declares virtual is not reported.
+
+#### UA0034
+
+A call of a helper that belonged to the 2.0 activation overrides and has no
+forwarder. Calls inside a `CreateAddressSpaceAsync` override usually go away
+with the override: describe the nodes with `AddNodes` / `AddNodeSetResource`,
+add nodes in a `Configure` step through `activation.Editor`, which publishes
+the references to parents of other managers, and drop
+`AddReverseReferencesAsync`. A call that binds to a method of your own code is
+not reported.
+
+## References across node managers
+
+A two-way reference between nodes of two managers has a half on each side. A
+manager declares the half on the other manager's node in the
+`ExternalReferences` set it receives in `CreateAddressSpaceAsync`; the host
+delivers it to the owner of that node through `AddReferencesAsync`. Managers
+that derive from `AsyncCustomNodeManager` declare these references
+implicitly and need no change, unless they override `AddReferencesAsync`.
+
+| 2.0 / earlier 2.1 previews | 2.1 |
+| --- | --- |
+| `IAsyncNodeManager.CreateAddressSpaceAsync(IDictionary<NodeId, IList<IReference>>, ct)` | `CreateAddressSpaceAsync(ExternalReferences, ct)` |
+| `AddReferencesAsync(IDictionary<NodeId, IList<IReference>>, ct)` on `IAsyncNodeManager` and `AsyncCustomNodeManager` | `AddReferencesAsync(ExternalReferences, ct)` |
+| `MasterNodeManager.CreateExternalReference(dictionary, sourceId, referenceTypeId, isInverse, targetId)` | `externalReferences.Add(sourceId, referenceTypeId, isInverse, targetId)`; the old method is `[Obsolete]` |
+| `dictionary.TryGetValue(sourceId, out references)` | `externalReferences.GetReferences(sourceId)`, or `externalReferences.Declared` for all of them |
+
+```csharp
+// 2.0
+MasterNodeManager.CreateExternalReference(
+    externalReferences, ObjectIds.ObjectsFolder, ReferenceTypeIds.Organizes, false, rootId);
+
+// 2.1
+externalReferences.Add(ObjectIds.ObjectsFolder, ReferenceTypeIds.Organizes, false, rootId);
+```
+
+Code that calls these methods with a `Dictionary<NodeId, IList<IReference>>`,
+such as a test, still compiles: the dictionary converts to a set that shares
+its content. Use `ExternalReferences.FromDictionary` for an
+`IDictionary<,>`.
+
+`MasterNodeManager.StartupAsync` used to hand one dictionary to every manager
+in turn, so a manager could read or change what the managers before it had
+added. Each manager now gets an empty set tagged with it as `Publisher`.
+`MasterNodeManager.GetDeclaredReferences(manager)` returns what a manager
+declared.
 
 ## Behaviour changes
 

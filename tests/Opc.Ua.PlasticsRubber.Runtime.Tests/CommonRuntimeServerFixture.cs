@@ -65,7 +65,7 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
                 new QualifiedName("CommonCapabilities", Manager.MachineryInstanceNamespaceIndex));
             Root.NodeId = new NodeId("CommonCapabilities", Manager.MachineryInstanceNamespaceIndex);
             machines.AddChild(Root);
-            await Manager.AddPredefinedNodeAsync(Root).ConfigureAwait(false);
+            await Manager.AddressSpace.AddNodeAsync(Root).ConfigureAwait(false);
             await configure(this).ConfigureAwait(false);
             m_client = new ClientFixture(m_server.Server.CurrentInstance.Telemetry);
             m_client.UseSubscriptionEngineFactory(DefaultSubscriptionEngineFactory.Instance);
@@ -84,7 +84,7 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
         {
             Manager.RegisterMachineryResource(binding);
             Root.AddChild(node);
-            await Manager.AddPredefinedNodeAsync(node).ConfigureAwait(false);
+            await Manager.AddressSpace.AddNodeAsync(node).ConfigureAwait(false);
         }
 
         /// <inheritdoc/>

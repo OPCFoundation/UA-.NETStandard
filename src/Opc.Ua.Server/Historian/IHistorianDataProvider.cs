@@ -128,7 +128,11 @@ namespace Opc.Ua.Server.Historian
         /// also implements <see cref="IHistorianModifiedProvider"/>).
         /// </param>
         /// <param name="ct">Cancellation token.</param>
-        /// <returns>The range-deletion status and any values removed for auditing.</returns>
+        /// <returns>
+        /// The range-deletion status and any values removed for auditing. The
+        /// status is <c>BadNoData</c> when the range holds no matching entry
+        /// (Part 11 6.9.5.2 and 6.9.5.3).
+        /// </returns>
         ValueTask<HistorianUpdateOutcome<DataValue>> DeleteRawAsync(
             HistorianOperationContext context,
             NodeId nodeId,

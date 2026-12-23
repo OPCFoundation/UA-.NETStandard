@@ -83,7 +83,7 @@ namespace Opc.Ua.AMB.Server
                         };
                         location.NodeId = New(SystemContext, location);
                         parent.AddChild(location);
-                        await AddPredefinedNodeAsync(location, cancellationToken).ConfigureAwait(false);
+                        await AddressSpace.AddNodeAsync(location, cancellationToken).ConfigureAwait(false);
                     }
                     parent = location;
                     root = false;
@@ -250,7 +250,7 @@ namespace Opc.Ua.AMB.Server
                             entry.AddReference(Ua.ReferenceTypeIds.HasDictionaryEntry, true, sources[jj]);
                         }
                     }
-                    await AddPredefinedNodeAsync(entry, cancellationToken).ConfigureAwait(false);
+                    await AddressSpace.AddNodeAsync(entry, cancellationToken).ConfigureAwait(false);
                     await Server.NodeManager
                         .AddReferencesAsync(
                             Ua.ObjectIds.Dictionaries,

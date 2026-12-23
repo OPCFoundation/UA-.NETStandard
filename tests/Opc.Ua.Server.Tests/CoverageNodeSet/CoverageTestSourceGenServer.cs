@@ -89,14 +89,16 @@ namespace Opc.Ua.Server.Tests.CoverageNodeSet
         }
 
         /// <inheritdoc/>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
-            var predefinedNodes = new NodeStateCollection();
-            predefinedNodes.AddOpcUaCoverageTest(context);
-            predefinedNodes.AddOpcUaCoverageTestSecondary(context);
-            return new ValueTask<NodeStateCollection>(predefinedNodes);
+            base.DefineAddressSpace(definition);
+            definition.AddNodes(context =>
+            {
+                var predefinedNodes = new NodeStateCollection();
+                predefinedNodes.AddOpcUaCoverageTest(context);
+                predefinedNodes.AddOpcUaCoverageTestSecondary(context);
+                return predefinedNodes;
+            });
         }
     }
 }

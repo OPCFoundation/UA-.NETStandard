@@ -47,5 +47,25 @@ namespace Alarms
 
             base.Initialize(alarmTypeIdentifier, name, maxTimeShelved);
         }
+
+        /// <inheritdoc/>
+        protected override double HighHighLimit => AlarmDefines.HIGHHIGH_RATE;
+
+        /// <inheritdoc/>
+        protected override double HighLimit => AlarmDefines.HIGH_RATE;
+
+        /// <inheritdoc/>
+        protected override double LowLimit => AlarmDefines.LOW_RATE;
+
+        /// <inheritdoc/>
+        protected override double LowLowLimit => AlarmDefines.LOWLOW_RATE;
+
+        /// <summary>
+        /// Returns the rate of change of the source in units per second.
+        /// </summary>
+        protected override double GetLimitInput()
+        {
+            return m_alarmController is RateOfChangeAlarmController controller ? controller.RateOfChange : 0;
+        }
     }
 }

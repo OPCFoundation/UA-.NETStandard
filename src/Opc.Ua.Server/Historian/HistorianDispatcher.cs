@@ -2831,7 +2831,10 @@ namespace Opc.Ua.Server.Historian
 
             result.OperationResults = outcome.OperationResults;
             result.DiagnosticInfos = outcome.DiagnosticInfos;
-            ServiceResult operationResult = GetOperationResult(outcome);
+            // Part 11 6.9.7.2: the node status is Bad_NoData when no event matches.
+            ServiceResult operationResult = AllNoEntryExists(outcome)
+                ? StatusCodes.BadNoData
+                : GetOperationResult(outcome);
             ReportAuditEventDelete(
                 systemContext,
                 details,
@@ -4592,6 +4595,23 @@ namespace Opc.Ua.Server.Historian
                 }
             }
             return false;
+        }
+
+        private static bool AllNoEntryExists<T>(
+            HistorianUpdateOutcome<T> outcome)
+        {
+            if (outcome.TransactionRolledBack || outcome.OperationResults.IsEmpty)
+            {
+                return false;
+            }
+            for (int i = 0; i < outcome.OperationResults.Count; i++)
+            {
+                if (outcome.OperationResults[i] != StatusCodes.BadNoEntryExists)
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         private static ServiceResult GetOperationResult<T>(

@@ -188,7 +188,9 @@ namespace Opc.Ua.WotCon.Server.Materialization
             condition.ReferenceTypeId = Ua.ReferenceTypeIds.HasCondition;
             condition.AutoReportStateChanges = false;
             notifier.AddChild(condition);
-            await manager.AddPredefinedNodeAsync(condition, cancellationToken).ConfigureAwait(false);
+            await manager.AddressSpace.AddNodeAsync(
+                condition, new AddNodeOptions { EmitModelChange = false }, cancellationToken)
+                .ConfigureAwait(false);
             return condition;
         }
     }

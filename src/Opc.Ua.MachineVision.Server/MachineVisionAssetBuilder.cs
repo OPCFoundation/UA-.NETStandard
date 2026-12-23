@@ -234,10 +234,10 @@ namespace Opc.Ua.Vision.Server
             MachineVisionNodes.AttachRoot(m_context, State);
             try
             {
-                await m_context.Manager.AddPredefinedNodeAsync(State, cancellationToken).ConfigureAwait(false);
+                await m_context.Manager.AddressSpace.AddNodeAsync(State, cancellationToken).ConfigureAwait(false);
                 foreach ((VisionItemFolderState _, BaseObjectState item) in m_borrowed)
                 {
-                    await m_context.Manager.AddPredefinedNodeAsync(item, cancellationToken).ConfigureAwait(false);
+                    await m_context.Manager.AddressSpace.AddNodeAsync(item, cancellationToken).ConfigureAwait(false);
                     await item.ClearChangeMasksAsync(m_context.Context, true, CancellationToken.None)
                         .ConfigureAwait(false);
                 }
@@ -264,8 +264,7 @@ namespace Opc.Ua.Vision.Server
                 }
                 m_appliedLinks.Clear();
                 m_context.Root.RemoveChild(State);
-                await m_context.Manager.DeleteNodeAsync(
-                    m_context.Manager.SystemContext, State.NodeId, CancellationToken.None).ConfigureAwait(false);
+                await m_context.Manager.AddressSpace.RemoveNodeAsync(State.NodeId, CancellationToken.None).ConfigureAwait(false);
                 throw;
             }
         }
@@ -525,7 +524,7 @@ namespace Opc.Ua.Vision.Server
                         created.Add(child);
                         PlanUpdate(child, proposed, values, additions, true, visited);
                     }
-                    await m_context.Manager.AddPredefinedNodeAsync(State, lifetime.Token).ConfigureAwait(false);
+                    await m_context.Manager.AddressSpace.AddNodeAsync(State, lifetime.Token).ConfigureAwait(false);
                 }
                 catch (Exception failure)
                 {
@@ -536,8 +535,7 @@ namespace Opc.Ua.Vision.Server
                         child.Parent?.RemoveChild(child);
                         try
                         {
-                            await m_context.Manager.DeleteNodeAsync(
-                                m_context.Manager.SystemContext, child.NodeId, CancellationToken.None)
+                            await m_context.Manager.AddressSpace.RemoveNodeAsync(child.NodeId, CancellationToken.None)
                                 .ConfigureAwait(false);
                         }
                         catch (Exception rollback)

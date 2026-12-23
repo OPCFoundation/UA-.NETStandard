@@ -26,9 +26,9 @@ namespace Opc.Ua.Di.Server
     /// The static model nodes — all type definitions, reference types, and
     /// well-known instances defined by the DI companion specification — are
     /// loaded from the source-generated <c>AddOpcUaDi</c> extension.
-    /// Subclasses can override
-    /// <see cref="AsyncCustomNodeManager.AddBehaviourToPredefinedNodeAsync"/>
-    /// to attach live behaviour to specific predefined nodes.
+    /// Subclasses override <c>DefineAddressSpace</c> and register
+    /// <c>OnInstanceOf</c> / <c>OnNode</c> hooks to attach live behaviour to
+    /// specific predefined nodes.
     /// </para>
     /// <para>
     /// Programmatic device creation goes through
@@ -36,7 +36,7 @@ namespace Opc.Ua.Di.Server
     /// (and its generic overload). The returned
     /// <see cref="IDeviceBuilder{TDevice}"/> writes nameplate properties,
     /// adds functional groups, and stamps topology references; the manager
-    /// itself owns the registration through <c>AddPredefinedNodeAsync</c>
+    /// itself owns the registration through its <c>AddressSpace</c> editor
     /// so the new device participates fully in browse, read, subscribe,
     /// and event delivery.
     /// </para>
@@ -633,17 +633,15 @@ namespace Opc.Ua.Di.Server
 
         /// <summary>
         /// Keeps runtime-created DI components reachable from DeviceSet without reorganizing
-        /// model declarations or the predefined instances loaded during startup.
+        /// model declarations or the predefined instances loaded during startup. Only the
+        /// outermost component of a subtree is checked: the walk covers the nested ones.
         /// </summary>
-        protected override async ValueTask AddPredefinedNodeAsync(
-            ISystemContext context,
-            NodeState node,
-            PredefinedNodeRegistration registration,
-            CancellationToken cancellationToken = default)
+        protected override void OnPredefinedNodeAdded(ISystemContext context, NodeState node)
         {
-            await base.AddPredefinedNodeAsync(context, node, registration, cancellationToken).ConfigureAwait(false);
+            base.OnPredefinedNodeAdded(context, node);
             if (m_modelsLoaded && !node.IsPartOfTypeHierarchy &&
-                node is BaseInstanceState component && IsDiComponent(component))
+                node is BaseInstanceState component && IsDiComponent(component) &&
+                !(component.Parent is BaseInstanceState parent && IsDiComponent(parent)))
             {
                 TryEnsureDeviceSetReachability(component);
             }
@@ -652,11 +650,7 @@ namespace Opc.Ua.Di.Server
         /// <summary>
         /// Removes the local DeviceSet link even when this owner is used outside master-manager routing.
         /// </summary>
-        protected override async ValueTask RemovePredefinedNodeAsync(
-            ISystemContext context,
-            NodeState node,
-            List<LocalReference> referencesToRemove,
-            CancellationToken cancellationToken = default)
+        protected override void OnPredefinedNodeRemoved(ISystemContext context, NodeState node)
         {
             NodeState? deviceSet = FindPredefinedNode(NodeId.Create(
                 Opc.Ua.Di.Objects.DeviceSet, DiNamespaceUri, Server.NamespaceUris));
@@ -665,76 +659,65 @@ namespace Opc.Ua.Di.Server
                 deviceSet.RemoveReference(Opc.Ua.Types.ReferenceTypeIds.Organizes, false, node.NodeId);
                 node.RemoveReference(Opc.Ua.Types.ReferenceTypeIds.Organizes, true, deviceSet.NodeId);
             }
-            await base.RemovePredefinedNodeAsync(context, node, referencesToRemove, cancellationToken)
-                .ConfigureAwait(false);
+            base.OnPredefinedNodeRemoved(context, node);
+        }
+
+        /// <summary>
+        /// Describes the DI address space: the DI model plus the nodes of the neutral
+        /// providers, then the fluent configuration. When a hosting post-setup runner is
+        /// configured, its shared-service callbacks and the final builder seal wait for
+        /// published readiness. Subclasses override
+        /// <see cref="FluentNodeManagerBase.ConfigureAsync"/> for their own wiring.
+        /// </summary>
+        /// <param name="definition">The definition builder.</param>
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+        {
+            definition.AddNodes(context =>
+            {
+                NodeStateCollection nodes = CreatePredefinedNodes(context);
+                for (int ii = 0; ii < m_providers.Count; ii++)
+                {
+                    m_providers[ii].AddPredefinedNodes(nodes, context);
+                }
+                return nodes;
+            });
+
+            // registered before the fluent configure step, so the components the
+            // configuration creates are linked to DeviceSet.
+            definition.Configure((_, _) =>
+            {
+                m_modelsLoaded = true;
+                return default;
+            });
+
+            base.DefineAddressSpace(definition);
+
+            definition.ConfigureFluent(builder =>
+            {
+                if (PostSetupRunner is { } runner)
+                {
+                    DeferConfigurationUntilReady(builder, (readiness, ct) =>
+                        runner is Hosting.DiPostSetupRunner stock
+                            ? stock.RunAsync(this, readiness, ct)
+                            : runner.RunAsync(this, ct));
+                }
+            });
+        }
+
+        /// <summary>
+        /// Creates the model nodes this manager owns: the DI model by default. A
+        /// companion manager overrides it to load its own models (including the DI
+        /// model); the nodes of the neutral providers are appended afterwards.
+        /// </summary>
+        /// <param name="context">The system context of the activation.</param>
+        /// <returns>The model nodes.</returns>
+        protected virtual NodeStateCollection CreatePredefinedNodes(ISystemContext context)
+        {
+            return new NodeStateCollection().AddOpcUaDi(context);
         }
 
         /// <inheritdoc/>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
-        {
-            NodeStateCollection nodes = new NodeStateCollection().AddOpcUaDi(context);
-            return new ValueTask<NodeStateCollection>(nodes);
-        }
-
-        /// <summary>
-        /// Appends neutral providers to the owner's model collection before indexing any nodes.
-        /// </summary>
-        protected override async ValueTask LoadPredefinedNodesAsync(
-            ISystemContext context,
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
-        {
-            NodeStateCollection nodes = await LoadPredefinedNodesAsync(context, cancellationToken)
-                .ConfigureAwait(false);
-            for (int ii = 0; ii < m_providers.Count; ii++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                m_providers[ii].AddPredefinedNodes(nodes, context);
-            }
-            for (int ii = 0; ii < nodes.Count; ii++)
-            {
-                await AddPredefinedNodeAsync(context, nodes[ii], PredefinedNodeRegistration.TopLevel, cancellationToken).ConfigureAwait(false);
-            }
-            await AddReverseReferencesAsync(externalReferences, cancellationToken).ConfigureAwait(false);
-        }
-
-        /// <summary>
-        /// Loads predefined nodes, awaits fluent configuration, registers authored nodes and completes references.
-        /// When a hosting post-setup runner is configured, its shared-service callbacks and the final builder seal
-        /// wait for published readiness. Without a runner the builder is sealed here.
-        /// Subclasses should override <see cref="FluentNodeManagerBase.ConfigureAsync"/> rather than this method.
-        /// </summary>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
-        {
-            await LoadPredefinedNodesAsync(
-                SystemContext, externalReferences, cancellationToken).ConfigureAwait(false);
-            m_modelsLoaded = true;
-
-            NodeManagerBuilder builder = CreateFluentBuilder(InstanceNamespaceIndex);
-
-            await ConfigureAsync(builder, cancellationToken).ConfigureAwait(false);
-
-            // Register nodes the subclass staged through the builder's Add*
-            // methods before the reverse-reference pass runs, so their
-            // references to externally owned nodes are mirrored too.
-            await RegisterAuthoredNodesAsync(builder, cancellationToken)
-                .ConfigureAwait(false);
-            await CompleteConfigureAsync(externalReferences, cancellationToken)
-                .ConfigureAwait(false);
-
-            if (PostSetupRunner is { } runner)
-            {
-                DeferConfigurationUntilReady(builder, (readiness, ct) =>
-                    runner is Hosting.DiPostSetupRunner stock
-                        ? stock.RunAsync(this, readiness, ct)
-                        : runner.RunAsync(this, ct));
-            }
-            await SealConfigurationAsync(builder, cancellationToken).ConfigureAwait(false);
-        }
+        protected override ushort DefaultBrowseNamespaceIndex => InstanceNamespaceIndex;
 
         /// <summary>
         /// Completes the shared-service setup before sealing the prepared builder.
@@ -936,7 +919,7 @@ namespace Opc.Ua.Di.Server
 
             try
             {
-                await AddPredefinedNodeAsync(device, cancellationToken)
+                await AddressSpace.AddNodeAsync(device, cancellationToken)
                     .ConfigureAwait(false);
             }
             catch
@@ -967,7 +950,7 @@ namespace Opc.Ua.Di.Server
                 // same NodeId that belongs to someone else is left alone.
                 if (ReferenceEquals(FindPredefinedNode(device.NodeId), device))
                 {
-                    await DeleteNodeAsync(SystemContext, device.NodeId, CancellationToken.None)
+                    await AddressSpace.RemoveNodeAsync(device.NodeId, CancellationToken.None)
                         .ConfigureAwait(false);
                 }
             }
@@ -1236,7 +1219,7 @@ namespace Opc.Ua.Di.Server
         /// <param name="node">The node subtree to index.</param>
         internal void AddPlainPredefinedNodeSynchronously(NodeState node)
         {
-            AddPredefinedNodeSynchronously(node);
+            AddressSpace.AddNode(node);
         }
 
         internal void RecordSoftwareUpdateFacet(SoftwareLoadingMode mode)

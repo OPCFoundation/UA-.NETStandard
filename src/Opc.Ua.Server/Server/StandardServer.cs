@@ -1696,7 +1696,7 @@ namespace Opc.Ua.Server
                 static async (server, context, header, lifetime, request) =>
                 {
                     CreateSubscriptionResponse response =
-                        await server.ServerInternal.SubscriptionManager.CreateSubscriptionAsync(
+                        await server.SubscriptionServices.CreateSubscriptionAsync(
                             context,
                             request.requestedPublishingInterval,
                             request.requestedLifetimeCount,
@@ -1730,7 +1730,7 @@ namespace Opc.Ua.Server
                     server.ValidateOperationLimits(request.subscriptionIds);
 
                     TransferSubscriptionsResponse response =
-                        await server.ServerInternal.SubscriptionManager.TransferSubscriptionsAsync(
+                        await server.SubscriptionServices.TransferSubscriptionsAsync(
                             context,
                             request.subscriptionIds,
                             request.sendInitialValues,
@@ -1759,7 +1759,7 @@ namespace Opc.Ua.Server
                     server.ValidateOperationLimits(subscriptionIds);
 
                     DeleteSubscriptionsResponse response =
-                        await server.ServerInternal.SubscriptionManager.DeleteSubscriptionsAsync(
+                        await server.SubscriptionServices.DeleteSubscriptionsAsync(
                             context,
                             subscriptionIds,
                             lifetime.CancellationToken).ConfigureAwait(false);
@@ -1790,7 +1790,7 @@ namespace Opc.Ua.Server
                         header.Timestamp);
 
 #pragma warning disable CA2025 // awaited below, before the context is disposed
-                    Task<PublishResponse> publish = server.ServerInternal.SubscriptionManager.PublishAsync(
+                    Task<PublishResponse> publish = server.SubscriptionServices.PublishAsync(
                         context,
                         subscriptionAcknowledgements,
                         lifetime.ParkSink,
@@ -1824,7 +1824,7 @@ namespace Opc.Ua.Server
                 (subscriptionId, retransmitSequenceNumber),
                 static (server, context, header, _, request) =>
                 {
-                    NotificationMessage notificationMessage = server.ServerInternal.SubscriptionManager.Republish(
+                    NotificationMessage notificationMessage = server.SubscriptionServices.Republish(
                         context,
                         request.subscriptionId,
                         request.retransmitSequenceNumber);
@@ -1863,7 +1863,7 @@ namespace Opc.Ua.Server
                     priority),
                 static (server, context, header, _, request) =>
                 {
-                    server.ServerInternal.SubscriptionManager.ModifySubscription(
+                    server.SubscriptionServices.ModifySubscription(
                         context,
                         request.subscriptionId,
                         request.requestedPublishingInterval,
@@ -1904,7 +1904,7 @@ namespace Opc.Ua.Server
                 {
                     server.ValidateOperationLimits(request.subscriptionIds);
 
-                    server.ServerInternal.SubscriptionManager.SetPublishingMode(
+                    server.SubscriptionServices.SetPublishingMode(
                         context,
                         request.publishingEnabled,
                         request.subscriptionIds,
@@ -1951,7 +1951,7 @@ namespace Opc.Ua.Server
                         monitoredItemsCount,
                         server.OperationLimits.MaxMonitoredItemsPerCall);
 
-                    server.ServerInternal.SubscriptionManager.SetTriggering(
+                    server.SubscriptionServices.SetTriggering(
                         context,
                         request.subscriptionId,
                         request.triggeringItemId,
@@ -1997,7 +1997,7 @@ namespace Opc.Ua.Server
                     ValidateTimestampsToReturn(request.timestampsToReturn);
 
                     CreateMonitoredItemsResponse response =
-                        await server.ServerInternal.SubscriptionManager.CreateMonitoredItemsAsync(
+                        await server.SubscriptionServices.CreateMonitoredItemsAsync(
                             context,
                             request.subscriptionId,
                             request.timestampsToReturn,
@@ -2032,7 +2032,7 @@ namespace Opc.Ua.Server
                     ValidateTimestampsToReturn(request.timestampsToReturn);
 
                     ModifyMonitoredItemsResponse response =
-                        await server.ServerInternal.SubscriptionManager.ModifyMonitoredItemsAsync(
+                        await server.SubscriptionServices.ModifyMonitoredItemsAsync(
                             context,
                             request.subscriptionId,
                             request.timestampsToReturn,
@@ -2065,7 +2065,7 @@ namespace Opc.Ua.Server
                         server.OperationLimits.MaxMonitoredItemsPerCall);
 
                     DeleteMonitoredItemsResponse response =
-                        await server.ServerInternal.SubscriptionManager.DeleteMonitoredItemsAsync(
+                        await server.SubscriptionServices.DeleteMonitoredItemsAsync(
                             context,
                             request.subscriptionId,
                             request.monitoredItemIds,
@@ -2104,7 +2104,7 @@ namespace Opc.Ua.Server
                     }
 
                     (ArrayOf<StatusCode> results, ArrayOf<DiagnosticInfo> diagnosticInfos) =
-                        await server.ServerInternal.SubscriptionManager.SetMonitoringModeAsync(
+                        await server.SubscriptionServices.SetMonitoringModeAsync(
                             context,
                             request.subscriptionId,
                             request.monitoringMode,
@@ -2180,6 +2180,17 @@ namespace Opc.Ua.Server
         /// <exception cref="ServiceResultException"></exception>
         protected IServerInternal ServerInternal =>
             m_serverInternal ?? throw new ServiceResultException(StatusCodes.BadServerHalted);
+
+        /// <summary>
+        /// The subscription manager that runs the subscription and monitored item services.
+        /// </summary>
+        /// <exception cref="ServiceResultException">
+        /// <see cref="StatusCodes.BadServerHalted"/> when the server is not running;
+        /// <see cref="StatusCodes.BadInternalError"/> when the server was bound by hand to a
+        /// subscription manager view that does not derive from <see cref="Opc.Ua.Server.SubscriptionManager"/>.
+        /// </exception>
+        internal SubscriptionManager SubscriptionServices =>
+            Opc.Ua.Server.SubscriptionManager.Require(ServerInternal.SubscriptionManager);
 
         /// <summary>
         /// Creates the response header with the diagnostic strings of the request.

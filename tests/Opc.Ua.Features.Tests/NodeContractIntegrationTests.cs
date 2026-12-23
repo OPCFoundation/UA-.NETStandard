@@ -519,9 +519,15 @@ namespace Opc.Ua.Features.Tests
 
             public NodeId SizeId => new("Size", NamespaceIndex);
 
-            public override ValueTask CreateAddressSpaceAsync(
-                IDictionary<NodeId, IList<IReference>> externalReferences,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+            {
+                base.DefineAddressSpace(definition);
+                definition.Configure(AddSizeAsync);
+            }
+
+            private async ValueTask AddSizeAsync(
+                AddressSpaceActivationContext activation,
+                CancellationToken cancellationToken)
             {
                 var size = new BaseDataVariableState(null)
                 {
@@ -534,7 +540,7 @@ namespace Opc.Ua.Features.Tests
                     ValueSource = new CallbackValueSource(ReadSizeAsync)
                 };
                 size.CreateAsPredefinedNode(SystemContext, cancellationToken);
-                return AddPredefinedNodeAsync(size, cancellationToken);
+                await AddressSpace.AddNodeAsync(size, cancellationToken).ConfigureAwait(false);
             }
 
             public ValueTask<ArrayOf<LocalReference>> PrepareReloadAsync(

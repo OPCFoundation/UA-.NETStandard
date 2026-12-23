@@ -615,9 +615,15 @@ namespace Opc.Ua.Aot.Tests
         {
             public bool Disposed { get; private set; }
 
-            public override async ValueTask CreateAddressSpaceAsync(
-                IDictionary<NodeId, IList<IReference>> externalReferences,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+            {
+                base.DefineAddressSpace(definition);
+                definition.Configure(AddMarkerAsync);
+            }
+
+            private async ValueTask AddMarkerAsync(
+                AddressSpaceActivationContext activation,
+                CancellationToken cancellationToken)
             {
                 var variable = new BaseDataVariableState(null)
                 {
@@ -631,7 +637,7 @@ namespace Opc.Ua.Aot.Tests
                     UserAccessLevel = AccessLevels.CurrentRead,
                     Value = marker
                 };
-                await AddPredefinedNodeAsync(variable, cancellationToken).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(variable, cancellationToken).ConfigureAwait(false);
             }
 
             protected override void Dispose(bool disposing)

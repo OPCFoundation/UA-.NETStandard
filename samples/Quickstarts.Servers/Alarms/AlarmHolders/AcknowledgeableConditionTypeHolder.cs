@@ -77,8 +77,7 @@ namespace Alarms
 
             if (Optional)
             {
-                alarm.ConfirmedState ??= new TwoStateVariableState(alarm);
-                alarm.Confirm = new AddCommentMethodState(alarm);
+                alarm.AddConfirmedState(SystemContext).AddConfirm(SystemContext);
             }
         }
 
@@ -98,7 +97,8 @@ namespace Alarms
                     {
                         alarm.SetConfirmedState(SystemContext, confirmed: false);
                     }
-                    alarm.Retain!.Value = true;
+                    // A disabled condition is never retained (Part 9 §5.5.2).
+                    alarm.Retain!.Value = alarm.EnabledState!.Id!.Value;
                 }
                 else
                 {
@@ -115,6 +115,11 @@ namespace Alarms
         protected override bool GetRetainState()
         {
             AcknowledgeableConditionState alarm = GetAlarm();
+
+            if (!alarm.EnabledState!.Id!.Value)
+            {
+                return false;
+            }
 
             bool retainState = true;
             if (alarm.AckedState!.Id!.Value &&

@@ -80,7 +80,12 @@ namespace Opc.Ua.Server.Historian
         /// <param name="nodeId">The historizing notifier.</param>
         /// <param name="eventIds">Identifiers of the events to delete, in request order.</param>
         /// <param name="ct">The cancellation token.</param>
-        /// <returns>One status per requested identifier and the successfully deleted records.</returns>
+        /// <returns>
+        /// One status per requested identifier, <c>BadNoEntryExists</c> for an
+        /// identifier without an event, and the successfully deleted records.
+        /// When no identifier matches, the dispatcher reports <c>BadNoData</c>
+        /// for the node (Part 11 6.9.7.2).
+        /// </returns>
         ValueTask<HistorianUpdateOutcome<HistorianEventRecord>> DeleteEventsAsync(
             HistorianOperationContext context,
             NodeId nodeId,

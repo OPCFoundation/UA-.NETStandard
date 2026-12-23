@@ -34,7 +34,7 @@ namespace Opc.Ua.MachineTool.Tests
                 IsAbstract = false,
                 IsPartOfTypeHierarchy = true
             };
-            await fixture.Context.Manager.AddPredefinedNodeAsync(type).ConfigureAwait(false);
+            await fixture.Context.Manager.AddressSpace.AddNodeAsync(type).ConfigureAwait(false);
             MachineToolAlert alert = MachineToolNotificationValidationTests.Alert();
             var provider = new MachineToolNotificationTests.NotificationProvider(
                 new MachineToolNotificationSnapshot { Alerts = [alert] });
