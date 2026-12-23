@@ -1016,20 +1016,53 @@ namespace Opc.Ua.RobotIntent.Server
                     return new MissionUpdateOutcome(MissionUpdateResultEnum.Rejected,
                         ordering.Message ?? "The replacement steps are not valid.");
                 }
-                if (m_options.MissionBranchingSupported &&
-                    (!transitions.IsEmpty || !entry.Mission.Transitions.IsEmpty) &&
-                    !transitions.Equals(entry.Mission.Transitions))
+                var baseIds = new HashSet<string>(StringComparer.Ordinal);
+                for (int ii = 0; ii < released; ii++)
                 {
-                    return new MissionUpdateOutcome(
-                        MissionUpdateResultEnum.Rejected,
-                        "Changing the mission transition graph during a horizon update is not supported.");
+                    baseIds.Add(steps[ii].StepId ?? string.Empty);
                 }
-                Check graph = MissionRules.ValidateTransitions(steps, entry.Mission.Transitions,
+                ArrayOf<MissionTransitionDataType> currentTransitions = entry.Mission.Transitions;
+                ArrayOf<MissionTransitionDataType> protectedTransitions =
+                    MissionRules.ProtectedTransitions(currentTransitions, baseIds);
+                bool branching = m_options.MissionBranchingSupported;
+                bool revisesGraph = false;
+                if (branching)
+                {
+                    ArrayOf<MissionTransitionDataType> proposedProtected =
+                        MissionRules.ProtectedTransitions(transitions, baseIds);
+                    if (!MissionRules.TransitionsEqual(protectedTransitions, proposedProtected))
+                    {
+                        return new MissionUpdateOutcome(MissionUpdateResultEnum.BaseConflict,
+                            "The update would change a transition that touches the released base.");
+                    }
+                    revisesGraph = !MissionRules.TransitionsEqual(currentTransitions, transitions);
+                }
+                else
+                {
+                    Check references = MissionRules.ValidateTransitionReferences(steps, protectedTransitions);
+                    if (!references.Ok)
+                    {
+                        return new MissionUpdateOutcome(MissionUpdateResultEnum.Rejected,
+                            references.Message ?? "The update would invalidate a preserved transition.");
+                    }
+                }
+                Check graph = MissionRules.ValidateTransitions(steps, branching ? transitions : default,
                     out Dictionary<int, int> recoveryOwners);
                 if (!graph.Ok)
                 {
                     return new MissionUpdateOutcome(MissionUpdateResultEnum.Rejected,
                         graph.Message ?? "The mission graph is not valid.");
+                }
+                if (revisesGraph)
+                {
+                    foreach (MissionTransitionDataType edge in transitions)
+                    {
+                        if (edge.Condition is { Elements.IsEmpty: false })
+                        {
+                            return new MissionUpdateOutcome(MissionUpdateResultEnum.Rejected,
+                                "Horizon graph revisions currently support only unconditional transitions.");
+                        }
+                    }
                 }
                 for (int ii = 0; ii < released; ii++)
                 {
@@ -1101,22 +1134,36 @@ namespace Opc.Ua.RobotIntent.Server
                 bool deferred = entry.State is ExecutionStateEnum.WaitingForRelease or ExecutionStateEnum.Suspended;
                 if (deferred)
                 {
-                    if (entry.RecoveryTargetId is { } recoveryTargetId)
+                    if ((entry.RecoveryTargetId ?? entry.PendingBranchTargetId) is { } selectedStepId)
                     {
-                        resumeIndex = MissionRules.IndexOfStep(candidate, recoveryTargetId);
+                        resumeIndex = MissionRules.IndexOfStep(candidate, selectedStepId);
                         if (resumeIndex < 0)
                         {
                             return new MissionUpdateOutcome(MissionUpdateResultEnum.BaseConflict,
-                                $"The update would remove pending recovery step '{recoveryTargetId}'.");
+                                $"The update would remove selected step '{selectedStepId}'.");
                         }
                     }
-                    else if (!m_options.MissionBranchingSupported || entry.Mission.Transitions.IsEmpty)
+                    else if (!branching || currentTransitions.IsEmpty)
                     {
                         int start = Math.Min(resumeIndex, (int)released);
                         resumeIndex = MissionRules.NextNormalIndex(start, steps.Count, recoveryOwners);
                     }
                 }
 
+                if (revisesGraph)
+                {
+                    var replacementTransitions = new List<MissionTransitionDataType>(transitions.Count);
+                    foreach (MissionTransitionDataType edge in transitions)
+                    {
+                        if (edge.Clone() is not MissionTransitionDataType copy)
+                        {
+                            throw new InvalidOperationException(
+                                "The generated mission transition did not clone correctly.");
+                        }
+                        replacementTransitions.Add(copy);
+                    }
+                    entry.Mission.Transitions = [.. replacementTransitions];
+                }
                 entry.ReplaceSteps(candidate, (int)released, recoveryOwners);
                 entry.Mission.MissionUpdateId = missionUpdateId;
                 entry.NextIndex = resumeIndex;
@@ -2418,6 +2465,7 @@ namespace Opc.Ua.RobotIntent.Server
                 return MissionAdvanceResult.Refused;
             }
 
+            mission.PendingBranchTargetId = null;
             if (mission.State is ExecutionStateEnum.WaitingForRelease or ExecutionStateEnum.Suspended)
             {
                 SetMissionStateLocked(context, mission, ExecutionStateEnum.Executing);
@@ -2535,6 +2583,7 @@ namespace Opc.Ua.RobotIntent.Server
                     return MissionAdvanceResult.Refused;
                 }
                 mission.NextIndex = next;
+                mission.PendingBranchTargetId = selection.Transition.ToStepId ?? string.Empty;
             }
             else
             {
@@ -3991,6 +4040,11 @@ namespace Opc.Ua.RobotIntent.Server
             /// The selected recovery target, retained by identifier while waiting for release.
             /// </summary>
             public string? RecoveryTargetId { get; set; }
+
+            /// <summary>
+            /// The target selected by a completed branch decision, until dispatch.
+            /// </summary>
+            public string? PendingBranchTargetId { get; set; }
 
             /// <summary>
             /// The index of the owning step for each dedicated recovery target index.
