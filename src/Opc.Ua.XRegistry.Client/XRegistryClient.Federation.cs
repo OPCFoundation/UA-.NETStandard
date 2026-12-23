@@ -92,9 +92,11 @@ namespace Opc.Ua.XRegistry.Client
                 referencingSession, typeCache, proxyNodeId, ObjectTypeIds.ResourceType, cancellationToken)
                 .ConfigureAwait(false);
 
+            // Use the generated origin type selected by this build for both the declaration and the body.
+            var origin = trustedTarget.OriginRegistry;
             DataValue originValue = await ReadFederationPropertyAsync(
-                referencingSession, proxyNodeId, BrowseNames.OriginRegistry,
-                DataTypeIds.RegistryOriginDataType, cancellationToken).ConfigureAwait(false);
+                referencingSession, proxyNodeId, BrowseNames.OriginRegistry, origin.TypeId, cancellationToken)
+                .ConfigureAwait(false);
             IServiceMessageContext sourceContext = referencingSession.MessageContext;
             var decodingContext = new ServiceMessageContext(Telemetry, EncodeableFactory.Create())
             {
@@ -109,10 +111,10 @@ namespace Opc.Ua.XRegistry.Client
             };
             decodingContext.Factory.Builder.AddOpcUaXRegistry().Commit();
             if (!originValue.WrappedValue.TryGetValue(out ExtensionObject extension) ||
-                !extension.TryGetValue(out RegistryOriginDataType? origin, decodingContext))
+                !extension.TryGetValue(out origin, decodingContext))
             {
                 throw new ServiceResultException(
-                    StatusCodes.BadTypeMismatch, "The proxy does not expose a RegistryOriginDataType.");
+                    StatusCodes.BadTypeMismatch, "OriginRegistry does not expose the declared origin Structure.");
             }
             trustedTarget.VerifyOrigin(origin);
 
@@ -155,7 +157,7 @@ namespace Opc.Ua.XRegistry.Client
             }
             cancellationToken.ThrowIfCancellationRequested();
             XRegistryFederationTarget.ValidateEndpoint(endpointUrl);
-            RegistryOriginDataType origin = target.OriginRegistry;
+            var origin = target.OriginRegistry;
             if (!string.IsNullOrEmpty(origin.OriginUri))
             {
                 throw new ServiceResultException(
@@ -167,7 +169,7 @@ namespace Opc.Ua.XRegistry.Client
             try
             {
                 return await VerifyBoundFederationResourceAsync(
-                    binding, target, origin, endpointUrl, cancellationToken).ConfigureAwait(false);
+                    binding, target, origin.RegistryNodeId, endpointUrl, cancellationToken).ConfigureAwait(false);
             }
             catch
             {
@@ -179,7 +181,7 @@ namespace Opc.Ua.XRegistry.Client
         private async ValueTask<ResourceTypeClient> VerifyBoundFederationResourceAsync(
             ISessionClient session,
             XRegistryFederationTarget target,
-            RegistryOriginDataType origin,
+            ExpandedNodeId registryNodeId,
             string endpointUrl,
             CancellationToken cancellationToken)
         {
@@ -198,14 +200,14 @@ namespace Opc.Ua.XRegistry.Client
                 !string.Equals(endpoint.Server.ApplicationUri, target.ServerUri, StringComparison.Ordinal) ||
                 !string.Equals(
                     session.MessageContext.ServerUris.GetString(0), target.ServerUri, StringComparison.Ordinal) ||
-                m_registryIdentity != origin.RegistryNodeId)
+                m_registryIdentity != registryNodeId)
             {
                 throw new ServiceResultException(
                     StatusCodes.BadSecurityChecksFailed,
                     "The authorized Session does not match the pinned origin/locator.");
             }
 
-            NodeId registry = ResolveFederationNode(session, origin.RegistryNodeId);
+            NodeId registry = ResolveFederationNode(session, registryNodeId);
             NodeId resource = ResolveFederationNode(session, target.ResourceNodeId);
             await RequireObjectTypeAsync(session, typeCache, registry, ObjectTypeIds.RegistryType, cancellationToken)
                 .ConfigureAwait(false);
