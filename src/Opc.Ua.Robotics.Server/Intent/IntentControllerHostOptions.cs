@@ -1044,7 +1044,9 @@ namespace Opc.Ua.RobotIntent.Server
         /// Checks the graph and recovery edges after the step sequence has been validated.
         /// </summary>
         public static Check ValidateTransitions(
-            ArrayOf<MissionStepDataType> steps, ArrayOf<MissionTransitionDataType> transitions)
+            ArrayOf<MissionStepDataType> steps,
+            ArrayOf<MissionTransitionDataType> transitions,
+            out Dictionary<int, int> recoveryOwners)
         {
             var indices = new Dictionary<string, int>(steps.Count, StringComparer.Ordinal);
             for (int ii = 0; ii < steps.Count; ii++)
@@ -1052,7 +1054,7 @@ namespace Opc.Ua.RobotIntent.Server
                 indices.Add(steps[ii].StepId ?? string.Empty, ii);
             }
 
-            var recoveryOwners = new Dictionary<int, int>();
+            recoveryOwners = [];
             for (int ii = 0; ii < steps.Count; ii++)
             {
                 MissionStepDataType step = steps[ii];
@@ -1060,7 +1062,8 @@ namespace Opc.Ua.RobotIntent.Server
                 {
                     continue;
                 }
-                if (!indices.TryGetValue(step.FallbackStepId ?? string.Empty, out int target))
+                if (string.IsNullOrEmpty(step.FallbackStepId) ||
+                    !indices.TryGetValue(step.FallbackStepId, out int target))
                 {
                     return Check.Fail(
                         $"Step '{step.StepId}' declares {step.ErrorPolicy} but its " +
@@ -1069,6 +1072,11 @@ namespace Opc.Ua.RobotIntent.Server
                 if (!transitions.IsEmpty && target == 0)
                 {
                     return Check.Fail("The entry step cannot be a recovery target.");
+                }
+                if (transitions.IsEmpty && step.ErrorPolicy == ErrorPolicyEnum.Fallback && target < ii)
+                {
+                    return Check.Fail($"The continuation of recovery step '{step.FallbackStepId}' leads back " +
+                        $"to its owner '{step.StepId}'.");
                 }
                 if (steps[target].ErrorPolicy != ErrorPolicyEnum.Abort)
                 {
@@ -1176,6 +1184,18 @@ namespace Opc.Ua.RobotIntent.Server
             return visited == steps.Count
                 ? Check.Pass
                 : Check.Fail("Normal and recovery transitions must not form a cycle.");
+        }
+
+        /// <summary>
+        /// Finds the next ordinary step in sequence order, excluding dedicated recovery targets.
+        /// </summary>
+        public static int NextNormalIndex(int index, int count, Dictionary<int, int> recoveryOwners)
+        {
+            while (index < count && recoveryOwners.ContainsKey(index))
+            {
+                index++;
+            }
+            return index;
         }
 
         /// <summary>

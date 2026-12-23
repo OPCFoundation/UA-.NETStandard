@@ -876,7 +876,8 @@ namespace Opc.Ua.RobotIntent.Server
                     return MissionAdmission.Refused(IntentFailureEnum.ParameterInvalid,
                         ordering.Message ?? "The mission steps are not valid.");
                 }
-                Check graph = MissionRules.ValidateTransitions(mission.Steps, transitions);
+                Check graph = MissionRules.ValidateTransitions(mission.Steps, transitions,
+                    out Dictionary<int, int> recoveryOwners);
                 if (!graph.Ok)
                 {
                     return MissionAdmission.Refused(IntentFailureEnum.ParameterInvalid,
@@ -909,7 +910,10 @@ namespace Opc.Ua.RobotIntent.Server
                         intentIds.Message ?? "A step IntentId is invalid.");
                 }
 
-                if (mission.Steps[0]?.Intent is { BufferMode: not BufferModeEnum.Aborting } &&
+                int firstIndex = transitions.IsEmpty
+                    ? MissionRules.NextNormalIndex(0, mission.Steps.Count, recoveryOwners)
+                    : 0;
+                if (mission.Steps[firstIndex].Intent is { BufferMode: not BufferModeEnum.Aborting } &&
                     m_queue.Count >= m_options.MaxQueueDepth)
                 {
                     return MissionAdmission.Refused(IntentFailureEnum.QueueFull,
@@ -921,7 +925,10 @@ namespace Opc.Ua.RobotIntent.Server
                 {
                     MissionRules.SetStatus(mission.Steps, ii, ExecutionStateEnum.Accepted, NodeId.Null);
                 }
-                var entry = new MissionEntry(id, mission, Interlocked.Increment(ref m_nextId));
+                var entry = new MissionEntry(id, mission, Interlocked.Increment(ref m_nextId), recoveryOwners)
+                {
+                    NextIndex = firstIndex
+                };
                 m_missions[id] = entry;
                 CreateMissionNode(context, entry);
                 m_missionHistory.Add(entry.Node!.NodeId, entry);
@@ -1003,11 +1010,20 @@ namespace Opc.Ua.RobotIntent.Server
                         MissionUpdateResultEnum.Rejected,
                         "Changing the mission transition graph during a horizon update is not supported.");
                 }
-                Check graph = MissionRules.ValidateTransitions(steps, entry.Mission.Transitions);
+                Check graph = MissionRules.ValidateTransitions(steps, entry.Mission.Transitions,
+                    out Dictionary<int, int> recoveryOwners);
                 if (!graph.Ok)
                 {
                     return new MissionUpdateOutcome(MissionUpdateResultEnum.Rejected,
                         graph.Message ?? "The mission graph is not valid.");
+                }
+                for (int ii = 0; ii < released; ii++)
+                {
+                    if (entry.RecoveryOwners.ContainsKey(ii) != recoveryOwners.ContainsKey(ii))
+                    {
+                        return new MissionUpdateOutcome(MissionUpdateResultEnum.BaseConflict,
+                            $"The update would change the recovery role of released step '{steps[ii].StepId}'.");
+                    }
                 }
 
                 var horizon = new List<MissionStepDataType>(steps.Count - (int)released);
@@ -1067,10 +1083,29 @@ namespace Opc.Ua.RobotIntent.Server
                         intentIds.Message ?? "A horizon step IntentId is invalid.");
                 }
 
-                entry.ReplaceSteps(candidate, (int)released);
+                int resumeIndex = entry.NextIndex;
+                if (entry.State == ExecutionStateEnum.WaitingForRelease)
+                {
+                    if (entry.RecoveryTargetId is { } recoveryTargetId)
+                    {
+                        resumeIndex = MissionRules.IndexOfStep(candidate, recoveryTargetId);
+                        if (resumeIndex < 0)
+                        {
+                            return new MissionUpdateOutcome(MissionUpdateResultEnum.BaseConflict,
+                                $"The update would remove pending recovery step '{recoveryTargetId}'.");
+                        }
+                    }
+                    else if (!m_options.MissionBranchingSupported || entry.Mission.Transitions.IsEmpty)
+                    {
+                        resumeIndex = MissionRules.NextNormalIndex((int)released, steps.Count, recoveryOwners);
+                    }
+                }
+
+                entry.ReplaceSteps(candidate, (int)released, recoveryOwners);
                 entry.Mission.MissionUpdateId = missionUpdateId;
                 if (entry.State == ExecutionStateEnum.WaitingForRelease)
                 {
+                    entry.NextIndex = resumeIndex;
                     StartNextStepLocked(context, entry, sessionId);
                 }
                 else
@@ -2438,6 +2473,7 @@ namespace Opc.Ua.RobotIntent.Server
         /// </remarks>
         private MissionAdvanceResult AdvanceToNextStepLocked(ISystemContext context, MissionEntry mission)
         {
+            mission.RecoveryTargetId = null;
             ArrayOf<MissionTransitionDataType> transitions = mission.Mission.Transitions;
             bool graphed = m_options.MissionBranchingSupported &&
                 !transitions.IsNull &&
@@ -2484,7 +2520,8 @@ namespace Opc.Ua.RobotIntent.Server
             }
             else
             {
-                mission.NextIndex++;
+                mission.NextIndex = MissionRules.NextNormalIndex(
+                    mission.NextIndex + 1, mission.Mission.Steps.Count, mission.RecoveryOwners);
             }
             return StartNextStepLocked(context, mission, ControlOwner);
         }
@@ -2541,8 +2578,8 @@ namespace Opc.Ua.RobotIntent.Server
                     return;
                 case ErrorPolicyEnum.Fallback:
                 case ErrorPolicyEnum.Compensate:
-                    int target = MissionRules.IndexOfStep(
-                        mission.Mission.Steps, step?.FallbackStepId ?? string.Empty);
+                    string targetId = step?.FallbackStepId ?? string.Empty;
+                    int target = MissionRules.IndexOfStep(mission.Mission.Steps, targetId);
                     if (target < 0)
                     {
                         FinishMissionLocked(
@@ -2553,6 +2590,7 @@ namespace Opc.Ua.RobotIntent.Server
                     }
                     mission.RetriesUsed = 0;
                     mission.Compensating = policy == ErrorPolicyEnum.Compensate;
+                    mission.RecoveryTargetId = targetId;
                     mission.NextIndex = target;
                     StartNextStepLocked(context, mission, ControlOwner);
                     return;
@@ -3907,7 +3945,11 @@ namespace Opc.Ua.RobotIntent.Server
             public DateTime Expiry { get; set; } = DateTime.MinValue;
         }
 
-        private sealed class MissionEntry(string missionId, MissionDataType mission, long sequence)
+        private sealed class MissionEntry(
+            string missionId,
+            MissionDataType mission,
+            long sequence,
+            Dictionary<int, int> recoveryOwners)
         {
             public string MissionId { get; } = missionId;
             public string MissionNodeName { get; } = $"{missionId}-{Guid.NewGuid():N}";
@@ -3926,6 +3968,17 @@ namespace Opc.Ua.RobotIntent.Server
             public uint RetryLimit { get; set; }
 
             public bool Compensating { get; set; }
+
+            /// <summary>
+            /// The selected recovery target, retained by identifier while waiting for release.
+            /// </summary>
+            public string? RecoveryTargetId { get; set; }
+
+            /// <summary>
+            /// The index of the owning step for each dedicated recovery target index.
+            /// </summary>
+            public Dictionary<int, int> RecoveryOwners { get; private set; } = recoveryOwners;
+
             public string CurrentStepId { get; set; } = string.Empty;
             public string CurrentIntentId { get; set; } = string.Empty;
 
@@ -3969,7 +4022,10 @@ namespace Opc.Ua.RobotIntent.Server
                 return intentId;
             }
 
-            public void ReplaceSteps(ArrayOf<MissionStepDataType> steps, int preservedCount)
+            public void ReplaceSteps(
+                ArrayOf<MissionStepDataType> steps,
+                int preservedCount,
+                Dictionary<int, int> updatedRecoveryOwners)
             {
                 for (int ii = preservedCount; ii < Mission.Steps.Count; ii++)
                 {
@@ -3979,6 +4035,7 @@ namespace Opc.Ua.RobotIntent.Server
                 }
 
                 Mission.Steps = steps;
+                RecoveryOwners = updatedRecoveryOwners;
                 for (int ii = preservedCount; ii < steps.Count; ii++)
                 {
                     MissionStepDataType step = steps[ii];

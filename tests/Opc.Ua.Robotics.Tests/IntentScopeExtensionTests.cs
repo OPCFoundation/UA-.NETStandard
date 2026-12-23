@@ -1072,11 +1072,115 @@ namespace Opc.Ua.Robotics.Tests
             host.SubmitMission(m_context, null, new MissionDataType
             {
                 MissionId = "m1",
-                Steps = new[] { first, Step("s2", 2), Step("s3", 3) }
+                Steps = [first, Step("s2", 2), Step("s3", 3), Step("s4", 4)]
             });
 
-            await WaitAsync(() => m_executor.Started.Length >= 2).ConfigureAwait(false);
-            Assert.That(m_executor.Started.Take(2), Is.EqualTo(["s1", "s3"]));
+            await WaitAsync(() => MissionReached(ExecutionStateEnum.Succeeded)).ConfigureAwait(false);
+            Assert.That(m_executor.Started, Is.EqualTo(["s1", "s3", "s4"]));
+        }
+
+        [TestCase(ErrorPolicyEnum.Fallback)]
+        [TestCase(ErrorPolicyEnum.Compensate)]
+        public async Task SuccessfulSequentialMissionSkipsDedicatedRecovery(ErrorPolicyEnum policy)
+        {
+            using IntentControllerHost host = NewHost();
+            MissionStepDataType first = Step("s1", 1);
+            first.ErrorPolicy = policy;
+            first.FallbackStepId = "recovery";
+
+            MissionAdmission admission = host.SubmitMission(m_context, null, new MissionDataType
+            {
+                MissionId = "skip-unused-recovery",
+                Steps = [first, Step("recovery", 2), Step("s3", 3)]
+            });
+
+            Assert.That(admission.Accepted, Is.True, admission.Message);
+            await WaitAsync(() => MissionReached(ExecutionStateEnum.Succeeded)).ConfigureAwait(false);
+            Assert.That(m_executor.Started, Is.EqualTo(["s1", "s3"]));
+        }
+
+        [Test]
+        public void SequentialFallbackCannotLeadBackToItsOwner()
+        {
+            using IntentControllerHost host = NewHost();
+            MissionStepDataType owner = Step("owner", 3);
+            owner.ErrorPolicy = ErrorPolicyEnum.Fallback;
+            owner.FallbackStepId = "recovery";
+
+            MissionAdmission admission = host.SubmitMission(m_context, null, new MissionDataType
+            {
+                MissionId = "cyclic-fallback",
+                Steps = [Step("s1", 1), Step("recovery", 2), owner, Step("s4", 4)]
+            });
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(admission.Accepted, Is.False);
+                Assert.That(admission.Failure, Is.EqualTo(IntentFailureEnum.ParameterInvalid));
+                Assert.That(admission.Operation.IsNull, Is.True);
+            });
+        }
+
+        [Test]
+        public async Task HorizonReleaseUsesThePendingRecoveryStepIdentity()
+        {
+            IntentControllerHostOptions options = Options();
+            options.MissionHorizonSupported = true;
+            using IntentControllerHost host = NewHost(options);
+            m_executor.FailFirst = true;
+            MissionStepDataType first = Step("s1", 1);
+            first.ErrorPolicy = ErrorPolicyEnum.Fallback;
+            first.FallbackStepId = "recovery";
+            MissionStepDataType pending = Step("recovery", 3);
+            pending.Released = false;
+            MissionAdmission admission = host.SubmitMission(m_context, null, new MissionDataType
+            {
+                MissionId = "move-recovery",
+                Steps = [first, pending]
+            });
+
+            Assert.That(admission.Accepted, Is.True, admission.Message);
+            await WaitAsync(() => MissionReached(ExecutionStateEnum.WaitingForRelease)).ConfigureAwait(false);
+            MissionStepDataType replacement = Step("s2", 2);
+            replacement.ErrorPolicy = ErrorPolicyEnum.Compensate;
+            replacement.FallbackStepId = "unused-recovery";
+            MissionUpdateOutcome update = host.UpdateMission(m_context, null, admission.MissionId, 1,
+                [first, replacement, Step("recovery", 3), Step("unused-recovery", 4), Step("s5", 5)]);
+
+            Assert.That(update.Result, Is.EqualTo(MissionUpdateResultEnum.Accepted), update.Message);
+            await WaitAsync(() => MissionReached(ExecutionStateEnum.Succeeded)).ConfigureAwait(false);
+            Assert.That(m_executor.Started, Is.EqualTo(["s1", "recovery", "s5"]));
+        }
+
+        [Test]
+        public async Task HorizonCannotTurnAReleasedOrdinaryStepIntoRecovery()
+        {
+            IntentControllerHostOptions options = Options();
+            options.MissionHorizonSupported = true;
+            using IntentControllerHost host = NewHost(options);
+            MissionStepDataType first = Step("s1", 1);
+            MissionStepDataType pending = Step("s2", 2);
+            pending.Released = false;
+            MissionAdmission admission = host.SubmitMission(m_context, null, new MissionDataType
+            {
+                MissionId = "protected-recovery-role",
+                Steps = [first, pending]
+            });
+
+            Assert.That(admission.Accepted, Is.True, admission.Message);
+            await WaitAsync(() => MissionReached(ExecutionStateEnum.WaitingForRelease)).ConfigureAwait(false);
+            MissionStepDataType replacement = Step("s2", 2);
+            replacement.ErrorPolicy = ErrorPolicyEnum.Compensate;
+            replacement.FallbackStepId = "s1";
+            MissionUpdateOutcome update = host.UpdateMission(m_context, null, admission.MissionId, 1,
+                [first, replacement]);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(update.Result, Is.EqualTo(MissionUpdateResultEnum.BaseConflict));
+                Assert.That(m_executor.Started, Is.EqualTo(["s1"]));
+                Assert.That(MissionReached(ExecutionStateEnum.WaitingForRelease), Is.True);
+            });
         }
 
         [Test]
