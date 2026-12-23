@@ -1200,7 +1200,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 m_terminal = CreateOwner("urn:tests:terminal-events", failure, StatusCodes.Good);
                 if (throws)
                 {
-                    m_terminal.As<IAllEventsSubscriptionAsyncNodeManager>().Setup(value => value.SubscribeToAllEventsAsync(
+                    m_terminal.EventCalls().Setup(value => value.SubscribeToAllEventsAsync(
                             It.IsAny<OperationContext>(), 1, It.IsAny<IEventMonitoredItem>(), false,
                             It.IsAny<AllEventsBinding?>(),
                             It.IsAny<CancellationToken>()))
@@ -1292,9 +1292,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 IMonitoredItem first = Item;
                 await CreateAsync().ConfigureAwait(false);
                 IMonitoredItem second = Item;
-                Moq.Language.Flow.ISetup<IAllEventsSubscriptionAsyncNodeManager, ValueTask<ServiceResult>> failing =
+                Moq.Language.Flow.ISetup<IEventItemCalls, ValueTask<ServiceResult>> failing =
                     m_terminal
-                    .As<IAllEventsSubscriptionAsyncNodeManager>()
+                    .EventCalls()
                     .Setup(value => value.SubscribeToAllEventsAsync(
                     It.IsAny<OperationContext>(), 1,
                     It.Is<IEventMonitoredItem>(item => item.Id == first.Id), false,
@@ -1310,7 +1310,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 }
                 foreach (Mock<IAsyncNodeManager> owner in new[] { m_supported, m_unsupported, m_terminal })
                 {
-                    owner.Invocations.Clear();
+                    owner.EventCalls().Invocations.Clear();
                 }
                 var filter = new EventFilter
                 {
@@ -1381,7 +1381,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 foreach (Mock<IAsyncNodeManager> owner in new[] { m_supported, m_unsupported, m_terminal })
                 {
-                    owner.As<IAllEventsSubscriptionAsyncNodeManager>().Verify(value => value.SubscribeToAllEventsAsync(
+                    owner.EventCalls().Verify(value => value.SubscribeToAllEventsAsync(
                         It.IsAny<OperationContext>(), 1, It.IsAny<IEventMonitoredItem>(), unsubscribe,
                         It.IsAny<AllEventsBinding?>(),
                         CancellationToken.None), Times.Exactly(count));
@@ -1398,14 +1398,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
             private static Mock<IAsyncNodeManager> CreateOwner(string uri, StatusCode subscribe, StatusCode unsubscribe)
             {
                 var owner = new Mock<IAsyncNodeManager>();
-                owner.As<IAllEventsSubscriptionAsyncNodeManager>();
+                owner.EventCalls();
                 owner.SetupGet(value => value.NamespaceUris).Returns([uri]);
-                owner.As<IAllEventsSubscriptionAsyncNodeManager>().Setup(value => value.SubscribeToAllEventsAsync(
+                owner.EventCalls().Setup(value => value.SubscribeToAllEventsAsync(
                         It.IsAny<OperationContext>(), 1, It.IsAny<IEventMonitoredItem>(), false,
                         It.IsAny<AllEventsBinding?>(),
                         It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<ServiceResult>(new ServiceResult(subscribe)));
-                owner.As<IAllEventsSubscriptionAsyncNodeManager>().Setup(value => value.SubscribeToAllEventsAsync(
+                owner.EventCalls().Setup(value => value.SubscribeToAllEventsAsync(
                         It.IsAny<OperationContext>(), 1, It.IsAny<IEventMonitoredItem>(), true,
                         It.IsAny<AllEventsBinding?>(),
                         It.IsAny<CancellationToken>()))

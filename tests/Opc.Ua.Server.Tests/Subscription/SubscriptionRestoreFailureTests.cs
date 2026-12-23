@@ -914,7 +914,7 @@ namespace Opc.Ua.Server.Tests
                 m_mock.Setup(value => value.GetManagerHandleAsync(SourceId, It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<NodeHandle?>(new NodeHandle(source.NodeId, source)));
                 m_mock
-                    .Setup(value => value.SubscribeToEventsAsync(
+                    .EventCalls().Setup(value => value.SubscribeToEventsAsync(
                         It.IsAny<OperationContext>(),
                         It.IsAny<NodeHandle>(),
                         It.IsAny<uint>(),

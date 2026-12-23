@@ -28,7 +28,6 @@ namespace Opc.Ua.Server
     /// </remarks>
     public partial class AsyncCustomNodeManager :
         IAsyncNodeManager,
-        IAllEventsSubscriptionAsyncNodeManager,
         IDisposable,
         IAsyncDisposable,
         ILocalAddressSpaceSource,
@@ -9039,6 +9038,54 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Subscribes or unsubscribes monitored items to events of notifiers of this node manager, or of all
+        /// its event sources.
+        /// </summary>
+        /// <remarks>
+        /// Calls the per-item <c>SubscribeToEventsAsync</c> or <c>SubscribeToAllEventsAsync</c> for every
+        /// operation; override those to change how an item is subscribed.
+        /// </remarks>
+        /// <param name="context">The operation context.</param>
+        /// <param name="operations">The changes for this node manager.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        public virtual async ValueTask SubscribeToEventsAsync(
+            OperationContext context,
+            ReadOnlyMemory<EventSubscriptionOperation> operations,
+            CancellationToken cancellationToken = default)
+        {
+            for (int ii = 0; ii < operations.Length; ii++)
+            {
+                EventSubscriptionOperation operation = operations.Span[ii];
+                try
+                {
+                    operation.SetError(operation.Handle is { } handle
+                        ? await SubscribeToEventsAsync(
+                            context,
+                            handle,
+                            operation.SubscriptionId,
+                            operation.MonitoredItem,
+                            operation.Unsubscribe,
+                            cancellationToken).ConfigureAwait(false)
+                        : await SubscribeToAllEventsAsync(
+                            context,
+                            operation.SubscriptionId,
+                            operation.MonitoredItem,
+                            operation.Unsubscribe,
+                            operation.Binding,
+                            cancellationToken).ConfigureAwait(false));
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException)
+                {
+                    operation.SetException(exception);
+                }
+            }
+        }
+
+        /// <summary>
         /// Subscribes or unsubscribes to events produced by the specified source.
         /// </summary>
         /// <remarks>
@@ -9682,25 +9729,24 @@ namespace Opc.Ua.Server
         /// Tells the node manager to refresh any conditions associated with the specified monitored items.
         /// </summary>
         /// <remarks>
-        /// This method is called when the condition refresh method is called for a subscription.
+        /// This method is called when the condition refresh method is called for a subscription, with the
+        /// items this node manager reports events to.
         /// The node manager must create a refresh event for each condition monitored by the subscription.
         /// </remarks>
-        public virtual async ValueTask<ServiceResult> ConditionRefreshAsync(
+        /// <param name="context">The operation context.</param>
+        /// <param name="operations">The monitored items to refresh.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        public virtual async ValueTask ConditionRefreshAsync(
             OperationContext context,
-            IList<IEventMonitoredItem> monitoredItems,
+            ReadOnlyMemory<ConditionRefreshOperation> operations,
             CancellationToken cancellationToken = default)
         {
             ServerSystemContext systemContext = GetOperationSystemContext(context);
 
-            for (int ii = 0; ii < monitoredItems.Count; ii++)
+            for (int ii = 0; ii < operations.Length; ii++)
             {
-                // the IEventMonitoredItem should always be MonitoredItems since they are created by the MasterNodeManager.
-                IEventMonitoredItem monitoredItem = monitoredItems[ii];
-
-                if (monitoredItem == null)
-                {
-                    continue;
-                }
+                ConditionRefreshOperation operation = operations.Span[ii];
+                IEventMonitoredItem monitoredItem = operation.MonitoredItem;
 
                 // each node to refresh with the registration of the item on it.
                 var nodesToRefresh = new List<(NodeState Node, MonitoredNode2? Notifier)>();
@@ -9709,7 +9755,7 @@ namespace Opc.Ua.Server
                 using (await AcquireSemaphoreAsync(m_monitoredItemSemaphore, cancellationToken).ConfigureAwait(false))
                 {
                     // check for server subscription.
-                    if (monitoredItem.NodeId == ObjectIds.Server)
+                    if (operation.IsAllEvents)
                     {
                         foreach (NodeState root in RootNotifiers.Values)
                         {
@@ -9725,7 +9771,7 @@ namespace Opc.Ua.Server
                         }
 
                         // get the refresh events.
-                        if (monitoredItem.ManagerHandle is { } handle)
+                        if (operation.Handle is { } handle)
                         {
                             nodesToRefresh.Add((handle.Node, FindRefreshNotifier(handle.Node, monitoredItem)));
                         }
@@ -9756,9 +9802,6 @@ namespace Opc.Ua.Server
                     }
                 }
             }
-
-            // all done.
-            return ServiceResult.Good;
         }
 
         /// <summary>

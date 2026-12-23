@@ -138,6 +138,63 @@ namespace Opc.Ua.Server.TestFramework
         }
 
         /// <summary>
+        /// Refreshes the conditions of the monitored items with the node manager.
+        /// </summary>
+        public static async ValueTask<ServiceResult> ConditionRefreshAsync(
+            this IAsyncNodeManager manager,
+            OperationContext context,
+            IList<IEventMonitoredItem> monitoredItems,
+            CancellationToken cancellationToken = default)
+        {
+            var operations = new ConditionRefreshOperation[monitoredItems.Count];
+            for (int ii = 0; ii < operations.Length; ii++)
+            {
+                operations[ii] = new ConditionRefreshOperation(monitoredItems[ii]);
+            }
+            await manager.ConditionRefreshAsync(context, operations, cancellationToken).ConfigureAwait(false);
+            return ServiceResult.Good;
+        }
+
+        /// <summary>
+        /// Subscribes a monitored item to the events of a notifier of the node manager, or releases it.
+        /// </summary>
+        public static async ValueTask<ServiceResult> SubscribeToEventsAsync(
+            this IAsyncNodeManager manager,
+            OperationContext context,
+            NodeHandle sourceId,
+            uint subscriptionId,
+            IEventMonitoredItem monitoredItem,
+            bool unsubscribe,
+            CancellationToken cancellationToken = default)
+        {
+            var change = new EventSubscriptionChange(
+                0, manager, sourceId, subscriptionId, monitoredItem, unsubscribe);
+            await manager.SubscribeToEventsAsync(
+                context, new EventSubscriptionOperation[] { new(change) }, cancellationToken).ConfigureAwait(false);
+            if (change.Exception != null)
+            {
+                throw change.Exception;
+            }
+            return change.Result;
+        }
+
+        /// <summary>
+        /// Subscribes a monitored item to all event sources of the node manager, or releases it.
+        /// </summary>
+        public static ValueTask<ServiceResult> SubscribeToAllEventsAsync(
+            this IAsyncNodeManager manager,
+            OperationContext context,
+            uint subscriptionId,
+            IEventMonitoredItem monitoredItem,
+            bool unsubscribe,
+            AllEventsBinding? binding,
+            CancellationToken cancellationToken = default)
+        {
+            return EventSubscriptionChange.ChangeAllEventsAsync(
+                manager, context, subscriptionId, monitoredItem, unsubscribe, binding, cancellationToken);
+        }
+
+        /// <summary>
         /// Writes the nodes with the node manager.
         /// </summary>
         public static async ValueTask WriteAsync(

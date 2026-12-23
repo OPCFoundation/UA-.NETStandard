@@ -6,6 +6,7 @@ using System.Buffers;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -2001,49 +2002,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Routes condition refresh requests to the node managers serving the event monitored items.
-        /// </summary>
-        internal async ValueTask ConditionRefreshAsync(
-            OperationContext context,
-            IList<IEventMonitoredItem> monitoredItems,
-            CancellationToken cancellationToken = default)
-        {
-            using RequestExecutionState.RoutingScope requestRouting = CaptureRouting(context);
-            IAsyncNodeManager[] activeNodeManagers = [.. GetRouting(context).VisibleNodeManagers];
-            NotificationDispatchLease[] dispatches =
-                m_eventSources.GetConditionRefreshDispatches(
-                    activeNodeManagers,
-                    monitoredItems);
-            try
-            {
-                foreach (NotificationDispatchLease dispatch in dispatches)
-                {
-                    try
-                    {
-                        await dispatch.NodeManager
-                            .ConditionRefreshAsync(
-                                context,
-                                dispatch.CreateRefreshTargets(context),
-                                cancellationToken)
-                            .ConfigureAwait(false);
-                    }
-                    catch (Exception e)
-                    {
-                        m_logger.ErrorCallingConditionRefreshAsyncOnAsyncNodeManager(e);
-                    }
-                    finally
-                    {
-                        dispatch.Dispose();
-                    }
-                }
-            }
-            finally
-            {
-                NodeManagerEventSources.DisposeNotificationDispatches(dispatches);
-            }
-        }
-
-        /// <summary>
         /// Validates and dispatches monitored-item creation, collecting created items and filter results.
         /// </summary>
         internal async ValueTask CreateMonitoredItemsAsync(
@@ -2417,6 +2375,60 @@ namespace Opc.Ua.Server
             MonitoredItemIdFactory monitoredItemIdFactory,
             CancellationToken cancellationToken = default)
         {
+            // the items of single notifiers, which their owners subscribe in one call each.
+            var pending = new List<EventSubscriptionChange>();
+            try
+            {
+                await CreateEventMonitoredItemsAsync(
+                    context,
+                    subscriptionId,
+                    publishingInterval,
+                    timestampsToReturn,
+                    itemsToCreate,
+                    done,
+                    errors,
+                    filterResults,
+                    monitoredItems,
+                    createDurable,
+                    monitoredItemIdFactory,
+                    pending,
+                    cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                // nothing subscribed these items yet.
+                foreach (EventSubscriptionChange change in pending)
+                {
+                    Server.EventManager.DeleteMonitoredItem(change.MonitoredItem.Id);
+                    change.MonitoredItem.Dispose();
+                }
+                throw;
+            }
+
+            await SubscribeCreatedNotifierItemsAsync(context, pending, errors, monitoredItems, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Validates and creates the event monitored items of a request. Items on the Server
+        /// object are subscribed at once, after the notifier items before them; the other items
+        /// of single notifiers are left in <paramref name="pending"/>.
+        /// </summary>
+        private async ValueTask CreateEventMonitoredItemsAsync(
+            OperationContext context,
+            uint subscriptionId,
+            double publishingInterval,
+            TimestampsToReturn timestampsToReturn,
+            ArrayOf<MonitoredItemCreateRequest> itemsToCreate,
+            bool[] done,
+            IList<ServiceResult> errors,
+            IList<MonitoringFilterResult> filterResults,
+            IList<IMonitoredItem> monitoredItems,
+            bool createDurable,
+            MonitoredItemIdFactory monitoredItemIdFactory,
+            List<EventSubscriptionChange> pending,
+            CancellationToken cancellationToken)
+        {
             for (int ii = 0; ii < itemsToCreate.Count; ii++)
             {
                 MonitoredItemCreateRequest itemToCreate = itemsToCreate[ii];
@@ -2537,6 +2549,16 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
+                    if (pending.Count > 0 && itemToCreate.ItemToMonitor.NodeId == ObjectIds.Server)
+                    {
+                        // an all-events item reaches the event sources of the notifiers before it: those
+                        // items take effect first, so that its failure cannot affect them.
+                        List<EventSubscriptionChange> preceding = [.. pending];
+                        pending.Clear();
+                        await SubscribeCreatedNotifierItemsAsync(
+                            context, preceding, errors, monitoredItems, cancellationToken).ConfigureAwait(false);
+                    }
+
                     IEventMonitoredItem monitoredItem = Server.EventManager.CreateMonitoredItem(
                         context,
                         nodeManager,
@@ -2549,14 +2571,18 @@ namespace Opc.Ua.Server
                         filter,
                         createDurable);
 
-                    ArrayOf<IAsyncNodeManager> eventManagers = monitoredItem.MonitoringAllEvents
-                        ? [.. m_nodeManagers.Revision.VisibleNodeManagers]
-                        : [nodeManager];
-                    ServiceResult error = await SubscribeCreatedEventMonitoredItemAsync(
+                    if (!monitoredItem.MonitoringAllEvents)
+                    {
+                        pending.Add(new EventSubscriptionChange(
+                            ii, nodeManager, handle, subscriptionId, monitoredItem, unsubscribe: false));
+                        continue;
+                    }
+
+                    ServiceResult error = await SubscribeCreatedAllEventsItemAsync(
                         context,
                         subscriptionId,
                         monitoredItem,
-                        eventManagers,
+                        [.. m_nodeManagers.Revision.VisibleNodeManagers],
                         cancellationToken).ConfigureAwait(false);
                     if (ServiceResult.IsBad(error))
                     {
@@ -2569,7 +2595,11 @@ namespace Opc.Ua.Server
             }
         }
 
-        private async ValueTask<ServiceResult> SubscribeCreatedEventMonitoredItemAsync(
+        /// <summary>
+        /// Subscribes a new monitored item to the events of every node manager, and releases it
+        /// again when one of them fails.
+        /// </summary>
+        private async ValueTask<ServiceResult> SubscribeCreatedAllEventsItemAsync(
             OperationContext context,
             uint subscriptionId,
             IEventMonitoredItem monitoredItem,
@@ -2588,8 +2618,7 @@ namespace Opc.Ua.Server
                         refreshExisting: false)
                         .ConfigureAwait(false) ??
                         ServiceResult.Good;
-                    if (monitoredItem.MonitoringAllEvents &&
-                        error.StatusCode == StatusCodes.BadNotSupported)
+                    if (error.StatusCode == StatusCodes.BadNotSupported)
                     {
                         error = ServiceResult.Good;
                         continue;
@@ -2607,14 +2636,7 @@ namespace Opc.Ua.Server
                     m_logger.NodeManagerThrewAnExceptionSubscribingToAll(
                         exception, eventManagers[lastAttempted].GetType().Name);
                 }
-                error = exception is ServiceResultException serviceFailure
-                    ? new ServiceResult(serviceFailure)
-                    : ServiceResult.Create(
-                        exception,
-                        exception is OperationCanceledException
-                            ? StatusCodes.BadRequestCancelledByClient
-                            : StatusCodes.BadUnexpectedError,
-                        "Event source startup failed.");
+                error = CreateEventStartupFailure(exception);
             }
             if (!ServiceResult.IsBad(error))
             {
@@ -2628,20 +2650,17 @@ namespace Opc.Ua.Server
             {
                 compensationManagers.Add(eventManagers[ii]);
             }
-            if (monitoredItem.MonitoringAllEvents)
+            // A suspended callback can publish new owners that also observe this provisional event item.
+            foreach (IAsyncNodeManager manager in m_nodeManagers)
             {
-                // A suspended callback can publish new owners that also observe this provisional event item.
-                foreach (IAsyncNodeManager manager in m_nodeManagers)
+                bool captured = false;
+                for (int ii = 0; ii < eventManagers.Count; ii++)
                 {
-                    bool captured = false;
-                    for (int ii = 0; ii < eventManagers.Count; ii++)
-                    {
-                        captured |= ReferenceEquals(manager, eventManagers[ii]);
-                    }
-                    if (!captured)
-                    {
-                        compensationManagers.Add(manager);
-                    }
+                    captured |= ReferenceEquals(manager, eventManagers[ii]);
+                }
+                if (!captured)
+                {
+                    compensationManagers.Add(manager);
                 }
             }
             Server.EventManager.DeleteMonitoredItem(monitoredItem.Id);
@@ -2660,10 +2679,8 @@ namespace Opc.Ua.Server
                             true,
                             CancellationToken.None)
                             .ConfigureAwait(false);
-                        if (ServiceResult.IsBad(result) &&
-                            result.StatusCode != StatusCodes.BadNodeIdUnknown &&
-                            result.StatusCode != StatusCodes.BadMonitoredItemIdInvalid &&
-                            !(monitoredItem.MonitoringAllEvents && result.StatusCode == StatusCodes.BadNotSupported))
+                        if (IsEventReleaseFailure(result) &&
+                            result.StatusCode != StatusCodes.BadNotSupported)
                         {
                             compensationFailures.Add(new ServiceResultException(result));
                         }
@@ -2680,11 +2697,7 @@ namespace Opc.Ua.Server
             }
             if (compensationFailures.Count > 0)
             {
-                compensationFailures.Insert(0, new ServiceResultException(error));
-                return ServiceResult.Create(
-                    new AggregateException(compensationFailures),
-                    StatusCodes.BadUnexpectedError,
-                    "Event subscription creation and compensation both failed.");
+                return CreateEventCompensationFailure(error, compensationFailures);
             }
             if (error.StatusCode == StatusCodes.BadRequestCancelledByClient)
             {
@@ -2707,6 +2720,9 @@ namespace Opc.Ua.Server
                 .ConfigureAwait(false);
         }
 
+        /// <summary>
+        /// Changes the all-events subscription of one manager through the generation binding records.
+        /// </summary>
         private ValueTask<ServiceResult> SetEventSubscriptionAsync(
             IAsyncNodeManager nodeManager,
             OperationContext context,
@@ -2716,16 +2732,6 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken,
             bool refreshExisting = true)
         {
-            if (!monitoredItem.MonitoringAllEvents)
-            {
-                if (monitoredItem.ManagerHandle is not { } handle)
-                {
-                    return new ValueTask<ServiceResult>(
-                        unsubscribe ? ServiceResult.Good : StatusCodes.BadNodeIdUnknown);
-                }
-                return nodeManager.SubscribeToEventsAsync(
-                    context, handle, subscriptionId, monitoredItem, unsubscribe, cancellationToken);
-            }
             if (!m_nodeManagers.Revision.TryGetGeneration(nodeManager, out NodeManagerGeneration? generation))
             {
                 if (!unsubscribe || !m_nodeManagers.Generations.TryGet(nodeManager, out generation))
@@ -2745,7 +2751,7 @@ namespace Opc.Ua.Server
                 return m_eventSources.GenerationReconciler.ChangeAllEventsSubscriptionAsync(
                     generation!,
                     monitoredItem,
-                    (remove, binding, ct) => AllEventsSubscriptionDispatch.SubscribeToAllEventsAsync(
+                    (remove, binding, ct) => EventSubscriptionChange.ChangeAllEventsAsync(
                         nodeManager, context, subscriptionId, monitoredItem, remove, binding, ct),
                     unsubscribe: true,
                     cancellationToken);
@@ -2781,7 +2787,7 @@ namespace Opc.Ua.Server
                 return await m_eventSources.GenerationReconciler.ChangeAllEventsSubscriptionAsync(
                     generation,
                     monitoredItem,
-                    (remove, binding, ct) => AllEventsSubscriptionDispatch.SubscribeToAllEventsAsync(
+                    (remove, binding, ct) => EventSubscriptionChange.ChangeAllEventsAsync(
                         generation.NodeManager, context, subscriptionId, monitoredItem, remove, binding, ct),
                     unsubscribe: false,
                     cancellationToken,
@@ -2975,17 +2981,19 @@ namespace Opc.Ua.Server
                     // only subscribe to the node manager that owns the node.
                     else
                     {
+                        // every item has the context of its own user, so the items are not
+                        // passed to their owner in one call.
                         using var eventContext = new OperationContext(monitoredItem);
-                        ServiceResult error = await nodeManager!.SubscribeToEventsAsync(
-                                eventContext,
-                                handle,
-                                monitoredItem.SubscriptionId,
-                                monitoredItem,
-                                false,
-                                cancellationToken)
+                        var change = new EventSubscriptionChange(
+                            ii, nodeManager!, handle, monitoredItem.SubscriptionId, monitoredItem, unsubscribe: false);
+                        await ChangeEventSubscriptionsAsync(eventContext, [change], cancellationToken)
                             .ConfigureAwait(false);
+                        if (change.Exception != null)
+                        {
+                            ExceptionDispatchInfo.Capture(change.Exception).Throw();
+                        }
 
-                        if (ServiceResult.IsBad(error))
+                        if (ServiceResult.IsBad(change.Result))
                         {
                             // The subscription does not take the item, so nothing
                             // else releases it and its queues.
@@ -3151,6 +3159,8 @@ namespace Opc.Ua.Server
             IList<MonitoringFilterResult> filterResults,
             CancellationToken cancellationToken = default)
         {
+            // the items of single notifiers, which their owners subscribe in one call each.
+            var pending = new List<EventSubscriptionChange>();
             for (int ii = 0; ii < itemsToModify.Count; ii++)
             {
                 if (done[ii])
@@ -3232,7 +3242,7 @@ namespace Opc.Ua.Server
                             ServiceResult ownerResult = await DispatchEventSubscriptionAsync(
                                 dispatch.NodeManager,
                                 monitoredItem,
-                                (unsubscribe, binding, ct) => AllEventsSubscriptionDispatch.SubscribeToAllEventsAsync(
+                                (unsubscribe, binding, ct) => EventSubscriptionChange.ChangeAllEventsAsync(
                                     dispatch.NodeManager,
                                     context,
                                     monitoredItem.SubscriptionId,
@@ -3240,7 +3250,6 @@ namespace Opc.Ua.Server
                                     unsubscribe,
                                     binding,
                                     ct),
-                                allEvents: true,
                                 unsubscribe: false,
                                 cancellationToken).ConfigureAwait(false);
                             if (ServiceResult.IsBad(ownerResult) && ServiceResult.IsGood(subscriptionResult))
@@ -3259,26 +3268,30 @@ namespace Opc.Ua.Server
                 {
                     if (monitoredItem.NodeManager is { } owner && monitoredItem.ManagerHandle is { } handle)
                     {
-                        subscriptionResult = await DispatchEventSubscriptionAsync(
-                            owner,
-                            monitoredItem,
-                            (unsubscribe, _, ct) => owner.SubscribeToEventsAsync(
-                                context, handle, monitoredItem.SubscriptionId, monitoredItem, unsubscribe, ct),
-                            allEvents: false,
-                            unsubscribe: false,
-                            cancellationToken).ConfigureAwait(false);
+                        pending.Add(new EventSubscriptionChange(
+                            ii, owner, handle, monitoredItem.SubscriptionId, monitoredItem, unsubscribe: false));
+                        continue;
                     }
-                    else
-                    {
-                        subscriptionResult = StatusCodes.BadNodeIdUnknown;
-                    }
+                    subscriptionResult = StatusCodes.BadNodeIdUnknown;
                 }
 
+                CommitModification(ii, monitoredItem, subscriptionResult);
+            }
+
+            await ChangeEventSubscriptionsAsync(context, pending, cancellationToken).ConfigureAwait(false);
+            foreach (EventSubscriptionChange change in pending)
+            {
+                CommitModification(
+                    change.Index, change.MonitoredItem, GetEventSubscriptionResult(change, cancellationToken));
+            }
+
+            void CommitModification(int ii, IEventMonitoredItem monitoredItem, ServiceResult subscriptionResult)
+            {
                 if (ServiceResult.IsBad(subscriptionResult))
                 {
                     errors[ii] = subscriptionResult;
                     filterResults[ii] = null!;
-                    continue;
+                    return;
                 }
 
                 // a node manager may complete after the request was cancelled: the item then
@@ -3286,16 +3299,18 @@ namespace Opc.Ua.Server
                 cancellationToken.ThrowIfCancellationRequested();
 
                 // commit the new parameters.
+                MonitoredItemModifyRequest itemToModify = itemsToModify[ii];
+                itemToModify.RequestedParameters.Filter.TryGetValue(out EventFilter? filter);
                 try
                 {
                     Server.EventManager.ModifyMonitoredItem(
-                        context, monitoredItem, timestampsToReturn, itemToModify, filter);
+                        context, monitoredItem, timestampsToReturn, itemToModify, filter!);
                 }
                 catch (Exception failure) when (failure is not OutOfMemoryException)
                 {
                     errors[ii] = GetMonitoredItemDispatchFailure(monitoredItem.NodeManager, failure);
                     filterResults[ii] = null!;
-                    continue;
+                    return;
                 }
 
                 errors[ii] = subscriptionResult;
@@ -3607,7 +3622,13 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default)
         {
             bool retiredGenerationDrained = false;
-            for (int ii = 0; ii < monitoredItems.Count; ii++)
+
+            // the withdrawn items of single notifiers, which their owners release in one call each.
+            var pending = new List<EventSubscriptionChange>();
+
+            // A cancellation ends the withdrawal of further items; the withdrawn ones are released
+            // before it propagates.
+            for (int ii = 0; ii < monitoredItems.Count && !cancellationToken.IsCancellationRequested; ii++)
             {
                 if (done[ii])
                 {
@@ -3626,7 +3647,6 @@ namespace Opc.Ua.Server
                 done[ii] = true;
                 ServiceResult result = ServiceResult.Good;
 
-                cancellationToken.ThrowIfCancellationRequested();
                 // Once withdrawn, finish the release sweep even if the caller cancels during a callback.
                 // A nested publication must not bind an item whose unsubscribe callbacks have already started.
                 Server.EventManager.DeleteMonitoredItem(monitoredItem.Id);
@@ -3642,7 +3662,7 @@ namespace Opc.Ua.Server
                             ServiceResult unsubscribe = await DispatchEventSubscriptionAsync(
                                 dispatch.NodeManager,
                                 monitoredItem,
-                                (remove, binding, ct) => AllEventsSubscriptionDispatch.SubscribeToAllEventsAsync(
+                                (remove, binding, ct) => EventSubscriptionChange.ChangeAllEventsAsync(
                                     dispatch.NodeManager,
                                     context,
                                     subscriptionId,
@@ -3650,7 +3670,6 @@ namespace Opc.Ua.Server
                                     remove,
                                     binding,
                                     ct),
-                                allEvents: true,
                                 unsubscribe: true,
                                 CancellationToken.None)
                                 .ConfigureAwait(false);
@@ -3678,14 +3697,8 @@ namespace Opc.Ua.Server
                     // only unsubscribe to the node manager that owns the node.
                     else if (owningNodeManager is not null && sourceHandle is not null)
                     {
-                        result = await DispatchEventSubscriptionAsync(
-                            owningNodeManager,
-                            monitoredItem,
-                            (unsubscribe, _, ct) => owningNodeManager.SubscribeToEventsAsync(
-                                context, sourceHandle, subscriptionId, monitoredItem, unsubscribe, ct),
-                            allEvents: false,
-                            unsubscribe: true,
-                            CancellationToken.None).ConfigureAwait(false);
+                        pending.Add(new EventSubscriptionChange(
+                            ii, owningNodeManager, sourceHandle, subscriptionId, monitoredItem, unsubscribe: true));
                     }
 
                     retiredGenerationDrained |= owningNodeManager is not null &&
@@ -3701,6 +3714,12 @@ namespace Opc.Ua.Server
                         NodeManagerEventSources.DisposeNotificationDispatches(dispatches);
                     }
                 }
+            }
+
+            await ChangeEventSubscriptionsAsync(context, pending, CancellationToken.None).ConfigureAwait(false);
+            foreach (EventSubscriptionChange change in pending)
+            {
+                errors[change.Index] = GetEventSubscriptionResult(change, CancellationToken.None);
             }
 
             if (retiredGenerationDrained)
@@ -4794,13 +4813,13 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Changes event subscriptions through an owner, reporting failures while preserving request cancellation.
+        /// Changes an all-events subscription through an owner, reporting failures while preserving request
+        /// cancellation.
         /// </summary>
         private async ValueTask<ServiceResult> DispatchEventSubscriptionAsync(
             IAsyncNodeManager owner,
             IEventMonitoredItem monitoredItem,
             Func<bool, AllEventsBinding?, CancellationToken, ValueTask<ServiceResult>> operation,
-            bool allEvents,
             bool unsubscribe,
             CancellationToken cancellationToken)
         {
@@ -4808,7 +4827,7 @@ namespace Opc.Ua.Server
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 ServiceResult result;
-                if (allEvents && m_nodeManagers.Revision.TryGetGeneration(owner, out NodeManagerGeneration? generation))
+                if (m_nodeManagers.Revision.TryGetGeneration(owner, out NodeManagerGeneration? generation))
                 {
                     result = await m_eventSources.GenerationReconciler.ChangeAllEventsSubscriptionAsync(
                         generation!,
@@ -4822,7 +4841,7 @@ namespace Opc.Ua.Server
                 {
                     result = await operation(unsubscribe, null, cancellationToken).ConfigureAwait(false) ?? ServiceResult.Good;
                 }
-                if (allEvents && result.StatusCode == StatusCodes.BadNotSupported)
+                if (result.StatusCode == StatusCodes.BadNotSupported)
                 {
                     return ServiceResult.Good;
                 }
@@ -4860,7 +4879,7 @@ namespace Opc.Ua.Server
                 ServiceResult result = await m_eventSources.GenerationReconciler.ChangeAllEventsSubscriptionAsync(
                     generation,
                     monitoredItem,
-                    (remove, binding, ct) => AllEventsSubscriptionDispatch.SubscribeToAllEventsAsync(
+                    (remove, binding, ct) => EventSubscriptionChange.ChangeAllEventsAsync(
                         owner, context, subscriptionId, monitoredItem, remove, binding, ct),
                     unsubscribe: true,
                     cancellationToken).ConfigureAwait(false) ??

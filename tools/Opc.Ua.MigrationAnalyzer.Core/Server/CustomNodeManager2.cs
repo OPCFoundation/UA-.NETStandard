@@ -548,18 +548,36 @@ namespace Opc.Ua.Server
         [Obsolete(kHook + "ConditionRefreshAsync." + MigrationShim.NodeManagerGuide)]
         public virtual ServiceResult ConditionRefresh(OperationContext context, IList<IEventMonitoredItem> monitoredItems)
         {
-            return MigrationShim.Wait(base.ConditionRefreshAsync(context, monitoredItems));
+            var operations = new List<ConditionRefreshOperation>(monitoredItems.Count);
+            foreach (IEventMonitoredItem monitoredItem in monitoredItems)
+            {
+                if (monitoredItem != null)
+                {
+                    operations.Add(new ConditionRefreshOperation(monitoredItem));
+                }
+            }
+            MigrationShim.Wait(base.ConditionRefreshAsync(context, operations.ToArray()));
+            return ServiceResult.Good;
         }
 
         /// <inheritdoc/>
-        public override ValueTask<ServiceResult> ConditionRefreshAsync(
+        public override ValueTask ConditionRefreshAsync(
             OperationContext context,
-            IList<IEventMonitoredItem> monitoredItems,
+            ReadOnlyMemory<ConditionRefreshOperation> operations,
             CancellationToken cancellationToken = default)
         {
-            return Has(Hook.ConditionRefresh)
-                ? Run(() => ConditionRefresh(context, monitoredItems))
-                : base.ConditionRefreshAsync(context, monitoredItems, cancellationToken);
+            if (!Has(Hook.ConditionRefresh))
+            {
+                return base.ConditionRefreshAsync(context, operations, cancellationToken);
+            }
+
+            var monitoredItems = new List<IEventMonitoredItem>(operations.Length);
+            foreach (ConditionRefreshOperation operation in operations.Span)
+            {
+                monitoredItems.Add(operation.MonitoredItem);
+            }
+            // a refresh has no result: 2.0 servers ignored the returned one as well.
+            return Run(() => { ConditionRefresh(context, monitoredItems); });
         }
 
         /// <summary>

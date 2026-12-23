@@ -1,0 +1,213 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Collections.Concurrent;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Moq;
+using NUnit.Framework;
+
+// the expected arrays are test data, created once per test.
+#pragma warning disable CA1861
+
+namespace Opc.Ua.Server.Tests.NodeManager
+{
+    public sealed partial class RouteOnceDispatchTests
+    {
+        [Test]
+        public async Task EventItemsOfInterleavedOwnersAreSubscribedInOneCallPerOwnerAsync()
+        {
+            using var harness = new Harness();
+            harness.UseEvents();
+
+            (ServiceResult[] errors, IMonitoredItem[] items) = await harness.CreateEventItemsAsync(
+                harness.B.Node("object-1"),
+                harness.A.Node("object-1"),
+                harness.A.Node(Harness.DeniedObject),
+                harness.B.Node("object-2")).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(errors.Select(error => error.StatusCode), Is.EqualTo(new StatusCode[]
+                {
+                    StatusCodes.Good, StatusCodes.Good, StatusCodes.BadUserAccessDenied, StatusCodes.Good
+                }));
+                Assert.That(items.Select(item => item != null), Is.EqualTo(new[] { true, true, false, true }));
+                Assert.That(harness.A.Calls("Subscribe"), Is.EqualTo(new[] { new[] { 1 } }));
+                Assert.That(harness.B.Calls("Subscribe"), Is.EqualTo(new[] { new[] { 0, 3 } }));
+                Assert.That(harness.C.Calls("Subscribe"), Is.Empty);
+                harness.AssertOwnOperationsOnly();
+            });
+        }
+
+        [Test]
+        public async Task RefusedEventItemIsReleasedAndTheOthersStaySubscribedAsync()
+        {
+            using var harness = new Harness();
+            harness.UseEvents();
+            harness.A.FailAt = "object-bad";
+
+            (ServiceResult[] errors, IMonitoredItem[] items) = await harness.CreateEventItemsAsync(
+                harness.A.Node("object-1"),
+                harness.A.Node("object-bad"),
+                harness.B.Node("object-1")).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(errors.Select(error => error.StatusCode), Is.EqualTo(new StatusCode[]
+                {
+                    StatusCodes.Good, StatusCodes.BadServerNotConnected, StatusCodes.Good
+                }));
+                Assert.That(items[1], Is.Null);
+                Assert.That(harness.A.Calls("Subscribe"), Is.EqualTo(new[] { new[] { 0, 1 } }));
+                Assert.That(harness.A.Calls("Unsubscribe"), Is.EqualTo(new[] { new[] { 1 } }));
+                Assert.That(harness.B.Calls("Unsubscribe"), Is.Empty);
+                Assert.That(harness.Events!.GetMonitoredItems(), Has.Count.EqualTo(2));
+            });
+        }
+
+        [Test]
+        public async Task DeletedEventItemsAreReleasedInOneCallPerOwnerAsync()
+        {
+            using var harness = new Harness();
+            harness.UseEvents();
+            (_, IMonitoredItem[] items) = await harness.CreateEventItemsAsync(
+                harness.A.Node("object-1"),
+                harness.B.Node("object-1"),
+                harness.A.Node("object-2")).ConfigureAwait(false);
+
+            var errors = new ServiceResult[items.Length];
+            await harness.Master.DeleteMonitoredItemsAsync(
+                harness.Client(RequestType.DeleteMonitoredItems), 1, items, errors).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(errors.Select(error => error.StatusCode), Is.All.EqualTo(StatusCodes.Good));
+                Assert.That(harness.A.Calls("Unsubscribe"), Is.EqualTo(new[] { new[] { 0, 2 } }));
+                Assert.That(harness.B.Calls("Unsubscribe"), Is.EqualTo(new[] { new[] { 1 } }));
+                Assert.That(harness.Events!.GetMonitoredItems(), Is.Empty);
+            });
+        }
+
+        [Test]
+        public async Task ConditionRefreshReachesOnlyTheOwnersOfTheItemsAsync()
+        {
+            using var harness = new Harness();
+            harness.UseEvents();
+            (_, IMonitoredItem[] items) = await harness.CreateEventItemsAsync(
+                harness.B.Node("object-1"),
+                harness.A.Node("object-1"),
+                harness.B.Node("object-2")).ConfigureAwait(false);
+
+            await harness.Master.ConditionRefreshAsync(
+                harness.Client(RequestType.Call),
+                [.. items.Cast<IEventMonitoredItem>()]).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(harness.A.Refreshed, Is.EqualTo(new[] { "object-1" }));
+                Assert.That(harness.B.Refreshed, Is.EqualTo(new[] { "object-1,object-2" }));
+                Assert.That(harness.C.Refreshed, Is.Empty);
+            });
+        }
+
+        private sealed partial class Harness
+        {
+            public const string DeniedObject = "object-denied";
+
+            public EventManager? Events { get; private set; }
+
+            public void UseEvents()
+            {
+                Events = new EventManager(m_server.Object, 100, 100);
+                m_server.SetupGet(s => s.EventManager).Returns(Events);
+                A.SetupEvents();
+                B.SetupEvents();
+                C.SetupEvents();
+            }
+
+            public async Task<(ServiceResult[] Errors, IMonitoredItem[] Items)> CreateEventItemsAsync(
+                params NodeId[] nodeIds)
+            {
+                var filter = new EventFilter
+                {
+                    SelectClauses =
+                    [
+                        new SimpleAttributeOperand
+                        {
+                            TypeDefinitionId = ObjectTypeIds.BaseEventType,
+                            AttributeId = Attributes.Value,
+                            BrowsePath = [new QualifiedName(BrowseNames.EventId)]
+                        }
+                    ]
+                };
+                MonitoredItemCreateRequest[] requests = nodeIds.Select(nodeId => new MonitoredItemCreateRequest
+                {
+                    ItemToMonitor = new ReadValueId { NodeId = nodeId, AttributeId = Attributes.EventNotifier },
+                    MonitoringMode = MonitoringMode.Reporting,
+                    RequestedParameters = new MonitoringParameters
+                    {
+                        ClientHandle = 1,
+                        QueueSize = 1,
+                        Filter = new ExtensionObject(filter)
+                    }
+                }).ToArray();
+                var errors = new ServiceResult[requests.Length];
+                var items = new IMonitoredItem[requests.Length];
+                await Master.CreateMonitoredItemsAsync(
+                    Client(RequestType.CreateMonitoredItems), 1, 1000, TimestampsToReturn.Both,
+                    requests.ToArrayOf(), errors, new MonitoringFilterResult[requests.Length], items, false)
+                    .ConfigureAwait(false);
+                return (errors, items);
+            }
+        }
+
+        private sealed partial class FakeOwner
+        {
+            /// <summary>
+            /// The names of the notifiers of every condition refresh.
+            /// </summary>
+            public string[] Refreshed => [.. m_refreshed];
+
+            public void SetupEvents()
+            {
+                m_mock.Setup(m => m.SubscribeToEventsAsync(
+                        It.IsAny<OperationContext>(),
+                        It.IsAny<ReadOnlyMemory<EventSubscriptionOperation>>(),
+                        It.IsAny<CancellationToken>()))
+                    .Returns(async (OperationContext _, ReadOnlyMemory<EventSubscriptionOperation> operations,
+                        CancellationToken _) =>
+                    {
+                        EventSubscriptionOperation[] items = operations.ToArray();
+                        await EnterAsync(
+                            items[0].Unsubscribe ? "Unsubscribe" : "Subscribe",
+                            [.. items.Select(o => o.Index)],
+                            items.Select(o => o.Handle!.NodeId)).ConfigureAwait(false);
+                        foreach (EventSubscriptionOperation operation in items)
+                        {
+                            operation.SetError(
+                                !operation.Unsubscribe &&
+                                Name(operation.Handle!.NodeId).Equals(FailAt, StringComparison.Ordinal)
+                                    ? StatusCodes.BadServerNotConnected
+                                    : ServiceResult.Good);
+                        }
+                    });
+                m_mock.Setup(m => m.ConditionRefreshAsync(
+                        It.IsAny<OperationContext>(),
+                        It.IsAny<ReadOnlyMemory<ConditionRefreshOperation>>(),
+                        It.IsAny<CancellationToken>()))
+                    .Returns((OperationContext _, ReadOnlyMemory<ConditionRefreshOperation> operations,
+                        CancellationToken _) =>
+                    {
+                        m_refreshed.Enqueue(string.Join(
+                            ",", operations.ToArray().Select(o => Name(o.Handle!.NodeId))));
+                        return default;
+                    });
+            }
+
+            private readonly ConcurrentQueue<string> m_refreshed = new();
+        }
+    }
+}

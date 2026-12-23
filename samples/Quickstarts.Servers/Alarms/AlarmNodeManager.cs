@@ -1162,27 +1162,21 @@ namespace Alarms
         /// <summary>
         /// Override ConditionRefresh.
         /// </summary>
-        public override ValueTask<ServiceResult> ConditionRefreshAsync(
+        public override ValueTask ConditionRefreshAsync(
             OperationContext context,
-            IList<IEventMonitoredItem> monitoredItems,
+            ReadOnlyMemory<ConditionRefreshOperation> operations,
             CancellationToken cancellationToken = default)
         {
             ServerSystemContext systemContext = SystemContext.Copy(context);
 
-            for (int ii = 0; ii < monitoredItems.Count; ii++)
+            foreach (ConditionRefreshOperation operation in operations.Span)
             {
-                IEventMonitoredItem monitoredItem = monitoredItems[ii];
-
-                if (monitoredItem == null)
-                {
-                    continue;
-                }
-
+                IEventMonitoredItem monitoredItem = operation.MonitoredItem;
                 var events = new List<IFilterTarget>();
                 var nodesToRefresh = new List<NodeState>();
 
                 // check for server subscription.
-                if (monitoredItem.NodeId == ObjectIds.Server)
+                if (operation.IsAllEvents)
                 {
                     if (RootNotifiers != null)
                     {
@@ -1193,7 +1187,7 @@ namespace Alarms
                 {
                     // check if monitored Item is managed by this node manager
                     if (!MonitoredItems.ContainsKey(monitoredItem.Id) ||
-                        monitoredItem.ManagerHandle is not NodeHandle handle)
+                        operation.Handle is not NodeHandle handle)
                     {
                         continue;
                     }
@@ -1218,8 +1212,7 @@ namespace Alarms
                 }
             }
 
-            // all done.
-            return new ValueTask<ServiceResult>(ServiceResult.Good);
+            return default;
         }
 
         public NodeHandle FindBranchNodeHandle(

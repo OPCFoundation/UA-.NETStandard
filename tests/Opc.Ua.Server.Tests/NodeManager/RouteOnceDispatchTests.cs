@@ -599,6 +599,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     context.Dispose();
                 }
                 Master.Dispose();
+                Events?.Dispose();
                 m_queues.Dispose();
             }
 
@@ -735,10 +736,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 PermissionType permissions = Name(nodeId) switch
                 {
-                    Harness.Denied => PermissionType.Browse,
+                    Harness.Denied or Harness.DeniedObject => PermissionType.Browse,
                     Harness.NoBrowse => PermissionType.Read,
                     _ => PermissionType.Browse | PermissionType.Read | PermissionType.Write |
-                        PermissionType.ReadHistory | PermissionType.Call
+                        PermissionType.ReadHistory | PermissionType.Call | PermissionType.ReceiveEvents
                 };
                 return new NodeMetadata(new NodeHandle { NodeId = nodeId }, nodeId)
                 {
@@ -746,6 +747,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         ? NodeClass.Object
                         : NodeClass.Variable,
                     BrowseName = new QualifiedName(Name(nodeId), nodeId.NamespaceIndex),
+                    EventNotifier = EventNotifiers.SubscribeToEvents,
                     AccessLevel = (byte)(AccessLevels.CurrentReadOrWrite | AccessLevels.HistoryRead),
                     RolePermissions =
                     [

@@ -13,6 +13,7 @@ using Moq;
 using NUnit.Framework;
 using Opc.Ua.Identity;
 using Opc.Ua.Security.Certificates;
+using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.Server.Tests.NodeManager
@@ -1215,6 +1216,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     var item = new Mock<IEventMonitoredItem>();
                     item.SetupGet(value => value.Id).Returns(id);
                     item.SetupGet(value => value.NodeId).Returns(Notifier.NodeId);
+                    item.SetupGet(value => value.MonitoringAllEvents).Returns(Notifier.NodeId == ObjectIds.Server);
                     item.SetupGet(value => value.Session).Returns(session);
                     item.SetupGet(value => value.EffectiveIdentity).Returns(() => session.EffectiveIdentity);
                     if (bound)

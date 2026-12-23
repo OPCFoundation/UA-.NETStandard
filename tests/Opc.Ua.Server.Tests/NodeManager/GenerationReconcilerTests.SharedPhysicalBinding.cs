@@ -86,8 +86,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     return default;
                 };
                 var facade = new Mock<IAsyncNodeManager>();
-                Mock<IAllEventsSubscriptionAsyncNodeManager> facadeEvents =
-                    facade.As<IAllEventsSubscriptionAsyncNodeManager>();
+                Mock<IEventItemCalls> facadeEvents =
+                    facade.EventCalls();
                 facade.SetupGet(value => value.NamespaceUris).Returns(Array.Empty<string>());
                 facadeEvents.Setup(value => value.SubscribeToAllEventsAsync(
                         It.IsAny<OperationContext>(),

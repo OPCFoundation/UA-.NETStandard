@@ -43,7 +43,8 @@ namespace Opc.Ua.Server
             IReadOnlyList<IAsyncNodeManager> activeNodeManagers);
 
         /// <summary>
-        /// Acquires generation admissions for condition refresh on currently serving managers only.
+        /// Acquires generation admissions for condition refresh on the currently serving managers that
+        /// report events to the items; each dispatch covers only the items of its manager.
         /// </summary>
         /// <param name="activeNodeManagers">The managers captured by the operation's routing view.</param>
         /// <param name="monitoredItems">The monitored items included in the operation.</param>
@@ -190,7 +191,53 @@ namespace Opc.Ua.Server
             IReadOnlyList<IAsyncNodeManager> activeNodeManagers,
             IList<IEventMonitoredItem> monitoredItems)
         {
-            return GetActiveNotificationDispatches(activeNodeManagers, [.. monitoredItems]);
+            var dispatches = new List<NotificationDispatchLease>(activeNodeManagers.Count);
+            NodeManagerRoutingTable.RoutingSnapshot revision = m_nodeManagers.Revision;
+            var items = new List<IEventMonitoredItem>();
+            try
+            {
+                foreach (IAsyncNodeManager nodeManager in activeNodeManagers)
+                {
+                    if (!revision.TryGetGeneration(nodeManager, out NodeManagerGeneration? generation))
+                    {
+                        continue;
+                    }
+                    items.Clear();
+                    foreach (IEventMonitoredItem item in monitoredItems)
+                    {
+                        if (item != null && ReportsEventsTo(nodeManager, generation!, item))
+                        {
+                            items.Add(item);
+                        }
+                    }
+                    if (items.Count > 0 && generation!.Gate.TryEnter(out int slot))
+                    {
+                        dispatches.Add(new NotificationDispatchLease(
+                            this, nodeManager, generation, [.. items], slot));
+                    }
+                }
+                return [.. dispatches];
+            }
+            catch
+            {
+                DisposeNotificationDispatches(dispatches);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Whether a node manager reports events to an item: the owner of the monitored notifier, or
+        /// for an item on the Server object every node manager that has event sources bound to it.
+        /// </summary>
+        private static bool ReportsEventsTo(
+            IAsyncNodeManager nodeManager,
+            NodeManagerGeneration generation,
+            IEventMonitoredItem item)
+        {
+            return item.MonitoringAllEvents
+                ? generation.EventBindings.TryGetValue(item, out GenerationEventBindingRecord? record) &&
+                    record.HasSources
+                : ReferenceEquals(item.NodeManager, nodeManager);
         }
 
         /// <inheritdoc/>
@@ -297,19 +344,20 @@ namespace Opc.Ua.Server
             public bool IsActive => m_origin.IsActive;
 
             /// <summary>
-            /// Creates invocation-scoped targets that carry this dispatch's exact source admission.
+            /// Creates the operations of a refresh callback. Their monitored items are invocation-scoped
+            /// targets that carry this dispatch's exact source admission.
             /// </summary>
             /// <param name="context">The request identity that authorized the refresh.</param>
-            /// <returns>The event targets for this callback.</returns>
-            internal IEventMonitoredItem[] CreateRefreshTargets(OperationContext context)
+            /// <returns>The operations for this callback.</returns>
+            internal ConditionRefreshOperation[] CreateRefreshOperations(OperationContext context)
             {
-                var targets = new IEventMonitoredItem[MonitoredItems.Length];
-                for (int ii = 0; ii < targets.Length; ii++)
+                var operations = new ConditionRefreshOperation[MonitoredItems.Length];
+                for (int ii = 0; ii < operations.Length; ii++)
                 {
-                    targets[ii] = new ConditionRefreshTarget(
-                        MonitoredItems[ii], m_origin, context.Session, context.NotificationAuthorization);
+                    operations[ii] = new ConditionRefreshOperation(new ConditionRefreshTarget(
+                        MonitoredItems[ii], m_origin, context.Session, context.NotificationAuthorization));
                 }
-                return targets;
+                return operations;
             }
 
             /// <inheritdoc />

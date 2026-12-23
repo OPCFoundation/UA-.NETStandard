@@ -2063,9 +2063,21 @@ namespace Opc.Ua.Server
         internal bool RemovalRequested { get; set; }
 
         /// <summary>
+        /// Gets or sets whether the manager has event sources for the item. It is <c>false</c> once the
+        /// manager answered that it does not source all events.
+        /// </summary>
+        internal bool HasSources
+        {
+            get => m_hasSources;
+            set => m_hasSources = value;
+        }
+
+        /// <summary>
         /// Gets or sets completion for the active transition.
         /// </summary>
         internal TaskCompletionSource<bool>? Completion { get; set; }
+
+        private volatile bool m_hasSources = true;
     }
 
     /// <summary>

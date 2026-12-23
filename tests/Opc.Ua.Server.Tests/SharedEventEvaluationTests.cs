@@ -374,10 +374,11 @@ namespace Opc.Ua.Server.Tests
             var item = CreateCountedItem(1, CreateFilter(SelectA(), 500), monitored.NodeManager);
             m_disposables.Add(item);
             using MasterNodeManager master = CreateMaster([source.Object, monitored.NodeManager]);
+            BindAllEvents(master, item, source.Object, monitored.NodeManager);
             NodeManagerGeneration generation = master.Generations.GetOrCreate(source.Object);
             IEventMonitoredItem? escaped = null;
             bool ambient = false;
-            source.Setup(manager => manager.ConditionRefreshAsync(
+            source.EventCalls().Setup(manager => manager.ConditionRefreshAsync(
                     It.IsAny<OperationContext>(), It.IsAny<IList<IEventMonitoredItem>>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(async (OperationContext _, IList<IEventMonitoredItem> items, CancellationToken _) =>
@@ -430,9 +431,10 @@ namespace Opc.Ua.Server.Tests
             var item = CreateCountedItem(1, CreateFilter(SelectA(), null), monitored.NodeManager);
             m_disposables.Add(item);
             using MasterNodeManager master = CreateMaster([source.Object, monitored.NodeManager]);
+            BindAllEvents(master, item, source.Object, monitored.NodeManager);
             NodeManagerGeneration generation = master.Generations.GetOrCreate(source.Object);
             IEventMonitoredItem? escaped = null;
-            source.Setup(manager => manager.ConditionRefreshAsync(
+            source.EventCalls().Setup(manager => manager.ConditionRefreshAsync(
                     It.IsAny<OperationContext>(), It.IsAny<IList<IEventMonitoredItem>>(),
                     It.IsAny<CancellationToken>()))
                 .Returns((OperationContext _, IList<IEventMonitoredItem> items, CancellationToken _) =>
@@ -442,7 +444,7 @@ namespace Opc.Ua.Server.Tests
                     return new ValueTask<ServiceResult>(ServiceResult.Good);
                 });
             bool nextCallbackRan = false;
-            Mock.Get(monitored.NodeManager).Setup(manager => manager.ConditionRefreshAsync(
+            Mock.Get(monitored.NodeManager).EventCalls().Setup(manager => manager.ConditionRefreshAsync(
                     It.IsAny<OperationContext>(), It.IsAny<IList<IEventMonitoredItem>>(),
                     It.IsAny<CancellationToken>()))
                 .Returns((OperationContext _, IList<IEventMonitoredItem> items, CancellationToken _) =>
@@ -467,10 +469,10 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Ordinary targets accept only their own source, including interface-only provider items.
+        /// The refresh of an ordinary notifier reaches only its owner, including interface-only provider items.
         /// </summary>
         [Test]
-        public async Task RefreshTargetRejectsForeignSourcesAsync([Values] bool provider, [Values] bool retire)
+        public async Task RefreshOfOrdinaryNotifierReachesOnlyItsOwnerAsync([Values] bool provider, [Values] bool retire)
         {
             var owner = new Mock<IAsyncNodeManager>();
             var foreign = new Mock<IAsyncNodeManager>();
@@ -494,7 +496,7 @@ namespace Opc.Ua.Server.Tests
             int callbacks = 0;
             foreach (Mock<IAsyncNodeManager> manager in new[] { owner, foreign })
             {
-                manager.Setup(value => value.ConditionRefreshAsync(
+                manager.EventCalls().Setup(value => value.ConditionRefreshAsync(
                         It.IsAny<OperationContext>(), It.IsAny<IList<IEventMonitoredItem>>(),
                         It.IsAny<CancellationToken>()))
                     .Returns((OperationContext _, IList<IEventMonitoredItem> items, CancellationToken _) =>
@@ -515,7 +517,7 @@ namespace Opc.Ua.Server.Tests
 
             await master.ConditionRefreshAsync(context, [item]).ConfigureAwait(false);
 
-            Assert.That(callbacks, Is.EqualTo(2));
+            Assert.That(callbacks, Is.EqualTo(1), "Only the owner of the notifier is asked to refresh.");
             if (external is not null)
             {
                 external.Verify(target => target.QueueEvent(It.IsAny<IFilterTarget>()), Times.Once);
@@ -546,8 +548,9 @@ namespace Opc.Ua.Server.Tests
             subscription.SetupGet(value => value.Session).Returns(() => currentSession);
             item.SubscriptionCallback = subscription.Object;
             using MasterNodeManager master = CreateMaster([monitored.NodeManager]);
+            BindAllEvents(master, item, monitored.NodeManager);
             bool attempted = false;
-            Mock.Get(monitored.NodeManager).Setup(manager => manager.ConditionRefreshAsync(
+            Mock.Get(monitored.NodeManager).EventCalls().Setup(manager => manager.ConditionRefreshAsync(
                     It.IsAny<OperationContext>(), It.IsAny<IList<IEventMonitoredItem>>(),
                     It.IsAny<CancellationToken>()))
                 .Returns((OperationContext _, IList<IEventMonitoredItem> items, CancellationToken _) =>
@@ -1012,6 +1015,21 @@ namespace Opc.Ua.Server.Tests
         /// <summary>
         /// Creates a routing owner for socket-free generation-admission tests.
         /// </summary>
+        /// <summary>
+        /// Records that the node managers have event sources for an item on the Server object.
+        /// </summary>
+        private static void BindAllEvents(
+            MasterNodeManager master,
+            EventMonitoredItem item,
+            params IAsyncNodeManager[] managers)
+        {
+            foreach (IAsyncNodeManager manager in managers)
+            {
+                master.Generations.GetOrCreate(manager).GetEventBinding(item, unsubscribe: false)!.State =
+                    GenerationEventBindingState.Bound;
+            }
+        }
+
         private MasterNodeManager CreateMaster(ArrayOf<IAsyncNodeManager> managers)
         {
             var factory = new Mock<IMainNodeManagerFactory>();

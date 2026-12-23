@@ -223,15 +223,21 @@ namespace Opc.Ua.Server
     public interface IConditionRefreshAsyncNodeManager
     {
         /// <summary>
-        /// Tells the NodeManager to refresh any conditions.
+        /// Queues the current state of the retained conditions to event monitored items.
         /// </summary>
         /// <remarks>
-        /// A broadcast: every node manager is called with the event monitored items of the
-        /// subscription, which the master node manager owns.
+        /// The dispatcher passes a node manager only the items it reports events to: the items
+        /// on its own notifiers, and the items on the Server object unless the node manager
+        /// answered their subscription with <see cref="StatusCodes.BadNotSupported"/>. A node
+        /// manager without such items is not called. The monitored items accept events until
+        /// the returned task completes.
         /// </remarks>
-        ValueTask<ServiceResult> ConditionRefreshAsync(
+        /// <param name="context">The context of the request.</param>
+        /// <param name="operations">The items this node manager reports events to.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        ValueTask ConditionRefreshAsync(
             OperationContext context,
-            IList<IEventMonitoredItem> monitoredItems,
+            ReadOnlyMemory<ConditionRefreshOperation> operations,
             CancellationToken cancellationToken = default);
     }
 
@@ -807,18 +813,34 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Tells the NodeManager to report events from the specified notifier.
+        /// Starts or stops reporting events to monitored items.
         /// </summary>
         /// <remarks>
-        /// This method may be called multiple times for the name monitoredItemId if the
-        /// context for that MonitoredItem changes (i.e. UserIdentity and/or Locales).
+        /// <para>
+        /// An operation names a notifier owned by this node manager, or all event sources of
+        /// the node manager (<see cref="EventSubscriptionOperation.IsAllEvents"/>) for a
+        /// monitored item on the Server object. The node manager reports the events of the
+        /// notifier and of everything below it in the notifier hierarchy.
+        /// </para>
+        /// <para>
+        /// The node manager sets the result of every operation. A notifier it leaves alone is
+        /// answered with <see cref="StatusCodes.BadNodeIdUnknown"/>. A node manager without
+        /// event sources leaves the all-events operations alone or answers them with
+        /// <see cref="StatusCodes.BadNotSupported"/>, which is not a failure of the request.
+        /// </para>
+        /// <para>
+        /// An item can be subscribed again when its context changes (user identity or locales).
+        /// When a subscription fails, the dispatcher releases it, so the node manager must accept
+        /// the release of an item it does not know. The dispatcher may call other node managers
+        /// for the same request concurrently.
+        /// </para>
         /// </remarks>
-        ValueTask<ServiceResult> SubscribeToEventsAsync(
+        /// <param name="context">The context of the request.</param>
+        /// <param name="operations">The changes for this node manager.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        ValueTask SubscribeToEventsAsync(
             OperationContext context,
-            NodeHandle sourceId,
-            uint subscriptionId,
-            IEventMonitoredItem monitoredItem,
-            bool unsubscribe,
+            ReadOnlyMemory<EventSubscriptionOperation> operations,
             CancellationToken cancellationToken = default);
 
         /// <summary>
