@@ -219,6 +219,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             m_space.AddVariable(rep, "PrimPath", new Variant("/World/Robot"));
             NodeId binding = m_space.AddObject(rep, "Speed", ValueChangeBindingTypeId);
             AddTelemetryProperty(binding, "Enabled", Variant.From(true));
+            AddTelemetryTargets(binding);
             AddTelemetryProperty(binding, "SourceSemanticId", Variant.From("SEM-SPEED"));
             OpenUsdConnector connector = Connector();
 
@@ -351,6 +352,83 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 () => connector.StartAsync(CancellationToken.None));
         }
 
+        /// <summary>
+        /// A qualified scalar unit conversion is applied before the declared Scale and Offset.
+        /// </summary>
+        [TestCase("CEL", "KEL", 0.0, 546.8)]
+        [TestCase("KEL", "CEL", 273.15, 0.5)]
+        [TestCase("C81", "DD", 3.141592653589793, 360.5)]
+        public async Task PlainScaleUsesQualifiedAffineUnitsAsync(
+            string sourceCode, string targetCode, double input, double expected)
+        {
+            NodeId owner = m_space.AddObject(Opc.Ua.ObjectIds.Server, "Machine");
+            NodeId source = m_space.AddVariable(owner, "Reading", Variant.From(input));
+            AddRepresentationWithBinding(owner, out NodeId binding);
+            AddTelemetryProperty(binding, "SourceNodeId", Variant.From(source));
+            AddTelemetryProperty(binding, "RenderTargetKind", Variant.From((int)OpenUsdRenderTargetKind.Scale));
+            AddTelemetryProperty(binding, "Scale", Variant.From(2.0));
+            AddTelemetryProperty(binding, "Offset", Variant.From(0.5));
+            m_space.AddVariable(binding, "SourceEngineeringUnits", Unit("DD"), ReferenceTypeIds.HasProperty, 0);
+            AddTelemetryProperty(binding, "SourceEngineeringUnits", Unit(sourceCode));
+            AddTelemetryProperty(binding, "TargetEngineeringUnits", Unit(targetCode));
+            await using OpenUsdConnector connector = Connector();
+
+            var reps = await connector.DiscoverAllRepresentationsAsync(CancellationToken.None);
+            OpenUsdConnector.BindingInfo result = reps[0].Bindings[0];
+            Assert.That(result.SourceNodeId, Is.EqualTo(source));
+            Assert.That(OpenUsdConnector.Convert(result, Variant.From(input)).TryGetValue(out double sample), Is.True);
+            Assert.That(sample, Is.EqualTo(expected).Within(1e-10));
+        }
+
+        /// <summary>
+        /// A partial or invalid pair must not silently take the absent-unit default.
+        /// </summary>
+        [TestCase("missing")]
+        [TestCase("wrong namespace")]
+        [TestCase("wrong type")]
+        [TestCase("unmapped")]
+        [TestCase("non-Good")]
+        [TestCase("null")]
+        public async Task ScalarTelemetryRefusesInvalidUnitPairsAsync(string defect)
+        {
+            NodeId owner = m_space.AddObject(Opc.Ua.ObjectIds.Server, "Machine");
+            NodeId source = m_space.AddVariable(owner, "Reading", Variant.From(42.0));
+            AddRepresentationWithBinding(owner, out NodeId binding);
+            AddTelemetryProperty(binding, "SourceNodeId", Variant.From(source));
+            AddTelemetryProperty(binding, "RenderTargetKind", Variant.From((int)OpenUsdRenderTargetKind.Custom));
+            AddTelemetryProperty(binding, "SourceEngineeringUnits", Unit("CEL"));
+            if (defect != "missing")
+            {
+                Variant value = defect switch
+                {
+                    "wrong namespace" => Unit("KEL", "urn:fixture:units"),
+                    "wrong type" => Variant.From("KEL"),
+                    "unmapped" => Unit("C81"),
+                    "null" => default,
+                    _ => Unit("KEL")
+                };
+                NodeId unit = AddTelemetryProperty(binding, "TargetEngineeringUnits", value);
+                if (defect == "non-Good")
+                {
+                    m_space.SetValue(unit, new DataValue(value, StatusCodes.Uncertain));
+                }
+            }
+            await using OpenUsdConnector connector = Connector();
+
+            var reps = await connector.DiscoverAllRepresentationsAsync(CancellationToken.None);
+            Assert.That(reps[0].Bindings[0].SourceNodeId.IsNull, Is.True);
+        }
+
+        private static Variant Unit(string code, string uri = "http://www.opcfoundation.org/UA/units/un/cefact")
+        {
+            int packed = 0;
+            foreach (char character in code)
+            {
+                packed = (packed << 8) | character;
+            }
+            return Variant.FromStructure(new EUInformation { NamespaceUri = uri, UnitId = packed });
+        }
+
         private NodeId AddRepresentationWithBinding(NodeId representedObject, out NodeId binding)
         {
             NodeId registry = AddRegistry();
@@ -360,7 +438,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             m_space.AddVariable(rep, "PrimPath", new Variant("/World/Robot"));
             binding = m_space.AddObject(rep, "SpeedBinding", ValueChangeBindingTypeId);
             AddTelemetryProperty(binding, "Enabled", Variant.From(true));
-            m_space.AddVariable(binding, "TargetPropertyName", new Variant("speed"));
+            AddTelemetryTargets(binding);
             return rep;
         }
 
@@ -384,6 +462,12 @@ namespace Opc.Ua.OpenUsd.Client.Tests
 
         private NodeId AddTelemetryProperty(NodeId binding, string name, Variant value) =>
             m_space.AddVariable(binding, name, value, ReferenceTypeIds.HasProperty, m_space.OpenUsdNamespaceIndex);
+
+        private void AddTelemetryTargets(NodeId binding)
+        {
+            AddTelemetryProperty(binding, "TargetPrimPath", Variant.From(string.Empty));
+            AddTelemetryProperty(binding, "TargetPropertyName", Variant.From("speed"));
+        }
 
         private void SetupTranslate(StatusCode statusCode, params BrowsePathTarget[] targets)
         {
