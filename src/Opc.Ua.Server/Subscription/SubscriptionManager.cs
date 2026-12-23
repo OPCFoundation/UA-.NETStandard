@@ -78,9 +78,6 @@ namespace Opc.Ua.Server
                 .MaxNotificationsPerPublish;
             m_maxPublishRequestCount = configuration.ServerConfiguration.MaxPublishRequestCount;
             m_maxSubscriptionCount = configuration.ServerConfiguration.MaxSubscriptionCount;
-            m_maxStatusMessagesPerSession = Math.Min(
-                Math.Max(m_maxSubscriptionCount, kMinStatusMessagesPerSession),
-                kMaxStatusMessagesPerSession);
             m_maxMonitoredItemCount = configuration.ServerConfiguration.MaxMonitoredItemCount;
             m_maxMonitoredItemsPerSubscription = configuration.ServerConfiguration
                 .MaxMonitoredItemsPerSubscription;
@@ -90,7 +87,7 @@ namespace Opc.Ua.Server
             m_subscriptions = [];
             m_abandonedSubscriptions = [];
             m_publishQueues = [];
-            m_statusMessages = [];
+            m_statusMessages = new SessionStatusMessageQueues(m_maxSubscriptionCount);
             m_lastSubscriptionId = BitConverter.ToUInt32(
                 Nonce.CreateRandomNonceData(sizeof(uint)),
                 0);
@@ -787,13 +784,7 @@ namespace Opc.Ua.Server
             }
 
             // remove the expired subscription status change notifications for this session
-            lock (m_statusMessagesLock)
-            {
-                if (m_statusMessages.TryGetValue(sessionId, out _))
-                {
-                    m_statusMessages.Remove(sessionId);
-                }
-            }
+            m_statusMessages.RemoveSession(sessionId);
 
             // process all subscriptions in the queue.
             if (deleteSubscriptions && sessionSubscriptions != null)
@@ -1178,13 +1169,7 @@ namespace Opc.Ua.Server
                     }
             );
 
-            lock (m_statusMessagesLock)
-            {
-                if (!m_statusMessages.ContainsKey(session.Id))
-                {
-                    m_statusMessages[session.Id] = new Queue<StatusMessage>();
-                }
-            }
+            m_statusMessages.EnsureSession(session.Id);
 
             return StatusCodes.Good;
         }
@@ -1275,22 +1260,7 @@ namespace Opc.Ua.Server
         /// <param name="subscription">The subscription.</param>
         internal void SubscriptionExpired(ISubscriptionPublishPipeline subscription)
         {
-            lock (m_statusMessagesLock)
-            {
-                var message = new StatusMessage
-                {
-                    SubscriptionId = subscription.Id,
-                    Message = subscription.PublishTimeout()
-                };
-
-                if (!subscription.SessionId.IsNull &&
-                    m_statusMessages.TryGetValue(
-                        subscription.SessionId,
-                        out Queue<StatusMessage>? queue))
-                {
-                    EnqueueStatusMessage(queue, message);
-                }
-            }
+            m_statusMessages.QueueExpired(subscription);
         }
 
         /// <summary>
@@ -1499,7 +1469,10 @@ namespace Opc.Ua.Server
                 m_logger.PublishClientHandleReceivedFromClient(context.ClientHandle, context.SessionId);
 
                 // check for any pending status messages that need to be sent.
-                if (ReturnPendingStatusMessage(context, out NotificationMessage statusMessage, out uint statusSubscriptionId))
+                if (m_statusMessages.TryDequeue(
+                        context.SessionId,
+                        out NotificationMessage? statusMessage,
+                        out uint statusSubscriptionId))
                 {
                     return new PublishResponse
                     {
@@ -1542,7 +1515,10 @@ namespace Opc.Ua.Server
                     }
 
                     // check for pending status message that may have arrived while waiting.
-                    if (ReturnPendingStatusMessage(context, out statusMessage, out statusSubscriptionId))
+                    if (m_statusMessages.TryDequeue(
+                            context.SessionId,
+                            out statusMessage,
+                            out statusSubscriptionId))
                     {
                         if (subscription != null)
                         {
@@ -2118,27 +2094,7 @@ namespace Opc.Ua.Server
                                 // releases the reservation: from then on the sweep may
                                 // expire the subscription and queue its BadTimeout here,
                                 // which this filter must not drop.
-                                lock (m_statusMessagesLock)
-                                {
-                                    var processedQueue = new Queue<StatusMessage>();
-                                    if (m_statusMessages.TryGetValue(
-                                            context.SessionId,
-                                            out Queue<StatusMessage>? messagesQueue) &&
-                                        messagesQueue != null)
-                                    {
-                                        // There must not be any messages left from
-                                        // the transferred subscription
-                                        foreach (StatusMessage statusMessage in messagesQueue)
-                                        {
-                                            if (statusMessage.SubscriptionId == subscription.Id)
-                                            {
-                                                continue;
-                                            }
-                                            processedQueue.Enqueue(statusMessage);
-                                        }
-                                    }
-                                    m_statusMessages[context.SessionId] = processedQueue;
-                                }
+                                m_statusMessages.AdoptSubscription(context.SessionId, subscription.Id);
 
                                 subscription.CompleteTransfer(context.Session);
                                 if (sourceQueueClaim != null)
@@ -2269,23 +2225,9 @@ namespace Opc.Ua.Server
                             });
 
                         // queue the Good_SubscriptionTransferred message
-                        bool statusQueued = false;
-                        lock (m_statusMessagesLock)
-                        {
-                            if (!ownerSession.Id.IsNull &&
-                                m_statusMessages.TryGetValue(
-                                    ownerSession.Id,
-                                    out Queue<StatusMessage>? queue))
-                            {
-                                var message = new StatusMessage
-                                {
-                                    SubscriptionId = subscription.Id,
-                                    Message = subscription.SubscriptionTransferred()
-                                };
-                                EnqueueStatusMessage(queue, message);
-                                statusQueued = true;
-                            }
-                        }
+                        bool statusQueued = m_statusMessages.TryQueueTransferred(
+                            ownerSession.Id,
+                            subscription);
 
                         await m_semaphoreSlim.WaitAsync(cancellationToken).ConfigureAwait(false);
                         try
@@ -3115,34 +3057,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Checks if there is a status message to return.
-        /// </summary>
-        private bool ReturnPendingStatusMessage(
-            OperationContext context,
-            out NotificationMessage message,
-            out uint subscriptionId)
-        {
-            message = null!;
-            subscriptionId = 0;
-
-            // check for status messages.
-            lock (m_statusMessagesLock)
-            {
-                if (m_statusMessages.TryGetValue(
-                        context.SessionId,
-                        out Queue<StatusMessage>? statusQueue) &&
-                    statusQueue.Count > 0)
-                {
-                    StatusMessage status = statusQueue.Dequeue();
-                    subscriptionId = status.SubscriptionId;
-                    message = status.Message!;
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        /// <summary>
         /// Periodically checks if the sessions have timed out.
         /// </summary>
         private async ValueTask PublishSubscriptionsAsync(int sleepCycle, CancellationToken cancellationToken = default)
@@ -3386,44 +3300,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Queues a status message for a session and drops the oldest ones beyond the
-        /// per-session bound.
-        /// </summary>
-        /// <remarks>
-        /// The caller holds <c>m_statusMessagesLock</c>. Only a Publish of the session
-        /// dequeues these messages, and they are queued for subscriptions the session no
-        /// longer owns (transferred away or expired), which no subscription quota counts.
-        /// A session that does not publish would otherwise collect them without bound.
-        /// The bound is the server's subscription limit, at least
-        /// <see cref="kMinStatusMessagesPerSession"/> and at most
-        /// <see cref="kMaxStatusMessagesPerSession"/>.
-        /// </remarks>
-        private void EnqueueStatusMessage(Queue<StatusMessage> queue, StatusMessage message)
-        {
-            while (queue.Count >= m_maxStatusMessagesPerSession)
-            {
-                queue.Dequeue();
-            }
-            queue.Enqueue(message);
-        }
-
-        /// <summary>
-        /// The fewest status messages a session keeps.
-        /// </summary>
-        internal const int kMinStatusMessagesPerSession = 16;
-
-        /// <summary>
-        /// The most status messages a session keeps.
-        /// </summary>
-        internal const int kMaxStatusMessagesPerSession = 1000;
-
-        private class StatusMessage
-        {
-            public uint SubscriptionId;
-            public NotificationMessage? Message;
-        }
-
-        /// <summary>
         /// The fields of the stored subscriptions and monitored items that a restore
         /// writes, captured before the restore so that an aborted restore returns the
         /// stored objects to the store as it provided them. A store may return the
@@ -3584,8 +3460,8 @@ namespace Opc.Ua.Server
 
         // Subscription manager locking (SB-4).
         //
-        // m_semaphoreSlim covers the bookkeeping of m_publishQueues, m_statusMessages
-        // queue creation/removal, m_abandonedSubscriptions on session close and
+        // m_semaphoreSlim covers the bookkeeping of m_publishQueues, the creation of a
+        // session's status message queue, m_abandonedSubscriptions on session close and
         // m_transfersInFlight registration. Request paths hold it only for that
         // bookkeeping and never across an await; StartupAsync and ShutdownAsync hold
         // it across the store/restore only while the publish worker is not running.
@@ -3593,9 +3469,9 @@ namespace Opc.Ua.Server
         // lock-free and claims an expiry per subscription.
         //
         // Lock order: m_semaphoreSlim -> SessionPublishQueue.m_lock ->
-        // Subscription.m_lock, and m_semaphoreSlim -> m_statusMessagesLock ->
-        // Subscription.m_lock (SubscriptionExpired and the transferred status call
-        // PublishTimeout / SubscriptionTransferred under the status lock). The queue
+        // Subscription.m_lock, and m_semaphoreSlim -> SessionStatusMessageQueues.m_lock ->
+        // Subscription.m_lock (the status queues create their messages through the
+        // subscription under their lock). The queue
         // lock and the status lock are never held together, and neither is taken
         // under Subscription.m_lock. The sweep starts at the queue lock.
         //
@@ -3636,7 +3512,6 @@ namespace Opc.Ua.Server
         private readonly uint m_maxNotificationsPerPublish;
         private readonly int m_maxPublishRequestCount;
         private readonly int m_maxSubscriptionCount;
-        private readonly int m_maxStatusMessagesPerSession;
         private readonly int m_maxMonitoredItemCount;
         private readonly int m_maxMonitoredItemsPerSubscription;
         private readonly Lock m_monitoredItemReservationLock = new();
@@ -3644,7 +3519,7 @@ namespace Opc.Ua.Server
         private readonly bool m_durableSubscriptionsEnabled;
         private readonly ConcurrentDictionary<uint, ISubscriptionPublishPipeline> m_subscriptions;
         private readonly ConcurrentDictionary<uint, ISubscriptionPublishPipeline> m_abandonedSubscriptions;
-        private readonly NodeIdDictionary<Queue<StatusMessage>> m_statusMessages;
+        private readonly SessionStatusMessageQueues m_statusMessages;
         private readonly NodeIdDictionary<SessionPublishQueue> m_publishQueues;
         private readonly ManualResetEvent m_shutdownEvent;
         private readonly ConditionRefreshWorker m_conditionRefresh;
@@ -3654,7 +3529,6 @@ namespace Opc.Ua.Server
         private Task? m_publishWorkerTask;
         private CancellationTokenSource? m_workerCts;
 
-        private readonly Lock m_statusMessagesLock = new();
         private readonly Lock m_eventLock = new();
         private event SubscriptionEventHandler? m_SubscriptionCreated;
         private event SubscriptionEventHandler? m_SubscriptionDeleted;

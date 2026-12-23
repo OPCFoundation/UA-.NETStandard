@@ -524,9 +524,9 @@ namespace Opc.Ua.Server.Tests
             }
 
             System.Collections.IDictionary statusMessages =
-                GetPrivateField<System.Collections.IDictionary>(manager, "m_statusMessages");
+                GetPrivateField<System.Collections.IDictionary>(manager, "m_statusMessages.m_statusMessages");
             var sourceQueue = (System.Collections.ICollection)statusMessages[source.Id]!;
-            int bound = Math.Max(configuration.MaxSubscriptionCount, SubscriptionManager.kMinStatusMessagesPerSession);
+            int bound = Math.Max(configuration.MaxSubscriptionCount, SessionStatusMessageQueues.kMinStatusMessagesPerSession);
             Assert.That(sourceQueue, Has.Count.EqualTo(bound),
                 "the status queue of a session that does not publish keeps only the newest messages");
 
@@ -537,7 +537,7 @@ namespace Opc.Ua.Server.Tests
                 newest = message;
             }
             Assert.That(
-                (uint)newest!.GetType().GetField("SubscriptionId")!.GetValue(newest)!,
+                (uint)newest!.GetType().GetProperty("SubscriptionId")!.GetValue(newest)!,
                 Is.EqualTo(lastSubscriptionId));
         }
 
@@ -826,7 +826,7 @@ namespace Opc.Ua.Server.Tests
 
         private static bool HasStatusQueue(SubscriptionManager manager, NodeId sessionId)
         {
-            return GetPrivateField<System.Collections.IDictionary>(manager, "m_statusMessages").Contains(sessionId);
+            return GetPrivateField<System.Collections.IDictionary>(manager, "m_statusMessages.m_statusMessages").Contains(sessionId);
         }
 
         private SubscriptionManager CreateManager(ServerConfiguration serverConfiguration)
@@ -945,11 +945,17 @@ namespace Opc.Ua.Server.Tests
 
         private static T GetPrivateField<T>(object instance, string fieldName)
         {
-            FieldInfo field = instance.GetType().GetField(
-                fieldName,
-                BindingFlags.Instance | BindingFlags.NonPublic)
-                ?? throw new InvalidOperationException($"Field {fieldName} not found.");
-            return (T)field.GetValue(instance)!;
+            // A dotted path reaches the field of a collaborator.
+            object? value = instance;
+            foreach (string name in fieldName.Split('.'))
+            {
+                FieldInfo field = value!.GetType().GetField(
+                    name,
+                    BindingFlags.Instance | BindingFlags.NonPublic)
+                    ?? throw new InvalidOperationException($"Field {name} not found.");
+                value = field.GetValue(value);
+            }
+            return (T)(value ?? throw new InvalidOperationException($"Field {fieldName} is null."));
         }
 
         private static void SetPrivateField<T>(object instance, string fieldName, T value)

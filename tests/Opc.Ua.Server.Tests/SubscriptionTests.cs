@@ -458,14 +458,17 @@ namespace Opc.Ua.Server.Tests
             object instance,
             string fieldName)
         {
-            FieldInfo field = instance.GetType().GetField(
-                fieldName,
-                BindingFlags.Instance | BindingFlags.NonPublic)
-                ?? throw new InvalidOperationException(
-                    $"Field {fieldName} not found.");
-            return (T)(field.GetValue(instance) ??
-                throw new InvalidOperationException(
-                    $"Field {fieldName} is null."));
+            // A dotted path reaches the field of a collaborator.
+            object? value = instance;
+            foreach (string name in fieldName.Split('.'))
+            {
+                FieldInfo field = value!.GetType().GetField(
+                    name,
+                    BindingFlags.Instance | BindingFlags.NonPublic)
+                    ?? throw new InvalidOperationException($"Field {name} not found.");
+                value = field.GetValue(value);
+            }
+            return (T)(value ?? throw new InvalidOperationException($"Field {fieldName} is null."));
         }
 
         private static void SetPrivateField<T>(
@@ -2299,7 +2302,7 @@ namespace Opc.Ua.Server.Tests
 
             // Hold the status-messages lock on a dedicated thread, so the commit stops
             // at the destination status queue with the destination entry added.
-            Lock statusMessagesLock = GetPrivateField<Lock>(manager, "m_statusMessagesLock");
+            Lock statusMessagesLock = GetPrivateField<Lock>(manager, "m_statusMessages.m_lock");
             using var lockHeld = new ManualResetEventSlim();
             using var releaseLock = new ManualResetEventSlim();
             var lockThread = new Thread(() =>
@@ -2371,7 +2374,7 @@ namespace Opc.Ua.Server.Tests
 
         private static int CountStatusMessages(SubscriptionManager manager, NodeId sessionId, uint subscriptionId)
         {
-            object statusMessages = GetPrivateField<object>(manager, "m_statusMessages");
+            object statusMessages = GetPrivateField<object>(manager, "m_statusMessages.m_statusMessages");
             object?[] arguments = [sessionId, null];
             bool found = (bool)statusMessages.GetType().GetMethod("TryGetValue")!.Invoke(statusMessages, arguments)!;
             if (!found || arguments[1] is not System.Collections.IEnumerable queue)
@@ -2381,8 +2384,8 @@ namespace Opc.Ua.Server.Tests
             int count = 0;
             foreach (object message in queue)
             {
-                FieldInfo idField = message.GetType().GetField("SubscriptionId")!;
-                if ((uint)idField.GetValue(message)! == subscriptionId)
+                PropertyInfo idProperty = message.GetType().GetProperty("SubscriptionId")!;
+                if ((uint)idProperty.GetValue(message)! == subscriptionId)
                 {
                     count++;
                 }
