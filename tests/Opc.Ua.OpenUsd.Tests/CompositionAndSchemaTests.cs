@@ -97,10 +97,13 @@ namespace Opc.Ua.OpenUsd.Tests
             List<UsdApiSchemaState> all = ms.AppliedSchemas<UsdApiSchemaState>(basePath);
             Assert.That(all, Has.Count.EqualTo(2));
 
-            List<UsdCollectionAPIState> collections =
-                ms.AppliedSchemas<UsdCollectionAPIState>(basePath);
+#if OPENUSD_SCENE_RC2
+            List<UsdCollectionApiState> collections = ms.AppliedSchemas<UsdCollectionApiState>(basePath);
+#else
+            List<UsdCollectionAPIState> collections = ms.AppliedSchemas<UsdCollectionAPIState>(basePath);
+#endif
             Assert.That(collections, Has.Count.EqualTo(1));
-            UsdCollectionAPIState collection = collections[0];
+            UsdApiSchemaState collection = collections[0];
             Assert.That(collection.SchemaName!.Value, Is.EqualTo("CollectionAPI"));
             // Applied schemas hang off the prim by HasAddIn.
             Assert.That(collection.ReferenceTypeId, Is.EqualTo(Opc.Ua.ReferenceTypeIds.HasAddIn));

@@ -1,6 +1,9 @@
 <!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
 <!-- SPDX-License-Identifier: MIT -->
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup Condition="'$(OpenUsdModelInputs)' != '' And '$(CustomAfterMicrosoftCommonTargets)' != ''">
+    <DefineConstants>$(DefineConstants);OPENUSD_SCENE_RC2</DefineConstants>
+  </PropertyGroup>
   <PropertyGroup>
     <TargetFrameworks>$(TestsTargetFrameworks)</TargetFrameworks>
     <RootNamespace>Opc.Ua.OpenUsd.Tests</RootNamespace>
