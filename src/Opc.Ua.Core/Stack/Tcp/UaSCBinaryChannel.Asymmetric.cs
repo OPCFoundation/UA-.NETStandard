@@ -94,6 +94,13 @@ namespace Opc.Ua.Bindings
         internal CertificateCollection? ClientCertificateChain { get; set; }
 
         /// <summary>
+        /// The space allowed for the optional fields of a received OpenSecureChannel
+        /// message. The default is for a response, whose header can carry
+        /// diagnostics: what fits into a chunk of the smallest buffer size.
+        /// </summary>
+        private protected virtual int MaxAsymmetricOptionalFieldsSize => TcpMessageLimits.MinBufferSize;
+
+        /// <summary>
         /// The security policy the channel negotiated, for the paths that
         /// cannot proceed without one.
         /// </summary>
@@ -1664,6 +1671,8 @@ namespace Opc.Ua.Bindings
                 headerSize = decoder.Position;
             }
 
+            VerifyEncryptedSize(buffer.Count - headerSize, senderCertificate, receiverCertificate);
+
             // decrypt the body.
             ArraySegment<byte> plainText = Decrypt(
                 new ArraySegment<byte>(
@@ -1797,6 +1806,8 @@ namespace Opc.Ua.Bindings
                 headerSize = decoder.Position;
             }
 
+            VerifyEncryptedSize(buffer.Count - headerSize, senderCertificate, receiverCertificate);
+
             // decrypt the body.
             ArraySegment<byte> plainText = await DecryptAsync(
                 new ArraySegment<byte>(
@@ -1829,6 +1840,65 @@ namespace Opc.Ua.Bindings
             {
                 ReturnDecryptedBuffer(plainText);
                 throw;
+            }
+        }
+
+        /// <summary>
+        /// Rejects an OpenSecureChannel chunk whose encrypted part has more RSA
+        /// blocks than a valid message needs, before the private key is used.
+        /// </summary>
+        /// <remarks>
+        /// OPC 10000-6 §6.7.2.5: the signature lies within the encrypted data, so
+        /// it can only be verified after every block was decrypted. A valid
+        /// message holds the sequence header, a body of fixed fields, the nonce
+        /// and the optional fields of its header, the padding and one signature.
+        /// Policies that do not encrypt the message are not limited.
+        /// </remarks>
+        /// <exception cref="ServiceResultException"></exception>
+        private void VerifyEncryptedSize(
+            int encryptedSize,
+            Certificate? senderCertificate,
+            Certificate? receiverCertificate)
+        {
+            // The cipher text is longer than its plain text, so this size is
+            // always within the limit; the usual message ends here.
+            if (encryptedSize <= MaxAsymmetricOptionalFieldsSize)
+            {
+                return;
+            }
+
+            SecurityPolicyInfo policy = NegotiatedSecurityPolicy;
+            if (policy.AsymmetricSignatureAlgorithm == AsymmetricSignatureAlgorithm.None ||
+                policy.EphemeralKeyAlgorithm != CertificateKeyAlgorithm.None)
+            {
+                return;
+            }
+
+            int plainTextBlockSize = GetPlainTextBlockSize(receiverCertificate);
+            int cipherTextBlockSize = GetCipherTextBlockSize(receiverCertificate);
+            if (plainTextBlockSize <= 0 || cipherTextBlockSize <= 0)
+            {
+                // not an RSA key: the decryption fails without using it.
+                return;
+            }
+
+            int maxPlainTextSize =
+                TcpMessageLimits.SequenceHeaderSize +
+                kMaxAsymmetricFixedFieldsSize +
+                policy.SecureChannelNonceLength +
+                MaxAsymmetricOptionalFieldsSize +
+                GetAsymmetricPaddingOverhead(receiverCertificate) +
+                GetAsymmetricSignatureSize(senderCertificate);
+            int maxBlocks = (maxPlainTextSize + plainTextBlockSize - 1) / plainTextBlockSize;
+
+            if (encryptedSize > maxBlocks * cipherTextBlockSize)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadSecurityChecksFailed,
+                    "The encrypted data of {0} bytes is longer than {1} blocks of {2} bytes.",
+                    encryptedSize,
+                    maxBlocks,
+                    cipherTextBlockSize);
             }
         }
 
@@ -2439,6 +2509,12 @@ namespace Opc.Ua.Bindings
                     policy.AsymmetricEncryptionAlgorithm)
             };
         }
+
+        /// <summary>
+        /// The space for the fields every OpenSecureChannel message has, besides
+        /// the nonce: a request takes about 60 bytes, a response about 80.
+        /// </summary>
+        private const int kMaxAsymmetricFixedFieldsSize = 256;
 
         private readonly List<EndpointDescription> m_endpoints;
         private EndpointDescription? m_selectedEndpoint;
