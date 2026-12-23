@@ -35,8 +35,8 @@ namespace Opc.Ua.Gds.Server
         /// <returns>The ApplicationId of the record.</returns>
         /// <exception cref="ServiceResultException">
         /// <see cref="StatusCodes.BadNotFound"/> if the entry is no longer pending
-        /// with the reviewed content; <see cref="StatusCodes.BadInvalidState"/>
-        /// after the GDS stopped.</exception>
+        /// with the reviewed content, LocalDiscoveryServers and conflict state;
+        /// <see cref="StatusCodes.BadInvalidState"/> after the GDS stopped.</exception>
         ValueTask<NodeId> ApproveAsync(
             PendingLdsRegistration registration,
             CancellationToken cancellationToken = default);
@@ -48,7 +48,7 @@ namespace Opc.Ua.Gds.Server
         /// <param name="registration">The entry of <see cref="PendingRegistrations"/>
         /// the administrator reviewed.</param>
         /// <returns><c>false</c> if the entry is no longer pending with the
-        /// reviewed content.</returns>
+        /// reviewed content, LocalDiscoveryServers and conflict state.</returns>
         bool Reject(PendingLdsRegistration registration);
 
         /// <summary>

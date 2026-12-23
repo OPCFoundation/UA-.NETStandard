@@ -810,6 +810,36 @@ namespace Opc.Ua.Gds.Tests
             Assert.That(m_database.FindApplications("urn:test:server2"), Has.Length.EqualTo(1));
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task DecisionNeedsANewReviewWhenTheDiscoveryServersChangeAsync(bool conflict)
+        {
+            LdsRegistrationImporter importer = CreateImporter(c => c.DiscoveryServerUrls = [LdsA, LdsB]);
+            m_reader.Set(LdsA, Server(AppUri));
+            m_reader.Set(LdsB);
+            await importer.RefreshAsync().ConfigureAwait(false);
+            PendingLdsRegistration reviewed = Single(importer);
+
+            // The same content, but now also or only from another LDS.
+            if (!conflict)
+            {
+                m_reader.Set(LdsA);
+            }
+            m_reader.Set(LdsB, Server(AppUri));
+            await importer.RefreshAsync().ConfigureAwait(false);
+
+            ServiceResultException ex = (await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await importer.ApproveAsync(reviewed).ConfigureAwait(false)).ConfigureAwait(false))!;
+            Assert.That(ex.StatusCode, Is.EqualTo(StatusCodes.BadNotFound));
+            Assert.That(importer.Reject(reviewed), Is.False);
+            Assert.That(m_database.FindApplications(AppUri), Is.Empty);
+
+            PendingLdsRegistration current = Single(importer);
+            Assert.That(current.HasConflict, Is.EqualTo(conflict));
+            await importer.ApproveAsync(current).ConfigureAwait(false);
+            Assert.That(m_database.FindApplications(AppUri), Has.Length.EqualTo(1));
+        }
+
         [Test]
         public async Task FailedSaveIsRepeatedWithTheNextRefreshAsync()
         {

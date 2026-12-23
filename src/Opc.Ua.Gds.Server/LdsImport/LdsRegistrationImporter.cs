@@ -123,7 +123,7 @@ namespace Opc.Ua.Gds.Server
                 lock (m_lock)
                 {
                     // The registration can change while the administrator reviews
-                    // it; only the reviewed content is approved.
+                    // it; only the reviewed content and its source are approved.
                     PendingLdsRegistration? pending = FindPending(registration);
                     ApplicationRecordDataType? existing = FindRecord(registration.ApplicationUri);
                     if (pending == null ||
@@ -133,11 +133,11 @@ namespace Opc.Ua.Gds.Server
                         Evaluate(registration.ApplicationUri, null);
                         throw new ServiceResultException(
                             StatusCodes.BadNotFound,
-                            "The registration is no longer pending with the reviewed content.");
+                            "The registration is no longer pending as it was reviewed.");
                     }
                     try
                     {
-                        record = Register(pending.Application, pending.DiscoveryServerUrls[0], reviewed: true);
+                        record = Register(pending.Application, registration.DiscoveryServerUrls[0], reviewed: true);
                     }
                     catch (ArgumentException ex)
                     {
@@ -941,13 +941,21 @@ namespace Opc.Ua.Gds.Server
             }
         }
 
+        /// <summary>
+        /// Finds the entry the administrator reviewed. Its LocalDiscoveryServer
+        /// may later update the record, so a change of the LocalDiscoveryServers
+        /// or a new conflict needs another review.
+        /// </summary>
         private PendingLdsRegistration? FindPending(PendingLdsRegistration registration)
         {
             return m_pending.TryGetValue(registration.ApplicationUri, out List<PendingLdsRegistration>? pending)
                 ? pending.Find(p =>
                     p.Registration.Fingerprint == registration.Registration.Fingerprint &&
                     p.RecordFingerprint == registration.RecordFingerprint &&
-                    p.ApplicationId == registration.ApplicationId)
+                    p.ApplicationId == registration.ApplicationId &&
+                    p.HasConflict == registration.HasConflict &&
+                    new HashSet<string>(p.DiscoveryServerUrls.ToArray() ?? [], StringComparer.Ordinal)
+                        .SetEquals(registration.DiscoveryServerUrls.ToArray() ?? []))
                 : null;
         }
 

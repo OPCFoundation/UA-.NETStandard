@@ -1135,8 +1135,10 @@ foreach (PendingLdsRegistration pending in importer.PendingRegistrations.ToList(
 
 `ILdsRegistrationImporter` does not check who calls it. If you offer it in a user
 interface or a Method, restrict it to the DiscoveryAdmin Role. An approval covers
-exactly the content that was reviewed: if the registration changed in the
-meantime, `ApproveAsync` throws `BadNotFound`.
+exactly what was reviewed: if the registration, the discovery servers that report
+it or `HasConflict` changed in the meantime, `ApproveAsync` throws `BadNotFound`
+and `Reject` returns `false`. Read `PendingRegistrations` again and review the new
+entry.
 
 ### What happens when registrations change
 
