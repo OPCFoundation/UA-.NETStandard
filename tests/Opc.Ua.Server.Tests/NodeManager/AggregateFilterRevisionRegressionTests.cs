@@ -244,7 +244,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// Creates an asynchronous node manager using the deterministic server's aggregate services and clock.
             /// </summary>
             public AsyncHooks(IServerInternal server)
-                : base(server, NullLogger.Instance, "urn:tests:async-aggregate-revision")
+                : base(server.AsNodeProviderContext(), NullLogger.Instance, "urn:tests:async-aggregate-revision")
             {
             }
 

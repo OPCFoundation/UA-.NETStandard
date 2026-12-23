@@ -40,7 +40,7 @@ namespace Opc.Ua.WotCon.Server
         /// <param name="registry">The registry used to initialize the instance.</param>
         /// <param name="coordinator">The coordinator used to initialize the instance.</param>
         public WotRegistryNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             WotRegistryServerOptions options,
             IWotRegistryService registry,
@@ -74,7 +74,7 @@ namespace Opc.Ua.WotCon.Server
             // half of the local context. This is the first point at which it
             // exists, and without it a Section 5.2.1 binding to a companion
             // model type cannot resolve.
-            Coordinator.UseAddressSpace(new AddressSpaceWotNodeResolver(server));
+            Coordinator.UseAddressSpace(new AddressSpaceWotNodeResolver(server.GetServer()));
             m_projection = new WotRegistryProjection(this, Registry, m_options);
             m_reconcileQueue = new WotRegistryReconcileQueue(SafeReconcileAsync);
         }

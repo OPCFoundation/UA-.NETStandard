@@ -86,13 +86,13 @@ namespace Opc.Ua.AMB.Tests
                 Assert.That(alarm, Is.InstanceOf<FailureAlarmState>());
                 Assert.That(alarm.TypeDefinitionId, Is.EqualTo(typeId));
                 Assert.That(alarm.EventType!.Value, Is.EqualTo(typeId));
-                Assert.That(server.Server.TypeTree.IsTypeOf(typeId, diFailure), Is.True);
+                Assert.That(server.Context.TypeTree.IsTypeOf(typeId, diFailure), Is.True);
                 Assert.That(alarm.SourceNode!.Value, Is.EqualTo(device.NodeId), "§9.3: the source is the asset");
                 Assert.That(alarm.SourceName!.Value, Is.EqualTo("Sensor"));
                 Assert.That(alarm.ConditionName!.Value, Is.EqualTo("Fieldbus"));
                 Assert.That(
                     alarm.ConditionClassId!.Value,
-                    Is.EqualTo(AmbConditionClass.ConnectionFailure.GetTypeId(server.Server.NamespaceUris)));
+                    Is.EqualTo(AmbConditionClass.ConnectionFailure.GetTypeId(server.Context.NamespaceUris)));
                 Assert.That(alarm.ConditionClassName!.Value.Text, Is.EqualTo("ConnectionFailureConditionClassType"));
                 Assert.That(alarm.ActiveState!.Id!.Value, Is.False);
                 Assert.That(alarm.Retain!.Value, Is.False);
@@ -356,7 +356,7 @@ namespace Opc.Ua.AMB.Tests
                                     AmbConditionClass.OverTemperature),
                             context.CancellationToken).ConfigureAwait(false);
                     })).ConfigureAwait(false);
-            ushort di = (ushort)server.Server.NamespaceUris.GetIndex(Opc.Ua.Di.Namespaces.OpcUaDi);
+            ushort di = (ushort)server.Context.NamespaceUris.GetIndex(Opc.Ua.Di.Namespaces.OpcUaDi);
             BaseObjectState press = machine!.Node;
             IAssetHealth health = asset!.Health!;
             AlarmConditionState alarm = await server.FindNodeAsync<AlarmConditionState>(health.Alarms[0].NodeId)
@@ -410,12 +410,12 @@ namespace Opc.Ua.AMB.Tests
                     Is.Not.Null,
                     kind.ToString());
                 Assert.That(
-                    server.Server.TypeTree.IsTypeOf(typeId, AmbAlarmTypes.DiTypeOf(kind, server.Server.NamespaceUris)),
+                    server.Context.TypeTree.IsTypeOf(typeId, AmbAlarmTypes.DiTypeOf(kind, server.Context.NamespaceUris)),
                     Is.True,
                     kind.ToString());
             }
             Assert.That(
-                server.Server.NamespaceUris.GetString(server.Manager.TypeNamespaceIndex),
+                server.Context.NamespaceUris.GetString(server.Manager.TypeNamespaceIndex),
                 Is.EqualTo(AmbServerOptions.DefaultTypeNamespaceUri));
         }
 

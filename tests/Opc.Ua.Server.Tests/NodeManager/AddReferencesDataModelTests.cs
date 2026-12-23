@@ -532,7 +532,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         private sealed class ManagementManager : AsyncCustomNodeManager
         {
             public ManagementManager(IServerInternal server, ApplicationConfiguration configuration)
-                : base(server, configuration, NullLogger.Instance, DeterministicServerMock.TestNamespaceUri)
+                : base(server.AsNodeProviderContext(), configuration, NullLogger.Instance, DeterministicServerMock.TestNamespaceUri)
             {
             }
 

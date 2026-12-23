@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+
 # OPC UA .NET Standard — Server
 
 `OPCFoundation.NetStandard.Opc.Ua.Server` is the high-level OPC UA
@@ -26,7 +31,7 @@ public sealed class MyServer : StandardServer
         ApplicationConfiguration configuration)
     {
         return new MasterNodeManager(server, configuration, null,
-            new MyNodeManager(server, configuration));
+            new MyNodeManager(server.AsNodeProviderContext(), configuration));
     }
 }
 ```

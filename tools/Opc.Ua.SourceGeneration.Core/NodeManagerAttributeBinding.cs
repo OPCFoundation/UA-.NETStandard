@@ -47,7 +47,7 @@ namespace Opc.Ua.SourceGeneration
 
         /// <summary>
         /// Whether to emit the public
-        /// <c>(IServerInternal, ApplicationConfiguration)</c> constructor.
+        /// <c>(INodeProviderContext, ApplicationConfiguration)</c> constructor.
         /// Defaults to <c>true</c>. The protected constructor that takes
         /// the namespace URI array is emitted either way.
         /// </summary>

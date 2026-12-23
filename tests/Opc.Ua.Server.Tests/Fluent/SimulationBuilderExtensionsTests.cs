@@ -277,7 +277,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         private sealed class TestFluentManager : FluentNodeManagerBase
         {
             public TestFluentManager()
-                : base(CreateMockServer(), TestNamespaceUri)
+                : base(CreateMockServer().AsNodeProviderContext(), TestNamespaceUri)
             {
             }
 

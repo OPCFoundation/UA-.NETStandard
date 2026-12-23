@@ -55,7 +55,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     "urn:opcfoundation.org:Tests:NodeManagerLifecycle:RegistrationFailureCleanup");
                 Mock<IDisposable> disposable = manager.As<IDisposable>();
                 var factory = new Mock<IAsyncNodeManagerFactory>();
-                factory.Setup(value => value.CreateAsync(It.IsAny<IServerInternal>(),
+                factory.Setup(value => value.CreateAsync(It.IsAny<INodeProviderContext>(),
                     It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync(manager.Object);
                 Registration(
@@ -116,7 +116,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 "urn:opcfoundation.org:Tests:NodeManagerLifecycle:SessionDrainDependencies");
             Mock<IDisposable> disposable = manager.As<IDisposable>();
             var factory = new Mock<IAsyncNodeManagerFactory>();
-            factory.Setup(value => value.CreateAsync(It.IsAny<IServerInternal>(),
+            factory.Setup(value => value.CreateAsync(It.IsAny<INodeProviderContext>(),
                 It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(manager.Object);
             RequireRegistration(
@@ -176,7 +176,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             foreach (Mock<IAsyncNodeManager> manager in new[] { successful, retrying })
             {
                 var factory = new Mock<IAsyncNodeManagerFactory>();
-                factory.Setup(value => value.CreateAsync(It.IsAny<IServerInternal>(),
+                factory.Setup(value => value.CreateAsync(It.IsAny<INodeProviderContext>(),
                     It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync(manager.Object);
                 RequireRegistration(
@@ -235,7 +235,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 var factory = new Mock<IAsyncNodeManagerFactory>();
                 factory.Setup(value => value.CreateAsync(
-                    It.IsAny<IServerInternal>(),
+                    It.IsAny<INodeProviderContext>(),
                     It.IsAny<ApplicationConfiguration>(),
                     It.IsAny<CancellationToken>())).ReturnsAsync(manager.Object);
                 RequireRegistration(
@@ -302,7 +302,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 await release.Task.ConfigureAwait(false);
             });
             var factory = new Mock<IAsyncNodeManagerFactory>();
-            factory.Setup(value => value.CreateAsync(It.IsAny<IServerInternal>(),
+            factory.Setup(value => value.CreateAsync(It.IsAny<INodeProviderContext>(),
                 It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(manager.Object);
             RequireRegistration(

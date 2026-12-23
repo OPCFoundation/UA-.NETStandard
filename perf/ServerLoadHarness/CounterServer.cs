@@ -130,7 +130,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
         public const string Namespace = "urn:opcfoundation.org:perf:counters";
 
         public AsyncCounterNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             CounterValues counters,
             string namespaceUri)
@@ -186,7 +186,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
         // TODO: Remove when CA2000 recognizes lifecycle ownership through ValueTask<IAsyncNodeManager>.
 #pragma warning disable CA2000 // Canonical lifecycle preparation takes ownership of the manager.
         ValueTask<IAsyncNodeManager> IAsyncNodeManagerFactory.CreateAsync(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken)
         {

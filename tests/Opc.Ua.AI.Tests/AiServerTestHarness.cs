@@ -35,7 +35,7 @@ namespace Opc.Ua.AI.Tests
 
 #pragma warning disable CA2000 // the caller disposes the node manager
             var manager = new AINodeManager(
-                server.Object,
+                server.Object.AsNodeProviderContext(),
                 null!,
                 backends,
                 Options.Create(options ?? new AIOptions()),

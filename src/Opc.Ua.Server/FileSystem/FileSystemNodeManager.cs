@@ -45,7 +45,7 @@ namespace Opc.Ua.Server.FileSystem
         /// <paramref name="provider"/>.
         /// </summary>
         public FileSystemNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             IFileSystemProvider provider)
             : base(server, configuration, BuildNamespaceUri(provider))

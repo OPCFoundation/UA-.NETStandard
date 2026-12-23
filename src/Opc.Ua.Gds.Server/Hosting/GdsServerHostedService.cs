@@ -975,7 +975,7 @@ namespace Opc.Ua.Gds.Server.Hosting
 
                 /// <inheritdoc/>
                 public async ValueTask<IAsyncNodeManager> CreateAsync(
-                    IServerInternal server,
+                    INodeProviderContext server,
                     ApplicationConfiguration configuration,
                     CancellationToken cancellationToken = default)
                 {

@@ -701,7 +701,7 @@ namespace Opc.Ua.ECM.Tests
             using var queues = new MonitoredItemQueueFactory(telemetry);
             Mock<IServerInternal> server = CreateServer(telemetry, queues);
             IAsyncNodeManager created = await new EcmNodeManagerFactory().CreateAsync(
-                server.Object, CreateConfiguration(), CancellationToken.None);
+                server.Object.AsNodeProviderContext(), CreateConfiguration(), CancellationToken.None);
             await using EcmNodeManager manager = (EcmNodeManager)created;
             var acquired = new DateTime(2026, 8, 14, 9, 10, 11, DateTimeKind.Utc);
             var provider = new StatisticsProvider(
@@ -1525,7 +1525,7 @@ namespace Opc.Ua.ECM.Tests
         private static EcmNodeManager CreateManager(ITelemetryContext telemetry, MonitoredItemQueueFactory queues)
         {
             Mock<IServerInternal> server = CreateServer(telemetry, queues);
-            return new EcmNodeManager(server.Object, CreateConfiguration());
+            return new EcmNodeManager(server.Object.AsNodeProviderContext(), CreateConfiguration());
         }
 
         /// <summary>

@@ -205,7 +205,7 @@ namespace Opc.Ua.Di.Tests
                     ServerConfiguration = new ServerConfiguration()
                 };
                 m_core = new StandardModelNodeManager(m_server.Object, configuration);
-                Manager = new DiNodeManager(m_server.Object, configuration);
+                Manager = new DiNodeManager(m_server.Object.AsNodeProviderContext(), configuration);
                 Store = new Mock<ISoftwarePackageStore>(MockBehavior.Strict);
                 Store.Setup(value => value.AddAsync(
                     It.IsAny<SoftwarePackage>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
@@ -385,7 +385,7 @@ namespace Opc.Ua.Di.Tests
             /// Creates a manager without namespace registrations of its own.
             /// </summary>
             public StandardModelNodeManager(IServerInternal server, ApplicationConfiguration configuration)
-                : base(server, configuration, samplingPolicy: ValueSamplingPolicy.Always)
+                : base(server.AsNodeProviderContext(), configuration, samplingPolicy: ValueSamplingPolicy.Always)
             {
             }
         }

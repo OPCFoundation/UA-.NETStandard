@@ -21,7 +21,7 @@ namespace Opc.Ua.Machinery.Tests
         public static Mock<ISession> Build(MachineryServerFixture fixture)
         {
             var mock = new Mock<ISession>();
-            NamespaceTable namespaceUris = fixture.Manager.Server.NamespaceUris;
+            NamespaceTable namespaceUris = fixture.Manager.Context.NamespaceUris;
             mock.SetupGet(session => session.NamespaceUris).Returns(namespaceUris);
 
             ServiceMessageContext context = ServiceMessageContext.Create(
@@ -37,7 +37,7 @@ namespace Opc.Ua.Machinery.Tests
             // session always has them; this bridge must too.
             // Type checks go through the node cache; answer them from the
             // server's own type tree.
-            TypeTable typeTree = fixture.Manager.Server.TypeTree;
+            TypeTable typeTree = fixture.Manager.Context.TypeTree;
             mock.SetupGet(session => session.TypeTree).Returns(typeTree);
             var nodeCache = new Mock<INodeCache>();
             nodeCache

@@ -336,7 +336,7 @@ namespace Opc.Ua.Machinery.Tests
                 Is.EqualTo(NodeId.Create(
                     Opc.Ua.Machinery.ProcessValues.ObjectTypes.ZeroPointAdjustmentEventType,
                     Opc.Ua.Machinery.ProcessValues.Namespaces.MachineryProcessValues,
-                    m_fixture.Manager.Server.NamespaceUris)));
+                    m_fixture.Manager.Context.NamespaceUris)));
             Assert.That(
                 concrete.NodeId.NamespaceIndex,
                 Is.EqualTo(m_fixture.Manager.MachineryInstanceNamespaceIndex),
@@ -520,7 +520,7 @@ namespace Opc.Ua.Machinery.Tests
                 Is.EqualTo("OilTemperature"),
                 "SignalTag is mandatory on PADIM's AnalogSignalType.");
 
-            ushort padimNamespaceIndex = (ushort)m_fixture!.Manager.Server.NamespaceUris
+            ushort padimNamespaceIndex = (ushort)m_fixture!.Manager.Context.NamespaceUris
                 .GetIndex(Opc.Ua.PADIM.Namespaces.PADIM);
             Assert.That(
                 handle.Signal.BrowseName,
@@ -532,7 +532,7 @@ namespace Opc.Ua.Machinery.Tests
                 Is.EqualTo(NodeId.Create(
                     Opc.Ua.Machinery.ProcessValues.VariableTypes.ProcessValueVariableType,
                     Opc.Ua.Machinery.ProcessValues.Namespaces.MachineryProcessValues,
-                    m_fixture.Manager.Server.NamespaceUris)));
+                    m_fixture.Manager.Context.NamespaceUris)));
         }
 
         [Test]

@@ -15,7 +15,7 @@ namespace Opc.Ua.PubSub.Server
     {
         public static void Register(
             IPubSubApplication application,
-            IMasterNodeManager nodeManager,
+            IAddressSpaceDirectory nodeManager,
             PubSubActionMethodRegistration registration,
             ITelemetryContext telemetry)
         {

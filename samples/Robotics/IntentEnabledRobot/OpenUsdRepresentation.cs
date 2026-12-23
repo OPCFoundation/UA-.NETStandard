@@ -24,7 +24,7 @@ namespace Robotics.IntentEnabledRobot
         {
             try
             {
-                ushort ns = (ushort)Manager.Server.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
+                ushort ns = (ushort)Manager.Context.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
                 OpenUsdRootState root = SystemContext.CreateInstanceOfOpenUsdRootType(
                     null!, new QualifiedName("OpenUSD", ns));
                 root.NodeId = new NodeId("OpenUSD", ns);
@@ -80,7 +80,7 @@ namespace Robotics.IntentEnabledRobot
                 return;
             }
 
-            ushort usdNs = (ushort)Manager.Server.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
+            ushort usdNs = (ushort)Manager.Context.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
             List<OpenUsdRepresentationState> representations = [];
 
             OpenUsdRepresentationState controllerRep = AttachRepresentation(
@@ -187,7 +187,7 @@ namespace Robotics.IntentEnabledRobot
             [
                 new NodeStateReference(ReferenceTypeIds.HasComponent, false, m_openUsdRoot.NodeId)
             ];
-            await Manager.Server.NodeManager.AddReferencesAsync(
+            await Manager.Context.AddressSpace.AddReferencesAsync(
                 Opc.Ua.ObjectIds.Server,
                 references,
                 cancellationToken).ConfigureAwait(false);

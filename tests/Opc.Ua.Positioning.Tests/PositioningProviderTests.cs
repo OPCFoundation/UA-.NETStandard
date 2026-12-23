@@ -30,7 +30,7 @@ namespace Opc.Ua.Positioning.Tests
             m_fixture = new PositioningServerFixture();
             await m_fixture.StartAsync().ConfigureAwait(false);
             m_builder = m_fixture.Manager.CreatePositioningBuilder();
-            m_namespaceIndex = (ushort)m_fixture.Manager.Server.NamespaceUris
+            m_namespaceIndex = (ushort)m_fixture.Manager.Context.NamespaceUris
                 .GetIndex(Rsl.Namespaces.RSL);
             m_owner = new BaseObjectState(null)
             {

@@ -23,7 +23,7 @@ namespace Opc.Ua.XRegistry.Tests
             string groupId,
             string resourceId)
             : base(
-                server,
+                server.AsNodeProviderContext(),
                 configuration,
                 server.Telemetry.CreateLogger<XRegistryLogicalProjectionNodeManager>(),
                 XRegistryWellKnown.XRegistryNamespaceUri)

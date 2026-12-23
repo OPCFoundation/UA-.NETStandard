@@ -27,7 +27,7 @@ namespace Opc.Ua.XRegistry.Server
         /// <param name="configuration">The application configuration.</param>
         /// <param name="options">The registry server options.</param>
         public XRegistryFederationNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             XRegistryServerOptions options)
             : base(
@@ -179,7 +179,7 @@ namespace Opc.Ua.XRegistry.Server
             cancellationToken.ThrowIfCancellationRequested();
             if (m_publishProxy)
             {
-                if (string.IsNullOrEmpty(Server.ServerUris.GetString(0)))
+                if (string.IsNullOrEmpty(Context.ServerUris.GetString(0)))
                 {
                     throw new ServiceResultException(
                         StatusCodes.BadServerUriInvalid, "The local ServerArray has no application identity.");
@@ -187,7 +187,7 @@ namespace Opc.Ua.XRegistry.Server
                 await m_provider!.VerifyLogicalResourceAsync(
                     m_target!, m_remoteEndpointUrl, cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
-                Server.ServerUris.GetIndexOrAppend(m_target!.ServerUri);
+                Context.ServerUris.GetIndexOrAppend(m_target!.ServerUri);
             }
 
             if (!m_publishProxy)
@@ -195,7 +195,7 @@ namespace Opc.Ua.XRegistry.Server
                 return;
             }
 
-            ushort ns = (ushort)Server.NamespaceUris.GetIndex(m_namespaceUri);
+            ushort ns = (ushort)Context.NamespaceUris.GetIndex(m_namespaceUri);
 
             ResourceState proxy = SystemContext.CreateInstanceOfResourceType(
                 parent: null!, new QualifiedName(m_proxyBrowseName, ns));
@@ -230,7 +230,7 @@ namespace Opc.Ua.XRegistry.Server
 
         private ExpandedNodeId GetExternalReference()
         {
-            int index = Server.ServerUris.GetIndex(m_target!.ServerUri);
+            int index = Context.ServerUris.GetIndex(m_target!.ServerUri);
             if (index < 0)
             {
                 throw new ServiceResultException(

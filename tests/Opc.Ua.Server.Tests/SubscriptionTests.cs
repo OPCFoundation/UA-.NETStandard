@@ -3191,7 +3191,7 @@ namespace Opc.Ua.Server.Tests
         {
             m_serverMock.SetupGet(server => server.SubscriptionManager).Returns(Mock.Of<ISubscriptionManager>());
             m_serverMock.SetupGet(server => server.MessageContext).Returns(ServiceMessageContext.Create(m_telemetry));
-            using var diagnostics = new ServerNodeManager(m_serverMock.Object,
+            using var diagnostics = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(),
                 new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
                 m_telemetry.CreateLogger<ServerNodeManager>());
             m_serverMock.SetupGet(server => server.ServerNodeManager).Returns(diagnostics);

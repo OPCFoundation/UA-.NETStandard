@@ -319,7 +319,7 @@ public sealed class GdsNodeManagerFactory(
         [Namespaces.OpcUaGds, ApplicationsNodeManager.ApplicationsNamespaceUri];
 
     public ValueTask<IAsyncNodeManager> CreateAsync(
-        IServerInternal server,
+        INodeProviderContext server,
         ApplicationConfiguration configuration,
         CancellationToken cancellationToken = default)
     {

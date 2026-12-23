@@ -479,8 +479,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 types.AddSubtype(ReferenceTypeIds.Organizes, ReferenceTypeIds.HierarchicalReferences);
                 types.AddSubtype(ReferenceTypeIds.HasCondition, ReferenceTypeIds.References);
                 var configuration = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
-                First = new ViewNodeManager(server.Object, configuration, FirstUri, default);
-                Second = new ViewNodeManager(server.Object, configuration, kSecondUri, overridden);
+                INodeProviderContext context = server.Object.AsNodeProviderContext();
+                First = new ViewNodeManager(context, configuration, FirstUri, default);
+                Second = new ViewNodeManager(context, configuration, kSecondUri, overridden);
                 m_master = DeterministicServerMock.CreateMasterNodeManager(server, [First, Second]);
                 View = new ViewState
                 {
@@ -504,7 +505,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public async Task<BaseObjectState> AddAsync(ViewNodeManager manager, string name)
             {
                 BaseObjectState node = Create(name, manager.NamespaceIndex);
-                await manager.AddPredefinedNodeAsync(node).ConfigureAwait(false);
+                await manager.AddressSpace.AddNodeAsync(
+                    node, new AddNodeOptions { EmitModelChange = false }).ConfigureAwait(false);
                 return node;
             }
 
@@ -580,7 +582,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// in <see cref="CacheOnly"/> only with the cache of the handle lookup.
         /// </summary>
         private sealed class ViewNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             string namespaceUri,
             NodeId overridden)

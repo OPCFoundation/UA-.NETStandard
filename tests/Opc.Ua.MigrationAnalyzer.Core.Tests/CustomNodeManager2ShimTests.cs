@@ -130,11 +130,13 @@ namespace Opc.Ua.MigrationAnalyzer.Core.Tests
             var factory = new Mock<INodeManagerFactory>();
             factory.Setup(f => f.NamespacesUris).Returns((ArrayOf<string>)new[] { kNamespaceUri });
             var nodeManager = new Mock<INodeManager>();
-            factory.Setup(f => f.Create(It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>()))
+            IServerInternal server = new Mock<IServerInternal>().Object;
+            factory.Setup(f => f.Create(server, It.IsAny<ApplicationConfiguration>()))
                 .Returns(nodeManager.Object);
 
             IAsyncNodeManagerFactory adapter = factory.Object.AsAsync();
-            IAsyncNodeManager created = adapter.CreateAsync(null!, null!).AsTask().GetAwaiter().GetResult();
+            IAsyncNodeManager created = adapter
+                .CreateAsync(server.AsNodeProviderContext(), null!).AsTask().GetAwaiter().GetResult();
 
             Assert.Multiple(() =>
             {
@@ -151,12 +153,13 @@ namespace Opc.Ua.MigrationAnalyzer.Core.Tests
             factory.Setup(f => f.Create(It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>()))
                 .Returns((INodeManager)null!);
             IAsyncNodeManagerFactory adapter = factory.Object.AsAsync();
+            INodeProviderContext context = new Mock<IServerInternal>().Object.AsNodeProviderContext();
 
             Assert.Multiple(() =>
             {
                 Assert.That(() => ((INodeManagerFactory)null!).AsAsync(), Throws.ArgumentNullException);
                 Assert.That(
-                    () => adapter.CreateAsync(null!, null!).AsTask().GetAwaiter().GetResult(),
+                    () => adapter.CreateAsync(context, null!).AsTask().GetAwaiter().GetResult(),
                     Throws.InvalidOperationException);
                 Assert.That(
                     () => ((IStandardServer)null!).AddNodeManager(factory.Object),

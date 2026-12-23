@@ -1444,12 +1444,12 @@ namespace Opc.Ua.Server.Tests.Hosting
             /// Creates a historian fixture node manager for the supplied server and configuration.
             /// </summary>
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
                 return new ValueTask<IAsyncNodeManager>(
-                    new HistorizedNodeManager(server, configuration));
+                    new HistorizedNodeManager(server.GetServer(), configuration));
             }
         }
 
@@ -1465,7 +1465,7 @@ namespace Opc.Ua.Server.Tests.Hosting
                 IServerInternal server,
                 ApplicationConfiguration configuration)
                 : base(
-                    server,
+                    server.AsNodeProviderContext(),
                     configuration,
                     NullLogger.Instance,
                     HistorizedNodeManagerFactory.NamespaceUri)

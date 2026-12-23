@@ -329,7 +329,7 @@ namespace Opc.Ua.Machinery.Server.Builders
                     StatusCodes.BadConfigurationError,
                     "Result transfer requires an asynchronous custom node manager.");
             }
-            ILogger logger = m_scope.BuildContext.Manager.Server.Telemetry
+            ILogger logger = m_scope.BuildContext.Manager.Context.Telemetry
                 .CreateLogger<MachineryResultTransferManager>();
             MachineryResultTransferManager? transfer = m_binder.BindTransfer(
                 manager,

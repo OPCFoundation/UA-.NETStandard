@@ -252,7 +252,7 @@ namespace Opc.Ua.MachineTool.Server
         /// </summary>
         private bool HasSecureEndpoint(string policy, bool certificateToken)
         {
-            if (m_context.Manager.Server is not IServerEndpointRegistryProvider registry)
+            if (m_context.Manager.Context.Services.GetService<IServerEndpointRegistryProvider>() is not { } registry)
             {
                 return false;
             }
@@ -342,7 +342,7 @@ namespace Opc.Ua.MachineTool.Server
                     count++;
                 }
             }
-            ServerCapabilitiesState? server = m_context.Manager.Server.ServerNodeManager?
+            ServerCapabilitiesState? server = m_context.Manager.Context.Services.ServerNodeManager?
                 .FindPredefinedNode<ServerCapabilitiesState>(Ua.ObjectIds.Server_ServerCapabilities);
             uint sessions = server?.MaxSessions?.Value ?? 0;
             uint subscriptions = server?.MaxSubscriptions?.Value ?? 0;

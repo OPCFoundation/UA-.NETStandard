@@ -277,7 +277,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// Creates the protected instance.
             /// </summary>
             public ReadManager(IServerInternal server)
-                : base(server, NullLogger.Instance, DeterministicServerMock.TestNamespaceUri)
+                : base(server.AsNodeProviderContext(), NullLogger.Instance, DeterministicServerMock.TestNamespaceUri)
             {
                 Node = new BaseDataVariableState(null)
                 {

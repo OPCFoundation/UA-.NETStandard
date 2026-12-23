@@ -76,7 +76,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             public AsyncHooks(IServerInternal server)
                 : base(
-                    server,
+                    server.AsNodeProviderContext(),
                     new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
                     ValueSamplingPolicy.Always,
                     NullLogger.Instance,

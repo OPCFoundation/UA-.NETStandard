@@ -42,12 +42,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 var factory = new Mock<IAsyncNodeManagerFactory>();
                 factory.SetupGet(value => value.NamespacesUris).Returns([kNamespaceUri]);
                 factory.Setup(value => value.CreateAsync(
-                    It.IsAny<IServerInternal>(),
+                    It.IsAny<INodeProviderContext>(),
                     It.IsAny<ApplicationConfiguration>(),
                     It.IsAny<CancellationToken>()))
-                    .Returns((IServerInternal instance, ApplicationConfiguration configuration, CancellationToken _) =>
+                    .Returns((INodeProviderContext instance, ApplicationConfiguration configuration, CancellationToken _) =>
                     {
-                        m_manager = new PublicationNodeManager(instance, configuration);
+                        m_manager = new PublicationNodeManager(instance.GetServer(), configuration);
                         return new ValueTask<IAsyncNodeManager>(m_manager);
                     });
                 server.AddNodeManager(factory.Object);
@@ -765,7 +765,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         private sealed class PublicationNodeManager : AsyncCustomNodeManager
         {
             public PublicationNodeManager(IServerInternal server, ApplicationConfiguration configuration)
-                : base(server, configuration, kNamespaceUri)
+                : base(server.AsNodeProviderContext(), configuration, kNamespaceUri)
             {
                 Job = new BaseObjectState(null)
                 {

@@ -540,7 +540,7 @@ namespace Opc.Ua.Server.Tests
                 ApplicationConfiguration configuration,
                 Microsoft.Extensions.Logging.ILogger logger,
                 string namespaceUri)
-                : base(server, configuration, logger, namespaceUri)
+                : base(server.AsNodeProviderContext(), configuration, logger, namespaceUri)
             {
             }
 

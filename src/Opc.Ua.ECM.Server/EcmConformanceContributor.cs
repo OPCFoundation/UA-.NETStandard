@@ -139,7 +139,7 @@ namespace Opc.Ua.ECM.Server
         /// Creates a contributor for one server.
         /// </summary>
         /// <param name="server">The owning OPC UA server, when available.</param>
-        private EcmConformanceContributor(IServerInternal? server)
+        private EcmConformanceContributor(INodeProviderContext? server)
         {
             m_server = server;
         }
@@ -216,7 +216,7 @@ namespace Opc.Ua.ECM.Server
         /// </summary>
         /// <param name="manager">The DI address-space owner.</param>
         /// <param name="server">The optional server receiving capability updates.</param>
-        internal static EcmConformanceContributor For(DiNodeManager manager, IServerInternal? server = null)
+        internal static EcmConformanceContributor For(DiNodeManager manager, INodeProviderContext? server = null)
         {
             manager.ThrowIfNull(nameof(manager));
             lock (s_gate)
@@ -329,7 +329,7 @@ namespace Opc.Ua.ECM.Server
         /// Retains a server reference supplied by a binding or node manager.
         /// </summary>
         /// <param name="server">The owning OPC UA server.</param>
-        internal void SetServer(IServerInternal? server)
+        internal void SetServer(INodeProviderContext? server)
         {
             if (server != null)
             {
@@ -347,7 +347,7 @@ namespace Opc.Ua.ECM.Server
         {
             lock (m_gate)
             {
-                if (m_server is not IConformanceUnitsManagerProvider)
+                if (m_server?.Services.GetService<IConformanceUnitsManagerProvider>() is null)
                 {
                     throw new InvalidOperationException(
                         "Runtime ECM capability publication requires an IConformanceUnitsManagerProvider.");
@@ -361,12 +361,12 @@ namespace Opc.Ua.ECM.Server
         /// <param name="cancellationToken">Cancels capability publication.</param>
         internal ValueTask PublishAsync(CancellationToken cancellationToken)
         {
-            IServerInternal? server;
+            INodeProviderContext? server;
             lock (m_gate)
             {
                 server = m_server;
             }
-            if (server is not IConformanceUnitsManagerProvider
+            if (server?.Services.GetService<IConformanceUnitsManagerProvider>() is not
                 { ConformanceUnitsManager: { } manager })
             {
                 return default;
@@ -473,7 +473,7 @@ namespace Opc.Ua.ECM.Server
         private readonly List<EcmMeasurementBinding> m_measurementBindings = [];
 
         /// <summary>The server used to publish runtime capability changes.</summary>
-        private IServerInternal? m_server;
+        private INodeProviderContext? m_server;
 
         /// <summary>One contributor per address-space owner.</summary>
         private static readonly ConditionalWeakTable<DiNodeManager, EcmConformanceContributor> s_contributors =
