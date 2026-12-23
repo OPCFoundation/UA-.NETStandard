@@ -14,15 +14,7 @@ using Opc.Ua.Vision.Server;
 namespace Opc.Ua.Vision.Tests
 {
     /// <summary>
-    /// Pins the §6.4 inline-clip gating rule end-to-end through the
-    /// server's <see cref="VisionMethodDispatcher"/>. The dispatcher is
-    /// the only place these rules are enforced: <c>LatestClip</c> must
-    /// report <see cref="StatusCodes.BadNotSupported"/> when
-    /// <c>InlineDeliveryEnabled</c> is <c>false</c>, and inline bytes
-    /// that exceed <c>MaxInlineClipSize</c> must be nulled with
-    /// <see cref="StatusCodes.BadEncodingLimitsExceeded"/>. Both rules
-    /// must fire before the provider is consulted for the gating case
-    /// and after the provider returns for the overflow case.
+    /// Verifies the different limits and status codes for GetClip and published clip values.
     /// </summary>
     [TestFixture]
     public sealed class VisionMediaGatingTests
@@ -111,12 +103,17 @@ namespace Opc.Ua.Vision.Tests
             });
         }
 
-        [Test]
-        public async Task GetClipWithRequestInlineTrueAndInlineDeliveryDisabledReturnsBadNotSupportedBeforeProviderIsCalled()
+        [TestCase(0u, false)]
+        [TestCase(4096u, true)]
+        public async Task GetClipUsesTheSizeLimitEvenWhenInlinePublicationIsDisabled(uint limit, bool expectInline)
         {
             var mediaProvider = new Mock<IVisionMediaProvider>(MockBehavior.Strict);
+            mediaProvider.Setup(p => p.GetClipAsync(It.IsAny<VisionClipRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new VisionClipResult(ServiceResult.Good,
+                    new VisionImageReferenceDataType { Uri = "urn:test:clip", Timestamp = s_acquisition },
+                    default, ByteString.From([1, 2, 3])));
             var harness = new MediaHarness(
-                sensorId: 101, endpointId: 501, inlineDeliveryEnabled: false, maxInlineClipSize: 4096,
+                sensorId: 101, endpointId: 501, inlineDeliveryEnabled: false, maxInlineClipSize: limit,
                 mediaProvider.Object);
 
             GetClipMethodStateResult result = await harness.InvokeGetClip(
@@ -126,12 +123,16 @@ namespace Opc.Ua.Vision.Tests
 
             Assert.Multiple(() =>
             {
-                Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadNotSupported));
-                mediaProvider.Verify(
-                    p => p.GetClipAsync(It.IsAny<VisionClipRequest>(), It.IsAny<CancellationToken>()),
-                    Times.Never,
-                    "Inline gating must short-circuit before consulting the media provider.");
+                Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(result.InlineImage.IsEmpty, Is.EqualTo(!expectInline));
+                Assert.That(result.Image.Uri, Is.EqualTo("urn:test:clip"));
+                Assert.That(harness.Clip.LatestClip!.StatusCode, Is.EqualTo(StatusCodes.BadNotSupported));
+                Assert.That(harness.Clip.LatestClipMetadata!.Value.Uri, Is.EqualTo("urn:test:clip"));
+                Assert.That(harness.Clip.LatestClipMetadata.Timestamp, Is.EqualTo(s_acquisition));
             });
+            mediaProvider.Verify(p => p.GetClipAsync(
+                It.Is<VisionClipRequest>(request => request.RequestInline == expectInline),
+                It.IsAny<CancellationToken>()), Times.Once);
         }
 
         [Test]
@@ -192,7 +193,7 @@ namespace Opc.Ua.Vision.Tests
         }
 
         [Test]
-        public async Task GetClipWithInlineEnabledButPayloadExceedingLimitReturnsBadEncodingLimitsAndNullsInlineImage()
+        public async Task OversizeClipKeepsAUsableReferenceAndMarksThePublishedInlineValueOverflow()
         {
             byte[] payload = new byte[8192];
             var mediaProvider = new Mock<IVisionMediaProvider>();
@@ -200,7 +201,12 @@ namespace Opc.Ua.Vision.Tests
                 .Setup(p => p.GetClipAsync(It.IsAny<VisionClipRequest>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new VisionClipResult(
                     ServiceResult.Good,
-                    new VisionImageReferenceDataType { Uri = "urn:test:big-clip" },
+                    new VisionImageReferenceDataType
+                    {
+                        Uri = "urn:test:big-clip",
+                        Timestamp = s_acquisition,
+                        SizeBytes = (uint)payload.Length
+                    },
                     default,
                     ByteString.From(payload)));
             var harness = new MediaHarness(
@@ -214,12 +220,15 @@ namespace Opc.Ua.Vision.Tests
 
             Assert.Multiple(() =>
             {
-                Assert.That(result.ServiceResult.StatusCode,
-                    Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+                Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(result.InlineImage.IsNull, Is.True,
                     "Overflow must null the inline image so a naive client does not read partial bytes.");
-                Assert.That(result.Image, Is.Not.Null,
-                    "The out-of-band image reference must survive the overflow so callers can still fetch the clip through the URI channel.");
+                Assert.That(result.Image.Uri, Is.EqualTo("urn:test:big-clip"));
+                Assert.That(harness.Clip.LatestClip!.StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+                Assert.That(harness.Clip.LatestClip.Value.IsEmpty, Is.True);
+                Assert.That(harness.Clip.LatestClip.Timestamp, Is.EqualTo(s_acquisition));
+                Assert.That(harness.Clip.LatestClipMetadata!.Value.Uri, Is.EqualTo("urn:test:big-clip"));
+                Assert.That(harness.Clip.LatestClipMetadata.Timestamp, Is.EqualTo(s_acquisition));
             });
         }
 
@@ -322,6 +331,40 @@ namespace Opc.Ua.Vision.Tests
         }
 
         [Test]
+        public async Task HistoricalGetClipDoesNotReplaceTheLatestAcquisition()
+        {
+            var provider = new Mock<IVisionMediaProvider>(MockBehavior.Strict);
+            var harness = new MediaHarness(115, 517, true, 4096, provider.Object);
+            var newest = new VisionImageReferenceDataType
+            {
+                Uri = "urn:test:newest",
+                AcquisitionId = "newest",
+                Timestamp = s_acquisition
+            };
+            var historical = new VisionImageReferenceDataType
+            {
+                Uri = "urn:test:historical",
+                AcquisitionId = "historical",
+                Timestamp = new DateTime(2026, 8, 30, 12, 0, 0, DateTimeKind.Utc)
+            };
+            ByteString latestBytes = ByteString.From([4, 5, 6]);
+            provider.SetupSequence(p => p.GetClipAsync(It.IsAny<VisionClipRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new VisionClipResult(ServiceResult.Good, newest, NodeId.Null, latestBytes))
+                .ReturnsAsync(new VisionClipResult(ServiceResult.Good, historical, NodeId.Null, ByteString.From([1])));
+
+            await harness.InvokeGetClip(harness.EndpointNodeId, "newest", requestInline: true).ConfigureAwait(false);
+            GetClipMethodStateResult result = await harness.InvokeGetClip(
+                harness.EndpointNodeId, "historical", requestInline: true).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(result.Image.AcquisitionId, Is.EqualTo("historical"));
+                Assert.That(harness.Clip.LatestClipMetadata!.Value.AcquisitionId, Is.EqualTo("newest"));
+                Assert.That(harness.Clip.LatestClip!.Value, Is.EqualTo(latestBytes));
+            });
+        }
+
+        [Test]
         public async Task GetClipDoesNotPublishLatestClipWhenThePayloadOverflowsTheInlineLimit()
         {
             byte[] payload = new byte[8192];
@@ -397,6 +440,8 @@ namespace Opc.Ua.Vision.Tests
                     "The metadata channel is the fallback that clients read when inline delivery is off.");
             });
         }
+
+        private static readonly DateTimeUtc s_acquisition = new DateTime(2026, 8, 31, 12, 0, 0, DateTimeKind.Utc);
 
         private sealed class MediaHarness
         {

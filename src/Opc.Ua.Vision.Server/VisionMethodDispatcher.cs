@@ -296,17 +296,12 @@ namespace Opc.Ua.Vision.Server
                 {
                     return new GetClipMethodStateResult { ServiceResult = status };
                 }
-                if (requestInline && !IsInlineDeliveryEnabled(clipEndpoint))
-                {
-                    return new GetClipMethodStateResult
-                    {
-                        ServiceResult = StatusCodes.BadNotSupported
-                    };
-                }
+                uint inlineLimit = clipEndpoint.MaxInlineClipSize?.Value ?? 0;
+                bool requestProviderBytes = requestInline && inlineLimit != 0;
                 try
                 {
                     VisionClipResult clipResult = await provider.GetClipAsync(
-                        new VisionClipRequest(clipEndpoint.NodeId, resultId, timestamp, format, requestInline),
+                        new VisionClipRequest(clipEndpoint.NodeId, resultId, timestamp, format, requestProviderBytes),
                         ct).ConfigureAwait(false);
                     if (ServiceResult.IsGood(clipResult.ServiceResult) &&
                         !clipResult.EndpointOut.IsNull && clipResult.EndpointOut != clipEndpoint.NodeId)
@@ -317,9 +312,24 @@ namespace Opc.Ua.Vision.Server
                                 StatusCodes.BadInternalError, "The provider returned a different clip endpoint.")
                         };
                     }
-                    GetClipMethodStateResult result = EnforceInlineLimit(clipEndpoint, requestInline, clipResult);
-                    PublishLatestClip(context.SystemContext, clipEndpoint, result, timestamp);
-                    return result;
+                    ByteString inline = default;
+                    if (ServiceResult.IsGood(clipResult.ServiceResult))
+                    {
+                        bool oversize = clipResult.InlineImage.Length > inlineLimit ||
+                            clipResult.Image.SizeBytes > inlineLimit;
+                        if (!oversize)
+                        {
+                            inline = clipResult.InlineImage;
+                        }
+                        PublishLatestClip(context.SystemContext, clipEndpoint, clipResult.Image, inline, oversize);
+                    }
+                    return new GetClipMethodStateResult
+                    {
+                        ServiceResult = clipResult.ServiceResult,
+                        Image = clipResult.Image,
+                        SelectedEndpoint = clipEndpoint.NodeId,
+                        InlineImage = requestProviderBytes ? inline : default
+                    };
                 }
                 catch (System.OperationCanceledException)
                 {
@@ -772,82 +782,39 @@ namespace Opc.Ua.Vision.Server
             };
         }
 
-        private static bool IsInlineDeliveryEnabled(ClipEndpointState clip)
-        {
-            return clip.InlineDeliveryEnabled?.Value == true;
-        }
-
         /// <summary>
-        /// Publishes a clip that <c>GetClip</c> just produced onto the endpoint's
-        /// <c>LatestClip</c> and <c>LatestClipMetadata</c> variables.
+        /// Publishes the descriptor and updates the inline value independently of the Method response.
         /// </summary>
-        /// <remarks>
-        /// Without this the two variables are created by the builder and then never
-        /// written, so <c>LatestClip</c> reports <c>Bad_NoDataAvailable</c> for the life of
-        /// the Server and a consumer that follows the model - read the published frame
-        /// first, call the method only if there is none - never gets a frame at all. A
-        /// clip the Server has just encoded is by definition the latest one, so the
-        /// dispatcher publishes it here rather than leaving every provider to remember to.
-        /// </remarks>
         private static void PublishLatestClip(
             ISystemContext context,
-            ClipEndpointState? clip,
-            GetClipMethodStateResult result,
-            DateTimeUtc timestamp)
+            ClipEndpointState clip,
+            VisionImageReferenceDataType image,
+            ByteString inline,
+            bool oversize)
         {
-            if (clip == null || !IsInlineDeliveryEnabled(clip) || ServiceResult.IsBad(result.ServiceResult))
+            if (clip.LatestClipMetadata is { } current &&
+                StatusCode.IsGood(current.StatusCode) &&
+                current.Value is { } currentImage && currentImage.Timestamp > image.Timestamp)
             {
                 return;
             }
-            ByteString inline = result.InlineImage;
-            if (inline.IsNull || inline.IsEmpty)
-            {
-                return;
-            }
-            DateTimeUtc sourceTimestamp = timestamp;
             if (clip.LatestClip != null)
             {
-                clip.LatestClip.Value = inline;
-                clip.LatestClip.StatusCode = StatusCodes.Good;
-                clip.LatestClip.Timestamp = sourceTimestamp;
-                clip.LatestClip.ClearChangeMasks(context, false);
+                bool enabled = clip.InlineDeliveryEnabled?.Value == true;
+                clip.LatestClip.Value = enabled ? inline : default;
+                clip.LatestClip.StatusCode = !enabled ? StatusCodes.BadNotSupported
+                    : oversize ? StatusCodes.BadEncodingLimitsExceeded
+                    : inline.IsEmpty ? StatusCodes.BadNoDataAvailable : StatusCodes.Good;
+                clip.LatestClip.Timestamp = image.Timestamp;
             }
             if (clip.LatestClipMetadata != null)
             {
-                clip.LatestClipMetadata.Value = result.Image;
+                clip.LatestClipMetadata.Value = image;
                 clip.LatestClipMetadata.StatusCode = StatusCodes.Good;
-                clip.LatestClipMetadata.Timestamp = sourceTimestamp;
-                clip.LatestClipMetadata.ClearChangeMasks(context, false);
+                clip.LatestClipMetadata.Timestamp = image.Timestamp;
             }
-        }
-
-        private static GetClipMethodStateResult EnforceInlineLimit(
-            ClipEndpointState clip,
-            bool requestInline,
-            VisionClipResult providerResult)
-        {
-            ByteString inline = requestInline ? providerResult.InlineImage : default;
-            if (!inline.IsNull &&
-                !inline.IsEmpty &&
-                clip.MaxInlineClipSize is PropertyState<uint> limit &&
-                limit.Value > 0u &&
-                inline.Length > limit.Value)
-            {
-                return new GetClipMethodStateResult
-                {
-                    ServiceResult = StatusCodes.BadEncodingLimitsExceeded,
-                    Image = providerResult.Image,
-                    SelectedEndpoint = clip.NodeId,
-                    InlineImage = default
-                };
-            }
-            return new GetClipMethodStateResult
-            {
-                ServiceResult = providerResult.ServiceResult,
-                Image = providerResult.Image,
-                SelectedEndpoint = clip.NodeId,
-                InlineImage = inline
-            };
+            clip.LatestClip?.ClearChangeMasks(context, false);
+            clip.LatestClipMetadata?.ClearChangeMasks(context, false);
         }
 
         private static NodeId ReadPipelineSensor(InferencePipelineState pipeline)
