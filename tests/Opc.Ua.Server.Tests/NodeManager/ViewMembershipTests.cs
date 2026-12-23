@@ -506,7 +506,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 BaseObjectState node = Create(name, manager.NamespaceIndex);
                 await manager.AddressSpace.AddNodeAsync(
-                    node, new AddNodeOptions { EmitModelChange = false }).ConfigureAwait(false);
+                    node,
+                    new AddNodeOptions { EmitModelChange = false }).ConfigureAwait(false);
                 return node;
             }
 
