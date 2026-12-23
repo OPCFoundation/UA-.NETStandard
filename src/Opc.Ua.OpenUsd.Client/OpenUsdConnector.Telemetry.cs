@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -106,6 +107,80 @@ namespace Opc.Ua.OpenUsd.Client
             var value = await ReadComponentSelectorPropertyAsync(properties, name, ct).ConfigureAwait(false);
             m_remotePeer?.RequireCurrent();
             return value;
+        }
+
+        /// <summary>
+        /// Limits qualified scalar units to scalar attributes, never transform Scale.
+        /// </summary>
+        private static bool UsesQualifiedScalarUnits(BindingInfo binding) =>
+            binding.Kind is OpenUsdRenderTargetKind.Custom or OpenUsdRenderTargetKind.Opacity ||
+            (binding.Kind == OpenUsdRenderTargetKind.Scale && binding.PropertyName is { Length: > 0 } property &&
+                !property.StartsWith("xformOp:", StringComparison.Ordinal));
+
+        /// <summary>
+        /// Validates both declared scalar units before resolving a source.
+        /// </summary>
+        private async Task ReadTelemetryUnitsAsync(
+            BindingInfo binding, ArrayOf<ReferenceDescription> properties, CancellationToken ct)
+        {
+            EUInformation? source = await ReadTelemetryUnitAsync(properties, "SourceEngineeringUnits", ct)
+                .ConfigureAwait(false);
+            EUInformation? target = await ReadTelemetryUnitAsync(properties, "TargetEngineeringUnits", ct)
+                .ConfigureAwait(false);
+            string? sourceCode = GetTelemetryUnitCode(source);
+            string? targetCode = GetTelemetryUnitCode(target);
+            binding.TelemetryUnitConversion = (sourceCode, targetCode) switch
+            {
+                _ when sourceCode == targetCode => (1.0, 0.0),
+                (kUneceRadian, kUneceDegree) => (180.0 / Math.PI, 0.0),
+                (kUneceDegree, kUneceRadian) => (Math.PI / 180.0, 0.0),
+                ("CEL", "KEL") => (1.0, 273.15),
+                ("KEL", "CEL") => (1.0, -273.15),
+                _ => throw new ServiceResultException(StatusCodes.BadNotSupported,
+                    "Telemetry engineering units must be both absent or a supported pair.")
+            };
+            binding.SourceEngineeringUnits = source;
+            binding.TargetEngineeringUnits = target;
+        }
+
+        /// <summary>
+        /// Reads an optional qualified scalar EUInformation without accepting null as absence.
+        /// </summary>
+        private async Task<EUInformation?> ReadTelemetryUnitAsync(
+            ArrayOf<ReferenceDescription> properties, string name, CancellationToken ct)
+        {
+            (bool found, Variant value) = await ReadTelemetryPropertyAsync(properties, name, ct).ConfigureAwait(false);
+            if (!found)
+            {
+                return null;
+            }
+            return value.TryGetStructure(m_session.MessageContext, out EUInformation? unit) ? unit :
+                throw new ServiceResultException(StatusCodes.BadTypeMismatch, "A telemetry unit is not scalar.");
+        }
+
+        /// <summary>
+        /// Accepts only the official UNECE namespace and a packed common code, not display text.
+        /// </summary>
+        private static string? GetTelemetryUnitCode(EUInformation? unit)
+        {
+            if (unit is null)
+            {
+                return null;
+            }
+            string code = UnitCode(unit);
+            int packed = 0;
+            foreach (char character in code)
+            {
+                if (character is not (>= 'A' and <= 'Z') and not (>= '0' and <= '9'))
+                {
+                    throw new ServiceResultException(StatusCodes.BadConfigurationError, "Invalid telemetry unit code.");
+                }
+                packed = (packed << 8) | character;
+            }
+            return unit.NamespaceUri == "http://www.opcfoundation.org/UA/units/un/cefact" &&
+                code.Length is >= 1 and <= 3 && packed == unit.UnitId ? code :
+                throw new ServiceResultException(StatusCodes.BadConfigurationError,
+                    "A telemetry unit must declare its packed code in the official UNECE namespace.");
         }
     }
 }
