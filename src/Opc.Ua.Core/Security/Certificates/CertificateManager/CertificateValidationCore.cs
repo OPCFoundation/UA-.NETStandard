@@ -960,9 +960,6 @@ namespace Opc.Ua
                     RevocationMode = X509RevocationMode.NoCheck,
                     VerificationTime = m_timeProvider.GetUtcNow().UtcDateTime,
                     VerificationFlags = X509VerificationFlags.NoFlag,
-#if NET5_0_OR_GREATER
-                    DisableCertificateDownloads = !(options?.AllowCertificateDownload ?? false),
-#endif
                     UrlRetrievalTimeout = options?.UrlRetrievalTimeout ?? TimeSpan.FromMilliseconds(1)
                 };
 
@@ -987,12 +984,13 @@ namespace Opc.Ua
 
                 // build chain.
                 bool chainIncomplete = false;
-                using (var chain = new X509Chain())
+                using (X509Certificate2 certX509 = m_copyNativeCertificate(certificate))
+                using (X509Chain chain = CertificateChainBuilder.Build(
+                    certX509,
+                    policy,
+                    options?.AllowCertificateDownload ?? false,
+                    out _))
                 {
-                    chain.ChainPolicy = policy;
-                    using X509Certificate2 certX509 = m_copyNativeCertificate(certificate);
-                    chain.Build(certX509);
-
                     // check the chain results.
                     // The fallback target wraps the leaf cert with default
                     // validation options when there's no trusted-list match.

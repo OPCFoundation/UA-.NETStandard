@@ -607,16 +607,18 @@ namespace Opc.Ua.PubSub.Mqtt.Internal
             }
 
             using var brokerCertificate = new X509Certificate2(context.Certificate);
-            using var chain = new X509Chain();
-            chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-            chain.ChainPolicy.VerificationFlags = X509VerificationFlags.AllowUnknownCertificateAuthority;
-            chain.ChainPolicy.ApplicationPolicy.Add(new Oid("1.3.6.1.5.5.7.3.1"));
-            chain.ChainPolicy.ExtraStore.AddRange(trustChain);
+            var policy = new X509ChainPolicy
+            {
+                RevocationMode = X509RevocationMode.NoCheck,
+                VerificationFlags = X509VerificationFlags.AllowUnknownCertificateAuthority
+            };
+            policy.ApplicationPolicy.Add(new Oid("1.3.6.1.5.5.7.3.1"));
+            policy.ExtraStore.AddRange(trustChain);
 
-            // Build populates ChainStatus/ChainElements; the return value is ignored because
-            // MQTTnet v4 (net48) cannot set a custom root trust store and a
-            // self-signed configured CA always reports UntrustedRoot.
-            _ = chain.Build(brokerCertificate);
+            // The build result is ignored because MQTTnet v4 (net48) cannot set a custom
+            // root trust store and a self-signed configured CA always reports UntrustedRoot.
+            using X509Chain chain = CertificateChainBuilder.Build(
+                brokerCertificate, policy, allowDownload: false, out _);
             if (!HasOnlyTrustAnchorErrors(chain))
             {
                 return false;

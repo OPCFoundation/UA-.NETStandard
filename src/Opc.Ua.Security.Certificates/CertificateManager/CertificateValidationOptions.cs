@@ -53,11 +53,8 @@ namespace Opc.Ua.Security.Certificates
         /// so validation performs no outbound network access.
         /// </summary>
         /// <remarks>
-        /// This option only takes effect on .NET 5.0 and later, where it maps
-        /// to <c>X509ChainPolicy.DisableCertificateDownloads</c>. On .NET
-        /// Framework and .NET Standard 2.x that X509ChainPolicy property does
-        /// not exist, so the setting has no effect and any AIA retrieval is
-        /// bounded only by <see cref="UrlRetrievalTimeout"/>.
+        /// The option has the same effect on every target framework. A download
+        /// is bounded by <see cref="UrlRetrievalTimeout"/>.
         /// </remarks>
         public bool? AllowCertificateDownload { get; set; }
 

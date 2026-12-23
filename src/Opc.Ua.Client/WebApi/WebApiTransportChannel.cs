@@ -601,8 +601,19 @@ namespace Opc.Ua.Client.WebApi
             return url;
         }
 
-        private HttpClientHandler CreateTlsHandler(TransportChannelSettings settings)
+#pragma warning disable CA1859 // the handler type depends on the target framework
+        private HttpMessageHandler CreateTlsHandler(TransportChannelSettings settings)
+#pragma warning restore CA1859
         {
+#if NET
+            if (settings.CertificateValidator != null)
+            {
+                return OfflineTls.CreateHttpHandler(
+                    (_, certificate, chain, errors) => ValidateServerCertificate(
+                        null, certificate as X509Certificate2, chain, errors),
+                    settings.ClientCertificate?.AsX509Certificate2());
+            }
+#endif
             var handler = new HttpClientHandler
             {
                 ClientCertificateOptions = ClientCertificateOption.Manual,
@@ -638,7 +649,7 @@ namespace Opc.Ua.Client.WebApi
         }
 
         private bool ValidateServerCertificate(
-            HttpRequestMessage request,
+            HttpRequestMessage? request,
             X509Certificate2? certificate,
             X509Chain? chain,
             SslPolicyErrors sslPolicyErrors)

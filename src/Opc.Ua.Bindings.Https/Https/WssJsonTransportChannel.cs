@@ -244,7 +244,16 @@ namespace Opc.Ua.Bindings
                 }
                 if (ws.State == WebSocketState.None)
                 {
-                    await ws.ConnectAsync(wsUrl, cts.Token).ConfigureAwait(false);
+#if NET
+                    if (m_settings?.CertificateValidator != null)
+                    {
+                        await OfflineTls.ConnectAsync(ws, wsUrl, cts.Token).ConfigureAwait(false);
+                    }
+                    else
+#endif
+                    {
+                        await ws.ConnectAsync(wsUrl, cts.Token).ConfigureAwait(false);
+                    }
                     if (!string.Equals(
                             ws.SubProtocol,
                             Profiles.OpcUaWsSubProtocolUaJson,

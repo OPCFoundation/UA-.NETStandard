@@ -12,6 +12,7 @@ using Opc.Ua.Bindings;
 using Opc.Ua.Client;
 using Opc.Ua.Client.TestFramework;
 using Opc.Ua.Security.Certificates;
+using Opc.Ua.Tests;
 using ISession = Opc.Ua.Client.ISession;
 
 namespace Opc.Ua.Core.Security.Tests
@@ -223,6 +224,39 @@ namespace Opc.Ua.Core.Security.Tests
             Assert.That(activations[0].ClientUserId, Is.EqualTo(user.Subject));
         }
 
+        /// <summary>
+        /// The server validates the certificate offline although it names issuer and
+        /// CRL URLs.
+        /// </summary>
+        [Test]
+        public async Task OpenSecureChannelWithUnknownIssuerIsRejectedOfflineAsync()
+        {
+            using var urls = new LoopbackConnectionCounter();
+            using Certificate ca = CertificateBuilder.Create($"CN=Unknown CA, O={Guid.NewGuid():N}")
+                .SetCAConstraint()
+                .SetRSAKeySize(2048)
+                .CreateForRSA();
+            using Certificate certificate = CertificateBuilder.Create($"CN=Unknown Issuer, O={Guid.NewGuid():N}")
+                .AddExtension(new X509SubjectAltNameExtension(
+                    CertificateAuditPki.Uri("UnknownIssuer"), ["localhost"]))
+                .AddExtension(new[] { $"http://{urls.Authority}/{Guid.NewGuid():N}" }
+                    .BuildX509AuthorityInformationAccess($"http://{urls.Authority}/ocsp-{Guid.NewGuid():N}"))
+                .AddExtension($"http://{urls.Authority}/{Guid.NewGuid():N}.crl"
+                    .BuildX509CRLDistributionPoints())
+                .SetIssuer(ca)
+                .SetRSAKeySize(2048)
+                .CreateForRSA();
+
+            ServiceResultException error = (await Assert.ThrowsAsync<ServiceResultException>(async () =>
+            {
+                await using RawClient raw = await RawClient.OpenAsync(this, certificate).ConfigureAwait(false);
+            }).ConfigureAwait(false))!;
+            Assert.That(error.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadSecurityChecksFailed));
+            Assert.That(
+                await urls.WaitForConnectionAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false),
+                Is.False,
+                "The server opened a connection.");
+        }
         /// <summary>
         /// The certificate is in the trust list, so its empty names are the only defect.
         /// </summary>

@@ -595,10 +595,10 @@ namespace Opc.Ua.Bindings
         {
             // auto validate server cert, if supported
             // if unsupported, the TLS server cert must be trusted by a root CA
-            HttpClientHandler? handler = null;
+            HttpMessageHandler? handler = null;
             try
             {
-                handler = new HttpClientHandler
+                var clientHandler = new HttpClientHandler
                 {
                     ClientCertificateOptions = ClientCertificateOption.Manual,
                     AllowAutoRedirect = false,
@@ -608,6 +608,7 @@ namespace Opc.Ua.Bindings
                     MaxConnectionsPerServer = kMaxConnectionsPerServer,
                     MaxRequestContentBufferSize = m_quotas!.MaxMessageSize
                 };
+                handler = clientHandler;
 
                 // send client certificate for servers that require TLS client authentication
                 if (m_settings!.ClientCertificate != null)
@@ -648,7 +649,7 @@ namespace Opc.Ua.Bindings
                     m_pinnedClientCertX509?.Dispose();
                     m_pinnedClientCertX509 = clientCertificate.AsX509Certificate2();
 
-                    handler.ClientCertificates.Add(m_pinnedClientCertX509);
+                    clientHandler.ClientCertificates.Add(m_pinnedClientCertX509);
                     ClientChannelCertificate = clientCertificate.RawData;
                 }
 
@@ -769,7 +770,21 @@ namespace Opc.Ua.Bindings
                         return false;
                     };
 
-                    handler.ServerCertificateCustomValidationCallback = serverCertificateCustomValidationCallback!;
+                    clientHandler.ServerCertificateCustomValidationCallback = serverCertificateCustomValidationCallback!;
+#if NET
+                    // Without a pinned certificate the platform decides about the
+                    // server certificate and may complete its chain.
+                    if (!m_requireServerCertificateValidation || !m_httpsServerCertificate.IsEmpty)
+                    {
+                        SocketsHttpHandler offlineHandler = OfflineTls.CreateHttpHandler(
+                            (_, cert, chain, errors) => serverCertificateCustomValidationCallback(
+                                null!, (cert as X509Certificate2)!, chain!, errors),
+                            m_settings.ClientCertificate != null ? m_pinnedClientCertX509 : null);
+                        offlineHandler.MaxConnectionsPerServer = kMaxConnectionsPerServer;
+                        handler = offlineHandler;
+                        clientHandler.Dispose();
+                    }
+#endif
 
                     if (m_logger.IsEnabled(LogLevel.Information))
                     {
