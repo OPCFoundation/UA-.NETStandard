@@ -189,13 +189,11 @@ namespace Opc.Ua.RobotIntent.Server
         public IList<DeclaredChannel> Channels { get; } = [];
 
         /// <summary>
-        /// Evaluates a transition condition.
+        /// Overrides the evaluation of nonempty transition conditions.
         /// </summary>
         /// <remarks>
-        /// When none is supplied, an EMPTY ContentFilter is true and a non-empty one is
-        /// false. That is deterministic and states its own limitation: an
-        /// unconditional edge works, and an edge nobody can evaluate is simply not
-        /// taken rather than being taken by accident.
+        /// The host evaluates the mission condition profile over its fixed completion record when
+        /// no override is supplied. Empty filters are unconditional even with an override.
         /// </remarks>
         public Func<ContentFilter, bool>? ConditionEvaluator { get; set; }
 
@@ -211,7 +209,7 @@ namespace Opc.Ua.RobotIntent.Server
         public IList<DeclaredCapability> Capabilities { get; } = [];
 
         /// <summary>
-        /// The evaluator actually used, defaulted as described above.
+        /// Evaluates the override without a completion record; without an override only empty conditions hold.
         /// </summary>
         public bool EvaluateCondition(ContentFilter? condition)
         {
@@ -1289,7 +1287,7 @@ namespace Opc.Ua.RobotIntent.Server
         public static MissionTransitionSelection SelectTransition(
             ArrayOf<MissionTransitionDataType> transitions,
             string fromStepId,
-            Func<ContentFilter, bool> evaluate)
+            Func<ContentFilter?, (bool Matches, string? Error)> evaluate)
         {
             if (transitions.IsNull)
             {
@@ -1304,7 +1302,12 @@ namespace Opc.Ua.RobotIntent.Server
                     continue;
                 }
                 hasOutgoingTransitions = true;
-                if (evaluate(edge.Condition))
+                (bool matches, string? error) = evaluate(edge.Condition);
+                if (error != null)
+                {
+                    return new MissionTransitionSelection(null, true, error);
+                }
+                if (matches)
                 {
                     return MissionTransitionSelection.Selected(edge);
                 }
@@ -1391,7 +1394,8 @@ namespace Opc.Ua.RobotIntent.Server
 
     internal sealed record MissionTransitionSelection(
         MissionTransitionDataType? Transition,
-        bool HasOutgoingTransitions)
+        bool HasOutgoingTransitions,
+        string? EvaluationError = null)
     {
         public static MissionTransitionSelection Terminus { get; } = new(null, false);
 

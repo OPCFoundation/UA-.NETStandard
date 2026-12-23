@@ -152,6 +152,7 @@ namespace Opc.Ua.Robotics.Tests
 
         [TestCase(FilterOperator.Cast)]
         [TestCase(FilterOperator.Equals)]
+        [TestCase(FilterOperator.InList)]
         [TestCase(FilterOperator.Like)]
         public void MissionValidatesEveryConditionElement(FilterOperator invalidOperator)
         {
@@ -164,6 +165,9 @@ namespace Opc.Ua.Robotics.Tests
                     break;
                 case FilterOperator.Equals:
                     condition.Push(invalidOperator, Variant.From(1), Variant.From("1"));
+                    break;
+                case FilterOperator.InList:
+                    condition.Push(invalidOperator, Variant.From(new NodeId(42)), Variant.From(NodeId.Null));
                     break;
                 case FilterOperator.Like:
                     condition.Push(invalidOperator, Variant.From("part"), Variant.From("["));
@@ -190,12 +194,7 @@ namespace Opc.Ua.Robotics.Tests
                 ? (ushort)namespaces.GetIndex(RiNamespaces.RobotIntent)
                 : (ushort)1;
             FilterOperand field = simpleAttribute
-                ? new SimpleAttributeOperand
-                {
-                    TypeDefinitionId = ExpandedNodeId.ToNodeId(RiObjectTypeIds.IntentCompletedEventType, namespaces),
-                    BrowsePath = [new QualifiedName("Failure", fieldNamespace)],
-                    AttributeId = Attributes.Value
-                }
+                ? CompletionField("Failure", fieldNamespace)
                 : new AttributeOperand { AttributeId = Attributes.Value };
             var condition = new ContentFilter();
             condition.Push(FilterOperator.Equals, Variant.FromStructure(field), Variant.From(0));
@@ -209,6 +208,65 @@ namespace Opc.Ua.Robotics.Tests
             {
                 AssertInvalidGraph(admission);
             }
+        }
+
+        [TestCase("s%", "s2")]
+        [TestCase("S%", "s3")]
+        public async Task MissionConditionsReadTypedCompletionFields(string pattern, string selected)
+        {
+            using IntentControllerHost host = NewHost();
+            var condition = new ContentFilter();
+            ContentFilterElement failure = condition.Push(FilterOperator.Equals,
+                Variant.FromStructure(CompletionField("Failure")), Variant.From(0));
+            ContentFilterElement attempt = condition.Push(FilterOperator.Like,
+                Variant.FromStructure(CompletionField("IntentId")), Variant.From(pattern));
+            condition.Push(FilterOperator.And, Variant.FromStructure(failure), Variant.FromStructure(attempt));
+            MissionAdmission admission = host.SubmitMission(m_context, null, new MissionDataType
+            {
+                MissionId = "completion-record",
+                Steps = [Step("s1", 1, Move("s1")), Step("s2", 2, Move("s2")), Step("s3", 3, Move("s3"))],
+                Transitions = [Transition("s1", "s2", condition), Transition("s1", "s3")]
+            });
+
+            Assert.That(admission.Accepted, Is.True, admission.Message);
+            await WaitAsync(() => MissionReached(ExecutionStateEnum.Succeeded)).ConfigureAwait(false);
+            Assert.That(m_executor.Started.ToArray(), Is.EqualTo(new[] { "s1", selected }));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task InvalidDynamicConditionStopsOnlyWhenTheElementIsNeeded(bool unused)
+        {
+            using IntentControllerHost host = NewHost();
+            var condition = new ContentFilter();
+            condition.Push(FilterOperator.Like, Variant.From("subject"),
+                Variant.FromStructure(CompletionField("IntentId")));
+            if (unused)
+            {
+                condition.Push(FilterOperator.IsNull, Variant.Null);
+            }
+            MissionStepDataType first = Step("s1", 1, Move("s1"));
+            first.Intent!.IntentId = "[";
+            MissionAdmission admission = host.SubmitMission(m_context, null, new MissionDataType
+            {
+                MissionId = "dynamic-condition",
+                Steps = [first, Step("s2", 2, Move("s2")), Step("s3", 3, Move("s3"))],
+                Transitions = [Transition("s1", "s2", condition), Transition("s1", "s3")]
+            });
+
+            Assert.That(admission.Accepted, Is.True, admission.Message);
+            await WaitAsync(() => MissionReached(ExecutionStateEnum.Succeeded) ||
+                MissionReached(ExecutionStateEnum.Failed)).ConfigureAwait(false);
+            MissionObjectState mission = m_executor.Added.OfType<MissionObjectState>().Single();
+            Assert.Multiple(() =>
+            {
+                Assert.That(mission.ExecutionState!.Value,
+                    Is.EqualTo(unused ? ExecutionStateEnum.Succeeded : ExecutionStateEnum.Failed));
+                Assert.That(MissionFailure(mission),
+                    Is.EqualTo(unused ? IntentFailureEnum.None : IntentFailureEnum.ConditionEvaluationFailed));
+                Assert.That(m_executor.Started.ToArray(),
+                    Is.EqualTo(unused ? s_unusedPatternPath : s_invalidPatternPath));
+            });
         }
 
         [Test]
@@ -367,6 +425,18 @@ namespace Opc.Ua.Robotics.Tests
             });
         }
 
+        private SimpleAttributeOperand CompletionField(string name, ushort? fieldNamespace = null)
+        {
+            NamespaceTable namespaces = m_context.NamespaceUris;
+            ushort ns = fieldNamespace ?? (ushort)namespaces.GetIndex(RiNamespaces.RobotIntent);
+            return new SimpleAttributeOperand
+            {
+                TypeDefinitionId = ExpandedNodeId.ToNodeId(RiObjectTypeIds.IntentCompletedEventType, namespaces),
+                BrowsePath = [new QualifiedName(name, ns)],
+                AttributeId = Attributes.Value
+            };
+        }
+
         private static IntentControllerHostOptions Options()
         {
             var options = new IntentControllerHostOptions
@@ -493,5 +563,7 @@ namespace Opc.Ua.Robotics.Tests
 
         private static readonly string[] s_stringValues1 = ["s1"];
         private static readonly string[] s_stringValues2 = ["s1", "s2"];
+        private static readonly string[] s_invalidPatternPath = ["["];
+        private static readonly string[] s_unusedPatternPath = ["[", "s2"];
     }
 }

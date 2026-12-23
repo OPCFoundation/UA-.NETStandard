@@ -1220,20 +1220,36 @@ namespace Opc.Ua.Robotics.Tests
                     unchanged, [begin, wait, oldEdge, Transition("unused", "base-end")]);
                 MissionUpdateOutcome missingTarget = host.UpdateMission(m_context, null, admission.MissionId, 1,
                     [entry, baseEnd, oldEnd, unused], [begin, wait, oldEdge]);
+                MissionTransitionDataType invalidEdge = Transition("route", "old");
+                var invalidCondition = new ContentFilter();
+                invalidCondition.Push(FilterOperator.Cast,
+                    Variant.From(1), Variant.From(global::Opc.Ua.DataTypeIds.String));
+                invalidEdge.Condition = invalidCondition;
+                MissionUpdateOutcome invalid = host.UpdateMission(m_context, null, admission.MissionId, 1,
+                    unchanged, [begin, wait, invalidEdge]);
                 MissionObjectState waiting = m_executor.Added.OfType<MissionObjectState>().Single();
                 Assert.Multiple(() =>
                 {
                     Assert.That(reordered.Result, Is.EqualTo(MissionUpdateResultEnum.BaseConflict));
                     Assert.That(added.Result, Is.EqualTo(MissionUpdateResultEnum.BaseConflict));
                     Assert.That(missingTarget.Result, Is.EqualTo(MissionUpdateResultEnum.Rejected));
+                    Assert.That(invalid.Result, Is.EqualTo(MissionUpdateResultEnum.Rejected));
+                    Assert.That(invalid.Message, Does.Contain("invalid condition"));
                     Assert.That(waiting.MissionUpdateId!.Value, Is.Zero);
                     Assert.That(waiting.Mission!.Value!.Transitions, Is.EqualTo(originalTransitions));
                 });
             }
 
+            MissionTransitionDataType newEdge = Transition("route", "new");
+            if (tryConflictsFirst)
+            {
+                var alwaysTrue = new ContentFilter();
+                alwaysTrue.Push(FilterOperator.IsNull, Variant.Null);
+                newEdge.Condition = alwaysTrue;
+            }
             MissionUpdateOutcome update = host.UpdateMission(m_context, null, admission.MissionId, 1,
                 [entry, baseEnd, Step("unused", 3), Step("route", 4), Step("new", 5)],
-                [Transition("entry", "base-end"), Transition("base-end", "route"), Transition("route", "new")]);
+                [Transition("entry", "base-end"), Transition("base-end", "route"), newEdge]);
 
             Assert.That(update.Result, Is.EqualTo(MissionUpdateResultEnum.Accepted), update.Message);
             await WaitAsync(() => MissionReached(ExecutionStateEnum.Succeeded)).ConfigureAwait(false);

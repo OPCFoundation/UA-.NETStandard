@@ -1053,17 +1053,6 @@ namespace Opc.Ua.RobotIntent.Server
                     return new MissionUpdateOutcome(MissionUpdateResultEnum.Rejected,
                         graph.Message ?? "The mission graph is not valid.");
                 }
-                if (revisesGraph)
-                {
-                    foreach (MissionTransitionDataType edge in transitions)
-                    {
-                        if (edge.Condition is { Elements.IsEmpty: false })
-                        {
-                            return new MissionUpdateOutcome(MissionUpdateResultEnum.Rejected,
-                                "Horizon graph revisions currently support only unconditional transitions.");
-                        }
-                    }
-                }
                 for (int ii = 0; ii < released; ii++)
                 {
                     if (entry.RecoveryOwners.ContainsKey(ii) != recoveryOwners.ContainsKey(ii))
@@ -2513,7 +2502,7 @@ namespace Opc.Ua.RobotIntent.Server
                     return;
                 }
                 mission.RetriesUsed = 0;
-                if (AdvanceToNextStepLocked(context, mission) == MissionAdvanceResult.Exhausted)
+                if (AdvanceToNextStepLocked(context, mission, entry, outcome) == MissionAdvanceResult.Exhausted)
                 {
                     FinishMissionLocked(context, mission, ExecutionStateEnum.Succeeded);
                 }
@@ -2526,7 +2515,7 @@ namespace Opc.Ua.RobotIntent.Server
                 return;
             }
 
-            ApplyErrorPolicyLocked(context, mission, outcome);
+            ApplyErrorPolicyLocked(context, mission, entry, outcome);
         }
 
         /// <summary>
@@ -2537,7 +2526,8 @@ namespace Opc.Ua.RobotIntent.Server
         /// decides; otherwise the steps run in order, which is what a mission without
         /// transitions has always done.
         /// </remarks>
-        private MissionAdvanceResult AdvanceToNextStepLocked(ISystemContext context, MissionEntry mission)
+        private MissionAdvanceResult AdvanceToNextStepLocked(
+            ISystemContext context, MissionEntry mission, IntentEntry source, IntentOutcome outcome)
         {
             mission.RecoveryTargetId = null;
             ArrayOf<MissionTransitionDataType> transitions = mission.Mission.Transitions;
@@ -2548,10 +2538,19 @@ namespace Opc.Ua.RobotIntent.Server
             if (graphed)
             {
                 string fromStepId = mission.CurrentStepId;
-                MissionTransitionSelection selection = SelectTransitionUnlocked(transitions, fromStepId);
+                var completion = new MissionCompletionRecord(outcome.State, outcome.Failure, source.IntentId,
+                    ExpandedNodeId.ToNodeId(source.Intent.TypeId, m_namespaceUris), source.Node?.NodeId ?? NodeId.Null);
+                MissionTransitionSelection selection = SelectTransitionUnlocked(transitions, fromStepId, completion);
                 if (IntentOutcome.IsTerminal(mission.State) ||
                     !string.Equals(mission.CurrentStepId, fromStepId, StringComparison.Ordinal))
                 {
+                    return MissionAdvanceResult.Refused;
+                }
+                if (selection.EvaluationError is { } error)
+                {
+                    FinishMissionLocked(context, mission, ExecutionStateEnum.Failed,
+                        IntentFailureEnum.ConditionEvaluationFailed,
+                        $"Condition from step '{fromStepId}' failed: {error}");
                     return MissionAdvanceResult.Refused;
                 }
                 if (selection.Transition == null)
@@ -2595,12 +2594,18 @@ namespace Opc.Ua.RobotIntent.Server
 
         private MissionTransitionSelection SelectTransitionUnlocked(
             ArrayOf<MissionTransitionDataType> transitions,
-            string fromStepId)
+            string fromStepId,
+            MissionCompletionRecord completion)
         {
+            Func<ContentFilter, bool>? legacyEvaluator = m_options.ConditionEvaluator;
+            NamespaceTable namespaceUris = m_namespaceUris;
             m_lock.Exit();
             try
             {
-                return MissionRules.SelectTransition(transitions, fromStepId, m_options.EvaluateCondition);
+                return MissionRules.SelectTransition(transitions, fromStepId, condition =>
+                    legacyEvaluator != null && condition is { Elements.IsEmpty: false }
+                        ? (legacyEvaluator(condition), null)
+                        : MissionConditionProfile.Evaluate(condition, namespaceUris, completion));
             }
             finally
             {
@@ -2614,6 +2619,7 @@ namespace Opc.Ua.RobotIntent.Server
         private void ApplyErrorPolicyLocked(
             ISystemContext context,
             MissionEntry mission,
+            IntentEntry source,
             IntentOutcome stepOutcome)
         {
             MissionStepDataType? step =
@@ -2638,7 +2644,8 @@ namespace Opc.Ua.RobotIntent.Server
                     return;
                 case ErrorPolicyEnum.Skip:
                     mission.RetriesUsed = 0;
-                    if (AdvanceToNextStepLocked(context, mission) == MissionAdvanceResult.Exhausted)
+                    if (AdvanceToNextStepLocked(context, mission, source, stepOutcome) ==
+                        MissionAdvanceResult.Exhausted)
                     {
                         FinishMissionLocked(context, mission, ExecutionStateEnum.Succeeded);
                     }
