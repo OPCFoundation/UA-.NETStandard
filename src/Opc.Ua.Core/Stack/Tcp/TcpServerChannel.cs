@@ -30,6 +30,12 @@ namespace Opc.Ua.Bindings
         private protected override bool ReclaimsStalledHandshake => true;
 
         /// <summary>
+        /// The optional fields of a request are the AuditEntryId and the
+        /// AdditionalHeader of its RequestHeader.
+        /// </summary>
+        private protected override int MaxAsymmetricOptionalFieldsSize => kMaxRequestOptionalFieldsSize;
+
+        /// <summary>
         /// Attaches the object to an existing socket.
         /// </summary>
         public TcpServerChannel(
@@ -2112,6 +2118,11 @@ namespace Opc.Ua.Bindings
             }
             return true;
         }
+
+        /// <summary>
+        /// The space allowed for the optional fields of an OpenSecureChannel request.
+        /// </summary>
+        private const int kMaxRequestOptionalFieldsSize = 1024;
 
         private readonly ILogger m_logger;
         private readonly ILogger m_eventLogger;
