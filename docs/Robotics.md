@@ -1892,14 +1892,15 @@ state or the `ActiveMissions` array.
 
 The generated `UpdateMission` method takes the complete proposed `Transitions` array.
 With branching enabled, any transition touching a released step must retain its definition and
-relative order. An update may revise an unconditional graph in the unreleased horizon without
-changing a branch already selected for execution. Conditional graph revisions are not yet supported.
+relative order. An update may revise the unreleased graph without changing a branch already selected
+for execution; new and changed conditions must satisfy the mission-condition profile.
 The high-level step-update helper sends an empty transition array, so it remains suitable for
 sequential missions only.
 
 `HorizonGraphRevisionPreservesTheBaseAndPendingBranch` gives partial evidence for
-`CTT-RI-Mission-Horizon-08` and `-10`: it checks reordered or added protected transitions, a
-removed protected target, and a valid horizon edit. It does not execute the full wire procedures.
+`CTT-RI-Mission-Horizon-08`, `-10`, and `-13`: it checks reordered or added protected transitions,
+a removed protected target, an invalid condition, and a valid horizon edit. It does not execute
+the full wire procedures.
 
 When `MissionBranchingSupported` is false, the server neither validates nor stores submitted
 `Transitions`. It still validates the steps and executes them sequentially.
@@ -1912,11 +1913,17 @@ specification's own filter grammar — and `DivergenceKind` says whether exactly
 empty `Transitions` array leaves the mission as a flat sequence. The server refuses a mission or
 horizon update that assigns `Retry` to a step whose intent type does not advertise `RetrySupported`.
 For an admitted step, only a `Retriable` outcome starts a new attempt. The server fixes the retry
-limit before the first attempt; a `Failed` outcome ends the mission without retrying.
+limit before the first attempt; a `Failed` outcome ends the mission without retrying. The serial host
+rejects `Parallel` divergence.
 
 The host validates the complete mission-condition profile at admission, including unused filter
 elements. Only the model-qualified completion fields, supported scalar literals, and forward
-element references are valid operands. This validation does not qualify runtime condition evaluation.
+element references are valid operands. The default evaluator reads the completed attempt's fixed
+record, not the address space, and reports `ConditionEvaluationFailed` rather than choosing an
+alternate branch when a required expression cannot be evaluated.
+`MissionValidatesEveryConditionElement` and `MissionConditionsReadTypedCompletionFields` give
+in-process evidence for parts of `CTT-RI-Mission-Branching-16` and `-17`, not the complete wire
+procedures.
 
 In a mission graph, the entry is the lowest-sequence step and cannot be a transition or recovery
 target. A `Fallback` or `Compensate` target must declare `Abort`, have a single owner and have no
