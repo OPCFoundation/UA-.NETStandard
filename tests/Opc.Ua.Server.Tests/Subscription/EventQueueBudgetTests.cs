@@ -725,9 +725,7 @@ namespace Opc.Ua.Server.Tests
             item.SubscriptionCallback = subscription;
             m_disposables.Add(item);
 
-            var items = (Dictionary<uint, LinkedListNode<IMonitoredItem>>)GetField(subscription, "m_monitoredItems");
-            var itemsToCheck = (LinkedList<IMonitoredItem>)GetField(subscription, "m_itemsToCheck");
-            items.Add(id, itemsToCheck.AddLast(item));
+            ((SubscriptionItemTable)GetField(subscription, "m_items")).Add(item);
             return item;
         }
 
