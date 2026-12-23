@@ -306,6 +306,13 @@ These security and bug fixes can affect existing 2.0 applications:
   high bit is set, it prefixes `00`. For example, `8102` previously encoded
   a negative serial and now encodes positive `008102`. To preserve a legacy
   negative serial, pass the certificate to `CrlBuilder.AddRevokedCertificate`.
+- **Event queue memory.** The events queued for monitored items are limited to
+  64 MB per subscription and 512 MB for the server
+  (`ServerConfiguration.MaxEventQueueMemoryPerSubscription` and
+  `MaxEventQueueMemory`, `0` for no limit). Beyond that, events are discarded
+  and reported as an event queue overflow, even when a queue holds fewer events
+  than its revised queue size. Durable subscriptions are not limited. See
+  [Server scalability](ServerScalability.md#configuration).
 
 ## Per-version migration index
 
