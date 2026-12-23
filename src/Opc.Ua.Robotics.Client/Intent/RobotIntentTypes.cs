@@ -492,6 +492,11 @@ namespace Opc.Ua.Robotics.Client.Intent
         public string CurrentStepId { get; init; } = string.Empty;
 
         /// <summary>
+        /// Gets the executing or cancelling step identifiers reported by the server.
+        /// </summary>
+        public ArrayOf<string> ActiveStepIds { get; init; } = [];
+
+        /// <summary>
         /// Gets the intent id of the currently executing step, or an empty string.
         /// </summary>
         public string CurrentIntentId { get; init; } = string.Empty;

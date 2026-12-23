@@ -2488,6 +2488,7 @@ namespace Opc.Ua.RobotIntent.Server
 
             MissionRules.SetStatus(mission.Mission.Steps, mission.NextIndex, outcome.State,
                 entry.Node?.NodeId);
+            PublishMissionLocked(context, mission);
 
             if (mission.Compensation is { } compensation)
             {
@@ -3291,9 +3292,13 @@ namespace Opc.Ua.RobotIntent.Server
             {
                 return;
             }
+            bool active = m_intents.TryGetValue(entry.CurrentIntentId, out IntentEntry? intent) &&
+                intent.Node != null &&
+                intent.State is ExecutionStateEnum.Executing or ExecutionStateEnum.Cancelling;
             SetValue(node.Mission, entry.Mission);
             SetValue(node.MissionUpdateId, entry.Mission.MissionUpdateId);
-            SetValue(node.CurrentStepId, entry.CurrentStepId);
+            SetValue(node.CurrentStepId, active ? entry.CurrentStepId : string.Empty);
+            SetValue(node.ActiveStepIds, active ? [entry.CurrentStepId] : ArrayOf.Empty<string>());
             SetValue(node.ReleasedStepCount, MissionRules.ReleasedCount(entry.Mission.Steps));
             node.ClearChangeMasks(context, true);
         }
