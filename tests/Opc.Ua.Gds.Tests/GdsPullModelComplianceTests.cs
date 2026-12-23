@@ -406,6 +406,12 @@ namespace Opc.Ua.Gds.Tests
         [TestCase("CN=CTT;OU=Unit,O=Example")]
         [TestCase("CN=CTT,O=Example,")]
         [TestCase("CN=CTT,")]
+        [TestCase("CN=CTT/")]
+        [TestCase("CN=CTT;")]
+        [TestCase("CN=CTT+")]
+        [TestCase("CN=CTT/OU")]
+        [TestCase("CN=Acme, Inc./")]
+        [TestCase("CN=Acme, Inc./OU")]
         [TestCase("CN=CTT,,O=Example")]
         [TestCase(",CN=CTT,O=Example")]
         [TestCase("CN=\"CTT,O=Example")]
@@ -436,10 +442,14 @@ namespace Opc.Ua.Gds.Tests
                 subject);
         }
 
-        [TestCase("CN=Acme, Inc.")]
-        [TestCase("CN = Acme, Inc.")]
-        [TestCase("CN=Acme, Inc./O=Example")]
-        public async Task StartNewKeyPairRequestKeepsCommasInTheCommonNameAsync(string subject)
+        // a name without an organization gets the one from the GDS configuration
+        [TestCase("CN=Acme, Inc.", "CN=\"Acme, Inc.\"", "O=OPC Foundation")]
+        [TestCase("CN = Acme, Inc.", "CN=\"Acme, Inc.\"", "O=OPC Foundation")]
+        [TestCase("CN=CTT,O", "CN=\"CTT,O\"", "O=OPC Foundation")]
+        [TestCase("CN=\"Acme/Inc.\"", "CN=\"Acme/Inc.\"", "O=OPC Foundation")]
+        [TestCase("CN=Acme, Inc./O=Example", "CN=\"Acme, Inc.\"", "O=Example")]
+        public async Task StartNewKeyPairRequestKeepsSeparatorsInTheCommonNameAsync(
+            string subject, string commonName, string organization)
         {
             (ByteString certificate, _, _) = await NewKeyPairAsync(
                 m_serverAppId, NodeId.Null, NodeId.Null, subject, ["localhost"], "PEM", null)
@@ -447,8 +457,8 @@ namespace Opc.Ua.Gds.Tests
             using Certificate issued = Certificate.FromRawData(certificate.ToArray());
             Assert.That(
                 X509Utils.ParseDistinguishedName(issued.Subject),
-                Does.Contain("CN=\"Acme, Inc.\""),
-                issued.Subject);
+                Is.EquivalentTo(new[] { commonName, organization }),
+                subject);
         }
 
         [Test]

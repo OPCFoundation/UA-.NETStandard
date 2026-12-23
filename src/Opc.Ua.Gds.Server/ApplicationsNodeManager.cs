@@ -1987,12 +1987,13 @@ namespace Opc.Ua.Gds.Server
         /// "CN=Acme, Inc.". OPC 10000-12 §7.9.4 separates fields by "/", so the
         /// commas belong to the value, but the parser would take them for
         /// delimiters. A name with an empty part between its commas, such as
-        /// "CN=A,", is returned unchanged and rejected as malformed.
+        /// "CN=A,", or with another delimiter, such as "CN=A, B/", is returned
+        /// unchanged and rejected as malformed.
         /// </summary>
         private static string QuoteSingleFieldValue(string subjectName)
         {
             string[] parts = subjectName.Split('=');
-            if (parts.Length != 2 || subjectName.Split('"').Length != 1)
+            if (parts.Length != 2 || parts[1].IndexOfAny(s_quoteOrDelimiter) >= 0)
             {
                 return subjectName;
             }
@@ -2019,6 +2020,7 @@ namespace Opc.Ua.Gds.Server
         private static bool IsMalformedSubjectName(string subjectName)
         {
             char delimiter = ',';
+            bool singleField = true;
             bool quoted = false;
             for (int ii = subjectName.Length - 1; ii >= 0; ii--)
             {
@@ -2047,6 +2049,7 @@ namespace Opc.Ua.Gds.Server
                     if (ii >= 0)
                     {
                         delimiter = subjectName[ii];
+                        singleField = false;
                         if (delimiter is not (',' or ';' or '/' or '+'))
                         {
                             return true;
@@ -2076,7 +2079,9 @@ namespace Opc.Ua.Gds.Server
                     continue;
                 }
 
-                if (ch == delimiter)
+                // any delimiter starts another field, which has no value in a
+                // name with a single "="
+                if (ch == delimiter || (singleField && (ch is '/' or ';' or '+')))
                 {
                     if (!hasValue)
                     {
@@ -3810,6 +3815,7 @@ namespace Opc.Ua.Gds.Server
         private Dictionary<NodeId, string> m_certTypeMap = [];
         private IKeyCredentialRequestStore? m_keyCredentialStore;
         private static readonly Dictionary<NodeId, string> s_certificateTypeMap = CreateCertificateTypeMap();
+        private static readonly char[] s_quoteOrDelimiter = ['"', '/', ';', '+'];
 
         /// <summary>
         /// Gets or sets the key-credential request store used by
