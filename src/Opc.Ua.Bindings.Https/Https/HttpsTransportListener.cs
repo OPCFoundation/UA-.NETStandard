@@ -2980,12 +2980,16 @@ namespace Opc.Ua.Bindings
         }
 
         /// <summary>
-        /// Selects a supported subprotocol while deferring bearer-token variants behind non-bearer alternatives.
+        /// Selects a supported subprotocol, using the companion bearer token when OpenAPI is selected.
         /// </summary>
         private static string? SelectWebSocketSubProtocol(HttpContext context)
         {
-            string? openApiBearer = null;
-            foreach (string requested in context.WebSockets.WebSocketRequestedProtocols)
+            IList<string> requestedProtocols = context.WebSockets.WebSocketRequestedProtocols;
+            string? openApiBearer = requestedProtocols.FirstOrDefault(static requested =>
+                requested != null &&
+                requested.StartsWith(Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix, StringComparison.Ordinal) &&
+                requested.Length > Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix.Length);
+            foreach (string requested in requestedProtocols)
             {
                 if (string.Equals(requested, Profiles.OpcUaWsSubProtocolUacp, StringComparison.Ordinal))
                 {
@@ -2997,18 +3001,7 @@ namespace Opc.Ua.Bindings
                 }
                 if (string.Equals(requested, Profiles.OpcUaWsSubProtocolOpenApi, StringComparison.Ordinal))
                 {
-                    return Profiles.OpcUaWsSubProtocolOpenApi;
-                }
-                // Bearer-token variant: opcua+openapi+<accesstoken>.
-                // Defer until the loop completes in case the client also
-                // offered the plain opcua+openapi or opcua+uacp; prefer
-                // the more-secure binary / non-bearer options first.
-                if (openApiBearer == null &&
-                    requested != null &&
-                    requested.StartsWith(Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix, StringComparison.Ordinal) &&
-                    requested.Length > Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix.Length)
-                {
-                    openApiBearer = requested;
+                    return openApiBearer ?? Profiles.OpcUaWsSubProtocolOpenApi;
                 }
             }
             return openApiBearer;

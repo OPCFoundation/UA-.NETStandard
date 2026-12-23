@@ -340,8 +340,10 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 "The channel must carry the identity mapped from the upgrade's principal.");
         }
 
-        [Test]
-        public async Task TokenOpenApiWebSocketUpgradeWithoutAuthorizationHeaderCarriesUpstreamIdentityAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task TokenOpenApiWebSocketUpgradeWithoutAuthorizationHeaderCarriesUpstreamIdentityAsync(
+            bool offerBaseProtocol)
         {
             var identities = new UpstreamIdentityProvider();
             await using AuthListener listener = await OpenAuthListenerAsync(
@@ -353,7 +355,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             using ClientWebSocket socket = await listener
                 .ConnectWebSocketAsync(
                     subProtocol,
-                    authorization: null)
+                    authorization: null,
+                    firstSubProtocol: offerBaseProtocol ? Profiles.OpcUaWsSubProtocolOpenApi : null)
                 .ConfigureAwait(false);
             Assert.That(listener.Upgrade.HasAuthorizationHeader, Is.False);
             Assert.That(listener.Upgrade.HasClientCertificate, Is.False);
@@ -1378,9 +1381,14 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             public async Task<ClientWebSocket> ConnectWebSocketAsync(
                 string subProtocol,
                 AuthenticationHeaderValue? authorization,
-                HttpMessageInvoker? http2Connection = null)
+                HttpMessageInvoker? http2Connection = null,
+                string? firstSubProtocol = null)
             {
                 var socket = new ClientWebSocket();
+                if (firstSubProtocol != null)
+                {
+                    socket.Options.AddSubProtocol(firstSubProtocol);
+                }
                 socket.Options.AddSubProtocol(subProtocol);
                 socket.Options.CollectHttpResponseDetails = true;
                 if (authorization != null)

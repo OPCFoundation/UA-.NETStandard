@@ -213,6 +213,11 @@ endpoint description with all of these fields pre-populated.
 > bearer validator the listener fail-closed rejects every
 > bearer-prefix upgrade rather than echo the token back.
 
+[Part 6 §7.5.2](https://reference.opcfoundation.org/specs/OPC-10000-6/v1.05.07/7.5.2)
+defines the bearer-prefix offer as a companion to `opcua+openapi`. When
+both are offered and OpenAPI is selected, the listener uses the companion
+token regardless of offer order.
+
 Bearer-prefix upgrades use the listener's configured authentication
 pipeline and evaluate its default authorization policy against the identity
 from the sub-protocol token. If the policy lists authentication schemes,
