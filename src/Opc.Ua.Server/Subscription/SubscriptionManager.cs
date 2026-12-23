@@ -58,29 +58,18 @@ namespace Opc.Ua.Server
                 ?? (server as ITimeProviderProvider)?.TimeProvider
                 ?? TimeProvider.System;
 
-            m_minPublishingInterval = configuration.ServerConfiguration!.MinPublishingInterval;
-            m_maxPublishingInterval = configuration.ServerConfiguration.MaxPublishingInterval;
-            m_publishingResolution = configuration.ServerConfiguration.PublishingResolution;
+            ServerConfiguration serverConfiguration = configuration.ServerConfiguration!;
+            m_revisionLimits = new SubscriptionRevisionLimits(serverConfiguration);
+            m_publishingResolution = serverConfiguration.PublishingResolution;
             m_sequentialPublishBudget = Math.Max(1, m_publishingResolution) * m_timeProvider.TimestampFrequency /
                 (1000L * kSequentialPublishBudgetDivisor);
-            m_maxSubscriptionLifetime = (uint)configuration.ServerConfiguration
-                .MaxSubscriptionLifetime;
-            m_maxDurableSubscriptionLifetimeInHours = (uint)
-                configuration.ServerConfiguration.MaxDurableSubscriptionLifetimeInHours;
-            m_durableSubscriptionsEnabled = configuration.ServerConfiguration
-                .DurableSubscriptionsEnabled;
-            m_minSubscriptionLifetime = (uint)configuration.ServerConfiguration
-                .MinSubscriptionLifetime;
-            m_maxMessageCount = Math.Max(
-                1u,
-                (uint)configuration.ServerConfiguration.MaxMessageQueueSize);
-            m_maxNotificationsPerPublish = (uint)configuration.ServerConfiguration
-                .MaxNotificationsPerPublish;
-            m_maxPublishRequestCount = configuration.ServerConfiguration.MaxPublishRequestCount;
-            m_maxSubscriptionCount = configuration.ServerConfiguration.MaxSubscriptionCount;
+            m_durableSubscriptionsEnabled = serverConfiguration.DurableSubscriptionsEnabled;
+            m_maxMessageCount = Math.Max(1u, (uint)serverConfiguration.MaxMessageQueueSize);
+            m_maxPublishRequestCount = serverConfiguration.MaxPublishRequestCount;
+            m_maxSubscriptionCount = serverConfiguration.MaxSubscriptionCount;
             m_monitoredItemQuota = new MonitoredItemQuota(
-                configuration.ServerConfiguration.MaxMonitoredItemsPerSubscription,
-                configuration.ServerConfiguration.MaxMonitoredItemCount,
+                serverConfiguration.MaxMonitoredItemsPerSubscription,
+                serverConfiguration.MaxMonitoredItemCount,
                 CountMonitoredItems);
 
             m_subscriptionStore = server.SubscriptionStore;
@@ -680,7 +669,7 @@ namespace Opc.Ua.Server
             }
 
             // calculate publishing interval.
-            storedSubscription.PublishingInterval = LimitPublishingIntervalToLifetime(
+            storedSubscription.PublishingInterval = m_revisionLimits.LimitPublishingIntervalToLifetime(
                 CalculatePublishingInterval(storedSubscription.PublishingInterval),
                 storedSubscription.IsDurable);
 
@@ -1034,7 +1023,7 @@ namespace Opc.Ua.Server
             subscriptionId = Utils.IncrementIdentifier(ref m_lastSubscriptionId);
 
             // calculate publishing interval.
-            revisedPublishingInterval = LimitPublishingIntervalToLifetime(
+            revisedPublishingInterval = m_revisionLimits.LimitPublishingIntervalToLifetime(
                 CalculatePublishingInterval(requestedPublishingInterval),
                 isDurableSubscription: false);
 
@@ -1626,7 +1615,7 @@ namespace Opc.Ua.Server
             _ = subscription.PublishingInterval;
 
             // calculate publishing interval.
-            revisedPublishingInterval = LimitPublishingIntervalToLifetime(
+            revisedPublishingInterval = m_revisionLimits.LimitPublishingIntervalToLifetime(
                 CalculatePublishingInterval(requestedPublishingInterval),
                 subscription.IsDurable);
 
@@ -1696,12 +1685,7 @@ namespace Opc.Ua.Server
                 return StatusCodes.BadInvalidState;
             }
 
-            revisedLifetimeInHours = lifetimeInHours;
-            if (revisedLifetimeInHours == 0 ||
-                revisedLifetimeInHours > m_maxDurableSubscriptionLifetimeInHours)
-            {
-                revisedLifetimeInHours = m_maxDurableSubscriptionLifetimeInHours;
-            }
+            revisedLifetimeInHours = m_revisionLimits.ReviseDurableLifetimeInHours(lifetimeInHours);
 
             const long millisecondsInHour = 3_600_000L;
             long lifetimeInMilliseconds = revisedLifetimeInHours * millisecondsInHour;
@@ -2770,54 +2754,7 @@ namespace Opc.Ua.Server
         /// </summary>
         protected virtual double CalculatePublishingInterval(double publishingInterval)
         {
-            if (double.IsNaN(publishingInterval) || publishingInterval < m_minPublishingInterval)
-            {
-                publishingInterval = m_minPublishingInterval;
-            }
-
-            if (publishingInterval > m_maxPublishingInterval)
-            {
-                publishingInterval = m_maxPublishingInterval;
-            }
-
-            if (publishingInterval < m_publishingResolution)
-            {
-                publishingInterval = m_publishingResolution;
-            }
-
-            if (publishingInterval % m_publishingResolution != 0)
-            {
-                publishingInterval =
-                    ((((int)publishingInterval) / m_publishingResolution) + 1) *
-                    m_publishingResolution;
-            }
-
-            return publishingInterval;
-        }
-
-        /// <summary>
-        /// Revises the publishing interval down so that three publishing intervals fit in
-        /// the maximum subscription lifetime. The lifetime is at least three keep-alive
-        /// intervals (Part 4 5.14.2.2) and a keep-alive interval at least one publishing
-        /// interval, so a longer publishing interval would make the revised lifetime exceed
-        /// the configured maximum.
-        /// </summary>
-        private double LimitPublishingIntervalToLifetime(
-            double publishingInterval,
-            bool isDurableSubscription)
-        {
-            double maxPublishingInterval =
-                GetMaximumLifetimeMilliseconds(isDurableSubscription) / 3.0;
-            if (publishingInterval <= maxPublishingInterval)
-            {
-                return publishingInterval;
-            }
-
-            // round down to the resolution; a configuration that leaves no valid interval
-            // keeps the smallest one the other limits allow.
-            double limited = Math.Floor(maxPublishingInterval / m_publishingResolution) *
-                m_publishingResolution;
-            return Math.Max(limited, Math.Max(m_minPublishingInterval, m_publishingResolution));
+            return m_revisionLimits.RevisePublishingInterval(publishingInterval);
         }
 
         /// <summary>
@@ -2828,39 +2765,10 @@ namespace Opc.Ua.Server
             uint keepAliveCount,
             bool isDurableSubscription = false)
         {
-            // set default.
-            if (keepAliveCount == 0)
-            {
-                keepAliveCount = 3;
-            }
-
-            ulong maxSubscriptionLifetime = GetMaximumLifetimeMilliseconds(isDurableSubscription);
-
-            double keepAliveInterval = keepAliveCount * publishingInterval;
-
-            // The lifetime is raised to at least three keep-alive intervals (Part 4
-            // 5.14.2.2), so the keep-alive interval cannot be longer than a third of
-            // the max subscription lifetime or the revised lifetime would exceed it.
-            ulong maxKeepAliveInterval = maxSubscriptionLifetime / 3;
-            if (keepAliveInterval > maxKeepAliveInterval)
-            {
-                keepAliveCount = Math.Max(1u, (uint)(maxKeepAliveInterval / publishingInterval));
-                keepAliveInterval = keepAliveCount * publishingInterval;
-            }
-
-            // the time between publishes cannot exceed the max publishing interval.
-            if (keepAliveInterval > m_maxPublishingInterval)
-            {
-                keepAliveCount = (uint)(m_maxPublishingInterval / publishingInterval);
-
-                if (keepAliveCount < uint.MaxValue &&
-                    m_maxPublishingInterval % publishingInterval != 0)
-                {
-                    keepAliveCount++;
-                }
-            }
-
-            return keepAliveCount;
+            return m_revisionLimits.ReviseKeepAliveCount(
+                publishingInterval,
+                keepAliveCount,
+                isDurableSubscription);
         }
 
         /// <summary>
@@ -2872,47 +2780,11 @@ namespace Opc.Ua.Server
             uint lifetimeCount,
             bool isDurableSubscription = false)
         {
-            ulong maxSubscriptionLifetime = GetMaximumLifetimeMilliseconds(isDurableSubscription);
-
-            double lifetimeInterval = lifetimeCount * publishingInterval;
-
-            // lifetime cannot be longer than the max subscription lifetime: round down
-            // so that the revised lifetime does not overshoot it.
-            if (lifetimeInterval > maxSubscriptionLifetime)
-            {
-                lifetimeCount = Math.Max(1u, (uint)(maxSubscriptionLifetime / publishingInterval));
-            }
-
-            // the lifetime must be greater than the keepalive.
-            if (keepAliveCount < uint.MaxValue / 3)
-            {
-                if (keepAliveCount * 3 > lifetimeCount)
-                {
-                    lifetimeCount = keepAliveCount * 3;
-                }
-
-                lifetimeInterval = lifetimeCount * publishingInterval;
-            }
-            else
-            {
-                lifetimeCount = uint.MaxValue;
-                lifetimeInterval = double.MaxValue;
-            }
-
-            // apply the minimum.
-            if (m_minSubscriptionLifetime > publishingInterval &&
-                m_minSubscriptionLifetime > lifetimeInterval)
-            {
-                lifetimeCount = (uint)(m_minSubscriptionLifetime / publishingInterval);
-
-                if (lifetimeCount < uint.MaxValue &&
-                    m_minSubscriptionLifetime % publishingInterval != 0)
-                {
-                    lifetimeCount++;
-                }
-            }
-
-            return lifetimeCount;
+            return m_revisionLimits.ReviseLifetimeCount(
+                publishingInterval,
+                keepAliveCount,
+                lifetimeCount,
+                isDurableSubscription);
         }
 
         /// <summary>
@@ -2920,18 +2792,7 @@ namespace Opc.Ua.Server
         /// </summary>
         protected virtual uint CalculateMaxNotificationsPerPublish(uint maxNotificationsPerPublish)
         {
-            if (maxNotificationsPerPublish == 0)
-            {
-                return m_maxNotificationsPerPublish;
-            }
-
-            if (m_maxNotificationsPerPublish == 0 ||
-                maxNotificationsPerPublish <= m_maxNotificationsPerPublish)
-            {
-                return maxNotificationsPerPublish;
-            }
-
-            return m_maxNotificationsPerPublish;
+            return m_revisionLimits.ReviseMaxNotificationsPerPublish(maxNotificationsPerPublish);
         }
 
         /// <summary>
@@ -3345,16 +3206,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Returns the configured ordinary or durable subscription lifetime limit in milliseconds.
-        /// </summary>
-        private ulong GetMaximumLifetimeMilliseconds(bool isDurableSubscription)
-        {
-            return isDurableSubscription
-                ? (ulong)m_maxDurableSubscriptionLifetimeInHours * 3_600_000
-                : m_maxSubscriptionLifetime;
-        }
-
-        /// <summary>
         /// The part of the publishing resolution a publish timer pass may take on the
         /// sweep thread before the remaining queues are checked in parallel.
         /// </summary>
@@ -3408,15 +3259,10 @@ namespace Opc.Ua.Server
         /// <summary>Decorates the real subscription-publish worker task at startup.</summary>
         private readonly Func<Task, Task>? m_publishWorkerDecorator;
 
-        private readonly double m_minPublishingInterval;
-        private readonly double m_maxPublishingInterval;
+        private readonly SubscriptionRevisionLimits m_revisionLimits;
         private readonly int m_publishingResolution;
         private readonly long m_sequentialPublishBudget;
-        private readonly uint m_maxSubscriptionLifetime;
-        private readonly uint m_maxDurableSubscriptionLifetimeInHours;
-        private readonly uint m_minSubscriptionLifetime;
         private readonly uint m_maxMessageCount;
-        private readonly uint m_maxNotificationsPerPublish;
         private readonly int m_maxPublishRequestCount;
         private readonly int m_maxSubscriptionCount;
         private readonly MonitoredItemQuota m_monitoredItemQuota;
