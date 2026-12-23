@@ -1896,7 +1896,8 @@ sequential function chart. Conditions are OPC UA `ContentFilter`s — the base s
 grammar, reused rather than invented — and `DivergenceKind` says whether exactly one transition is taken
 (`Alternative`, evaluated in array order so two clients predict the same branch) or all of them are
 (`Parallel`). Per-step `ErrorPolicy` covers `Abort`, `Retry`, `Skip`, `Fallback` and `Compensate`. An
-empty `Transitions` array leaves the mission as a flat sequence.
+empty `Transitions` array leaves the mission as a flat sequence. The server refuses a mission or
+horizon update that assigns `Retry` to a step whose intent type does not advertise `RetrySupported`.
 
 Where a step has outgoing transitions and none of their conditions holds, the mission terminates `Failed` with
 `NoTransition` (`IntentFailureEnum` value 20). The same outcome is reported if the selected transition target no
