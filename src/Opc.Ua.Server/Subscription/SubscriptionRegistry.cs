@@ -301,11 +301,19 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Sets the publish queue of a session. The caller holds the gate.
+        /// Gets the publish queue of a session and creates it if it does not exist. The
+        /// caller holds the gate.
         /// </summary>
-        public void SetPublishQueue(NodeId sessionId, SessionPublishQueue queue)
+        public SessionPublishQueue GetOrAddPublishQueue(
+            ISession session,
+            Func<ISession, SessionPublishQueue> create)
         {
-            m_publishQueues[sessionId] = queue;
+            if (!m_publishQueues.TryGetValue(session.Id, out SessionPublishQueue? queue))
+            {
+                queue = create(session);
+                m_publishQueues[session.Id] = queue;
+            }
+            return queue;
         }
 
         /// <summary>
