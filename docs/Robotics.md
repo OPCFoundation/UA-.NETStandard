@@ -1890,6 +1890,12 @@ the sole active step, or is empty when there is none. The serial host reports at
 The hosted and in-process mission tests cover this serial case of `CTT-RI-Mission-Branching-13`;
 they do not exercise a parallel active-step set.
 
+`HostedMissionJoinWaitsOnlyForTheSelectedPath` exercises `CTT-RI-Mission-Branching-19`
+over a local Commanding Session with a test-only facet attestation. When the entry step
+succeeds, the fallback never receives an operation. When the entry fails, the join has
+no operation while the fallback is held, and starts only after the fallback succeeds.
+This does not qualify parallel execution or production facet claims.
+
 `HostedMissionRejectsInvalidHorizonBeforeReleasingIt` verifies the server-owned step observations,
 invalid-step refusal and revision preservation over a real Session. It also checks that a waiting
 mission remains the controller's sole `ActiveMission` and that a valid release continues without
