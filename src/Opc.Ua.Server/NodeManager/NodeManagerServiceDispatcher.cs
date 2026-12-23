@@ -3428,34 +3428,17 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
-                    if (ExceedsSelectClauseLimit(filter!))
-                    {
-                        errors[ii] = StatusCodes.BadEventFilterInvalid;
-                        continue;
-                    }
-
                     // validate the event filter.
-                    EventFilter.Result result = filter!.Validate(
-                        new FilterContext(Server.NamespaceUris, Server.TypeTree, context, Server.Telemetry));
-
-                    if (ServiceResult.IsBad(result.Status))
+                    (ServiceResult? filterError, EventFilterResult? filterResult) = await ValidateEventFilterAsync(
+                        context, filter!, cancellationToken).ConfigureAwait(false);
+                    if (filterResult != null)
                     {
-                        errors[ii] = result.Status;
-                        filterResults[ii] = result.ToEventFilterResult(
-                            context.DiagnosticsMask,
-                            context.StringTable,
-                            m_logger);
-                        continue;
+                        filterResults[ii] = filterResult;
                     }
-
-                    // Part 4 §7.22.3: rejected select clauses are reported per clause while
-                    // the item is still created (their event fields are returned as null).
-                    if (result.HasSelectClauseErrors)
+                    if (filterError != null)
                     {
-                        filterResults[ii] = result.ToEventFilterResult(
-                            context.DiagnosticsMask,
-                            context.StringTable,
-                            m_logger);
+                        errors[ii] = filterError;
+                        continue;
                     }
 
                     // check if a valid node.
@@ -4144,49 +4127,25 @@ namespace Opc.Ua.Server
                 MonitoredItemModifyRequest itemToModify = itemsToModify[ii];
                 done[ii] = true;
 
-                // check for a valid filter.
-                if (itemToModify.RequestedParameters.Filter.IsNull)
-                {
-                    errors[ii] = StatusCodes.BadEventFilterInvalid;
-                    continue;
-                }
-
                 // all event subscriptions required an event filter.
-
-                if (!itemToModify.RequestedParameters.Filter.TryGetValue(out EventFilter? filter))
+                if (itemToModify.RequestedParameters.Filter.IsNull ||
+                    !itemToModify.RequestedParameters.Filter.TryGetValue(out EventFilter? filter))
                 {
-                    errors[ii] = StatusCodes.BadEventFilterInvalid;
-                    continue;
-                }
-
-                if (ExceedsSelectClauseLimit(filter!))
-                {
-                    errors[ii] = StatusCodes.BadEventFilterInvalid;
+                    errors[ii] = StatusCodes.BadMonitoredItemFilterInvalid;
                     continue;
                 }
 
                 // validate the event filter.
-                EventFilter.Result result = filter!.Validate(
-                    new FilterContext(Server.NamespaceUris, Server.TypeTree, context, Server.Telemetry));
-
-                if (ServiceResult.IsBad(result.Status))
+                (ServiceResult? filterError, EventFilterResult? filterResult) = await ValidateEventFilterAsync(
+                    context, filter!, cancellationToken).ConfigureAwait(false);
+                if (filterResult != null)
                 {
-                    errors[ii] = result.Status;
-                    filterResults[ii] = result.ToEventFilterResult(
-                        context.DiagnosticsMask,
-                        context.StringTable,
-                        m_logger);
-                    continue;
+                    filterResults[ii] = filterResult;
                 }
-
-                // Part 4 §7.22.3: rejected select clauses are reported per clause while
-                // the item is still modified (their event fields are returned as null).
-                if (result.HasSelectClauseErrors)
+                if (filterError != null)
                 {
-                    filterResults[ii] = result.ToEventFilterResult(
-                        context.DiagnosticsMask,
-                        context.StringTable,
-                        m_logger);
+                    errors[ii] = filterError;
+                    continue;
                 }
 
                 // Re-subscribe before committing the new parameters: a Bad operation result
@@ -5933,6 +5892,50 @@ namespace Opc.Ua.Server
         /// Server-wide queue and sampling limits for items without a bound source.
         /// </summary>
         private readonly ServerConfiguration m_configuration;
+
+        /// <summary>
+        /// Validates the event filter of a monitored item.
+        /// </summary>
+        /// <remarks>
+        /// CreateMonitoredItems and ModifyMonitoredItems report an invalid filter as
+        /// Bad_MonitoredItemFilterInvalid (Part 4 §5.13.2.4, §5.13.3.4). Rejected select clauses
+        /// are reported in the filter result while the item is still created or modified, as long
+        /// as one clause is valid (Part 4 §7.22.3); their event fields are returned as null.
+        /// </remarks>
+        /// <param name="context">The operation context.</param>
+        /// <param name="filter">The event filter.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>The error, or null for an accepted filter, and the filter result to return
+        /// if there is one.</returns>
+        private async ValueTask<(ServiceResult? Error, EventFilterResult? Result)> ValidateEventFilterAsync(
+            OperationContext context,
+            EventFilter filter,
+            CancellationToken cancellationToken)
+        {
+            if (ExceedsSelectClauseLimit(filter))
+            {
+                return (StatusCodes.BadMonitoredItemFilterInvalid, null);
+            }
+
+            EventFilter.Result result = filter.Validate(
+                new FilterContext(Server.NamespaceUris, Server.TypeTree, context, Server.Telemetry));
+            await EventFieldTypeValidation.RejectIndexRangesOnScalarFieldsAsync(
+                filter,
+                result,
+                Server.DefaultSystemContext,
+                Server.TypeTree,
+                (typeId, ct) => FindNodeInAddressSpaceAsync(context, typeId, ct),
+                cancellationToken).ConfigureAwait(false);
+
+            bool rejected = ServiceResult.IsBad(result.Status);
+            return (
+                rejected
+                    ? new ServiceResult(StatusCodes.BadMonitoredItemFilterInvalid, result.Status.LocalizedText)
+                    : null,
+                rejected || result.HasSelectClauseErrors
+                    ? result.ToEventFilterResult(context.DiagnosticsMask, context.StringTable, m_logger)
+                    : null);
+        }
 
         /// <summary>
         /// Returns whether an event filter has more select clauses than the server accepts

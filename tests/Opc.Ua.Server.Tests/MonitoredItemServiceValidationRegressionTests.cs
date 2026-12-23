@@ -343,10 +343,10 @@ namespace Opc.Ua.Server.Tests
 
         /// <summary>
         /// M7-3/M7-5: an event filter without any valid select clause, or without any select
-        /// clause at all, is rejected with Bad_EventFilterInvalid.
+        /// clause at all, is rejected with Bad_MonitoredItemFilterInvalid (Part 4 §5.13.2.4).
         /// </summary>
         [Test]
-        public async Task CreateEventItemWithoutValidSelectClauseReturnsBadEventFilterInvalidAsync()
+        public async Task CreateEventItemWithoutValidSelectClauseReturnsBadMonitoredItemFilterInvalidAsync()
         {
             uint subscriptionId = await CreateSubscriptionAsync().ConfigureAwait(false);
             try
@@ -366,14 +366,14 @@ namespace Opc.Ua.Server.Tests
                 };
                 CreateMonitoredItemsResponse invalid = await CreateEventItemAsync(
                     subscriptionId, ObjectIds.Server, allInvalid).ConfigureAwait(false);
-                Assert.That(invalid.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadEventFilterInvalid));
+                Assert.That(invalid.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadMonitoredItemFilterInvalid));
 
                 var empty = new EventFilter { WhereClause = new ContentFilter() };
                 CreateMonitoredItemsResponse emptyResponse = await CreateEventItemAsync(
                     subscriptionId, ObjectIds.Server, empty).ConfigureAwait(false);
                 Assert.That(
                     emptyResponse.Results[0].StatusCode,
-                    Is.EqualTo(StatusCodes.BadEventFilterInvalid));
+                    Is.EqualTo(StatusCodes.BadMonitoredItemFilterInvalid));
             }
             finally
             {
@@ -382,9 +382,205 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// A select clause with an index range on a field that is never an array is rejected
+        /// (Part 4 §7.22.3): the only clause of a filter, so the item is rejected as well.
+        /// </summary>
+        [TestCaseSource(nameof(ScalarFields))]
+        [Property("Compliance", "Monitor Events (Base Events) | 008")]
+        public async Task IndexRangeOnScalarEventFieldIsRejectedAsync(uint eventType, string browsePath)
+        {
+            uint subscriptionId = await CreateSubscriptionAsync().ConfigureAwait(false);
+            try
+            {
+                CreateMonitoredItemsResponse response = await CreateEventItemAsync(
+                    subscriptionId, ObjectIds.Server, CreateIndexRangeFilter(new NodeId(eventType), browsePath, "0"))
+                    .ConfigureAwait(false);
+
+                Assert.That(
+                    response.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadMonitoredItemFilterInvalid));
+                Assert.That(
+                    response.Results[0].FilterResult.TryGetValue(out EventFilterResult? filterResult), Is.True);
+                Assert.That(
+                    filterResult!.SelectClauseResults.ToArray(),
+                    Is.EqualTo(new StatusCode[] { StatusCodes.BadTypeMismatch }));
+
+                // the field itself is supported: without the index range the filter is accepted.
+                CreateMonitoredItemsResponse whole = await CreateEventItemAsync(
+                    subscriptionId, ObjectIds.Server, CreateIndexRangeFilter(new NodeId(eventType), browsePath, null))
+                    .ConfigureAwait(false);
+                Assert.That(whole.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            }
+            finally
+            {
+                await DeleteSubscriptionAsync(subscriptionId).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// An index range is accepted for a field that can be an array (String and ByteString
+        /// count as arrays, Part 4 §7.7.4.5) and where the server does not know the field.
+        /// </summary>
+        [TestCaseSource(nameof(FieldsThatCanBeArrays))]
+        public async Task IndexRangeOnOtherEventFieldIsAcceptedAsync(uint eventType, string browsePath)
+        {
+            uint subscriptionId = await CreateSubscriptionAsync().ConfigureAwait(false);
+            try
+            {
+                CreateMonitoredItemsResponse response = await CreateEventItemAsync(
+                    subscriptionId, ObjectIds.Server, CreateIndexRangeFilter(new NodeId(eventType), browsePath, "0"))
+                    .ConfigureAwait(false);
+                Assert.That(response.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(response.Results[0].FilterResult.IsNull, Is.True);
+            }
+            finally
+            {
+                await DeleteSubscriptionAsync(subscriptionId).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// With another valid clause the item is created and only the clause with the index
+        /// range on a scalar field is rejected. A modification to a filter without a valid
+        /// clause is rejected and keeps the previous filter.
+        /// </summary>
+        [Test]
+        public async Task IndexRangeOnScalarEventFieldIsReportedPerClauseAsync()
+        {
+            uint subscriptionId = await CreateSubscriptionAsync().ConfigureAwait(false);
+            try
+            {
+                EventFilter filter = CreateIndexRangeFilter(ObjectTypeIds.BaseEventType, BrowseNames.Severity, "0");
+                EventFilter scalarOnly = CreateIndexRangeFilter(ObjectTypeIds.BaseEventType, BrowseNames.Severity, "0");
+                filter.AddSelectClause(ObjectTypeIds.BaseEventType, QualifiedName.From(BrowseNames.Message));
+                filter.AddSelectClause(ObjectTypeIds.BaseEventType, BrowseNames.EventId, Attributes.Value);
+                filter.SelectClauses[2].IndexRange = "0:1";
+
+                CreateMonitoredItemsResponse created = await CreateEventItemAsync(
+                    subscriptionId, ObjectIds.Server, filter).ConfigureAwait(false);
+                Assert.That(created.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(
+                    created.Results[0].FilterResult.TryGetValue(out EventFilterResult? filterResult), Is.True);
+                Assert.That(
+                    filterResult!.SelectClauseResults.ToArray(),
+                    Is.EqualTo(new StatusCode[] { StatusCodes.BadTypeMismatch, StatusCodes.Good, StatusCodes.Good }));
+
+                m_requestHeader.Timestamp = DateTimeUtc.Now;
+                ModifyMonitoredItemsResponse modified = await m_services.ModifyMonitoredItemsAsync(
+                    m_requestHeader,
+                    subscriptionId,
+                    TimestampsToReturn.Both,
+                    [
+                        new MonitoredItemModifyRequest
+                        {
+                            MonitoredItemId = created.Results[0].MonitoredItemId,
+                            RequestedParameters = new MonitoringParameters
+                            {
+                                ClientHandle = 1,
+                                SamplingInterval = 0,
+                                QueueSize = 100,
+                                DiscardOldest = true,
+                                Filter = new ExtensionObject(scalarOnly)
+                            }
+                        }
+                    ]).ConfigureAwait(false);
+                Assert.That(
+                    modified.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadMonitoredItemFilterInvalid));
+                Assert.That(modified.Results[0].FilterResult.TryGetValue(out filterResult), Is.True);
+                Assert.That(filterResult!.SelectClauseResults[0], Is.EqualTo(StatusCodes.BadTypeMismatch));
+
+                const string message = "Index range on a scalar field";
+                ReportServerEvent(message);
+                EventFieldList? received = await PublishEventAsync(message).ConfigureAwait(false);
+                Assert.That(received, Is.Not.Null, "Did not receive the event.");
+                EventFieldList fields = received!.Value;
+                Assert.That(fields.EventFields.Count, Is.EqualTo(3));
+                Assert.That(fields.EventFields[0].IsNull, Is.True);
+                Assert.That(fields.EventFields[2].TryGetValue(out ByteString eventId), Is.True);
+                Assert.That(eventId.Length, Is.EqualTo(2));
+            }
+            finally
+            {
+                await DeleteSubscriptionAsync(subscriptionId).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// An invalid where clause makes the filter of the monitored item invalid.
+        /// </summary>
+        [Test]
+        public async Task CreateEventItemWithInvalidWhereClauseReturnsBadMonitoredItemFilterInvalidAsync()
+        {
+            uint subscriptionId = await CreateSubscriptionAsync().ConfigureAwait(false);
+            try
+            {
+                EventFilter filter = CreateIndexRangeFilter(ObjectTypeIds.BaseEventType, BrowseNames.Severity, null);
+                filter.WhereClause = new ContentFilter
+                {
+                    Elements = [new ContentFilterElement { FilterOperator = FilterOperator.Equals }]
+                };
+                CreateMonitoredItemsResponse response = await CreateEventItemAsync(
+                    subscriptionId, ObjectIds.Server, filter).ConfigureAwait(false);
+                Assert.That(
+                    response.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadMonitoredItemFilterInvalid));
+                Assert.That(
+                    response.Results[0].FilterResult.TryGetValue(out EventFilterResult? filterResult), Is.True);
+                Assert.That(StatusCode.IsBad(filterResult!.WhereClauseResult.ElementResults[0].StatusCode), Is.True);
+            }
+            finally
+            {
+                await DeleteSubscriptionAsync(subscriptionId).ConfigureAwait(false);
+            }
+        }
+
+        private static IEnumerable<TestCaseData> ScalarFields()
+        {
+            yield return new TestCaseData(ObjectTypes.BaseEventType, BrowseNames.Severity);
+            yield return new TestCaseData(ObjectTypes.BaseEventType, BrowseNames.Message);
+            yield return new TestCaseData(ObjectTypes.BaseEventType, BrowseNames.Time);
+
+            // inherited from BaseEventType.
+            yield return new TestCaseData(ObjectTypes.AlarmConditionType, BrowseNames.Severity);
+            yield return new TestCaseData(ObjectTypes.AlarmConditionType, "ActiveState/Id");
+            yield return new TestCaseData(ObjectTypes.AuditEventType, BrowseNames.Status);
+        }
+
+        private static IEnumerable<TestCaseData> FieldsThatCanBeArrays()
+        {
+            yield return new TestCaseData(ObjectTypes.BaseEventType, BrowseNames.EventId);
+            yield return new TestCaseData(ObjectTypes.BaseEventType, BrowseNames.SourceName);
+            yield return new TestCaseData(ObjectTypes.AuditUpdateMethodEventType, BrowseNames.InputArguments);
+
+            // the DataType BaseDataType includes String.
+            yield return new TestCaseData(ObjectTypes.AuditWriteUpdateEventType, BrowseNames.NewValue);
+
+            // an unknown field, also one that only subtypes define, and an unknown event type.
+            yield return new TestCaseData(ObjectTypes.BaseEventType, "NoSuchField");
+            yield return new TestCaseData(ObjectTypes.BaseEventType, "ActiveState/Id");
+            yield return new TestCaseData(999999u, BrowseNames.Severity);
+        }
+
+        private static EventFilter CreateIndexRangeFilter(NodeId eventType, string browsePath, string? indexRange)
+        {
+            return new EventFilter
+            {
+                SelectClauses =
+                [
+                    new SimpleAttributeOperand
+                    {
+                        TypeDefinitionId = eventType,
+                        BrowsePath = SimpleAttributeOperand.Parse(browsePath),
+                        AttributeId = Attributes.Value,
+                        IndexRange = indexRange
+                    }
+                ],
+                WhereClause = new ContentFilter()
+            };
+        }
+
+        /// <summary>
         /// An event filter may hold at most MaxSelectClauseParameters select clauses:
-        /// CreateMonitoredItems and ModifyMonitoredItems return Bad_EventFilterInvalid for
-        /// one with more, a modification beyond the limit keeps the previous filter, and the
+        /// CreateMonitoredItems and ModifyMonitoredItems return Bad_MonitoredItemFilterInvalid
+        /// for one with more, a modification beyond the limit keeps the previous filter, and the
         /// limit is published in the ServerCapabilities.
         /// </summary>
         [Test]
@@ -399,7 +595,7 @@ namespace Opc.Ua.Server.Tests
                 CreateMonitoredItemsResponse tooMany = await CreateEventItemAsync(
                     subscriptionId, ObjectIds.Server, CreateFilterWithSelectClauses(limit + 1))
                     .ConfigureAwait(false);
-                Assert.That(tooMany.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadEventFilterInvalid));
+                Assert.That(tooMany.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadMonitoredItemFilterInvalid));
 
                 CreateMonitoredItemsResponse atLimit = await CreateEventItemAsync(
                     subscriptionId, ObjectIds.Server, CreateFilterWithSelectClauses(limit))
@@ -425,7 +621,7 @@ namespace Opc.Ua.Server.Tests
                             }
                         }
                     ]).ConfigureAwait(false);
-                Assert.That(modified.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadEventFilterInvalid));
+                Assert.That(modified.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadMonitoredItemFilterInvalid));
 
                 // the item still reports events with the fields of its previous filter.
                 const string message = "Select clause limit";
