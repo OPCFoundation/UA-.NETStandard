@@ -39,6 +39,11 @@ namespace Opc.Ua.Server.FileSystem
         bool UsesVirtualDirectoryBrowsing { get; }
 
         /// <summary>
+        /// The limits of the bytes and entries clients can store in the hosted file system.
+        /// </summary>
+        FileStorageQuota StorageQuota { get; }
+
+        /// <summary>
         /// Registers cursor ownership before the provider creates an enumerator.
         /// </summary>
         /// <param name="ownership">The lifetime and failure owner for the new cursor.</param>

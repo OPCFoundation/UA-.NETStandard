@@ -119,10 +119,11 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 return (found, owner);
             }
             using OperationContext? context = readiness is null ? null : new OperationContext(
-                new RequestHeader(), null, RequestType.Browse, RequestLifetime.None)
+                new RequestHeader(), null, RequestType.Browse, RequestLifetime.None);
+            if (context is not null)
             {
-                Readiness = readiness.Scope
-            };
+                context.Execution.Readiness = readiness!.Scope;
+            }
             (NodeHandle? liveHandle, IAsyncNodeManager? liveOwner) = await server.NodeManager
                 .ResolveManagerHandleAsync(context, nodeId, cancellationToken).ConfigureAwait(false);
             return liveOwner is null || m_removed.Contains(liveOwner) ? (null, null) : (liveHandle, liveOwner);

@@ -195,6 +195,22 @@ namespace Opc.Ua.Server.Tests.NodeManager
         }
 
         /// <summary>
+        /// Verifies that a source of projected events cannot use the EventId of a refresh event.
+        /// </summary>
+        [Test]
+        public void ProjectedEventCannotUseARefreshEventId()
+        {
+            using var fixture = new ShareFixture(projected: 4);
+            using EventManager.EventIdentityShare share = fixture.Manager.CreateEventIdentityShare();
+            ByteString eventId = fixture.Manager.CreateRefreshEventId();
+
+            ServiceResultException? error = Assert.Throws<ServiceResultException>(
+                () => fixture.Manager.ReserveEventIdentity(eventId, new Origin(), share));
+
+            Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadSecurityChecksFailed));
+        }
+
+        /// <summary>
         /// Verifies that a reservation that is given up does not drop an identity of a full share.
         /// </summary>
         [Test]

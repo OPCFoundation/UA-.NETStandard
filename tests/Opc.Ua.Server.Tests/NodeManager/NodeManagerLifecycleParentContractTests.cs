@@ -39,7 +39,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var pinnedContext = new OperationContext(
                 new RequestHeader(), null, RequestType.Read, RequestLifetime.None);
             ((IRequestRouting)server.NodeManager).PinRequest(pinnedContext);
-            NodeManagerRoutingTable.RoutingSnapshot before = pinnedContext.RoutingSnapshot!;
+            NodeManagerRoutingTable.RoutingSnapshot before = pinnedContext.Execution.RoutingSnapshot!;
             var nextImage = new LifecycleReadImage(unchanged.NodeManager, 2);
             TrackingLifecycleNodeManager? candidateManager = null;
             IAsyncNodeManagerFactory factory = CreateTrackingNodeManagementFactory(
@@ -66,8 +66,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(after.Revision, Is.EqualTo(before.Revision + 1));
                     Assert.That(after.ReadImages[unchanged.NodeManager], Is.SameAs(nextImage));
                     Assert.That(Array.IndexOf(after.NodeManagers, candidate), Is.GreaterThanOrEqualTo(0));
-                    Assert.That(pinnedContext.RoutingSnapshot, Is.SameAs(before));
-                    Assert.That(pinnedContext.RoutingSnapshot!.ReadImages[unchanged.NodeManager],
+                    Assert.That(pinnedContext.Execution.RoutingSnapshot, Is.SameAs(before));
+                    Assert.That(pinnedContext.Execution.RoutingSnapshot!.ReadImages[unchanged.NodeManager],
                         Is.SameAs(previousImage));
                     Assert.That(candidateManager?.DisposeCount, Is.Zero);
                 }

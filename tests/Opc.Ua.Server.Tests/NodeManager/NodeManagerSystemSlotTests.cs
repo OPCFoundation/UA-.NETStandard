@@ -594,10 +594,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(server.CurrentInstance.IsRunning, Is.False);
                     server.ValidateInitializerRequest(readiness);
                     using var context = new OperationContext(
-                        new RequestHeader(), null, RequestType.Read, RequestLifetime.None)
-                    {
-                        Readiness = readiness.Scope
-                    };
+                        new RequestHeader(), null, RequestType.Read, RequestLifetime.None);
+                    context.Execution.Readiness = readiness.Scope;
                     (ArrayOf<DataValue> values, _) = await server.CurrentInstance.NodeManager.ReadAsync(
                         context, 0, TimestampsToReturn.Both,
                         [new ReadValueId
