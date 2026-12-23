@@ -103,8 +103,11 @@ namespace Opc.Ua.Vision.Server
             }
             try
             {
+                string effectiveProfile = string.IsNullOrEmpty(profileName)
+                    ? selected.DefaultProfileName?.Value ?? string.Empty
+                    : profileName;
                 VisionStreamLease lease = await provider.GetStreamAsync(
-                    new VisionStreamRequest(selected.NodeId, profileName, selectedProtocol),
+                    new VisionStreamRequest(selected.NodeId, effectiveProfile, selectedProtocol),
                     context.CancellationToken).ConfigureAwait(false);
                 string? invalidLease = ServiceResult.IsGood(lease.ServiceResult)
                     ? GetInvalidLeaseReason(lease, selected.NodeId, selectedProtocol, context.Server)

@@ -123,6 +123,37 @@ namespace Opc.Ua.Vision.Tests
                 It.IsAny<CancellationToken>()), Times.Once);
         }
 
+        [TestCase("", "main", "main")]
+        [TestCase("high", "main", "high")]
+        [TestCase("", null, "")]
+        public async Task GetStreamEndpointResolvesTheProfileOfTheSelectedEndpoint(
+            string requestedProfile, string? defaultProfile, string expectedProfile)
+        {
+            var provider = new Mock<IVisionMediaProvider>(MockBehavior.Strict);
+            var harness = new StreamHarness(provider.Object);
+            NodeId hls = harness.AddStream(803u, VisionStreamProtocolEnum.Hls, defaultProfile);
+            harness.Media.PreferredStreamEndpoint!.Value = hls;
+            provider.Setup(p => p.GetStreamAsync(It.IsAny<VisionStreamRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((VisionStreamRequest request, CancellationToken _) => new VisionStreamLease(
+                    ServiceResult.Good,
+                    new VisionStreamSessionDataType
+                    {
+                        Protocol = request.PreferredProtocol,
+                        Uri = "https://example.test/stream",
+                        ExpiresAt = DateTimeUtc.MaxValue
+                    },
+                    request.Endpoint));
+
+            GetStreamEndpointMethodStateResult result = await harness.InvokeGetStreamEndpoint(
+                NodeId.Null, requestedProfile, VisionStreamProtocolEnum.WebRtc).ConfigureAwait(false);
+
+            Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(result.SelectedEndpoint, Is.EqualTo(hls));
+            provider.Verify(p => p.GetStreamAsync(
+                It.Is<VisionStreamRequest>(r => r.Endpoint == hls && r.ProfileName == expectedProfile),
+                It.IsAny<CancellationToken>()), Times.Once);
+        }
+
         [TestCase(true, VisionStreamProtocolEnum.DataChannel, true)]
         [TestCase(false, VisionStreamProtocolEnum.Rtsp, false)]
         [TestCase(true, VisionStreamProtocolEnum.Hls, true)]
@@ -558,7 +589,7 @@ namespace Opc.Ua.Vision.Tests
 
             public VisionMediaManagementState Media { get; }
 
-            public NodeId AddStream(uint id, VisionStreamProtocolEnum protocol)
+            public NodeId AddStream(uint id, VisionStreamProtocolEnum protocol, string? defaultProfile = null)
             {
                 var endpoint = new StreamEndpointState(null)
                 {
@@ -568,6 +599,10 @@ namespace Opc.Ua.Vision.Tests
                     StreamProtocol = PropertyState<VisionStreamProtocolEnum>
                         .With<EnumerationBuilder<VisionStreamProtocolEnum>>(null!, protocol)
                 };
+                if (defaultProfile != null)
+                {
+                    endpoint.DefaultProfileName = PropertyState<string>.With<VariantBuilder>(null!, defaultProfile);
+                }
                 m_registration.StreamEndpoints.Add(endpoint);
                 return endpoint.NodeId;
             }
