@@ -410,13 +410,16 @@ namespace Opc.Ua.Server.Tests.NodeManager
         /// not queued through the chosen one.
         /// </summary>
         [Test]
-        public async Task RootRestrictionChangeAfterTheChoiceDropsTheEventAsync([Values] bool changed)
+        public async Task RootRestrictionChangeAfterTheChoiceDropsTheEventAsync(
+            [Values] bool changed,
+            [Values] bool viaCallbackDefault)
         {
             await using var harness = new EventHarness(EntryPoint.EventManagerUnbound);
             await harness.InitializeAsync().ConfigureAwait(false);
-            harness.UseMixedRootRegistrations(encryptedDefault: false);
+            harness.UseMixedRootRegistrations(encryptedDefault: false, dynamicDefault: viaCallbackDefault);
 
-            await harness.DeliverAfterOtherRootChangeAsync("registered", changed).ConfigureAwait(false);
+            await harness.DeliverAfterOtherRootChangeAsync("registered", changed, viaCallbackDefault)
+                .ConfigureAwait(false);
 
             Assert.That(harness.AliceEvents.ToArray(), Is.EqualTo(changed ? Array.Empty<string>() : s_registered));
         }
@@ -709,7 +712,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         break;
                     case EntryPoint.EventManagerUnbound:
                         await EventManager.ReportEventAsync(
-                            CreateEvent(message, audit), m_nodes, Receivers(bound: m_useBound), timeout.Token)
+                            CreateEvent(message, audit), m_nodes, Receivers(bound: false), timeout.Token)
                             .ConfigureAwait(false);
                         break;
                     case EntryPoint.EventManagerMixed:
@@ -810,7 +813,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// <paramref name="encryptedDefault"/> is set; with <paramref name="channelCallback"/>
             /// a read callback reports it only to a reader with the subscriber's channel.
             /// </summary>
-            public void UseMixedRootRegistrations(bool encryptedDefault, bool channelCallback = false)
+            public void UseMixedRootRegistrations(
+                bool encryptedDefault,
+                bool channelCallback = false,
+                bool dynamicDefault = false)
             {
                 var metadata = new NamespaceMetadataState(null);
                 metadata.AddDefaultAccessRestrictions(m_nodes.SystemContext);
@@ -826,6 +832,17 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         bool channel = (callbackContext.SystemContext as ServerSystemContext)?
                             .OperationContext?.ChannelContext != null;
                         value = new Variant(channel ? restrictions : (ushort)AccessRestrictionType.None);
+                        return ServiceResult.Good;
+                    });
+                }
+                else if (dynamicDefault)
+                {
+                    // a callback-backed default: its changes do not move the default generation.
+                    m_dynamicDefault = restrictions;
+                    metadata.DefaultAccessRestrictions.ValueSource = VariableValueSource.Callback(
+                        (NodeCallbackContext _, BaseVariableState _, ref Variant value) =>
+                    {
+                        value = new Variant(Volatile.Read(ref m_dynamicDefault));
                         return ServiceResult.Good;
                     });
                 }
@@ -850,9 +867,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             /// <summary>
             /// Chooses Alice's root registration, requires encryption on the other root when
-            /// <paramref name="change"/> is set, then delivers through the chosen one.
+            /// <paramref name="change"/> is set, then delivers through the chosen one. With
+            /// <paramref name="viaCallbackDefault"/> the inheriting root becomes stricter
+            /// through its callback-backed namespace default instead.
             /// </summary>
-            public async ValueTask DeliverAfterOtherRootChangeAsync(string message, bool change)
+            public async ValueTask DeliverAfterOtherRootChangeAsync(string message, bool change, bool viaCallbackDefault = false)
             {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
                 IEventMonitoredItem alice = m_receivers[0].Unbound.Object;
@@ -861,7 +880,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(ambiguous, Is.False);
                 Assert.That(chosen, Is.Not.Null);
                 Assert.That(roots, Is.Not.Null);
-                if (change)
+                if (change && viaCallbackDefault)
+                {
+                    Volatile.Write(ref m_dynamicDefault, (ushort)AccessRestrictionType.EncryptionRequired);
+                }
+                else if (change)
                 {
                     NodeState other = ReferenceEquals(chosen!.Node, m_open) ? m_condition! : m_open!;
                     other.AccessRestrictions = AccessRestrictionType.EncryptionRequired;
@@ -1123,6 +1146,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             private RefreshNodeManager? m_other;
             private Func<Task>? m_afterAliceRoleCheck;
             private BaseObjectState? m_open;
+            private ushort m_dynamicDefault;
             private EntryPoint m_entryPoint;
             private bool m_useBound = true;
             private ConditionState? m_condition;

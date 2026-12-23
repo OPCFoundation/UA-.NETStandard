@@ -9631,7 +9631,7 @@ namespace Opc.Ua.Server
             {
                 nodes[ii] = registrations[ii].Node;
             }
-            var snapshot = new RootRestrictionSnapshot(nodes);
+            var snapshot = new RootRestrictionSnapshot(Server, monitoredItem, nodes);
             var effective = new AccessRestrictionType[registrations.Count];
             AccessRestrictionType all = AccessRestrictionType.None;
             OperationContext? operationContext = null;
@@ -9666,6 +9666,7 @@ namespace Opc.Ua.Server
             {
                 operationContext?.Dispose();
             }
+            snapshot.Complete(effective);
             for (int ii = 0; ii < registrations.Count; ii++)
             {
                 if (effective[ii] == all)

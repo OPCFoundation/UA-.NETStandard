@@ -66,9 +66,10 @@ namespace Opc.Ua.Server
 
     /// <summary>
     /// The access restrictions of the root notifiers an all-events registration was chosen
-    /// among, and the generation of the namespace defaults, when it was chosen. A change of
-    /// either after the choice (for example during the awaited role check) can make another
-    /// root the stricter one, so an event is then not queued through the chosen one.
+    /// among, the effective restrictions they had for the subscriber and the generation of the
+    /// namespace defaults, when it was chosen. A change of any after the choice (for example
+    /// during the awaited role check) can make another root the stricter one, so an event is
+    /// then not queued through the chosen one.
     /// </summary>
     internal sealed class RootRestrictionSnapshot
     {
@@ -76,11 +77,17 @@ namespace Opc.Ua.Server
         /// Captures the current restrictions of <paramref name="roots"/>. Taken before the
         /// namespace defaults are read, so a change while they are read is seen.
         /// </summary>
-        public RootRestrictionSnapshot(IReadOnlyList<NodeState> roots)
+        public RootRestrictionSnapshot(
+            IServerInternal server,
+            IEventMonitoredItem monitoredItem,
+            IReadOnlyList<NodeState> roots)
         {
+            m_server = server;
+            m_monitoredItem = monitoredItem;
             m_generation = NamespaceDefaultPermissionReader.Generation;
             m_roots = new NodeState[roots.Count];
             m_restrictions = new AccessRestrictionType?[roots.Count];
+            m_effective = new AccessRestrictionType[roots.Count];
             for (int ii = 0; ii < roots.Count; ii++)
             {
                 m_roots[ii] = roots[ii];
@@ -89,7 +96,18 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Records the effective restrictions the choice was made with, one per root.
+        /// </summary>
+        public void Complete(AccessRestrictionType[] effective)
+        {
+            Array.Copy(effective, m_effective, m_effective.Length);
+        }
+
+        /// <summary>
         /// Whether no root's AccessRestrictions and no namespace default changed since capture.
+        /// A default that a read callback supplies is not versioned, so the defaults of roots
+        /// that inherit them are read again with the subscriber context, without awaiting: a
+        /// default that cannot be read so, or that reads differently, fails the check.
         /// </summary>
         public bool IsCurrent()
         {
@@ -104,11 +122,39 @@ namespace Opc.Ua.Server
                     return false;
                 }
             }
+            OperationContext? context = null;
+            try
+            {
+                ServerSystemContext? systemContext = null;
+                for (int ii = 0; ii < m_roots.Length; ii++)
+                {
+                    if (m_restrictions[ii].HasValue)
+                    {
+                        continue;
+                    }
+                    context ??= MonitoredReadAuthorization.CreateContext(m_monitoredItem);
+                    systemContext ??= new ServerSystemContext(m_server, context);
+                    NamespaceDefaultPermissions defaults = NamespaceDefaultPermissionReader.Read(
+                        m_server, systemContext, m_roots[ii].NodeId.NamespaceIndex);
+                    if (ServiceResult.IsBad(defaults.Status) ||
+                        defaults.DefaultAccessRestrictions != m_effective[ii])
+                    {
+                        return false;
+                    }
+                }
+            }
+            finally
+            {
+                context?.Dispose();
+            }
             return true;
         }
 
+        private readonly IServerInternal m_server;
+        private readonly IEventMonitoredItem m_monitoredItem;
         private readonly NodeState[] m_roots;
         private readonly AccessRestrictionType?[] m_restrictions;
+        private readonly AccessRestrictionType[] m_effective;
         private readonly long m_generation;
     }
 
