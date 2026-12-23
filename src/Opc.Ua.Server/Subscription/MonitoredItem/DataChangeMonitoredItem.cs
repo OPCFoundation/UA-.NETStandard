@@ -339,6 +339,10 @@ namespace Opc.Ua.Server
                 QueueSize = queueSize;
 
                 aggregateFilter?.CommitChange(filterToUse, aggregateChange);
+                if (aggregateChange != null)
+                {
+                    m_pendingAnnotationCounts = null;
+                }
                 m_filterToUse = (IMonitoringFilter?)aggregateFilter ?? filterToUse;
                 if (aggregateFilter != null)
                 {
@@ -435,6 +439,7 @@ namespace Opc.Ua.Server
                     }
                     break;
                 case MonitoringMode.Disabled:
+                    m_pendingAnnotationCounts = null;
                     m_dataChangeQueueHandler?.Dispose();
                     m_dataChangeQueueHandler = null;
                     break;
@@ -528,6 +533,7 @@ namespace Opc.Ua.Server
         private protected override void ClearQueues()
         {
             m_dataChangeQueueHandler?.Clear();
+            m_pendingAnnotationCounts = null;
             m_valuePublication?.Complete(published: false);
             m_valuePublication = null;
             m_finalValuePending = false;
@@ -560,6 +566,12 @@ namespace Opc.Ua.Server
         private protected override void OnSourceBound()
         {
             m_finalValuePublished = false;
+            StartAnnotationRead();
+        }
+
+        private protected override void OnSubscriptionAssigned()
+        {
+            StartAnnotationRead();
         }
 
         private protected override void OnReportingStopped()
@@ -884,6 +896,11 @@ namespace Opc.Ua.Server
 
         private void QueueProcessedValue(in DataValue value)
         {
+            if (TryQueueAnnotationCount(value))
+            {
+                return;
+            }
+
             AddValueToQueue(value, null!);
         }
 
@@ -929,7 +946,14 @@ namespace Opc.Ua.Server
                 return;
             }
 
-            if (initialValue && ServiceResult.IsBad(error))
+            // a sample whose StatusCode is Bad is data for the aggregate calculator (it counts for
+            // PercentBad, DurationBad and the status of the interval, Part 13 §3.1.7); a sampling
+            // error (unknown node, access denied, a failed read) is reported as it is.
+            bool aggregateBadSample = ServiceResult.IsBad(error) &&
+                AggregateFilter != null &&
+                AggregationFilterHandler.IsBadSample(value, error);
+
+            if (initialValue && ServiceResult.IsBad(error) && !aggregateBadSample)
             {
                 ServerUtils.ReportQueuedValue(NodeId, Id, current);
                 AddRequiredValueToQueue(
@@ -940,7 +964,7 @@ namespace Opc.Ua.Server
             }
 
             // apply aggregate filter.
-            if (!ServiceResult.IsBad(error) &&
+            if ((aggregateBadSample || !ServiceResult.IsBad(error)) &&
                 AggregateFilter is { } aggregateFilter &&
                 aggregateFilter.TryQueueValue(current, initialValue, out bool accepted))
             {
@@ -993,12 +1017,14 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Adds a value to the queue.
         /// </summary>
-        private void AddValueToQueue(in DataValue value, ServiceResult error)
+        private void AddValueToQueue(in DataValue value, ServiceResult error, bool isSample = true)
         {
             bool overflow = false;
             if (QueueSize > 1)
             {
-                overflow = m_dataChangeQueueHandler!.QueueValue(value, error);
+                overflow = isSample
+                    ? m_dataChangeQueueHandler!.QueueValue(value, error)
+                    : m_dataChangeQueueHandler!.QueueUnsampledValue(value, error);
             }
 
             // every notification triggers the linked items, including the first one after
@@ -1090,6 +1116,12 @@ namespace Opc.Ua.Server
                     AggregateFilter?.Publish(DateTime.UtcNow);
 
                     IncrementSampleTime();
+
+                    // the interval that ended waits for its annotations; there is nothing to report yet.
+                    if (m_pendingAnnotationCounts != null && !m_readyToPublish && !m_resendData)
+                    {
+                        return false;
+                    }
                 }
 
                 // check if queueing enabled.

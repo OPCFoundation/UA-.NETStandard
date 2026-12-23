@@ -1067,7 +1067,7 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <exception cref="ArgumentNullException"></exception>
         public static IOpcUaServerBuilder AddSubscriptionManager(
             this IOpcUaServerBuilder builder,
-            Func<IServiceProvider, IServerInternal, ApplicationConfiguration, ISubscriptionManager> factory)
+            Func<IServiceProvider, IServerInternal, ApplicationConfiguration, SubscriptionManager> factory)
         {
             if (builder is null)
             {
@@ -1078,7 +1078,9 @@ namespace Microsoft.Extensions.DependencyInjection
                 throw new ArgumentNullException(nameof(factory));
             }
 
-            AddComponentFactory(builder.Services, factory);
+            AddComponentFactory<ISubscriptionManager>(
+                builder.Services,
+                (sp, server, configuration) => factory(sp, server, configuration));
             return builder;
         }
 
@@ -1090,7 +1092,7 @@ namespace Microsoft.Extensions.DependencyInjection
         public static IOpcUaServerBuilder AddSubscriptionManager<
             [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TManager>(
                 this IOpcUaServerBuilder builder)
-            where TManager : class, ISubscriptionManager
+            where TManager : SubscriptionManager
         {
             if (builder is null)
             {
@@ -1204,6 +1206,23 @@ namespace Microsoft.Extensions.DependencyInjection
             this IOpcUaServerBuilder builder,
             IFileSystemProvider provider)
         {
+            return builder.AddFileSystem(provider, _ => { });
+        }
+
+        /// <summary>
+        /// Registers the Part 20 file system provider and node manager, and configures the write
+        /// access and storage limits of the mount.
+        /// </summary>
+        /// <param name="builder">The server builder.</param>
+        /// <param name="provider">The provider to mount.</param>
+        /// <param name="configure">Configures the factory before it creates the node manager.</param>
+        /// <returns>The same builder.</returns>
+        /// <exception cref="ArgumentNullException"></exception>
+        public static IOpcUaServerBuilder AddFileSystem(
+            this IOpcUaServerBuilder builder,
+            IFileSystemProvider provider,
+            Action<FileSystemNodeManagerFactory> configure)
+        {
             if (builder is null)
             {
                 throw new ArgumentNullException(nameof(builder));
@@ -1212,11 +1231,16 @@ namespace Microsoft.Extensions.DependencyInjection
             {
                 throw new ArgumentNullException(nameof(provider));
             }
+            if (configure is null)
+            {
+                throw new ArgumentNullException(nameof(configure));
+            }
 
+            var factory = new FileSystemNodeManagerFactory(provider);
+            configure(factory);
             builder.Services.AddSingleton(provider);
-            builder.Services.AddSingleton<FileSystemNodeManagerFactory>();
-            builder.Services.AddSingleton(sp => new OpcUaServerNodeManagerRegistration(
-                (IAsyncNodeManagerFactory)sp.GetRequiredService<FileSystemNodeManagerFactory>()));
+            builder.Services.AddSingleton(factory);
+            builder.Services.AddSingleton(new OpcUaServerNodeManagerRegistration((IAsyncNodeManagerFactory)factory));
             return builder;
         }
 

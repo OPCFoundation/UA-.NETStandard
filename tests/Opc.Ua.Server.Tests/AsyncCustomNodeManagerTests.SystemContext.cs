@@ -78,18 +78,18 @@ namespace Opc.Ua.Server.Tests
             var copies = new List<ServerSystemContext>();
             for (int ii = 0; ii < 8; ii++)
             {
-                copies.Add(request.GetSystemContext(templates[ii]));
+                copies.Add(request.Execution.GetSystemContext(request, templates[ii]));
             }
 
             for (int ii = 0; ii < 8; ii++)
             {
-                Assert.That(request.GetSystemContext(templates[ii]), Is.SameAs(copies[ii]));
+                Assert.That(request.Execution.GetSystemContext(request, templates[ii]), Is.SameAs(copies[ii]));
             }
 
             // Past the bound a template still gets a correct copy bound to the request.
             for (int ii = 0; ii < templates.Count; ii++)
             {
-                ServerSystemContext again = request.GetSystemContext(templates[ii]);
+                ServerSystemContext again = request.Execution.GetSystemContext(request, templates[ii]);
                 Assert.That(again.SystemHandle, Is.EqualTo(ii));
                 Assert.That(again.OperationContext, Is.SameAs(request));
                 Assert.That(again, Is.Not.SameAs(templates[ii]));

@@ -45,13 +45,12 @@ namespace Opc.Ua.PackML.Server
             checked((ushort)SystemContext.NamespaceUris.GetIndex(m_options.NamespaceUri));
 
         /// <inheritdoc/>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
-            await base.CreateAddressSpaceAsync(externalReferences, cancellationToken).ConfigureAwait(false);
-            await m_options.BuildAsync(this, cancellationToken).ConfigureAwait(false);
-            await AddReverseReferencesAsync(externalReferences, cancellationToken).ConfigureAwait(false);
+            base.DefineAddressSpace(definition);
+            definition
+                .AddNodes(CreatePredefinedNodes)
+                .Configure((_, cancellationToken) => m_options.BuildAsync(this, cancellationToken));
         }
 
         /// <inheritdoc/>
@@ -62,17 +61,13 @@ namespace Opc.Ua.PackML.Server
                 () => base.DeleteAddressSpaceAsync(cancellationToken)).ConfigureAwait(false);
         }
 
-        /// <inheritdoc/>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
+        private static NodeStateCollection CreatePredefinedNodes(ISystemContext context)
         {
-            cancellationToken.ThrowIfCancellationRequested();
             NodeStateCollection nodes = new NodeStateCollection().AddOpcUaPackML(context);
             // Method arguments and status values carry PackML structures, which
             // decode to typed values only after the server factory knows them.
             context.EncodeableFactory.Builder.AddOpcUaPackML().Commit();
-            return new ValueTask<NodeStateCollection>(nodes);
+            return nodes;
         }
 
         /// <inheritdoc/>

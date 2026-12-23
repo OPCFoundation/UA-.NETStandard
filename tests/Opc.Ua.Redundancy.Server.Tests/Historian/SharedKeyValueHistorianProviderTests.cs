@@ -1691,6 +1691,42 @@ namespace Opc.Ua.Redundancy.Server.Tests.Historian
         }
 
         /// <summary>
+        /// Verifies that a raw or modified range deletion that finds nothing returns BadNoData.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task DeleteRawOfEmptyRangeReturnsBadNoDataAsync(bool isDeleteModified)
+        {
+            using var store = new StrongTestStore();
+            using AesCbcHmacRecordProtector protector = CreateProtector();
+            var nodeId = new NodeId("delete-empty-range", 2);
+            await using SharedKeyValueHistorianProvider provider = CreateProvider(
+                store,
+                protector,
+                new TestElection(true),
+                new SharedKeyValueHistorianOptions());
+            HistorianOperationContext context = CreateOperationContext();
+            await provider.InsertAsync(
+                context,
+                nodeId,
+                [ValueAt(1, 1)],
+                default).ConfigureAwait(false);
+
+            HistorianUpdateOutcome<DataValue> deleted = await provider.DeleteRawAsync(
+                context,
+                nodeId,
+                TimeAt(5),
+                TimeAt(10),
+                isDeleteModified,
+                default).ConfigureAwait(false);
+
+            Assert.That(
+                deleted.OperationResults.ToArray(),
+                Is.EqualTo(new StatusCode[] { StatusCodes.BadNoData }));
+            Assert.That(deleted.OldValues, Is.Empty);
+        }
+
+        /// <summary>
         /// Verifies that at-time deletion removes all structured entries while preserving a pinned generation.
         /// </summary>
         [Test]

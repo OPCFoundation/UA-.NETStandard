@@ -16,7 +16,7 @@ namespace Opc.Ua.Server
     /// <summary>
     /// A generic session manager object for a server.
     /// </summary>
-    public class SubscriptionManager : ISubscriptionManager
+    public class SubscriptionManager : ISubscriptionManager, IDisposable
     {
         /// <summary>
         /// Initializes the manager with its configuration.
@@ -84,6 +84,9 @@ namespace Opc.Ua.Server
             m_maxMonitoredItemCount = configuration.ServerConfiguration.MaxMonitoredItemCount;
             m_maxMonitoredItemsPerSubscription = configuration.ServerConfiguration
                 .MaxMonitoredItemsPerSubscription;
+            m_maxEventQueueMemoryPerSubscription = configuration.ServerConfiguration
+                .MaxEventQueueMemoryPerSubscription;
+            m_eventQueueBudget = new EventQueueBudget(configuration.ServerConfiguration.MaxEventQueueMemory);
 
             m_subscriptionStore = server.SubscriptionStore;
 
@@ -140,7 +143,7 @@ namespace Opc.Ua.Server
         {
             if (disposing)
             {
-                List<ISubscription>? subscriptions = null;
+                List<ISubscriptionPublishPipeline>? subscriptions = null;
                 List<SessionPublishQueue>? publishQueues = null;
 
                 m_semaphoreSlim.Wait();
@@ -165,7 +168,7 @@ namespace Opc.Ua.Server
                     publishQueue?.Dispose();
                 }
 
-                foreach (ISubscription subscription in subscriptions)
+                foreach (ISubscriptionPublishPipeline subscription in subscriptions)
                 {
                     subscription?.Dispose();
                 }
@@ -225,6 +228,42 @@ namespace Opc.Ua.Server
         public IList<ISubscription> GetSubscriptions()
         {
             return [.. m_subscriptions.Values];
+        }
+
+        /// <summary>
+        /// The subscription manager that runs the publish pipeline for a subscription
+        /// manager view.
+        /// </summary>
+        /// <remarks>
+        /// The only place the server tells a <see cref="SubscriptionManager"/> from another
+        /// <see cref="ISubscriptionManager"/>.
+        /// </remarks>
+        /// <param name="manager">The subscription manager view.</param>
+        /// <returns>
+        /// The subscription manager, or <c>null</c> for an <see cref="ISubscriptionManager"/>
+        /// that does not derive from <see cref="SubscriptionManager"/> (a test double).
+        /// </returns>
+        internal static SubscriptionManager? Resolve(ISubscriptionManager? manager)
+        {
+            return manager as SubscriptionManager;
+        }
+
+        /// <summary>
+        /// The subscription manager that runs the publish pipeline for a subscription
+        /// manager view.
+        /// </summary>
+        /// <param name="manager">The subscription manager view the server is bound to.</param>
+        /// <returns>The subscription manager.</returns>
+        /// <exception cref="ServiceResultException">
+        /// <see cref="StatusCodes.BadInternalError"/> when the view does not derive from
+        /// <see cref="SubscriptionManager"/>.
+        /// </exception>
+        internal static SubscriptionManager Require(ISubscriptionManager? manager)
+        {
+            return Resolve(manager) ?? throw ServiceResultException.Create(
+                StatusCodes.BadInternalError,
+                "The subscription manager {0} does not derive from SubscriptionManager.",
+                manager?.GetType().Name ?? "null");
         }
 
         /// <inheritdoc/>
@@ -385,7 +424,7 @@ namespace Opc.Ua.Server
                     .ConfigureAwait(false);
 
                 // dispose of subscriptions objects.
-                foreach (ISubscription subscription in m_subscriptions.Values)
+                foreach (ISubscriptionPublishPipeline subscription in m_subscriptions.Values)
                 {
                     subscription.Dispose();
                 }
@@ -410,7 +449,7 @@ namespace Opc.Ua.Server
             }
             var subscriptionsToStore = new List<IStoredSubscription>();
 
-            foreach (ISubscription subscription in m_subscriptions.Values)
+            foreach (ISubscriptionPublishPipeline subscription in m_subscriptions.Values)
             {
                 // only store durable subscriptions
                 if (!subscription.IsDurable)
@@ -420,7 +459,7 @@ namespace Opc.Ua.Server
 
                 // an expired subscription whose cleanup did not run before the
                 // shutdown is closed (Part 4 5.14.1.1) and must not be resurrected.
-                if (subscription is ISubscriptionPublishPipeline { IsExpirationClaimed: true })
+                if (subscription.IsExpirationClaimed)
                 {
                     continue;
                 }
@@ -525,7 +564,7 @@ namespace Opc.Ua.Server
             }
 
             var createdSubscriptions = new Dictionary<uint, ArrayOf<uint>>();
-            var restoredSubscriptions = new List<ISubscription>();
+            var restoredSubscriptions = new List<ISubscriptionPublishPipeline>();
             List<Exception>? failures = null;
             uint lastSubscriptionId = m_lastSubscriptionId;
             var storedState = StoredRestoreState.Capture(storedSubscriptions);
@@ -536,7 +575,7 @@ namespace Opc.Ua.Server
             {
                 foreach (IStoredSubscription storedSubscription in storedSubscriptions)
                 {
-                    ISubscription subscription;
+                    Subscription subscription;
 
                     try
                     {
@@ -587,9 +626,9 @@ namespace Opc.Ua.Server
             // was told that the restore completed, so it cannot be rolled back anymore:
             // every queue is committed, and a queue that fails to is logged.
             staging.Dispose();
-            foreach (ISubscription subscription in restoredSubscriptions)
+            foreach (ISubscriptionPublishPipeline subscription in restoredSubscriptions)
             {
-                (subscription as Subscription)?.CommitRestoredQueues();
+                subscription.CommitRestoredQueues();
             }
         }
 
@@ -598,9 +637,10 @@ namespace Opc.Ua.Server
         /// monitored items and diagnostics, without storing them. The stored
         /// contents of their monitored item queues are kept for a retry.
         /// </summary>
-        private async ValueTask RollBackRestoredSubscriptionsAsync(List<ISubscription> restoredSubscriptions)
+        private async ValueTask RollBackRestoredSubscriptionsAsync(
+            List<ISubscriptionPublishPipeline> restoredSubscriptions)
         {
-            foreach (ISubscription subscription in restoredSubscriptions)
+            foreach (ISubscriptionPublishPipeline subscription in restoredSubscriptions)
             {
                 m_subscriptions.TryRemove(subscription.Id, out _);
                 m_abandonedSubscriptions.TryRemove(subscription.Id, out _);
@@ -609,15 +649,7 @@ namespace Opc.Ua.Server
 
                 try
                 {
-                    if (subscription is Subscription restored)
-                    {
-                        await restored.ReleaseAbortedRestoreAsync().ConfigureAwait(false);
-                    }
-                    else
-                    {
-                        // Other implementations have no restore-abort release.
-                        await subscription.DeleteAsync(null!, CancellationToken.None).ConfigureAwait(false);
-                    }
+                    await subscription.ReleaseAbortedRestoreAsync().ConfigureAwait(false);
                 }
                 catch (Exception e)
                 {
@@ -642,8 +674,13 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Restore a subscription after a restart
         /// </summary>
+        /// <remarks>
+        /// An override can refuse a stored subscription by throwing, or observe the
+        /// restored subscription after calling the base implementation, which creates and
+        /// registers it.
+        /// </remarks>
         /// <exception cref="ServiceResultException"></exception>
-        protected virtual async ValueTask<ISubscription> RestoreSubscriptionAsync(
+        protected virtual async ValueTask<Subscription> RestoreSubscriptionAsync(
             IStoredSubscription storedSubscription,
             CancellationToken cancellationToken = default)
         {
@@ -675,8 +712,12 @@ namespace Opc.Ua.Server
                 storedSubscription.MaxNotificationsPerPublish);
 
             // create the subscription.
-            Subscription subscription = await Subscription.RestoreAsync(m_server, storedSubscription, cancellationToken)
-                .ConfigureAwait(false);
+            Subscription subscription = await Subscription.RestoreAsync(
+                m_server,
+                storedSubscription,
+                null,
+                CreateEventQueueBudget(),
+                cancellationToken).ConfigureAwait(false);
 
             uint publishingIntervalCount;
 
@@ -771,7 +812,7 @@ namespace Opc.Ua.Server
             {
                 for (int ii = 0; ii < sessionSubscriptions.Count; ii++)
                 {
-                    ISubscription subscription = sessionSubscriptions[ii];
+                    ISubscriptionPublishPipeline subscription = sessionSubscriptions[ii];
 
                     // raise subscription event.
                     RaiseSubscriptionEvent(subscription, true);
@@ -883,7 +924,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Completes a refresh conditions request.
         /// </summary>
-        private async ValueTask DoConditionRefreshAsync(ISubscription subscription, CancellationToken cancellationToken = default)
+        private async ValueTask DoConditionRefreshAsync(ISubscriptionPublishPipeline subscription, CancellationToken cancellationToken = default)
         {
             try
             {
@@ -902,7 +943,10 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Completes a refresh conditions request.
         /// </summary>
-        private async ValueTask DoConditionRefresh2Async(ISubscription subscription, uint monitoredItemId, CancellationToken cancellationToken = default)
+        private async ValueTask DoConditionRefresh2Async(
+            ISubscriptionPublishPipeline subscription,
+            uint monitoredItemId,
+            CancellationToken cancellationToken = default)
         {
             try
             {
@@ -1113,7 +1157,8 @@ namespace Opc.Ua.Server
                 maxNotificationsPerPublish);
 
             // create the subscription.
-            ISubscription created = CreateSubscription(
+#pragma warning disable CA2000 // Owned by the manager once registered, else disposed by DiscardRejectedSubscriptionAsync.
+            ISubscriptionPublishPipeline subscription = CreateSubscription(
                 context,
                 subscriptionId,
                 revisedPublishingInterval,
@@ -1122,19 +1167,7 @@ namespace Opc.Ua.Server
                 maxNotificationsPerPublish,
                 priority,
                 publishingEnabled);
-
-            if (created is not ISubscriptionPublishPipeline subscription)
-            {
-                // The publish pipeline drives subscriptions through an internal contract
-                // that only Subscription implements, so a custom ISubscription that does
-                // not derive from it could never be published. Fail at creation instead.
-                created.Dispose();
-                throw new ServiceResultException(
-                    StatusCodes.BadInternalError,
-                    $"CreateSubscription returned '{created.GetType()}', which does not derive from " +
-                    "Opc.Ua.Server.Subscription. Custom subscription implementations must derive from " +
-                    "Subscription (see docs/migrate/2.0.x/sessions-subscriptions.md).");
-            }
+#pragma warning restore CA2000
 
             StatusCode rejected;
             try
@@ -1227,7 +1260,8 @@ namespace Opc.Ua.Server
                         m_server,
                         session,
                         m_maxPublishRequestCount,
-                        m_timeProvider);
+                        m_timeProvider,
+                        this);
 
                     queue.Add(subscription);
                     return queue;
@@ -1255,7 +1289,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private async ValueTask DiscardRejectedSubscriptionAsync(
             OperationContext context,
-            ISubscription subscription)
+            ISubscriptionPublishPipeline subscription)
         {
             try
             {
@@ -1654,10 +1688,7 @@ namespace Opc.Ua.Server
                                 Results = acknowledgeResults,
                                 DiagnosticInfos = acknowledgeDiagnosticInfos
                             };
-                            if (subscription is Subscription valuePublicationSubscription)
-                            {
-                                valuePublicationSubscription.CompleteValuePublications(message);
-                            }
+                            subscription.CompleteValuePublications(message);
                             return response;
                         }
 
@@ -1797,6 +1828,25 @@ namespace Opc.Ua.Server
 
             return subscription.SetSubscriptionDurable(
                 (uint)Math.Min(requestedLifetimeCount, uint.MaxValue));
+        }
+
+        /// <summary>
+        /// Initiates resending of all data monitored items in a subscription
+        /// (the ResendData method, OPC 10000-5 §9.4).
+        /// </summary>
+        /// <param name="context">The operation context of the calling session.</param>
+        /// <param name="subscriptionId">Identifier of the Subscription.</param>
+        /// <exception cref="ServiceResultException">
+        /// <see cref="StatusCodes.BadSubscriptionIdInvalid"/> when the subscription does not exist.
+        /// </exception>
+        internal void ResendData(OperationContext context, uint subscriptionId)
+        {
+            if (!m_subscriptions.TryGetValue(subscriptionId, out ISubscriptionPublishPipeline? subscription))
+            {
+                throw new ServiceResultException(StatusCodes.BadSubscriptionIdInvalid);
+            }
+
+            subscription.ResendData(context);
         }
 
         /// <summary>
@@ -2005,7 +2055,7 @@ namespace Opc.Ua.Server
                         }
 
                         // the owner is replaced by the transfer, so capture the source client now.
-                        sourceApplicationUri = (subscription as Subscription)?.OwnerClientApplicationUri
+                        sourceApplicationUri = subscription.OwnerClientApplicationUri
                             ?? ownerSession?.ClientApplicationUri;
 
                         // Claim the exact current source before any fallible monitored-item
@@ -2149,7 +2199,8 @@ namespace Opc.Ua.Server
                                         m_server,
                                         context.Session,
                                         m_maxPublishRequestCount,
-                                        m_timeProvider);
+                                        m_timeProvider,
+                                        this);
                                 }
                                 destinationPublishQueue.Add(subscription);
                                 destinationAdded = true;
@@ -3130,9 +3181,12 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Creates a new instance of a subscription.
+        /// Creates a new instance of a subscription. The parameters were revised by
+        /// <see cref="CalculatePublishingInterval"/>, <see cref="CalculateKeepAliveCount"/>,
+        /// <see cref="CalculateLifetimeCount"/> and
+        /// <see cref="CalculateMaxNotificationsPerPublish"/>.
         /// </summary>
-        protected virtual ISubscription CreateSubscription(
+        private Subscription CreateSubscription(
             OperationContext context,
             uint subscriptionId,
             double publishingInterval,
@@ -3152,7 +3206,22 @@ namespace Opc.Ua.Server
                 maxNotificationsPerPublish,
                 priority,
                 publishingEnabled,
-                m_maxMessageCount);
+                m_maxMessageCount)
+            {
+                EventQueueBudget = CreateEventQueueBudget()
+            };
+        }
+
+        /// <summary>
+        /// Creates the budget for the queued events of one subscription, which draws from the
+        /// budget of the server except for a small guaranteed part.
+        /// </summary>
+        private EventQueueBudget CreateEventQueueBudget()
+        {
+            return new EventQueueBudget(
+                m_maxEventQueueMemoryPerSubscription,
+                m_eventQueueBudget,
+                kGuaranteedEventQueueMemory);
         }
 
         /// <summary>
@@ -3714,13 +3783,13 @@ namespace Opc.Ua.Server
 
         private class ConditionRefreshTask
         {
-            public ConditionRefreshTask(ISubscription subscription, uint monitoredItemId)
+            public ConditionRefreshTask(ISubscriptionPublishPipeline subscription, uint monitoredItemId)
             {
                 Subscription = subscription;
                 MonitoredItemId = monitoredItemId;
             }
 
-            public ISubscription Subscription { get; }
+            public ISubscriptionPublishPipeline Subscription { get; }
 
             public uint MonitoredItemId { get; }
 
@@ -3815,6 +3884,14 @@ namespace Opc.Ua.Server
         private readonly int m_maxStatusMessagesPerSession;
         private readonly int m_maxMonitoredItemCount;
         private readonly int m_maxMonitoredItemsPerSubscription;
+        private readonly long m_maxEventQueueMemoryPerSubscription;
+        private readonly EventQueueBudget m_eventQueueBudget;
+
+        /// <summary>
+        /// The memory for queued events that every subscription has, even when the others use
+        /// up the memory of the server.
+        /// </summary>
+        private const long kGuaranteedEventQueueMemory = 64 * 1024;
         private readonly Lock m_monitoredItemReservationLock = new();
         private readonly HashSet<MonitoredItemReservation> m_monitoredItemReservations = [];
         private readonly bool m_durableSubscriptionsEnabled;

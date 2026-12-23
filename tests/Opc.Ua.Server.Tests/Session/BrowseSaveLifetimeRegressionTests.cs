@@ -59,8 +59,8 @@ namespace Opc.Ua.Server.Tests
                     stored[envelope.Id] = envelope;
                 });
             store.Setup(value => value.RemoveContinuationPoint(
-                    s_sessionId, ContinuationPointKind.Browse, It.IsAny<Guid>()))
-                .Callback<NodeId, ContinuationPointKind, Guid>((_, _, id) => stored.TryRemove(id, out _));
+                    s_sessionId, It.IsAny<Guid>()))
+                .Callback<NodeId, Guid>((_, id) => stored.TryRemove(id, out var _));
             var holder = new SessionContinuationPoints(() => s_sessionId, 2, 2, store.Object);
             var payload = new Mock<IDisposable>();
             using var point = new ContinuationPoint { Id = Guid.NewGuid(), Data = payload.Object };
@@ -98,7 +98,7 @@ namespace Opc.Ua.Server.Tests
             holder.Clear();
             payload.Verify(value => value.Dispose(), Times.Once);
             store.Verify(value => value.RemoveContinuationPoint(
-                s_sessionId, ContinuationPointKind.Browse, point.Id), Times.Once);
+                s_sessionId, point.Id), Times.Once);
             point.Data = null;
         }
 

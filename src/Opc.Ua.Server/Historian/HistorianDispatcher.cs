@@ -19,8 +19,8 @@ namespace Opc.Ua.Server.Historian
     /// <para>
     /// The dispatcher is stateless apart from continuation-point storage,
     /// which lives in the session via
-    /// <see cref="ISessionContinuationPoints.SaveHistory"/> /
-    /// <see cref="ISessionContinuationPoints.RestoreHistory"/>.
+    /// <see cref="ISessionContinuationPoints.SaveHistoryAsync"/> /
+    /// <see cref="ISessionContinuationPoints.RestoreHistoryAsync"/>.
     /// </para>
     /// </remarks>
     public static class HistorianDispatcher
@@ -317,6 +317,18 @@ namespace Opc.Ua.Server.Historian
                 return StatusCodes.BadHistoryOperationUnsupported;
             }
 
+            // an update without values is an invalid history operation (CTT HA Insert Value
+            // Err-005, Replace Value Err-003, Update Value Err-003).
+            if (details.UpdateValues.Count == 0)
+            {
+                ReportAuditUpdateData(
+                    systemContext,
+                    details,
+                    CreateFailureOutcome<DataValue>(StatusCodes.BadHistoryOperationInvalid, 0),
+                    StatusCodes.BadHistoryOperationInvalid);
+                return StatusCodes.BadHistoryOperationInvalid;
+            }
+
             HistoryUpdateType updateType = MapPerformUpdate(details.PerformInsertReplace);
             HistorianOperationContext opContext = new(
                 systemContext,
@@ -552,6 +564,17 @@ namespace Opc.Ua.Server.Historian
                 HistoryUpdateType.Delete);
 
             ArrayOf<DateTimeUtc> times = details.ReqTimes;
+
+            // an empty ReqTimes array is an invalid argument (CTT HA Delete Value dat-Err-003).
+            if (times.Count == 0)
+            {
+                ReportAuditDeleteAtTime(
+                    systemContext,
+                    details,
+                    CreateFailureOutcome<DataValue>(StatusCodes.BadInvalidArgument, 0),
+                    StatusCodes.BadInvalidArgument);
+                return StatusCodes.BadInvalidArgument;
+            }
 
             HistorianUpdateOutcome<DataValue> outcome = await data.DeleteAtTimeAsync(
                 opContext, node.NodeId, times, cancellationToken).ConfigureAwait(false);
@@ -1220,7 +1243,6 @@ namespace Opc.Ua.Server.Historian
             DateTimeUtc windowEnd = isForward ? endTime : startTime;
 
             // Read every annotation timestamp in the window.
-            var annotationTimes = new List<DateTimeUtc>();
             var request = new HistorianAnnotationReadRequest
             {
                 NodeId = node.NodeId,
@@ -1230,66 +1252,14 @@ namespace Opc.Ua.Server.Historian
                 IsForward = isForward
             };
 
-            HistorianResumeToken token = default;
-            while (true)
-            {
-                HistorianPage<HistorianAnnotation> timestampedPage;
-                if (annotationProvider is IHistorianTimestampedAnnotationProvider timestamped)
-                {
-                    timestampedPage = await timestamped.ReadAnnotationsWithTimestampsAsync(
-                        opContext, request, token, cancellationToken).ConfigureAwait(false);
-                    foreach (HistorianAnnotation annotation in timestampedPage.Values)
-                    {
-                        annotationTimes.Add(annotation.SourceTimestamp);
-                    }
-                    if (timestampedPage.IsFinal)
-                    {
-                        break;
-                    }
-                    token = timestampedPage.NextToken;
-                    continue;
-                }
-                HistorianPage<Annotation> page = await annotationProvider.ReadAnnotationsAsync(
-                    opContext, request, token, cancellationToken).ConfigureAwait(false);
-
-                foreach (Annotation annotation in page.Values)
-                {
-                    annotationTimes.Add(annotation.AnnotationTime);
-                }
-
-                if (page.IsFinal)
-                {
-                    break;
-                }
-                token = page.NextToken;
-            }
-
             // Part 13 §5.4.3.20: intervals before the start or after the end of data are
             // Bad_NoData and intervals overlapping either edge are Partial. The data is the
             // raw history (read with bounds, as for the other aggregates) and the annotations.
-            DateTimeUtc startOfData = DateTimeUtc.MaxValue;
-            DateTimeUtc endOfData = DateTimeUtc.MinValue;
-            foreach (DateTimeUtc annotationTime in annotationTimes)
-            {
-                startOfData = annotationTime < startOfData ? annotationTime : startOfData;
-                endOfData = annotationTime > endOfData ? annotationTime : endOfData;
-            }
-
-            // Annotations outside the window are data too: the nearest one before and after it.
-            DateTimeUtc? annotationBefore = await ReadEdgeAnnotationTimestampAsync(
-                annotationProvider, opContext, node.NodeId, DateTimeUtc.MinValue, windowStart, false,
-                cancellationToken).ConfigureAwait(false);
-            DateTimeUtc? annotationAfter = await ReadEdgeAnnotationTimestampAsync(
-                annotationProvider, opContext, node.NodeId, windowEnd, DateTimeUtc.MaxValue, true,
-                cancellationToken).ConfigureAwait(false);
-            if (annotationBefore is DateTimeUtc before && before < startOfData)
-            {
-                startOfData = before;
-            }
-            if (annotationAfter is DateTimeUtc after && after > endOfData)
-            {
-                endOfData = after;
-            }
+            AnnotationTimestamps annotations = await ReadAnnotationTimestampsAsync(
+                annotationProvider, opContext, request, readBefore: true, readAfter: true, cancellationToken)
+                .ConfigureAwait(false);
+            DateTimeUtc startOfData = annotations.StartOfData;
+            DateTimeUtc endOfData = annotations.EndOfData;
             if (provider is IHistorianDataProvider raw)
             {
                 // Only the edges matter: the first raw value of a forward read with bounds is
@@ -1314,7 +1284,7 @@ namespace Opc.Ua.Server.Historian
             try
             {
                 outputs = CountAggregateCalculator.CalculateAnnotationCounts(
-                    annotationTimes.ToArrayOf(),
+                    annotations.InRange.ToArrayOf(),
                     startTime,
                     endTime,
                     details.ProcessingInterval,
@@ -1512,6 +1482,15 @@ namespace Opc.Ua.Server.Historian
                 HistoryUpdateType.Insert);
 
             ArrayOf<DateTimeUtc> reqTimes = details.ReqTimes;
+
+            // no timestamps to read is an invalid history operation (CTT HA Time Instance Err-001).
+            if (reqTimes.Count == 0)
+            {
+                result.StatusCode = StatusCodes.BadHistoryOperationInvalid;
+                result.ContinuationPoint = ByteString.Empty;
+                return StatusCodes.BadHistoryOperationInvalid;
+            }
+
             if (reqTimes.Count > kMaxAtTimeRequestedValues)
             {
                 result.StatusCode = StatusCodes.BadTooManyOperations;
@@ -2852,7 +2831,10 @@ namespace Opc.Ua.Server.Historian
 
             result.OperationResults = outcome.OperationResults;
             result.DiagnosticInfos = outcome.DiagnosticInfos;
-            ServiceResult operationResult = GetOperationResult(outcome);
+            // Part 11 6.9.7.2: the node status is Bad_NoData when no event matches.
+            ServiceResult operationResult = AllNoEntryExists(outcome)
+                ? StatusCodes.BadNoData
+                : GetOperationResult(outcome);
             ReportAuditEventDelete(
                 systemContext,
                 details,
@@ -2960,45 +2942,8 @@ namespace Opc.Ua.Server.Historian
         }
 
         /// <summary>
-        /// Releases a continuation point that was previously saved by the
-        /// dispatcher.
-        /// </summary>
-        /// <exception cref="ArgumentNullException"><paramref name="systemContext"/> is <c>null</c>.</exception>
-        public static ServiceResult ReleaseContinuationPoint(
-            ServerSystemContext systemContext,
-            HistoryReadValueId nodeToRead)
-        {
-            if (systemContext == null)
-            {
-                throw new ArgumentNullException(nameof(systemContext));
-            }
-            if (nodeToRead == null)
-            {
-                throw new ArgumentNullException(nameof(nodeToRead));
-            }
-
-            if (nodeToRead.ContinuationPoint.IsEmpty)
-            {
-                return StatusCodes.BadContinuationPointInvalid;
-            }
-
-            ISessionContinuationPoints? points = systemContext.OperationContext?.Session?.ContinuationPoints;
-            IHistoryContinuationPoint? restored = HistoryContinuationPointExtensions.RestoreHistory(
-                points, systemContext.OperationContext, nodeToRead.ContinuationPoint);
-            if (restored != null)
-            {
-                bool matches = restored is HistorianContinuationState state &&
-                    (state.OriginNodeId.IsNull ? state.NodeId : state.OriginNodeId) == nodeToRead.NodeId;
-                restored.Dispose();
-                return matches ? ServiceResult.Good : StatusCodes.BadContinuationPointInvalid;
-            }
-            return points?.ReleaseHistory(nodeToRead.ContinuationPoint) == true
-                ? ServiceResult.Good
-                : StatusCodes.BadContinuationPointInvalid;
-        }
-
-        /// <summary>
-        /// Asynchronously releases a portable continuation point.
+        /// Releases a continuation point that was previously saved by the dispatcher, claiming a portable
+        /// point from the durable history store first.
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="systemContext"/> is <c>null</c>.</exception>
         public static async ValueTask<ServiceResult> ReleaseContinuationPointAsync(
@@ -3109,7 +3054,7 @@ namespace Opc.Ua.Server.Historian
             // the values kept for the response are charged against the response byte
             // budget of the service: a page holds at most the values that fit it.
             OperationContext? operationContext = systemContext.OperationContext;
-            long responseBytes = operationContext?.ResponseBytesRemaining ?? -1;
+            long responseBytes = operationContext?.Execution.ResponseBytesRemaining ?? -1;
             HistorianRawReadRequest pageRequest = responseBytes < 0
                 ? request
                 : LimitPageByResponseBudget(request, request.PageLimit, responseBytes);
@@ -3134,12 +3079,12 @@ namespace Opc.Ua.Server.Historian
                     // continuation point bytes the budget reserves for its result.
                     // Not when the reserved framing alone exceeds the limit: then the
                     // reserve covers part of the deficit.
-                    long reserve = page.NextToken.IsEmpty && !operationContext!.ResponseBudgetExhausted
+                    long reserve = page.NextToken.IsEmpty && !operationContext!.Execution.ResponseBudgetExhausted
                         ? ResponseSizeEstimator.HistoryContinuationPointSize
                         : 0;
                     (int count, long bytes) = meter.CountValuesThatFit(
                         filled,
-                        operationContext!.ResponseBytesRemaining + reserve);
+                        operationContext!.Execution.ResponseBytesRemaining + reserve);
                     someFit |= count > 0;
                     if (count == filled.Count)
                     {
@@ -3147,11 +3092,11 @@ namespace Opc.Ua.Server.Historian
                         // budget for the other results of the request.
                         if (bytes >= reserve)
                         {
-                            fits = operationContext.TryChargeResponse(bytes - reserve);
+                            fits = operationContext.Execution.TryChargeResponse(bytes - reserve);
                         }
                         else
                         {
-                            operationContext.CreditResponse(reserve - bytes);
+                            operationContext.Execution.CreditResponse(reserve - bytes);
                             fits = true;
                         }
                         break;
@@ -3175,9 +3120,9 @@ namespace Opc.Ua.Server.Historian
                 {
                     // no page that fits was read. When nothing else was charged, no later
                     // request can hold this page either.
-                    if (operationContext!.ResponseBudgetUnused)
+                    if (operationContext!.Execution.ResponseBudgetUnused)
                     {
-                        operationContext.TryChargeResponse(long.MaxValue);
+                        operationContext.Execution.TryChargeResponse(long.MaxValue);
                         throw new ServiceResultException(
                             StatusCodes.BadResponseTooLarge,
                             someFit
@@ -4348,6 +4293,83 @@ namespace Opc.Ua.Server.Historian
         }
 
         /// <summary>
+        /// Reads the timestamps of all annotations the request selects and the extent of the
+        /// annotations. Annotations outside the requested range are data too: the nearest one
+        /// before and after it extends the data, if the caller asks for it.
+        /// </summary>
+        internal static async ValueTask<AnnotationTimestamps> ReadAnnotationTimestampsAsync(
+            IHistorianAnnotationProvider annotationProvider,
+            HistorianOperationContext opContext,
+            HistorianAnnotationReadRequest request,
+            bool readBefore,
+            bool readAfter,
+            CancellationToken cancellationToken)
+        {
+            var annotationTimes = new List<DateTimeUtc>();
+            HistorianResumeToken token = default;
+            while (true)
+            {
+                HistorianPage<HistorianAnnotation> timestampedPage;
+                if (annotationProvider is IHistorianTimestampedAnnotationProvider timestamped)
+                {
+                    timestampedPage = await timestamped.ReadAnnotationsWithTimestampsAsync(
+                        opContext, request, token, cancellationToken).ConfigureAwait(false);
+                    foreach (HistorianAnnotation annotation in timestampedPage.Values)
+                    {
+                        annotationTimes.Add(annotation.SourceTimestamp);
+                    }
+                    if (timestampedPage.IsFinal)
+                    {
+                        break;
+                    }
+                    token = timestampedPage.NextToken;
+                    continue;
+                }
+                HistorianPage<Annotation> page = await annotationProvider.ReadAnnotationsAsync(
+                    opContext, request, token, cancellationToken).ConfigureAwait(false);
+
+                foreach (Annotation annotation in page.Values)
+                {
+                    annotationTimes.Add(annotation.AnnotationTime);
+                }
+
+                if (page.IsFinal)
+                {
+                    break;
+                }
+                token = page.NextToken;
+            }
+
+            DateTimeUtc startOfData = DateTimeUtc.MaxValue;
+            DateTimeUtc endOfData = DateTimeUtc.MinValue;
+            foreach (DateTimeUtc annotationTime in annotationTimes)
+            {
+                startOfData = annotationTime < startOfData ? annotationTime : startOfData;
+                endOfData = annotationTime > endOfData ? annotationTime : endOfData;
+            }
+
+            if (readBefore &&
+                await ReadEdgeAnnotationTimestampAsync(
+                    annotationProvider, opContext, request.NodeId, DateTimeUtc.MinValue, request.StartTime, false,
+                    cancellationToken).ConfigureAwait(false) is DateTimeUtc before)
+            {
+                startOfData = before < startOfData ? before : startOfData;
+                endOfData = before > endOfData ? before : endOfData;
+            }
+
+            if (readAfter &&
+                await ReadEdgeAnnotationTimestampAsync(
+                    annotationProvider, opContext, request.NodeId, request.EndTime, DateTimeUtc.MaxValue, true,
+                    cancellationToken).ConfigureAwait(false) is DateTimeUtc after)
+            {
+                startOfData = after < startOfData ? after : startOfData;
+                endOfData = after > endOfData ? after : endOfData;
+            }
+
+            return new AnnotationTimestamps(annotationTimes, startOfData, endOfData);
+        }
+
+        /// <summary>
         /// Returns the timestamp of the first annotation in the range in the given direction,
         /// or <c>null</c> when the range has none. Reads at most one annotation.
         /// </summary>
@@ -4573,6 +4595,23 @@ namespace Opc.Ua.Server.Historian
                 }
             }
             return false;
+        }
+
+        private static bool AllNoEntryExists<T>(
+            HistorianUpdateOutcome<T> outcome)
+        {
+            if (outcome.TransactionRolledBack || outcome.OperationResults.IsEmpty)
+            {
+                return false;
+            }
+            for (int i = 0; i < outcome.OperationResults.Count; i++)
+            {
+                if (outcome.OperationResults[i] != StatusCodes.BadNoEntryExists)
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         private static ServiceResult GetOperationResult<T>(

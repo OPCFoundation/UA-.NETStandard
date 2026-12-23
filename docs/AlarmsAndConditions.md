@@ -256,6 +256,9 @@ await reporter.ApplyAsync(new AlarmTransition
 ```
 
 - Nothing is reported if state, quality and severity are unchanged.
+- `Time` of the event is the source timestamp of the value that caused it, and
+  `ReceiveTime` the current time. If the alarm reported a newer event before, for
+  example for an acknowledgement, `Time` is the current time too.
 - A disabled alarm is updated but not reported.
 - Transitions are serialized and their events are delivered in order. If a sink
   fails, the caller gets the exception and the next call delivers the event again.

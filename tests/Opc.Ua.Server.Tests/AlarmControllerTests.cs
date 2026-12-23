@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using Alarms;
@@ -64,13 +65,14 @@ namespace Opc.Ua.Server.Tests
         public async Task RateSourceNeverPairsASampleWithTheTimestampOfAnotherAsync()
         {
             // A client computes the rate from two values and their source timestamps.
-            const int samples = 200_000;
+            const int requiredChanges = 10_000;
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             var context = new SystemContext(telemetry);
             var variable = new BaseDataVariableState(null) { Value = -1.0 };
             var controller = new RateOfChangeAlarmController(variable, 1000, false, telemetry);
 
             using var done = new CancellationTokenSource();
+            int changes = 0;
             Task<int> reader = Task.Run(() =>
             {
                 int torn = 0;
@@ -82,13 +84,21 @@ namespace Opc.Ua.Server.Tests
                     {
                         torn++;
                     }
+                    if (read.CachedValue != last.CachedValue)
+                    {
+                        Interlocked.Increment(ref changes);
+                    }
                     last = read;
                 }
                 return torn;
             });
             try
             {
-                for (int i = 0; i < samples; i++)
+                // Write until the reader saw enough samples change, however late it starts.
+                var elapsed = Stopwatch.StartNew();
+                for (int i = 0;
+                    Volatile.Read(ref changes) < requiredChanges && elapsed.Elapsed < TimeSpan.FromSeconds(30);
+                    i++)
                 {
                     controller.AddManualSample(context, i, StatusCodes.Good);
                 }
@@ -98,7 +108,9 @@ namespace Opc.Ua.Server.Tests
                 done.Cancel();
             }
 
-            Assert.That(await reader.ConfigureAwait(false), Is.Zero);
+            int tornReads = await reader.ConfigureAwait(false);
+            Assert.That(changes, Is.GreaterThanOrEqualTo(requiredChanges), "Samples the reader saw change");
+            Assert.That(tornReads, Is.Zero);
         }
 
         [Test]

@@ -389,7 +389,7 @@ namespace Opc.Ua.AMB.Tests
             uri.BrowseName = new QualifiedName("ProductInstanceUri", di);
             uri.NodeId = context.Manager.New(context.Manager.SystemContext, uri);
             uri.WrappedValue = Variant.From(productInstanceUri);
-            context.Manager.AddNode(identification);
+            context.Manager.AddressSpace.AddNode(identification);
             return machine;
         }
 

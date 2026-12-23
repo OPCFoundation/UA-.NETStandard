@@ -109,7 +109,7 @@ namespace Alarms
 
         /// <inheritdoc/>
         protected override ValueTask ConfigureAsync(
-            INodeManagerBuilder builder, CancellationToken cancellationToken = default)
+            INodeManagerBuilder builder, CancellationToken cancellationToken)
         {
             FolderState folder = AddFolder(builder);
             IVariableBuilder<int> analog = AddSource<int>(
@@ -266,7 +266,11 @@ namespace Alarms
             ValueTask<AttributeWriteResult> OnWriteRateAsync(
                 NodeCallbackContext context, BaseVariableState node, ValueWriteRequest request)
             {
-                if (!request.Value.TryGetValue(out double value) || double.IsNaN(value) || double.IsInfinity(value))
+                if (!request.Value.TryGetValue(out double value))
+                {
+                    return new ValueTask<AttributeWriteResult>(StatusCodes.BadTypeMismatch);
+                }
+                if (double.IsNaN(value) || double.IsInfinity(value))
                 {
                     // The rate of this and of all following samples would be undefined.
                     return new ValueTask<AttributeWriteResult>(StatusCodes.BadOutOfRange);
@@ -493,11 +497,12 @@ namespace Alarms
         {
             AcknowledgeableConditionState condition = AddCondition(
                 builder, BrowseNames.AcknowledgeableConditionType, new AcknowledgeableConditionState(source)).Alarm;
-            source.StateChanged += (context, _, changes) =>
+            // Runs after the handler of the monitored items: clients get the value before the event.
+            source.StateChangedAsync += (context, _, changes, _) =>
             {
                 if ((changes & NodeStateChangeMasks.Value) == 0)
                 {
-                    return;
+                    return default;
                 }
                 Synchronized(() =>
                 {
@@ -512,8 +517,9 @@ namespace Alarms
                         condition.SetAcknowledgedState(context, false);
                     }
                     condition.SetSeverity(context, severity);
-                    Report(condition, "Alarm Event Value = " + source.Value);
+                    Report(condition, "Alarm Event Value = " + source.Value, source.Timestamp);
                 });
+                return default;
             };
         }
 
@@ -537,15 +543,22 @@ namespace Alarms
         /// <summary>
         /// Reports the current state of a condition that was not changed by the evaluation of the SDK.
         /// </summary>
-        private void Report(ConditionState condition, string message)
+        /// <param name="condition">The condition.</param>
+        /// <param name="message">The message of the event.</param>
+        /// <param name="sourceTime">
+        /// The time of the source change that caused the event. The current time replaces a time before the last
+        /// event of the condition.
+        /// </param>
+        private void Report(ConditionState condition, string message, DateTimeUtc sourceTime = default)
         {
             if (!condition.EnabledState!.Id!.Value)
             {
                 return;
             }
             condition.EventId!.Value = Uuid.NewUuid().ToByteString();
-            condition.Time!.Value = DateTimeUtc.Now;
-            condition.ReceiveTime!.Value = condition.Time.Value;
+            DateTimeUtc now = DateTimeUtc.Now;
+            condition.Time!.Value = sourceTime > condition.Time.Value ? sourceTime : now;
+            condition.ReceiveTime!.Value = now;
             condition.Message!.Value = new LocalizedText("en", message);
             condition.ClearChangeMasks(SystemContext, true);
             var snapshot = new InstanceStateSnapshot();

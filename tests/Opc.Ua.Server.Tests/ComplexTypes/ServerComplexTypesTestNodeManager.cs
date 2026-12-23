@@ -77,11 +77,10 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <inheritdoc/>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
-            return new ValueTask<NodeStateCollection>(LoadPredefinedNodes(context));
+            base.DefineAddressSpace(definition);
+            definition.AddNodes(LoadPredefinedNodes);
         }
 
         private static NodeStateCollection LoadPredefinedNodes(ISystemContext context)

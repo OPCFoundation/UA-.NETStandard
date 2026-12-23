@@ -31,7 +31,8 @@ namespace Opc.Ua.Server.Alarms
 
         /// <summary>
         /// Gets the time of the transition, usually the source timestamp of the value.
-        /// <see cref="DateTimeUtc.MinValue"/> stands for the time the event is created.
+        /// <see cref="DateTimeUtc.MinValue"/> stands for the time the event is created, which also replaces a
+        /// time before the last event of the alarm.
         /// </summary>
         public DateTimeUtc Time { get; init; }
     }

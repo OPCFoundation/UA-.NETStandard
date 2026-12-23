@@ -513,7 +513,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var pinnedContext = new OperationContext(
                 new RequestHeader(), null, RequestType.Read, RequestLifetime.None);
             ((IRequestRouting)m_server.CurrentInstance.NodeManager).PinRequest(pinnedContext);
-            NodeManagerRoutingTable.RoutingSnapshot before = pinnedContext.RoutingSnapshot!;
+            NodeManagerRoutingTable.RoutingSnapshot before = pinnedContext.Execution.RoutingSnapshot!;
             Assert.That(host.RoutingRevision.ReadImages.ContainsKey(stable.NodeManager), Is.False);
             Assert.That(Array.IndexOf(before.NodeManagers, candidate.NodeManager), Is.EqualTo(-1));
             int decisions = 0;
@@ -531,7 +531,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         Is.SameAs(candidateImage.Object));
                     Assert.That(Array.IndexOf(host.RoutingRevision.NodeManagers, candidate.NodeManager),
                         Is.GreaterThanOrEqualTo(0));
-                    Assert.That(pinnedContext.RoutingSnapshot, Is.SameAs(before));
+                    Assert.That(pinnedContext.Execution.RoutingSnapshot, Is.SameAs(before));
                     Assert.That(before.ReadImages.ContainsKey(stable.NodeManager), Is.False);
                     Assert.That(Array.IndexOf(before.NodeManagers, candidate.NodeManager), Is.EqualTo(-1));
                 }).ConfigureAwait(false);
@@ -2042,8 +2042,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             manager.As<IDisposable>();
             manager.SetupGet(value => value.NamespaceUris).Returns([namespaceUri]);
             manager.Setup(value => value.CreateAddressSpaceAsync(
-                    It.IsAny<System.Collections.Generic.IDictionary<NodeId,
-                        System.Collections.Generic.IList<IReference>>>(),
+                    It.IsAny<ExternalReferences>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(default(ValueTask));
             manager.Setup(value => value.DeleteAddressSpaceAsync(It.IsAny<CancellationToken>()))

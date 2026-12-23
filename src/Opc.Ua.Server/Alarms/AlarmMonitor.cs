@@ -65,8 +65,10 @@ namespace Opc.Ua.Server.Alarms
             }
             else
             {
-                m_input.StateChanged += OnInputChanged;
-                m_rule.Reference?.StateChanged += OnReferenceChanged;
+                // The asynchronous handlers run after the one of the monitored items, so a client never gets an
+                // event before the value that caused it.
+                m_input.StateChangedAsync += OnInputChangedAsync;
+                m_rule.Reference?.StateChangedAsync += OnReferenceChangedAsync;
             }
             Post(SampleKind.Input);
         }
@@ -74,8 +76,8 @@ namespace Opc.Ua.Server.Alarms
         /// <inheritdoc/>
         public async ValueTask DisposeAsync()
         {
-            m_input.StateChanged -= OnInputChanged;
-            m_rule.Reference?.StateChanged -= OnReferenceChanged;
+            m_input.StateChangedAsync -= OnInputChangedAsync;
+            m_rule.Reference?.StateChangedAsync -= OnReferenceChangedAsync;
             Task idle = Task.CompletedTask;
             lock (m_lock)
             {
@@ -93,20 +95,24 @@ namespace Opc.Ua.Server.Alarms
             await m_reporter.DisposeAsync().ConfigureAwait(false);
         }
 
-        private void OnInputChanged(ISystemContext context, NodeState node, NodeStateChangeMasks changes)
+        private ValueTask OnInputChangedAsync(
+            ISystemContext context, NodeState node, NodeStateChangeMasks changes, CancellationToken cancellationToken)
         {
             if ((changes & NodeStateChangeMasks.Value) != 0)
             {
                 Post(SampleKind.Input);
             }
+            return default;
         }
 
-        private void OnReferenceChanged(ISystemContext context, NodeState node, NodeStateChangeMasks changes)
+        private ValueTask OnReferenceChangedAsync(
+            ISystemContext context, NodeState node, NodeStateChangeMasks changes, CancellationToken cancellationToken)
         {
             if ((changes & NodeStateChangeMasks.Value) != 0)
             {
                 Post(SampleKind.Reference);
             }
+            return default;
         }
 
         /// <summary>

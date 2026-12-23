@@ -727,42 +727,100 @@ uadpFlags));
         /// every chunk on its own at <see cref="UadpChunkFrame.PayloadOffset"/>.
         /// </remarks>
         /// <param name="message">Source UADP message.</param>
-        /// <param name="context">Network message context.</param>
+        /// <param name="encode">Encodes one NetworkMessage in cleartext without
+        /// counting it, with the encoder registered for the connection.</param>
         /// <param name="maxNetworkMessageSize">Maximum size of one chunk
         /// NetworkMessage on the wire.</param>
         /// <param name="securityOverhead">Bytes reserved per chunk for the
         /// SecurityHeader and signature.</param>
         /// <param name="securityEnabled">Set the SecurityHeader bit in the
         /// chunk headers.</param>
-        /// <param name="fallbackSequenceNumber">MessageSequenceNumber for
-        /// DataSetMessages without a sequence number.</param>
+        /// <param name="fallbackSequenceNumber">MessageSequenceNumber for the
+        /// first DataSetMessage when it carries no sequence number; the
+        /// DataSetMessage at index i uses this number plus i, so several
+        /// DataSetMessages of one writer (events) are never reassembled into
+        /// each other. The caller reserves one number per DataSetMessage.</param>
         /// <param name="reserveNetworkSequenceNumbers">Reserves consecutive
         /// GroupHeader SequenceNumbers from the WriterGroup counter for the
         /// chunk NetworkMessages after the first one and returns the first
         /// reserved value.</param>
+        /// <param name="reserveNetworkMessageNumbers">Reserves consecutive
+        /// NetworkMessageNumbers of the current PublishingInterval for the
+        /// chunk NetworkMessages after the first one and returns the first
+        /// reserved value; when <c>null</c> they continue from the number of
+        /// <paramref name="message"/>.</param>
         /// <exception cref="InvalidOperationException"></exception>
-        internal static IReadOnlyList<UadpChunkFrame> EncodeChunks(
+        internal static async ValueTask<IReadOnlyList<UadpChunkFrame>> EncodeChunksAsync(
             UadpNetworkMessage message,
-            PubSubNetworkMessageContext context,
+            Func<UadpNetworkMessage, ValueTask<ReadOnlyMemory<byte>>> encode,
             int maxNetworkMessageSize,
             int securityOverhead,
             bool securityEnabled,
             ushort fallbackSequenceNumber,
-            Func<int, ushort>? reserveNetworkSequenceNumbers = null)
+            Func<int, ushort>? reserveNetworkSequenceNumbers = null,
+            Func<int, ushort>? reserveNetworkMessageNumbers = null)
         {
-            UadpNetworkMessage plain = message.SecurityEnabled
-                ? message with { SecurityEnabled = false }
-                : message;
-            byte[] encoded = EncodeData(plain, context);
-            return UadpChunker.TrySplitNetworkMessage(
-                    encoded,
-                    maxNetworkMessageSize,
-                    securityOverhead,
-                    securityEnabled,
-                    fallbackSequenceNumber,
-                    reserveNetworkSequenceNumbers) ??
-                throw new InvalidOperationException(
-                    "The UADP NetworkMessage cannot be split into chunk NetworkMessages.");
+            // Every chunk NetworkMessage carries the PayloadHeader of Table 158
+            // with the DataSetWriterId of its DataSetMessage, also when the
+            // NetworkMessage itself is configured without a PayloadHeader (for
+            // example the UADP-Periodic-Fixed layout). Each DataSetMessage is
+            // encoded on its own with a PayloadHeader of Count 1 before it is
+            // split, so the byte-sized Count and the UInt16 Sizes of a batch
+            // never limit what can be chunked.
+            UadpNetworkMessage plain = message with
+            {
+                SecurityEnabled = false,
+                ContentMask = message.ContentMask | UadpNetworkMessageContentMask.PayloadHeader
+            };
+            ushort lastSequenceNumber = message.SequenceNumber;
+            ushort lastNetworkMessageNumber = message.NetworkMessageNumber;
+
+            ushort ReserveSequenceNumbers(int count)
+            {
+                ushort first = reserveNetworkSequenceNumbers?.Invoke(count) ??
+                    unchecked((ushort)(lastSequenceNumber + 1));
+                lastSequenceNumber = unchecked((ushort)(first + count - 1));
+                return first;
+            }
+
+            ushort ReserveNetworkMessageNumbers(int count)
+            {
+                ushort first = reserveNetworkMessageNumbers?.Invoke(count) ??
+                    unchecked((ushort)(lastNetworkMessageNumber + 1));
+                lastNetworkMessageNumber = unchecked((ushort)(first + count - 1));
+                return first;
+            }
+
+            int messageCount = Math.Max(1, message.DataSetMessages.Count);
+            var result = new List<UadpChunkFrame>();
+            for (int i = 0; i < messageCount; i++)
+            {
+                UadpNetworkMessage single = message.DataSetMessages.Count == 0
+                    ? plain
+                    : plain with { DataSetMessages = message.DataSetMessages.Slice(i, 1) };
+                if (i > 0)
+                {
+                    // Every further DataSetMessage starts a new NetworkMessage.
+                    single = single with
+                    {
+                        SequenceNumber = ReserveSequenceNumbers(1),
+                        NetworkMessageNumber = ReserveNetworkMessageNumbers(1)
+                    };
+                }
+                ReadOnlyMemory<byte> encoded = await encode(single).ConfigureAwait(false);
+                IReadOnlyList<UadpChunkFrame> chunks = UadpChunker.TrySplitNetworkMessage(
+                        encoded,
+                        maxNetworkMessageSize,
+                        securityOverhead,
+                        securityEnabled,
+                        unchecked((ushort)(fallbackSequenceNumber + i)),
+                        ReserveSequenceNumbers,
+                        ReserveNetworkMessageNumbers) ??
+                    throw new InvalidOperationException(
+                        "The UADP NetworkMessage cannot be split into chunk NetworkMessages.");
+                result.AddRange(chunks);
+            }
+            return result;
         }
     }
 }

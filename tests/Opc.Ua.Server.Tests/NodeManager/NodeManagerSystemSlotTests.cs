@@ -133,7 +133,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     var manager = new Mock<IAsyncNodeManager>();
                     manager.SetupGet(value => value.NamespaceUris).Returns([firstUri, secondUri, discoveredUri]);
                     manager.Setup(value => value.CreateAddressSpaceAsync(
-                        It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()))
+                        It.IsAny<ExternalReferences>(), It.IsAny<CancellationToken>()))
                         .Callback(() => addressSpaceOrder.Add("async"));
                     asyncManager = manager.Object;
                     Assert.That(shared.NodeManager.AsyncNodeManagers, Does.Not.Contain(manager.Object));
@@ -149,7 +149,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     var manager = new Mock<IAsyncNodeManager>();
                     manager.SetupGet(value => value.NamespaceUris).Returns([firstUri]);
                     manager.Setup(value => value.CreateAddressSpaceAsync(
-                        It.IsAny<IDictionary<NodeId, IList<IReference>>>(), It.IsAny<CancellationToken>()))
+                        It.IsAny<ExternalReferences>(), It.IsAny<CancellationToken>()))
                         .Callback(() => addressSpaceOrder.Add("second"));
                     secondManager = manager.Object;
                     return new ValueTask<IAsyncNodeManager>(manager.Object);
@@ -594,10 +594,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(server.CurrentInstance.IsRunning, Is.False);
                     server.ValidateInitializerRequest(readiness);
                     using var context = new OperationContext(
-                        new RequestHeader(), null, RequestType.Read, RequestLifetime.None)
-                    {
-                        Readiness = readiness.Scope
-                    };
+                        new RequestHeader(), null, RequestType.Read, RequestLifetime.None);
+                    context.Execution.Readiness = readiness.Scope;
                     (ArrayOf<DataValue> values, _) = await server.CurrentInstance.NodeManager.ReadAsync(
                         context, 0, TimestampsToReturn.Both,
                         [new ReadValueId

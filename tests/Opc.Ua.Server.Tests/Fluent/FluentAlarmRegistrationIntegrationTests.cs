@@ -564,7 +564,7 @@ namespace Opc.Ua.Server.Tests.Fluent
 
             public void AddPredefinedNodeSynchronouslyPublic(NodeState node)
             {
-                AddPredefinedNodeSynchronously(node);
+                AddressSpace.AddNode(node);
             }
 
             public TNode FindPredefinedNodePublic<TNode>(NodeId nodeId)

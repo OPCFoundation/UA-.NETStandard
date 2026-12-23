@@ -88,6 +88,37 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
+        public void DerivedSubscriptionManagerSupportsEventIdentityAdmission()
+        {
+            using var fixture = new Fixture(store => store
+                .Setup(value => value.RestoreSubscriptionsAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new RestoreSubscriptionResult(true, [])));
+            var server = new Mock<IServerInternal>();
+            server.SetupGet(value => value.Telemetry).Returns(fixture.Server.Telemetry);
+            server.SetupGet(value => value.SubscriptionManager).Returns(fixture.Manager);
+            using var events = new EventManager(server.Object, 100, 100);
+
+            Assert.That(events.SupportsEventIdentityAdmission, Is.True);
+        }
+
+        [Test]
+        public void SubscriptionManagerViewDoesNotSupportEventIdentityAdmission()
+        {
+            using var fixture = new Fixture(store => store
+                .Setup(value => value.RestoreSubscriptionsAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new RestoreSubscriptionResult(true, [])));
+            var server = new Mock<IServerInternal>();
+            server.SetupGet(value => value.Telemetry).Returns(fixture.Server.Telemetry);
+            server.SetupGet(value => value.SubscriptionManager).Returns(Mock.Of<ISubscriptionManager>());
+            using var events = new EventManager(server.Object, 100, 100);
+
+            Assert.That(events.SupportsEventIdentityAdmission, Is.False);
+            ServiceResultException exception = Assert.Throws<ServiceResultException>(
+                events.RequireEventIdentityAdmission);
+            Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadNotSupported));
+        }
+
+        [Test]
         public async Task ContinueOnRestoreFailureKeepsTheRestoredSubscriptionsAsync()
         {
             using var fixture = new Fixture(
@@ -850,7 +881,7 @@ namespace Opc.Ua.Server.Tests
 
             public uint FailingSubscriptionId { get; set; }
 
-            protected override ValueTask<ISubscription> RestoreSubscriptionAsync(
+            protected override ValueTask<Subscription> RestoreSubscriptionAsync(
                 IStoredSubscription storedSubscription,
                 CancellationToken cancellationToken = default)
             {
@@ -973,7 +1004,7 @@ namespace Opc.Ua.Server.Tests
                     NullLogger.Instance,
                     DeterministicServerMock.TestNamespaceUri)
             {
-                AddPredefinedNodeSynchronously(CreationFailingVariable.Create());
+                AddressSpace.AddNode(CreationFailingVariable.Create());
             }
 
             public uint FailCreationOf { get; set; }

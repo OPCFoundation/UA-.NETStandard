@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Threading;
@@ -1466,6 +1467,102 @@ namespace Opc.Ua.Core.Security.Tests
             Assert.That(events[0].Status, Is.True);
             Assert.That(events[0].ClientAuditEntryId, Is.EqualTo(entryId));
         }
+
+        /// <summary>
+        /// A Cancel for two pending requests with the same RequestHandle cancels both and raises
+        /// one AuditCancelEventType: the event reports the Cancel call, not each request.
+        /// </summary>
+        [Test]
+        [Property("Compliance", Cu + "ACE-002")]
+        public async Task CancelOfRequestsWithTheSameHandleRaisesOneAuditCancelEventAsync()
+        {
+            const uint sharedHandle = 0x0AC0_0002;
+            const uint otherHandle = 0x0AC0_0003;
+            await using AuditEventRecorder recorder = await StartRecorderAsync(
+                (ObjectTypeIds.AuditCancelEventType, BrowseNames.RequestHandle)).ConfigureAwait(false);
+            ISession session = await OpenAuxSessionAsync().ConfigureAwait(false);
+            try
+            {
+                await session.CreateSubscriptionAsync(
+                    null, 1000, 6000, 1000, 0, true, 0, CancellationToken.None).ConfigureAwait(false);
+
+                // takes the first keep-alive, the next one is far away.
+                await session.PublishAsync(null, [], CancellationToken.None).ConfigureAwait(false);
+
+                Task<PublishResponse>[] batch =
+                    [HoldPublishAsync(session, sharedHandle), HoldPublishAsync(session, sharedHandle)];
+                Task<PublishResponse> other = HoldPublishAsync(session, otherHandle);
+                await WaitForHeldPublishRequestsAsync(session, 3).ConfigureAwait(false);
+
+                await CancelAsync(sharedHandle, 2, batch).ConfigureAwait(false);
+                Assert.That(other.IsCompleted, Is.False, "A request with another handle is not cancelled.");
+
+                // Events arrive in order: with the event of the second Cancel, all of the first are here.
+                await CancelAsync(otherHandle, 1, other).ConfigureAwait(false);
+                Assert.That(recorder.Received.Count(e => HandleOf(e) == sharedHandle), Is.EqualTo(1),
+                    "One event per Cancel. Received: " + string.Join("\n", recorder.Received));
+            }
+            finally
+            {
+                await CloseAsync(session).ConfigureAwait(false);
+            }
+
+            async Task CancelAsync(uint requestHandle, uint count, params Task<PublishResponse>[] requests)
+            {
+                RequestHeader header = NewHeader(out string entryId);
+                CancelResponse response = await session.CancelAsync(header, requestHandle, CancellationToken.None)
+                    .ConfigureAwait(false);
+                Assert.That(response.ResponseHeader.ServiceResult, Is.EqualTo((StatusCode)StatusCodes.Good));
+                Assert.That(response.CancelCount, Is.EqualTo(count));
+                foreach (Task<PublishResponse> request in requests)
+                {
+                    ServiceResultException cancelled = await Assert.ThrowsAsync<ServiceResultException>(
+                        async () => await request.ConfigureAwait(false));
+                    Assert.That(cancelled.StatusCode, Is.EqualTo(StatusCodes.BadRequestCancelledByClient));
+                }
+
+                List<AuditEventRecord> events = await recorder.WaitForAsync(e => HandleOf(e) == requestHandle)
+                    .ConfigureAwait(false);
+                Assert.That(events, Has.Count.EqualTo(1), "Received: " + string.Join("\n", recorder.Received));
+                Assert.That(events[0].EventType, Is.EqualTo(ObjectTypeIds.AuditCancelEventType));
+                Assert.That(events[0].SourceName, Is.EqualTo("Session/Cancel"));
+                Assert.That(events[0].Status, Is.True);
+                Assert.That(events[0].ClientAuditEntryId, Is.EqualTo(entryId));
+                Assert.That(events[0].SessionId, Is.EqualTo(session.SessionId));
+            }
+
+            static uint? HandleOf(AuditEventRecord e)
+            {
+                return e.EventType == ObjectTypeIds.AuditCancelEventType &&
+                    e.Field(BrowseNames.RequestHandle).TryGetValue(out uint handle)
+                    ? handle
+                    : null;
+            }
+        }
+
+        private static Task<PublishResponse> HoldPublishAsync(ISession session, uint requestHandle)
+        {
+            return session.PublishAsync(
+                new RequestHeader { RequestHandle = requestHandle, TimeoutHint = 60000 },
+                [],
+                CancellationToken.None).AsTask();
+        }
+
+        /// <summary>
+        /// Waits until the server holds the Publish requests of the session.
+        /// </summary>
+        private async Task WaitForHeldPublishRequestsAsync(ISession session, uint count)
+        {
+            Server.ISession serverSession = ReferenceServer.CurrentInstance.SessionManager.GetSessions()
+                .Single(s => s.Id == session.SessionId);
+            var watch = Stopwatch.StartNew();
+            while (serverSession.ReadDiagnostics(d => d.CurrentPublishRequestsInQueue) < count)
+            {
+                Assert.That(watch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(30)), "Publish requests not held.");
+                await Task.Delay(20).ConfigureAwait(false);
+            }
+        }
+
         [Test]
         [Property("Compliance", Cu + "ASET-001")]
         public async Task TransferSubscriptionIsAuditedAsync()

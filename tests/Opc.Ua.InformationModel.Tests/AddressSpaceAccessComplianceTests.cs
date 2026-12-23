@@ -114,6 +114,7 @@ namespace Opc.Ua.InformationModel.Tests
 
         [Test]
         [Property("Compliance", "Address Space User Access Level Base | 003")]
+        [Property("Compliance", "Runtime Changes | 003")]
         public async Task ConfiguredUserAccessRightsAreAppliedAsync()
         {
             NodeId node = RefNode(Session, "AccessRights_RolePermissions_ConfigureAdmin");
@@ -153,7 +154,6 @@ namespace Opc.Ua.InformationModel.Tests
 
         [Test]
         [Property("Compliance", "Address Space UserWriteMask | 005")]
-        [Ignore("Server defect: Write of AccessLevelEx returns Bad_AttributeIdInvalid instead of Bad_NotWritable")]
         public async Task WriteAllAttributesPerUserWriteMaskAsync()
         {
             List<NodeId> nodes = await NodesToWalkAsync().ConfigureAwait(false);
@@ -250,7 +250,6 @@ namespace Opc.Ua.InformationModel.Tests
 
         [Test]
         [Property("Compliance", "Address Space UserWriteMask | Err-003")]
-        [Ignore("Server defect: Write of AccessLevelEx returns Bad_AttributeIdInvalid instead of Bad_NotWritable")]
         public async Task WriteNotWritableAttributesPerUserWriteMaskAsync()
         {
             NodeId node = ToNodeId(Constants.ScalarStaticInt32);
@@ -259,23 +258,37 @@ namespace Opc.Ua.InformationModel.Tests
 
         [Test]
         [Property("Compliance", "Address Space UserWriteMask Multilevel | 001")]
-        [Ignore("Server defect: UserWriteMask advertises DisplayName/Description but the write is Bad_UserAccessDenied")]
         public async Task UserWriteMaskMultilevelAsync()
         {
             ISession user1 = await ConnectUserAsync("user1", "password").ConfigureAwait(false);
             try
             {
-                NodeId node = RefNode(user1, "AccessRights_RolePermissions_AuthenticatedUser");
-                ArrayOf<DataValue> before = await ReadAttributesAsync(user1, node,
+                // a node without RolePermissions: the UserWriteMask of user1 allows DisplayName.
+                NodeId open = ToNodeId(Constants.ScalarStaticInt32);
+                ArrayOf<DataValue> openBefore = await ReadAttributesAsync(user1, open,
                     Attributes.UserWriteMask, Attributes.DisplayName).ConfigureAwait(false);
-                Assert.That(before[0].GetValue(0u) & (uint)AttributeWriteMask.DisplayName, Is.Not.Zero,
-                    "user1 UserWriteMask allows DisplayName");
-                StatusCode granted = await WriteAttributeAsync(user1, node, Attributes.DisplayName,
-                    before[1].WrappedValue).ConfigureAwait(false);
+                Assert.That(openBefore[0].GetValue(0u) & (uint)AttributeWriteMask.DisplayName, Is.Not.Zero,
+                    "user1 UserWriteMask allows DisplayName of the unrestricted node");
+                StatusCode granted = await WriteAttributeAsync(user1, open, Attributes.DisplayName,
+                    openBefore[1].WrappedValue).ConfigureAwait(false);
                 Assert.That(StatusCode.IsGood(granted), Is.True, $"user1 DisplayName: {granted}");
 
+                // the RolePermissions of the restricted node grant user1 no WriteAttribute
+                // permission, which the UserWriteMask reflects (OPC 10000-3 8.55).
+                NodeId node = RefNode(user1, "AccessRights_RolePermissions_AuthenticatedUser");
+                ArrayOf<DataValue> before = await ReadAttributesAsync(user1, node,
+                    Attributes.WriteMask, Attributes.UserWriteMask, Attributes.DisplayName).ConfigureAwait(false);
+                Assert.That(before[0].GetValue(0u) & (uint)AttributeWriteMask.DisplayName, Is.Not.Zero,
+                    "WriteMask allows DisplayName");
+                Assert.That(before[1].GetValue(0u) & (uint)AttributeWriteMask.DisplayName, Is.Zero,
+                    "user1 UserWriteMask must not allow DisplayName without the WriteAttribute permission");
+                StatusCode restricted = await WriteAttributeAsync(user1, node, Attributes.DisplayName,
+                    before[2].WrappedValue).ConfigureAwait(false);
+                Assert.That(restricted == StatusCodes.BadUserAccessDenied || restricted == StatusCodes.BadNotWritable,
+                    Is.True, $"user1 DisplayName: {restricted}");
+
                 StatusCode denied = await WriteAttributeAsync(Session, node, Attributes.DisplayName,
-                    before[1].WrappedValue).ConfigureAwait(false);
+                    before[2].WrappedValue).ConfigureAwait(false);
                 Assert.That(denied == StatusCodes.BadUserAccessDenied || denied == StatusCodes.BadNotWritable,
                     Is.True, $"anonymous DisplayName: {denied}");
             }
@@ -296,7 +309,6 @@ namespace Opc.Ua.InformationModel.Tests
 
         [Test]
         [Property("Compliance", "Address Space WriteMask | 002")]
-        [Ignore("Server defect: Write of AccessLevelEx returns Bad_AttributeIdInvalid instead of Bad_NotWritable")]
         public async Task WriteNotWritableAttributesPerWriteMaskAsync()
         {
             NodeId node = ToNodeId(Constants.ScalarStaticInt32);
@@ -323,6 +335,200 @@ namespace Opc.Ua.InformationModel.Tests
                     Assert.That(StatusCode.IsGood(result), Is.True,
                         $"{Attributes.GetBrowseName(mask)} {Attributes.GetBrowseName(attributeIds[i])}: {result}");
                 }
+            }
+        }
+
+        /// <summary>
+        /// Each write permission controls its own bits of the UserWriteMask (OPC 10000-3 8.55),
+        /// and Read, the initial notification and a change notification report the same mask.
+        /// </summary>
+        [TestCase(PermissionType.WriteAttribute,
+            AttributeWriteMask.DisplayName | AttributeWriteMask.Description)]
+        [TestCase(PermissionType.WriteHistorizing, AttributeWriteMask.Historizing)]
+        [TestCase(PermissionType.WriteRolePermissions, AttributeWriteMask.RolePermissions)]
+        [TestCase(PermissionType.Write, AttributeWriteMask.ValueForVariableType)]
+        public async Task UserWriteMaskFollowsPermissionInReadAndPublishAsync(
+            PermissionType denied, AttributeWriteMask cleared)
+        {
+            const AttributeWriteMask fullMask = AttributeWriteMask.DisplayName | AttributeWriteMask.Description |
+                AttributeWriteMask.Historizing | AttributeWriteMask.RolePermissions |
+                AttributeWriteMask.ValueForVariableType;
+            const PermissionType allPermissions = PermissionType.Browse | PermissionType.Read |
+                PermissionType.Write | PermissionType.WriteAttribute | PermissionType.WriteHistorizing |
+                PermissionType.WriteRolePermissions;
+            NodeId nodeId = RefNode(Session, "AccessRights_RolePermissions_AuthenticatedUser");
+            Server.IServerInternal server = ReferenceServer.CurrentInstance;
+            NodeState node = (await server.NodeManager.FindNodeInAddressSpaceAsync(nodeId).ConfigureAwait(false))!;
+            AttributeWriteMask writeMask = node.WriteMask;
+            AttributeWriteMask userWriteMask = node.UserWriteMask;
+            ArrayOf<RolePermissionType> rolePermissions = node.RolePermissions;
+
+            void Apply(PermissionType permissions)
+            {
+                node.RolePermissions =
+                [
+                    new RolePermissionType
+                    {
+                        RoleId = ObjectIds.WellKnownRole_AuthenticatedUser,
+                        Permissions = (uint)permissions
+                    }
+                ];
+                node.UpdateChangeMasks(NodeStateChangeMasks.NonValue);
+                node.ClearChangeMasks(server.DefaultSystemContext, false);
+            }
+
+            ISession user1 = await ConnectUserAsync("user1", "password").ConfigureAwait(false);
+            uint subscriptionId = 0;
+            try
+            {
+                node.WriteMask = fullMask;
+                node.UserWriteMask = fullMask;
+                Apply(allPermissions);
+                Assert.That(await ReadMaskAsync().ConfigureAwait(false), Is.EqualTo(fullMask), "Read, all granted");
+
+                subscriptionId = await CreateSubscriptionAsync(user1).ConfigureAwait(false);
+                await CreateGoodItemsAsync(user1, subscriptionId, MaskItem(1)).ConfigureAwait(false);
+                await ExpectNotificationAsync(1, fullMask).ConfigureAwait(false);
+
+                Apply(allPermissions & ~denied);
+                AttributeWriteMask expected = fullMask & ~cleared;
+                Assert.That(await ReadMaskAsync().ConfigureAwait(false), Is.EqualTo(expected), "Read, one denied");
+                await ExpectNotificationAsync(1, expected).ConfigureAwait(false);
+
+                await CreateGoodItemsAsync(user1, subscriptionId, MaskItem(2)).ConfigureAwait(false);
+                await ExpectNotificationAsync(2, expected).ConfigureAwait(false);
+            }
+            finally
+            {
+                node.WriteMask = writeMask;
+                node.UserWriteMask = userWriteMask;
+                node.RolePermissions = rolePermissions;
+                node.ClearChangeMasks(server.DefaultSystemContext, false);
+                await DeleteSubscriptionAsync(user1, subscriptionId).ConfigureAwait(false);
+                await CloseAsync(user1).ConfigureAwait(false);
+            }
+
+            MonitoredItemCreateRequest MaskItem(uint handle)
+            {
+                MonitoredItemCreateRequest item = ValueItem(nodeId, handle);
+                item.ItemToMonitor = new ReadValueId { NodeId = nodeId, AttributeId = Attributes.UserWriteMask };
+                return item;
+            }
+
+            async Task<AttributeWriteMask> ReadMaskAsync()
+            {
+                DataValue value = await ReadAttributeAsync(user1, nodeId, Attributes.UserWriteMask)
+                    .ConfigureAwait(false);
+                return (AttributeWriteMask)value.GetValue(0u);
+            }
+
+            // the first notification of the item must carry the expected mask.
+            async Task ExpectNotificationAsync(uint handle, AttributeWriteMask expected)
+            {
+                var changes = new List<(uint Handle, DataValue Value)>();
+                var acks = new List<SubscriptionAcknowledgement>();
+                for (int i = 0; i < 50 && !changes.Any(c => c.Handle == handle); i++)
+                {
+                    await PublishOnceAsync(user1, acks, null, changes).ConfigureAwait(false);
+                }
+                Assert.That(changes.Where(c => c.Handle == handle).Select(c => (AttributeWriteMask)c.Value.GetValue(0u)),
+                    Is.Not.Empty.And.All.EqualTo(expected), $"Publish, item {handle}");
+            }
+        }
+
+        /// <summary>
+        /// A type node stays readable regardless of its AccessRestrictions, but is not writable over an
+        /// unsecured channel: Read and the notifications report the same empty UserWriteMask.
+        /// </summary>
+        [Test]
+        public async Task UserWriteMaskOfTypeNodeFollowsAccessRestrictionsInReadAndPublishAsync()
+        {
+            const AttributeWriteMask fullMask = AttributeWriteMask.DisplayName | AttributeWriteMask.RolePermissions;
+            NodeId nodeId = ObjectTypeIds.FolderType;
+            Server.IServerInternal server = ReferenceServer.CurrentInstance;
+            NodeState node = (await server.NodeManager.FindNodeInAddressSpaceAsync(nodeId).ConfigureAwait(false))!;
+            AttributeWriteMask writeMask = node.WriteMask;
+            AttributeWriteMask userWriteMask = node.UserWriteMask;
+            ArrayOf<RolePermissionType> rolePermissions = node.RolePermissions;
+            AccessRestrictionType? accessRestrictions = node.AccessRestrictions;
+
+            ISession session = await ClientFixture.ConnectAsync(ServerUrl, SecurityPolicies.None)
+                .ConfigureAwait(false);
+            uint subscriptionId = 0;
+            try
+            {
+                Assert.That(session.Endpoint.SecurityMode, Is.EqualTo(MessageSecurityMode.None));
+                node.WriteMask = fullMask;
+                node.UserWriteMask = fullMask;
+                node.RolePermissions =
+                [
+                    new RolePermissionType
+                    {
+                        RoleId = ObjectIds.WellKnownRole_Anonymous,
+                        Permissions = (uint)(PermissionType.Browse | PermissionType.Read |
+                            PermissionType.WriteAttribute | PermissionType.WriteRolePermissions)
+                    }
+                ];
+                Apply(AccessRestrictionType.None);
+                Assert.That(await ReadMaskAsync().ConfigureAwait(false), Is.EqualTo(fullMask), "Read, unrestricted");
+
+                subscriptionId = await CreateSubscriptionAsync(session).ConfigureAwait(false);
+                await CreateGoodItemsAsync(session, subscriptionId, MaskItem(1)).ConfigureAwait(false);
+                await ExpectNotificationAsync(1, fullMask).ConfigureAwait(false);
+
+                Apply(AccessRestrictionType.SigningRequired);
+                Assert.That(await ReadMaskAsync().ConfigureAwait(false),
+                    Is.EqualTo(AttributeWriteMask.None), "Read, restricted");
+                await ExpectNotificationAsync(1, AttributeWriteMask.None).ConfigureAwait(false);
+
+                await CreateGoodItemsAsync(session, subscriptionId, MaskItem(2)).ConfigureAwait(false);
+                await ExpectNotificationAsync(2, AttributeWriteMask.None).ConfigureAwait(false);
+            }
+            finally
+            {
+                node.WriteMask = writeMask;
+                node.UserWriteMask = userWriteMask;
+                node.RolePermissions = rolePermissions;
+                node.AccessRestrictions = accessRestrictions;
+                node.ClearChangeMasks(server.DefaultSystemContext, false);
+                await DeleteSubscriptionAsync(session, subscriptionId).ConfigureAwait(false);
+                await CloseAsync(session).ConfigureAwait(false);
+            }
+
+            void Apply(AccessRestrictionType restrictions)
+            {
+                node.AccessRestrictions = restrictions;
+                node.UpdateChangeMasks(NodeStateChangeMasks.NonValue);
+                node.ClearChangeMasks(server.DefaultSystemContext, false);
+            }
+
+            MonitoredItemCreateRequest MaskItem(uint handle)
+            {
+                MonitoredItemCreateRequest item = ValueItem(nodeId, handle);
+                item.ItemToMonitor = new ReadValueId { NodeId = nodeId, AttributeId = Attributes.UserWriteMask };
+                return item;
+            }
+
+            async Task<AttributeWriteMask> ReadMaskAsync()
+            {
+                DataValue value = await ReadAttributeAsync(session, nodeId, Attributes.UserWriteMask)
+                    .ConfigureAwait(false);
+                Assert.That(value.StatusCode, Is.EqualTo(StatusCodes.Good));
+                return (AttributeWriteMask)value.GetValue(0u);
+            }
+
+            async Task ExpectNotificationAsync(uint handle, AttributeWriteMask expected)
+            {
+                var changes = new List<(uint Handle, DataValue Value)>();
+                var acks = new List<SubscriptionAcknowledgement>();
+                for (int i = 0; i < 50 && !changes.Any(c => c.Handle == handle); i++)
+                {
+                    await PublishOnceAsync(session, acks, null, changes).ConfigureAwait(false);
+                }
+                DataValue[] values = [.. changes.Where(c => c.Handle == handle).Select(c => c.Value)];
+                Assert.That(values.Select(v => v.StatusCode), Is.Not.Empty.And.All.EqualTo(StatusCodes.Good));
+                Assert.That(values.Select(v => (AttributeWriteMask)v.GetValue(0u)),
+                    Is.All.EqualTo(expected), $"Publish, item {handle}");
             }
         }
 

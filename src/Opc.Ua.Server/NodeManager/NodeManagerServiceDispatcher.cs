@@ -116,7 +116,7 @@ namespace Opc.Ua.Server
         /// <returns>The explicit view, or live routing for internal work without a service scope.</returns>
         private NodeManagerRoutingTable.RoutingSnapshot GetRouting(OperationContext context)
         {
-            return context.RoutingSnapshot ?? m_nodeManagers.Revision;
+            return context.Execution.RoutingSnapshot ?? m_nodeManagers.Revision;
         }
 
         /// <summary>
@@ -136,13 +136,13 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="context">The operation receiving the view.</param>
         /// <returns>The scope releasing borrowed service ownership.</returns>
-        internal OperationContext.RoutingScope CaptureRouting(OperationContext context)
+        internal RequestExecutionState.RoutingScope CaptureRouting(OperationContext context)
         {
             if (context is null)
             {
                 throw new ArgumentNullException(nameof(context));
             }
-            return context.CaptureRouting(m_nodeManagers);
+            return context.Execution.CaptureRouting(context, m_nodeManagers);
         }
 
         /// <summary>
@@ -160,8 +160,8 @@ namespace Opc.Ua.Server
             NodeManagerRoutingTable.RoutingSnapshot snapshot = GetRouting(context);
             INodeManagerHandleLookup? lookup = HandleLookup;
             return lookup is null || snapshot.NodeOverrides.ContainsKey(nodeId)
-                ? ResolveManagerHandleAsync(nodeId, snapshot, context.Readiness, cancellationToken)
-                : GetCustomManagerHandleAsync(lookup, context, nodeId, snapshot, context.Readiness, cancellationToken);
+                ? ResolveManagerHandleAsync(nodeId, snapshot, context.Execution.Readiness, cancellationToken)
+                : GetCustomManagerHandleAsync(lookup, context, nodeId, snapshot, context.Execution.Readiness, cancellationToken);
         }
 
         /// <summary>
@@ -243,7 +243,7 @@ namespace Opc.Ua.Server
         {
             return context is null
                 ? ResolveManagerHandleAsync(nodeId, null, null, cancellationToken)
-                : ResolveManagerHandleAsync(nodeId, GetRouting(context), context.Readiness, cancellationToken);
+                : ResolveManagerHandleAsync(nodeId, GetRouting(context), context.Execution.Readiness, cancellationToken);
         }
 
         /// <summary>
@@ -362,7 +362,7 @@ namespace Opc.Ua.Server
             ArrayOf<BrowsePath> browsePaths,
             CancellationToken cancellationToken = default)
         {
-            using OperationContext.RoutingScope requestRouting = CaptureRouting(context);
+            using RequestExecutionState.RoutingScope requestRouting = CaptureRouting(context);
             bool diagnosticsExist = false;
             var results = new List<BrowsePathResult>(browsePaths.Count);
             var diagnosticInfos = new List<DiagnosticInfo>(browsePaths.Count);
@@ -875,7 +875,7 @@ namespace Opc.Ua.Server
             ArrayOf<BrowseDescription> nodesToBrowse,
             CancellationToken cancellationToken = default)
         {
-            using OperationContext.RoutingScope requestRouting = CaptureRouting(context);
+            using RequestExecutionState.RoutingScope requestRouting = CaptureRouting(context);
 
             // the timestamp/version checks are service level results (OPC 10000-4, 5.9.2.3).
             ViewDescriptionValidator.ValidateParameters(view);
@@ -928,7 +928,7 @@ namespace Opc.Ua.Server
 
             // the references kept for the response are charged against the response byte
             // budget of the service while they are fetched.
-            bool hasResponseBudget = context.ResponseBytesRemaining >= 0;
+            bool hasResponseBudget = context.Execution.ResponseBytesRemaining >= 0;
 
             for (int ii = 0; ii < nodesToBrowse.Count; ii++)
             {
@@ -959,7 +959,7 @@ namespace Opc.Ua.Server
                     error = await BrowseAsync(
                         context,
                         view,
-                        LimitReferencesPerNode(maxReferencesPerNode, context.ResponseBytesRemaining),
+                        LimitReferencesPerNode(maxReferencesPerNode, context.Execution.ResponseBytesRemaining),
                         m_maxContinuationPointsPerBrowse == 0 ||
                         continuationPointsAssigned < m_maxContinuationPointsPerBrowse,
                         nodeToBrowse,
@@ -982,7 +982,7 @@ namespace Opc.Ua.Server
 
                 // a response that exceeds the message size limit cannot be sent.
                 if (hasResponseBudget &&
-                    !context.TryChargeResponse(ResponseSizeEstimator.Estimate(result.References)))
+                    !context.Execution.TryChargeResponse(ResponseSizeEstimator.Estimate(result.References)))
                 {
                     throw ReleaseContinuationPoints(
                         context,
@@ -1137,14 +1137,14 @@ namespace Opc.Ua.Server
                 ArrayOf<ByteString> continuationPoints,
                 CancellationToken cancellationToken = default)
         {
-            using OperationContext.RoutingScope requestRouting = CaptureRouting(context);
+            using RequestExecutionState.RoutingScope requestRouting = CaptureRouting(context);
 
             bool diagnosticsExist = false;
             var results = new List<BrowseResult>(continuationPoints.Count);
             var diagnosticInfos = new List<DiagnosticInfo>(continuationPoints.Count);
 
             uint continuationPointsAssigned = 0;
-            bool hasResponseBudget = context.ResponseBytesRemaining >= 0;
+            bool hasResponseBudget = context.Execution.ResponseBytesRemaining >= 0;
 
             try
             {
@@ -1183,7 +1183,7 @@ namespace Opc.Ua.Server
                             // the restored page keeps the limit of its Browse: an earlier page of
                             // this response can have used most of the budget.
                             cp.MaxResultsToReturn = LimitReferencesPerNode(
-                                cp.MaxResultsToReturn, context.ResponseBytesRemaining);
+                                cp.MaxResultsToReturn, context.Execution.ResponseBytesRemaining);
                             ContinuationPoint fetching = cp;
                             cp = null;
                             try
@@ -1223,7 +1223,7 @@ namespace Opc.Ua.Server
 
                     // a response that exceeds the message size limit cannot be sent.
                     if (hasResponseBudget &&
-                        !context.TryChargeResponse(ResponseSizeEstimator.Estimate(result.References)))
+                        !context.Execution.TryChargeResponse(ResponseSizeEstimator.Estimate(result.References)))
                     {
                         throw new ServiceResultException(
                             StatusCodes.BadResponseTooLarge,
@@ -1648,8 +1648,8 @@ namespace Opc.Ua.Server
                 return null;
             }
             NodeManagerRoutingTable.RoutingSnapshot snapshot =
-                context?.RoutingSnapshot ?? m_nodeManagers.Revision;
-            NodeManagerReadinessScope? readiness = context?.Readiness;
+                context?.Execution.RoutingSnapshot ?? m_nodeManagers.Revision;
+            NodeManagerReadinessScope? readiness = context?.Execution.Readiness;
             if (snapshot.NodeOverrides.TryGetValue(nodeId, out IAsyncNodeManager? overrideManager))
             {
                 if (!CanDispatchTo(snapshot, overrideManager, readiness))
@@ -1739,7 +1739,7 @@ namespace Opc.Ua.Server
         {
             try
             {
-                using OperationContext.RoutingScope requestRouting = CaptureRouting(context);
+                using RequestExecutionState.RoutingScope requestRouting = CaptureRouting(context);
                 if (maxAge < 0)
                 {
                     throw new ServiceResultException(StatusCodes.BadMaxAgeInvalid);
@@ -1796,6 +1796,9 @@ namespace Opc.Ua.Server
 
                 // the parsed index ranges, allocated for the first request item that has one.
                 NumericRange[]? indexRanges = null;
+
+                // whether a routed request item reads the UserWriteMask attribute.
+                bool readsUserWriteMask = false;
                 try
                 {
                     for (int ii = 0; ii < count; ii++)
@@ -1839,6 +1842,7 @@ namespace Opc.Ua.Server
                         handles[ii] = handle;
                         nodes[ii] = node;
                         partition.Assign(ii, owner);
+                        readsUserWriteMask |= nodeToRead.AttributeId == Attributes.UserWriteMask;
                     }
 
                     // call each owner with the nodes routed to it.
@@ -1881,6 +1885,13 @@ namespace Opc.Ua.Server
                         ArrayPool<NodeHandle?>.Shared.Return(handles, clearArray: true);
                         ArrayPool<NodeState?>.Shared.Return(nodes, clearArray: true);
                     }
+                }
+
+                // the UserWriteMask takes the role permissions of the user into account.
+                if (readsUserWriteMask && IsClientRequest(context))
+                {
+                    await RestrictUserWriteMasksAsync(
+                        context, nodesToRead, values, errors, cancellationToken).ConfigureAwait(false);
                 }
 
                 // process results.
@@ -1962,9 +1973,41 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Applies the permissions of the user to the UserWriteMask values of a Read. A separate
+        /// method, so a Read of other attributes does not allocate the closure of the check.
+        /// </summary>
+        private async ValueTask RestrictUserWriteMasksAsync(
+            OperationContext context,
+            ArrayOf<ReadValueId> nodesToRead,
+            DataValue[] values,
+            ServiceResult[] errors,
+            CancellationToken cancellationToken)
+        {
+            for (int ii = 0; ii < nodesToRead.Count; ii++)
+            {
+                if (nodesToRead[ii].AttributeId == Attributes.UserWriteMask &&
+                    (errors[ii] == null || ServiceResult.IsGood(errors[ii])) &&
+                    StatusCode.IsGood(values[ii].StatusCode) &&
+                    values[ii].WrappedValue.TryGetValue(out uint userWriteMask))
+                {
+                    NodeId nodeId = nodesToRead[ii].NodeId;
+                    uint restricted = await UserWriteMaskPermissions.RestrictAsync(
+                            userWriteMask,
+                            permission => ValidatePermissionsAsync(
+                                context, nodeId, permission, null, true, cancellationToken))
+                        .ConfigureAwait(false);
+                    if (restricted != userWriteMask)
+                    {
+                        values[ii] = values[ii].WithWrappedValue(Variant.From(restricted));
+                    }
+                }
+            }
+        }
+
+        /// <summary>
         /// Charges the values the owners read against the response byte budget of the Read.
         /// The node managers do not charge Read values: they may only stop reading early
-        /// once <see cref="OperationContext.ResponseBytesRemaining"/> is spent.
+        /// once <see cref="RequestExecutionState.ResponseBytesRemaining"/> is spent.
         /// </summary>
         /// <exception cref="ServiceResultException">The values exceed the budget.</exception>
         private static void ChargeReadResponse(
@@ -1974,7 +2017,7 @@ namespace Opc.Ua.Server
             ServiceResult[] errors,
             int count)
         {
-            long remaining = context.ResponseBytesRemaining;
+            long remaining = context.Execution.ResponseBytesRemaining;
             if (remaining >= 0)
             {
                 long responseBytes = 0;
@@ -1985,10 +2028,10 @@ namespace Opc.Ua.Server
                         responseBytes += ResponseSizeEstimator.EstimateValue(values[ii]);
                     }
                 }
-                context.TryChargeResponse(responseBytes);
+                context.Execution.TryChargeResponse(responseBytes);
             }
 
-            if (context.ResponseBudgetExceeded)
+            if (context.Execution.ResponseBudgetExceeded)
             {
                 throw new ServiceResultException(
                     StatusCodes.BadResponseTooLarge,
@@ -2015,7 +2058,7 @@ namespace Opc.Ua.Server
             HistoryReadResult[] results,
             CancellationToken cancellationToken = default)
         {
-            using OperationContext.RoutingScope requestRouting = CaptureRouting(context);
+            using RequestExecutionState.RoutingScope requestRouting = CaptureRouting(context);
             // validate history details parameter.
             if (historyReadDetails.IsNull)
             {
@@ -2259,7 +2302,7 @@ namespace Opc.Ua.Server
                     : null;
             // Each callback gets its own context so work it leaves running keeps this callback's flow.
             using (var callbackContext = new OperationContext(
-                context, context.HistoryFlow.WithDispatch(historyDispatch)))
+                context, context.Execution.HistoryFlow.WithDispatch(historyDispatch)))
             {
                 await nodeManager.HistoryReadAsync(
                     callbackContext,
@@ -2369,7 +2412,7 @@ namespace Opc.Ua.Server
             ArrayOf<WriteValue> nodesToWrite,
             CancellationToken cancellationToken = default)
         {
-            using OperationContext.RoutingScope requestRouting = CaptureRouting(context);
+            using RequestExecutionState.RoutingScope requestRouting = CaptureRouting(context);
 
             int count = nodesToWrite.Count;
 
@@ -2548,7 +2591,7 @@ namespace Opc.Ua.Server
                 ArrayOf<ExtensionObject> historyUpdateDetails,
                 CancellationToken cancellationToken = default)
         {
-            using OperationContext.RoutingScope requestRouting = CaptureRouting(context);
+            using RequestExecutionState.RoutingScope requestRouting = CaptureRouting(context);
             var detailTypes = new List<Type>();
             var nodesToUpdate = new HistoryUpdateDetails[historyUpdateDetails.Count];
             var inputErrors = new ServiceResult?[historyUpdateDetails.Count];
@@ -2760,7 +2803,7 @@ namespace Opc.Ua.Server
                 ArrayOf<CallMethodRequest> methodsToCall,
                 CancellationToken cancellationToken = default)
         {
-            using OperationContext.RoutingScope requestRouting = CaptureRouting(context);
+            using RequestExecutionState.RoutingScope requestRouting = CaptureRouting(context);
 
             int count = methodsToCall.Count;
             bool diagnosticsExist = false;
@@ -2806,7 +2849,7 @@ namespace Opc.Ua.Server
                         {
                             foreach (IAsyncNodeManager nodeManager in namespaceManagers)
                             {
-                                if (!CanDispatchTo(routing, nodeManager, context.Readiness))
+                                if (!CanDispatchTo(routing, nodeManager, context.Execution.Readiness))
                                 {
                                     error = StatusCodes.BadServerTooBusy;
                                     break;
@@ -2880,7 +2923,7 @@ namespace Opc.Ua.Server
                     await partition.InvokeAsync(
                             operations,
                             (context, cancellationToken),
-                            static (owner, slice, state) => state.context.ResponseBudgetExceeded
+                            static (owner, slice, state) => state.context.Execution.ResponseBudgetExceeded
                                 ? default
                                 : owner.CallAsync(state.context, slice, state.cancellationToken))
                         .ConfigureAwait(false);
@@ -2893,7 +2936,7 @@ namespace Opc.Ua.Server
             }
 
             // a response that exceeds the response byte budget cannot be sent.
-            if (context.ResponseBudgetExceeded)
+            if (context.Execution.ResponseBudgetExceeded)
             {
                 throw new ServiceResultException(
                     StatusCodes.BadResponseTooLarge,
@@ -2941,7 +2984,7 @@ namespace Opc.Ua.Server
             IList<IEventMonitoredItem> monitoredItems,
             CancellationToken cancellationToken = default)
         {
-            using OperationContext.RoutingScope requestRouting = CaptureRouting(context);
+            using RequestExecutionState.RoutingScope requestRouting = CaptureRouting(context);
             IAsyncNodeManager[] activeNodeManagers = [.. GetRouting(context).VisibleNodeManagers];
             NotificationDispatchLease[] dispatches =
                 m_eventSources.GetConditionRefreshDispatches(
@@ -2991,7 +3034,7 @@ namespace Opc.Ua.Server
             bool createDurable,
             CancellationToken cancellationToken = default)
         {
-            using OperationContext.RoutingScope requestRouting = CaptureRouting(context);
+            using RequestExecutionState.RoutingScope requestRouting = CaptureRouting(context);
             await CreateMonitoredItemsCoreAsync(
                 context,
                 subscriptionId,
@@ -3446,6 +3489,15 @@ namespace Opc.Ua.Server
                     if (nodeMetadata == null)
                     {
                         errors[ii] = StatusCodes.BadNodeIdUnknown;
+                        continue;
+                    }
+
+                    // only Objects and Views have the EventNotifier attribute (Part 3 5.5.1, 5.4).
+                    if (nodeMetadata.NodeClass is not NodeClass.Object and
+                        not NodeClass.View and
+                        not NodeClass.Unspecified)
+                    {
+                        errors[ii] = StatusCodes.BadAttributeIdInvalid;
                         continue;
                     }
 
@@ -3937,7 +3989,7 @@ namespace Opc.Ua.Server
             IList<MonitoringFilterResult> filterResults,
             CancellationToken cancellationToken = default)
         {
-            using OperationContext.RoutingScope requestRouting = CaptureRouting(context);
+            using RequestExecutionState.RoutingScope requestRouting = CaptureRouting(context);
 
             if (monitoredItems == null)
             {
@@ -4238,7 +4290,7 @@ namespace Opc.Ua.Server
             MonitoredItemTransferOptions transferOptions,
             CancellationToken cancellationToken = default)
         {
-            using OperationContext.RoutingScope requestRouting = CaptureRouting(context);
+            using RequestExecutionState.RoutingScope requestRouting = CaptureRouting(context);
             if (monitoredItems == null)
             {
                 throw new ArgumentNullException(nameof(monitoredItems));
@@ -4272,7 +4324,7 @@ namespace Opc.Ua.Server
                 MonitoredItemTransferOptions transferOptions,
                 CancellationToken cancellationToken)
         {
-            using OperationContext.RoutingScope requestRouting = CaptureRouting(destinationContext);
+            using RequestExecutionState.RoutingScope requestRouting = CaptureRouting(destinationContext);
             if (monitoredItems == null)
             {
                 throw new ArgumentNullException(nameof(monitoredItems));
@@ -4409,7 +4461,7 @@ namespace Opc.Ua.Server
             IList<ServiceResult> errors,
             CancellationToken cancellationToken = default)
         {
-            using OperationContext.RoutingScope requestRouting = CaptureRouting(context);
+            using RequestExecutionState.RoutingScope requestRouting = CaptureRouting(context);
 
             if (itemsToDelete == null)
             {
@@ -4645,7 +4697,7 @@ namespace Opc.Ua.Server
             IList<ServiceResult> errors,
             CancellationToken cancellationToken = default)
         {
-            using OperationContext.RoutingScope requestRouting = CaptureRouting(context);
+            using RequestExecutionState.RoutingScope requestRouting = CaptureRouting(context);
 
             if (itemsToModify == null)
             {
@@ -5505,13 +5557,13 @@ namespace Opc.Ua.Server
             INodeManagerHandleLookup? lookup = HandleLookup;
             if (lookup is null)
             {
-                return await ResolveNodeOrHandleAsync(nodeId, snapshot, context.Readiness, findNode: true,
+                return await ResolveNodeOrHandleAsync(nodeId, snapshot, context.Execution.Readiness, findNode: true,
                         cancellationToken)
                     .ConfigureAwait(false);
             }
 
             (NodeHandle? handle, IAsyncNodeManager? nodeManager) =
-                await GetCustomManagerHandleAsync(lookup, context, nodeId, snapshot, context.Readiness, cancellationToken)
+                await GetCustomManagerHandleAsync(lookup, context, nodeId, snapshot, context.Execution.Readiness, cancellationToken)
                     .ConfigureAwait(false);
             return (handle, nodeManager, null);
         }

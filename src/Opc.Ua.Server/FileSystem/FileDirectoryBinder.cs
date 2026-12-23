@@ -65,6 +65,28 @@ namespace Opc.Ua.Server.FileSystem
         public int MaxOpenFiles { get; set; } = FileOpenQuota.DefaultMaxOpenFiles;
 
         /// <summary>
+        /// Gets or sets the size in bytes up to which a file below the bound directory can grow
+        /// through <c>FileType.Write</c> or be created by a copy, 256 MiB by default; zero means
+        /// no limit. A call beyond it fails with <see cref="StatusCodes.BadResourceUnavailable"/>.
+        /// </summary>
+        public long MaxFileSize { get; set; } = FileStorageQuota.DefaultMaxFileSize;
+
+        /// <summary>
+        /// Gets or sets the bytes all files below the bound directory can hold together, 1 GiB by
+        /// default; zero means no limit. A write or copy beyond it fails with
+        /// <see cref="StatusCodes.BadResourceUnavailable"/>.
+        /// </summary>
+        public long MaxTotalBytes { get; set; } = FileStorageQuota.DefaultMaxTotalBytes;
+
+        /// <summary>
+        /// Gets or sets the files and directories that can exist below the bound directory at any
+        /// depth, 10,000 by default; zero means no limit. A create or copy beyond it fails with
+        /// <see cref="StatusCodes.BadResourceUnavailable"/>. <see cref="MaxEntries"/> additionally
+        /// limits each single directory.
+        /// </summary>
+        public int MaxTotalEntries { get; set; } = FileStorageQuota.DefaultMaxTotalEntries;
+
+        /// <summary>
         /// Gets or sets the lifecycle wait limit. Active provider operations and their reservations remain
         /// owned after this limit; a subsequent disposal can observe their eventual cleanup outcome.
         /// </summary>
@@ -211,6 +233,15 @@ namespace Opc.Ua.Server.FileSystem
                     MaxOpenFilesPerSession = m_options.MaxOpenFilesPerSession,
                     MaxOpenFiles = m_options.MaxOpenFiles
                 };
+                StorageQuota = new FileStorageQuota(
+                    provider,
+                    m_logger,
+                    ((context as ServerSystemContext)?.Server as ITimeProviderProvider)?.TimeProvider)
+                {
+                    MaxFileSize = m_options.MaxFileSize,
+                    MaxTotalBytes = m_options.MaxTotalBytes,
+                    MaxTotalEntries = m_options.MaxTotalEntries
+                };
                 m_registerNode = registerNode;
                 m_deregisterNode = deregisterNode;
                 m_nodeIdPrefix = "FileDirectoryBinding:" + directory.NodeId;
@@ -233,6 +264,9 @@ namespace Opc.Ua.Server.FileSystem
 
             /// <inheritdoc/>
             public bool UsesVirtualDirectoryBrowsing => false;
+
+            /// <inheritdoc/>
+            public FileStorageQuota StorageQuota { get; }
 
             /// <inheritdoc/>
             public void RegisterDirectoryCursor(DirectoryCursorOwnership ownership)
@@ -446,7 +480,8 @@ namespace Opc.Ua.Server.FileSystem
                     handle = new FileHandle(Provider, providerPath, IsSessionTerminated)
                     {
                         CloseTimeout = m_options.CloseTimeout,
-                        OpenQuota = m_openQuota
+                        OpenQuota = m_openQuota,
+                        StorageQuota = StorageQuota
                     };
                     FileSystemDirectoryOperations.BlockForRunningMutations(Provider, m_mutations, handle);
                     m_handles.Add(identity, handle);
@@ -1099,6 +1134,10 @@ namespace Opc.Ua.Server.FileSystem
                 if (options.MaxOpenFilesPerSession < 0 || options.MaxOpenFiles < 0)
                 {
                     throw new ArgumentOutOfRangeException(nameof(options), "Open file limits must be non-negative.");
+                }
+                if (options.MaxFileSize < 0 || options.MaxTotalBytes < 0 || options.MaxTotalEntries < 0)
+                {
+                    throw new ArgumentOutOfRangeException(nameof(options), "Storage limits must be non-negative.");
                 }
 
                 return options;

@@ -58,6 +58,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         [Test]
+        [Property("Compliance", "Session Sessionless Invocation | Err-023")]
         public async Task SessionlessRequestIsUnsupportedUnlessEnabled()
         {
             using var manager = new SessionManager(m_serverMock.Object, m_config);
@@ -690,7 +691,7 @@ namespace Opc.Ua.Server.Tests
 
             public SessionManager CreateManager(IServerInternal server, ApplicationConfiguration configuration)
             {
-                return CreateSessionManager(server, configuration);
+                return ComponentResolver.CreateSessionManager(server, configuration);
             }
         }
     }

@@ -263,8 +263,7 @@ namespace Opc.Ua.CranesHoists.Server
             cancellationToken.ThrowIfCancellationRequested();
             if (ReferenceEquals(m_definition.Context.Robotics.Manager.FindPredefinedNode(NodeId), State))
             {
-                await m_definition.Context.Robotics.Manager.DeleteNodeAsync(
-                    m_definition.Context.Robotics.Manager.SystemContext, NodeId, cancellationToken)
+                await m_definition.Context.Robotics.Manager.AddressSpace.RemoveNodeAsync(NodeId, cancellationToken)
                     .ConfigureAwait(false);
             }
             await DisposeAsync().ConfigureAwait(false);

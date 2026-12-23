@@ -2281,6 +2281,9 @@ namespace Opc.Ua.Server
                     QueueError(monitoredItem, readResult, contextToUse, snapshot.SourceEmission);
                     return;
                 }
+                snapshotValue = await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
+                    NodeManager, contextToUse.OperationContext!, Node.NodeId, monitoredItem.AttributeId,
+                    snapshotValue, cancellationToken).ConfigureAwait(false);
             }
             QueueValueIfCurrent(
                 monitoredItem, contextToUse, snapshotValue, ServiceResult.Good, snapshot.SourceEmission);
@@ -2622,9 +2625,17 @@ namespace Opc.Ua.Server
                 value,
                 cancellationToken).ConfigureAwait(false);
 
-            if (ServiceResult.IsBad(error))
+            // a failed read has no SourceTimestamp and is reported as the error alone; a value
+            // with a Bad StatusCode keeps its SourceTimestamp, so an aggregate can place it.
+            if (ServiceResult.IsBad(error) && value.SourceTimestamp == DateTimeUtc.MinValue)
             {
                 value = default;
+            }
+            else
+            {
+                value = await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
+                    NodeManager, subscriberContext.OperationContext!, node.NodeId, monitoredItem.AttributeId,
+                    value, cancellationToken).ConfigureAwait(false);
             }
 
             (authorization, ServerSystemContext currentContext) = await GetDataChangePermissionAsync(
@@ -2711,8 +2722,9 @@ namespace Opc.Ua.Server
         {
             // CA2000: the shared context is owned by the session's entry and never disposed by callers.
 #pragma warning disable CA2000
-            return MonitoredReadAuthorization.GetSubscriberContext(monitoredItem).GetSystemContext(template);
+            OperationContext context = MonitoredReadAuthorization.GetSubscriberContext(monitoredItem);
 #pragma warning restore CA2000
+            return context.Execution.GetSystemContext(context, template);
         }
 
         /// <summary>

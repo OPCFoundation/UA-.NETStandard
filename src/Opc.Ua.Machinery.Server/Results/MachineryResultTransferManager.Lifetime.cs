@@ -214,10 +214,8 @@ namespace Opc.Ua.Machinery.Server.Results
                 {
                     // Unpublished staging is rolled back without a model-change event.
                     // Published files use the normal deletion event and resource lifecycle.
-                    await m_manager.DeleteNodeAsync(
-                        m_manager.SystemContext,
-                        nodeId,
-                        emitModelChange: slot.Published,
+                    await m_manager.AddressSpace.RemoveNodeAsync(nodeId,
+                        new RemoveNodeOptions { EmitModelChange = slot.Published },
                         CancellationToken.None).ConfigureAwait(false);
                 }
                 catch (Exception ex)

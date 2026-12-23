@@ -435,7 +435,7 @@ namespace Opc.Ua.Server.Tests.Hosting
         public void AddSubscriptionManagerFactoryRegistersComponentFactory()
         {
             IOpcUaServerBuilder builder = CreateBuilder();
-            builder.AddSubscriptionManager((_, _, _) => Mock.Of<ISubscriptionManager>());
+            builder.AddSubscriptionManager((_, _, _) => null!);
 
             Assert.That(
                 builder.Services,
@@ -483,6 +483,52 @@ namespace Opc.Ua.Server.Tests.Hosting
                 builder.Services,
                 Has.Some.Matches<ServiceDescriptor>(
                     d => d is not null && d.ServiceType == typeof(FileSystemNodeManagerFactory)));
+        }
+
+        [Test]
+        public void AddFileSystemConfiguresTheNodeManagerFactory()
+        {
+            IOpcUaServerBuilder builder = CreateBuilder();
+            IFileSystemProvider provider = Mock.Of<IFileSystemProvider>();
+            builder.AddFileSystem(provider, factory => factory.MaxTotalBytes = 42);
+
+            using ServiceProvider services = builder.Services.BuildServiceProvider();
+            Assert.That(services.GetRequiredService<FileSystemNodeManagerFactory>().MaxTotalBytes, Is.EqualTo(42));
+            Assert.That(services.GetRequiredService<OpcUaServerNodeManagerRegistration>(), Is.Not.Null);
+            Assert.That(() => builder.AddFileSystem(provider, null!), Throws.ArgumentNullException);
+        }
+
+        /// <summary>
+        /// Every registration mounts its own provider, whichever overloads are combined.
+        /// </summary>
+        [Test]
+        public void AddFileSystemMountsEveryRegisteredProvider()
+        {
+            IOpcUaServerBuilder builder = CreateBuilder();
+            builder.AddFileSystem(Mock.Of<IFileSystemProvider>(p => p.MountName == "First"))
+                .AddFileSystem(
+                    Mock.Of<IFileSystemProvider>(p => p.MountName == "Second"),
+                    factory => factory.MaxTotalBytes = 42)
+                .AddFileSystem(".", "Third", isWritable: false);
+
+            using ServiceProvider services = builder.Services.BuildServiceProvider();
+            var mounts = new List<string>();
+            var limits = new List<long>();
+            foreach (OpcUaServerNodeManagerRegistration registration in
+                services.GetServices<OpcUaServerNodeManagerRegistration>())
+            {
+                var factory = (FileSystemNodeManagerFactory)registration.AsyncFactory!;
+                mounts.Add(factory.NamespacesUris[0]);
+                limits.Add(factory.MaxTotalBytes);
+            }
+
+            Assert.That(mounts, Is.EqualTo(new[]
+            {
+                FileSystemNodeManager.NamespaceUriBase + "/First",
+                FileSystemNodeManager.NamespaceUriBase + "/Second",
+                FileSystemNodeManager.NamespaceUriBase + "/Third"
+            }));
+            Assert.That(limits, Is.EqualTo(new[] { 1024L * 1024 * 1024, 42, 1024L * 1024 * 1024 }));
         }
 
         [Test]

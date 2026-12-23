@@ -261,7 +261,11 @@ namespace Opc.Ua.Server.Alarms
             if (!initial && Alarm.EnabledState!.Id!.Value)
             {
                 DateTimeUtc now = m_options.TimeProvider.GetUtcNow();
-                DateTimeUtc time = transition.Time == DateTimeUtc.MinValue ? now : transition.Time;
+                // Another event, for example of a method call, can be newer than the cause of this one: the Time
+                // of the events of a condition never goes back.
+                DateTimeUtc time = transition.Time != DateTimeUtc.MinValue && transition.Time >= Alarm.Time!.Value
+                    ? transition.Time
+                    : now;
                 events.Add(CreateEvent(Alarm, time, now));
                 if (m_newBranch != null)
                 {

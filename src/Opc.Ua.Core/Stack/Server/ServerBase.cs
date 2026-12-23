@@ -1307,6 +1307,10 @@ namespace Opc.Ua
                 };
 
                 settings.MaxChannelCount = Configuration!.ServerConfiguration!.MaxChannelCount;
+                settings.MinTransportErrorDelay = TimeSpan.FromMilliseconds(
+                    Configuration.ServerConfiguration.MinTransportErrorDelay);
+                settings.MaxTransportErrorDelay = TimeSpan.FromMilliseconds(
+                    Configuration.ServerConfiguration.MaxTransportErrorDelay);
                 if (Utils.IsUriHttpsScheme(endpointUri.AbsoluteUri))
                 {
                     settings.HttpsMutualTls = Configuration.ServerConfiguration
@@ -2210,6 +2214,15 @@ namespace Opc.Ua
                 if (securityPolicy.SecurityMode == MessageSecurityMode.None)
                 {
                     continue;
+                }
+
+                if (MessageSecurityRules.IsMismatch(
+                    securityPolicy.SecurityMode,
+                    securityPolicy.SecurityPolicyUri))
+                {
+                    throw ServiceResultException.ConfigurationError(
+                        "The server security mode {0} requires a security policy other than None.",
+                        securityPolicy.SecurityMode);
                 }
 
                 using CertificateEntry instanceEntry =

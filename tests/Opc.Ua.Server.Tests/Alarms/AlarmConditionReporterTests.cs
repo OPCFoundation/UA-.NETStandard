@@ -42,6 +42,24 @@ namespace Opc.Ua.Server.Tests.Alarms
         }
 
         [Test]
+        public async Task TimeNeverGoesBackBehindANewerEventAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            await using var reporter = new AlarmConditionReporter(manager.SystemContext, alarm);
+            DateTimeUtc cause = manager.Clock.GetUtcNow();
+            await reporter.ApplyAsync(High with { Time = cause });
+
+            // Another event of the alarm is newer than the cause of the next transition.
+            manager.Clock.Advance(TimeSpan.FromSeconds(2));
+            alarm.Time!.Value = manager.Clock.GetUtcNow();
+            manager.Clock.Advance(TimeSpan.FromSeconds(1));
+            await reporter.ApplyAsync(Normal with { Time = cause });
+
+            Assert.That(manager.Events[0].Time, Is.EqualTo(cause));
+            Assert.That(manager.Events[1].Time, Is.EqualTo((DateTimeUtc)manager.Clock.GetUtcNow()));
+        }
+
+        [Test]
         public async Task UnchangedTransitionReportsNothingAsync()
         {
             using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);

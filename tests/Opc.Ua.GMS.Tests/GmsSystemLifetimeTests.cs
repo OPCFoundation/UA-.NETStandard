@@ -40,7 +40,7 @@ namespace Opc.Ua.GMS.Tests
                 .BuildAsync().ConfigureAwait(false);
             Task pending = first.RefreshAsync().AsTask();
             await provider.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
-            await fixture.Manager.DeleteNodeAsync(fixture.Manager.SystemContext, first.NodeId, CancellationToken.None)
+            await fixture.Manager.AddressSpace.RemoveNodeAsync(first.NodeId, CancellationToken.None)
                 .ConfigureAwait(false);
             Assert.That(() => pending, Throws.InstanceOf<OperationCanceledException>());
             Assert.That(provider.Finished.Task.IsCompleted, Is.True);

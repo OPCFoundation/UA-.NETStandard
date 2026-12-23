@@ -282,6 +282,26 @@ namespace Opc.Ua.Server.Tests.Fluent
         }
 
         [Test]
+        public async Task MonitoredItemsGetTheValueBeforeTheEventAsync()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            CreateLimitAlarm(manager).EvaluateLimits();
+            await manager.StartAsync();
+            var order = new List<string>();
+            manager.BeforeReport = () => order.Add("event");
+            manager.Input.OnStateChangedAsync = (_, _, _, _) =>
+            {
+                order.Add("value");
+                return default;
+            };
+
+            manager.Write(manager.Input, new Variant(95.0));
+
+            Assert.That(string.Join(" ", order), Is.EqualTo("value event"));
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
         public async Task ChangeOfTheSetpointIsReportedWithItsOwnTimeAsync()
         {
             var clock = new FakeTimeProvider();
@@ -323,11 +343,8 @@ namespace Opc.Ua.Server.Tests.Fluent
             IAlarmBuilder<OffNormalAlarmState> builder = manager.Builder.Add(alarm, source.NodeId).AsAlarm()
                 .MonitorVariable(source)
                 .EvaluateOffNormal(new Variant(0.0));
-            await manager.Builder.RegisterAuthoredNodesAsync((node, _) =>
-            {
-                manager.AddNode(node);
-                return default;
-            });
+            await manager.Builder.RegisterAuthoredNodesAsync(
+                async (node, ct) => await manager.AddressSpace.AddNodeAsync(node, ct));
             await manager.StartAsync();
             manager.Write(source, new Variant(1.0));
 

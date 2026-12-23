@@ -32,7 +32,7 @@ namespace Opc.Ua.Server
     /// </remarks>
     public partial class StandardServer : SessionServerBase, IStandardServer, IAsyncDisposable, IServerSessionBindingProvider,
         IRequestParkingPolicySource, IServerApplicationCertificateActivator, INodeManagerLifecycleHost,
-        ISessionEstablishmentHost
+        ISessionEstablishmentHost, IServerBootstrapHost
     {
         /// <inheritdoc/>
         public StandardServer(ITelemetryContext telemetry)
@@ -90,14 +90,21 @@ namespace Opc.Ua.Server
                 m_logger,
                 registrationWorkerFactory);
             m_admission = new SessionAdmission(this, TimeProvider);
+            m_components = new ServerComponentResolver(this, m_services, TimeProvider, GetInstanceCertificateForPolicy);
             m_discoveryServices = new DiscoveryServices(this);
-            m_configurationReload = new ConfigurationReload(this);
             m_sessionEstablishment = new SessionEstablishment(
                 this,
                 m_admission,
                 m_logger);
-            m_lifecycle = new ServerLifecycle(this);
             m_nodeManagerLifecycle = new NodeManagerLifecycle(this, TimeProvider, lifecycleWriterFactory);
+            m_bootstrapper = new ServerBootstrapper(
+                this,
+                m_components,
+                m_nodeManagerLifecycle,
+                m_discoveryRegistration,
+                m_admission,
+                new ServerReverseConnect(() => IsAcceptingConnections, CreateConnection, TimeProvider, m_logger),
+                m_logger);
             m_eventLogger = telemetry.CreateLogger(
                 ServerCompatibilityEventIds.CategoryName);
         }
@@ -362,71 +369,11 @@ namespace Opc.Ua.Server
             {
                 if (m_disposeTask is null || m_disposeTask.IsFaulted || m_disposeTask.IsCanceled)
                 {
-                    m_disposeTask = DisposeCoreAsync();
+                    m_disposeTask = m_bootstrapper.DisposeAsync();
                 }
                 dispose = m_disposeTask;
             }
             return new ValueTask(dispose);
-        }
-
-        /// <summary>
-        /// Performs orderly shutdown before releasing registration, configuration and owned server resources.
-        /// </summary>
-        private async Task DisposeCoreAsync()
-        {
-            CloseReverseConnect();
-            var failures = new List<Exception>();
-            await RunShutdownStageAsync(failures, () => new ValueTask(LifecycleWaitDiagnostics.WaitAsync(
-                StopAsync(CancellationToken.None).AsTask(),
-                TimeProvider,
-                LifecycleWaitDiagnostics.WarningThreshold,
-                elapsed => m_logger.LifecycleWaitExceeded(
-                    "server StopAsync during disposal",
-                    elapsed,
-                    "Server resources remain owned until orderly shutdown completes."))))
-                .ConfigureAwait(false);
-
-            ServerInternalData? serverInternal = m_serverInternal;
-            bool internalsDisposed = serverInternal is null;
-
-            m_discoveryRegistration.RequestShutdown();
-            await RunShutdownStageAsync(failures, m_discoveryRegistration.StopAsync).ConfigureAwait(false);
-            await RunShutdownStageAsync(failures, m_configurationReload.StopAsync).ConfigureAwait(false);
-            RunShutdownStage(failures, DisposeCertificateManagerSubscription);
-
-            if (internalsDisposed)
-            {
-                RunShutdownStage(failures, () => m_nodeManagerLifecycle.Dispose());
-                RunShutdownStage(failures, DisposeOwnedRateLimiterProvider);
-                RunShutdownStage(failures, DisposeBaseResources);
-                try
-                {
-                    m_admission.ResetOwnedResourceIsolation();
-                    ResourceIsolationProvider = null;
-                }
-                catch (Exception ex) when (ex is not OutOfMemoryException)
-                {
-                    failures.Add(ex);
-                }
-                RunShutdownStage(failures, m_semaphoreSlim.Dispose);
-            }
-
-            ThrowShutdownFailures(failures);
-        }
-
-        private void DisposeCertificateManagerSubscription()
-        {
-            m_configurationReload.DisposeCertificateManagerSubscription();
-        }
-
-        private void DisposeOwnedRateLimiterProvider()
-        {
-            m_admission.DisposeOwnedRateLimiterProvider();
-        }
-
-        private void DisposeBaseResources()
-        {
-            base.Dispose(true);
         }
 
         /// <summary>
@@ -975,7 +922,7 @@ namespace Opc.Ua.Server
                     server.ValidateOperationLimits(
                         request.nodesToBrowse,
                         server.OperationLimits.MaxNodesPerBrowse);
-                    context.StartResponseBudget(
+                    context.Execution.StartResponseBudget(
                         server.GetResponseByteBudget(request.secureChannelContext));
 
                     (ArrayOf<BrowseResult> results, ArrayOf<DiagnosticInfo> diagnosticInfos) =
@@ -1029,7 +976,7 @@ namespace Opc.Ua.Server
                     server.ValidateOperationLimits(
                         request.continuationPoints,
                         server.OperationLimits.MaxNodesPerBrowse);
-                    context.StartResponseBudget(
+                    context.Execution.StartResponseBudget(
                         server.GetResponseByteBudget(request.secureChannelContext));
 
                     (ArrayOf<BrowseResult> results, ArrayOf<DiagnosticInfo> diagnosticInfos) =
@@ -1428,7 +1375,7 @@ namespace Opc.Ua.Server
                     server.ValidateOperationLimits(
                         request.nodesToRead,
                         server.OperationLimits.MaxNodesPerRead);
-                    context.StartResponseBudget(
+                    context.Execution.StartResponseBudget(
                         server.GetResponseByteBudget(request.secureChannelContext));
 
                     if (server.ServerInternal.TryGetPooledReadHost() is { } pooledRead &&
@@ -1529,11 +1476,11 @@ namespace Opc.Ua.Server
                         (context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0);
                     if (responseBudget < 0)
                     {
-                        context.StartExhaustedResponseBudget();
+                        context.Execution.StartExhaustedResponseBudget();
                     }
                     else
                     {
-                        context.StartResponseBudget(responseBudget);
+                        context.Execution.StartResponseBudget(responseBudget);
                     }
 
                     (ArrayOf<HistoryReadResult> results, ArrayOf<DiagnosticInfo> diagnosticInfos) =
@@ -1696,7 +1643,7 @@ namespace Opc.Ua.Server
                 static async (server, context, header, lifetime, request) =>
                 {
                     CreateSubscriptionResponse response =
-                        await server.ServerInternal.SubscriptionManager.CreateSubscriptionAsync(
+                        await server.SubscriptionServices.CreateSubscriptionAsync(
                             context,
                             request.requestedPublishingInterval,
                             request.requestedLifetimeCount,
@@ -1730,7 +1677,7 @@ namespace Opc.Ua.Server
                     server.ValidateOperationLimits(request.subscriptionIds);
 
                     TransferSubscriptionsResponse response =
-                        await server.ServerInternal.SubscriptionManager.TransferSubscriptionsAsync(
+                        await server.SubscriptionServices.TransferSubscriptionsAsync(
                             context,
                             request.subscriptionIds,
                             request.sendInitialValues,
@@ -1759,7 +1706,7 @@ namespace Opc.Ua.Server
                     server.ValidateOperationLimits(subscriptionIds);
 
                     DeleteSubscriptionsResponse response =
-                        await server.ServerInternal.SubscriptionManager.DeleteSubscriptionsAsync(
+                        await server.SubscriptionServices.DeleteSubscriptionsAsync(
                             context,
                             subscriptionIds,
                             lifetime.CancellationToken).ConfigureAwait(false);
@@ -1790,7 +1737,7 @@ namespace Opc.Ua.Server
                         header.Timestamp);
 
 #pragma warning disable CA2025 // awaited below, before the context is disposed
-                    Task<PublishResponse> publish = server.ServerInternal.SubscriptionManager.PublishAsync(
+                    Task<PublishResponse> publish = server.SubscriptionServices.PublishAsync(
                         context,
                         subscriptionAcknowledgements,
                         lifetime.ParkSink,
@@ -1824,7 +1771,7 @@ namespace Opc.Ua.Server
                 (subscriptionId, retransmitSequenceNumber),
                 static (server, context, header, _, request) =>
                 {
-                    NotificationMessage notificationMessage = server.ServerInternal.SubscriptionManager.Republish(
+                    NotificationMessage notificationMessage = server.SubscriptionServices.Republish(
                         context,
                         request.subscriptionId,
                         request.retransmitSequenceNumber);
@@ -1863,7 +1810,7 @@ namespace Opc.Ua.Server
                     priority),
                 static (server, context, header, _, request) =>
                 {
-                    server.ServerInternal.SubscriptionManager.ModifySubscription(
+                    server.SubscriptionServices.ModifySubscription(
                         context,
                         request.subscriptionId,
                         request.requestedPublishingInterval,
@@ -1904,7 +1851,7 @@ namespace Opc.Ua.Server
                 {
                     server.ValidateOperationLimits(request.subscriptionIds);
 
-                    server.ServerInternal.SubscriptionManager.SetPublishingMode(
+                    server.SubscriptionServices.SetPublishingMode(
                         context,
                         request.publishingEnabled,
                         request.subscriptionIds,
@@ -1951,7 +1898,7 @@ namespace Opc.Ua.Server
                         monitoredItemsCount,
                         server.OperationLimits.MaxMonitoredItemsPerCall);
 
-                    server.ServerInternal.SubscriptionManager.SetTriggering(
+                    server.SubscriptionServices.SetTriggering(
                         context,
                         request.subscriptionId,
                         request.triggeringItemId,
@@ -1997,7 +1944,7 @@ namespace Opc.Ua.Server
                     ValidateTimestampsToReturn(request.timestampsToReturn);
 
                     CreateMonitoredItemsResponse response =
-                        await server.ServerInternal.SubscriptionManager.CreateMonitoredItemsAsync(
+                        await server.SubscriptionServices.CreateMonitoredItemsAsync(
                             context,
                             request.subscriptionId,
                             request.timestampsToReturn,
@@ -2032,7 +1979,7 @@ namespace Opc.Ua.Server
                     ValidateTimestampsToReturn(request.timestampsToReturn);
 
                     ModifyMonitoredItemsResponse response =
-                        await server.ServerInternal.SubscriptionManager.ModifyMonitoredItemsAsync(
+                        await server.SubscriptionServices.ModifyMonitoredItemsAsync(
                             context,
                             request.subscriptionId,
                             request.timestampsToReturn,
@@ -2065,7 +2012,7 @@ namespace Opc.Ua.Server
                         server.OperationLimits.MaxMonitoredItemsPerCall);
 
                     DeleteMonitoredItemsResponse response =
-                        await server.ServerInternal.SubscriptionManager.DeleteMonitoredItemsAsync(
+                        await server.SubscriptionServices.DeleteMonitoredItemsAsync(
                             context,
                             request.subscriptionId,
                             request.monitoredItemIds,
@@ -2104,7 +2051,7 @@ namespace Opc.Ua.Server
                     }
 
                     (ArrayOf<StatusCode> results, ArrayOf<DiagnosticInfo> diagnosticInfos) =
-                        await server.ServerInternal.SubscriptionManager.SetMonitoringModeAsync(
+                        await server.SubscriptionServices.SetMonitoringModeAsync(
                             context,
                             request.subscriptionId,
                             request.monitoringMode,
@@ -2140,7 +2087,7 @@ namespace Opc.Ua.Server
                     server.ValidateOperationLimits(
                         request.methodsToCall,
                         server.OperationLimits.MaxNodesPerMethodCall);
-                    context.StartResponseBudget(
+                    context.Execution.StartResponseBudget(
                         server.GetResponseByteBudget(request.secureChannelContext));
 
                     (ArrayOf<CallMethodResult> results, ArrayOf<DiagnosticInfo> diagnosticInfos) =
@@ -2182,6 +2129,17 @@ namespace Opc.Ua.Server
             m_serverInternal ?? throw new ServiceResultException(StatusCodes.BadServerHalted);
 
         /// <summary>
+        /// The subscription manager that runs the subscription and monitored item services.
+        /// </summary>
+        /// <exception cref="ServiceResultException">
+        /// <see cref="StatusCodes.BadServerHalted"/> when the server is not running;
+        /// <see cref="StatusCodes.BadInternalError"/> when the server was bound by hand to a
+        /// subscription manager view that does not derive from <see cref="Opc.Ua.Server.SubscriptionManager"/>.
+        /// </exception>
+        internal SubscriptionManager SubscriptionServices =>
+            Opc.Ua.Server.SubscriptionManager.Require(ServerInternal.SubscriptionManager);
+
+        /// <summary>
         /// Creates the response header with the diagnostic strings of the request.
         /// </summary>
         /// <remarks>
@@ -2203,7 +2161,7 @@ namespace Opc.Ua.Server
             OperationContext context,
             ResponseHeader? responseHeaderToFill = null)
         {
-            StringTable? strings = context.CreatedStringTable;
+            StringTable? strings = context.Execution.CreatedStringTable;
             if (strings != null)
             {
                 return CreateResponse(requestHeader!, strings, responseHeaderToFill);
@@ -2269,7 +2227,7 @@ namespace Opc.Ua.Server
         /// <see cref="ServerState.NoConfiguration"/>.
         /// The server accepts requests in both states.
         /// </summary>
-        protected virtual ServerState StartupServerState => ConfiguredStartupServerState;
+        protected virtual ServerState StartupServerState => m_components.ConfiguredStartupServerState;
 
         /// <summary>
         /// Updates the server state.
@@ -2493,7 +2451,7 @@ namespace Opc.Ua.Server
                 throw;
             }
 
-            context.Readiness = readiness;
+            context.Execution.Readiness = readiness;
 
             if (m_eventLogger.IsEventLogEnabled())
             {
@@ -2515,7 +2473,7 @@ namespace Opc.Ua.Server
             // activation itself once it holds the Session's activation gate.
             if (requestType == RequestType.ActivateSession && context.Session == null)
             {
-                context.ActivationTargetSessionId = serverInternal.SessionManager
+                context.Execution.ActivationTargetSessionId = serverInternal.SessionManager
                     .GetSession(requestHeader.AuthenticationToken)?.Id ?? default;
             }
 
@@ -2807,7 +2765,7 @@ namespace Opc.Ua.Server
             ConfigurationWatcherEventArgs args,
             CancellationToken cancellationToken)
         {
-            return m_configurationReload.ReloadAsync(args, cancellationToken);
+            return m_bootstrapper.ConfigurationReload.ReloadAsync(args, cancellationToken);
         }
 
         /// <summary>
@@ -2817,16 +2775,15 @@ namespace Opc.Ua.Server
         /// <param name="args">The change of the configuration file.</param>
         internal void QueueConfigurationReload(ConfigurationWatcherEventArgs args)
         {
-            m_configurationReload.QueueReload(args);
+            m_bootstrapper.ConfigurationReload.QueueReload(args);
         }
 
         /// <inheritdoc/>
-        protected override async ValueTask OnUpdateConfigurationAsync(
+        protected override ValueTask OnUpdateConfigurationAsync(
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken = default)
         {
-            await m_configurationReload.ApplyAsync(configuration, cancellationToken).ConfigureAwait(false);
-            ReloadReverseConnect(configuration);
+            return m_bootstrapper.ApplyConfigurationAsync(configuration, cancellationToken);
         }
 
         /// <summary>
@@ -3058,7 +3015,7 @@ namespace Opc.Ua.Server
         {
             await base.StartApplicationAsync(configuration, cancellationToken)
                 .ConfigureAwait(false);
-            await m_lifecycle.StartAsync(configuration, cancellationToken).ConfigureAwait(false);
+            await m_bootstrapper.StartAsync(configuration, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -3113,46 +3070,7 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         protected override ValueTask OnServerStoppingAsync(CancellationToken cancellationToken = default)
         {
-            StopReverseConnect();
-            return m_lifecycle.StopAsync(cancellationToken);
-        }
-
-        internal static async Task RunShutdownStageAsync(
-            List<Exception> failures,
-            Func<ValueTask> stage)
-        {
-            try
-            {
-                await stage().ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                failures.Add(ex);
-            }
-        }
-
-        private static void RunShutdownStage(List<Exception> failures, Action stage)
-        {
-            try
-            {
-                stage();
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                failures.Add(ex);
-            }
-        }
-
-        private static void ThrowShutdownFailures(List<Exception> failures)
-        {
-            if (failures.Count == 1)
-            {
-                ExceptionDispatchInfo.Capture(failures[0]).Throw();
-            }
-            if (failures.Count > 1)
-            {
-                throw new AggregateException("One or more server disposal stages failed.", failures);
-            }
+            return m_bootstrapper.OnServerStoppingAsync(cancellationToken);
         }
 
         /// <summary>
@@ -3176,73 +3094,6 @@ namespace Opc.Ua.Server
             }
 
             return uint.TryParse(session.SecureChannelId, out channelId);
-        }
-
-        /// <summary>
-        /// Lets connected clients observe shutdown without blocking the server's asynchronous stop operation.
-        /// </summary>
-        /// <param name="cancellationToken">The token used to cancel the countdown.</param>
-        /// <returns>A task completed when the countdown expires or all clients disconnect.</returns>
-        private async ValueTask WaitForShutdownDelayAsync(CancellationToken cancellationToken)
-        {
-            if (m_serverInternal is not { } server || !BeginShutdownCountdown(server))
-            {
-                return;
-            }
-            for (int remaining = Configuration!.ServerConfiguration!.ShutdownDelay; remaining > 0; remaining--)
-            {
-                if (!UpdateShutdownCountdown(server, remaining))
-                {
-                    break;
-                }
-                await Task.Delay(1000, cancellationToken).ConfigureAwait(false);
-            }
-        }
-
-        /// <summary>
-        /// Announces shutdown to connected clients before their sessions are terminated.
-        /// </summary>
-        /// <param name="server">The server whose connected clients should observe shutdown.</param>
-        /// <returns>True when connected clients need the configured countdown.</returns>
-        private static bool BeginShutdownCountdown(IServerInternal server)
-        {
-            if (server.SessionManager.GetSessions().Count == 0)
-            {
-                return false;
-            }
-            server.UpdateServerStatus(status =>
-            {
-                status.Value.ShutdownReason = new LocalizedText("en-US", "Application is shutting down.");
-                ServerStatusState variable = status!.Variable!;
-                variable.ShutdownReason!.Value = new LocalizedText("en-US", "Application is shutting down.");
-                status.Value.State = ServerState.Shutdown;
-                variable.State!.Value = ServerState.Shutdown;
-                variable.ClearChangeMasks(server.DefaultSystemContext, true);
-            });
-            return true;
-        }
-
-        /// <summary>
-        /// Publishes the countdown while clients remain connected.
-        /// </summary>
-        /// <param name="server">The server being stopped.</param>
-        /// <param name="remaining">The seconds remaining before session termination.</param>
-        /// <returns>True when at least one session is still connected.</returns>
-        private bool UpdateShutdownCountdown(IServerInternal server, int remaining)
-        {
-            server.UpdateServerStatus(status =>
-            {
-                status.Value.SecondsTillShutdown = (uint)remaining;
-                status!.Variable!.SecondsTillShutdown!.Value = (uint)remaining;
-                status.Variable.ClearChangeMasks(server.DefaultSystemContext, true);
-            });
-            int sessionCount = server.SessionManager.GetSessions().Count;
-            if (sessionCount == 0)
-            {
-                return false;
-            }
-            m_logger.SessionCountActiveSessionsSecondsUntilShutdown(sessionCount, remaining);
-            return true;
         }
 
         /// <summary>
@@ -3532,6 +3383,10 @@ namespace Opc.Ua.Server
         private IDynamicNodeManagerHost? m_nodeManagerHost;
 
         /// <summary>The canonical lifecycle owned by this server and exposed through its public provider.</summary>
+        [SuppressMessage(
+            "Usage",
+            "CA2213:Disposable fields should be disposed",
+            Justification = "Disposed by ServerBootstrapper.DisposeAsync once the server internals are released.")]
         private readonly NodeManagerLifecycle m_nodeManagerLifecycle;
 
         private Task? m_disposeTask;
@@ -3550,9 +3405,8 @@ namespace Opc.Ua.Server
             }
         }
 
-        private readonly ConfigurationReload m_configurationReload;
         private readonly SessionEstablishment m_sessionEstablishment;
-        private readonly ServerLifecycle m_lifecycle;
+        private readonly ServerBootstrapper m_bootstrapper;
         private readonly DiscoveryRegistration m_discoveryRegistration;
 
         /// <summary>
@@ -3574,376 +3428,8 @@ namespace Opc.Ua.Server
         private readonly DiscoveryServices m_discoveryServices;
         private readonly ILogger m_eventLogger;
 
-        private readonly record struct HistorianProviderRegistration(
+        internal readonly record struct HistorianProviderRegistration(
             Historian.IHistorianProvider Provider,
             bool OwnsProvider);
-
-        /// <summary>
-        /// The interval at which the <see cref="ServerConfigurationService"/>
-        /// re-evaluates the certificate-expiration and TrustList-staleness
-        /// alarms (OPC 10000-12 §7.8.3) once the server is running.
-        /// </summary>
-        private static readonly TimeSpan kCertificateAlarmMonitoringInterval = TimeSpan.FromSeconds(60);
-
-        private sealed class CertificateManagerChangeObserver : IObserver<CertificateChangeEvent>
-        {
-            private readonly StandardServer _server;
-            private readonly ILogger _logger;
-
-            public CertificateManagerChangeObserver(StandardServer server, ILogger logger)
-            {
-                _server = server;
-                _logger = logger;
-            }
-
-            public void OnNext(CertificateChangeEvent value)
-            {
-                if (value.Kind == CertificateChangeKind.ApplicationCertificateUpdated)
-                {
-                    _logger.CertificateManagerApplicationCertificateUpdated(value.CertificateType);
-
-                    // Fan-out the cert update to endpoint descriptions and
-                    // transport listeners. The reload itself was performed by
-                    // CertificateManager.UpdateAsync /
-                    // ReloadApplicationCertificatesAsync before this notification
-                    // fired, so we only need to refresh downstream consumers.
-                    try
-                    {
-                        ICertificateValidatorEx validator = _server.CertificateManager!;
-                        var args = new CertificateUpdateEventArgs(
-                            _server.Configuration?.SecurityConfiguration!,
-                            validator);
-                        _server.OnCertificateUpdateAsync(_server, args);
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.CertificateManagerChangeObserverFailedToFanOut(ex);
-                    }
-                }
-            }
-
-            public void OnError(Exception error)
-            {
-            }
-
-            public void OnCompleted()
-            {
-            }
-        }
-    }
-
-    /// <summary>
-    /// Source-generated log messages for StandardServer.
-    /// </summary>
-    internal static partial class StandardServerLog
-    {
-        /// <summary>
-        /// Logs a client endpoint URL that does not match the server's hostnames.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 0, Level = LogLevel.Warning,
-            Message = "Server - Client connects with an endpointUrl [{EndpointUrl}] which does not match " +
-                "Server hostnames.")]
-        public static partial void ServerClientConnectsWithAnEndpointUrlEndpointUrl(
-            this ILogger logger,
-            [NetworkAddress] string? endpointUrl);
-
-        /// <summary>
-        /// Logs successful session creation and the assigned session identifier.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 1, Level = LogLevel.Information,
-            Message = "Server - SESSION CREATED. SessionId={SessionId}")]
-        public static partial void ServerSESSIONCREATEDSessionIdSessionId(this ILogger logger, NodeId sessionId);
-
-        /// <summary>
-        /// Logs a session creation failure and its error message.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 2, Level = LogLevel.Error,
-            Message = "Server - SESSION CREATE failed. {ErrorMessage}")]
-        public static partial void ServerSESSIONCREATEFailedErrorMessage(
-            this ILogger logger,
-            [SensitiveText] string? errorMessage);
-
-        /// <summary>
-        /// Logs successful activation of a session.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 3, Level = LogLevel.Information,
-            Message = "Server - SESSION ACTIVATED. SessionId={SessionId}")]
-        public static partial void ServerSESSIONACTIVATED(this ILogger logger, NodeId? sessionId);
-
-        /// <summary>
-        /// Logs a session activation failure and its error message.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 4, Level = LogLevel.Information,
-            Message = "Server - SESSION ACTIVATE failed. SessionId={SessionId}, {ErrorMessage}")]
-        public static partial void ServerSESSIONACTIVATEFailedErrorMessage(
-            this ILogger logger,
-            NodeId? sessionId,
-            [SensitiveText] string? errorMessage);
-
-        /// <summary>
-        /// Logs receipt of a Publish request with its request handle, session, and timestamp.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 5, Level = LogLevel.Trace,
-            Message = "PUBLISH #{RequestHandle} RECEIVED. TIME={Timestamp:hh:mm:ss.fff}, SessionId={SessionId}")]
-        public static partial void PUBLISHRequestHandleRECEIVEDTIMETimestampHhMm(
-            this ILogger logger,
-            NodeId? sessionId,
-            uint requestHandle,
-            DateTimeUtc timestamp);
-
-        /// <summary>
-        /// Logs a discovery server registration API failure for an endpoint.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 6, Level = LogLevel.Warning,
-            Message = "RegisterServer{Api} failed for {EndpointUrl}. Exception={ErrorMessage}")]
-        public static partial void RegisterServerApiFailedForEndpointUrlException(
-            this ILogger logger,
-            string? api,
-            [NetworkAddress] Uri? endpointUrl,
-            [SensitiveText] string? errorMessage);
-
-        /// <summary>
-        /// Logs a failure to close the local discovery server connection cleanly.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 7, Level = LogLevel.Warning,
-            Message = "Could not cleanly close connection with LDS. Exception={ErrorMessage}")]
-        public static partial void NotCleanlyCloseConnectionWithLDSException(
-            this ILogger logger,
-            [SensitiveText] string? errorMessage);
-
-        /// <summary>
-        /// Logs successful discovery registration and the interval until the next registration.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 8, Level = LogLevel.Information,
-            Message = "Register server succeeded. Registering again in {RegistrationInterval} ms")]
-        public static partial void RegisterServerSucceededRegisteringAgainInRegistrationInterval(
-            this ILogger logger,
-            double registrationInterval);
-
-        /// <summary>
-        /// Logs failed discovery registration and the interval until the next attempt.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 9, Level = LogLevel.Information,
-            Message = "Register server failed. Trying again in {RegistrationInterval} ms")]
-        public static partial void RegisterServerFailedTryingAgainInRegistrationInterval(
-            this ILogger logger,
-            double registrationInterval);
-
-        /// <summary>
-        /// Logs an unexpected exception in the discovery registration timer callback.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 10, Level = LogLevel.Error,
-            Message = "Unexpected exception handling registration timer.")]
-        public static partial void UnexpectedExceptionHandlingRegistrationTimer(this ILogger logger, Exception ex);
-
-        /// <summary>
-        /// Logs a transition into the specified server state.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 11, Level = LogLevel.Information,
-            Message = "Server - Enter {State} state.")]
-        public static partial void ServerEnterStateState(this ILogger logger, ServerState state);
-
-        /// <summary>
-        /// Logs a server service call using the retained EventSource-compatible event identity.
-        /// </summary>
-        [LoggerMessage(
-            EventId = ServerCompatibilityEventIds.ServerCall,
-            EventName = "ServerCall",
-            Level = LogLevel.Information,
-            Message = "Server Call={RequestType}, Id={RequestId}, SessionId={SessionId}")]
-        public static partial void CompatibilityServerCall(
-            this ILogger logger,
-            string requestType,
-            uint requestId,
-            NodeId? sessionId);
-
-        /// <summary>
-        /// Logs a failure to load an updated application configuration file.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 13, Level = LogLevel.Error,
-            Message = "Could not load updated configuration file from: {FilePath}")]
-        public static partial void NotLoadUpdatedConfigurationFileFromFilePath(
-            this ILogger logger,
-            Exception ex,
-            [FilePath] string? filePath);
-
-        /// <summary>
-        /// Logs a failure to apply an application configuration update.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 14, Level = LogLevel.Error,
-            Message = "Failed to update configuration.")]
-        public static partial void FailedToUpdateConfiguration(this ILogger logger, Exception ex);
-
-        /// <summary>
-        /// Logs startup of the named server application.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 15, Level = LogLevel.Information,
-            Message = "Server - Start application {ApplicationName}.")]
-        public static partial void ServerStartApplicationApplicationName(this ILogger logger, string? applicationName);
-
-        /// <summary>
-        /// Logs creation of the server resource manager.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 16, Level = LogLevel.Information,
-            Message = "Server - CreateResourceManager.")]
-        public static partial void ServerCreateResourceManager(this ILogger logger);
-
-        /// <summary>
-        /// Logs creation of the server request manager.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 17, Level = LogLevel.Information,
-            Message = "Server - CreateRequestManager.")]
-        public static partial void ServerCreateRequestManager(this ILogger logger);
-
-        /// <summary>
-        /// Logs creation of the master node manager.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 18, Level = LogLevel.Information,
-            Message = "Server - CreateMasterNodeManager.")]
-        public static partial void ServerCreateMasterNodeManager(this ILogger logger);
-
-        /// <summary>
-        /// Logs creation of the server event manager.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 19, Level = LogLevel.Information,
-            Message = "Server - CreateEventManager.")]
-        public static partial void ServerCreateEventManager(this ILogger logger);
-
-        /// <summary>
-        /// Logs creation of the server aggregate manager.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 20, Level = LogLevel.Information,
-            Message = "Server - CreateAggregateManager.")]
-        public static partial void ServerCreateAggregateManager(this ILogger logger);
-
-        /// <summary>
-        /// Logs creation of the server modelling rules manager.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 21, Level = LogLevel.Information,
-            Message = "Server - CreateModellingRulesManager.")]
-        public static partial void ServerCreateModellingRulesManager(this ILogger logger);
-
-        /// <summary>
-        /// Logs creation of the server conformance units manager.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 22, Level = LogLevel.Information,
-            Message = "Server - CreateConformanceUnitsManager.")]
-        public static partial void ServerCreateConformanceUnitsManager(this ILogger logger);
-
-        /// <summary>
-        /// Logs creation of the server session manager.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 23, Level = LogLevel.Information,
-            Message = "Server - CreateSessionManager.")]
-        public static partial void ServerCreateSessionManager(this ILogger logger);
-
-        /// <summary>
-        /// Logs creation of the server subscription manager.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 24, Level = LogLevel.Information,
-            Message = "Server - CreateSubscriptionManager.")]
-        public static partial void ServerCreateSubscriptionManager(this ILogger logger);
-
-        /// <summary>
-        /// Logs startup of the discovery registration timer.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 25, Level = LogLevel.Information,
-            Message = "Server - Registration Timer started.")]
-        public static partial void ServerRegistrationTimerStarted(this ILogger logger);
-
-        /// <summary>
-        /// Logs a critical server failure with its exception and explanatory message.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 26, Level = LogLevel.Critical,
-            Message = "{Message}")]
-        public static partial void Message(this ILogger logger, Exception ex, string? message);
-
-        /// <summary>
-        /// Logs completion of server startup.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 27, Level = LogLevel.Information,
-            Message = "Server - Started.")]
-        public static partial void ServerStarted(this ILogger logger);
-
-        /// <summary>
-        /// Logs startup of the application configuration watcher.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 28, Level = LogLevel.Information,
-            Message = "Server - Configuration watcher started.")]
-        public static partial void ServerConfigurationWatcherStarted(this ILogger logger);
-
-        /// <summary>
-        /// Logs certificate manager initialization and the number of managed trust lists.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 29, Level = LogLevel.Information,
-            Message = "CertificateManager initialized with {Count} trust lists.")]
-        public static partial void CertificateManagerInitializedWithCountTrustLists(this ILogger logger, int count);
-
-        /// <summary>
-        /// Logs the start of server shutdown.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 30, Level = LogLevel.Information,
-            Message = "Server - Stopping.")]
-        public static partial void ServerStopping(this ILogger logger);
-
-        /// <summary>
-        /// Logs the active session count and remaining time before shutdown.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 31, Level = LogLevel.Information,
-            Message = "{SessionCount} active sessions. Seconds until shutdown: {TimeTillShutdown}s")]
-        public static partial void SessionCountActiveSessionsSecondsUntilShutdown(
-            this ILogger logger,
-            int sessionCount,
-            int timeTillShutdown);
-
-        /// <summary>
-        /// Logs an application certificate update for the specified certificate type.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 32, Level = LogLevel.Information,
-            Message = "CertificateManager: Application certificate updated for type {CertType}.")]
-        public static partial void CertificateManagerApplicationCertificateUpdated(
-            this ILogger logger,
-            NodeId? certType);
-
-        /// <summary>
-        /// Logs a failure to propagate a certificate manager update to the server.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 33, Level = LogLevel.Error,
-            Message = "CertificateManager change observer failed to fan-out cert update.")]
-        public static partial void CertificateManagerChangeObserverFailedToFanOut(this ILogger logger, Exception ex);
-
-        /// <summary>
-        /// Logs a resource disposal failure during server shutdown.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 35, Level = LogLevel.Error,
-            Message = "Server shutdown resource disposal failed. {ErrorMessage}")]
-        public static partial void ServerShutdownResourceDisposalFailed(
-            this ILogger logger,
-            Exception ex,
-            [SensitiveText] string? errorMessage);
-
-        /// <summary>
-        /// Logs a failure to audit or count a rejected CreateSession.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 36, Level = LogLevel.Warning,
-            Message = "Server - reporting a rejected CreateSession failed; the rejection stands.")]
-        public static partial void ReportingRejectedCreateSessionFailed(this ILogger logger, Exception ex);
-
-        /// <summary>
-        /// Logs a failed best-effort step after an ActivateSession committed.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 38, Level = LogLevel.Warning,
-            Message = "Server - ActivateSession post-commit step failed for session {SessionId}; the activation stands.")]
-        public static partial void ActivateSessionPostCommitStepFailed(
-            this ILogger logger,
-            Exception ex,
-            NodeId sessionId);
-
-        /// <summary>
-        /// Logs a failure to release a manager created by a failed startup.
-        /// </summary>
-        [LoggerMessage(EventId = ServerEventIds.StandardServer + 39, Level = LogLevel.Warning,
-            Message = "Server - releasing a manager created by the failed startup failed.")]
-        public static partial void ReleasingManagerOfFailedStartupFailed(this ILogger logger, Exception ex);
     }
 }

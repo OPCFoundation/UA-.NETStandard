@@ -379,6 +379,7 @@ namespace Opc.Ua.History.Tests
         /// </summary>
         [Test]
         [Property("Compliance", "A & C Alarm | 005")]
+        [Property("Compliance", "A & C Suppression | 001")]
         public async Task SuppressedAlarmKeepsItsActiveStateAsync()
         {
             NodeId alarm = await RequireNormalAlarmAsync().ConfigureAwait(false);
@@ -410,6 +411,71 @@ namespace Opc.Ua.History.Tests
             {
                 await WriteSourceAsync(MaintenanceMode, new Variant(false)).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// Trigger, suppress, acknowledge, return to normal and only then unsuppress: the alarm that
+        /// returned to normal is not retained, and SuppressedOrShelved stays TRUE until the alarm is
+        /// unsuppressed. No event has to report that last change, so the instance is read.
+        /// </summary>
+        [Test]
+        [Property("Compliance", "A & C Suppression | 002")]
+        public async Task SuppressedAlarmThatReturnsToNormalStaysSuppressedAsync()
+        {
+            NodeId alarm = await RequireNormalAlarmAsync().ConfigureAwait(false);
+            await using AlarmsAndConditionsEventProbe probe = await CreateProbeAsync().ConfigureAwait(false);
+            try
+            {
+                await WriteSourceAsync(AnalogSource, new Variant(95)).ConfigureAwait(false);
+                await ExpectAsync(probe, alarm, 0, "active", active: true, retain: true, suppressed: false)
+                    .ConfigureAwait(false);
+
+                int mark = probe.Events(0).Count;
+                await WriteSourceAsync(MaintenanceMode, new Variant(true)).ConfigureAwait(false);
+                await ExpectAsync(probe, alarm, mark, "suppressed", active: true, retain: null, suppressed: true)
+                    .ConfigureAwait(false);
+
+                mark = probe.Events(0).Count;
+                await AcknowledgeAndConfirmAsync(alarm).ConfigureAwait(false);
+                await ExpectAsync(probe, alarm, mark, "acknowledged", active: true, retain: true, suppressed: true)
+                    .ConfigureAwait(false);
+
+                await ExpectReleasedByResetAsync(probe, alarm, suppressed: true).ConfigureAwait(false);
+                Assert.That(
+                    await ReadFlagsAsync(alarm).ConfigureAwait(false),
+                    Is.EqualTo((false, false, true)),
+                    "ActiveState, Retain, SuppressedOrShelved before the alarm is unsuppressed");
+
+                mark = probe.Events(0).Count;
+                await WriteSourceAsync(MaintenanceMode, new Variant(false)).ConfigureAwait(false);
+                Assert.That(
+                    await ReadFlagsAsync(alarm).ConfigureAwait(false),
+                    Is.EqualTo((false, false, false)),
+                    "ActiveState, Retain, SuppressedOrShelved after the alarm is unsuppressed");
+
+                // RefreshEnd follows every event queued before it, so an event of the unsuppressed
+                // alarm has been received once the refresh is complete.
+                await RefreshAsync(probe, alarm).ConfigureAwait(false);
+                Assert.That(
+                    EventsOf(probe, alarm, mark).Select(Flags),
+                    Is.All.EqualTo((false, false, false)),
+                    "An event of the unsuppressed alarm is optional.");
+            }
+            finally
+            {
+                await WriteSourceAsync(MaintenanceMode, new Variant(false)).ConfigureAwait(false);
+            }
+        }
+
+        private async Task<(bool Active, bool Retain, bool Suppressed)> ReadFlagsAsync(NodeId alarm)
+        {
+            DataValue suppressed = await ReadChildValueAsync(alarm, BrowseNames.SuppressedOrShelved)
+                .ConfigureAwait(false);
+            Assert.That(suppressed.WrappedValue.TryGetValue(out bool value), Is.True, "SuppressedOrShelved");
+            return (
+                await ReadStateBoolAsync(alarm, BrowseNames.ActiveState).ConfigureAwait(false),
+                await ReadRetainAsync(alarm).ConfigureAwait(false),
+                value);
         }
 
         /// <summary>
@@ -687,16 +753,19 @@ namespace Opc.Ua.History.Tests
         /// <summary>
         /// An acknowledged and confirmed alarm that returns to normal stays retained until it is reset.
         /// </summary>
-        private async Task ExpectReleasedByResetAsync(AlarmsAndConditionsEventProbe probe, NodeId alarm)
+        private async Task ExpectReleasedByResetAsync(
+            AlarmsAndConditionsEventProbe probe,
+            NodeId alarm,
+            bool suppressed = false)
         {
             int mark = probe.Events(0).Count;
             await WriteSourceAsync(AnalogSource, new Variant(Normal)).ConfigureAwait(false);
-            await ExpectAsync(probe, alarm, mark, "normal", active: false, retain: true, suppressed: false)
+            await ExpectAsync(probe, alarm, mark, "normal", active: false, retain: true, suppressed)
                 .ConfigureAwait(false);
 
             mark = probe.Events(0).Count;
             await ResetAsync(alarm).ConfigureAwait(false);
-            await ExpectAsync(probe, alarm, mark, "reset", active: false, retain: false, suppressed: false)
+            await ExpectAsync(probe, alarm, mark, "reset", active: false, retain: false, suppressed)
                 .ConfigureAwait(false);
         }
 

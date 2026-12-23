@@ -225,6 +225,51 @@ namespace Opc.Ua.Server.Tests
             Assert.That(reads, Is.EqualTo(1));
         }
 
+        /// <summary>
+        /// Verifies that a failed Value read (a throwing external provider or read callback)
+        /// gets no SourceTimestamp, so an aggregate monitored item that samples through the
+        /// read reports it as a sampling error, while a value with a Bad StatusCode keeps one.
+        /// </summary>
+        [Test]
+        public async Task FailedValueReadHasNoSourceTimestampAsync()
+        {
+            using ITestNodeManager manager = CreateManager();
+            BaseDataVariableState external = await AddVariableAsync(manager, "ThrowingProvider", 0)
+                .ConfigureAwait(false);
+            external.ValueSource = new ExternalValueSource(new ThrowingProvider(), 1);
+            BaseDataVariableState callback = await AddVariableAsync(manager, "ThrowingCallback", 0)
+                .ConfigureAwait(false);
+            callback.ValueSource = new CallbackValueSource(
+                (_, _, _) => throw new InvalidOperationException("The source failed."));
+            BaseDataVariableState bad = await AddVariableAsync(manager, "BadQuality", 0)
+                .ConfigureAwait(false);
+            bad.ValueSource = new CallbackValueSource((_, _, _) => new ValueTask<ValueReadResult>(
+                new ValueReadResult(Variant.Null, StatusCodes.BadSensorFailure, DateTimeUtc.MinValue)));
+
+            (DataValue[] values, ServiceResult[] errors) = await NodeManagerOperations.ReadAsync(
+                manager,
+                new OperationContext(new RequestHeader(), null, RequestType.Read, RequestLifetime.None),
+                0,
+                [
+                new() { NodeId = external.NodeId, AttributeId = Attributes.Value },
+                new() { NodeId = callback.NodeId, AttributeId = Attributes.Value },
+                new() { NodeId = bad.NodeId, AttributeId = Attributes.Value }
+                ]).ConfigureAwait(false);
+
+            for (int ii = 0; ii < 2; ii++)
+            {
+                Assert.That(errors[ii].StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError), $"{ii}: {errors[ii]}");
+                Assert.That(values[ii].StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
+                Assert.That(values[ii].SourceTimestamp, Is.EqualTo(DateTimeUtc.MinValue),
+                    $"{ii}: the failed read got a SourceTimestamp.");
+                Assert.That(values[ii].ServerTimestamp, Is.Not.EqualTo(DateTimeUtc.MinValue));
+            }
+            Assert.That(errors[2].StatusCode, Is.EqualTo(StatusCodes.BadSensorFailure));
+            Assert.That(values[2].StatusCode, Is.EqualTo(StatusCodes.BadSensorFailure));
+            Assert.That(values[2].SourceTimestamp, Is.Not.EqualTo(DateTimeUtc.MinValue),
+                "A value with a Bad StatusCode lost its SourceTimestamp.");
+        }
+
         private static readonly string[] s_readPhases =
             ["manager:reading", "node:reading", "source", "node:read", "manager:read"];
 
@@ -323,6 +368,22 @@ namespace Opc.Ua.Server.Tests
             private readonly string m_name;
             private readonly List<string> m_log;
             private readonly StatusCode? m_rejectWrites;
+        }
+
+        /// <summary>
+        /// Throws on every read.
+        /// </summary>
+        private sealed class ThrowingProvider : IValueIo
+        {
+            public ValueTask ReadAsync(NodeCallbackContext context, Memory<ValueIoRead> reads)
+            {
+                throw new InvalidOperationException("The provider failed.");
+            }
+
+            public ValueTask WriteAsync(NodeCallbackContext context, Memory<ValueIoWrite> writes)
+            {
+                throw new NotSupportedException();
+            }
         }
 
         /// <summary>

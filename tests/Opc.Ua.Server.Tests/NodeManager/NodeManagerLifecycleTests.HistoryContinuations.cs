@@ -206,7 +206,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 entered.TrySetResult(true);
                 await release.Task.WaitAsync(ct).ConfigureAwait(false);
                 AssertLifecycleValue(source);
-                var routes = context.OperationContext.RoutingSnapshot!.VisibleNamespaceManagers;
+                var routes = context.OperationContext.Execution.RoutingSnapshot!.VisibleNamespaceManagers;
                 capturedSource = routes[source.NamespaceIndexes[0]].Contains(source);
                 capturedTarget = routes[target.NamespaceIndex].Contains(target.Manager);
             });
@@ -1550,7 +1550,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     UserAccessLevel = AccessLevels.HistoryRead
                 };
                 parent.AddChild(property);
-                await AddPredefinedNodeAsync(property, cancellationToken).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(property, cancellationToken).ConfigureAwait(false);
                 return property.NodeId;
             }
 

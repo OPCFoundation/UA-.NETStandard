@@ -246,17 +246,17 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     if (nodeId == new NodeId(kRootNodeId, source.NamespaceIndex) &&
                         Interlocked.Increment(ref calls) == 1)
                     {
-                        hasRequestPin = context.OperationContext!.HasRoutingPin;
-                        requestPinMatchesView = context.OperationContext.RoutingPinMatchesSnapshot;
+                        hasRequestPin = context.OperationContext!.Execution.HasRoutingPin;
+                        requestPinMatchesView = context.OperationContext.Execution.RoutingPinMatchesSnapshot;
                         blockedOperationContext = context.OperationContext;
                         callbackRequestType = context.OperationContext.RequestType;
                         NodeManagerRoutingTable.RoutingSnapshot snapshot =
-                            context.OperationContext.RoutingSnapshot!;
+                            context.OperationContext.Execution.RoutingSnapshot!;
                         requestEpoch = snapshot.Epoch;
                         requestGeneration = snapshot.GetGeneration(source.Manager);
                         entered.TrySetResult(true);
                         await release.Task.WaitAsync(token).ConfigureAwait(false);
-                        capturedTarget = context.OperationContext!.RoutingSnapshot!
+                        capturedTarget = context.OperationContext!.Execution.RoutingSnapshot!
                             .VisibleNamespaceManagers[target.NamespaceIndex].Contains(target.Manager);
                     }
                 };
@@ -294,8 +294,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     // The removal publishes without waiting for in-flight requests; only disposal waits for them.
                     retiredResult = await retirement.WaitAsync(timeout.Token).ConfigureAwait(false);
                     Assert.That(pending.IsCompleted, Is.False);
-                    Assert.That(blockedOperationContext!.HasRoutingPin, Is.True);
-                    Assert.That(blockedOperationContext.RoutingPinMatchesSnapshot, Is.True);
+                    Assert.That(blockedOperationContext!.Execution.HasRoutingPin, Is.True);
+                    Assert.That(blockedOperationContext.Execution.RoutingPinMatchesSnapshot, Is.True);
                     Assert.That(requestEpoch!.ActiveCount, Is.GreaterThan(0));
                     Assert.That(source.Manager.DisposeCount, Is.Zero);
                     Assert.That(target.Manager.DisposeCount, Is.Zero);
@@ -357,10 +357,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     if (nodeId == new NodeId(kValueNodeId, target.NamespaceIndex))
                     {
-                        hasRequestPin = context.OperationContext!.HasRoutingPin;
-                        requestPinMatchesView = context.OperationContext.RoutingPinMatchesSnapshot;
+                        hasRequestPin = context.OperationContext!.Execution.HasRoutingPin;
+                        requestPinMatchesView = context.OperationContext.Execution.RoutingPinMatchesSnapshot;
                         NodeManagerRoutingTable.RoutingSnapshot snapshot =
-                            context.OperationContext.RoutingSnapshot!;
+                            context.OperationContext.Execution.RoutingSnapshot!;
                         requestGeneration = snapshot.GetGeneration(source.Manager);
                         entered.TrySetResult(true);
                         await release.Task.WaitAsync(token).ConfigureAwait(false);
@@ -1047,7 +1047,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     ValueRank = ValueRanks.Scalar,
                     Value = 17
                 };
-                await AddPredefinedNodeAsync(target, cancellationToken).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(target, cancellationToken).ConfigureAwait(false);
             }
 
             public override async ValueTask<NodeHandle?> GetManagerHandleAsync(

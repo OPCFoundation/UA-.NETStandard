@@ -21,7 +21,7 @@ namespace Opc.Ua.Server
     /// this default keeps everything in memory and does not persist across
     /// server restarts. Integrators that need persistence should implement
     /// <see cref="IRoleManager"/> directly and inject the instance via
-    /// <see cref="StandardServer.CreateRoleManager"/>, or by registering it in
+    /// <see cref="ServerComponentResolver.CreateRoleManager"/>, or by registering it in
     /// the service container.
     /// </remarks>
     public sealed class RoleManager : IRoleManager, IDisposable
@@ -134,7 +134,9 @@ namespace Opc.Ua.Server
         /// Ignored when <paramref name="namespaces"/> is <c>null</c>.
         /// </param>
         /// <exception cref="InvalidOperationException">
-        /// A configured role could not be created.
+        /// A configured role could not be created, or it has an invalid Applications
+        /// or Endpoints entry. No role is changed in the latter case: skipping the
+        /// entry could leave the role without the configured restriction.
         /// </exception>
         internal void ApplyPendingConfiguration(
             NamespaceTable? namespaces,
@@ -145,6 +147,7 @@ namespace Opc.Ua.Server
             {
                 return;
             }
+            ValidateConfiguredRestrictions(options);
             if (namespaces != null)
             {
                 PendingConfiguration = null;
@@ -299,10 +302,10 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         public ServiceResult AddApplication(NodeId roleId, string applicationUri)
         {
-            if (string.IsNullOrEmpty(applicationUri))
+            ServiceResult validation = ValidateApplicationRule(applicationUri);
+            if (ServiceResult.IsBad(validation))
             {
-                return new ServiceResult(StatusCodes.BadInvalidArgument,
-                    new LocalizedText("ApplicationUri must be non-empty."));
+                return validation;
             }
 
             m_lock.EnterWriteLock();
@@ -364,10 +367,10 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         public ServiceResult AddEndpoint(NodeId roleId, EndpointType endpoint)
         {
-            if (!EndpointTypeComparer.HasNonDefaultFields(endpoint))
+            ServiceResult validation = ValidateEndpointRule(endpoint);
+            if (ServiceResult.IsBad(validation))
             {
-                return new ServiceResult(StatusCodes.BadInvalidArgument,
-                    new LocalizedText("Endpoint must specify at least one non-default field."));
+                return validation;
             }
 
             m_lock.EnterWriteLock();
@@ -850,6 +853,66 @@ namespace Opc.Ua.Server
             finally
             {
                 m_lock.ExitReadLock();
+            }
+        }
+
+        private static ServiceResult ValidateApplicationRule(string applicationUri)
+        {
+            return RoleRuleUriValidator.IsValidApplicationUri(applicationUri)
+                ? ServiceResult.Good
+                : new ServiceResult(StatusCodes.BadInvalidArgument,
+                    new LocalizedText("ApplicationUri must be a non-empty, well-formed absolute URI."));
+        }
+
+        private static ServiceResult ValidateEndpointRule(EndpointType endpoint)
+        {
+            if (!EndpointTypeComparer.HasNonDefaultFields(endpoint))
+            {
+                return new ServiceResult(StatusCodes.BadInvalidArgument,
+                    new LocalizedText("Endpoint must specify at least one non-default field."));
+            }
+
+            // An empty EndpointUrl is a wildcard (Part 18 §4.4.2); a set one must be a URL.
+            if (!string.IsNullOrEmpty(endpoint.EndpointUrl) &&
+                !RoleRuleUriValidator.IsValidEndpointUrl(endpoint.EndpointUrl))
+            {
+                return new ServiceResult(StatusCodes.BadInvalidArgument,
+                    new LocalizedText("EndpointUrl must be a well-formed endpoint URL with a known scheme and a host."));
+            }
+            return ServiceResult.Good;
+        }
+
+        /// <summary>
+        /// Rejects a configuration with an invalid Applications or Endpoints entry. An empty list
+        /// does not restrict a role, so dropping an entry could grant the role to any application
+        /// or on any endpoint.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">An entry is invalid.</exception>
+        private static void ValidateConfiguredRestrictions(RoleConfigurationOptions options)
+        {
+            foreach (RoleDefinitionOptions role in options.Roles)
+            {
+                if (string.IsNullOrWhiteSpace(role.Name))
+                {
+                    continue;
+                }
+                foreach (string application in role.Applications)
+                {
+                    ThrowIfInvalid(role, $"ApplicationUri '{application}'", ValidateApplicationRule(application));
+                }
+                foreach (EndpointType endpoint in role.Endpoints)
+                {
+                    ThrowIfInvalid(role, $"EndpointUrl '{endpoint?.EndpointUrl}'", ValidateEndpointRule(endpoint!));
+                }
+            }
+
+            static void ThrowIfInvalid(RoleDefinitionOptions role, string entry, ServiceResult result)
+            {
+                if (ServiceResult.IsBad(result))
+                {
+                    throw new InvalidOperationException(
+                        $"Role '{role.Name}' could not be configured: {entry} is invalid: {result}.");
+                }
             }
         }
 

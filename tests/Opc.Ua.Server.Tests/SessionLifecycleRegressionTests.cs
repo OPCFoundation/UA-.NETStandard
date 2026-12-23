@@ -1123,7 +1123,7 @@ namespace Opc.Ua.Server.Tests
                 bool certificateErrorAccepted = false)
             {
                 OperationContext context = CreateContext(RequestType.CreateSession);
-                context.ClientCertificateErrorAccepted = certificateErrorAccepted;
+                context.Execution.ClientCertificateErrorAccepted = certificateErrorAccepted;
                 // The session owns the client certificate once created; a rejected
                 // CreateSession leaves it with the caller.
                 Certificate clientCertificate = m_certificate.AddRef();
@@ -1271,22 +1271,12 @@ namespace Opc.Ua.Server.Tests
                 return inner.RestoreBrowse(continuationPoint);
             }
 
-            public void SaveHistory(OperationContext context, IHistoryContinuationPoint continuationPoint)
-            {
-                inner.SaveHistory(context, continuationPoint);
-            }
-
             public ValueTask SaveHistoryAsync(
                 OperationContext context,
                 IHistoryContinuationPoint continuationPoint,
                 CancellationToken cancellationToken = default)
             {
                 return inner.SaveHistoryAsync(context, continuationPoint, cancellationToken);
-            }
-
-            public IHistoryContinuationPoint? RestoreHistory(OperationContext context, ByteString continuationPoint)
-            {
-                return inner.RestoreHistory(context, continuationPoint);
             }
 
             public bool ReleaseHistory(ByteString continuationPoint)
