@@ -1856,30 +1856,42 @@ namespace Opc.Ua.Server
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                (ServiceResult validationResult, ISession? authorizationSession,
-                    NotificationAuthorization? authorization) = await GetOrAddEventPermissionAsync(
-                    monitoredItem, target, eventTypeId, sourceNodeId, sourceLookup, cancellationToken).ConfigureAwait(false);
-                // An Uncertain verdict is not a denial, so it must not drop the event.
-                if (!ServiceResult.IsBad(validationResult) &&
-                    EventDeliveryEngine.TryAdmit(
+                for (int attempt = 0; ; attempt++)
+                {
+                    (ServiceResult validationResult, ISession? authorizationSession,
+                        NotificationAuthorization? authorization) = await GetOrAddEventPermissionAsync(
+                        monitoredItem, target, eventTypeId, sourceNodeId, sourceLookup, cancellationToken)
+                        .ConfigureAwait(false);
+                    // An Uncertain verdict is not a denial, so it must not drop the event.
+                    if (ServiceResult.IsBad(validationResult))
+                    {
+                        break;
+                    }
+                    if (EventDeliveryEngine.TryAdmit(
                         admission, authorizationSession, authorization,
                         out ISession? admittedSession, out NotificationAuthorization? admittedAuthorization))
-                {
-                    if (MonitoredItemFastPath.TryGetNative(monitoredItem, out EventMonitoredItem? concreteItem))
                     {
-                        concreteItem.QueueEventIfCurrent(
-                            admittedSession,
-                            admittedAuthorization,
-                            target,
-                            key,
-                            evaluation,
-                            admittedGeneration: sourceGeneration);
+                        if (MonitoredItemFastPath.TryGetNative(monitoredItem, out EventMonitoredItem? concreteItem))
+                        {
+                            concreteItem.QueueEventIfCurrent(
+                                admittedSession,
+                                admittedAuthorization,
+                                target,
+                                key,
+                                evaluation,
+                                admittedGeneration: sourceGeneration);
+                        }
+                        // a custom receiver checks no session at insertion: the event authorized
+                        // for one session must not reach the session it moved to meanwhile.
+                        else if (ReferenceEquals(monitoredItem.Session, admittedSession))
+                        {
+                            monitoredItem.QueueEvent(target);
+                        }
+                        break;
                     }
-                    // a custom receiver checks no session at insertion: the event authorized
-                    // for one session must not reach the session it moved to meanwhile.
-                    else if (ReferenceEquals(monitoredItem.Session, admittedSession))
+                    if (!EventDeliveryEngine.CanRevalidate(admission, attempt))
                     {
-                        monitoredItem.QueueEvent(target);
+                        break;
                     }
                 }
             }

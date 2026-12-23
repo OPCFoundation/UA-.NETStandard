@@ -424,6 +424,87 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(harness.AliceEvents.ToArray(), Is.EqualTo(changed ? Array.Empty<string>() : s_registered));
         }
 
+        /// <summary>
+        /// A role change of another session while a subscriber's role check runs marks every
+        /// identity stale, the subscriber's too, so its verdict is no longer current when the
+        /// event is queued. The subscriber, whose own grants did not change, is checked again
+        /// for its refreshed identity and still gets the event.
+        /// </summary>
+        [Test]
+        public async Task RoleChangeOfAnotherSessionDuringTheRoleCheckStillDeliversAsync([Values] bool bound)
+        {
+            await using var harness = new EventHarness(EntryPoint.EventManager);
+            await harness.InitializeAsync().ConfigureAwait(false);
+            harness.RevokeAliceDuringBobsRoleCheck();
+
+            await harness.DeliverThroughCheckingManagerAsync("other-change", bound).ConfigureAwait(false);
+
+            Assert.That(harness.BobEvents.ToArray(), Is.EqualTo(s_otherChange));
+        }
+
+        /// <summary>
+        /// Every transport profile that gives the channel confidentiality lets audit events
+        /// through the notifier, not only HTTPS Binary.
+        /// </summary>
+        [Test]
+        public async Task AuditEventOverEachConfidentialTransportReachesTheNotifierAsync(
+            [Values(
+                Profiles.HttpsBinaryTransport,
+                Profiles.HttpsJsonTransport,
+                Profiles.HttpsOpenApiTransport,
+                Profiles.UaWssTransport,
+                Profiles.UaWssJsonTransport,
+                Profiles.WssOpenApiTransport)] string transportProfileUri,
+            [Values(EntryPoint.Notifier, EntryPoint.EventManager)] EntryPoint entryPoint)
+        {
+            await using var harness = new EventHarness(entryPoint);
+            harness.Auditing = true;
+            harness.UseConfidentialTransport(transportProfileUri);
+            await harness.InitializeAsync().ConfigureAwait(false);
+
+            await harness.DeliverAsync("audit", audit: true).ConfigureAwait(false);
+
+            Assert.That(harness.AliceEvents.ToArray(), Is.EqualTo(s_audit));
+            Assert.That(harness.BobEvents.ToArray(), Is.EqualTo(s_audit));
+        }
+
+        /// <summary>
+        /// A receiver whose notifier cannot be resolved (its handle getter throws) gets no
+        /// event, and the other receivers still get theirs.
+        /// </summary>
+        [Test]
+        public async Task ResolutionFailureOfOneReceiverDoesNotStopTheOthersAsync(
+            [Values(EntryPoint.EventManager, EntryPoint.EventManagerUnbound)] EntryPoint entryPoint)
+        {
+            await using var harness = new EventHarness(entryPoint);
+            await harness.InitializeAsync().ConfigureAwait(false);
+            harness.BreakAliceHandle();
+
+            await harness.DeliverAsync("isolated").ConfigureAwait(false);
+
+            Assert.That(harness.AliceEvents, Is.Empty);
+            Assert.That(harness.BobEvents.ToArray(), Is.EqualTo(s_isolated));
+        }
+
+        /// <summary>
+        /// A cancelled delivery throws even when every receiver is denied by its root
+        /// registrations.
+        /// </summary>
+        [Test]
+        public async Task CancelledDeliveryToDeniedReceiversThrowsAsync()
+        {
+            await using var harness = new EventHarness(EntryPoint.EventManagerUnbound);
+            await harness.InitializeAsync().ConfigureAwait(false);
+            harness.UseIncomparableRootRegistrations();
+
+            Assert.That(
+                async () => await harness.DeliverCancelledAsync("cancelled").ConfigureAwait(false),
+                Throws.InstanceOf<OperationCanceledException>());
+            Assert.That(harness.AliceEvents, Is.Empty);
+        }
+
+        private static readonly string[] s_isolated = ["isolated"];
+        private static readonly string[] s_otherChange = ["other-change"];
         private static readonly string[] s_moved = ["moved"];
         private static readonly string[] s_revoked = ["revoked"];
         private static readonly string[] s_registered = ["registered"];
@@ -565,6 +646,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         {
                             await hook().ConfigureAwait(false);
                         }
+                        if (item.Id == 2 && Interlocked.Exchange(ref m_afterBobRoleCheck, null) is { } bobHook)
+                        {
+                            await bobHook().ConfigureAwait(false);
+                        }
                         return result;
                     });
                 m_monitored = new MonitoredNode2(m_deliveryManager.Object, m_server.Object, Notifier);
@@ -625,12 +710,39 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             /// <summary>
-            /// Gives the modeled channel TLS confidentiality.
+            /// Gives the modeled channel TLS confidentiality through
+            /// <paramref name="transportProfileUri"/>, by default HTTPS Binary.
             /// </summary>
-            public void UseConfidentialTransport()
+            public void UseConfidentialTransport(string transportProfileUri = Profiles.HttpsBinaryTransport)
             {
-                m_channel.EndpointDescription!.EndpointUrl = "https://localhost/event-parity";
-                m_channel.EndpointDescription.TransportProfileUri = Profiles.HttpsBinaryTransport;
+                string scheme = transportProfileUri is Profiles.UaWssTransport or Profiles.UaWssJsonTransport or
+                    Profiles.WssOpenApiTransport ? "wss" : "https";
+                m_channel.EndpointDescription!.EndpointUrl = scheme + "://localhost/event-parity";
+                m_channel.EndpointDescription.TransportProfileUri = transportProfileUri;
+            }
+
+            /// <summary>
+            /// Makes the handle getter of Alice's receivers throw, as a disposed custom
+            /// receiver may.
+            /// </summary>
+            public void BreakAliceHandle()
+            {
+                m_receivers[0].Bound.SetupGet(value => value.ManagerHandle)
+                    .Throws(new ObjectDisposedException("alice-receiver"));
+                m_receivers[0].Unbound.SetupGet(value => value.ManagerHandle)
+                    .Throws(new ObjectDisposedException("alice-receiver"));
+            }
+
+            /// <summary>
+            /// Registers the unbound receivers on two roots with incomparable explicit
+            /// restrictions (SigningRequired and EncryptionRequired), so no registration
+            /// covers both and every receiver is denied.
+            /// </summary>
+            public void UseIncomparableRootRegistrations()
+            {
+                UseMixedRootRegistrations(encryptedDefault: false);
+                m_open!.AccessRestrictions = AccessRestrictionType.SigningRequired;
+                m_condition!.AccessRestrictions = AccessRestrictionType.EncryptionRequired;
             }
 
             /// <summary>
@@ -895,6 +1007,19 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
 
             /// <summary>
+            /// Revokes Alice's role once Bob's next role check has passed, without the Publish
+            /// that reconciles the sessions: every identity is then stale, Bob's included.
+            /// </summary>
+            public void RevokeAliceDuringBobsRoleCheck()
+            {
+                m_afterBobRoleCheck = () =>
+                {
+                    SetAliceRole(false);
+                    return Task.CompletedTask;
+                };
+            }
+
+            /// <summary>
             /// Delivers through the engine with the node manager whose role check can revoke
             /// during the check.
             /// </summary>
@@ -1145,6 +1270,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             private readonly ApplicationConfiguration m_configuration;
             private RefreshNodeManager? m_other;
             private Func<Task>? m_afterAliceRoleCheck;
+            private Func<Task>? m_afterBobRoleCheck;
             private BaseObjectState? m_open;
             private ushort m_dynamicDefault;
             private EntryPoint m_entryPoint;

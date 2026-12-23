@@ -253,6 +253,22 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Whether a good verdict that <see cref="TryAdmit"/> refused, because the
+        /// subscriber's authorization moved after it was computed (a role or identity change of
+        /// any session marks every identity stale), is checked again for the current one. An
+        /// admission bound to a request is final, as are changed root restrictions; the retries
+        /// are bounded so a stream of changes cannot hold the delivery.
+        /// </summary>
+        public static bool CanRevalidate(EventDeliveryAdmission? admission, int attempt)
+        {
+            return attempt < kMaxRevalidations &&
+                admission is not { BindsRequest: true } &&
+                admission?.Roots?.IsCurrent() != false;
+        }
+
+        private const int kMaxRevalidations = 3;
+
+        /// <summary>
         /// Delivers one event to <paramref name="monitoredItems"/> on the caller.
         /// </summary>
         /// <param name="server">
@@ -393,10 +409,37 @@ namespace Opc.Ua.Server
         /// of them has every effective access restriction (namespace defaults included) of the
         /// others: the event is then not delivered rather than checked against the weaker
         /// restrictions. <c>Roots</c> holds the restrictions a registration chosen among
-        /// several roots was chosen by.
+        /// several roots was chosen by. The cancellation token is checked for every item, a
+        /// denied one included, and an item whose resolution fails is denied alone, so the
+        /// other receivers still get the event.
         /// </summary>
         private static async ValueTask<(MonitoredNode2? Notifier, bool Denied, RootRestrictionSnapshot? Roots)>
             ResolveNotifierAsync(
+            IEventMonitoredItem monitoredItem,
+            IAsyncNodeManager? sourceManager,
+            CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                return await ResolveNotifierCoreAsync(monitoredItem, sourceManager, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception error) when (
+                error is not OutOfMemoryException and not StackOverflowException and not AccessViolationException)
+            {
+                // not delivered as unbound either: the item's notifier could not be established.
+                TelemetryExtensions.CreateLogger<EventManager>(null).EventReceiverFailed(error, monitoredItem.Id);
+                return (null, true, null);
+            }
+        }
+
+        private static async ValueTask<(MonitoredNode2? Notifier, bool Denied, RootRestrictionSnapshot? Roots)>
+            ResolveNotifierCoreAsync(
             IEventMonitoredItem monitoredItem,
             IAsyncNodeManager? sourceManager,
             CancellationToken cancellationToken)
@@ -443,39 +486,50 @@ namespace Opc.Ua.Server
                 {
                     return;
                 }
-                ISession? session = monitoredItem.Session;
-                bool currentIdentity = server != null
-                    ? MonitoredReadAuthorization.TryRefreshIdentity(server, session)
-                    : session?.HasStaleIdentity() != true;
-                if (!currentIdentity || IsUnknownSession(session))
-                {
-                    return;
-                }
                 IAsyncNodeManager? owner = nodeManager ?? monitoredItem.NodeManager;
                 if (owner == null)
                 {
                     return;
                 }
-                NotificationAuthorization? authorization = NotificationAuthorization.Capture(session);
-                ServiceResult result = await owner
-                    .ValidateEventRolePermissionsAsync(monitoredItem, e, cancellationToken)
-                    .ConfigureAwait(false);
-                // An Uncertain verdict is not a denial, so it must not drop the event.
-                if (ServiceResult.IsBad(result) ||
-                    !TryAdmit(admission, session, authorization,
+                for (int attempt = 0; ; attempt++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    ISession? session = monitoredItem.Session;
+                    bool currentIdentity = server != null
+                        ? MonitoredReadAuthorization.TryRefreshIdentity(server, session)
+                        : session?.HasStaleIdentity() != true;
+                    if (!currentIdentity || IsUnknownSession(session))
+                    {
+                        return;
+                    }
+                    NotificationAuthorization? authorization = NotificationAuthorization.Capture(session);
+                    ServiceResult result = await owner
+                        .ValidateEventRolePermissionsAsync(monitoredItem, e, cancellationToken)
+                        .ConfigureAwait(false);
+                    // An Uncertain verdict is not a denial, so it must not drop the event.
+                    if (ServiceResult.IsBad(result))
+                    {
+                        return;
+                    }
+                    if (TryAdmit(admission, session, authorization,
                         out ISession? admittedSession, out NotificationAuthorization? admittedAuthorization))
-                {
-                    return;
-                }
-                if (MonitoredItemFastPath.TryGetNative(monitoredItem, out EventMonitoredItem? concreteItem))
-                {
-                    concreteItem.QueueEventIfCurrent(admittedSession, admittedAuthorization, e, null, null);
-                }
-                // a custom receiver checks no session at insertion: the event authorized for
-                // one session must not reach the session it moved to meanwhile.
-                else if (ReferenceEquals(monitoredItem.Session, admittedSession))
-                {
-                    monitoredItem.QueueEvent(e);
+                    {
+                        if (MonitoredItemFastPath.TryGetNative(monitoredItem, out EventMonitoredItem? concreteItem))
+                        {
+                            concreteItem.QueueEventIfCurrent(admittedSession, admittedAuthorization, e, null, null);
+                        }
+                        // a custom receiver checks no session at insertion: the event authorized for
+                        // one session must not reach the session it moved to meanwhile.
+                        else if (ReferenceEquals(monitoredItem.Session, admittedSession))
+                        {
+                            monitoredItem.QueueEvent(e);
+                        }
+                        return;
+                    }
+                    if (!CanRevalidate(admission, attempt))
+                    {
+                        return;
+                    }
                 }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
