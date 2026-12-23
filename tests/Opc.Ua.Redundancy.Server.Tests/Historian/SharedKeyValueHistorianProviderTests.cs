@@ -1348,6 +1348,61 @@ namespace Opc.Ua.Redundancy.Server.Tests.Historian
         }
 
         /// <summary>
+        /// Verifies that a raw read with bounds returns the same values in pages of one value.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task RawReadWithBoundsPagesWithoutLossAsync(bool isForward)
+        {
+            using var store = new StrongTestStore();
+            using AesCbcHmacRecordProtector protector = CreateProtector();
+            await using SharedKeyValueHistorianProvider provider = CreateProvider(
+                store,
+                protector,
+                new TestElection(true));
+            var nodeId = new NodeId("bounds-page-limit", 2);
+            HistorianOperationContext context = CreateOperationContext();
+            await provider.InsertAsync(
+                context,
+                nodeId,
+                [ValueAt(0, 0), ValueAt(2, 2), ValueAt(3, 3), ValueAt(6, 6)],
+                default).ConfigureAwait(false);
+            HistorianRawReadRequest Request(uint pageLimit)
+            {
+                return new HistorianRawReadRequest
+                {
+                    NodeId = nodeId,
+                    StartTime = TimeAt(isForward ? 1 : 5),
+                    EndTime = TimeAt(isForward ? 5 : 1),
+                    ReturnBounds = true,
+                    PageLimit = pageLimit,
+                    IsForward = isForward
+                };
+            }
+
+            var timestamps = new List<DateTimeUtc>();
+            HistorianResumeToken token = default;
+            do
+            {
+                HistorianPage<HistoricalDataValue> page = await provider.ReadRawAsync(
+                    context, Request(1), token, default).ConfigureAwait(false);
+                Assert.That(page.Values, Has.Count.EqualTo(1));
+                timestamps.Add(page.Values[0].Value.SourceTimestamp);
+                token = page.NextToken;
+            }
+            while (!token.IsEmpty);
+            HistorianPage<HistoricalDataValue> whole = await provider.ReadRawAsync(
+                context, Request(0), default, default).ConfigureAwait(false);
+
+            DateTimeUtc[] expected = isForward
+                ? [TimeAt(0), TimeAt(2), TimeAt(3), TimeAt(6)]
+                : [TimeAt(6), TimeAt(3), TimeAt(2), TimeAt(0)];
+            Assert.That(timestamps, Is.EqualTo(expected));
+            Assert.That(whole.Values, Has.Count.EqualTo(expected.Length));
+            Assert.That(whole.IsFinal, Is.True);
+        }
+
+        /// <summary>
         /// Verifies that reverse modified-history reads include the start and exclude the end timestamp.
         /// </summary>
         [Test]
