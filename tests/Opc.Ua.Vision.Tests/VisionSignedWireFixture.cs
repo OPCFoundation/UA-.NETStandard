@@ -76,7 +76,7 @@ namespace Opc.Ua.Vision.Tests
                 }).AddVisionClient();
                 await using ServiceProvider clientServices = services.BuildServiceProvider();
                 var createClient = clientServices.GetRequiredService<Func<CancellationToken, Task<VisionClient>>>();
-                VisionClient client = await createClient(ct).ConfigureAwait(false);
+                VisionClient client = await ConnectWhenListeningAsync(createClient, ct).ConfigureAwait(false);
                 await using var session = (ManagedSession)client.Session;
                 Assert.That(session.ConfiguredEndpoint.Description.SecurityMode,
                     Is.EqualTo(MessageSecurityMode.SignAndEncrypt));
@@ -111,6 +111,26 @@ namespace Opc.Ua.Vision.Tests
             int index = session.NamespaceUris.GetIndex("http://opcfoundation.org/UA/Vision/");
             Assert.That(index, Is.GreaterThan(0));
             return checked((ushort)index);
+        }
+
+        private static async Task<VisionClient> ConnectWhenListeningAsync(
+            Func<CancellationToken, Task<VisionClient>> createClient,
+            CancellationToken ct)
+        {
+            // Generic Host starts the OPC UA background service before its listener is ready.
+            const int attempts = 30;
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    return await createClient(ct).ConfigureAwait(false);
+                }
+                catch (ServiceResultException ex) when (attempt < attempts &&
+                    ex.StatusCode == StatusCodes.BadNotConnected)
+                {
+                    await Task.Delay(250, ct).ConfigureAwait(false);
+                }
+            }
         }
     }
 }
