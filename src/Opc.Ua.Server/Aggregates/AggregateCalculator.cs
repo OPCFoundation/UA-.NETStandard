@@ -2126,6 +2126,18 @@ namespace Opc.Ua.Server
         private bool m_nonNumericData;
         private DateTimeUtc m_startOfData;
         private DateTimeUtc m_endOfData;
+
+        /// <summary>
+        /// The timestamp of the earliest raw value that was accepted; the maximum time if there is
+        /// none, for example because only placeholders were queued.
+        /// </summary>
+        internal DateTimeUtc StartOfData =>
+            m_startOfData == DateTimeUtc.MinValue ? DateTimeUtc.MaxValue : m_startOfData;
+
+        /// <summary>
+        /// The timestamp of the latest raw value that was accepted; the minimum time if there is none.
+        /// </summary>
+        internal DateTimeUtc EndOfData => m_endOfData;
     }
 
     /// <summary>
