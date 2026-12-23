@@ -2361,7 +2361,7 @@ namespace Opc.Ua
 
             ExtensionObject BindBody(ExtensionObject raw)
             {
-                return policy == null ? raw : new ExtensionObject(new RetainedExtensionObjectBody(
+                return policy == null ? raw : ExtensionObject.FromRetainedBody(new RetainedExtensionObjectBody(
                     raw, policy, this, m_nestingLevel, m_namespaceMappings, m_serverMappings));
             }
         }

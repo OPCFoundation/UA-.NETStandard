@@ -57,14 +57,6 @@ namespace Opc.Ua
             m_rawBody = body;
         }
 
-        /// <summary>
-        /// Keeps the wire identity separate from a subsequent WithTypeId override.
-        /// </summary>
-        internal ExtensionObject(RetainedExtensionObjectBody body)
-            : this(body.Raw.TypeId, body)
-        {
-        }
-
         private ExtensionObject(ExpandedNodeId typeId, RetainedExtensionObjectBody body)
         {
             TypeId = typeId;
@@ -756,6 +748,15 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Keeps the original wire identity without introducing a constructor overload
+        /// that would capture calls to <c>new ExtensionObject(null)</c>.
+        /// </summary>
+        internal static ExtensionObject FromRetainedBody(RetainedExtensionObjectBody body)
+        {
+            return new ExtensionObject(body.Raw.TypeId, body);
+        }
+
+        /// <summary>
         /// Binds a previously unbound opaque body. A caller-supplied byte slice may
         /// outlive its backing store; decoder-owned buffers are bound at the read site.
         /// </summary>
@@ -766,7 +767,7 @@ namespace Opc.Ua
                 return this;
             }
             ExtensionObject raw = m_rawBody is ByteString bytes ? new ExtensionObject(TypeId, bytes.Copy()) : this;
-            return new ExtensionObject(new RetainedExtensionObjectBody(raw, policy));
+            return FromRetainedBody(new RetainedExtensionObjectBody(raw, policy));
         }
 
         /// <summary>

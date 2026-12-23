@@ -2120,7 +2120,7 @@ namespace Opc.Ua
             }
             m_binaryBodyRecoveries ??= new DecoderRecoveries();
             m_binaryBodyRecoveries.RaiseEncodeableLimit(BinaryDecoder.GetEncodeableLimit(Context, m_inputLength));
-            return new ExtensionObject(new RetainedExtensionObjectBody(
+            return ExtensionObject.FromRetainedBody(new RetainedExtensionObjectBody(
                 raw, policy, this, NestingLevel, m_namespaceMappings, m_serverMappings,
                 m_binaryBodyRecoveries, m_options));
         }

@@ -1534,7 +1534,7 @@ namespace Opc.Ua
                     }
                     extension = new ExtensionObject(extension.TypeId, xml);
                 }
-                return new ExtensionObject(new RetainedExtensionObjectBody(
+                return ExtensionObject.FromRetainedBody(new RetainedExtensionObjectBody(
                     extension, policy, this, m_nestingLevel, m_namespaceMappings, m_serverMappings,
                     ShareEncodeableCount()));
             }
