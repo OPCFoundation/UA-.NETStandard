@@ -100,6 +100,9 @@ namespace Opc.Ua.Vision.Server
     /// <summary>
     /// Input to <see cref="IVisionMediaProvider.GetStreamAsync"/>.
     /// </summary>
+    /// <param name="Endpoint">The eligible stream endpoint selected by the server, never null.</param>
+    /// <param name="ProfileName">The requested profile, or empty for that endpoint's default.</param>
+    /// <param name="PreferredProtocol">The selected endpoint's protocol, including any server-selected fallback.</param>
     public readonly record struct VisionStreamRequest(
         NodeId Endpoint,
         string ProfileName,
@@ -108,6 +111,11 @@ namespace Opc.Ua.Vision.Server
     /// <summary>
     /// Result of <see cref="IVisionMediaProvider.GetStreamAsync"/>.
     /// </summary>
+    /// <param name="ServiceResult">The provider's result.</param>
+    /// <param name="Session">The granted session for the selected protocol.</param>
+    /// <param name="EndpointOut">
+    /// The request endpoint, or a null NodeId to use the endpoint already selected by the server.
+    /// </param>
     public sealed record VisionStreamLease(
         ServiceResult ServiceResult,
         VisionStreamSessionDataType Session,

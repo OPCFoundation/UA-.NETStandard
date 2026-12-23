@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -49,7 +50,7 @@ namespace Opc.Ua.Vision.Server
         private GetStreamEndpointMethodStateMethodCallHandler CreateGetStreamEndpointHandler(NodeId sensorNodeId)
         {
             return (context, method, objectId, endpoint, profileName, protocol) =>
-                DispatchGetStreamEndpointAsync(sensorNodeId, endpoint, profileName, protocol, context.CancellationToken);
+                DispatchGetStreamEndpointAsync(sensorNodeId, endpoint, profileName, protocol, context);
         }
 
         private async ValueTask<GetStreamEndpointMethodStateResult> DispatchGetStreamEndpointAsync(
@@ -57,10 +58,14 @@ namespace Opc.Ua.Vision.Server
             NodeId endpoint,
             string profileName,
             VisionStreamProtocolEnum protocol,
-            CancellationToken cancellationToken)
+            NodeCallbackContext context)
         {
-            IVisionMediaProvider? provider = ResolveMediaProvider(sensorNodeId);
-            if (provider == null)
+            if (!IsOutOfBand(protocol))
+            {
+                return new GetStreamEndpointMethodStateResult { ServiceResult = StatusCodes.BadNotSupported };
+            }
+            if (!m_registry.TryGetSensor(sensorNodeId, out SensorRegistration? sensor) ||
+                sensor?.MediaProvider is not { } provider)
             {
                 m_logger.MediaProviderMissing(sensorNodeId);
                 return new GetStreamEndpointMethodStateResult
@@ -68,16 +73,45 @@ namespace Opc.Ua.Vision.Server
                     ServiceResult = StatusCodes.BadNotSupported
                 };
             }
+            (StreamEndpointState? selected, StatusCode status) = SelectEndpoint(
+                sensor.StreamEndpoints,
+                endpoint,
+                sensor.Sensor.Media?.PreferredStreamEndpoint?.Value ?? NodeId.Null,
+                stream => stream.StreamProtocol?.Value is { } offered && IsOutOfBand(offered)
+                    ? offered == protocol ? 0 : 1
+                    : -1,
+                context.SystemContext.NamespaceUris);
+            if (selected?.StreamProtocol?.Value is not { } selectedProtocol)
+            {
+                return new GetStreamEndpointMethodStateResult { ServiceResult = status };
+            }
             try
             {
                 VisionStreamLease lease = await provider.GetStreamAsync(
-                    new VisionStreamRequest(endpoint, profileName, protocol),
-                    cancellationToken).ConfigureAwait(false);
+                    new VisionStreamRequest(selected.NodeId, profileName, selectedProtocol),
+                    context.CancellationToken).ConfigureAwait(false);
+                if (ServiceResult.IsGood(lease.ServiceResult) &&
+                    ((!lease.EndpointOut.IsNull && lease.EndpointOut != selected.NodeId) ||
+                     lease.Session.Protocol != selectedProtocol))
+                {
+                    if (!lease.Session.SessionToken.IsEmpty)
+                    {
+                        ServiceResult cleanup = await provider.ReleaseStreamAsync(
+                            lease.Session.SessionToken, CancellationToken.None).ConfigureAwait(false);
+                        if (ServiceResult.IsBad(cleanup))
+                        {
+                            throw ServiceResultException.Create(
+                                cleanup.StatusCode, "The provider could not release a mismatched stream lease.");
+                        }
+                    }
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadInternalError, "The provider did not lease the selected endpoint and protocol.");
+                }
                 return new GetStreamEndpointMethodStateResult
                 {
                     ServiceResult = lease.ServiceResult,
                     Session = lease.Session,
-                    SelectedEndpoint = lease.EndpointOut
+                    SelectedEndpoint = ServiceResult.IsGood(lease.ServiceResult) ? selected.NodeId : NodeId.Null
                 };
             }
             catch (System.OperationCanceledException)
@@ -245,7 +279,12 @@ namespace Opc.Ua.Vision.Server
                     };
                 }
                 (ClipEndpointState? clipEndpoint, StatusCode status) =
-                    SelectClipEndpoint(sensor, endpoint, format, context.SystemContext.NamespaceUris);
+                    SelectEndpoint(
+                        sensor.ClipEndpoints,
+                        endpoint,
+                        sensor.Sensor.Media?.PreferredClipEndpoint?.Value ?? NodeId.Null,
+                        clip => clip.ClipFormat?.Value == format ? 0 : -1,
+                        context.SystemContext.NamespaceUris);
                 if (clipEndpoint == null)
                 {
                     return new GetClipMethodStateResult { ServiceResult = status };
@@ -617,37 +656,42 @@ namespace Opc.Ua.Vision.Server
                 : null;
         }
 
-        private static (ClipEndpointState? Endpoint, StatusCode Status) SelectClipEndpoint(
-            SensorRegistration sensor,
-            NodeId requested,
-            VisionClipFormatEnum format,
-            NamespaceTable namespaceUris)
+        private static bool IsOutOfBand(VisionStreamProtocolEnum protocol)
         {
-            NodeId preferred = sensor.Sensor.Media?.PreferredClipEndpoint?.Value ?? NodeId.Null;
-            ClipEndpointState? selected = null;
-            for (int ii = 0; ii < sensor.ClipEndpoints.Count; ii++)
+            return (uint)protocol <= (uint)VisionStreamProtocolEnum.Other;
+        }
+
+        private static (TEndpoint? Endpoint, StatusCode Status) SelectEndpoint<TEndpoint>(
+            IReadOnlyList<TEndpoint> endpoints,
+            NodeId requested,
+            NodeId preferred,
+            Func<TEndpoint, int> protocolRank,
+            NamespaceTable namespaceUris)
+            where TEndpoint : MediaEndpointState
+        {
+            TEndpoint? selected = null;
+            int selectedRank = int.MaxValue;
+            for (int ii = 0; ii < endpoints.Count; ii++)
             {
-                ClipEndpointState clip = sensor.ClipEndpoints[ii];
-                bool eligible = !string.IsNullOrEmpty(clip.EndpointUri?.Value) && clip.ClipFormat?.Value == format;
+                TEndpoint candidate = endpoints[ii];
+                int rank = string.IsNullOrEmpty(candidate.EndpointUri?.Value) ? -1 : protocolRank(candidate);
                 if (!requested.IsNull)
                 {
-                    if (clip.NodeId == requested)
+                    if (candidate.NodeId == requested)
                     {
-                        return eligible ? (clip, StatusCodes.Good) : (null, StatusCodes.BadNotSupported);
+                        return rank == 0 ? (candidate, StatusCodes.Good) : (null, StatusCodes.BadNotSupported);
                     }
                     continue;
                 }
-                if (!eligible)
+                if (rank < 0 || rank > selectedRank)
                 {
                     continue;
                 }
-                if (clip.NodeId == preferred)
+                if (selected == null || rank < selectedRank || candidate.NodeId == preferred ||
+                    (selected.NodeId != preferred && CompareEndpoints(candidate, selected, namespaceUris) < 0))
                 {
-                    return (clip, StatusCodes.Good);
-                }
-                if (selected == null || CompareEndpoints(clip, selected, namespaceUris) < 0)
-                {
-                    selected = clip;
+                    selected = candidate;
+                    selectedRank = rank;
                 }
             }
             return selected != null
@@ -656,7 +700,7 @@ namespace Opc.Ua.Vision.Server
         }
 
         private static int CompareEndpoints(
-            ClipEndpointState left, ClipEndpointState right, NamespaceTable namespaceUris)
+            MediaEndpointState left, MediaEndpointState right, NamespaceTable namespaceUris)
         {
             WotCodePointComparer comparer = WotCodePointComparer.Instance;
             int order = comparer.Compare(namespaceUris.GetString(left.BrowseName.NamespaceIndex),
