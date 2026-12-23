@@ -120,7 +120,9 @@ namespace Opc.Ua.Subscriptions.Classic.Tests
             await Task.Delay(1500, ct).ConfigureAwait(false);
             Assert.That(session.OutstandingRequestCount, Is.GreaterThan(0));
 
-            StatusCode result = await session.CloseAsync(true, ct).ConfigureAwait(false);
+            // Keep the channel: closing it also disposes the session, and a Publish that completes
+            // after that is dropped without a log entry.
+            StatusCode result = await session.CloseAsync(closeChannel: false, ct).ConfigureAwait(false);
 
             Assert.That(result, Is.EqualTo(StatusCodes.Good));
             string? category = typeof(ClassicSubscriptionEngine).FullName;
