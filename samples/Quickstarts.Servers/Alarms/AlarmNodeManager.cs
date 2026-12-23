@@ -695,7 +695,7 @@ namespace Alarms
                                 string identifier = reference.TargetId.ToString();
                                 if (m_alarms.TryGetValue(identifier, out AlarmHolder? holder))
                                 {
-                                    holder.Update(updated);
+                                    holder.Update(updated, controller.Source.Timestamp);
                                 }
                             }
                         }
@@ -759,7 +759,7 @@ namespace Alarms
                             holder.SetBranching(false);
                             holder.Start(seconds);
                             bool updated = holder.Controller.Update(SystemContext);
-                            holder.Update(updated);
+                            holder.Update(updated, sourceController.Source.Timestamp);
                         }
                     }
                 }
@@ -813,7 +813,7 @@ namespace Alarms
                             holder.SetBranching(true);
                             holder.Start(seconds);
                             bool updated = holder.Controller.Update(SystemContext);
-                            holder.Update(updated);
+                            holder.Update(updated, sourceController.Source.Timestamp);
                         }
                     }
                 }
