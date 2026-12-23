@@ -30,8 +30,10 @@ public sealed class OpenUsdCompanionProviderTests
         session.Browses[Opc.Ua.ObjectIds.Server] =
             [session.Reference(facility, "OpenUSD", Opc.Ua.ObjectTypeIds.BaseObjectType)];
         session.Browses[facility] = [session.Reference(registry, "Representations", Opc.Ua.ObjectTypeIds.FolderType)];
+        var representationType =
+            new NodeId(Opc.Ua.OpenUsd.ObjectTypes.OpenUsdRepresentationType, session.NamespaceIndex);
         session.Browses[registry] =
-            [session.Reference(s_representation, "Robot", new NodeId(1003, session.NamespaceIndex))];
+            [session.Reference(s_representation, "Robot", representationType)];
         session.AddValue(s_representation, "PrimPath", Variant.From("/World/Robot"));
         session.Values[(s_representation, Attributes.BrowseName)] =
             new DataValue(Variant.From(new QualifiedName("Robot")));
