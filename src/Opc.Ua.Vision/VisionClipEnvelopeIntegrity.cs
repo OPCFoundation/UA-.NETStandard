@@ -19,7 +19,7 @@ namespace Opc.Ua.Vision
         {
             VisionImageReferenceDataType image = envelope.Image;
             ByteString bytes = envelope.Bytes;
-            if (string.IsNullOrEmpty(image.AcquisitionId) || image.Digest.IsEmpty ||
+            if (image == null || string.IsNullOrEmpty(image.AcquisitionId) || image.Digest.IsEmpty ||
                 bytes.IsEmpty || image.SizeBytes != bytes.Length)
             {
                 return false;
