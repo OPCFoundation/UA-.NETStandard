@@ -1877,14 +1877,15 @@ update is applied **atomically**.
 
 When the next step is unreleased, the mission reports `WaitingForRelease` (Part 10 `Running`)
 without creating an operation for that step. An accepted update that releases the next step lets
-the mission submit it for execution. The server validates replacement steps before advancing the
-revision. A refused update leaves the original horizon and revision intact, so a client can correct
-the update and retry the same revision.
+the mission submit it for execution. `Status` and `Operation` report server observations; the server
+ignores values supplied for those fields on submission and update. The server validates replacement
+steps before advancing the revision. A refused update leaves the original horizon and revision
+intact, so a client can correct the update and retry the same revision.
 
-`HostedMissionRejectsInvalidHorizonBeforeReleasingIt` verifies the invalid-step refusal and
-revision preservation over a real Session. It also checks that a waiting mission remains the
-controller's sole `ActiveMission` and that a valid release continues without `Resume`. This is
-partial evidence for `CTT-RI-Mission-Horizon-05`, `-11`, and `-14`: it does not exercise the
+`HostedMissionRejectsInvalidHorizonBeforeReleasingIt` verifies the server-owned step observations,
+invalid-step refusal and revision preservation over a real Session. It also checks that a waiting
+mission remains the controller's sole `ActiveMission` and that a valid release continues without
+`Resume`. This is partial evidence for `CTT-RI-Mission-Horizon-05`, `-11`, and `-14`: it does not exercise the
 paused run or independently read Part 10 state and the `ActiveMissions` array.
 
 The generated `UpdateMission` method takes the complete proposed `Transitions` array.

@@ -917,6 +917,10 @@ namespace Opc.Ua.RobotIntent.Server
                 }
 
                 mission.Transitions = transitions;
+                for (int ii = 0; ii < mission.Steps.Count; ii++)
+                {
+                    MissionRules.SetStatus(mission.Steps, ii, ExecutionStateEnum.Accepted, NodeId.Null);
+                }
                 var entry = new MissionEntry(id, mission, Interlocked.Increment(ref m_nextId));
                 m_missions[id] = entry;
                 CreateMissionNode(context, entry);

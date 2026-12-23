@@ -171,7 +171,9 @@ namespace Opc.Ua.Robotics.Tests
                 {
                     StepId = "pending",
                     SequenceId = 2,
-                    Intent = new WaitIntentDataType { Duration = 1.0 }
+                    Intent = new WaitIntentDataType { Duration = 1.0 },
+                    Status = ExecutionStateEnum.Succeeded,
+                    Operation = new NodeId("client-supplied-operation", 0)
                 }
             ];
             MissionSubmissionResult admission = await controller.SubmitMissionAsync(mission).ConfigureAwait(false);
@@ -187,6 +189,7 @@ namespace Opc.Ua.Robotics.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(waiting.Mission.Steps[1].Operation.IsNull, Is.True);
+                Assert.That(waiting.Mission.Steps[1].Status, Is.EqualTo(ExecutionStateEnum.Accepted));
                 Assert.That(waiting.CurrentStepId, Is.Empty);
                 Assert.That(waitingController.ActiveMission.Available, Is.True);
                 Assert.That(waitingController.ActiveMission.Value, Is.EqualTo(admission.Operation));
