@@ -408,7 +408,6 @@ namespace Opc.Ua.Gds.Tests
         [TestCase("CN=CTT,")]
         [TestCase("CN=CTT/")]
         [TestCase("CN=CTT;")]
-        [TestCase("CN=CTT+")]
         [TestCase("CN=CTT/OU")]
         [TestCase("CN=Acme, Inc./")]
         [TestCase("CN=Acme, Inc./OU")]
@@ -448,6 +447,12 @@ namespace Opc.Ua.Gds.Tests
         [TestCase("CN=CTT,O", "CN=\"CTT,O\"", "O=OPC Foundation")]
         [TestCase("CN=\"Acme/Inc.\"", "CN=\"Acme/Inc.\"", "O=OPC Foundation")]
         [TestCase("CN=Acme, Inc./O=Example", "CN=\"Acme, Inc.\"", "O=Example")]
+        [TestCase("CN=C++ Controller", "CN=C++ Controller", "O=OPC Foundation")]
+        [TestCase("CN=\"CTT+\"", "CN=CTT+", "O=OPC Foundation")]
+        [TestCase("CN=C++ Controller/O=Example", "CN=C++ Controller", "O=Example")]
+        [TestCase("CN=Acme; West", "CN=Acme; West", "O=OPC Foundation")]
+        [TestCase("CN=\"Acme; West\",O=Example", "CN=Acme; West", "O=Example")]
+        [TestCase("CN=Acme, Inc.; West/O=Example", "CN=\"Acme, Inc.; West\"", "O=Example")]
         public async Task StartNewKeyPairRequestKeepsSeparatorsInTheCommonNameAsync(
             string subject, string commonName, string organization)
         {

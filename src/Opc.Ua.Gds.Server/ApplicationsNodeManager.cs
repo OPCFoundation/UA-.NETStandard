@@ -1984,21 +1984,21 @@ namespace Opc.Ua.Gds.Server
 
         /// <summary>
         /// Quotes the value of a subject name with a single field, such as
-        /// "CN=Acme, Inc.". OPC 10000-12 §7.9.4 separates fields by "/", so the
-        /// commas belong to the value, but the parser would take them for
-        /// delimiters. A name with an empty part between its commas, such as
-        /// "CN=A,", or with another delimiter, such as "CN=A, B/", is returned
-        /// unchanged and rejected as malformed.
+        /// "CN=Acme, Inc.". OPC 10000-12 §7.9.4 separates fields by "/", so any
+        /// other delimiter belongs to the value, but the parser would split at
+        /// it. A name with a "/", such as "CN=A, B/", or with an empty part next
+        /// to a "," or ";", such as "CN=A,", is returned unchanged and rejected
+        /// as malformed.
         /// </summary>
         private static string QuoteSingleFieldValue(string subjectName)
         {
             string[] parts = subjectName.Split('=');
-            if (parts.Length != 2 || parts[1].IndexOfAny(s_quoteOrDelimiter) >= 0)
+            if (parts.Length != 2 || parts[1].IndexOfAny(s_quoteOrFieldDelimiter) >= 0)
             {
                 return subjectName;
             }
 
-            foreach (string part in parts[1].Split(','))
+            foreach (string part in parts[1].Split(',', ';'))
             {
                 if (string.IsNullOrWhiteSpace(part))
                 {
@@ -2079,9 +2079,9 @@ namespace Opc.Ua.Gds.Server
                     continue;
                 }
 
-                // any delimiter starts another field, which has no value in a
-                // name with a single "="
-                if (ch == delimiter || (singleField && (ch is '/' or ';' or '+')))
+                // a delimiter that QuoteSingleFieldValue left unquoted in a name
+                // with a single "=" starts another field, which has no value
+                if (ch == delimiter || (singleField && (ch is '/' or ';')))
                 {
                     if (!hasValue)
                     {
@@ -2182,7 +2182,17 @@ namespace Opc.Ua.Gds.Server
                     field.StartsWith("DC=", StringComparison.Ordinal) ||
                     field.StartsWith("O=", StringComparison.Ordinal);
 
-                builder.Append(field);
+                // the parser removes the quotes from a value with a "+" or ";",
+                // which X.500 encoding would then take for delimiters.
+                int value = field.AsSpan().IndexOf('=') + 1;
+                if (field.IndexOfAny(s_plusOrSemicolon, value) >= 0 && field[value] != '"')
+                {
+                    builder.Append(field, 0, value).Append('"').Append(field, value, field.Length - value).Append('"');
+                }
+                else
+                {
+                    builder.Append(field);
+                }
             }
 
             if (!contextFound &&
@@ -3815,7 +3825,8 @@ namespace Opc.Ua.Gds.Server
         private Dictionary<NodeId, string> m_certTypeMap = [];
         private IKeyCredentialRequestStore? m_keyCredentialStore;
         private static readonly Dictionary<NodeId, string> s_certificateTypeMap = CreateCertificateTypeMap();
-        private static readonly char[] s_quoteOrDelimiter = ['"', '/', ';', '+'];
+        private static readonly char[] s_quoteOrFieldDelimiter = ['"', '/'];
+        private static readonly char[] s_plusOrSemicolon = ['+', ';'];
 
         /// <summary>
         /// Gets or sets the key-credential request store used by
