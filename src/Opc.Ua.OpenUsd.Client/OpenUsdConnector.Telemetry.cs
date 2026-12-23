@@ -4,6 +4,7 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using Opc.Ua.Client;
 
 namespace Opc.Ua.OpenUsd.Client
 {
@@ -26,7 +27,7 @@ namespace Opc.Ua.OpenUsd.Client
             RelativePath? browsePath = null;
             string? semanticId = null;
             if ((!direct.IsNull && (!IsScalarOfType(direct, BuiltInType.NodeId) || !direct.TryGetValue(out node))) ||
-                (!path.IsNull && !path.TryGetStructure(m_session.MessageContext, out browsePath)) ||
+                (!path.IsNull && !path.TryGetStructure<RelativePath>(m_session.MessageContext, out browsePath)) ||
                 (!semantic.IsNull && (!IsScalarOfType(semantic, BuiltInType.String) ||
                     !semantic.TryGetValue(out semanticId))))
             {
@@ -156,7 +157,7 @@ namespace Opc.Ua.OpenUsd.Client
             {
                 return null;
             }
-            return value.TryGetStructure(m_session.MessageContext, out EUInformation? unit) ? unit :
+            return value.TryGetStructure<EUInformation>(m_session.MessageContext, out EUInformation? unit) ? unit :
                 throw new ServiceResultException(StatusCodes.BadTypeMismatch, "A telemetry unit is not scalar.");
         }
 
