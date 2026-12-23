@@ -18,6 +18,8 @@ The model path never owns the production verdict. The agent captures a fixture
 image, measures characteristics, routes the measurements through the AI
 companion deployment's `Invoke` method for provenance, and then applies the
 recipe rule locally before touching job control.
+For a fixture selected by `ResultId`, the agent leaves the `GetClip` timestamp
+unspecified; the server rejects requests that provide both selectors.
 
 ```mermaid
 flowchart TD

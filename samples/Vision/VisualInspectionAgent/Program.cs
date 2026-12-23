@@ -215,7 +215,7 @@ namespace Vision.VisualInspectionAgent
             VisionClipResult clip = await cell.Media.GetClipAsync(
                 cell.ClipEndpoint,
                 fixture,
-                DateTimeUtc.From(DateTime.UnixEpoch),
+                DateTimeUtc.MinValue,
                 VisionClipFormatEnum.Png,
                 requestInline: true,
                 cancellationToken).ConfigureAwait(false);
