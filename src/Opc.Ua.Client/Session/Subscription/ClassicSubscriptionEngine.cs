@@ -2446,7 +2446,7 @@ namespace Opc.Ua.Client
             this ILogger logger,
             uint requestHandle,
             StatusCode statusCode,
-            NodeId? sessionId);
+            NodeId sessionId);
     }
 
 }
