@@ -312,6 +312,60 @@ namespace Opc.Ua.Server.Tests
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
         }
 
+        /// <summary>
+        /// Node metadata of a caller can hold the live entries of a node. The identity of the application
+        /// takes Browse from the role permissions and adds it to the user role permissions: neither state
+        /// grants Browse.
+        /// </summary>
+        [Test]
+        public async Task RoleCheckDoesNotMixAliasedMetadataTheIdentityChangesAsync(
+            [Values(0, 20)] int otherEntries,
+            [Values] bool namespaceDefaults)
+        {
+            await using BrowseSetup setup = await CreateBrowseSetupAsync().ConfigureAwait(false);
+            RolePermissionType[] roles = CreateEntries(PermissionType.Browse);
+            RolePermissionType[] userRoles = CreateEntries(PermissionType.Read);
+            var metadata = new NodeMetadata(null, new NodeId("Target", 2));
+            if (namespaceDefaults)
+            {
+                metadata.DefaultRolePermissions = roles;
+                metadata.DefaultUserRolePermissions = userRoles;
+            }
+            else
+            {
+                metadata.RolePermissions = roles;
+                metadata.UserRolePermissions = userRoles;
+            }
+            setup.ApplicationIdentity = true;
+            using OperationContext context = setup.CreateContext();
+            int lookups = 0;
+            setup.RolesRequested = () =>
+            {
+                lookups++;
+                metadata.RolePermissions = Roles(s_browserRoleId, PermissionType.Read);
+                userRoles[^1].Permissions = (uint)PermissionType.Browse;
+            };
+
+            ServiceResult result = NodeManagerRequestValidation.ValidateRolePermissions(
+                context, metadata, PermissionType.Browse);
+
+            Assert.That(lookups, Is.GreaterThan(0));
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+
+            RolePermissionType[] CreateEntries(PermissionType permissions)
+            {
+                return
+                [
+                    .. Enumerable.Range(1, otherEntries).Select(id => new RolePermissionType
+                    {
+                        RoleId = new NodeId((uint)id, 7),
+                        Permissions = (uint)PermissionType.Browse
+                    }),
+                    new RolePermissionType { RoleId = s_browserRoleId, Permissions = (uint)permissions }
+                ];
+            }
+        }
+
 #if NET6_0_OR_GREATER
         /// <summary>
         /// A check that runs no code of the application does not copy the permissions of the node.
@@ -588,10 +642,13 @@ namespace Opc.Ua.Server.Tests
 
         /// <summary>
         /// Compares the role check with the definition it implements, for random role lists with roles
-        /// named more than once and with either list missing. Long lists and many roles use a lookup.
+        /// named more than once and with either list missing. Long lists with many roles, and identities of
+        /// the application, use a lookup.
         /// </summary>
         [Test]
-        public void RoleCheckCombinesEntriesPerRoleAndIntersectsUserPermissions([Values] bool longLists)
+        public void RoleCheckCombinesEntriesPerRoleAndIntersectsUserPermissions(
+            [Values] bool longLists,
+            [Values] bool applicationIdentity)
         {
             NodeId[] roles = Enumerable.Range(1, longLists ? 24 : 4).Select(id => new NodeId((uint)id)).ToArray();
             var random = new Random(4779);
@@ -606,7 +663,13 @@ namespace Opc.Ua.Server.Tests
                 var identity = new Mock<IUserIdentity>();
                 identity.Setup(value => value.GrantedRoleIds).Returns(userRoles);
                 using var context = new OperationContext(
-                    new RequestHeader(), null, RequestType.Browse, RequestLifetime.None, identity.Object);
+                    new RequestHeader(),
+                    null,
+                    RequestType.Browse,
+                    RequestLifetime.None,
+                    applicationIdentity
+                        ? identity.Object
+                        : new RoleBasedIdentity(identity.Object, [], new NamespaceTable()));
 
                 bool expected = rolePermissions.IsEmpty && userRolePermissions.IsEmpty;
                 if (!expected)

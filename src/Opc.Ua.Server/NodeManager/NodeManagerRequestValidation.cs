@@ -473,7 +473,19 @@ namespace Opc.Ua.Server
                     context, nodeMetadata.NodeId, serverDefault, requestedPermission, logger, describeDenial);
             }
 
-            ArrayOf<NodeId> currentRoleIds = context?.UserIdentity?.GrantedRoleIds ?? default;
+            // the lists can be live entries of a node: an identity of the application may change them
+            // when it is asked for its roles, so both are taken before that.
+            IUserIdentity? identity = context?.UserIdentity;
+            Dictionary<NodeId, PermissionType>? roleLookup = null;
+            Dictionary<NodeId, PermissionType>? userRoleLookup = null;
+            bool storedRoles = HasStoredRoles(identity);
+            if (!storedRoles)
+            {
+                roleLookup = GroupByRole(rolePermissions);
+                userRoleLookup = GroupByRole(userRolePermissions);
+            }
+
+            ArrayOf<NodeId> currentRoleIds = identity?.GrantedRoleIds ?? default;
             if (currentRoleIds.IsEmpty)
             {
                 logger?.CurrentUserHasNoGrantedRole();
@@ -484,12 +496,11 @@ namespace Opc.Ua.Server
 
             // the usual few entries or roles are compared directly; otherwise every role would scan
             // long lists again.
-            Dictionary<NodeId, PermissionType>? roleLookup = null;
-            Dictionary<NodeId, PermissionType>? userRoleLookup = null;
-            if (currentRoleIds.Count > kMaxScanningRoles)
+            if (storedRoles && currentRoleIds.Count > kMaxScanningRoles)
             {
-                roleLookup = GroupByRole(rolePermissions);
-                userRoleLookup = GroupByRole(userRolePermissions);
+                roleLookup = rolePermissions.Count > kMaxScannedEntries ? GroupByRole(rolePermissions) : null;
+                userRoleLookup = userRolePermissions.Count > kMaxScannedEntries
+                    ? GroupByRole(userRolePermissions) : null;
             }
 
             PermissionType userActualPermissions = PermissionType.None;
@@ -585,15 +596,23 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Combines the entries of each role, or returns null for a list short enough to scan.
+        /// Whether the roles of an identity are stored values. An identity type of the application can
+        /// run any code when it is asked for them.
         /// </summary>
-        private static Dictionary<NodeId, PermissionType>? GroupByRole(ArrayOf<RolePermissionType> entries)
+        internal static bool HasStoredRoles(IUserIdentity? identity)
         {
-            if (entries.Count <= kMaxScannedEntries)
-            {
-                return null;
-            }
+            Type? type = identity?.GetType();
+            return type == null ||
+                type == typeof(RoleBasedIdentity) ||
+                type == typeof(SystemConfigurationIdentity) ||
+                type == typeof(UserIdentity);
+        }
 
+        /// <summary>
+        /// Combines the entries of each role.
+        /// </summary>
+        private static Dictionary<NodeId, PermissionType> GroupByRole(ArrayOf<RolePermissionType> entries)
+        {
             var lookup = new Dictionary<NodeId, PermissionType>(entries.Count);
             foreach (RolePermissionType entry in entries.Span)
             {

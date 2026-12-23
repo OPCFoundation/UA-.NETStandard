@@ -12932,7 +12932,7 @@ namespace Opc.Ua.Server
                 // lookup of the defaults or an identity of the application could change them meanwhile.
                 NamespaceDefaultPermissions remembered = permissionDefaults ?? default;
                 if (CanTakePermissionsWithoutRead(target, permissionDefaults.HasValue) &&
-                    HasStoredRoles(context.UserIdentity) &&
+                    NodeManagerRequestValidation.HasStoredRoles(context.UserIdentity) &&
                     (permissionDefaults.HasValue ||
                         NamespaceDefaultPermissionReader.TryGetRemembered(
                             Server, systemContext, target.NodeId.NamespaceIndex, out remembered)) &&
@@ -13009,19 +13009,6 @@ namespace Opc.Ua.Server
             return validateAccessRestrictions && ServiceResult.IsGood(result)
                 ? NodeManagerRequestValidation.ValidateAccessRestrictions(context, permissions, requestedPermission)
                 : result;
-        }
-
-        /// <summary>
-        /// Whether the roles of an identity are stored values. An identity type of the application can
-        /// run any code when it is asked for them.
-        /// </summary>
-        private static bool HasStoredRoles(IUserIdentity? identity)
-        {
-            Type? type = identity?.GetType();
-            return type == null ||
-                type == typeof(RoleBasedIdentity) ||
-                type == typeof(SystemConfigurationIdentity) ||
-                type == typeof(UserIdentity);
         }
 
         /// <summary>
