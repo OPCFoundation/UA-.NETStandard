@@ -598,17 +598,10 @@ namespace Opc.Ua.Server.Tests
 
         private static void AddTriggerLink(Subscription subscription, uint triggeringId, ITriggeredMonitoredItem triggeredItem)
         {
-            // private readonly Dictionary<uint, List<ITriggeredMonitoredItem>> m_itemsToTrigger;
-            FieldInfo itemsToTriggerField = typeof(Subscription).GetField("m_itemsToTrigger", BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Field m_itemsToTrigger not found");
-            var itemsToTrigger = (System.Collections.IDictionary)itemsToTriggerField.GetValue(subscription)!;
-
-            if (!itemsToTrigger!.Contains(triggeringId))
-            {
-                itemsToTrigger.Add(triggeringId, new List<ITriggeredMonitoredItem>());
-            }
-            var list = (List<ITriggeredMonitoredItem>)itemsToTrigger[triggeringId]!;
-            list!.Add(triggeredItem);
+            TriggeringLinkTable.LinkEdit edit =
+                GetPrivateField<TriggeringLinkTable>(subscription, "m_triggeringLinks").Edit(triggeringId);
+            Assert.That(edit.TryAdd(triggeredItem), Is.True);
+            edit.Complete();
         }
 
         private static int GetItemsToPublishCount(Subscription subscription)

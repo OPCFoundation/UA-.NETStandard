@@ -127,7 +127,6 @@ namespace Opc.Ua.Server
             m_monitoredItems = [];
             m_itemsToCheck = new LinkedList<IMonitoredItem>();
             m_itemsToPublish = new LinkedList<IMonitoredItem>();
-            m_itemsToTrigger = [];
 
             m_diagnostics = new SubscriptionDiagnosticsRecorder(server, new SubscriptionDiagnosticsDataType
             {
@@ -239,35 +238,23 @@ namespace Opc.Ua.Server
                 foreach (KeyValuePair<uint, IReadOnlyList<uint>> link in triggeringLinks)
                 {
                     if (link.Value == null ||
-                        !m_monitoredItems.ContainsKey(link.Key) ||
-                        m_itemsToTrigger.ContainsKey(link.Key))
+                        !m_monitoredItems.ContainsKey(link.Key))
                     {
                         continue;
                     }
 
-                    var triggeredItems = new List<ITriggeredMonitoredItem>(
-                        Math.Min(link.Value.Count, kMaxTriggeringLinks - m_triggeringLinkCount));
-                    var linkedIds = new HashSet<uint>();
+                    TriggeringLinkTable.LinkEdit edit = m_triggeringLinks.Edit(link.Key);
                     foreach (uint linkedItemId in link.Value)
                     {
-                        if (m_triggeringLinkCount >= kMaxTriggeringLinks)
-                        {
-                            break;
-                        }
                         if (m_monitoredItems.TryGetValue(
                                 linkedItemId,
                                 out LinkedListNode<IMonitoredItem>? linkedNode) &&
-                            linkedIds.Add(linkedItemId))
+                            !edit.TryAdd(linkedNode.Value))
                         {
-                            triggeredItems.Add(linkedNode.Value);
-                            AddTriggeredTarget(linkedItemId);
+                            break;
                         }
                     }
-
-                    if (triggeredItems.Count > 0)
-                    {
-                        m_itemsToTrigger[link.Key] = triggeredItems;
-                    }
+                    edit.Complete();
                 }
             }
         }
@@ -344,7 +331,6 @@ namespace Opc.Ua.Server
             m_monitoredItems = [];
             m_itemsToCheck = new LinkedList<IMonitoredItem>();
             m_itemsToPublish = new LinkedList<IMonitoredItem>();
-            m_itemsToTrigger = [];
 
             m_diagnostics = new SubscriptionDiagnosticsRecorder(server, new SubscriptionDiagnosticsDataType
             {
@@ -531,6 +517,20 @@ namespace Opc.Ua.Server
                 lock (m_lock)
                 {
                     return m_monitoredItems.Count;
+                }
+            }
+        }
+
+        /// <summary>
+        /// The number of triggering links of the subscription.
+        /// </summary>
+        internal int TriggeringLinkCount
+        {
+            get
+            {
+                lock (m_lock)
+                {
+                    return m_triggeringLinks.Count;
                 }
             }
         }
@@ -898,7 +898,7 @@ namespace Opc.Ua.Server
                         ReleaseMonitoredItemOwnership(monitoredItem);
                     }
                     m_monitoredItems.Clear();
-                    ClearTriggeringLinks();
+                    m_triggeringLinks.Clear();
                     m_itemsToCheck.Clear();
                     m_itemsToPublish.Clear();
                     ClearReadyCandidates();
@@ -1564,9 +1564,9 @@ namespace Opc.Ua.Server
         /// <returns><c>true</c> when at least one linked item was triggered.</returns>
         private bool TriggerLinkedItems(IMonitoredItem monitoredItem, bool promoteTriggeredItems)
         {
-            if (m_itemsToTrigger.Count == 0 ||
+            if (m_triggeringLinks.IsEmpty ||
                 !monitoredItem.IsReadyToTrigger ||
-                !m_itemsToTrigger.TryGetValue(
+                !m_triggeringLinks.TryGetTargets(
                     monitoredItem.Id,
                     out List<ITriggeredMonitoredItem>? triggeredItems))
             {
@@ -2987,37 +2987,13 @@ namespace Opc.Ua.Server
                     throw new ServiceResultException(StatusCodes.BadMonitoredItemIdInvalid);
                 }
 
-                // lookup existing list.
-
-                if (!m_itemsToTrigger.TryGetValue(
-                    triggeringItemId,
-                    out List<ITriggeredMonitoredItem>? triggeredItems))
-                {
-                    m_itemsToTrigger[triggeringItemId] = triggeredItems = [];
-                }
-
-                // the ids linked from the triggering item: the lookups below cost one hash
-                // probe each instead of a scan of the link list.
-                var linkedIds = new HashSet<uint>();
-                foreach (ITriggeredMonitoredItem linkedItem in triggeredItems)
-                {
-                    linkedIds.Add(linkedItem.Id);
-                }
-
                 // remove old links.
-                HashSet<uint>? removedIds = null;
+                TriggeringLinkTable.LinkEdit links = m_triggeringLinks.Edit(triggeringItemId);
                 for (int ii = 0; ii < linksToRemove.Count; ii++)
                 {
                     removeResultList.Add(StatusCodes.Good);
 
-                    bool found = linkedIds.Remove(linksToRemove[ii]);
-                    if (found)
-                    {
-                        (removedIds ??= []).Add(linksToRemove[ii]);
-                        RemoveTriggeredTarget(linksToRemove[ii]);
-                    }
-
-                    if (!found)
+                    if (!links.Remove(linksToRemove[ii]))
                     {
                         removeResultList[ii] = StatusCodes.BadMonitoredItemIdInvalid;
 
@@ -3042,15 +3018,6 @@ namespace Opc.Ua.Server
                         removeDiagnosticInfoList!.Add(null!);
                     }
                 }
-
-                if (removedIds != null)
-                {
-                    triggeredItems.RemoveAll(item => removedIds.Contains(item.Id));
-                }
-
-                // The trigger flag is only consumed while the item has links, so it can still
-                // carry a notification queued before the first link existed.
-                bool hadLinks = triggeredItems.Count > 0;
 
                 // add new links.
                 for (int ii = 0; ii < linksToAdd.Count; ii++)
@@ -3078,33 +3045,23 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
-                    ITriggeredMonitoredItem triggeredItem = node.Value;
-
-                    // add value if not already in list.
-                    if (!linkedIds.Contains(triggeredItem.Id))
+                    if (!links.TryAdd(node.Value))
                     {
-                        if (m_triggeringLinkCount >= kMaxTriggeringLinks)
+                        addResultList[ii] = StatusCodes.BadTooManyOperations;
+
+                        // update diagnostics.
+                        if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
                         {
-                            addResultList[ii] = StatusCodes.BadTooManyOperations;
-
-                            // update diagnostics.
-                            if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                            {
-                                DiagnosticInfo? diagnosticInfo = ServerUtils.CreateDiagnosticInfo(
-                                    m_server,
-                                    context,
-                                    addResultList[ii],
-                                    m_logger);
-                                diagnosticsExist = true;
-                                addDiagnosticInfoList!.Add(diagnosticInfo!);
-                            }
-
-                            continue;
+                            DiagnosticInfo? diagnosticInfo = ServerUtils.CreateDiagnosticInfo(
+                                m_server,
+                                context,
+                                addResultList[ii],
+                                m_logger);
+                            diagnosticsExist = true;
+                            addDiagnosticInfoList!.Add(diagnosticInfo!);
                         }
 
-                        linkedIds.Add(triggeredItem.Id);
-                        triggeredItems.Add(triggeredItem);
-                        AddTriggeredTarget(triggeredItem.Id);
+                        continue;
                     }
 
                     // update diagnostics.
@@ -3114,12 +3071,9 @@ namespace Opc.Ua.Server
                     }
                 }
 
-                // remove an empty list.
-                if (triggeredItems.Count == 0)
-                {
-                    m_itemsToTrigger.Remove(triggeringItemId);
-                }
-                else if (!hadLinks)
+                // The trigger flag is only consumed while the item has links, so it can still
+                // carry a notification queued before the first link existed.
+                if (links.Complete())
                 {
                     // OPC 10000-4 §5.13.1.6: the first trigger occurs when the first
                     // notification is queued for the triggering item after the link was
@@ -3619,7 +3573,7 @@ namespace Opc.Ua.Server
                         m_signalingItemCount--;
                     }
                     countChange?.Decrement();
-                    RemoveTriggeringLinksOfDeletedItem(monitoredItemIds[ii], ref deletedTriggeredTargets);
+                    m_triggeringLinks.RemoveItem(monitoredItemIds[ii], ref deletedTriggeredTargets);
 
                     node.List?.Remove(node);
 
@@ -3635,7 +3589,7 @@ namespace Opc.Ua.Server
                     }
                 }
 
-                RemoveDeletedTriggeredTargets(deletedTriggeredTargets);
+                m_triggeringLinks.RemoveTargets(deletedTriggeredTargets);
                 if (validItems)
                 {
                     PurgeDeletedReadyCandidates();
@@ -4204,18 +4158,6 @@ namespace Opc.Ua.Server
                 monitoredItemsToStore.Add(kvp.Value.Value.ToStorableMonitoredItem());
             }
 
-            Dictionary<uint, IReadOnlyList<uint>>? triggeringLinks = null;
-            foreach (KeyValuePair<uint, List<ITriggeredMonitoredItem>> link in m_itemsToTrigger)
-            {
-                if (link.Value.Count == 0)
-                {
-                    continue;
-                }
-
-                triggeringLinks ??= [];
-                triggeringLinks[link.Key] = [.. link.Value.Select(item => item.Id)];
-            }
-
             return new StoredSubscription
             {
                 SentMessages = m_messageQueue.CreateSnapshot(),
@@ -4233,7 +4175,7 @@ namespace Opc.Ua.Server
                 PublishingEnabled = m_publishingEnabled,
                 OwnerClientApplicationUri = m_ownerClientApplicationUri,
                 MonitoredItems = monitoredItemsToStore,
-                TriggeringLinks = triggeringLinks,
+                TriggeringLinks = m_triggeringLinks.ToStorable(),
                 IsDurable = IsDurable
             };
         }
@@ -4474,7 +4416,7 @@ namespace Opc.Ua.Server
         private bool m_transferInProgress;
         private bool m_expirationClaimed;
         private int m_deleted;
-        private readonly Dictionary<uint, List<ITriggeredMonitoredItem>> m_itemsToTrigger;
+        private readonly TriggeringLinkTable m_triggeringLinks = new();
         private readonly bool m_supportsDurable;
         private readonly ILogger m_logger;
     }

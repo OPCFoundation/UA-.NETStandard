@@ -165,7 +165,7 @@ namespace Opc.Ua.Server.Tests
 
         /// <summary>
         /// Triggering links had no limit (#36). A link beyond
-        /// <see cref="Subscription.kMaxTriggeringLinks"/> is refused with
+        /// <see cref="TriggeringLinkTable.kMaxLinks"/> is refused with
         /// Bad_TooManyOperations, existing links are still accepted, and removing links
         /// makes room again.
         /// </summary>
@@ -174,7 +174,7 @@ namespace Opc.Ua.Server.Tests
         {
             using var env = new SubscriptionEnvironment(publishingEnabled: true);
             const int targets = 512;
-            const int triggers = (Subscription.kMaxTriggeringLinks / targets) + 1;
+            const int triggers = (TriggeringLinkTable.kMaxLinks / targets) + 1;
 
             uint[] targetIds = env.CreateIds(targets);
             uint[] triggerIds = env.CreateIds(triggers);
@@ -187,7 +187,7 @@ namespace Opc.Ua.Server.Tests
                     out ArrayOf<StatusCode> results, out _, out _, out _);
                 Assert.That(results[targets - 1], Is.EqualTo((StatusCode)StatusCodes.Good));
             }
-            Assert.That(env.Subscription.TriggeringLinkCount, Is.EqualTo(Subscription.kMaxTriggeringLinks));
+            Assert.That(env.Subscription.TriggeringLinkCount, Is.EqualTo(TriggeringLinkTable.kMaxLinks));
 
             uint last = triggerIds[triggers - 1];
             env.Subscription.SetTriggering(
@@ -211,7 +211,7 @@ namespace Opc.Ua.Server.Tests
                 out ArrayOf<StatusCode> added, out _, out _, out _);
             Assert.That(added[0], Is.EqualTo((StatusCode)StatusCodes.Good));
             Assert.That(added[1], Is.EqualTo((StatusCode)StatusCodes.BadTooManyOperations));
-            Assert.That(env.Subscription.TriggeringLinkCount, Is.EqualTo(Subscription.kMaxTriggeringLinks));
+            Assert.That(env.Subscription.TriggeringLinkCount, Is.EqualTo(TriggeringLinkTable.kMaxLinks));
         }
 
         /// <summary>

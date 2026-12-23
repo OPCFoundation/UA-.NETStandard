@@ -927,14 +927,12 @@ namespace Opc.Ua.Server.Tests
             uint triggeringId,
             ITriggeredMonitoredItem triggeredItem)
         {
-            var itemsToTrigger = (Dictionary<uint, List<ITriggeredMonitoredItem>>)typeof(Subscription)
-                .GetField("m_itemsToTrigger", BindingFlags.NonPublic | BindingFlags.Instance)!
+            var links = (TriggeringLinkTable)typeof(Subscription)
+                .GetField("m_triggeringLinks", BindingFlags.NonPublic | BindingFlags.Instance)!
                 .GetValue(subscription)!;
-            if (!itemsToTrigger!.TryGetValue(triggeringId, out List<ITriggeredMonitoredItem>? list))
-            {
-                itemsToTrigger[triggeringId] = list = [];
-            }
-            list.Add(triggeredItem);
+            TriggeringLinkTable.LinkEdit edit = links.Edit(triggeringId);
+            Assert.That(edit.TryAdd(triggeredItem), Is.True);
+            edit.Complete();
         }
     }
 }
