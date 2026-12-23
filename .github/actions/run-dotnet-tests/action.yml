@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+# SPDX-License-Identifier: MIT
+
 name: Run .NET tests
 description: >-
   Builds and runs one batch of test projects on a GitHub-hosted runner, then
@@ -67,25 +70,34 @@ runs:
       ${{ runner.os == 'Linux' &&
           (contains(inputs.projects, 'Opc.Ua.Lens.Workflow.Tests') ||
            contains(inputs.projects, 'Opc.Ua.Lens.Desktop.Tests') ||
-           contains(inputs.projects, 'Opc.Ua.Vision.Tests')) }}
+           contains(inputs.projects, 'Opc.Ua.Vision.Tests') ||
+           contains(inputs.projects, 'Opc.Ua.OpenUsd.Tests')) }}
     shell: bash
     run: |
       sudo apt-get update
       sudo apt-get install -y libopengl0 libvulkan1 mesa-vulkan-drivers libx11-6 libxext6 libxrender1 libfontconfig1 libfreetype6 fonts-dejavu-core xvfb xauth
 
-  - name: Configure Linux Vision native library search path
+  - name: Configure Linux native library search paths
     if: >-
       ${{ runner.os == 'Linux' &&
-          contains(inputs.projects, 'Opc.Ua.Vision.Tests') }}
+          (contains(inputs.projects, 'Opc.Ua.Vision.Tests') ||
+           contains(inputs.projects, 'Opc.Ua.OpenUsd.Tests')) }}
     shell: pwsh
     env:
       CI_NATIVE_CONFIGURATION: ${{ inputs.configuration }}
       CI_NATIVE_FRAMEWORK: ${{ inputs.framework }}
+      CI_TEST_PROJECTS: ${{ inputs.projects }}
     run: |
       $ErrorActionPreference = 'Stop'
       # OpenUSD's transitive ELF dependencies do not inherit .NET's native probing paths.
-      $outputDirectory = "$env:GITHUB_WORKSPACE/tests/Opc.Ua.Vision.Tests/bin/$env:CI_NATIVE_CONFIGURATION/$env:CI_NATIVE_FRAMEWORK"
-      $directories = @($outputDirectory, "$outputDirectory/runtimes/linux-x64/native")
+      $directories = foreach ($project in $env:CI_TEST_PROJECTS -split ';') {
+          $name = [IO.Path]::GetFileNameWithoutExtension($project)
+          if ($name -in 'Opc.Ua.Vision.Tests', 'Opc.Ua.OpenUsd.Tests') {
+              $outputDirectory = "$env:GITHUB_WORKSPACE/tests/$name/bin/$env:CI_NATIVE_CONFIGURATION/$env:CI_NATIVE_FRAMEWORK"
+              $outputDirectory
+              "$outputDirectory/runtimes/linux-x64/native"
+          }
+      }
       if ($env:LD_LIBRARY_PATH) {
           $directories += $env:LD_LIBRARY_PATH
       }
