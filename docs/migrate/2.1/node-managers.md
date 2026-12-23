@@ -712,3 +712,13 @@ declared.
   `SessionActivatedAsync` nor reimplements `IMasterNodeManager.SessionActivatedAsync`
   gets the same per-generation session activation callbacks as
   `MasterNodeManager` itself.
+- A `Browse` with a View returns only the References whose target is in the View,
+  and fails with `Bad_NodeNotInView` for a node outside it. `AsyncCustomNodeManager`
+  used to ignore the View. A node is in the View when hierarchical References lead
+  from the View node to it; a node needs the inverse Reference to its parent for
+  this, unless the View node (or a child of it) references the node directly.
+  Only references that a node holds in memory are followed, not those its browser
+  fetches from an underlying system. What one page of a `Browse` finds out about the
+  View is reused for the pages read with `BrowseNext`, so a View that changes in
+  between may be reflected only in part; start a new `Browse` to see the change.
+  Overrides of `IsNodeInView` and `IsReferenceInView` can restrict the View further.

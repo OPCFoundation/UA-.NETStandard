@@ -5159,6 +5159,20 @@ namespace Opc.Ua.Server
                 throw new ServiceResultException(StatusCodes.BadNodeNotInView);
             }
 
+            // the following pages use the View membership of the first one.
+            ViewMembership? membership = null;
+            if (continuationPoint.Data is not BrowserContext)
+            {
+                membership = await ViewMembership.CreateAsync(
+                    Server, systemContext, continuationPoint.View, cancellationToken).ConfigureAwait(false);
+                if (membership != null &&
+                    !await membership.ContainsSourceAsync(systemContext, source, cancellationToken)
+                        .ConfigureAwait(false))
+                {
+                    throw new ServiceResultException(StatusCodes.BadNodeNotInView);
+                }
+            }
+
             if (context.RoutingSnapshot is { } referenceSnapshot)
             {
                 continuationPoint.ValidateOverrideReferences(referenceSnapshot, source, systemContext);
@@ -5178,7 +5192,7 @@ namespace Opc.Ua.Server
                     null,
                     false), context.RoutingSnapshot);
 
-                continuationPoint.Data = browserContext = new BrowserContext(browser);
+                continuationPoint.Data = browserContext = new BrowserContext(browser, membership);
             }
 
             // prevent multiple access the browser object.
@@ -5186,6 +5200,7 @@ namespace Opc.Ua.Server
             try
             {
                 INodeBrowser browser = browserContext.Browser;
+                membership = browserContext.ViewMembership;
                 // apply filters to references.
                 var cache = new Dictionary<NodeId, NodeState>();
 
@@ -5202,6 +5217,12 @@ namespace Opc.Ua.Server
                     ReferenceDescription description;
                     try
                     {
+                        if (membership != null &&
+                            !await membership.ContainsReferenceAsync(
+                                systemContext, source, reference, cancellationToken).ConfigureAwait(false))
+                        {
+                            continue;
+                        }
                         // validate Browse permission
                         ServiceResult serviceResult = await ValidateRolePermissionsAsync(
                             context,
@@ -5309,9 +5330,9 @@ namespace Opc.Ua.Server
             NodeId viewId,
             NodeState node)
         {
-            // The base node manager does not filter by View membership; override to
-            // restrict a View. A View owned by another node manager (a View may organize
-            // nodes of several) must not fail here either.
+            // Browse limits a View to the nodes accessible from the View node (see
+            // ViewMembership); override to restrict a View further. A View owned by another
+            // node manager (a View may organize nodes of several) must not fail here.
             return true;
         }
 
@@ -6201,6 +6222,27 @@ namespace Opc.Ua.Server
             }
 
             return node;
+        }
+
+        /// <summary>
+        /// Returns the node of a handle, which <see cref="ValidateNodeAsync"/> provides when the
+        /// node is not in memory, and the context of this node manager for the operation.
+        /// </summary>
+        internal async ValueTask<(NodeState? Node, ServerSystemContext Context)> ResolveHandleAsync(
+            OperationContext? context,
+            NodeHandle handle,
+            CancellationToken cancellationToken)
+        {
+            ServerSystemContext systemContext = GetOperationSystemContext(context!);
+            NodeState? node = handle.Node;
+            if (node == null)
+            {
+                var cache = new Dictionary<NodeId, NodeState>();
+                TakeLookupCache(handle, cache);
+                node = await ValidateNodeAsync(systemContext, handle, cache, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            return (node, systemContext);
         }
 
         /// <summary>
@@ -13074,6 +13116,11 @@ namespace Opc.Ua.Server
             public INodeBrowser Browser { get; }
 
             /// <summary>
+            /// Gets the membership of the requested View, or <c>null</c> when nothing is filtered.
+            /// </summary>
+            public ViewMembership? ViewMembership { get; }
+
+            /// <summary>
             /// Gets the semaphore that serializes access to this browser's continuation state.
             /// </summary>
             public SemaphoreSlim Semaphore { get; } = new(1, 1);
@@ -13081,9 +13128,10 @@ namespace Opc.Ua.Server
             /// <summary>
             /// Takes ownership of a browser and its continuation-state synchronization lifetime.
             /// </summary>
-            public BrowserContext(INodeBrowser browser)
+            public BrowserContext(INodeBrowser browser, ViewMembership? viewMembership)
             {
                 Browser = browser;
+                ViewMembership = viewMembership;
             }
 
             /// <summary>
