@@ -106,6 +106,7 @@ namespace Opc.Ua.Server.Fluent
                 throw new ArgumentOutOfRangeException(nameof(maxTimeShelved));
             }
             ISystemContext context = builder.Builder.Builder.Context;
+            bool isNew = alarm.ShelvingState?.CurrentState?.Id is not { Value.IsNull: false };
             builder.Materialize(alarm.ShelvingState, c => alarm.AddShelvingState(c).ShelvingState);
             builder.Materialize(alarm.MaxTimeShelved, c => alarm.AddMaxTimeShelved(c).MaxTimeShelved).Value =
                 maxTimeShelved.TotalMilliseconds;
@@ -122,18 +123,13 @@ namespace Opc.Ua.Server.Fluent
             };
             alarm.OnTimedUnshelve = static (context, condition) =>
             {
-                if (!condition.TryEndExpiredShelving(context))
-                {
-                    return ServiceResult.Good;
-                }
-                if (condition.AutoReportStateChanges && condition.EnabledState!.Id!.Value)
-                {
-                    condition.Message!.Value = new LocalizedText("en", "The shelving time expired.");
-                }
-                condition.ReportShelvingExpired(context);
+                condition.EndExpiredShelving(context, new LocalizedText("en", "The shelving time expired."));
                 return ServiceResult.Good;
             };
-            alarm.SetShelvingState(context, false, false, 0);
+            if (isNew)
+            {
+                alarm.SetShelvingState(context, false, false, 0);
+            }
             alarm.BindAddedMethods(context);
             return builder;
         }
@@ -155,13 +151,17 @@ namespace Opc.Ua.Server.Fluent
         {
             TState alarm = GetAlarm(builder);
             ISystemContext context = builder.Builder.Builder.Context;
+            bool isNew = IsNew(alarm.SuppressedState);
             builder.Materialize(alarm.SuppressedState, c => alarm.AddSuppressedState(c).SuppressedState);
             if (clientMethods)
             {
                 builder.Materialize(alarm.Suppress, c => alarm.AddSuppress(c).Suppress);
                 builder.Materialize(alarm.Unsuppress, c => alarm.AddUnsuppress(c).Unsuppress);
             }
-            alarm.SetSuppressedState(context, false);
+            if (isNew)
+            {
+                alarm.SetSuppressedState(context, false);
+            }
             alarm.BindAddedMethods(context);
             return builder;
         }
@@ -181,13 +181,17 @@ namespace Opc.Ua.Server.Fluent
         {
             TState alarm = GetAlarm(builder);
             ISystemContext context = builder.Builder.Builder.Context;
+            bool isNew = IsNew(alarm.OutOfServiceState);
             builder.Materialize(alarm.OutOfServiceState, c => alarm.AddOutOfServiceState(c).OutOfServiceState);
             if (clientMethods)
             {
                 builder.Materialize(alarm.RemoveFromService, c => alarm.AddRemoveFromService(c).RemoveFromService);
                 builder.Materialize(alarm.PlaceInService, c => alarm.AddPlaceInService(c).PlaceInService);
             }
-            alarm.SetOutOfServiceState(context, false);
+            if (isNew)
+            {
+                alarm.SetOutOfServiceState(context, false);
+            }
             alarm.BindAddedMethods(context);
             return builder;
         }
@@ -207,12 +211,16 @@ namespace Opc.Ua.Server.Fluent
         {
             TState alarm = GetAlarm(builder);
             ISystemContext context = builder.Builder.Builder.Context;
+            bool isNew = IsNew(alarm.SilenceState);
             builder.Materialize(alarm.SilenceState, c => alarm.AddSilenceState(c).SilenceState);
             if (clientMethods)
             {
                 builder.Materialize(alarm.Silence, c => alarm.AddSilence(c).Silence);
             }
-            alarm.SetSilenceState(context, false);
+            if (isNew)
+            {
+                alarm.SetSilenceState(context, false);
+            }
             alarm.BindAddedMethods(context);
             return builder;
         }
@@ -229,9 +237,13 @@ namespace Opc.Ua.Server.Fluent
         {
             TState alarm = GetAlarm(builder);
             ISystemContext context = builder.Builder.Builder.Context;
+            bool isNew = IsNew(alarm.LatchedState);
             builder.Materialize(alarm.LatchedState, c => alarm.AddLatchedState(c).LatchedState);
             builder.Materialize(alarm.Reset, c => alarm.AddReset(c).Reset);
-            alarm.SetLatchedState(context, false);
+            if (isNew)
+            {
+                alarm.SetLatchedState(context, false);
+            }
             alarm.BindAddedMethods(context);
             return builder;
         }
@@ -278,6 +290,15 @@ namespace Opc.Ua.Server.Fluent
             TChild child = add(owner.Context)!; // the generated Add methods always create the child
             FluentNodeRegistration.RegisterCreatedNode(owner, child);
             return child;
+        }
+
+        /// <summary>
+        /// Returns whether a state is missing or never set. An option keeps the state of an alarm that was in
+        /// the address space before.
+        /// </summary>
+        private static bool IsNew(TwoStateVariableState? state)
+        {
+            return state == null || (state.Value.IsNull && state.Id?.Value != true);
         }
 
         private static TState GetAlarm<TState>(IAlarmBuilder<TState> builder)

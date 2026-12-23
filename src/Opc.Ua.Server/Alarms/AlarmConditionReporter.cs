@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -20,8 +20,10 @@ namespace Opc.Ua.Server.Alarms
     /// </para>
     /// <para>
     /// The state of a disabled alarm is updated but not reported. Transitions are serialized and their events
-    /// are delivered in order. If the delivery of an event fails, the exception is passed to the caller and the
-    /// next transition or evaluation delivers the same event again.
+    /// are delivered in order. A call that finds a delivery running leaves its events to it, unless
+    /// <see cref="AlarmReporterOptions.WaitForDelivery"/> is set. If the delivery of an event fails, the
+    /// exception is passed to the caller that delivers it and the next transition or evaluation delivers the
+    /// same event again.
     /// </para>
     /// <para>
     /// Event and state-change sinks of the alarm must not wait for another transition or for the disposal of
@@ -139,6 +141,7 @@ namespace Opc.Ua.Server.Alarms
             if (m_running == 0 && m_disposed != null)
             {
                 m_gate.Dispose();
+                m_delivery.Dispose();
                 m_disposed.TrySetResult(true);
             }
         }
@@ -147,7 +150,7 @@ namespace Opc.Ua.Server.Alarms
             Func<LimitAlarmStates, AlarmTransition> evaluate,
             CancellationToken cancellationToken)
         {
-            bool report = false;
+            bool caused = false;
             await m_gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
             try
             {
@@ -159,24 +162,21 @@ namespace Opc.Ua.Server.Alarms
                 if (m_updatePending || HasChanged(transition))
                 {
                     // A failed state-change sink leaves a partly updated alarm: the next evaluation completes it.
+                    bool repeated = m_updatePending;
                     m_updatePending = true;
-                    await UpdateAlarmAsync(transition).ConfigureAwait(false);
+                    caused = await UpdateAlarmAsync(transition, repeated).ConfigureAwait(false);
                     m_updatePending = false;
                 }
                 m_evaluated = true;
-                if (!m_reporting && m_pendingEvents.Count != 0)
-                {
-                    m_reporting = true;
-                    report = true;
-                }
             }
             finally
             {
                 m_gate.Release();
             }
-            if (report)
+            if (caused || !m_pendingEvents.IsEmpty)
             {
-                await ReportPendingEventsAsync(cancellationToken).ConfigureAwait(false);
+                await ReportPendingEventsAsync(caused && m_options.WaitForDelivery, cancellationToken)
+                    .ConfigureAwait(false);
             }
         }
 
@@ -230,7 +230,10 @@ namespace Opc.Ua.Server.Alarms
         /// <summary>
         /// Applies one transition and queues its events. The caller holds the gate.
         /// </summary>
-        private async ValueTask UpdateAlarmAsync(AlarmTransition transition)
+        /// <param name="transition">The new state.</param>
+        /// <param name="repeated">Whether an earlier update failed and left the alarm partly updated.</param>
+        /// <returns>Whether events were queued.</returns>
+        private async ValueTask<bool> UpdateAlarmAsync(AlarmTransition transition, bool repeated)
         {
             bool stateChanged = transition.State != m_state;
             bool active = transition.State != LimitAlarmStates.Inactive;
@@ -250,26 +253,37 @@ namespace Opc.Ua.Server.Alarms
                 // The branch is what has to be acknowledged now.
                 await SetAcknowledgementAsync(true).ConfigureAwait(false);
             }
-            await SetStateAsync(transition.State).ConfigureAwait(false);
+            if (stateChanged || repeated || (!m_evaluated && !active))
+            {
+                await SetStateAsync(transition.State).ConfigureAwait(false);
+            }
+            else
+            {
+                // Setting the same state again would end a silence or a one-shot shelving.
+                Alarm.RefreshRetain();
+            }
             if (!transition.Message.IsNull)
             {
                 Alarm.Message!.Value = transition.Message;
             }
 
-            bool initial = !m_evaluated && !stateChanged && !active && !m_options.ReportInitialState;
-            var events = new List<PendingEvent>();
+            bool initial = !m_evaluated && !stateChanged && !active && !m_options.ReportInitialState &&
+                StatusCode.IsGood(transition.Quality);
+            PendingEvent? trunkEvent = null;
+            PendingEvent? branchEvent = null;
             if (!initial && Alarm.EnabledState!.Id!.Value)
             {
                 DateTimeUtc now = m_options.TimeProvider.GetUtcNow();
                 // Another event, for example of a method call, can be newer than the cause of this one: the Time
                 // of the events of a condition never goes back.
-                DateTimeUtc time = transition.Time != DateTimeUtc.MinValue && transition.Time >= Alarm.Time!.Value
+                DateTimeUtc last = Alarm.Time!.Value;
+                DateTimeUtc time = transition.Time != DateTimeUtc.MinValue && transition.Time >= last
                     ? transition.Time
-                    : now;
-                events.Add(CreateEvent(Alarm, time, now));
+                    : now >= last ? now : last;
+                trunkEvent = CreateEvent(Alarm, time, now);
                 if (m_newBranch != null)
                 {
-                    events.Add(CreateEvent(m_newBranch, time, now));
+                    branchEvent = CreateEvent(m_newBranch, time, now);
                 }
             }
             await Alarm.ClearChangeMasksAsync(m_context, true, CancellationToken.None).ConfigureAwait(false);
@@ -278,7 +292,16 @@ namespace Opc.Ua.Server.Alarms
             m_quality = transition.Quality;
             m_severity = transition.Severity;
             m_newBranch = null;
-            events.ForEach(m_pendingEvents.Enqueue);
+            if (trunkEvent is not { } first)
+            {
+                return false;
+            }
+            m_pendingEvents.Enqueue(first);
+            if (branchEvent is { } second)
+            {
+                m_pendingEvents.Enqueue(second);
+            }
+            return true;
         }
 
         /// <summary>
@@ -342,44 +365,35 @@ namespace Opc.Ua.Server.Alarms
         /// <summary>
         /// Delivers the queued events in order, outside the gate. An event that fails stays in the queue.
         /// </summary>
-        private async ValueTask ReportPendingEventsAsync(CancellationToken cancellationToken)
+        /// <param name="wait">
+        /// Whether to wait for a delivery that is running: it can end before the events of the caller or fail.
+        /// </param>
+        /// <param name="cancellationToken">Cancels the delivery.</param>
+        private async ValueTask ReportPendingEventsAsync(bool wait, CancellationToken cancellationToken)
         {
-            bool delivered = false;
-            try
+            do
             {
-                while (true)
+                if (!await m_delivery.WaitAsync(wait ? Timeout.Infinite : 0, cancellationToken)
+                    .ConfigureAwait(false))
                 {
-                    PendingEvent pending;
-                    await m_gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
-                    try
-                    {
-                        if (delivered)
-                        {
-                            m_pendingEvents.Dequeue();
-                        }
-                        if (m_pendingEvents.Count == 0)
-                        {
-                            m_reporting = false;
-                            return;
-                        }
-                        pending = m_pendingEvents.Peek();
-                    }
-                    finally
-                    {
-                        m_gate.Release();
-                    }
-                    await pending.Condition.ReportEventAsync(m_context, pending.Snapshot, cancellationToken)
-                        .ConfigureAwait(false);
-                    delivered = true;
+                    return;
                 }
+                try
+                {
+                    while (m_pendingEvents.TryPeek(out PendingEvent pending))
+                    {
+                        await pending.Condition.ReportEventAsync(m_context, pending.Snapshot, cancellationToken)
+                            .ConfigureAwait(false);
+                        m_pendingEvents.TryDequeue(out _);
+                    }
+                }
+                finally
+                {
+                    m_delivery.Release();
+                }
+                // Another call can have left its event to this one after the queue was empty.
             }
-            catch
-            {
-                await m_gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
-                m_reporting = false;
-                m_gate.Release();
-                throw;
-            }
+            while (!m_pendingEvents.IsEmpty);
         }
 
         /// <summary>
@@ -394,8 +408,10 @@ namespace Opc.Ua.Server.Alarms
 
         /// <summary>Serializes transitions, including their awaited state-change sinks.</summary>
         private readonly SemaphoreSlim m_gate = new(1, 1);
-        private readonly Queue<PendingEvent> m_pendingEvents = new();
-        private bool m_reporting;
+
+        /// <summary>Serializes the delivery of the events.</summary>
+        private readonly SemaphoreSlim m_delivery = new(1, 1);
+        private readonly ConcurrentQueue<PendingEvent> m_pendingEvents = new();
         private bool m_updatePending;
         private bool m_evaluated;
         private LimitAlarmStates m_state;

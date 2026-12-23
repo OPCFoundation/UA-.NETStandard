@@ -524,11 +524,6 @@ namespace Opc.Ua.Server.Fluent
         /// </summary>
         internal BaseVariableState? MonitoredVariable { get; private set; }
 
-        /// <summary>
-        /// Gets or sets whether the evaluation of the alarm is registered.
-        /// </summary>
-        internal bool IsEvaluated { get; set; }
-
         /// <inheritdoc/>
         public IAlarmBuilder<TState> WithLimits(
             double highHigh = double.NaN,

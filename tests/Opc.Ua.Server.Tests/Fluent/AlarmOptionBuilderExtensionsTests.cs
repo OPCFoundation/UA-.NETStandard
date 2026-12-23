@@ -184,6 +184,69 @@ namespace Opc.Ua.Server.Tests.Fluent
         }
 
         [Test]
+        public async Task EndOfAShelvingIsReportedWhenTheAlarmIsShelvedAgainAsync()
+        {
+            using AlarmTestManager manager = CreateShelvable(out AlarmConditionState alarm);
+            await ShelveAsync(manager, alarm, TimeSpan.FromMinutes(10));
+            manager.Events.Clear();
+
+            // A client shelves the alarm again before the event of the timer is sent.
+            var shelved = new List<Variant>();
+            manager.Root.OnReportEvent = (_, _, e) => shelved.Add(((InstanceStateSnapshot)e).GetAttributeValue(
+                new FilterContext(
+                    manager.SystemContext.NamespaceUris,
+                    manager.SystemContext.TypeTable,
+                    manager.SystemContext.Telemetry),
+                NodeId.Null,
+                [QualifiedName.From(BrowseNames.SuppressedOrShelved)],
+                Attributes.Value,
+                default));
+            bool again = true;
+            alarm.EventId!.StateChanged += (context, _, _) =>
+            {
+                if (again)
+                {
+                    again = false;
+                    alarm.OnShelve!(context, alarm, true, false, 60_000);
+                }
+            };
+            manager.Clock.Advance(TimeSpan.FromMinutes(10));
+
+            Assert.That(shelved, Is.EqualTo(new[] { new Variant(false) }), "the event shows the end of the shelving");
+            Assert.That(alarm.SuppressedOrShelved!.Value, Is.True);
+        }
+
+        [Test]
+        public void OptionsKeepTheStatesOfAnExistingAlarm()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            IAlarmBuilder<ExclusiveLimitAlarmState> builder = CreateAlarm(manager);
+            AlarmConditionState alarm = builder
+                .WithShelving(TimeSpan.FromHours(1)).WithSuppression().WithOutOfService().WithSilence().WithLatching()
+                .Alarm;
+            alarm.SetSuppressedState(manager.SystemContext, true);
+            alarm.SetOutOfServiceState(manager.SystemContext, true);
+            alarm.SetSilenceState(manager.SystemContext, true);
+            alarm.SetLatchedState(manager.SystemContext, true);
+            alarm.SetShelvingState(manager.SystemContext, true, true, 0);
+
+            builder.WithShelving(TimeSpan.FromHours(1)).WithSuppression().WithOutOfService().WithSilence()
+                .WithLatching();
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(alarm.SuppressedState!.Id!.Value, Is.True);
+                Assert.That(alarm.OutOfServiceState!.Id!.Value, Is.True);
+                Assert.That(alarm.SilenceState!.Id!.Value, Is.True);
+                Assert.That(alarm.LatchedState!.Id!.Value, Is.True);
+                Assert.That(
+                    alarm.ShelvingState!.CurrentState!.Id!.Value,
+                    Is.EqualTo(ObjectIds.ShelvedStateMachineType_OneShotShelved));
+            });
+            alarm.SetShelvingState(manager.SystemContext, false, false, 0);
+        }
+
+        [Test]
         public async Task DisabledAlarmIsUnshelvedWithoutAnEventAsync()
         {
             using AlarmTestManager manager = CreateShelvable(out AlarmConditionState alarm);

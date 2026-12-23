@@ -548,6 +548,29 @@ namespace Opc.Ua.Server.Fluent
         }
 
         /// <summary>
+        /// Returns whether the evaluation of an alarm is registered.
+        /// </summary>
+        internal bool IsEvaluated(NodeState alarm)
+        {
+            lock (m_nodeAttachmentsLock)
+            {
+                return m_evaluatedAlarms.Contains(alarm);
+            }
+        }
+
+        /// <summary>
+        /// Registers the evaluation of an alarm, which has at most one.
+        /// </summary>
+        internal void RegisterAlarmEvaluation(NodeState alarm, NodeAttachRegistration registration)
+        {
+            RegisterNodeAttachment(registration);
+            lock (m_nodeAttachmentsLock)
+            {
+                m_evaluatedAlarms.Add(alarm);
+            }
+        }
+
+        /// <summary>
         /// Takes the pending behavior registrations, leaving none behind.
         /// </summary>
         /// <remarks>
@@ -1726,6 +1749,8 @@ namespace Opc.Ua.Server.Fluent
         private bool m_monitoredSourceLifecycleRegistered;
         private MonitoredItemsBatchHandler? m_monitoredItemsCreated;
         private MonitoredItemsBatchHandler? m_monitoredItemsDeleted;
+        private readonly HashSet<NodeState> m_evaluatedAlarms = new(
+            NodeStateReferenceComparer.Instance);
         private readonly HashSet<NodeState> m_configuredNodes = new(
             NodeStateReferenceComparer.Instance);
         private INodeSetImportFactoryProvider? m_importFactoryProvider;

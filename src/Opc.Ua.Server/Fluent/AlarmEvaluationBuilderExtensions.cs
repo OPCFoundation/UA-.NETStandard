@@ -195,7 +195,8 @@ namespace Opc.Ua.Server.Fluent
         /// <typeparam name="TState">The alarm type.</typeparam>
         /// <param name="builder">The alarm, with its monitored variable.</param>
         /// <param name="getState">
-        /// Returns the new state for the value of the variable and the current state. An alarm without limits is
+        /// Returns the new state for a sample of the variable and the current state. Use the value, quality and
+        /// timestamp of the sample: the variable can already have a newer value. An alarm without limits is
         /// active in every state other than <see cref="LimitAlarmStates.Inactive"/>. The function runs for each
         /// change of the variable, unless its quality is bad: then the alarm keeps its state.
         /// </param>
@@ -204,7 +205,7 @@ namespace Opc.Ua.Server.Fluent
         /// <exception cref="ArgumentNullException"><paramref name="getState"/> is <c>null</c>.</exception>
         public static IAlarmBuilder<TState> EvaluateState<TState>(
             this IAlarmBuilder<TState> builder,
-            Func<Variant, LimitAlarmStates, LimitAlarmStates> getState,
+            Func<DataValue, LimitAlarmStates, LimitAlarmStates> getState,
             Action<AlarmEvaluationOptions>? configure = null)
             where TState : AlarmConditionState
         {
@@ -232,14 +233,14 @@ namespace Opc.Ua.Server.Fluent
             NodeManagerBuilder owner =
                 FluentNodeManagerBase.ResolveAttachedBuilder(builder.Builder.Builder, "Alarm evaluation");
             owner.ThrowIfSealed();
-            if (builder is not AlarmBuilder<TState> { MonitoredVariable: { } input } alarmBuilder)
+            if (builder is not AlarmBuilder<TState> { MonitoredVariable: { } input })
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadInvalidState,
                     "Alarm '{0}' needs a Variable set with MonitorVariable before it can be evaluated.",
                     builder.Alarm.BrowseName);
             }
-            if (alarmBuilder.IsEvaluated)
+            if (owner.IsEvaluated(builder.Alarm))
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadInvalidState, "Alarm '{0}' is already evaluated.", builder.Alarm.BrowseName);
@@ -252,7 +253,7 @@ namespace Opc.Ua.Server.Fluent
             IAlarmRule rule = createRule(alarm, options);
             Initialize(builder.Builder.Builder.Context, alarm, options);
 
-            owner.RegisterNodeAttachment(NodeAttachRegistration.ForNode(
+            owner.RegisterAlarmEvaluation(alarm, NodeAttachRegistration.ForNode(
                 alarm,
                 static (node, context, _, state) =>
                 {
@@ -269,7 +270,6 @@ namespace Opc.Ua.Server.Fluent
                     return new ValueTask<IAsyncDisposable?>(monitor);
                 },
                 (input, rule, options)));
-            alarmBuilder.IsEvaluated = true;
             return builder;
         }
 
@@ -356,6 +356,11 @@ namespace Opc.Ua.Server.Fluent
         {
             // Report acknowledgement, comments and the other changes clients make.
             alarm.AutoReportStateChanges = true;
+            if (alarm is NonExclusiveLimitAlarmState nonExclusive)
+            {
+                // SetActiveState leaves the four limit states of this type alone.
+                nonExclusive.SetLimitState(context, LimitAlarmStates.Inactive);
+            }
             alarm.SetActiveState(context, false);
             alarm.SetAcknowledgedState(context, true);
             if (alarm.SupportsConfirm())

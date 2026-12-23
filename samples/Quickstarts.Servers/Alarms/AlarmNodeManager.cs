@@ -136,14 +136,14 @@ namespace Alarms
             AlarmController[] controllers = [analogController, booleanController, rateController];
 
             Action<AlarmEvaluationOptions> analogEvents = ReportWith(
-                () => "Alarm Event Value = " + analog.Node.Value);
-            Action<AlarmEvaluationOptions> rateEvents = ReportWith(
-                () => "Alarm Event Value = " + rate.Node.Value);
-            Action<AlarmEvaluationOptions> booleanEvents = ReportWith(() => string.Format(
+                evaluation => "Alarm Event Value = " + evaluation.Value);
+            Action<AlarmEvaluationOptions> deviationEvents = ReportWith(
+                evaluation => "Alarm Event Deviation = " + evaluation.Value);
+            Action<AlarmEvaluationOptions> booleanEvents = ReportWith(evaluation => string.Format(
                 CultureInfo.InvariantCulture,
                 "Discrete Alarm analog value = {0}, active = {1}",
-                booleanController.Level,
-                booleanController.IsActive));
+                booleanController.GetLevel(evaluation.Value, evaluation.Time),
+                evaluation.State != LimitAlarmStates.Inactive));
 
             AddLevelAlarm(BrowseNames.ExclusiveLevelAlarmType, new ExclusiveLevelAlarmState(analog.Node))
                 .EvaluateLimits(analogEvents);
@@ -156,12 +156,12 @@ namespace Alarms
                 options.MaxBranches = 100;
             });
             AddAlarm(BrowseNames.OffNormalAlarmType, new OffNormalAlarmState(boolean.Node))
-                .EvaluateState((_, _) => GetState(booleanController.Level), booleanEvents);
+                .EvaluateState((sample, _) => GetBooleanState(sample), booleanEvents);
             AddAlarm(BrowseNames.AlarmConditionType, new AlarmConditionState(Context.Telemetry, analog.Node))
-                .EvaluateState((value, _) => GetState(value), analogEvents);
+                .EvaluateState((sample, _) => GetState(sample.WrappedValue), analogEvents);
             AddAlarm(BrowseNames.DiscrepancyAlarmType, new DiscrepancyAlarmState(analog.Node))
                 .ConfigureAlarm(alarm => alarm.TargetValueNode!.Value = target.Node.NodeId)
-                .EvaluateState((value, _) => GetState(value), analogEvents);
+                .EvaluateState((sample, _) => GetState(sample.WrappedValue), analogEvents);
             AddLevelAlarm(BrowseNames.LimitAlarmType, new LimitAlarmState(analog.Node))
                 .EvaluateLimits(analogEvents);
             AddLevelAlarm(BrowseNames.ExclusiveLimitAlarmType, new ExclusiveLimitAlarmState(analog.Node))
@@ -175,9 +175,9 @@ namespace Alarms
             AddRateAlarm(
                 BrowseNames.NonExclusiveRateOfChangeAlarmType, new NonExclusiveRateOfChangeAlarmState(rate.Node));
             AddAlarm(BrowseNames.DiscreteAlarmType, new DiscreteAlarmState(boolean.Node))
-                .EvaluateState((_, _) => GetState(booleanController.Level), booleanEvents);
+                .EvaluateState((sample, _) => GetBooleanState(sample), booleanEvents);
             AddAlarm(BrowseNames.SystemOffNormalAlarmType, new SystemOffNormalAlarmState(boolean.Node))
-                .EvaluateState((_, _) => GetState(booleanController.Level), booleanEvents);
+                .EvaluateState((sample, _) => GetBooleanState(sample), booleanEvents);
 
             AddMethod(builder, folder, "Start", call => Start(call, branch: false));
             AddMethod(builder, folder, "StartBranch", call => Start(call, branch: true));
@@ -193,6 +193,11 @@ namespace Alarms
             builder.Simulation(TimeSpan.FromMilliseconds(100)).OnTick((context, _) =>
                 Synchronized(() => Array.ForEach(controllers, controller => controller.Update(context))));
             return default;
+
+            LimitAlarmStates GetBooleanState(DataValue sample)
+            {
+                return GetState(booleanController.GetLevel(sample.WrappedValue, sample.SourceTimestamp));
+            }
 
             IAlarmBuilder<TState> AddAlarm<TState>(string typeName, TState alarm)
                 where TState : AlarmConditionState
@@ -219,7 +224,7 @@ namespace Alarms
                     AlarmDefines.HIGHHIGH_DEVIATION,
                     AlarmDefines.HIGH_DEVIATION,
                     AlarmDefines.LOW_DEVIATION,
-                    AlarmDefines.LOWLOW_DEVIATION).EvaluateDeviation(setpoint.Node, analogEvents);
+                    AlarmDefines.LOWLOW_DEVIATION).EvaluateDeviation(setpoint.Node, deviationEvents);
             }
 
             void AddRateAlarm<TState>(string typeName, TState alarm)
@@ -233,7 +238,9 @@ namespace Alarms
                     AlarmDefines.HIGH_RATE,
                     AlarmDefines.LOW_RATE,
                     AlarmDefines.LOWLOW_RATE).EvaluateState(
-                        (_, _) => AlarmLimitEvaluator.GetState(alarm, rateController.RateOfChange), rateEvents);
+                        (sample, _) => AlarmLimitEvaluator.GetState(
+                            alarm, rateController.GetRateOfChange(sample.SourceTimestamp)),
+                        analogEvents);
             }
 
             ServiceResult Start(MethodCall call, bool branch)
@@ -421,12 +428,14 @@ namespace Alarms
             static ServiceResult SetMessage(ConditionState state, ByteString eventId, string operation)
             {
                 // The SDK also accepts an earlier event of the same state. Here each new event replaces
-                // the one before, so that clients can test the answer to an outdated event.
-                if (state.GetEventByEventId(eventId) is not { } current)
+                // the one before, so that clients can test the answer to an outdated event. An alarm with
+                // branches leaves that to the SDK, which knows the events of a state that became a branch.
+                ConditionState? current = state.GetEventByEventId(eventId);
+                if (current == null && state.GetBranchCount() == 0 && state.BranchId is not { Value.IsNull: false })
                 {
                     return StatusCodes.BadEventIdUnknown;
                 }
-                current.Message!.Value = LocalizedText.From(
+                (current ?? state).Message!.Value = LocalizedText.From(
                     "User " + operation + " Event " + DateTime.Now.ToShortTimeString());
                 return ServiceResult.Good;
             }
@@ -497,28 +506,31 @@ namespace Alarms
         {
             AcknowledgeableConditionState condition = AddCondition(
                 builder, BrowseNames.AcknowledgeableConditionType, new AcknowledgeableConditionState(source)).Alarm;
-            // Runs after the handler of the monitored items: clients get the value before the event.
+            // Runs after the handler of the monitored items: clients get the value before the event. It has a
+            // lock of its own, because the simulation waits for this handler while it holds the other one.
+            var conditionLock = new Lock();
             source.StateChangedAsync += (context, _, changes, _) =>
             {
                 if ((changes & NodeStateChangeMasks.Value) == 0)
                 {
                     return default;
                 }
-                Synchronized(() =>
+                lock (conditionLock)
                 {
-                    LimitAlarmStates state = GetState(source.Value);
+                    ValueReadRequest sample = source.CreateValueReadRequest(default, default);
+                    LimitAlarmStates state = GetState(sample.CachedValue);
                     EventSeverity severity = GetSeverity(state);
                     if ((EventSeverity)condition.Severity!.Value == severity)
                     {
-                        return;
+                        return default;
                     }
                     if (state != LimitAlarmStates.Inactive)
                     {
                         condition.SetAcknowledgedState(context, false);
                     }
                     condition.SetSeverity(context, severity);
-                    Report(condition, "Alarm Event Value = " + source.Value, source.Timestamp);
-                });
+                    Report(condition, "Alarm Event Value = " + sample.CachedValue, sample.CachedTimestamp);
+                }
                 return default;
             };
         }
@@ -557,7 +569,8 @@ namespace Alarms
             }
             condition.EventId!.Value = Uuid.NewUuid().ToByteString();
             DateTimeUtc now = DateTimeUtc.Now;
-            condition.Time!.Value = sourceTime > condition.Time.Value ? sourceTime : now;
+            DateTimeUtc last = condition.Time!.Value;
+            condition.Time.Value = sourceTime > last ? sourceTime : now >= last ? now : last;
             condition.ReceiveTime!.Value = now;
             condition.Message!.Value = new LocalizedText("en", message);
             condition.ClearChangeMasks(SystemContext, true);
@@ -581,13 +594,13 @@ namespace Alarms
         /// <summary>
         /// Returns the options that give the events of an alarm their severity and message.
         /// </summary>
-        private static Action<AlarmEvaluationOptions> ReportWith(Func<string> message)
+        private static Action<AlarmEvaluationOptions> ReportWith(Func<AlarmEvaluation, string> message)
         {
             return options =>
             {
                 options.NormalSeverity = GetSeverity(LimitAlarmStates.Inactive);
                 options.SeveritySelector = evaluation => GetSeverity(evaluation.State);
-                options.Message = _ => new LocalizedText("en", message());
+                options.Message = evaluation => new LocalizedText("en", message(evaluation));
             };
         }
 

@@ -63,6 +63,75 @@ namespace Opc.Ua.Server.Tests.Alarms
         }
 
         [Test]
+        public async Task TimeNeverGoesBackWhenTheClockIsBehindAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            await using var reporter = new AlarmConditionReporter(
+                manager.SystemContext, alarm, new AlarmReporterOptions { TimeProvider = manager.Clock });
+            DateTimeUtc last = manager.Clock.GetUtcNow().AddHours(1);
+            alarm.Time!.Value = last;
+
+            await reporter.ApplyAsync(High with { Time = manager.Clock.GetUtcNow() });
+
+            Assert.That(manager.Events[0].Time, Is.EqualTo(last));
+        }
+
+        [Test]
+        public async Task QualityChangeKeepsTheSilenceAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            alarm.AddSilenceState(manager.SystemContext);
+            await using var reporter = new AlarmConditionReporter(manager.SystemContext, alarm);
+            await reporter.ApplyAsync(High);
+            alarm.SetSilenceState(manager.SystemContext, true);
+
+            await reporter.ApplyAsync(High with { Quality = StatusCodes.Uncertain });
+            Assert.That(manager.Events, Has.Count.EqualTo(2));
+            Assert.That(alarm.SilenceState!.Id!.Value, Is.True, "the alarm did not become active again");
+
+            await reporter.ApplyAsync(High with { State = LimitAlarmStates.HighHigh });
+            Assert.That(alarm.SilenceState.Id.Value, Is.False);
+        }
+
+        [Test]
+        public async Task InitialNormalStateOfABadInputIsReportedAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            await using var reporter = new AlarmConditionReporter(manager.SystemContext, alarm);
+
+            await reporter.ApplyAsync(Normal with { Quality = StatusCodes.BadNoCommunication });
+
+            Assert.That(manager.Events, Has.Count.EqualTo(1));
+            Assert.That(manager.Events[0].Quality, Is.EqualTo((StatusCode)StatusCodes.BadNoCommunication));
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task CallWaitsForTheDeliveryOfItsEventWhenSelectedAsync(bool wait)
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            await using var reporter = new AlarmConditionReporter(
+                manager.SystemContext, alarm, new AlarmReporterOptions { WaitForDelivery = wait });
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var delivered = new List<IFilterTarget>();
+            manager.Root.OnReportEventAsync = async (_, _, e, _) =>
+            {
+                await release.Task.ConfigureAwait(false);
+                delivered.Add(e);
+            };
+
+            Task first = reporter.ApplyAsync(High).AsTask();
+            Task second = reporter.ApplyAsync(Normal).AsTask();
+            Assert.That(alarm.ActiveState!.Id!.Value, Is.False, "the second transition is applied");
+            Assert.That(second.IsCompleted, Is.EqualTo(!wait), "its event is not delivered");
+
+            release.SetResult(true);
+            await (wait ? second : first);
+            Assert.That(delivered, Has.Count.EqualTo(2));
+            await first;
+        }
+
+        [Test]
         public async Task UnchangedTransitionReportsNothingAsync()
         {
             using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);

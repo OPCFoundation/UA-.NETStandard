@@ -33,6 +33,12 @@ namespace Opc.Ua.Server.Alarms
         public int MaxBranches { get; init; } = 10;
 
         /// <summary>
+        /// Gets whether a call waits until the events it caused are delivered, also when another call is
+        /// delivering at the moment. By default that call delivers them, and this one returns.
+        /// </summary>
+        public bool WaitForDelivery { get; init; }
+
+        /// <summary>
         /// Gets the clock for the event times; the system clock by default.
         /// </summary>
         public TimeProvider TimeProvider { get; init; } = TimeProvider.System;

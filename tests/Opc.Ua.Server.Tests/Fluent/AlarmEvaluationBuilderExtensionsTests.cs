@@ -216,6 +216,114 @@ namespace Opc.Ua.Server.Tests.Fluent
         }
 
         [Test]
+        public async Task DiscrepancyCountsTheExpectedTimeFromTheLastNewTargetAsync()
+        {
+            var clock = new FakeTimeProvider();
+            using var manager = new AlarmTestManager(clock);
+            DiscrepancyAlarmState alarm = manager.Builder.Node(manager.Root.NodeId)
+                .CreateAlarm(new QualifiedName("Alarm", 1), parent => new DiscrepancyAlarmState(parent))
+                .MonitorVariable(manager.Input)
+                .EvaluateDiscrepancy(manager.Reference, TimeSpan.FromSeconds(10), tolerance: 0.5)
+                .Alarm;
+            await manager.StartAsync();
+
+            manager.Write(manager.Reference, new Variant(5.0));
+            clock.Advance(TimeSpan.FromSeconds(6));
+            // The same target again, then an input that is there for a moment only.
+            manager.Write(manager.Reference, new Variant(5.0));
+            manager.Write(manager.Input, new Variant(5.0));
+            manager.Write(manager.Input, new Variant(3.0));
+            clock.Advance(TimeSpan.FromSeconds(3));
+            Assert.That(alarm.ActiveState!.Id!.Value, Is.False);
+            clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.That(alarm.ActiveState.Id.Value, Is.True, "10 s after the target");
+
+            manager.Write(manager.Input, new Variant(5.0));
+            manager.Write(manager.Input, new Variant(3.0));
+            Assert.That(alarm.ActiveState.Id.Value, Is.True, "the time for this target is over");
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
+        public async Task DiscrepancyAppliesTheDelayAfterTheExpectedTimeAsync()
+        {
+            var clock = new FakeTimeProvider();
+            using var manager = new AlarmTestManager(clock);
+            DiscrepancyAlarmState alarm = manager.Builder.Node(manager.Root.NodeId)
+                .CreateAlarm(new QualifiedName("Alarm", 1), parent => new DiscrepancyAlarmState(parent))
+                .MonitorVariable(manager.Input)
+                .EvaluateDiscrepancy(
+                    manager.Reference,
+                    TimeSpan.FromSeconds(10),
+                    tolerance: 0.5,
+                    o => o.OnDelay = TimeSpan.FromSeconds(5))
+                .Alarm;
+            await manager.StartAsync();
+
+            manager.Write(manager.Reference, new Variant(5.0));
+            clock.Advance(TimeSpan.FromSeconds(14));
+            Assert.That(alarm.ActiveState!.Id!.Value, Is.False);
+            clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.That(alarm.ActiveState.Id.Value, Is.True);
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
+        public async Task DelayCanBeLongerThanATimerAsync()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            ExclusiveLimitAlarmState alarm = CreateLimitAlarm(manager)
+                .EvaluateLimits(o => o.OnDelay = TimeSpan.FromDays(60)).Alarm;
+            await manager.StartAsync();
+
+            manager.Write(manager.Input, new Variant(75.0));
+            manager.Clock.Advance(TimeSpan.FromDays(59));
+            Assert.That(alarm.ActiveState!.Id!.Value, Is.False);
+            manager.Clock.Advance(TimeSpan.FromDays(1));
+            Assert.That(alarm.ActiveState.Id.Value, Is.True);
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
+        public async Task OffNormalComparesLargeIntegersExactlyAsync()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            OffNormalAlarmState alarm = manager.Builder.Node(manager.Root.NodeId)
+                .CreateAlarm(new QualifiedName("Alarm", 1), parent => new OffNormalAlarmState(parent))
+                .MonitorVariable(manager.Input)
+                .EvaluateOffNormal(new Variant(ulong.MaxValue))
+                .Alarm;
+            manager.Write(manager.Input, new Variant(ulong.MaxValue));
+            await manager.StartAsync();
+            Assert.That(alarm.ActiveState!.Id!.Value, Is.False);
+
+            manager.Write(manager.Input, new Variant(ulong.MaxValue - 1));
+            Assert.That(alarm.ActiveState.Id.Value, Is.True);
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
+        public async Task NonExclusiveAlarmStartsWithoutActiveLimitsAsync()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            NonExclusiveLimitAlarmState alarm = manager.Builder.Node(manager.Root.NodeId)
+                .CreateAlarm(new QualifiedName("Alarm", 1), parent => new NonExclusiveLimitAlarmState(parent))
+                .WithLimits(high: 70)
+                .MonitorVariable(manager.Input)
+                .ConfigureAlarm(a =>
+                {
+                    a.AddHighState(manager.SystemContext);
+                    a.SetLimitState(manager.SystemContext, LimitAlarmStates.High);
+                })
+                .EvaluateLimits()
+                .Alarm;
+            await manager.StartAsync();
+
+            Assert.That(alarm.HighState!.Id!.Value, Is.False);
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
         public async Task FunctionDecidesAboutStateAndSeverityAsync()
         {
             using var manager = new AlarmTestManager(new FakeTimeProvider());
@@ -227,7 +335,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                     (value, state) =>
                     {
                         current.Add(state);
-                        return (LimitAlarmStates)value.GetInt32();
+                        return (LimitAlarmStates)value.WrappedValue.GetInt32();
                     },
                     o => o.SeveritySelector = e => e.State == LimitAlarmStates.LowLow
                         ? EventSeverity.Max
@@ -525,6 +633,11 @@ namespace Opc.Ua.Server.Tests.Fluent
             IAlarmBuilder<ExclusiveLimitAlarmState> builder = CreateLimitAlarm(manager).EvaluateLimits();
 
             AssertFails(() => builder.EvaluateLimits(), StatusCodes.BadInvalidState);
+            AssertFails(
+                () => manager.Builder.Node<ExclusiveLimitAlarmState>(builder.Alarm.NodeId).AsAlarm()
+                    .MonitorVariable(manager.Input)
+                    .EvaluateLimits(),
+                StatusCodes.BadInvalidState);
         }
 
         [Test]

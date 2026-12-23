@@ -4328,7 +4328,8 @@ namespace Opc.Ua
                 browser.BrowseDirection != BrowseDirection.Inverse &&
                 (browser.ReferenceType == ReferenceTypeIds.HasCondition ||
                     (browser.IncludeSubtypes &&
-                        browser.ReferenceType == ReferenceTypeIds.NonHierarchicalReferences)))
+                        browser.ReferenceType == ReferenceTypeIds.NonHierarchicalReferences) ||
+                    context.TypeTable?.IsTypeOf(browser.ReferenceType, ReferenceTypeIds.HasCondition) == true))
             {
                 childrenRequired = true;
             }

@@ -165,7 +165,7 @@ namespace Opc.Ua.Server.Tests.Alarms
                 eventId, branchId, active, acked, confirmed, retain, severity, quality, time, message.Text);
         }
 
-        private static IServerInternal CreateServer(TimeProvider clock)
+        public static IServerInternal CreateServer(TimeProvider clock)
         {
             var namespaceUris = new NamespaceTable();
             namespaceUris.Append(NamespaceUri);

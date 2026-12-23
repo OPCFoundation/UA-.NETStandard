@@ -684,26 +684,7 @@ namespace Opc.Ua
 
             if (AutoReportStateChanges)
             {
-                // create a new event instance.
-                PropertyState<ByteString> eventId = EventId!; // ConditionState.Initialize creates EventId
-                PropertyState<DateTimeUtc> time = Time!; // ConditionState.Initialize creates Time
-
-                // the superseded EventId keeps identifying the state it was reported for.
-                ConditionState root = GetRootCondition();
-                root.RecordEventId(this, eventId.Value);
-                eventId.Value = Uuid.NewUuid().ToByteString();
-                root.RecordEventId(this, eventId.Value);
-
-                // the branch table is keyed by EventId: keep the entry of a branch in step
-                // with its new EventId (e.g. after a comment on the branch).
-                if (!ReferenceEquals(root, this))
-                {
-                    root.RekeyBranchIfPresent(this);
-                }
-
-                time.Value = DateTimeUtc.Now;
-                ReceiveTime!.Value = time.Value; // ConditionState.Initialize creates ReceiveTime
-
+                StartNewEvent();
                 ClearChangeMasks(context, includeChildren: true);
 
                 // report a state change event.
@@ -714,6 +695,63 @@ namespace Opc.Ua
                     ReportEvent(context, snapshot);
                 }
             }
+        }
+
+        /// <summary>
+        /// Captures the event <see cref="ReportStateChange"/> would report, without notifying anybody. The
+        /// caller clears the change masks and reports the event.
+        /// </summary>
+        /// <param name="context">The system context.</param>
+        /// <param name="message">The message of the event.</param>
+        /// <returns>The event, or null if there is none to report.</returns>
+        private protected InstanceStateSnapshot? CaptureStateChange(ISystemContext context, LocalizedText message)
+        {
+            if (!AutoReportStateChanges || !EnabledState!.Id!.Value) // condition states always have EnabledState/Id after construction
+            {
+                return null;
+            }
+            Message!.Value = message; // ConditionState.Initialize creates Message
+            StartNewEvent();
+            if (!EventsMonitored())
+            {
+                return null;
+            }
+            var snapshot = new InstanceStateSnapshot();
+            snapshot.Initialize(context, this);
+            return snapshot;
+        }
+
+        /// <summary>
+        /// Gives the condition the identity and the times of a new event.
+        /// </summary>
+        private void StartNewEvent()
+        {
+            PropertyState<ByteString> eventId = EventId!; // ConditionState.Initialize creates EventId
+            PropertyState<DateTimeUtc> time = Time!; // ConditionState.Initialize creates Time
+
+            // the superseded EventId keeps identifying the state it was reported for.
+            ConditionState root = GetRootCondition();
+            root.RecordEventId(this, eventId.Value);
+            eventId.Value = Uuid.NewUuid().ToByteString();
+            root.RecordEventId(this, eventId.Value);
+
+            // the branch table is keyed by EventId: keep the entry of a branch in step
+            // with its new EventId (e.g. after a comment on the branch).
+            if (!ReferenceEquals(root, this))
+            {
+                root.RekeyBranchIfPresent(this);
+            }
+
+            time.Value = DateTimeUtc.Now;
+            ReceiveTime!.Value = time.Value; // ConditionState.Initialize creates ReceiveTime
+        }
+
+        /// <summary>
+        /// Derives Retain again, for example after a change a <see cref="RetainStateProvider"/> looks at.
+        /// </summary>
+        internal void RefreshRetain()
+        {
+            UpdateRetainState();
         }
 
         /// <summary>

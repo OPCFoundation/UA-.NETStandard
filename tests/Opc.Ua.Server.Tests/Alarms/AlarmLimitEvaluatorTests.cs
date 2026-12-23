@@ -78,6 +78,8 @@ namespace Opc.Ua.Server.Tests.Alarms
         [TestCase(double.PositiveInfinity, 70, 30, 10, 0)]
         [TestCase(90, 70, 30, 10, 20)]
         [TestCase(90, 70, 30, 10, -1)]
+        [TestCase(90, double.NaN, double.NaN, double.NaN, double.PositiveInfinity)]
+        [TestCase(double.MaxValue, double.NaN, double.NaN, double.NaN, double.PositiveInfinity)]
         public void UnusableLimitsAreRejected(
             double highHigh, double high, double low, double lowLow, double deadband)
         {

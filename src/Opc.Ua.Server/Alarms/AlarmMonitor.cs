@@ -89,9 +89,10 @@ namespace Opc.Ua.Server.Alarms
                     idle = m_idle.Task;
                 }
             }
+            // The worker still sets the delay timer.
+            await idle.ConfigureAwait(false);
             m_samplingTimer?.Dispose();
             m_delayTimer?.Dispose();
-            await idle.ConfigureAwait(false);
             await m_reporter.DisposeAsync().ConfigureAwait(false);
         }
 
@@ -144,7 +145,9 @@ namespace Opc.Ua.Server.Alarms
 
         private static DataValue Read(BaseVariableState variable)
         {
-            return new DataValue(variable.WrappedValue, variable.StatusCode, variable.Timestamp);
+            // Reads the three attributes in one step: a write between them would mix two samples.
+            ValueReadRequest value = variable.CreateValueReadRequest(default, default);
+            return new DataValue(value.CachedValue, value.CachedStatusCode, value.CachedTimestamp);
         }
 
         private async Task ProcessSamplesAsync()
@@ -182,16 +185,19 @@ namespace Opc.Ua.Server.Alarms
                     ? m_timeProvider.GetElapsedTime(last, sample.Timestamp)
                     : TimeSpan.Zero;
                 m_lastSample = sample.Timestamp;
+
+                // Only a new target gives the input time to follow, not one that is published again.
+                if (!StatusCode.IsBad(sample.Reference.StatusCode) &&
+                    (m_targetTime == null || sample.Reference.WrappedValue != m_target))
+                {
+                    m_target = sample.Reference.WrappedValue;
+                    m_targetTime = sample.Timestamp;
+                }
                 if (m_rule.Evaluate(sample.Input, sample.Reference, elapsed, m_state) is not { } evaluation)
                 {
                     return default;
                 }
                 m_evaluation = evaluation;
-                if (sample.Kind == SampleKind.Reference && m_rule.ExpectedTime != null)
-                {
-                    // The input gets the full time to follow the new target.
-                    m_delayStart = null;
-                }
             }
             return ApplyAsync(m_evaluation, sample);
         }
@@ -202,31 +208,29 @@ namespace Opc.Ua.Server.Alarms
         private ValueTask ApplyAsync(AlarmEvaluation evaluation, Sample sample)
         {
             bool active = evaluation.State != LimitAlarmStates.Inactive;
-            TimeSpan delay = TimeSpan.Zero;
+            TimeSpan pending = TimeSpan.Zero;
+            TimeSpan remaining = TimeSpan.Zero;
             if (active != (m_state != LimitAlarmStates.Inactive))
             {
-                delay = active ? m_onDelay + (m_rule.ExpectedTime ?? TimeSpan.Zero) : m_offDelay;
+                m_delayStart ??= sample.Timestamp;
+                pending = m_timeProvider.GetElapsedTime(m_delayStart.Value, sample.Timestamp);
+                remaining = GetRemainingDelay(active, pending, sample.Timestamp);
             }
 
-            if (delay > TimeSpan.Zero)
+            if (remaining > TimeSpan.Zero)
             {
-                m_delayStart ??= sample.Timestamp;
-                TimeSpan remaining = delay - m_timeProvider.GetElapsedTime(m_delayStart.Value, sample.Timestamp);
-                if (remaining > TimeSpan.Zero)
-                {
-                    // Timers have a resolution of 1 ms; an early one is started again.
-                    double milliseconds = Math.Ceiling(remaining.TotalMilliseconds);
-                    m_delayTimer!.Change(TimeSpan.FromMilliseconds(milliseconds), Timeout.InfiniteTimeSpan);
-                    evaluation = evaluation with { State = m_state };
-                }
-                else
+                // Timers have a resolution of 1 ms and a longest time; an early one is started again.
+                double milliseconds = Math.Min(Math.Ceiling(remaining.TotalMilliseconds), kMaxTimerDueTime);
+                m_delayTimer!.Change(TimeSpan.FromMilliseconds(milliseconds), Timeout.InfiniteTimeSpan);
+                evaluation = evaluation with { State = m_state };
+            }
+            else
+            {
+                if (pending > TimeSpan.Zero)
                 {
                     // The transition happens now, not when the input changed.
                     evaluation = evaluation with { Time = DateTimeUtc.MinValue };
                 }
-            }
-            if (delay == TimeSpan.Zero || evaluation.State != m_state)
-            {
                 m_delayStart = null;
                 m_delayTimer!.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
             }
@@ -240,6 +244,23 @@ namespace Opc.Ua.Server.Alarms
                 Message = m_message?.Invoke(evaluation) ?? CreateMessage(evaluation),
                 Time = evaluation.Time
             });
+        }
+
+        /// <summary>
+        /// Returns the time until the alarm may change its state.
+        /// </summary>
+        /// <param name="active">Whether it becomes active.</param>
+        /// <param name="pending">How long the input asks for the change.</param>
+        /// <param name="now">The time of the sample.</param>
+        private TimeSpan GetRemainingDelay(bool active, TimeSpan pending, long now)
+        {
+            if (active && m_rule.ExpectedTime is { } expectedTime)
+            {
+                // The input has this time to follow a new target; the delay starts when it is over.
+                TimeSpan overdue = m_timeProvider.GetElapsedTime(m_targetTime!.Value, now) - expectedTime;
+                pending = overdue < pending ? overdue : pending;
+            }
+            return (active ? m_onDelay : m_offDelay) - pending;
         }
 
         private EventSeverity GetSeverity(in AlarmEvaluation evaluation)
@@ -295,6 +316,11 @@ namespace Opc.Ua.Server.Alarms
         private readonly record struct Sample(
             SampleKind Kind, DataValue Input, DataValue Reference, long Timestamp);
 
+        /// <summary>
+        /// The longest due time of a timer in milliseconds.
+        /// </summary>
+        private const double kMaxTimerDueTime = 4294967294.0;
+
         private readonly AlarmConditionState m_alarm;
         private readonly BaseVariableState m_input;
         private readonly IAlarmRule m_rule;
@@ -321,6 +347,8 @@ namespace Opc.Ua.Server.Alarms
         private AlarmEvaluation m_evaluation;
         private long? m_lastSample;
         private long? m_delayStart;
+        private Variant m_target;
+        private long? m_targetTime;
     }
 
     /// <summary>

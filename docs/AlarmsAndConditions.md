@@ -198,8 +198,8 @@ builder.Node("Boiler/Events")
 | `EvaluateDeviation` | deviation alarms | input minus setpoint with the limits |
 | `EvaluateRateOfChange` | rate of change alarms | the change per second, sampled at a fixed interval |
 | `EvaluateOffNormal` | off-normal alarms | the input with a constant or a variable |
-| `EvaluateDiscrepancy` | discrepancy alarms | the input with a target, after `ExpectedTime` and within `Tolerance` |
-| `EvaluateState` | every alarm | nothing: your function returns the state for the value |
+| `EvaluateDiscrepancy` | discrepancy alarms | the input with a target, within `Tolerance`, once `ExpectedTime` is over since the target last changed its value; `OnDelay` starts then |
+| `EvaluateState` | every alarm | nothing: your function returns the state for a sample of the input |
 
 To evaluate an alarm that is already in the address space, for example one of an
 imported model or one you added with `Add`, get its builder with `AsAlarm`. The
@@ -209,8 +209,8 @@ alarm keeps its NodeId and its parent, which can also be the variable it monitor
 builder.Add(alarm, level.NodeId)
     .AsAlarm()
     .MonitorVariable(level)
-    .EvaluateState((value, current) =>
-        value.GetInt32() > 80 ? LimitAlarmStates.High : LimitAlarmStates.Inactive);
+    .EvaluateState((sample, current) =>
+        sample.WrappedValue.GetInt32() > 80 ? LimitAlarmStates.High : LimitAlarmStates.Inactive);
 ```
 
 `AlarmEvaluationOptions` sets the deadband, `OnDelay`, `OffDelay`, the severities,
@@ -267,6 +267,11 @@ await reporter.ApplyAsync(new AlarmTransition
 
 `EvaluateAsync` passes the current state to a callback. The callback needs it for
 deadbands and to keep the state while the input is unusable.
+
+Transitions are applied and their events delivered in order. If another call is
+delivering events at the moment, it also delivers yours, and your call returns at
+once. Set `WaitForDelivery` in `AlarmReporterOptions` when a call must not end
+before its own events are delivered.
 
 ### Condition branches
 

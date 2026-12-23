@@ -93,6 +93,7 @@ namespace Opc.Ua.Server.Alarms
                     continue;
                 }
                 if (double.IsNaN(value) || double.IsInfinity(value) || double.IsNaN(release) ||
+                    double.IsInfinity(release) ||
                     Math.Min(value, release) <= previous || value <= previousRelease)
                 {
                     throw ServiceResultException.Create(

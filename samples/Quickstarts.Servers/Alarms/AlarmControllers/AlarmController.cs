@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
+using System.Threading;
 using Microsoft.Extensions.Logging;
 using Opc.Ua;
 using Quickstarts.Servers;
@@ -34,6 +36,16 @@ namespace Alarms
         /// Whether the level is beyond a limit.
         /// </summary>
         public bool IsActive => Level is >= AlarmDefines.HIGH_ALARM or <= AlarmDefines.LOW_ALARM;
+
+        /// <summary>
+        /// Returns the level of a sample of the boolean source, which can be older than the current one.
+        /// </summary>
+        /// <param name="value">The value of the sample.</param>
+        /// <param name="time">The source timestamp of the sample.</param>
+        public int GetLevel(Variant value, DateTimeUtc time)
+        {
+            return FindSample(time) is { } level ? (int)level : GetLevel(value.TryGetValue(out bool active) && active);
+        }
 
         /// <summary>
         /// Starts the alarm cycles for the given time; 0 stands for three minutes.
@@ -92,7 +104,7 @@ namespace Alarms
         /// </summary>
         public void ManualWrite(bool value)
         {
-            Level = value ? AlarmDefines.HIGH_ALARM : AlarmDefines.NORMAL_START_VALUE;
+            Level = GetLevel(value);
             m_increment |= value;
         }
 
@@ -101,9 +113,47 @@ namespace Alarms
         /// </summary>
         protected virtual void Publish(ISystemContext systemContext)
         {
+            DateTime now = DateTime.UtcNow;
+            AddSample(now, Level);
             m_variable.Value = m_isBoolean ? new Variant(IsActive) : new Variant(Level);
-            m_variable.Timestamp = DateTime.UtcNow;
+            m_variable.Timestamp = now;
             m_variable.ClearChangeMasks(systemContext, false);
+        }
+
+        /// <summary>
+        /// Keeps what the simulation knows about a sample until the alarms evaluated it.
+        /// </summary>
+        protected void AddSample(DateTime time, double data)
+        {
+            lock (m_samplesLock)
+            {
+                m_samples.Enqueue((time, data));
+                if (m_samples.Count > kMaxSamples)
+                {
+                    m_samples.Dequeue();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Returns what the simulation knows about the sample with a source timestamp, or null.
+        /// </summary>
+        protected double? FindSample(DateTimeUtc time)
+        {
+            double? data = null;
+            lock (m_samplesLock)
+            {
+                foreach ((DateTimeUtc sampleTime, double sampleData) in m_samples)
+                {
+                    data = sampleTime == time ? sampleData : data;
+                }
+            }
+            return data;
+        }
+
+        private static int GetLevel(bool active)
+        {
+            return active ? AlarmDefines.HIGH_ALARM : AlarmDefines.NORMAL_START_VALUE;
         }
 
         /// <summary>
@@ -167,9 +217,12 @@ namespace Alarms
         }
 
         private const int kDefaultCycleTime = 180;
+        private const int kMaxSamples = 100;
 
         /// <summary>The source.</summary>
         protected readonly BaseVariableState m_variable;
+        private readonly Lock m_samplesLock = new();
+        private readonly Queue<(DateTimeUtc Time, double Data)> m_samples = new();
         private readonly ILogger m_logger;
         private readonly int m_interval;
         private readonly bool m_isBoolean;

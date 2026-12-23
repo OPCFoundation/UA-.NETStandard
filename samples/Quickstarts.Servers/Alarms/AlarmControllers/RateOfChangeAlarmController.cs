@@ -36,6 +36,14 @@ namespace Alarms
         /// </summary>
         public double RateOfChange { get; private set; }
 
+        /// <summary>
+        /// Returns the rate of change that belongs to the sample with a source timestamp.
+        /// </summary>
+        public double GetRateOfChange(DateTimeUtc time)
+        {
+            return FindSample(time) ?? 0;
+        }
+
         /// <inheritdoc/>
         public override void Stop()
         {
@@ -89,6 +97,7 @@ namespace Alarms
             m_lastValue = value;
             m_lastSample = now;
             m_hasSample = true;
+            AddSample(now, RateOfChange);
 
             // Stored in one step, so that no client reads the value with the time of another sample.
             m_variable.CompleteValueWrite(

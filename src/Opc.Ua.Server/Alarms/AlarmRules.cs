@@ -200,6 +200,12 @@ namespace Opc.Ua.Server.Alarms
             {
                 return true;
             }
+            if (AlarmInput.TryGetInteger(value, out decimal integer) &&
+                AlarmInput.TryGetInteger(normalValue, out decimal normalInteger))
+            {
+                // A double does not hold every 64 bit integer.
+                return (double)Math.Abs(integer - normalInteger) <= m_tolerance;
+            }
             return AlarmInput.TryGetNumber(value, out double number) &&
                 AlarmInput.TryGetNumber(normalValue, out double normalNumber) &&
                 Math.Abs(number - normalNumber) <= m_tolerance;
@@ -214,7 +220,7 @@ namespace Opc.Ua.Server.Alarms
     /// </summary>
     internal sealed class CustomAlarmRule : IAlarmRule
     {
-        public CustomAlarmRule(Func<Variant, LimitAlarmStates, LimitAlarmStates> getState)
+        public CustomAlarmRule(Func<DataValue, LimitAlarmStates, LimitAlarmStates> getState)
         {
             m_getState = getState;
         }
@@ -234,14 +240,14 @@ namespace Opc.Ua.Server.Alarms
         {
             return new AlarmEvaluation
             {
-                State = StatusCode.IsBad(input.StatusCode) ? current : m_getState(input.WrappedValue, current),
+                State = StatusCode.IsBad(input.StatusCode) ? current : m_getState(input, current),
                 Value = input.WrappedValue,
                 Quality = input.StatusCode,
                 Time = input.SourceTimestamp
             };
         }
 
-        private readonly Func<Variant, LimitAlarmStates, LimitAlarmStates> m_getState;
+        private readonly Func<DataValue, LimitAlarmStates, LimitAlarmStates> m_getState;
     }
 
     /// <summary>
@@ -258,6 +264,30 @@ namespace Opc.Ua.Server.Alarms
             return value.TypeInfo.ValueRank == ValueRanks.Scalar &&
                 value.TypeInfo.BuiltInType is >= BuiltInType.SByte and <= BuiltInType.Double &&
                 value.ConvertToDouble().TryGetValue(out number);
+        }
+
+        /// <summary>
+        /// Converts an integer scalar without a loss of precision.
+        /// </summary>
+        public static bool TryGetInteger(in Variant value, out decimal number)
+        {
+            number = 0;
+            if (value.TypeInfo.ValueRank != ValueRanks.Scalar ||
+                value.TypeInfo.BuiltInType is < BuiltInType.SByte or > BuiltInType.UInt64)
+            {
+                return false;
+            }
+            if (value.TryGetValue(out ulong unsigned))
+            {
+                number = unsigned;
+                return true;
+            }
+            if (value.ConvertToInt64().TryGetValue(out long signed))
+            {
+                number = signed;
+                return true;
+            }
+            return false;
         }
 
         /// <summary>

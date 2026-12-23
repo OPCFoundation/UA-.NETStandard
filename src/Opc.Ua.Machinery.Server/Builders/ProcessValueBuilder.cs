@@ -322,7 +322,10 @@ namespace Opc.Ua.Machinery.Server.Builders
     /// reading and re-evaluates the percentage value and the alarms derived
     /// from it.
     /// </summary>
+#pragma warning disable CA1001 // The build scope owns the alarms (RegisteredResources) and ends them with the machine.
+    // TODO: remove the suppression when the analyzer recognizes the transfer to the scope.
     internal sealed class ProcessValueBuilder : IProcessValueBuilder, IProcessValueHandle
+#pragma warning restore CA1001
     {
         public static ProcessValueBuilder Create(
             MachineryBuildScope scope,
@@ -606,6 +609,7 @@ namespace Opc.Ua.Machinery.Server.Builders
                 Signal,
                 State.LimitAlarm!,
                 deviation: false);
+            m_scope.RegisteredResources.Add(m_limitAlarm);
 
             // The limits are already on the signal; mirroring them onto the
             // alarm is what makes it fire, and is the only place OPC 10000-9
@@ -643,6 +647,7 @@ namespace Opc.Ua.Machinery.Server.Builders
                 Signal,
                 State.DeviationAlarm!,
                 deviation: true);
+            m_scope.RegisteredResources.Add(m_deviationAlarm);
             m_deviationAlarm.SetLimits(
                 lowLow ?? m_lowLowDeviation,
                 low ?? m_lowDeviation,
@@ -819,9 +824,10 @@ namespace Opc.Ua.Machinery.Server.Builders
                     StatusCodes.BadInvalidArgument,
                     "A process-value sample must be initialized.");
             }
-            if (TryGetNumericReading(value.WrappedValue, out double numericValue))
+            double? numericValue = null;
+            if (TryGetNumericReading(value.WrappedValue, out double number))
             {
-                m_value = numericValue;
+                numericValue = number;
             }
             else if (!value.WrappedValue.IsNull || !StatusCode.IsBad(value.StatusCode))
             {
@@ -829,12 +835,29 @@ namespace Opc.Ua.Machinery.Server.Builders
                     StatusCodes.BadTypeMismatch,
                     "A process-value sample requires a numeric scalar, or a null value with bad quality.");
             }
-            m_reading = value;
-            PublishReading(m_scope.Context);
-            return EvaluateAlarmsAsync(cancellationToken);
+            return SetValueAsync(value, numericValue, cancellationToken);
         }
 
-        public ValueTask SetSetpointAsync(
+        private async ValueTask SetValueAsync(
+            DataValue value, double? numericValue, CancellationToken cancellationToken)
+        {
+            Task delivery;
+            await m_writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                m_value = numericValue ?? m_value;
+                m_reading = value;
+                PublishReading(m_scope.Context);
+                delivery = StartEvaluation(limit: true, cancellationToken);
+            }
+            finally
+            {
+                m_writeGate.Release();
+            }
+            await delivery.ConfigureAwait(false);
+        }
+
+        public async ValueTask SetSetpointAsync(
             double setpoint,
             CancellationToken cancellationToken = default)
         {
@@ -847,10 +870,20 @@ namespace Opc.Ua.Machinery.Server.Builders
                     State.BrowseName);
             }
             ISystemContext context = m_scope.Context;
-            m_setpoint = setpoint;
-            State.ProcessValueSetpoint.WrappedValue = Variant.From(setpoint);
-            State.ProcessValueSetpoint.ClearChangeMasks(context, includeChildren: false);
-            return EvaluateDeviationAsync(cancellationToken);
+            Task delivery;
+            await m_writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                m_setpoint = setpoint;
+                State.ProcessValueSetpoint.WrappedValue = Variant.From(setpoint);
+                State.ProcessValueSetpoint.ClearChangeMasks(context, includeChildren: false);
+                delivery = StartEvaluation(limit: false, cancellationToken);
+            }
+            finally
+            {
+                m_writeGate.Release();
+            }
+            await delivery.ConfigureAwait(false);
         }
 
         public ValueTask SetStatusAsync(
@@ -870,7 +903,7 @@ namespace Opc.Ua.Machinery.Server.Builders
             return default;
         }
 
-        public ValueTask SetSimulationAsync(
+        public async ValueTask SetSimulationAsync(
             bool simulationState,
             double? simulationValue = null,
             CancellationToken cancellationToken = default)
@@ -884,17 +917,27 @@ namespace Opc.Ua.Machinery.Server.Builders
                     State.BrowseName);
             }
             ISystemContext context = m_scope.Context;
-            if (simulationValue.HasValue)
+            Task delivery;
+            await m_writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
             {
-                m_simulationValue = simulationValue.Value;
-                Signal.SimulationValue!.WrappedValue = Variant.From(m_simulationValue);
-                Signal.SimulationValue.ClearChangeMasks(context, includeChildren: false);
+                if (simulationValue.HasValue)
+                {
+                    m_simulationValue = simulationValue.Value;
+                    Signal.SimulationValue!.WrappedValue = Variant.From(m_simulationValue);
+                    Signal.SimulationValue.ClearChangeMasks(context, includeChildren: false);
+                }
+                m_simulating = simulationState;
+                Signal.SimulationState.Value = simulationState;
+                Signal.SimulationState.ClearChangeMasks(context, includeChildren: false);
+                PublishReading(context);
+                delivery = StartEvaluation(limit: true, cancellationToken);
             }
-            m_simulating = simulationState;
-            Signal.SimulationState.Value = simulationState;
-            Signal.SimulationState.ClearChangeMasks(context, includeChildren: false);
-            PublishReading(context);
-            return EvaluateAlarmsAsync(cancellationToken);
+            finally
+            {
+                m_writeGate.Release();
+            }
+            await delivery.ConfigureAwait(false);
         }
 
         /// <summary>
@@ -928,11 +971,39 @@ namespace Opc.Ua.Machinery.Server.Builders
         /// </summary>
         private async ValueTask EvaluateAlarmsAsync(CancellationToken cancellationToken)
         {
-            if (m_limitAlarm != null && !Signal.WrappedValue.IsNull && !StatusCode.IsBad(Signal.StatusCode))
+            Task delivery;
+            await m_writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
             {
-                await m_limitAlarm.EvaluateAsync(Reported, cancellationToken).ConfigureAwait(false);
+                delivery = StartEvaluation(limit: true, cancellationToken);
             }
-            await EvaluateDeviationAsync(cancellationToken).ConfigureAwait(false);
+            finally
+            {
+                m_writeGate.Release();
+            }
+            await delivery.ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Starts to evaluate the alarms with the values of this write. The caller holds the write gate, so the
+        /// alarms see the writes in their order, and awaits the delivery of the events after releasing it.
+        /// </summary>
+        /// <param name="limit">Whether the reading changed; otherwise only the deviation did.</param>
+        /// <param name="cancellationToken">Cancels the delivery.</param>
+        private Task StartEvaluation(bool limit, CancellationToken cancellationToken)
+        {
+            if (Signal.WrappedValue.IsNull || StatusCode.IsBad(Signal.StatusCode))
+            {
+                return Task.CompletedTask;
+            }
+            double reported = Reported;
+            Task limitEvents = limit && m_limitAlarm != null
+                ? m_limitAlarm.EvaluateAsync(reported, cancellationToken).AsTask()
+                : Task.CompletedTask;
+            Task deviationEvents = m_deviationAlarm != null && m_setpoint is { } setpoint
+                ? m_deviationAlarm.EvaluateAsync(reported - setpoint, cancellationToken).AsTask()
+                : Task.CompletedTask;
+            return Task.WhenAll(limitEvents, deviationEvents);
         }
 
         /// <summary>
@@ -940,16 +1011,6 @@ namespace Opc.Ua.Machinery.Server.Builders
         /// simulation is active, the measured one otherwise.
         /// </summary>
         private double Reported => m_simulating ? m_simulationValue : m_value;
-
-        private ValueTask EvaluateDeviationAsync(CancellationToken cancellationToken)
-        {
-            if (m_deviationAlarm == null || !m_setpoint.HasValue ||
-                Signal.WrappedValue.IsNull || StatusCode.IsBad(Signal.StatusCode))
-            {
-                return default;
-            }
-            return m_deviationAlarm.EvaluateAsync(Reported - m_setpoint.Value, cancellationToken);
-        }
 
         /// <summary>
         /// Keeps <c>PercentageValue</c> in step with the reading. OPC 40001-2
@@ -1011,6 +1072,8 @@ namespace Opc.Ua.Machinery.Server.Builders
             });
         }
 
+        /// <summary>Serializes the writes. Handlers of the process value must not wait for another write.</summary>
+        private readonly SemaphoreSlim m_writeGate = new(1, 1);
         private bool m_simulating;
         private double m_simulationValue;
         private readonly MachineryBuildScope m_scope;

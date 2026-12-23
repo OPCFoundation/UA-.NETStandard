@@ -46,17 +46,25 @@ namespace Opc.Ua.Server.Tests.Fluent
         [TestCase(ReferenceTypes.HasCondition, BrowseDirection.Forward, 1)]
         [TestCase(ReferenceTypes.HasCondition, BrowseDirection.Both, 1)]
         [TestCase(ReferenceTypes.HasCondition, BrowseDirection.Inverse, 0)]
+        [TestCase(ReferenceTypes.HasCondition, BrowseDirection.Forward, 1, true)]
         [TestCase(ReferenceTypes.NonHierarchicalReferences, BrowseDirection.Forward, 1)]
         [TestCase(ReferenceTypes.HasProperty, BrowseDirection.Forward, 0)]
         public async Task CreateLimitAlarmIsFoundByItsReferenceTypeAsync(
-            uint referenceTypeId, BrowseDirection direction, int expected)
+            uint referenceTypeId, BrowseDirection direction, int expected, bool subtype = false)
         {
             using Harness h = CreateHarness();
             NodeId alarmId = h.Builder.Node(h.Source.NodeId)
-                .CreateLimitAlarm(new QualifiedName("OverTempAlarm", h.NamespaceIndex)).Alarm.NodeId;
+                .CreateLimitAlarm(new QualifiedName("OverTempAlarm", h.NamespaceIndex))
+                .ConfigureAlarm(alarm => alarm.ReferenceTypeId = subtype
+                    ? new NodeId("HasMyCondition", h.NamespaceIndex)
+                    : ReferenceTypeIds.HasCondition).Alarm.NodeId;
 
             IList<ReferenceDescription> references = await BrowseAsync(
-                h, h.Source.NodeId, direction, new NodeId(referenceTypeId)).ConfigureAwait(false);
+                h,
+                h.Source.NodeId,
+                direction,
+                subtype ? new NodeId("HasMyCondition", h.NamespaceIndex) : new NodeId(referenceTypeId))
+                .ConfigureAwait(false);
 
             Assert.That(
                 references.Count(reference =>
@@ -502,6 +510,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             typeTree.AddSubtype(ReferenceTypeIds.HasNotifier, ReferenceTypeIds.HierarchicalReferences);
             typeTree.AddSubtype(ReferenceTypeIds.NonHierarchicalReferences, ReferenceTypeIds.References);
             typeTree.AddSubtype(ReferenceTypeIds.HasCondition, ReferenceTypeIds.NonHierarchicalReferences);
+            typeTree.AddSubtype(new NodeId("HasMyCondition", 1), ReferenceTypeIds.HasCondition);
             return typeTree;
         }
 

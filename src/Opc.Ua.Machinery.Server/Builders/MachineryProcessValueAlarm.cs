@@ -29,9 +29,7 @@ namespace Opc.Ua.Machinery.Server.Builders
     /// rest of the tree.
     /// </para>
     /// </remarks>
-#pragma warning disable CA1001 // The reporter lives as long as the node manager and holds no native resources.
-    internal sealed class MachineryProcessValueAlarm
-#pragma warning restore CA1001
+    internal sealed class MachineryProcessValueAlarm : IAsyncDisposable
     {
         public MachineryProcessValueAlarm(
             MachineryBuildScope scope,
@@ -48,9 +46,12 @@ namespace Opc.Ua.Machinery.Server.Builders
             Initialize();
 
             // The model declares no acknowledgement workflow for a process value:
-            // its alarms are retained while they are active.
+            // its alarms are retained while they are active. A write of the value ends when its events are
+            // delivered.
             m_reporter = new AlarmConditionReporter(
-                scope.Context, alarm, new AlarmReporterOptions { RequireAcknowledgement = false });
+                scope.Context,
+                alarm,
+                new AlarmReporterOptions { RequireAcknowledgement = false, WaitForDelivery = true });
         }
 
         /// <summary>
@@ -132,6 +133,14 @@ namespace Opc.Ua.Machinery.Server.Builders
                     };
                 },
                 cancellationToken);
+        }
+
+        /// <summary>
+        /// Rejects new evaluations and waits for the delivery of the events.
+        /// </summary>
+        public ValueTask DisposeAsync()
+        {
+            return m_reporter.DisposeAsync();
         }
 
         private static EventSeverity SeverityOf(LimitAlarmStates state)
