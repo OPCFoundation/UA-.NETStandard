@@ -1542,8 +1542,8 @@ namespace Opc.Ua.RobotIntent.Server
             }
             for (int ii = 0; ii < steps.Count; ii++)
             {
-                IntentDataType? intent = steps[ii]?.Intent;
-                if (intent == null)
+                MissionStepDataType step = steps[ii];
+                if (step?.Intent is not { } intent)
                 {
                     continue;
                 }
@@ -1567,6 +1567,10 @@ namespace Opc.Ua.RobotIntent.Server
                 if (!Permits(capability.SupportedBlockingModes, intent.BlockingMode))
                 {
                     return Check.Fail($"BlockingMode {intent.BlockingMode} is not accepted for this intent type.");
+                }
+                if (step.ErrorPolicy == ErrorPolicyEnum.Retry && !capability.RetrySupported)
+                {
+                    return Check.Fail($"Step '{step.StepId}' requires retry support for {intent.GetType().Name}.");
                 }
                 if (ReferencesUnsupportedFastenJoint(intent))
                 {

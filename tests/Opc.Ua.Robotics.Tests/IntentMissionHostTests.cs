@@ -447,7 +447,7 @@ namespace Opc.Ua.Robotics.Tests
         [Test]
         public async Task RetryUsesStableStepIdentityAndMapsItsLatestOperation()
         {
-            m_host = NewHost(Options());
+            m_host = NewHost(Options(retrySupported: true));
             var executed = new List<string>();
             int call = 0;
             m_executor.OnExecute = execution => executed.Add(execution.IntentId);
@@ -1169,7 +1169,7 @@ namespace Opc.Ua.Robotics.Tests
             });
         }
 
-        private IntentControllerHostOptions Options()
+        private IntentControllerHostOptions Options(bool retrySupported = false)
         {
             var options = new IntentControllerHostOptions
             {
@@ -1177,7 +1177,8 @@ namespace Opc.Ua.Robotics.Tests
                 MissionsSupported = true,
                 RetainedTerminalMissions = 32
             };
-            options.Accept(global::Opc.Ua.RobotIntent.DataTypeIds.LinearMoveIntentDataType);
+            options.Accept(global::Opc.Ua.RobotIntent.DataTypeIds.LinearMoveIntentDataType,
+                retrySupported: retrySupported);
             return options;
         }
 

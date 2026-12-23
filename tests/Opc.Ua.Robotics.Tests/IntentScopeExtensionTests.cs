@@ -974,9 +974,29 @@ namespace Opc.Ua.Robotics.Tests
         }
 
         [Test]
+        public void RetryPolicyIsRefusedForAnIntentWithoutRetryCapability()
+        {
+            using IntentControllerHost host = NewHost();
+            MissionStepDataType step = Step("s1", 1);
+            step.ErrorPolicy = ErrorPolicyEnum.Retry;
+            MissionAdmission admission = host.SubmitMission(m_context, null, new MissionDataType
+            {
+                MissionId = "m1",
+                Steps = [step]
+            });
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(admission.Accepted, Is.False);
+                Assert.That(admission.Failure, Is.EqualTo(IntentFailureEnum.CapabilityNotSupported));
+                Assert.That(admission.Operation.IsNull, Is.True);
+            });
+        }
+
+        [Test]
         public async Task ARetryPolicyReattemptsUpToTheConfiguredBound()
         {
-            IntentControllerHostOptions options = Options();
+            IntentControllerHostOptions options = Options(retrySupported: true);
             options.MaxStepRetries = 2;
             using IntentControllerHost host = NewHost(options);
             m_executor.AlwaysFail = true;
@@ -1101,7 +1121,7 @@ namespace Opc.Ua.Robotics.Tests
             Assert.That(m_executor.Started, Is.EqualTo(["s1", "s2"]));
         }
 
-        private static IntentControllerHostOptions Options()
+        private static IntentControllerHostOptions Options(bool retrySupported = false)
         {
             var options = new IntentControllerHostOptions
             {
@@ -1110,7 +1130,7 @@ namespace Opc.Ua.Robotics.Tests
                 MaxQueueDepth = 8,
                 ForceControlSupported = true
             };
-            options.Accept(RiDataTypeIds.LinearMoveIntentDataType);
+            options.Accept(RiDataTypeIds.LinearMoveIntentDataType, retrySupported: retrySupported);
             options.Accept(RiDataTypeIds.TrajectoryIntentDataType);
             options.Accept(RiDataTypeIds.CartesianPathIntentDataType);
             options.Accept(RiDataTypeIds.ForceIntentDataType);
