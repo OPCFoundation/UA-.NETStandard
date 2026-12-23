@@ -6,7 +6,10 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
@@ -185,6 +188,13 @@ namespace Opc.Ua.Vision.Tests
             HostApplicationBuilder hostBuilder = Host.CreateApplicationBuilder();
             hostBuilder.Logging.ClearProviders();
             Mock<IVisionBaselineMediaProvider> provider = QualifiedProvider();
+            var clipListener = new TcpListener(IPAddress.Loopback, 0);
+            clipListener.Start();
+            int clipPort = ((IPEndPoint)clipListener.LocalEndpoint).Port;
+            var clipUri = new Uri(FormattableString.Invariant($"http://127.0.0.1:{clipPort}/clip.jpg"));
+            DateTimeUtc acquisition = new DateTime(2026, 8, 31, 12, 0, 0, DateTimeKind.Utc);
+            string resultId = useNamedDi ? "retained-result" : string.Empty;
+            DateTimeUtc selectorTime = useNamedDi ? DateTimeUtc.MinValue : acquisition;
             VisionRootState? root = null;
             IOpcUaServerBuilder builder = hostBuilder.Services.AddOpcUa().AddServer(options =>
             {
@@ -203,7 +213,8 @@ namespace Opc.Ua.Vision.Tests
             builder.ConfigureVision(context =>
             {
                 root = context.Root;
-                AddCamera(context, "A", "A", useNamedDi ? null : provider.Object, rtspVersion: string.Empty);
+                AddCamera(context, "A", "A", useNamedDi ? null : provider.Object,
+                    rtspVersion: string.Empty, clipUri: clipUri.AbsoluteUri);
                 context.Nodes.AddPipeline("NotQualified", pipeline => pipeline
                     .WithPipelineId("not-qualified")
                     .WithDeployment(new NodeId("generated-deployment", context.InstanceNamespaceIndex))
@@ -254,15 +265,45 @@ namespace Opc.Ua.Vision.Tests
                 Assert.That(camera, Is.Not.Null);
                 VisionMediaClient? media = await client.Sensor(camera!.NodeId).OpenMediaAsync(ct).ConfigureAwait(false);
                 Assert.That(media, Is.Not.Null);
+                var clipEndpoints = new List<VisionNodeEntry>();
+                await foreach (VisionNodeEntry endpoint in media!.EnumerateClipEndpointsAsync(ct).ConfigureAwait(false))
+                {
+                    clipEndpoints.Add(endpoint);
+                }
+                NodeId expectedClipEndpoint = clipEndpoints.Single().NodeId;
+                var image = new VisionImageReferenceDataType
+                {
+                    Uri = clipUri.AbsoluteUri,
+                    DigestAlgorithm = "SHA-256",
+                    Digest = Digest(s_clipJpeg),
+                    Format = VisionClipFormatEnum.Jpeg,
+                    Width = 2,
+                    Height = 2,
+                    SizeBytes = (uint)s_clipJpeg.Length,
+                    Timestamp = acquisition,
+                    AcquisitionId = "clip-1"
+                };
                 provider.Setup(p => p.GetClipAsync(It.IsAny<VisionClipRequest>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync((VisionClipRequest request, CancellationToken _) => new Server.VisionClipResult(
-                        ServiceResult.Good, new VisionImageReferenceDataType { Uri = k_clipUri }, request.Endpoint,
-                        default));
-                Client.VisionClipResult clip = await media!.GetClipAsync(
-                    NodeId.Null, "retained-result", default, VisionClipFormatEnum.Jpeg, false, ct).ConfigureAwait(false);
-                Assert.That(clip.Image.Uri, Is.EqualTo(k_clipUri));
+                        ServiceResult.Good, image, request.Endpoint, default));
+                Client.VisionClipResult clip = await media.GetClipAsync(
+                    NodeId.Null, resultId, selectorTime, VisionClipFormatEnum.Jpeg, false, ct).ConfigureAwait(false);
+                Assert.That(clip.Image.Uri, Is.EqualTo(clipUri.AbsoluteUri));
+                byte[] fetched = await FetchLoopbackClipAsync(clipListener, new Uri(clip.Image.Uri), ct)
+                    .ConfigureAwait(false);
+                Assert.Multiple(() =>
+                {
+                    Assert.That(clip.EndpointNodeId, Is.EqualTo(expectedClipEndpoint));
+                    Assert.That(clip.InlineImage.IsEmpty, Is.True);
+                    Assert.That(clip.Image.DigestAlgorithm, Is.EqualTo("SHA-256"));
+                    Assert.That(Digest(fetched), Is.EqualTo(clip.Image.Digest));
+                    Assert.That(fetched, Is.EqualTo(s_clipJpeg));
+                    Assert.That(clip.Image.Timestamp, Is.EqualTo(acquisition));
+                    Assert.That(clip.Image.AcquisitionId, Is.EqualTo("clip-1"));
+                });
                 provider.Verify(p => p.GetClipAsync(
-                    It.Is<VisionClipRequest>(request => request.ResultId == "retained-result"),
+                    It.Is<VisionClipRequest>(request => request.Endpoint == expectedClipEndpoint &&
+                        request.ResultId == resultId && request.Timestamp == selectorTime),
                     It.IsAny<CancellationToken>()), Times.Once);
 
                 ByteString token = ByteString.From(new byte[] { 1, 2, 3 });
@@ -287,12 +328,83 @@ namespace Opc.Ua.Vision.Tests
             }
             finally
             {
+                clipListener.Stop();
                 await host.StopAsync(CancellationToken.None).ConfigureAwait(false);
                 if (Directory.Exists(pki))
                 {
                     Directory.Delete(pki, true);
                 }
             }
+        }
+
+        private static async Task<byte[]> FetchLoopbackClipAsync(
+            TcpListener listener, Uri uri, CancellationToken cancellationToken)
+        {
+            using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseProxy = false });
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            CancellationToken ct = timeout.Token;
+            Task<HttpResponseMessage> fetch = http.GetAsync(uri, ct);
+            try
+            {
+#if NET8_0_OR_GREATER
+                using TcpClient peer = await listener.AcceptTcpClientAsync(ct).ConfigureAwait(false);
+#else
+                using TcpClient peer = await listener.AcceptTcpClientAsync().WaitAsync(TimeSpan.FromSeconds(10), ct)
+                    .ConfigureAwait(false);
+#endif
+                using NetworkStream stream = peer.GetStream();
+                using var reader = new StreamReader(stream, Encoding.ASCII, false, 1024, true);
+                string? request = await ReadHeaderLineAsync(reader, ct).ConfigureAwait(false);
+                Assert.That(request, Is.EqualTo("GET /clip.jpg HTTP/1.1"));
+                string? line;
+                do
+                {
+                    line = await ReadHeaderLineAsync(reader, ct).ConfigureAwait(false);
+                }
+                while (!string.IsNullOrEmpty(line));
+                Assert.That(line, Is.Not.Null, "The request must end its headers before closing.");
+                byte[] header = Encoding.ASCII.GetBytes(FormattableString.Invariant(
+                    $"HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\nContent-Length: {s_clipJpeg.Length}\r\n\r\n"));
+#if NET8_0_OR_GREATER
+                await stream.WriteAsync(header, ct).ConfigureAwait(false);
+                await stream.WriteAsync(s_clipJpeg, ct).ConfigureAwait(false);
+#else
+                await stream.WriteAsync(header, 0, header.Length, ct).ConfigureAwait(false);
+                await stream.WriteAsync(s_clipJpeg, 0, s_clipJpeg.Length, ct).ConfigureAwait(false);
+#endif
+                using HttpResponseMessage response = await fetch.ConfigureAwait(false);
+                response.EnsureSuccessStatusCode();
+                Assert.That(response.Content.Headers.ContentType?.MediaType, Is.EqualTo("image/jpeg"));
+#if NET8_0_OR_GREATER
+                return await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+#else
+                return await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+#endif
+            }
+            finally
+            {
+                timeout.Cancel();
+            }
+        }
+
+        private static async ValueTask<string?> ReadHeaderLineAsync(StreamReader reader, CancellationToken ct)
+        {
+#if NET8_0_OR_GREATER
+            return await reader.ReadLineAsync(ct).ConfigureAwait(false);
+#else
+            return await reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10), ct).ConfigureAwait(false);
+#endif
+        }
+
+        private static ByteString Digest(byte[] bytes)
+        {
+#if NET8_0_OR_GREATER
+            return ByteString.From(SHA256.HashData(bytes));
+#else
+            using SHA256 sha = SHA256.Create();
+            return ByteString.From(sha.ComputeHash(bytes));
+#endif
         }
 
         private static void AddCamera(
@@ -353,6 +465,16 @@ namespace Opc.Ua.Vision.Tests
 
         private const string k_clipUri = "https://example.test/clip.jpg";
         private const string k_streamUri = "rtsp://example.test/stream";
+        private static readonly byte[] s_clipJpeg = Convert.FromBase64String(
+            "/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMU" +
+            "FRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU" +
+            "FBQUFBQUFBT/wAARCAACAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUF" +
+            "BAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVW" +
+            "V1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi" +
+            "4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAEC" +
+            "AxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVm" +
+            "Z2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq" +
+            "8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD41m8aeIIZXjj13U440YqqLeSAKB0AGaKKK/u2j/Dj6I/BsV/Hqer/ADP/2Q==");
         private static readonly string[] s_baseline =
         [
             "http://opcfoundation.org/UA/Vision/Facet/VIS-Base",

@@ -1,10 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Opc.Ua.Vision.Perception;
+using Opc.Ua.Wot;
 
 namespace Opc.Ua.Vision.Server
 {
@@ -233,8 +235,8 @@ namespace Opc.Ua.Vision.Server
                     };
                 }
                 CancellationToken ct = context.CancellationToken;
-                IVisionMediaProvider? provider = ResolveMediaProvider(sensorNodeId);
-                if (provider == null)
+                if (!m_registry.TryGetSensor(sensorNodeId, out SensorRegistration? sensor) ||
+                    sensor?.MediaProvider is not { } provider)
                 {
                     m_logger.MediaProviderMissing(sensorNodeId);
                     return new GetClipMethodStateResult
@@ -242,8 +244,13 @@ namespace Opc.Ua.Vision.Server
                         ServiceResult = StatusCodes.BadNotSupported
                     };
                 }
-                ClipEndpointState? clipEndpoint = FindClipEndpoint(sensorNodeId, endpoint);
-                if (clipEndpoint != null && requestInline && !IsInlineDeliveryEnabled(clipEndpoint))
+                (ClipEndpointState? clipEndpoint, StatusCode status) =
+                    SelectClipEndpoint(sensor, endpoint, format, context.SystemContext.NamespaceUris);
+                if (clipEndpoint == null)
+                {
+                    return new GetClipMethodStateResult { ServiceResult = status };
+                }
+                if (requestInline && !IsInlineDeliveryEnabled(clipEndpoint))
                 {
                     return new GetClipMethodStateResult
                     {
@@ -253,8 +260,17 @@ namespace Opc.Ua.Vision.Server
                 try
                 {
                     VisionClipResult clipResult = await provider.GetClipAsync(
-                        new VisionClipRequest(endpoint, resultId, timestamp, format, requestInline),
+                        new VisionClipRequest(clipEndpoint.NodeId, resultId, timestamp, format, requestInline),
                         ct).ConfigureAwait(false);
+                    if (ServiceResult.IsGood(clipResult.ServiceResult) &&
+                        !clipResult.EndpointOut.IsNull && clipResult.EndpointOut != clipEndpoint.NodeId)
+                    {
+                        return new GetClipMethodStateResult
+                        {
+                            ServiceResult = ServiceResult.Create(
+                                StatusCodes.BadInternalError, "The provider returned a different clip endpoint.")
+                        };
+                    }
                     GetClipMethodStateResult result = EnforceInlineLimit(clipEndpoint, requestInline, clipResult);
                     PublishLatestClip(context.SystemContext, clipEndpoint, result, timestamp);
                     return result;
@@ -601,23 +617,80 @@ namespace Opc.Ua.Vision.Server
                 : null;
         }
 
-        private ClipEndpointState? FindClipEndpoint(NodeId sensorNodeId, NodeId endpointNodeId)
+        private static (ClipEndpointState? Endpoint, StatusCode Status) SelectClipEndpoint(
+            SensorRegistration sensor,
+            NodeId requested,
+            VisionClipFormatEnum format,
+            NamespaceTable namespaceUris)
         {
-            if (endpointNodeId.IsNull ||
-                !m_registry.TryGetSensor(sensorNodeId, out SensorRegistration? sensor) ||
-                sensor == null)
-            {
-                return null;
-            }
+            NodeId preferred = sensor.Sensor.Media?.PreferredClipEndpoint?.Value ?? NodeId.Null;
+            ClipEndpointState? selected = null;
             for (int ii = 0; ii < sensor.ClipEndpoints.Count; ii++)
             {
                 ClipEndpointState clip = sensor.ClipEndpoints[ii];
-                if (clip.NodeId == endpointNodeId)
+                bool eligible = !string.IsNullOrEmpty(clip.EndpointUri?.Value) && clip.ClipFormat?.Value == format;
+                if (!requested.IsNull)
                 {
-                    return clip;
+                    if (clip.NodeId == requested)
+                    {
+                        return eligible ? (clip, StatusCodes.Good) : (null, StatusCodes.BadNotSupported);
+                    }
+                    continue;
+                }
+                if (!eligible)
+                {
+                    continue;
+                }
+                if (clip.NodeId == preferred)
+                {
+                    return (clip, StatusCodes.Good);
+                }
+                if (selected == null || CompareEndpoints(clip, selected, namespaceUris) < 0)
+                {
+                    selected = clip;
                 }
             }
-            return null;
+            return selected != null
+                ? (selected, StatusCodes.Good)
+                : (null, requested.IsNull ? StatusCodes.BadNotSupported : StatusCodes.BadNotFound);
+        }
+
+        private static int CompareEndpoints(
+            ClipEndpointState left, ClipEndpointState right, NamespaceTable namespaceUris)
+        {
+            WotCodePointComparer comparer = WotCodePointComparer.Instance;
+            int order = comparer.Compare(namespaceUris.GetString(left.BrowseName.NamespaceIndex),
+                namespaceUris.GetString(right.BrowseName.NamespaceIndex));
+            if (order != 0)
+            {
+                return order;
+            }
+            order = comparer.Compare(left.BrowseName.Name, right.BrowseName.Name);
+            if (order != 0)
+            {
+                return order;
+            }
+            NodeId a = left.NodeId;
+            NodeId b = right.NodeId;
+            order = comparer.Compare(
+                namespaceUris.GetString(a.NamespaceIndex), namespaceUris.GetString(b.NamespaceIndex));
+            if (order != 0)
+            {
+                return order;
+            }
+            order = a.IdType.CompareTo(b.IdType);
+            if (order != 0)
+            {
+                return order;
+            }
+            return a.IdType switch
+            {
+                IdType.String when a.TryGetValue(out string first) && b.TryGetValue(out string second) =>
+                    comparer.Compare(first, second),
+                IdType.Opaque when a.TryGetValue(out ByteString first) && b.TryGetValue(out ByteString second) =>
+                    first.Span.SequenceCompareTo(second.Span),
+                _ => a.WithNamespaceIndex(0).CompareTo(b.WithNamespaceIndex(0))
+            };
         }
 
         private static bool IsInlineDeliveryEnabled(ClipEndpointState clip)
@@ -670,22 +743,22 @@ namespace Opc.Ua.Vision.Server
         }
 
         private static GetClipMethodStateResult EnforceInlineLimit(
-            ClipEndpointState? clip,
+            ClipEndpointState clip,
             bool requestInline,
             VisionClipResult providerResult)
         {
             ByteString inline = requestInline ? providerResult.InlineImage : default;
             if (!inline.IsNull &&
                 !inline.IsEmpty &&
-                clip?.MaxInlineClipSize is PropertyState<uint> limit &&
+                clip.MaxInlineClipSize is PropertyState<uint> limit &&
                 limit.Value > 0u &&
-                inline.Length > (int)limit.Value)
+                inline.Length > limit.Value)
             {
                 return new GetClipMethodStateResult
                 {
                     ServiceResult = StatusCodes.BadEncodingLimitsExceeded,
                     Image = providerResult.Image,
-                    SelectedEndpoint = providerResult.EndpointOut,
+                    SelectedEndpoint = clip.NodeId,
                     InlineImage = default
                 };
             }
@@ -693,7 +766,7 @@ namespace Opc.Ua.Vision.Server
             {
                 ServiceResult = providerResult.ServiceResult,
                 Image = providerResult.Image,
-                SelectedEndpoint = providerResult.EndpointOut,
+                SelectedEndpoint = clip.NodeId,
                 InlineImage = inline
             };
         }

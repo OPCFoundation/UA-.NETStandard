@@ -45,6 +45,72 @@ namespace Opc.Ua.Vision.Tests
                 Times.Never);
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task GetClipPrefersAnEligibleEndpointThenUsesDeterministicOrder(bool preferEligible)
+        {
+            var provider = new Mock<IVisionMediaProvider>(MockBehavior.Strict);
+            var harness = new MediaHarness(112, 512, true, 4096, provider.Object);
+            ClipEndpointState first = harness.AddClip(510, "A", VisionClipFormatEnum.Png);
+            ClipEndpointState foreignFormat = harness.AddClip(509, "A", VisionClipFormatEnum.Jpeg);
+            harness.Media.PreferredClipEndpoint!.Value = preferEligible
+                ? harness.EndpointNodeId
+                : foreignFormat.NodeId;
+            NodeId expected = preferEligible ? harness.EndpointNodeId : first.NodeId;
+            provider.Setup(p => p.GetClipAsync(It.IsAny<VisionClipRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((VisionClipRequest request, CancellationToken _) => new VisionClipResult(
+                    ServiceResult.Good, new VisionImageReferenceDataType { Uri = "urn:test:clip" },
+                    request.Endpoint, default));
+
+            GetClipMethodStateResult result = await harness.InvokeGetClip(
+                NodeId.Null, "result-1", requestInline: false).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(result.SelectedEndpoint, Is.EqualTo(expected));
+            });
+            provider.Verify(p => p.GetClipAsync(
+                It.Is<VisionClipRequest>(request => request.Endpoint == expected),
+                It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task GetClipRejectsAnUnknownOrIncompatibleExplicitEndpoint(bool sameSensor)
+        {
+            var provider = new Mock<IVisionMediaProvider>(MockBehavior.Strict);
+            var harness = new MediaHarness(113, 513, true, 4096, provider.Object);
+            ClipEndpointState jpeg = harness.AddClip(514, "Jpeg", VisionClipFormatEnum.Jpeg);
+            GetClipMethodStateResult result = await harness.InvokeGetClip(
+                sameSensor ? jpeg.NodeId : new NodeId(515u, 4), "result-1", requestInline: false)
+                .ConfigureAwait(false);
+
+            Assert.That(result.ServiceResult.StatusCode,
+                Is.EqualTo(sameSensor ? StatusCodes.BadNotSupported : StatusCodes.BadNotFound));
+            provider.Verify(p => p.GetClipAsync(It.IsAny<VisionClipRequest>(), It.IsAny<CancellationToken>()),
+                Times.Never);
+        }
+
+        [Test]
+        public async Task GetClipDoesNotReturnAnImageForADifferentProviderEndpoint()
+        {
+            var provider = new Mock<IVisionMediaProvider>(MockBehavior.Strict);
+            var harness = new MediaHarness(114, 515, true, 4096, provider.Object);
+            provider.Setup(p => p.GetClipAsync(It.IsAny<VisionClipRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new VisionClipResult(ServiceResult.Good,
+                    new VisionImageReferenceDataType { Uri = "urn:test:different-clip" }, new NodeId(516u, 4), default));
+
+            GetClipMethodStateResult result = await harness.InvokeGetClip(
+                harness.EndpointNodeId, "result-1", requestInline: false).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInternalError));
+                Assert.That(result.SelectedEndpoint.IsNull, Is.True);
+            });
+        }
+
         [Test]
         public async Task GetClipWithRequestInlineTrueAndInlineDeliveryDisabledReturnsBadNotSupportedBeforeProviderIsCalled()
         {
@@ -346,11 +412,16 @@ namespace Opc.Ua.Vision.Tests
                 var sensor = new VisionSensorState(null);
                 var media = new VisionMediaManagementState(null)
                 {
-                    GetClip = new GetClipMethodState(null)
+                    GetClip = new GetClipMethodState(null),
+                    PreferredClipEndpoint = PropertyState<NodeId>.With<VariantBuilder>(null!)
                 };
                 var clip = new ClipEndpointState(null)
                 {
                     NodeId = EndpointNodeId,
+                    BrowseName = new QualifiedName("A", 4),
+                    EndpointUri = PropertyState<string>.With<VariantBuilder>(null!, "urn:test:clip"),
+                    ClipFormat = PropertyState<VisionClipFormatEnum>.With<EnumerationBuilder<VisionClipFormatEnum>>(
+                        null!, VisionClipFormatEnum.Png),
                     InlineDeliveryEnabled = PropertyState<bool>.With<VariantBuilder>(null!, inlineDeliveryEnabled),
                     MaxInlineClipSize = PropertyState<uint>.With<VariantBuilder>(null!, maxInlineClipSize),
                     LatestClip = BaseDataVariableState<ByteString>.With<VariantBuilder>(null!),
@@ -388,11 +459,30 @@ namespace Opc.Ua.Vision.Tests
 
             public ClipEndpointState Clip { get; }
 
+            public ClipEndpointState AddClip(uint id, string name, VisionClipFormatEnum format)
+            {
+                if (!m_registry.TryGetSensor(SensorNodeId, out SensorRegistration? registration) ||
+                    registration == null)
+                {
+                    throw new InvalidOperationException("The fixture sensor is not registered.");
+                }
+                var clip = new ClipEndpointState(null)
+                {
+                    NodeId = new NodeId(id, 4),
+                    BrowseName = new QualifiedName(name, 4),
+                    EndpointUri = PropertyState<string>.With<VariantBuilder>(null!, "urn:test:clip"),
+                    ClipFormat = PropertyState<VisionClipFormatEnum>.With<EnumerationBuilder<VisionClipFormatEnum>>(
+                        null!, format)
+                };
+                registration.ClipEndpoints.Add(clip);
+                return clip;
+            }
+
             public async Task<GetClipMethodStateResult> InvokeGetClip(
                 NodeId endpoint, string resultId, bool requestInline, DateTimeUtc timestamp = default)
             {
                 return await m_getClip!(
-                    TestCallContext.Create(),
+                    new NodeCallbackContext(Mock.Of<ISystemContext>(context => context.NamespaceUris == s_namespaces)),
                     Media.GetClip!,
                     SensorNodeId,
                     endpoint,
@@ -404,6 +494,8 @@ namespace Opc.Ua.Vision.Tests
 
             private readonly VisionRegistry m_registry;
             private readonly GetClipMethodStateMethodCallHandler? m_getClip;
+            private static readonly NamespaceTable s_namespaces =
+                new([Namespaces.OpcUa, "urn:test:1", "urn:test:2", "urn:test:3", "urn:test:4"]);
         }
     }
 }
