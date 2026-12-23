@@ -1869,12 +1869,13 @@ namespace Opc.Ua.Bindings
                         StatusCodes.BadSecureChannelClosed,
                         "The channel is disposed.");
                 }
-                if (!m_requests.TryAdd(operation.RequestId, operation))
+                if (m_requests.ContainsKey(requestId))
                 {
                     throw ServiceResultException.Unexpected(
                         "Could not add request {0} to list of pending operations.",
-                        operation.RequestId);
+                        requestId);
                 }
+                m_requests.Add(requestId, operation);
                 // added first, so that a scan that starts after the deadline is
                 // scheduled finds the operation.
                 if (deadline != long.MaxValue)
