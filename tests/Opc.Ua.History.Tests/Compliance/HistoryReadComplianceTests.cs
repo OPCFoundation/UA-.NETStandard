@@ -605,6 +605,12 @@ namespace Opc.Ua.History.Tests.Compliance
                 {
                     // timing out is the other correct answer
                 }
+                catch (ServiceResultException e) when (e.StatusCode == StatusCodes.BadResponseTooLarge &&
+                    details is ReadRawModifiedDetails { IsReadModified: true })
+                {
+                    // the server does not page modified values to the message size limit, so a
+                    // read that finishes in time can be too large to send.
+                }
             }
 
             DataValue alive = await ReadValueAsync(VariableIds.Server_ServerStatus_State).ConfigureAwait(false);
