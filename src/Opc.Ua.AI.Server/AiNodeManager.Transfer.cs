@@ -121,15 +121,25 @@ namespace Opc.Ua.AI.Server
 
                 WireTransfer(entry);
 
-                // Every member this transfer will ever carry is materialised now,
-                // before the node is indexed. A child created afterwards exists on
-                // the NodeState and is invisible over the wire, which reads as a
-                // result that silently lost its ModelUsed rather than as an error.
-                Child<PropertyState<string>>(node, BrowseNames.ResponseContentType);
-                Child<PropertyState<NodeId>>(node, BrowseNames.ModelUsed);
-                Child<PropertyState<UsageDataType>>(node, BrowseNames.Usage);
-                Child<PropertyState<FinishReasonEnum>>(node, BrowseNames.FinishReason);
-                Child<PropertyState<LocalizedText>>(node, BrowseNames.LastError);
+                // Generated instances can already contain result members. Apply the live
+                // declarations before publishing, even if Child did not have to create them.
+                BaseVariableState[] results =
+                [
+                    Child<PropertyState<string>>(node, BrowseNames.ResponseContentType),
+                    Child<PropertyState<NodeId>>(node, BrowseNames.ModelUsed),
+                    Child<PropertyState<UsageDataType>>(node, BrowseNames.Usage),
+                    Child<PropertyState<FinishReasonEnum>>(node, BrowseNames.FinishReason),
+                    Child<PropertyState<LocalizedText>>(node, BrowseNames.LastError)
+                ];
+                foreach (BaseVariableState result in results)
+                {
+                    if (FindChildDeclaration(node, result.BrowseName) is not BaseVariableState declaration)
+                    {
+                        throw new InvalidOperationException(
+                            $"The transfer result {result.BrowseName} has no declaration.");
+                    }
+                    CopyDeclarationAttributes(result, declaration);
+                }
 
                 ProtectOwnedTree(node, owner);
                 m_transfers[node.NodeId] = entry;
