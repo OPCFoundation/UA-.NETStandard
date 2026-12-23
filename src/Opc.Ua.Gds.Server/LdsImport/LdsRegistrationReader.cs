@@ -28,7 +28,14 @@ namespace Opc.Ua.Gds.Server
     /// </summary>
     /// <param name="Registrations">The accepted registrations.</param>
     /// <param name="Skipped">The number of registrations that are invalid or over the limit.</param>
-    internal sealed record LdsRegistrationSnapshot(IReadOnlyList<LdsRegistration> Registrations, int Skipped);
+    internal sealed record LdsRegistrationSnapshot(IReadOnlyList<LdsRegistration> Registrations, int Skipped)
+    {
+        /// <summary>
+        /// The ApplicationUris of the skipped registrations: the
+        /// LocalDiscoveryServer still has them, although they are not returned.
+        /// </summary>
+        public HashSet<string> SkippedUris { get; init; } = new(StringComparer.Ordinal);
+    }
 
     /// <summary>
     /// Reads a LocalDiscoveryServer with FindServers and FindServersOnNetwork.
@@ -85,6 +92,7 @@ namespace Opc.Ua.Gds.Server
         {
             var registrations = new List<LdsRegistration>();
             var uris = new HashSet<string>(StringComparer.Ordinal);
+            var skippedUris = new HashSet<string>(StringComparer.Ordinal);
             int skipped = 0;
             foreach (ApplicationDescription server in servers)
             {
@@ -106,11 +114,15 @@ namespace Opc.Ua.Gds.Server
                     !uris.Add(registration.ApplicationUri))
                 {
                     skipped++;
+                    if (!string.IsNullOrEmpty(server?.ApplicationUri))
+                    {
+                        skippedUris.Add(server!.ApplicationUri!);
+                    }
                     continue;
                 }
                 registrations.Add(registration);
             }
-            return new LdsRegistrationSnapshot(registrations, skipped);
+            return new LdsRegistrationSnapshot(registrations, skipped) { SkippedUris = skippedUris };
         }
 
         /// <summary>

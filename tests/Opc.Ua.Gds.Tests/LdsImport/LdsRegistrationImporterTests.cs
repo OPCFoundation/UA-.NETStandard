@@ -731,6 +731,86 @@ namespace Opc.Ua.Gds.Tests
         }
 
         [Test]
+        public async Task ConfiguredDiscoveryServerFallsBackToTheUrlsOfItsRecordAsync()
+        {
+            ApplicationRecordDataType lds = Record("urn:test:lds", LdsA, "LDS");
+            lds.DiscoveryUrls = ["opc.tcp://LDS-A:4840/", LdsB];
+            m_database.RegisterApplication(lds);
+            ApplicationRecordDataType other = Record("urn:test:lds2", LdsA, "LDS");
+            other.DiscoveryUrls = [LdsA, "opc.tcp://other:4840"];
+            m_database.RegisterApplication(other);
+            LdsRegistrationImporter importer = CreateImporter(c => c.IncludeRegisteredDiscoveryServers = true);
+            m_reader.Set(LdsA, Server(AppUri));
+            m_reader.Set(LdsB, Server(AppUri), Server("urn:test:server2"));
+            m_reader.Set("opc.tcp://other:4840", Server("urn:test:server3"));
+
+            await importer.RefreshAsync().ConfigureAwait(false);
+            Assert.That(m_reader.Urls, Is.EqualTo(Strings(LdsA)));
+
+            m_reader.Fail(LdsA);
+            await importer.RefreshAsync().ConfigureAwait(false);
+            Assert.That(m_reader.Urls, Is.EqualTo(Strings(LdsA, LdsA, LdsB)));
+            Assert.That(
+                importer.PendingRegistrations.ToList().Select(p => p.ApplicationUri),
+                Is.EquivalentTo(Strings(AppUri, "urn:test:server2")));
+            Assert.That(
+                Find(importer, "urn:test:server2").DiscoveryServerUrls.ToArray(),
+                Is.EqualTo(Strings(LdsA)));
+        }
+
+        [Test]
+        public async Task RejectionIsKeptWhileTheRegistrationIsSkippedAsync()
+        {
+            ApplicationDescription a = Description(AppUri);
+            ApplicationDescription b = Description("urn:test:server2");
+            LdsRegistrationImporter importer = CreateImporter(c =>
+            {
+                c.MaxRecordsPerDiscoveryServer = 1;
+                c.StateStorePath = StatePath();
+            });
+            Report(a);
+            await importer.RefreshAsync().ConfigureAwait(false);
+            importer.Reject(Single(importer));
+
+            Report(b, a);
+            await importer.RefreshAsync().ConfigureAwait(false);
+            Assert.That(Single(importer).ApplicationUri, Is.EqualTo("urn:test:server2"));
+
+            Report(a);
+            await importer.RefreshAsync().ConfigureAwait(false);
+            Assert.That(importer.PendingRegistrations.Count, Is.Zero);
+
+            // Another skipped registration does not keep the rejection.
+            Report(b, Description("urn:test:server3"));
+            await importer.RefreshAsync().ConfigureAwait(false);
+            Report(a);
+            await importer.RefreshAsync().ConfigureAwait(false);
+            Assert.That(Single(importer).ApplicationUri, Is.EqualTo(AppUri));
+
+            void Report(params ApplicationDescription[] servers)
+            {
+                m_reader.Set(LdsA, _ => Task.FromResult(
+                    LdsRegistrationReader.CreateSnapshot(servers.ToArrayOf(), [], 1)));
+            }
+        }
+
+        [Test]
+        public async Task PendingRegistrationsCanBeApprovedInALoopAsync()
+        {
+            LdsRegistrationImporter importer = CreateImporter();
+            m_reader.Set(LdsA, Server(AppUri), Server("urn:test:server2"));
+            await importer.RefreshAsync().ConfigureAwait(false);
+
+            // The example in docs/GDS.md.
+            foreach (PendingLdsRegistration pending in importer.PendingRegistrations.ToList())
+            {
+                await importer.ApproveAsync(pending).ConfigureAwait(false);
+            }
+            Assert.That(importer.PendingRegistrations.Count, Is.Zero);
+            Assert.That(m_database.FindApplications("urn:test:server2"), Has.Length.EqualTo(1));
+        }
+
+        [Test]
         public async Task FailedSaveIsRepeatedWithTheNextRefreshAsync()
         {
             LdsRegistrationImporter importer = CreateImporter(c => c.AutoApprove = true);

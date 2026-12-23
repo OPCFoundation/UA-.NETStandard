@@ -497,12 +497,12 @@ namespace Opc.Ua.Gds.Server
         private List<Source> FindSources()
         {
             var sources = new List<Source>();
-            var known = new HashSet<string>(StringComparer.Ordinal);
+            var known = new Dictionary<string, Source>(StringComparer.Ordinal);
             foreach (string url in m_configuration.DiscoveryServerUrls)
             {
-                if (!string.IsNullOrWhiteSpace(url) && known.Add(LdsRegistrationReader.NormalizeUrl(url)))
+                if (!string.IsNullOrWhiteSpace(url) && !known.ContainsKey(LdsRegistrationReader.NormalizeUrl(url)))
                 {
-                    sources.Add(new Source(url, [url]));
+                    AddSource(url, null, [url]);
                 }
             }
             if (!m_configuration.IncludeRegisteredDiscoveryServers)
@@ -529,18 +529,27 @@ namespace Opc.Ua.Gds.Server
                     {
                         string[] urls = [.. (FindReviewedRecord(application.ApplicationUri)
                             ?.DiscoveryUrls.ToArray() ?? [])
-                            .Where(u => !string.IsNullOrEmpty(u))
-                            .Take(MaxUrlsPerDiscoveryServer)];
-                        if (urls.Length == 0 ||
-                            urls.Any(u => known.Contains(LdsRegistrationReader.NormalizeUrl(u))))
+                            .Where(u => !string.IsNullOrEmpty(u))];
+                        if (urls.Length == 0)
                         {
                             continue;
                         }
-                        foreach (string url in urls)
+                        Source? source = urls
+                            .Select(u => known.TryGetValue(LdsRegistrationReader.NormalizeUrl(u), out Source? s)
+                                ? s
+                                : null)
+                            .FirstOrDefault(s => s != null);
+                        if (source == null)
                         {
-                            known.Add(LdsRegistrationReader.NormalizeUrl(url));
+                            AddSource(urls[0], application.ApplicationUri, urls);
                         }
-                        sources.Add(new Source(urls[0], urls));
+                        else if (source.ApplicationUri == null)
+                        {
+                            // A configured LocalDiscoveryServer that is also registered:
+                            // its other URLs are used when the configured one fails.
+                            source.ApplicationUri = application.ApplicationUri;
+                            AddUrls(source, urls);
+                        }
                     }
                     if (nextRecordId <= startingRecordId)
                     {
@@ -550,6 +559,26 @@ namespace Opc.Ua.Gds.Server
                 while (nextRecordId != 0);
             }
             return sources;
+
+            void AddSource(string name, string? applicationUri, string[] urls)
+            {
+                var source = new Source(name) { ApplicationUri = applicationUri };
+                sources.Add(source);
+                AddUrls(source, urls);
+            }
+
+            void AddUrls(Source source, string[] urls)
+            {
+                foreach (string url in urls)
+                {
+                    string key = LdsRegistrationReader.NormalizeUrl(url);
+                    if (source.Urls.Count < MaxUrlsPerDiscoveryServer && !known.ContainsKey(key))
+                    {
+                        known.Add(key, source);
+                        source.Urls.Add(url);
+                    }
+                }
+            }
         }
 
         private ApplicationRecordDataType? FindReviewedRecord(string? applicationUri)
@@ -718,18 +747,21 @@ namespace Opc.Ua.Gds.Server
 
         /// <summary>
         /// Ends the rejections of registrations that every LocalDiscoveryServer
-        /// that reported them has removed. One that cannot be read removed
-        /// nothing, but does not keep the rejections of the others.
+        /// that reported them has removed. One that cannot be read, or whose
+        /// registration of the Server was skipped, removed nothing, but does not
+        /// keep the rejections of the others.
         /// </summary>
         private bool UpdateRejections(List<Source> sources)
         {
-            var unread = new HashSet<string>(
-                sources.Where(s => s.Failed).Select(s => s.Name), StringComparer.Ordinal);
             bool changed = false;
             foreach (LdsImportState.RejectedRegistration rejected in m_state.Rejected)
             {
                 var servers = new HashSet<string>(
-                    rejected.DiscoveryServers.Where(unread.Contains), StringComparer.Ordinal);
+                    sources
+                        .Where(s => s.Failed || s.Snapshot.SkippedUris.Contains(rejected.ApplicationUri))
+                        .Select(s => s.Name),
+                    StringComparer.Ordinal);
+                servers.IntersectWith(rejected.DiscoveryServers);
                 if (m_entries.TryGetValue(rejected.ApplicationUri, out List<Entry>? entries))
                 {
                     servers.UnionWith(entries
@@ -979,10 +1011,16 @@ namespace Opc.Ua.Gds.Server
         /// <summary>
         /// A LocalDiscoveryServer and what it reported last.
         /// </summary>
-        private sealed class Source(string name, string[] urls)
+        private sealed class Source(string name)
         {
             public string Name { get; } = name;
-            public string[] Urls { get; } = urls;
+            public List<string> Urls { get; } = [];
+
+            /// <summary>
+            /// The ApplicationUri of its record in the GDS, if known.
+            /// </summary>
+            public string? ApplicationUri { get; set; }
+
             public LdsRegistrationSnapshot Snapshot { get; set; } = s_emptySnapshot;
             public bool Failed { get; set; }
             public string Error { get; set; } = string.Empty;
