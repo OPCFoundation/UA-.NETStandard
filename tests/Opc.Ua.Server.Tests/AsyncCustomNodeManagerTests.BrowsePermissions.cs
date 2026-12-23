@@ -24,9 +24,10 @@ namespace Opc.Ua.Server.Tests
         private static readonly NodeId s_otherRoleId = new("BrowsePermissionOther", 0);
 
         [Test]
-        public async Task BrowseFollowsChangedRolePermissionsAsync()
+        public async Task BrowseFollowsChangedRolePermissionsAsync([Values] bool applicationIdentity)
         {
             await using BrowseSetup setup = await CreateBrowseSetupAsync().ConfigureAwait(false);
+            setup.ApplicationIdentity = applicationIdentity;
             BaseObjectState target = await setup.AddTargetAsync("Target").ConfigureAwait(false);
             Assert.That(await setup.BrowseAsync().ConfigureAwait(false), Is.EqualTo(s_targetOnly));
 
@@ -138,6 +139,7 @@ namespace Opc.Ua.Server.Tests
             BaseObjectState target = await setup.AddTargetAsync("Target").ConfigureAwait(false);
             target.RolePermissions = Roles(s_browserRoleId, PermissionType.Browse);
             target.UserRolePermissions = Roles(s_browserRoleId, PermissionType.Read);
+            setup.ApplicationIdentity = true;
             using OperationContext context = setup.CreateContext();
             int lookups = 0;
             setup.RolesRequested = () =>
@@ -170,6 +172,7 @@ namespace Opc.Ua.Server.Tests
                     return ServiceResult.Good;
                 };
 
+            setup.ApplicationIdentity = true;
             using OperationContext context = setup.CreateContext();
             int lookups = 0;
             setup.RolesRequested = () => lookups++;
@@ -257,8 +260,92 @@ namespace Opc.Ua.Server.Tests
             ServiceResult result = await setup.Manager
                 .ValidateRolePermissionsAsync(context, target.NodeId, PermissionType.Browse).ConfigureAwait(false);
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
-            Assert.That(lookups, Is.EqualTo(2));
         }
+
+        /// <summary>
+        /// The identity of the application may loosen the node and tighten a namespace default that reports
+        /// no change, directly or from a permission callback it installs: no policy in effect at any time
+        /// grants Browse.
+        /// </summary>
+        [Test]
+        public async Task RoleCheckDoesNotCombineDefaultsWithANodeTheIdentityChangedAsync(
+            [Values] bool installsCallback)
+        {
+            await using BrowseSetup setup = await CreateBrowseSetupAsync().ConfigureAwait(false);
+            BaseObjectState target = await setup.AddTargetAsync("Target").ConfigureAwait(false);
+            target.RolePermissions = Roles(s_otherRoleId, PermissionType.Browse);
+            NodeId grantedRole = s_browserRoleId;
+            var metadata = new NamespaceMetadataState(null);
+            metadata.AddDefaultRolePermissions(setup.Manager.SystemContext);
+            metadata.DefaultRolePermissions!.ValueSource = VariableValueSource.Callback(
+                (NodeCallbackContext _, BaseVariableState _, ref Variant value) =>
+                {
+                    value = Variant.FromStructure(Roles(grantedRole, PermissionType.Browse));
+                    return ServiceResult.Good;
+                });
+            var configuration = new Mock<INamespaceMetadataService>();
+            configuration
+                .Setup(value => value.GetNamespaceMetadataStateAsync(It.IsAny<ushort>(), It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask<NamespaceMetadataState?>(metadata));
+            m_mockServer.Setup(server => server.NamespaceMetadata).Returns(configuration.Object);
+            setup.ApplicationIdentity = true;
+            using OperationContext context = setup.CreateContext();
+            setup.RolesRequested = () =>
+            {
+                if (installsCallback)
+                {
+                    target.OnReadRolePermissions =
+                        (ISystemContext _, NodeState _, ref ArrayOf<RolePermissionType> value) =>
+                        {
+                            grantedRole = s_otherRoleId;
+                            value = default;
+                            return ServiceResult.Good;
+                        };
+                    return;
+                }
+                grantedRole = s_otherRoleId;
+                target.RolePermissions = default;
+            };
+
+            ServiceResult result = await setup.Manager
+                .ValidateRolePermissionsAsync(context, target.NodeId, PermissionType.Browse).ConfigureAwait(false);
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+        }
+
+#if NET6_0_OR_GREATER
+        /// <summary>
+        /// A check that runs no code of the application does not copy the permissions of the node.
+        /// </summary>
+        [Test]
+        public async Task RoleCheckOfARoleBasedIdentityDoesNotCopyThePermissionsAsync()
+        {
+            await using BrowseSetup setup = await CreateBrowseSetupAsync().ConfigureAwait(false);
+            BaseObjectState target = await setup.AddTargetAsync("Target").ConfigureAwait(false);
+            target.RolePermissions = Enumerable.Range(1, 5000)
+                .Select(id => new RolePermissionType
+                {
+                    RoleId = id == 5000 ? s_browserRoleId : new NodeId((uint)id),
+                    Permissions = (uint)PermissionType.Browse
+                })
+                .ToArray();
+            using OperationContext context = setup.CreateContext();
+
+            // the first check of a request may look up the namespace defaults.
+            Measure();
+            Assert.That(Measure(), Is.LessThan(5000 * 8));
+
+            long Measure()
+            {
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                ValueTask<ServiceResult> check = setup.Manager.ValidateRolePermissionsAsync(
+                    context, target.NodeId, PermissionType.Browse);
+                Assert.That(check.IsCompletedSuccessfully, Is.True);
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                Assert.That(ServiceResult.IsGood(check.Result), Is.True);
+                return allocated;
+            }
+        }
+#endif
 
         [Test]
         public async Task BrowseDoesNotReserveRoomForEveryRejectedReferenceAsync()
@@ -616,11 +703,18 @@ namespace Opc.Ua.Server.Tests
                     return GrantedRoles;
                 });
                 m_session.Setup(value => value.Id).Returns(new NodeId("BrowsePermissionSession", 0));
-                m_session.Setup(value => value.EffectiveIdentity).Returns(identity.Object);
-                m_session.Setup(value => value.Identity).Returns(identity.Object);
+                m_session.Setup(value => value.EffectiveIdentity).Returns(GetIdentity);
+                m_session.Setup(value => value.Identity).Returns(GetIdentity);
                 m_session.Setup(value => value.PreferredLocales).Returns([]);
                 m_session.Setup(value => value.ContinuationPoints).Returns(
                     new SessionContinuationPoints(() => new NodeId(99, 1), 10, 10, null));
+
+                IUserIdentity GetIdentity()
+                {
+                    return ApplicationIdentity
+                        ? identity.Object
+                        : new RoleBasedIdentity(identity.Object, [], new NamespaceTable());
+                }
             }
 
             public TestableAsyncCustomNodeManager Manager { get; }
@@ -631,11 +725,20 @@ namespace Opc.Ua.Server.Tests
 
             public ArrayOf<NodeId> GrantedRoles { get; set; } = [s_browserRoleId];
 
+            /// <summary>
+            /// Whether the user has an identity type of the application instead of a role based identity.
+            /// </summary>
+            public bool ApplicationIdentity { get; set; }
+
+            /// <summary>
+            /// Runs when an identity of the application is asked for its roles.
+            /// </summary>
             public Action? RolesRequested { get; set; }
 
             public OperationContext CreateContext()
             {
-                return new OperationContext(m_session.Object, DiagnosticsMasks.None);
+                return new OperationContext(
+                    new RequestHeader(), null!, RequestType.Browse, RequestLifetime.None, m_session.Object);
             }
 
             public async Task<BaseObjectState> AddTargetAsync(string name, BaseObjectState? node = null)

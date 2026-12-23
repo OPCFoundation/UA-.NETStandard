@@ -12924,47 +12924,37 @@ namespace Opc.Ua.Server
             bool grantsSecurityAdmin = false;
             Variant[]? scratch = null;
             NamespaceDefaultPermissions? resolvedDefaults = permissionDefaults;
-            ArrayOf<NodeId>? grantedRoleIds = null;
             if (uniqueNodesServiceAttributesCache == null &&
                 (permissionsOnly || RequiresDynamicPermissionReads(target)))
             {
-                bool taken = false;
-                if (CanTakePermissionsWithoutRead(target, permissionDefaults.HasValue))
-                {
-                    // the permissions taken from the node are its live entries: everything that can
-                    // await or call the application comes first, so the verdict uses them before
-                    // anything else runs.
-                    resolvedDefaults ??= await NamespaceDefaultPermissionReader.ReadAsync(
-                        Server, systemContext, target.NodeId.NamespaceIndex, cancellationToken).ConfigureAwait(false);
-                    if (!StatusCode.IsGood(resolvedDefaults.Value.Status))
-                    {
-                        return new ServiceResult(resolvedDefaults.Value.Status);
-                    }
-                    if (validateRolePermissions)
-                    {
-                        grantedRoleIds = NodeManagerRequestValidation.GetGrantedRoleIds(context);
-                    }
-
-                    taken = TryGetPermissionsWithoutRead(
+                // the permissions taken from the node are its live entries. They are only used when
+                // nothing can await or call the application until the verdict: a permission callback, a
+                // lookup of the defaults or an identity of the application could change them meanwhile.
+                NamespaceDefaultPermissions remembered = permissionDefaults ?? default;
+                if (CanTakePermissionsWithoutRead(target, permissionDefaults.HasValue) &&
+                    HasStoredRoles(context.UserIdentity) &&
+                    (permissionDefaults.HasValue ||
+                        NamespaceDefaultPermissionReader.TryGetRemembered(
+                            Server, systemContext, target.NodeId.NamespaceIndex, out remembered)) &&
+                    TryGetPermissionsWithoutRead(
                         target,
-                        resolvedDefaults.Value,
+                        remembered,
                         permissionDefaults.HasValue,
                         out accessRestrictions,
                         out rolePermissions,
                         out userRolePermissions,
-                        out grantsSecurityAdmin);
+                        out grantsSecurityAdmin))
+                {
+                    resolvedDefaults = remembered;
                 }
-
-                if (!taken)
+                else
                 {
                     // nothing keeps the values beyond this method: read them into the array of
-                    // the thread. The read copies the entries and can run callbacks: the defaults and
-                    // the roles of the user are read after it.
+                    // the thread. The read copies the entries; the defaults and the roles of the user
+                    // are read after it.
                     values = scratch = t_validationValues ?? new Variant[3];
                     t_validationValues = null;
                     ReadValidationAttributes(systemContext, target, ref values, permissionDefaults);
-                    resolvedDefaults = permissionDefaults;
-                    grantedRoleIds = null;
                 }
             }
 
@@ -13014,7 +13004,7 @@ namespace Opc.Ua.Server
 
             ServiceResult result = validateRolePermissions
                 ? NodeManagerRequestValidation.ValidateRolePermissions(
-                    Server, context, permissions, requestedPermission, logger, describeDenial, grantedRoleIds)
+                    Server, context, permissions, requestedPermission, logger, describeDenial)
                 : ServiceResult.Good;
             return validateAccessRestrictions && ServiceResult.IsGood(result)
                 ? NodeManagerRequestValidation.ValidateAccessRestrictions(context, permissions, requestedPermission)
@@ -13022,8 +13012,21 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Whether the roles of an identity are stored values. An identity type of the application can
+        /// run any code when it is asked for them.
+        /// </summary>
+        private static bool HasStoredRoles(IUserIdentity? identity)
+        {
+            Type? type = identity?.GetType();
+            return type == null ||
+                type == typeof(RoleBasedIdentity) ||
+                type == typeof(SystemConfigurationIdentity) ||
+                type == typeof(UserIdentity);
+        }
+
+        /// <summary>
         /// Whether <see cref="TryGetPermissionsWithoutRead"/> can succeed for a node. Any other node is
-        /// read first: its callbacks run before the namespace defaults and the roles are looked up.
+        /// read first: its callbacks run before the namespace defaults are looked up.
         /// </summary>
         private static bool CanTakePermissionsWithoutRead(NodeState target, bool requiresGrant)
         {
