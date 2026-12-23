@@ -52,7 +52,7 @@ namespace Opc.Ua.Server.FileSystem
         {
             Provider = provider ?? throw new ArgumentNullException(nameof(provider));
             m_storageQuota = new FileStorageQuota(
-                provider, m_logger, (server as ITimeProviderProvider)?.TimeProvider);
+                provider, m_logger, server.TimeProvider);
             SystemContext.SystemHandle = this;
 
             NamespaceIndex = base.NamespaceIndex;
