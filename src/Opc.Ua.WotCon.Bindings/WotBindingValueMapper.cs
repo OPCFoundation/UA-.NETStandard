@@ -172,7 +172,8 @@ namespace Opc.Ua.WotCon.Bindings
 
         /// <summary>
         /// Gets a text that names the namespaces and servers of a value by their URIs. It does not
-        /// depend on the tables of the source, so equal texts mean equal values.
+        /// depend on the tables of the source, so equal texts mean equal values. Equal values can
+        /// have different texts, compare them with <see cref="IsSamePortableValue"/>.
         /// </summary>
         /// <exception cref="ServiceResultException">The text exceeds the limits of the source.</exception>
         /// <param name="value">The value, which is valid in its source context.</param>
@@ -187,6 +188,41 @@ namespace Opc.Ua.WotCon.Bindings
                 throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded);
             }
             return encoded;
+        }
+
+        /// <summary>
+        /// Compares two texts of <see cref="GetPortableText"/>. An ExpandedNodeId can name the
+        /// OPC UA namespace by its URI or by index 0, so texts that differ are compared again in
+        /// the form that decoding gives them.
+        /// </summary>
+        /// <param name="left">The text of a value.</param>
+        /// <param name="right">The text of a value that was received in the context.</param>
+        /// <param name="context">The context to decode the values in, which does not change.</param>
+        internal static bool IsSamePortableValue(string left, string right, IServiceMessageContext context)
+        {
+            if (left == right)
+            {
+                return true;
+            }
+            try
+            {
+                return Normalize(left, context) == Normalize(right, context);
+            }
+            catch (ServiceResultException)
+            {
+                // a value that names a URI the context does not have is a different one.
+                return false;
+            }
+        }
+
+        private static string Normalize(string text, IServiceMessageContext context)
+        {
+            using var decoder = new JsonDecoder(text, context, new JsonDecoderOptions
+            {
+                ParseStrict = true,
+                UpdateNamespaceTable = false
+            });
+            return GetPortableText(decoder.ReadVariant("Value"), context);
         }
 
         /// <summary>

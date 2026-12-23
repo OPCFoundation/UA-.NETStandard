@@ -859,7 +859,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     // compare what the source sent: this server can know the namespace meanwhile.
                     _ = notification.Data.TryGetValue(field.MemberPath, out right);
                     (string value, type, status, sourceTimestamp) = source;
-                    sameValue = value == WotBindingValueMapper.GetPortableText(right.WrappedValue, sourceContext);
+                    sameValue = WotBindingValueMapper.IsSamePortableValue(
+                        value, WotBindingValueMapper.GetPortableText(right.WrappedValue, sourceContext), sourceContext);
                 }
                 else
                 {

@@ -353,6 +353,47 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         }
 
         /// <summary>
+        /// Verifies that a replay is recognized if it names the OPC UA namespace by its URI instead
+        /// of index 0 or the other way round, and that another value is still rejected.
+        /// </summary>
+        [Test]
+        public async Task ReplayWithOtherFormOfNamespaceZeroIsRecognizedAsync(
+            [Values] bool absolute, [Values("Scalar", "Array", "Variants", "DataValue")] string shape)
+        {
+            await using var h = new EventHarness(new EventIdentityAdmissionOptions(), declarations: 1, maxRoutes: 8);
+            Assert.That(await ProjectAsync(absolute, "Node").ConfigureAwait(false), Is.Not.Null);
+
+            BaseEventState? replay = await ProjectAsync(!absolute, "Node").ConfigureAwait(false);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(replay, Is.Null);
+                Assert.That(h.Bindings[0].IsFaulted, Is.False);
+            }
+            ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await ProjectAsync(!absolute, "Other").ConfigureAwait(false)).ConfigureAwait(false);
+            Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadSecurityChecksFailed));
+
+            ValueTask<BaseEventState?> ProjectAsync(bool uri, string name)
+            {
+                ServiceMessageContext source = CreateContext(["urn:device:known"]);
+                source.ServerUris = new StringTable(["urn:device", "urn:device:remote"]);
+                var id = new ExpandedNodeId(name, 0, uri ? Ua.Namespaces.OpcUa : null, 1);
+                ArrayOf<ExpandedNodeId> ids = [id];
+                ArrayOf<Variant> variants = [new Variant(id), new Variant("nsu=" + Ua.Namespaces.OpcUa + ";s=Text")];
+                Variant value = shape switch
+                {
+                    "Array" => new Variant(ids),
+                    "Variants" => new Variant(variants),
+                    "DataValue" => new Variant(new DataValue(new Variant(id))),
+                    _ => new Variant(id)
+                };
+                return h.Bindings[0].ProjectAsync(
+                    h.CreateNotification(1, value).WithContext(source), CancellationToken.None);
+            }
+        }
+
+        /// <summary>
         /// Verifies that the events of a source with many namespaces keep only those they use, also
         /// when other namespaces of the source change with every event.
         /// </summary>
