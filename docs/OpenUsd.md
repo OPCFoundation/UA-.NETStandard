@@ -100,6 +100,22 @@ flowchart LR
 and writes the target USD attributes into an `IUsdSink`. It is domain-agnostic — it knows only the OpenUSD binding
 model, never "pump" or "robot".
 
+Ordinary telemetry requires one local OpenUSD-qualified `HasProperty` named `Enabled` with a Good scalar
+Boolean `true` before the connector reads its target, conversion, or source metadata. A valid `false` remains
+discoverable without a source or subscription. Missing or invalid declarations are reported and stay inactive.
+
+An enabled binding must supply exactly one populated qualified source selector: `SourceNodeId`,
+`SourceBrowsePath`, or `SourceSemanticId`. `Scale` and `Offset` are finite qualified `Double` Properties;
+defaults of 1 and 0 apply only when the corresponding Property is absent. Ordinary scalar targets, including
+non-transform Scale, require both engineering units absent or a supported pair of qualified UNECE units.
+The connector applies unit conversion, including Celsius/Kelvin's offset, before `Scale` and `Offset`.
+
+`TargetPrimPath` and `TargetPropertyName` must be Good scalar Strings from unique local OpenUSD-qualified
+Properties. An absolute prim path does not depend on the representation's `PrimPath`. A relative path or
+an explicit empty String requires a canonical absolute representation path; an empty String selects that
+prim itself. Doubled and trailing slashes are rejected, not normalized. This checks declaration syntax,
+not whether the attribute exists or has the expected type on a composed stage.
+
 ### Progressive API
 
 The simplest usage needs only a connected session and a sink:

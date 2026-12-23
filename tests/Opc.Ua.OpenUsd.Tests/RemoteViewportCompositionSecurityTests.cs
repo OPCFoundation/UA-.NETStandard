@@ -281,12 +281,16 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                     space.OpenUsdNamespaceIndex);
                 space.AddVariable(binding, "SourceNodeId", Variant.From(source), ReferenceTypeIds.HasProperty,
                     space.OpenUsdNamespaceIndex);
+                space.AddVariable(binding, "TargetPrimPath", Variant.From(string.Empty), ReferenceTypeIds.HasProperty,
+                    space.OpenUsdNamespaceIndex);
+                space.AddVariable(binding, "TargetPropertyName", Variant.From(property), ReferenceTypeIds.HasProperty,
+                    space.OpenUsdNamespaceIndex);
             }
             else
             {
                 space.AddVariable(binding, "SourceNodeId", Variant.From(source));
+                space.AddVariable(binding, "TargetPropertyName", Variant.From(property));
             }
-            space.AddVariable(binding, "TargetPropertyName", Variant.From(property));
             space.AddVariable(binding, "RenderTargetKind", Variant.From((int)OpenUsdRenderTargetKind.Custom));
             return binding;
         }

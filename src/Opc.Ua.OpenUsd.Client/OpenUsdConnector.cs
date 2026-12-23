@@ -445,8 +445,10 @@ namespace Opc.Ua.OpenUsd.Client
                 DescriptorNodeId = descriptorId,
                 SourceNodeId = telemetry ? NodeId.Null :
                     await ReadNodeIdAsync(properties, "SourceNodeId", ct).ConfigureAwait(false),
-                PrimPath = await ReadStringAsync(properties, "TargetPrimPath", ct).ConfigureAwait(false),
-                PropertyName = await ReadStringAsync(properties, "TargetPropertyName", ct).ConfigureAwait(false),
+                PrimPath = telemetry ? null :
+                    await ReadStringAsync(properties, "TargetPrimPath", ct).ConfigureAwait(false),
+                PropertyName = telemetry ? null :
+                    await ReadStringAsync(properties, "TargetPropertyName", ct).ConfigureAwait(false),
                 Kind = (OpenUsdRenderTargetKind)await ReadInt32Async(properties, "RenderTargetKind", ct)
                     .ConfigureAwait(false),
                 Scale = telemetry ? 1.0 : await ReadDoubleAsync(properties, "Scale", 1.0, ct).ConfigureAwait(false),
@@ -478,12 +480,12 @@ namespace Opc.Ua.OpenUsd.Client
                 binding.AlarmAspect = (OpenUsdAlarmAspect)await ReadInt32Async(properties, "AlarmAspect", ct)
                     .ConfigureAwait(false);
             }
-            // §5.7: join relative targets to the representation root, never the layer root.
-            binding.PrimPath = JoinPrimPath(info.PrimPath, binding.PrimPath ?? string.Empty);
             if (telemetry)
             {
                 try
                 {
+                    await ReadTelemetryTargetAsync(binding, telemetryProperties, info.PrimPath, ct)
+                        .ConfigureAwait(false);
                     if (UsesQualifiedScalarUnits(binding))
                     {
                         await ReadTelemetryUnitsAsync(binding, telemetryProperties, ct).ConfigureAwait(false);
@@ -502,6 +504,10 @@ namespace Opc.Ua.OpenUsd.Client
                     m_logger.BindingMetadataRejected(descriptorId, ex.StatusCode);
                     return binding;
                 }
+            }
+            else
+            {
+                binding.PrimPath = JoinPrimPath(info.PrimPath, binding.PrimPath ?? string.Empty);
             }
             await ResolveBindingSourceAsync(info, binding, ct).ConfigureAwait(false);
             return binding;

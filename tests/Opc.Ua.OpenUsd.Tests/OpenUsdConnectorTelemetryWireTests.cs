@@ -284,6 +284,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                     new XElement(s_types + "Guid", Scalar("String", Guid.NewGuid().ToString()))),
                 Property(name, "source", "1:SourceNodeId", "i=17",
                     new XElement(s_types + "NodeId", Scalar("Identifier", "ns=1;s=source"))),
+                Property(name, "path", "1:TargetPrimPath", "i=12", Scalar("String", string.Empty)),
                 Property(name, "target", "1:TargetPropertyName", "i=12", Scalar("String", name)),
                 Property(name, "type", "1:TargetUsdTypeName", "i=12", Scalar("String", "double")),
                 Property(name, "kind", "1:RenderTargetKind", "i=6",

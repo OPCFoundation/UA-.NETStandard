@@ -182,5 +182,60 @@ namespace Opc.Ua.OpenUsd.Client
                 throw new ServiceResultException(StatusCodes.BadConfigurationError,
                     "A telemetry unit must declare its packed code in the official UNECE namespace.");
         }
+
+        /// <summary>
+        /// Resolves exact mandatory target strings without normalizing slash aliases.
+        /// </summary>
+        private async Task ReadTelemetryTargetAsync(
+            BindingInfo binding, ArrayOf<ReferenceDescription> properties, string? representationPath,
+            CancellationToken ct)
+        {
+            string path = await ReadTelemetryTargetStringAsync(properties, "TargetPrimPath", ct).ConfigureAwait(false);
+            if (path.Length == 0 || path[0] != '/')
+            {
+                if (representationPath is null || !IsCanonicalTelemetryPath(representationPath))
+                {
+                    throw new ServiceResultException(StatusCodes.BadConfigurationError,
+                        "A relative or empty TargetPrimPath requires a canonical absolute representation PrimPath.");
+                }
+                path = path.Length == 0 ? representationPath : representationPath + "/" + path;
+            }
+            if (!IsCanonicalTelemetryPath(path))
+            {
+                throw new ServiceResultException(StatusCodes.BadConfigurationError, "Invalid telemetry TargetPrimPath.");
+            }
+            string property = await ReadTelemetryTargetStringAsync(properties, "TargetPropertyName", ct)
+                .ConfigureAwait(false);
+            if (!UsdFileSink.IsValidPropertyName(property))
+            {
+                throw new ServiceResultException(StatusCodes.BadConfigurationError,
+                    "Invalid telemetry TargetPropertyName.");
+            }
+            binding.PrimPath = path;
+            binding.PropertyName = property;
+        }
+
+        /// <summary>
+        /// Requires a canonical absolute path before using the sink's identifier and bounds checks.
+        /// </summary>
+        private static bool IsCanonicalTelemetryPath(string path) =>
+            path.Length > 1 && path.Length <= UsdFileSink.MaxPrimPathLength && path[0] == '/' && path[^1] != '/' &&
+            path.IndexOf("//", StringComparison.Ordinal) < 0 && UsdFileSink.IsValidPrimPath(path);
+
+        /// <summary>
+        /// Reads an exact non-null scalar String, including a declared empty String.
+        /// </summary>
+        private async Task<string> ReadTelemetryTargetStringAsync(
+            ArrayOf<ReferenceDescription> properties, string name, CancellationToken ct)
+        {
+            (bool found, Variant value) = await ReadTelemetryPropertyAsync(properties, name, ct).ConfigureAwait(false);
+            if (!found)
+            {
+                throw new ServiceResultException(StatusCodes.BadConfigurationError, $"{name} is required.");
+            }
+            return value.TypeInfo.IsScalar && value.TypeInfo.BuiltInType == BuiltInType.String &&
+                value.TryGetValue(out string? text) && text is not null ? text :
+                throw new ServiceResultException(StatusCodes.BadTypeMismatch, $"{name} is not a scalar String.");
+        }
     }
 }
