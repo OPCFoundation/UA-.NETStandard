@@ -1411,6 +1411,11 @@ Corrections, reconciliations, and linked image submissions must identify a retai
 in the same pipeline. Unknown, evicted, and other-pipeline results return `Bad_NotFound`.
 `SubmitImageReference` can also submit an unassociated image with an empty result identifier.
 
+Set `VisionServerOptions.OverlayEnabled` to publish a feedback object's initial overlay
+state. When the property is false, `SubmitDetections` and `SubmitImageReference` reject
+`Overlay` without calling the sink; other permitted purposes are unaffected. By default
+the property is not declared and the sink decides whether to accept overlays.
+
 > **Reporting an empty scene, and retracting a false positive.**
 > `SubmitDetections` takes a `SceneIsEmpty` flag and `SubmitCorrection`
 > a `RetractAll` flag. They exist because an empty observation is a real

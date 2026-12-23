@@ -14,6 +14,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using NUnit.Framework;
 using Opc.Ua.Client;
+using Opc.Ua.Machinery.Server;
 using Opc.Ua.Server;
 using Opc.Ua.Server.Hosting;
 using Opc.Ua.Vision.Client;
@@ -35,7 +36,8 @@ namespace Opc.Ua.Vision.Tests
             Func<IVisionBuildContext, T> configure,
             Func<ManagedSession, T, CancellationToken, Task> observe,
             Action<VisionServerOptions>? configureOptions = null,
-            AnonymousAccess anonymousAccess = AnonymousAccess.ReadOnly)
+            AnonymousAccess anonymousAccess = AnonymousAccess.ReadOnly,
+            bool machineryOwner = false)
             where T : class
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
@@ -49,7 +51,7 @@ namespace Opc.Ua.Vision.Tests
             HostApplicationBuilder hostBuilder = Host.CreateApplicationBuilder();
             hostBuilder.Logging.ClearProviders();
             T? fixture = null;
-            hostBuilder.Services.AddOpcUa().AddServer(options =>
+            IOpcUaServerBuilder builder = hostBuilder.Services.AddOpcUa().AddServer(options =>
             {
                 options.ApplicationName = "VisionWireServer";
                 options.ApplicationUri = "urn:localhost:OPCFoundation:VisionWireServer";
@@ -58,7 +60,21 @@ namespace Opc.Ua.Vision.Tests
                 options.AnonymousAccess = anonymousAccess;
                 options.IncludeUnsecurePolicyNone = false;
                 options.EndpointUrls.Add(url);
-            }).AddVision(configureOptions).ConfigureVision(context => fixture = configure(context));
+            });
+            if (machineryOwner)
+            {
+                builder.AddMachinery(options => options.Parts = MachineryParts.BuildingBlocks)
+                    .AddVisionToMachinery(configureOptions)
+                    .ConfigureVisionFor<MachineryNodeManager>((context, _) =>
+                    {
+                        fixture = configure(context);
+                        return default;
+                    });
+            }
+            else
+            {
+                builder.AddVision(configureOptions).ConfigureVision(context => fixture = configure(context));
+            }
 
             using IHost host = hostBuilder.Build();
             try

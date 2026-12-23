@@ -45,7 +45,7 @@ namespace Opc.Ua.Vision.Server
         {
             feedback.SubmitDetections?.OnCall = CreateSubmitDetectionsHandler(pipelineNodeId, feedback);
             feedback.SubmitCorrection?.OnCall = CreateSubmitCorrectionHandler(pipelineNodeId, feedback);
-            feedback.SubmitImageReference?.OnCall = CreateSubmitImageReferenceHandler(pipelineNodeId);
+            feedback.SubmitImageReference?.OnCall = CreateSubmitImageReferenceHandler(pipelineNodeId, feedback);
         }
 
         /// <summary>
@@ -498,7 +498,7 @@ namespace Opc.Ua.Vision.Server
         {
             return async (context, method, objectId, purpose, detections, frameRef, inlineImage, sceneIsEmpty) =>
             {
-                if (purpose == VisionFeedbackPurposeEnum.Reconciliation)
+                if (RefusesFeedbackPurpose(feedback, purpose))
                 {
                     return new SubmitDetectionsMethodStateResult { ServiceResult = StatusCodes.BadNotSupported };
                 }
@@ -673,11 +673,18 @@ namespace Opc.Ua.Vision.Server
                 feedback.MaxInlineFeedbackImageSize?.Value ?? 0, server?.ServerObject, server?.MessageContext);
         }
 
-        private SubmitImageReferenceMethodStateMethodCallHandler CreateSubmitImageReferenceHandler(NodeId pipelineNodeId)
+        private static bool RefusesFeedbackPurpose(VisionFeedbackState feedback, VisionFeedbackPurposeEnum purpose)
+        {
+            return purpose == VisionFeedbackPurposeEnum.Reconciliation ||
+                (purpose == VisionFeedbackPurposeEnum.Overlay && feedback.OverlayEnabled?.Value == false);
+        }
+
+        private SubmitImageReferenceMethodStateMethodCallHandler CreateSubmitImageReferenceHandler(
+            NodeId pipelineNodeId, VisionFeedbackState feedback)
         {
             return async (context, method, objectId, purpose, image, resultId) =>
             {
-                if (purpose == VisionFeedbackPurposeEnum.Reconciliation)
+                if (RefusesFeedbackPurpose(feedback, purpose))
                 {
                     return new SubmitImageReferenceMethodStateResult { ServiceResult = StatusCodes.BadNotSupported };
                 }
