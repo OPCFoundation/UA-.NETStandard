@@ -423,6 +423,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 {
                     origin.IdentityReservation?.Dispose();
                 }
+                m_identityShare?.Dispose();
                 m_routes.Clear();
                 m_conditions.Clear();
                 m_origins.Clear();
@@ -611,9 +612,11 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         throw new ServiceResultException(StatusCodes.BadNotSupported,
                             "Native event projection requires the host's server-wide event admission pipeline.");
                     }
+                    m_identityShare ??= m_eventManager.CreateEventIdentityShare();
                     prepared.IdentityReservation = m_eventManager.ReserveEventIdentity(localEventId,
                         new ProjectedIdentitySource(
-                            captured, IdentityMode == WoTEventIdentityModeEnum.TransparentForwarding));
+                            captured, IdentityMode == WoTEventIdentityModeEnum.TransparentForwarding),
+                        m_identityShare);
                 }
                 if (IdentityMode == WoTEventIdentityModeEnum.TransparentForwarding)
                 {
@@ -782,11 +785,31 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     throw new ServiceResultException(
                         StatusCodes.BadDecodingError, "The event notification omitted a selected data member.");
                 }
-                Variant mapped = WotBindingValueMapper.Translate(
-                    value.WrappedValue, sourceContext, m_valueContext, allowNamespaceGrowth: true);
-                result[index] = new DataValue(mapped, value.StatusCode, value.SourceTimestamp, value.ServerTimestamp);
+                result[index] = MapField(value, sourceContext);
             }
             return result;
+        }
+
+        /// <summary>
+        /// Translates a field of a source event. A re-emitted event reports a field that names a
+        /// namespace or server that this server does not know as BadNodeIdInvalid. A forwarded
+        /// event must keep the facts of its source, so it is rejected.
+        /// </summary>
+        private DataValue MapField(in DataValue value, IServiceMessageContext sourceContext)
+        {
+            if (WotBindingValueMapper.TryTranslate(
+                value.WrappedValue, sourceContext, m_valueContext, out Variant mapped))
+            {
+                return new DataValue(mapped, value.StatusCode, value.SourceTimestamp, value.ServerTimestamp);
+            }
+            if (IdentityMode == WoTEventIdentityModeEnum.TransparentForwarding)
+            {
+                throw new ServiceResultException(
+                    StatusCodes.BadNodeIdInvalid,
+                    "A forwarded event names a namespace or server that this server does not know.");
+            }
+            return new DataValue(
+                Variant.Null, StatusCodes.BadNodeIdInvalid, value.SourceTimestamp, value.ServerTimestamp);
         }
 
         private bool SameOccurrenceFields(
@@ -961,9 +984,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 }
                 ArrayOf<QualifiedName> path = clause.PathElements.ConvertAll(
                     element => WotBindingValueMapper.ResolveBrowseName(element, m_context.NamespaceUris));
-                Variant mapped = WotBindingValueMapper.Translate(
-                    value, captured.Source.Context, m_valueContext, allowNamespaceGrowth: true);
-                var field = new DataValue(mapped, StatusCodes.Good, captured.Time, captured.ReceiveTime);
+                DataValue field = MapField(
+                    new DataValue(value, StatusCodes.Good, captured.Time, captured.ReceiveTime), captured.Source.Context);
                 fields.Add(new PreparedField(path, field));
             }
             return fields.ToArrayOf();
@@ -1259,6 +1281,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
         private readonly Dictionary<ByteString, ByteString> m_sourceEventIds = [];
         private readonly HashSet<ByteString> m_rejectedEvents = [];
         private readonly Dictionary<string, WotCapturedConditionAction> m_actions = [];
+        private EventManager.EventIdentityShare? m_identityShare;
         private TaskCompletionSource<bool>? m_pendingProjection;
         private TaskCompletionSource<bool>? m_actionCallsCompleted;
         private int m_actionCalls;

@@ -87,22 +87,61 @@ namespace Opc.Ua.WotCon.Bindings
         }
 
         /// <summary>
-        /// Translates a value into the target context. Remote namespace tables
-        /// are never extended: an unknown namespace requiring a target-local
+        /// Translates a value into the target context. The namespace and server tables
+        /// of the target are never extended: an unknown namespace requiring a target-local
         /// index fails explicitly; absolute ExpandedNodeIds can remain portable.
-        /// Local projection contexts may opt into adding received namespaces.
         /// </summary>
         /// <exception cref="ArgumentNullException"></exception>
         /// <exception cref="ServiceResultException"></exception>
         /// <param name="value">The value to translate.</param>
         /// <param name="source">The service message context.</param>
         /// <param name="target">The service message context.</param>
-        /// <param name="allowNamespaceGrowth">The allow-namespace-growth flag supplied by the caller.</param>
+        public static Variant Translate(
+            in Variant value,
+            IServiceMessageContext source,
+            IServiceMessageContext target)
+        {
+            return TryTranslate(value, source, target, out Variant translated) ? translated : throw UnknownUri();
+        }
+
+        /// <summary>
+        /// Translates a value into the target context.
+        /// </summary>
+        /// <param name="value">The value to translate.</param>
+        /// <param name="source">The context the value was received in.</param>
+        /// <param name="target">The context to translate the value to.</param>
+        /// <param name="allowNamespaceGrowth">Ignored: the target is never extended.</param>
+        [Obsolete("The target is never extended with received URIs. Use the overload without allowNamespaceGrowth.")]
         public static Variant Translate(
             in Variant value,
             IServiceMessageContext source,
             IServiceMessageContext target,
-            bool allowNamespaceGrowth = false)
+            bool allowNamespaceGrowth)
+        {
+            return Translate(value, source, target);
+        }
+
+        /// <summary>
+        /// Translates a value into the target context, unless it names a namespace or server
+        /// that the target does not know.
+        /// </summary>
+        /// <remarks>
+        /// Devices choose the URIs in their values, and the tables of a server cannot shrink, so a
+        /// device must not be able to add to them. An unknown URI is therefore an expected result
+        /// and not an exception, because a device may send one with every notification.
+        /// </remarks>
+        /// <exception cref="ArgumentNullException"></exception>
+        /// <exception cref="ServiceResultException">The value is invalid in its source context.</exception>
+        /// <param name="value">The value to translate.</param>
+        /// <param name="source">The context the value was received in.</param>
+        /// <param name="target">The context to translate the value to.</param>
+        /// <param name="translated">The translated value.</param>
+        /// <returns><c>false</c> if the target does not know a URI the value needs.</returns>
+        internal static bool TryTranslate(
+            in Variant value,
+            IServiceMessageContext source,
+            IServiceMessageContext target,
+            out Variant translated)
         {
             if (source is null)
             {
@@ -114,9 +153,14 @@ namespace Opc.Ua.WotCon.Bindings
             }
             if (!RequiresContext(value))
             {
-                return value;
+                translated = value;
+                return true;
             }
-            ValidateReferences(value, source, target, allowNamespaceGrowth, 0);
+            if (!ValidateReferences(value, source, target, 0))
+            {
+                translated = Variant.Null;
+                return false;
+            }
             using var encoder = new JsonEncoder(source, s_encoding);
             encoder.WriteVariant("Value", value);
             string encoded = encoder.CloseAndReturnText();
@@ -129,7 +173,8 @@ namespace Opc.Ua.WotCon.Bindings
                 ParseStrict = true,
                 UpdateNamespaceTable = false
             });
-            return decoder.ReadVariant("Value");
+            translated = decoder.ReadVariant("Value");
+            return true;
         }
 
         /// <summary>
@@ -139,19 +184,31 @@ namespace Opc.Ua.WotCon.Bindings
         /// <param name="context">The service message context.</param>
         internal static void ValidateContext(in Variant value, IServiceMessageContext context)
         {
-            ValidateReferences(value, context, context, allowGrowth: false, 0);
+            if (!ValidateReferences(value, context, context, 0))
+            {
+                throw UnknownUri();
+            }
         }
 
-        private static void ValidateReferences(
+        private static ServiceResultException UnknownUri()
+        {
+            return new ServiceResultException(
+                StatusCodes.BadNodeIdInvalid, "An invocation value names a namespace absent from its target.");
+        }
+
+        /// <summary>
+        /// Checks the references of a value, and returns <c>false</c> if the target does not know
+        /// a URI that one of them needs.
+        /// </summary>
+        private static bool ValidateReferences(
             in Variant value,
             IServiceMessageContext context,
             IServiceMessageContext target,
-            bool allowGrowth,
             int depth)
         {
             if (!RequiresContext(value))
             {
-                return;
+                return true;
             }
             if (depth >= context.MaxEncodingNestingLevels)
             {
@@ -161,34 +218,40 @@ namespace Opc.Ua.WotCon.Bindings
             {
                 foreach (Variant item in Elements(value))
                 {
-                    ValidateReferences(item, context, target, allowGrowth, depth + 1);
+                    if (!ValidateReferences(item, context, target, depth + 1))
+                    {
+                        return false;
+                    }
                 }
-                return;
+                return true;
             }
             if (value.TryGetValue(out NodeId node))
             {
                 ValidateIndex(node.NamespaceIndex, context.NamespaceUris);
-                RequireNamespace(node.NamespaceIndex, context.NamespaceUris, target.NamespaceUris, allowGrowth);
+                return IsKnownNamespace(node.NamespaceIndex, context.NamespaceUris, target.NamespaceUris);
             }
-            else if (value.TryGetValue(out QualifiedName name))
+            if (value.TryGetValue(out QualifiedName name))
             {
                 ValidateIndex(name.NamespaceIndex, context.NamespaceUris);
-                RequireNamespace(name.NamespaceIndex, context.NamespaceUris, target.NamespaceUris, allowGrowth);
+                return IsKnownNamespace(name.NamespaceIndex, context.NamespaceUris, target.NamespaceUris);
             }
-            else if (value.TryGetValue(out ExpandedNodeId expanded))
+            if (value.TryGetValue(out ExpandedNodeId expanded))
             {
-                ValidateExpanded(expanded, context, target, allowGrowth, encodingId: false);
+                return ValidateExpanded(expanded, context, target, encodingId: false);
             }
-            else if (value.TryGetValue(out DataValue data))
+            if (value.TryGetValue(out DataValue data))
             {
-                ValidateReferences(data.WrappedValue, context, target, allowGrowth, depth + 1);
+                return ValidateReferences(data.WrappedValue, context, target, depth + 1);
             }
-            else if (value.TryGetValue(out ExtensionObject extension))
+            if (value.TryGetValue(out ExtensionObject extension))
             {
-                ValidateExpanded(extension.TypeId, context, target, allowGrowth, encodingId: true);
+                if (!ValidateExpanded(extension.TypeId, context, target, encodingId: true))
+                {
+                    return false;
+                }
                 if (extension.Encoding == ExtensionObjectEncoding.None)
                 {
-                    return;
+                    return true;
                 }
                 if (extension.Encoding != ExtensionObjectEncoding.EncodeableObject ||
                     !extension.TryGetValue(out IEncodeable? body, context))
@@ -206,9 +269,13 @@ namespace Opc.Ua.WotCon.Bindings
                         throw new ServiceResultException(
                             StatusCodes.BadDecodingError, "A structured invocation value contains an unnamed field.");
                     }
-                    ValidateReferences(structure[fieldName], context, target, allowGrowth, depth + 1);
+                    if (!ValidateReferences(structure[fieldName], context, target, depth + 1))
+                    {
+                        return false;
+                    }
                 }
             }
+            return true;
         }
 
         private static Structure InspectStructure(IEncodeable body, IServiceMessageContext context)
@@ -275,53 +342,33 @@ namespace Opc.Ua.WotCon.Bindings
             return structure;
         }
 
-        private static void ValidateExpanded(
+        private static bool ValidateExpanded(
             ExpandedNodeId value,
             IServiceMessageContext context,
             IServiceMessageContext target,
-            bool allowGrowth,
             bool encodingId)
         {
             if (string.IsNullOrEmpty(value.NamespaceUri))
             {
                 ValidateIndex(value.NamespaceIndex, context.NamespaceUris);
-                if (encodingId)
+                if (encodingId &&
+                    !IsKnownNamespace(value.NamespaceIndex, context.NamespaceUris, target.NamespaceUris))
                 {
-                    RequireNamespace(value.NamespaceIndex, context.NamespaceUris, target.NamespaceUris, allowGrowth);
+                    return false;
                 }
             }
-            else if (encodingId)
+            else if (encodingId && target.NamespaceUris.GetIndex(value.NamespaceUri!) < 0)
             {
-                RequireUri(value.NamespaceUri!, target.NamespaceUris, allowGrowth);
+                return false;
             }
             ValidateIndex(value.ServerIndex, context.ServerUris);
-            if (value.ServerIndex != 0)
-            {
-                RequireUri(context.ServerUris.GetString(value.ServerIndex)!, target.ServerUris, allowGrowth);
-            }
+            return value.ServerIndex == 0 ||
+                target.ServerUris.GetIndex(context.ServerUris.GetString(value.ServerIndex)!) >= 0;
         }
 
-        private static void RequireNamespace(
-            ushort index, NamespaceTable source, NamespaceTable target, bool allowGrowth)
+        private static bool IsKnownNamespace(ushort index, NamespaceTable source, NamespaceTable target)
         {
-            if (index != 0)
-            {
-                RequireUri(source.GetString(index)!, target, allowGrowth);
-            }
-        }
-
-        private static void RequireUri(string uri, StringTable target, bool allowGrowth)
-        {
-            if (target.GetIndex(uri) >= 0)
-            {
-                return;
-            }
-            if (!allowGrowth)
-            {
-                throw new ServiceResultException(
-                    StatusCodes.BadNodeIdInvalid, "An invocation value names a namespace absent from its target.");
-            }
-            target.GetIndexOrAppend(uri);
+            return index == 0 || target.GetIndex(source.GetString(index)!) >= 0;
         }
 
         private static void ValidateIndex(uint index, StringTable table)

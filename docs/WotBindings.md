@@ -288,8 +288,16 @@ Native ReceiveTime uses the local TimeProvider; source times remain source facts
 replay consumes no slot. Within a generation, restart/action expiry does not
 reset it. Install a replacement generation through shadow reload to let old evidence drain.
 The server-wide `EventIdentityAdmissionOptions.MaxEventIdentities` defaults to
-65,536 and is configurable before server startup or by injection. Native/projected
-events share that domain. Live event targets, retained Condition snapshots, queues,
+65,536 and is configurable before server startup or by injection. It limits native
+events. Projected events have the additional limit `MaxProjectedEventIdentities`
+(default 65,536), which all event declarations that reported an event share equally.
+A declaration that exceeds its share stops tracking its own oldest EventId; the
+event is still delivered and its routes and provenance stay available, but the
+server no longer rejects another event with that EventId. A declaration therefore
+cannot use up the identities of native events or of other declarations, and it
+releases its identities when its generation is removed. Conflicts between native
+and projected EventIds are detected as long as both are tracked.
+Live event targets, retained Condition snapshots, queues,
 and retransmission fields own native claims; after drain they are reclaimable,
 possibly after collection. No server-lifetime strong table reference pins them.
 
@@ -307,8 +315,17 @@ for one target/field/direction fail activation.
 
 `WotReadResult.Context`, `WotNotification.Context`, and contextual writes retain
 namespace/server/factory authority. Translation uses namespace URIs without
-extending a remote Session's table; context-free channels support only
-namespace-independent values. `IWotPropertyBindingChannel` accepts
+extending the table of a remote Session or of the server; context-free channels
+support only namespace-independent values. A value from a device that needs a
+namespace or server URI which the server does not know is replaced: a read or
+observed value and a field of a re-emitted event are `BadNodeIdInvalid`, an action
+fails with that status, and a forwarded event is rejected, which faults its
+declaration. An absolute ExpandedNodeId needs no table entry and is kept. The
+server knows the namespaces that the forms of a Thing Description name in a NodeId
+(`uav:id`, the owner of an action) or a browse path; activation registers them. To
+accept further namespaces of a device, declare them in the `@context` as `ns1`,
+`ns2` and so on without a gap; materialization registers them.
+`IWotPropertyBindingChannel` accepts
 `WotReadRequest`/`WotWriteRequest` with range, encoding, and message context.
 OPC UA forwards native ranges/encoding; other channels process local read ranges
 and reject indexed writes before I/O. One range is not applied to every field

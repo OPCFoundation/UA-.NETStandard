@@ -1,0 +1,361 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Threading;
+using System.Threading.Tasks;
+using Moq;
+using NUnit.Framework;
+using Opc.Ua.Server;
+using Opc.Ua.Tests;
+using Opc.Ua.Wot;
+using Opc.Ua.WotCon.Bindings;
+using Opc.Ua.WotCon.Server.Materialization;
+using WotAffordanceKind = Opc.Ua.WotCon.Bindings.WotAffordanceKind;
+
+namespace Opc.Ua.WotCon.Tests.Materialization
+{
+    /// <summary>
+    /// Contains tests for what the data of a device may take from the tables that all
+    /// components of the server share.
+    /// </summary>
+    [TestFixture]
+    public sealed class WotDeviceDataLimitTests
+    {
+        /// <summary>
+        /// Verifies that a value that was read does not register the namespaces it names, and
+        /// that it is reported as a bad value.
+        /// </summary>
+        [Test]
+        public async Task ReadValueDoesNotRegisterNamespacesAsync()
+        {
+            var h = new WotProjectionBindingRuntimeTestHarness();
+            int before = h.Builder.Context.NamespaceUris.Count;
+            ServiceMessageContext source = CreateSource(out Variant value);
+            WotCompiledForm form = WotProjectionBindingRuntimeTestHarness.Form(
+                WoTBindingCapabilityEnum.ReadProperty,
+                new WotTargetMappingDescriptor(targetNodeId: h.ScalarNodeIdText));
+            h.ChannelFactory.SetChannel(form, new FakeWotBindingChannel(form)
+            {
+                OnRead = _ => new ValueTask<WotReadResult>(
+                    new WotReadResult(StatusCodes.Good, new DataValue(value)).WithContext(source))
+            });
+            await using IAsyncDisposable? runtime = await new WotProjectionBindingRuntimeFactory(h.ChannelFactory)
+                .CreateAsync(h.Builder, [WotProjectionBindingRuntimeTestHarness.Plan(form)]).ConfigureAwait(false);
+
+            (ServiceResult result, DataValue read) = await h.ScalarVar.ReadAttributeAsync(
+                h.Builder.Context, Attributes.Value, default, QualifiedName.Null, new DataValue())
+                .ConfigureAwait(false);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(h.Builder.Context.NamespaceUris.Count, Is.EqualTo(before));
+                Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdInvalid));
+                Assert.That(read.WrappedValue.IsNull, Is.True);
+            }
+        }
+
+        /// <summary>
+        /// Verifies that a value can use the namespaces that the form of its Thing Description names.
+        /// </summary>
+        /// <param name="metadata">Whether the form names the namespace in its metadata.</param>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ReadValueUsesNamespaceOfFormAsync(bool metadata)
+        {
+            const string declared = "nsu=urn:device:0;s=Variable";
+            var h = new WotProjectionBindingRuntimeTestHarness();
+            int before = h.Builder.Context.NamespaceUris.Count;
+            ServiceMessageContext source = CreateSource(out Variant value);
+            Assert.That(value.TryGetValue(out ArrayOf<NodeId> nodes), Is.True);
+            var form = new WotCompiledForm(
+                new WotBindingIdentity("test", "1.0", "urn:test"),
+                WotAffordanceKind.Property, "scalar", "/properties/scalar/forms/0",
+                WoTBindingCapabilityEnum.ReadProperty, "readproperty",
+                new WotEndpointDescriptor("test", null, -1, "test://source"),
+                metadata
+                    ? new WotAddressingDescriptor(string.Empty,
+                        ImmutableDictionary<string, string>.Empty.Add("callObjectId", declared))
+                    : new WotAddressingDescriptor(declared),
+                new WotOperationDescriptor(WoTBindingCapabilityEnum.ReadProperty, "readproperty", "Read"),
+                new WotPayloadDescriptor("application/json", "json"), [], true,
+                new WotTargetMappingDescriptor(targetNodeId: h.ScalarNodeIdText), null, null);
+            h.ChannelFactory.SetChannel(form, new FakeWotBindingChannel(form)
+            {
+                OnRead = _ => new ValueTask<WotReadResult>(
+                    new WotReadResult(StatusCodes.Good, new DataValue(new Variant(nodes[0]))).WithContext(source))
+            });
+            await using IAsyncDisposable? runtime = await new WotProjectionBindingRuntimeFactory(h.ChannelFactory)
+                .CreateAsync(h.Builder, [WotProjectionBindingRuntimeTestHarness.Plan(form)]).ConfigureAwait(false);
+
+            (ServiceResult result, DataValue read) = await h.ScalarVar.ReadAttributeAsync(
+                h.Builder.Context, Attributes.Value, default, QualifiedName.Null, new DataValue())
+                .ConfigureAwait(false);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(read.WrappedValue.TryGetValue(out NodeId node), Is.True);
+                Assert.That(NodeId.ToExpandedNodeId(node, h.Builder.Context.NamespaceUris),
+                    Is.EqualTo(new ExpandedNodeId("Node", "urn:device:0")));
+                Assert.That(h.Builder.Context.NamespaceUris.Count, Is.EqualTo(before + 1));
+            }
+        }
+
+        /// <summary>
+        /// Verifies that a field of a structured property does not register the namespaces it names.
+        /// </summary>
+        [Test]
+        public async Task StructuredReadDoesNotRegisterNamespacesAsync()
+        {
+            var h = new WotProjectionBindingRuntimeTestHarness();
+            int before = h.Builder.Context.NamespaceUris.Count;
+            ServiceMessageContext source = CreateSource(out _);
+            WotCompiledForm form = WotProjectionBindingRuntimeTestHarness.Form(
+                WoTBindingCapabilityEnum.ReadProperty,
+                new WotTargetMappingDescriptor(targetTypeNodeId: h.StructTypeNodeIdText, fieldPath: "Target"));
+            h.ChannelFactory.SetChannel(form, new FakeWotBindingChannel(form)
+            {
+                OnRead = _ => new ValueTask<WotReadResult>(new WotReadResult(
+                    StatusCodes.Good, new DataValue(new Variant(new NodeId("Node", 3)))).WithContext(source))
+            });
+            await using IAsyncDisposable? runtime = await new WotProjectionBindingRuntimeFactory(h.ChannelFactory)
+                .CreateAsync(h.Builder, [WotProjectionBindingRuntimeTestHarness.Plan(form)]).ConfigureAwait(false);
+
+            (ServiceResult result, DataValue read) = await h.StructVar.ReadAttributeAsync(
+                h.Builder.Context, Attributes.Value, default, QualifiedName.Null, new DataValue())
+                .ConfigureAwait(false);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(h.Builder.Context.NamespaceUris.Count, Is.EqualTo(before));
+                Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdInvalid));
+                Assert.That(read.WrappedValue.IsNull, Is.True);
+            }
+        }
+
+        /// <summary>
+        /// Verifies that the outputs of an action do not register the namespaces they name.
+        /// </summary>
+        [Test]
+        public async Task ActionOutputDoesNotRegisterNamespacesAsync()
+        {
+            var h = new WotProjectionBindingRuntimeTestHarness();
+            int before = h.Builder.Context.NamespaceUris.Count;
+            ServiceMessageContext source = CreateSource(out Variant value);
+            MethodState method = h.AddMethod("GetNodes", [],
+            [
+                new Argument { Name = "Nodes", DataType = Ua.DataTypeIds.NodeId, ValueRank = ValueRanks.OneDimension }
+            ]);
+            WotCompiledForm form = WotProjectedMethodRuntimeTests.ActionForm("getNodes");
+            h.ChannelFactory.SetChannel(form, new FakeWotBindingChannel(form)
+            {
+                OnInvoke = (_, _) => new ValueTask<WotInvokeResult>(
+                    new WotInvokeResult(StatusCodes.Good, [new DataValue(value)]).WithContext(source))
+            });
+            WotBindingPlan plan = WotProjectionBindingRuntimeTestHarness.Plan(form).WithProjectedAffordances(
+            [
+                new WotProjectedAffordance(WotAffordanceKind.Action, form.AffordanceName,
+                    "/actions/" + form.AffordanceName, method.NodeId.ToString(), h.Root.NodeId.ToString())
+            ]);
+            await using IAsyncDisposable? runtime = await new WotProjectionBindingRuntimeFactory(h.ChannelFactory)
+                .CreateAsync(h.Builder, [plan]).ConfigureAwait(false);
+            var outputs = new List<Variant>();
+
+            ServiceResult result = await method.CallAsync(
+                h.Builder.Context, h.Root.NodeId, [], [], outputs).ConfigureAwait(false);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(h.Builder.Context.NamespaceUris.Count, Is.EqualTo(before));
+                Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdInvalid));
+                Assert.That(outputs, Is.Empty);
+            }
+        }
+
+        /// <summary>
+        /// Verifies that an observed value does not register the namespaces or servers it names.
+        /// </summary>
+        /// <param name="server">Whether the value names an unknown server instead of a namespace.</param>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ObservedValueDoesNotRegisterUris(bool server)
+        {
+            var h = new WotProjectionBindingRuntimeTestHarness();
+            ((SystemContext)h.Builder.Context).ServerUris = new StringTable();
+            int namespaces = h.Builder.Context.NamespaceUris.Count;
+            int servers = h.Builder.Context.ServerUris.Count;
+            ServiceMessageContext source = CreateSource(out Variant value);
+            if (server)
+            {
+                source.ServerUris = new StringTable(["urn:device", "urn:device:other"]);
+                value = new Variant(new ExpandedNodeId("Node", 0, null, 1));
+            }
+            WotNotification notification = new WotNotification(new DataValue(value)).WithContext(source);
+
+            DataValue observed = WotObservedPropertySource.TranslateNotification(notification, h.Builder.Context);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(observed.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdInvalid));
+                Assert.That(h.Builder.Context.NamespaceUris.Count, Is.EqualTo(namespaces));
+                Assert.That(h.Builder.Context.ServerUris.Count, Is.EqualTo(servers));
+            }
+        }
+
+        /// <summary>
+        /// Verifies that an event does not register the namespaces its fields name, and that it is
+        /// still delivered.
+        /// </summary>
+        [Test]
+        public async Task EventFieldDoesNotRegisterNamespacesAsync()
+        {
+            await using var h = new EventHarness(new EventIdentityAdmissionOptions(), declarations: 1, maxRoutes: 8);
+            int before = h.Context.NamespaceUris.Count;
+
+            BaseEventState? projected = await h.Bindings[0].ProjectAsync(
+                h.CreateNotification(1, new Variant(new NodeId("Source", 1)), "urn:device:unknown"),
+                CancellationToken.None).ConfigureAwait(false);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(h.Context.NamespaceUris.Count, Is.EqualTo(before));
+                Assert.That(h.Bindings[0].IsFaulted, Is.False);
+                Assert.That(projected, Is.Not.Null);
+                Assert.That(projected!.SourceNode!.Value, Is.EqualTo(h.Bindings[0].Notifier.NodeId));
+                Assert.That(projected.Message!.Value.Text, Is.EqualTo("Device event"));
+            }
+        }
+
+        /// <summary>
+        /// Verifies that the occurrences retained for projected events cannot use the identity
+        /// capacity of the events of other sources.
+        /// </summary>
+        /// <param name="declarations">The number of event declarations.</param>
+        /// <param name="occurrences">The number of events each declaration accepts.</param>
+        /// <param name="capacity">The size of the event identity table.</param>
+        [TestCase(4, 32, 128)]
+        [TestCase(16, 4096, 65536, Explicit = true, Reason = "Uses the default limits and takes seconds.")]
+        public async Task RetainedOccurrencesLeaveIdentityCapacityToOtherSourcesAsync(
+            int declarations, int occurrences, int capacity)
+        {
+            await using var h = new EventHarness(
+                new EventIdentityAdmissionOptions { MaxEventIdentities = capacity }, declarations, occurrences);
+            for (int occurrence = 0; occurrence < occurrences; occurrence++)
+            {
+                WotNotification notification = h.CreateNotification(
+                    occurrence, new Variant(Ua.ObjectIds.Server), Ua.Namespaces.OpcUa);
+                foreach (WotProjectedEventBinding binding in h.Bindings)
+                {
+                    Assert.That(await binding.ProjectAsync(notification, CancellationToken.None)
+                        .ConfigureAwait(false), Is.Not.Null);
+                }
+            }
+
+            var native = new BaseEventState(null);
+            native.Initialize(h.Context, h.Bindings[0].Notifier, EventSeverity.Medium, new LocalizedText("Native"));
+
+            Assert.That(() => h.EventManager.AdmitEvent(h.Context, native), Throws.Nothing);
+        }
+
+        private static ServiceMessageContext CreateSource(out Variant value)
+        {
+            ServiceMessageContext source = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var nodes = new NodeId[100];
+            for (int i = 0; i < nodes.Length; i++)
+            {
+                nodes[i] = new NodeId("Node", source.NamespaceUris.GetIndexOrAppend("urn:device:" + i));
+            }
+            value = new Variant(nodes.ToArrayOf());
+            return source;
+        }
+
+        /// <summary>
+        /// Projects the events of a device through an event manager that requires admission.
+        /// </summary>
+        private sealed class EventHarness : IAsyncDisposable
+        {
+            public EventHarness(EventIdentityAdmissionOptions options, int declarations, int maxRoutes)
+            {
+                ISystemContext context = m_nodes.Builder.Context;
+                var server = new Mock<IServerInternal>();
+                server.SetupGet(value => value.Telemetry).Returns(context.Telemetry);
+                server.SetupGet(value => value.NamespaceUris).Returns(context.NamespaceUris);
+                m_subscriptions = new SubscriptionManager(server.Object, new ApplicationConfiguration
+                {
+                    ServerConfiguration = new ServerConfiguration()
+                });
+                server.SetupGet(value => value.SubscriptionManager).Returns(m_subscriptions);
+                EventManager = new EventManager(server.Object, 8, 8, options);
+                var form = new WotCompiledForm(
+                    new WotBindingIdentity("test", "1.0", "urn:test"),
+                    WotAffordanceKind.Event, "event", "/events/event/forms/0",
+                    WoTBindingCapabilityEnum.SubscribeEvent, "subscribeevent",
+                    new WotEndpointDescriptor("test", null, -1, "test://source"),
+                    new WotAddressingDescriptor("i=2253"),
+                    new WotOperationDescriptor(WoTBindingCapabilityEnum.SubscribeEvent, "subscribeevent", "Monitor"),
+                    new WotPayloadDescriptor("application/json", "json"), [], true,
+                    null, WotEventSelection.Default, null);
+                m_slot = new WotBindingChannelSlot(form, Mock.Of<IWotBindingChannelFactory>());
+                m_source = new WotProjectedEventSource(form, m_slot);
+                for (int i = 0; i < declarations; i++)
+                {
+                    Bindings.Add(new WotProjectedEventBinding(
+                        context, m_source, m_nodes.Root, new NodeId("EventType" + i, m_nodes.Ns), null,
+                        ExpandedNodeId.Null, maxRoutes, TimeProvider.System, "urn:device", "/events/" + i,
+                        new WotProjectedEventRouteRegistry(), eventManager: EventManager,
+                        requireServerIdentityAdmission: true));
+                }
+            }
+
+            public EventManager EventManager { get; }
+
+            public ISystemContext Context => m_nodes.Builder.Context;
+
+            public List<WotProjectedEventBinding> Bindings { get; } = [];
+
+            public WotNotification CreateNotification(int id, Variant sourceNode, string sourceNamespace)
+            {
+                var time = new DateTimeUtc(2026, 8, 1, 1, 2, 3);
+                var fields = new Dictionary<string, WotEventData>(StringComparer.Ordinal);
+                foreach (WotResolvedEventSelectClause clause in WotEventSelection.Default.Clauses)
+                {
+                    Variant value = clause.BrowsePath switch
+                    {
+                        "EventId" => new Variant(ByteString.From(BitConverter.GetBytes(id))),
+                        "EventType" => new Variant(Ua.ObjectTypeIds.BaseEventType),
+                        "SourceNode" => sourceNode,
+                        "SourceName" => new Variant("device"),
+                        "Message" => new Variant(new LocalizedText("Device event")),
+                        "Severity" => new Variant((ushort)412),
+                        "Time" or "ReceiveTime" => new Variant(time),
+                        _ => throw new InvalidOperationException(clause.BrowsePath)
+                    };
+                    fields.Add(clause.BrowsePath, new WotEventData(new DataValue(value)));
+                }
+                return new WotNotification(new DataValue(Variant.Null), null, new WotEventData(fields),
+                    sourceNamespace == Ua.Namespaces.OpcUa
+                        ? [Ua.Namespaces.OpcUa] : [Ua.Namespaces.OpcUa, sourceNamespace]);
+            }
+
+            public async ValueTask DisposeAsync()
+            {
+                foreach (WotProjectedEventBinding binding in Bindings)
+                {
+                    binding.Clear();
+                }
+                await m_source.DisposeAsync().ConfigureAwait(false);
+                await m_slot.DisposeAsync().ConfigureAwait(false);
+                EventManager.Dispose();
+                m_subscriptions.Dispose();
+            }
+
+            private readonly WotProjectionBindingRuntimeTestHarness m_nodes = new();
+            private readonly SubscriptionManager m_subscriptions;
+            private readonly WotProjectedEventSource m_source;
+            private readonly WotBindingChannelSlot m_slot;
+        }
+    }
+}

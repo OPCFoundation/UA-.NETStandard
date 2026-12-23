@@ -9,14 +9,21 @@ namespace Opc.Ua.Server
     public sealed record EventIdentityAdmissionOptions
     {
         /// <summary>
-        /// Gets the maximum simultaneously tracked EventIds, including native
-        /// publications, generation reservations and queued or retained occurrences.
-        /// Native evidence is reclaimable after its event targets and notification
-        /// references drain. Generation evidence also retains its active reservations.
-        /// Reclamation can lag until unowned targets are collected.
-        /// Exhaustion never evicts a live occurrence.
+        /// Gets the maximum simultaneously tracked EventIds of native publications,
+        /// including queued or retained occurrences. The evidence is reclaimable after
+        /// its event targets and notification references drain. Reclamation can lag until
+        /// unowned targets are collected. Exhaustion never evicts a live occurrence.
         /// </summary>
         public int MaxEventIdentities { get; init; } = 65_536;
+
+        /// <summary>
+        /// Gets the maximum simultaneously tracked EventIds of projected events, in addition
+        /// to <see cref="MaxEventIdentities"/>. Each source of projected events (for example an
+        /// event declaration of a WoT Thing Description) that reported an event has an equal
+        /// share. A source that exceeds its share stops tracking its own oldest EventId, so it
+        /// affects neither native events nor other sources.
+        /// </summary>
+        public int MaxProjectedEventIdentities { get; init; } = 65_536;
     }
 
     /// <summary>
