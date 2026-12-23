@@ -195,6 +195,35 @@ namespace Opc.Ua.Server.TestFramework
         }
 
         /// <summary>
+        /// Restores the monitored items on nodes of the node manager.
+        /// </summary>
+        public static async ValueTask RestoreMonitoredItemsAsync(
+            this IAsyncNodeManager manager,
+            IList<IStoredMonitoredItem> itemsToRestore,
+            IList<IMonitoredItem> monitoredItems,
+            IUserIdentity savedOwnerIdentity,
+            CancellationToken cancellationToken = default)
+        {
+            var batch = new MonitoredItemRestoreBatch(itemsToRestore, monitoredItems);
+            var operations = new List<MonitoredItemRestoreOperation>();
+            for (int ii = 0; ii < itemsToRestore.Count; ii++)
+            {
+                batch.Handles[ii] = await manager.GetManagerHandleAsync(
+                    itemsToRestore[ii].NodeId, cancellationToken).ConfigureAwait(false);
+                if (!itemsToRestore[ii].IsRestored && batch.Handles[ii] != null)
+                {
+                    operations.Add(new MonitoredItemRestoreOperation(batch, ii));
+                }
+            }
+            await manager.RestoreMonitoredItemsAsync(
+                operations.ToArray(), savedOwnerIdentity, cancellationToken).ConfigureAwait(false);
+            for (int ii = 0; ii < itemsToRestore.Count; ii++)
+            {
+                itemsToRestore[ii].IsRestored |= batch.HasOutcome[ii];
+            }
+        }
+
+        /// <summary>
         /// Writes the nodes with the node manager.
         /// </summary>
         public static async ValueTask WriteAsync(

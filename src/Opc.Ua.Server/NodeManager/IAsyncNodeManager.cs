@@ -844,11 +844,21 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Restore a set of monitored items after a restart.
+        /// Restores persisted data monitored items on nodes owned by this node manager.
         /// </summary>
+        /// <remarks>
+        /// Called at server startup, before clients can connect, once per restored subscription.
+        /// The node manager restores or drops every item; an item it leaves alone is restored as
+        /// an item whose node does not exist. An exception aborts the restore of the whole
+        /// subscription, which keeps its persisted state for the next attempt. The dispatcher may
+        /// call other node managers for the same subscription concurrently. The operations are valid
+        /// until the returned task completes.
+        /// </remarks>
+        /// <param name="operations">The items on nodes owned by this node manager.</param>
+        /// <param name="savedOwnerIdentity">The persisted identity of the owner of the subscription.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
         ValueTask RestoreMonitoredItemsAsync(
-            IList<IStoredMonitoredItem> itemsToRestore,
-            IList<IMonitoredItem> monitoredItems,
+            ReadOnlyMemory<MonitoredItemRestoreOperation> operations,
             IUserIdentity savedOwnerIdentity,
             CancellationToken cancellationToken = default);
 

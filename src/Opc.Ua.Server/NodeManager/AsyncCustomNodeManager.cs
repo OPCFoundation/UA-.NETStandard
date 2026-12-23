@@ -9911,26 +9911,17 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Restore a set of monitored items after a restart.
+        /// Restores persisted data monitored items on nodes of this node manager after a restart.
         /// </summary>
-        /// <exception cref="ArgumentNullException"><paramref name="itemsToRestore"/> is <c>null</c>.</exception>
-        /// <exception cref="InvalidOperationException"></exception>
-        public virtual async ValueTask RestoreMonitoredItemsAsync(
-            IList<IStoredMonitoredItem> itemsToRestore,
-            IList<IMonitoredItem> monitoredItems,
+        /// <param name="operations">The items to restore.</param>
+        /// <param name="savedOwnerIdentity">The persisted identity of the owner of the subscription.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <exception cref="InvalidOperationException">The server is running.</exception>
+        public async ValueTask RestoreMonitoredItemsAsync(
+            ReadOnlyMemory<MonitoredItemRestoreOperation> operations,
             IUserIdentity savedOwnerIdentity,
             CancellationToken cancellationToken = default)
         {
-            if (itemsToRestore == null)
-            {
-                throw new ArgumentNullException(nameof(itemsToRestore));
-            }
-
-            if (monitoredItems == null)
-            {
-                throw new ArgumentNullException(nameof(monitoredItems));
-            }
-
             if (Server.IsRunning)
             {
                 throw new InvalidOperationException(
@@ -9939,50 +9930,21 @@ namespace Opc.Ua.Server
 
             ServerSystemContext systemContext = SystemContext.Copy();
             IDictionary<NodeId, NodeState> operationCache = new Dictionary<NodeId, NodeState>();
-            var nodesToValidate = new List<NodeHandle>();
             var restoredItems = new List<IMonitoredItem>();
 
-            for (int ii = 0; ii < itemsToRestore.Count; ii++)
-            {
-                IStoredMonitoredItem itemToCreate = itemsToRestore[ii];
-
-                // skip items that have already been processed.
-                if (itemToCreate.IsRestored)
-                {
-                    continue;
-                }
-
-                // check for valid handle.
-                NodeHandle handle = await GetManagerHandleAsync(
-                    systemContext,
-                    itemToCreate.NodeId,
-                    operationCache,
-                    cancellationToken).ConfigureAwait(false);
-
-                if (handle == null)
-                {
-                    continue;
-                }
-
-                // owned by this node manager.
-                itemToCreate.IsRestored = true;
-
-                handle.Index = ii;
-                nodesToValidate.Add(handle);
-            }
-
-            // check for nothing to do.
-            if (nodesToValidate.Count == 0)
-            {
-                return;
-            }
             using NodeManagerOperation nodeOperation = BeginNodeManagerOperation();
             using (await AcquireSemaphoreAsync(m_monitoredItemSemaphore, cancellationToken).ConfigureAwait(false))
             {
                 // validates the nodes (reads values from the underlying data source if required).
-                for (int ii = 0; ii < nodesToValidate.Count; ii++)
+                for (int ii = 0; ii < operations.Length; ii++)
                 {
-                    NodeHandle handle = nodesToValidate[ii];
+                    MonitoredItemRestoreOperation operation = operations.Span[ii];
+
+                    NodeHandle? handle = IsHandleInNamespace(operation.Handle);
+                    if (handle == null)
+                    {
+                        continue;
+                    }
 
                     NodeState source;
                     try
@@ -9993,11 +9955,13 @@ namespace Opc.Ua.Server
                     catch (ServiceResultException exception)
                     {
                         m_logger.MonitoredItemRestoreFailed(exception, handle.NodeId);
+                        operation.SetError(new ServiceResult(exception));
                         continue;
                     }
 
                     if (source == null)
                     {
+                        operation.SetError(StatusCodes.BadNodeIdUnknown);
                         continue;
                     }
 
@@ -10006,23 +9970,22 @@ namespace Opc.Ua.Server
 
                     try
                     {
-                        IStoredMonitoredItem itemToCreate = itemsToRestore[handle.Index];
-
                         // create monitored item.
                         success = RestoreMonitoredItem(
                             systemContext,
                             handle,
-                            itemToCreate,
+                            operation.StoredItem,
                             savedOwnerIdentity,
                             out monitoredItem);
 
                         if (!success)
                         {
+                            operation.SetError(StatusCodes.BadMonitoredItemIdInvalid);
                             continue;
                         }
 
                         // save the monitored item.
-                        monitoredItems[handle.Index] = monitoredItem!;
+                        operation.SetMonitoredItem(monitoredItem!);
                         restoredItems.Add(monitoredItem!);
                         monitoredItem = null; // ownership transferred
                     }
@@ -10039,7 +10002,7 @@ namespace Opc.Ua.Server
             await NotifyValueMonitorsAsync(cancellationToken).ConfigureAwait(false);
 
             // do any post processing.
-            OnCreateMonitoredItemsComplete(systemContext, monitoredItems);
+            OnCreateMonitoredItemsComplete(systemContext, restoredItems);
             await OnCreateMonitoredItemsCompleteAsync(
                 systemContext,
                 restoredItems,

@@ -302,9 +302,9 @@ namespace Opc.Ua.Server.Tests
                 true,
                 [
                     CreateStored(42, CreateStoredDataItem(1002, 42, queueSize: 1)),
-                    CreateStored(43, CreateStoredEventItem(1003, 43))
+                    CreateStored(43, CreateStoredEventItem(1003, 43), CreateStoredSourceItem(1004, 43))
                 ]);
-            var source = new EventSourceNodeManager { FailRestoreOf = 1003 };
+            var source = new EventSourceNodeManager { FailRestoreOf = 1004 };
             using var fixture = new Fixture(
                 store => store
                     .Setup(value => value.RestoreSubscriptionsAsync(It.IsAny<CancellationToken>()))
@@ -324,7 +324,7 @@ namespace Opc.Ua.Server.Tests
             await fixture.Manager.RestoreSubscriptionsAsync().ConfigureAwait(false);
 
             AssertMonitoredItems(fixture, 42, 1002);
-            AssertMonitoredItems(fixture, 43, 1003);
+            AssertMonitoredItems(fixture, 43, 1003, 1004);
         }
 
         [Test]
@@ -405,7 +405,7 @@ namespace Opc.Ua.Server.Tests
             using var cancellation = new CancellationTokenSource();
             var source = new EventSourceNodeManager
             {
-                FailRestoreOf = 1003,
+                FailRestoreOf = 1004,
                 RestoreFailure = () =>
                 {
                     cancellation.Cancel();
@@ -421,7 +421,7 @@ namespace Opc.Ua.Server.Tests
                             true,
                             [
                                 CreateStored(42, CreateStoredDataItem(1002, 42, queueSize: 10)),
-                                CreateStored(43, CreateStoredEventItem(1003, 43))
+                                CreateStored(43, CreateStoredEventItem(1003, 43), CreateStoredSourceItem(1004, 43))
                             ]));
                     queues.Serve(store);
                 },
@@ -441,7 +441,7 @@ namespace Opc.Ua.Server.Tests
             await fixture.Manager.RestoreSubscriptionsAsync().ConfigureAwait(false);
 
             AssertMonitoredItems(fixture, 42, 1002);
-            AssertMonitoredItems(fixture, 43, 1003);
+            AssertMonitoredItems(fixture, 43, 1003, 1004);
         }
 
         [Test]
@@ -666,6 +666,13 @@ namespace Opc.Ua.Server.Tests
         {
             StoredMonitoredItem item = CreateStoredDataItem(id, subscriptionId, queueSize: 10);
             item.NodeId = CreationFailingVariable.NodeId;
+            return item;
+        }
+
+        private static StoredMonitoredItem CreateStoredSourceItem(uint id, uint subscriptionId)
+        {
+            StoredMonitoredItem item = CreateStoredDataItem(id, subscriptionId, queueSize: 1);
+            item.NodeId = EventSourceNodeManager.SourceId;
             return item;
         }
 
@@ -936,16 +943,14 @@ namespace Opc.Ua.Server.Tests
                                     : ServiceResult.Good));
                 m_mock
                     .Setup(value => value.RestoreMonitoredItemsAsync(
-                        It.IsAny<IList<IStoredMonitoredItem>>(),
-                        It.IsAny<IList<IMonitoredItem>>(),
+                        It.IsAny<ReadOnlyMemory<MonitoredItemRestoreOperation>>(),
                         It.IsAny<IUserIdentity>(),
                         It.IsAny<CancellationToken>()))
                     .Returns((
-                        IList<IStoredMonitoredItem> itemsToRestore,
-                        IList<IMonitoredItem> _,
+                        ReadOnlyMemory<MonitoredItemRestoreOperation> operations,
                         IUserIdentity _,
                         CancellationToken _) =>
-                        itemsToRestore.Any(item => item.Id == FailRestoreOf)
+                        operations.ToArray().Any(operation => operation.StoredItem.Id == FailRestoreOf)
                             ? throw RestoreFailure()
                             : default);
             }

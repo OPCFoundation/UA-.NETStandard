@@ -2851,15 +2851,8 @@ namespace Opc.Ua.Server
                 .ConfigureAwait(false);
 
             // create items for data access.
-            foreach (IAsyncNodeManager nodeManager in m_nodeManagers)
-            {
-                await nodeManager.RestoreMonitoredItemsAsync(
-                        itemsToRestore,
-                        monitoredItems,
-                        savedOwnerIdentity,
-                        cancellationToken)
-                    .ConfigureAwait(false);
-            }
+            await RestoreDataMonitoredItemsAsync(
+                itemsToRestore, monitoredItems, savedOwnerIdentity, cancellationToken).ConfigureAwait(false);
 
             for (int ii = 0; ii < itemsToRestore.Count; ii++)
             {
@@ -2879,6 +2872,72 @@ namespace Opc.Ua.Server
             if (itemsToRestore.Count > 0)
             {
                 m_monitoredItemIdFactory.SetStartValue(itemsToRestore.Max(i => i.Id));
+            }
+        }
+
+        /// <summary>
+        /// Restores the data monitored items: each owner gets the items on its nodes in one call.
+        /// Items without an owner, and items their owner leaves alone, are not restored here.
+        /// </summary>
+        private async ValueTask RestoreDataMonitoredItemsAsync(
+            IList<IStoredMonitoredItem> itemsToRestore,
+            IList<IMonitoredItem> monitoredItems,
+            IUserIdentity savedOwnerIdentity,
+            CancellationToken cancellationToken)
+        {
+            var batch = new MonitoredItemRestoreBatch(itemsToRestore, monitoredItems);
+            var owners = OwnerPartition.Create(itemsToRestore.Count);
+            MonitoredItemRestoreOperation[]? operations = null;
+            try
+            {
+                for (int ii = 0; ii < itemsToRestore.Count; ii++)
+                {
+                    if (itemsToRestore[ii].IsRestored)
+                    {
+                        continue;
+                    }
+                    (NodeHandle? handle, IAsyncNodeManager? owner) = await GetLiveManagerHandleAsync(
+                        itemsToRestore[ii].NodeId, cancellationToken).ConfigureAwait(false);
+                    if (handle != null)
+                    {
+                        batch.Handles[ii] = handle;
+                        owners.Assign(ii, owner!);
+                    }
+                }
+
+                operations = owners.RentOperations<MonitoredItemRestoreOperation>();
+                owners.BeginPlacement();
+                for (int ii = 0; ii < itemsToRestore.Count; ii++)
+                {
+                    if (owners.IsRouted(ii))
+                    {
+                        operations[owners.Place(ii)] = new MonitoredItemRestoreOperation(batch, ii);
+                    }
+                }
+
+                await owners.InvokeAsync(
+                    operations,
+                    (Identity: savedOwnerIdentity, CancellationToken: cancellationToken),
+                    static (owner, slice, state) => owner.RestoreMonitoredItemsAsync(
+                        slice, state.Identity, state.CancellationToken)).ConfigureAwait(false);
+
+                for (int ii = 0; ii < itemsToRestore.Count; ii++)
+                {
+                    if (batch.HasOutcome[ii])
+                    {
+                        itemsToRestore[ii].IsRestored = true;
+                    }
+                    if (batch.Errors[ii] is { } error)
+                    {
+                        m_logger.MonitoredItemOwnerDispatchFailed(
+                            error.GetServiceResultException(), owners.GetOwnerOf(ii).GetType().Name);
+                    }
+                }
+            }
+            finally
+            {
+                OwnerPartition.ReturnOperations(operations);
+                owners.Return();
             }
         }
 
