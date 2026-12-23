@@ -291,6 +291,10 @@ The server-wide `EventIdentityAdmissionOptions.MaxEventIdentities` defaults to
 65,536 and is configurable before server startup or by injection. It limits native
 events. Projected events have the additional limit `MaxProjectedEventIdentities`
 (default 65,536), which all event declarations that reported an event share equally.
+An event uses the share when it is published, so a rejected or cancelled event takes
+nothing from it. An occurrence that several declarations report stays tracked until none
+of them keeps it. With more declarations than identities the share is zero, and the
+EventIds of projected events are not tracked.
 A declaration that exceeds its share stops tracking its own oldest EventId; the
 event is still delivered and its routes and provenance stay available, but the
 server no longer rejects another event with that EventId. A declaration therefore
@@ -322,7 +326,8 @@ observed value and a field of a re-emitted event are `BadNodeIdInvalid`, an acti
 fails with that status, and a forwarded event is rejected, which faults its
 declaration. An absolute ExpandedNodeId needs no table entry and is kept. The
 server knows the namespaces that the forms of a Thing Description name in a NodeId
-(`uav:id`, the owner of an action) or a browse path; activation registers them. To
+(`uav:id`, the possible owners of an action) or a browse path (target and reference
+names); activation registers them. To
 accept further namespaces of a device, declare them in the `@context` as `ns1`,
 `ns2` and so on without a gap; materialization registers them.
 `IWotPropertyBindingChannel` accepts

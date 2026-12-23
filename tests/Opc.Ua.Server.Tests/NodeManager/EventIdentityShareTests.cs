@@ -60,8 +60,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             using (EventManager.EventIdentityShare second = fixture.Manager.CreateEventIdentityShare())
             {
+                Assert.That(first.Count, Is.EqualTo(6), "A source without events has no share.");
+                fixture.Project(second, 100);
                 Assert.That(first.Count, Is.EqualTo(3));
                 using EventManager.EventIdentityShare third = fixture.Manager.CreateEventIdentityShare();
+                fixture.Project(third, 200);
                 Assert.That(first.Count, Is.EqualTo(2));
             }
 
@@ -181,15 +184,152 @@ namespace Opc.Ua.Server.Tests.NodeManager
             EventManager.EventIdentityShare earlier = fixture.Manager.CreateEventIdentityShare();
             using EventManager.EventIdentityShare latest = fixture.Manager.CreateEventIdentityShare();
             var origin = new Origin();
-            using EventManager.EventIdentityReservation first =
-                fixture.Manager.ReserveEventIdentity(Id(1), origin, earlier);
-            using EventManager.EventIdentityReservation second =
-                fixture.Manager.ReserveEventIdentity(Id(1), origin, latest);
+            fixture.Project(earlier, 1, origin);
+            fixture.Project(latest, 1, origin);
 
             earlier.Dispose();
 
             Assert.That(latest.Count, Is.EqualTo(1));
             AssertConflict(fixture, 1);
+        }
+
+        /// <summary>
+        /// Verifies that a reservation that is given up does not drop an identity of a full share.
+        /// </summary>
+        [Test]
+        public void ReservationWithoutEventKeepsTheOldestIdentity()
+        {
+            using var fixture = new ShareFixture(projected: 2);
+            using EventManager.EventIdentityShare share = fixture.Manager.CreateEventIdentityShare();
+            fixture.Project(share, 1);
+            fixture.Project(share, 2);
+
+            using (fixture.Manager.ReserveEventIdentity(Id(3), new Origin(), share))
+            {
+                AssertConflict(fixture, 1);
+                AssertConflict(fixture, 3);
+            }
+
+            Assert.That(share.Count, Is.EqualTo(2));
+            AssertConflict(fixture, 1);
+            AssertConflict(fixture, 2);
+            Assert.That(() => fixture.Manager.AdmitEvent(fixture.Context, Event(3)), Throws.Nothing);
+        }
+
+        /// <summary>
+        /// Verifies that a source whose first event fails takes nothing from the other sources.
+        /// </summary>
+        /// <param name="conflict">Whether the EventId is in use, or the event is given up.</param>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void FailedFirstEventDoesNotTrimTheOtherShares(bool conflict)
+        {
+            using var fixture = new ShareFixture(projected: 4);
+            using EventManager.EventIdentityShare first = fixture.Manager.CreateEventIdentityShare();
+            for (int id = 1; id <= 4; id++)
+            {
+                fixture.Project(first, id);
+            }
+
+            using EventManager.EventIdentityShare second = fixture.Manager.CreateEventIdentityShare();
+            if (conflict)
+            {
+                Assert.That(() => fixture.Manager.ReserveEventIdentity(Id(1), new Origin(), second),
+                    Throws.InstanceOf<ServiceResultException>());
+            }
+            else
+            {
+                fixture.Manager.ReserveEventIdentity(Id(5), new Origin(), second).Dispose();
+            }
+
+            Assert.That(first.Count, Is.EqualTo(4));
+            fixture.Project(first, 6);
+            Assert.That(first.Count, Is.EqualTo(4), "The source without an event has no share.");
+        }
+
+        /// <summary>
+        /// Verifies that sources that outnumber the limit do not exceed it.
+        /// </summary>
+        [Test]
+        public void MoreSourcesThanIdentitiesStayWithinTheLimit()
+        {
+            using var fixture = new ShareFixture(projected: 2);
+            var shares = new List<EventManager.EventIdentityShare>();
+            for (int source = 1; source <= 5; source++)
+            {
+                EventManager.EventIdentityShare share = fixture.Manager.CreateEventIdentityShare();
+                shares.Add(share);
+                BaseEventState projected = fixture.Project(share, source);
+
+                int listed = 0;
+                shares.ForEach(item => listed += item.Count);
+                Assert.That(listed, Is.EqualTo(source <= 2 ? source : 0));
+                Assert.That(() => fixture.Manager.AdmitEvent(fixture.Context, projected), Throws.Nothing);
+            }
+            Assert.That(() => fixture.Manager.AdmitEvent(fixture.Context, Event(5)), Throws.Nothing);
+        }
+
+        /// <summary>
+        /// Verifies that an occurrence that two sources report stays listed as long as one of them
+        /// keeps it, in whichever way the other one gives it up.
+        /// </summary>
+        /// <param name="removed">The source that gives up the identity.</param>
+        /// <param name="evict">Whether further events evict the identity, or the source is removed.</param>
+        [TestCase(0, false)]
+        [TestCase(0, true)]
+        [TestCase(1, false)]
+        [TestCase(1, true)]
+        public void CommonIdentityStaysUntilNoSourceKeepsIt(int removed, bool evict)
+        {
+            using var fixture = new ShareFixture(projected: 4);
+            EventManager.EventIdentityShare[] shares =
+                [fixture.Manager.CreateEventIdentityShare(), fixture.Manager.CreateEventIdentityShare()];
+            var origin = new Origin();
+            fixture.Project(shares[0], 1, origin);
+            fixture.Project(shares[1], 1, origin);
+            Assert.That(shares[0].Count + shares[1].Count, Is.EqualTo(2));
+
+            GiveUp(shares[removed], 10);
+            AssertConflict(fixture, 1);
+
+            GiveUp(shares[1 - removed], 20);
+            Assert.That(() => fixture.Manager.AdmitEvent(fixture.Context, Event(1)), Throws.Nothing);
+
+            void GiveUp(EventManager.EventIdentityShare share, int id)
+            {
+                if (!evict)
+                {
+                    share.Dispose();
+                    return;
+                }
+                fixture.Project(share, id);
+                fixture.Project(share, id + 1);
+            }
+        }
+
+        /// <summary>
+        /// Verifies that an occurrence stays listed while a second source has reserved it, although
+        /// the first source is removed before the second one commits its event.
+        /// </summary>
+        [Test]
+        public void ReservedCommonIdentityOutlivesTheFirstSource()
+        {
+            using var fixture = new ShareFixture(projected: 4);
+            EventManager.EventIdentityShare first = fixture.Manager.CreateEventIdentityShare();
+            using EventManager.EventIdentityShare second = fixture.Manager.CreateEventIdentityShare();
+            var origin = new Origin();
+            fixture.Project(first, 1, origin);
+            using EventManager.EventIdentityReservation reservation =
+                fixture.Manager.ReserveEventIdentity(Id(1), origin, second);
+
+            first.Dispose();
+            AssertConflict(fixture, 1);
+            BaseEventState projected = Event(1);
+            reservation.Attach(fixture.Context, projected);
+
+            Assert.That(second.Count, Is.EqualTo(1));
+            AssertConflict(fixture, 1);
+            GC.KeepAlive(projected);
         }
 
         private static void AssertConflict(ShareFixture fixture, int id)
@@ -244,10 +384,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             public ServerSystemContext Context { get; }
 
-            public BaseEventState Project(EventManager.EventIdentityShare share, int id)
+            public BaseEventState Project(EventManager.EventIdentityShare share, int id, Origin? origin = null)
             {
                 EventManager.EventIdentityReservation reservation =
-                    Manager.ReserveEventIdentity(Id(id), new Origin(), share);
+                    Manager.ReserveEventIdentity(Id(id), origin ?? new Origin(), share);
                 BaseEventState projected = Event(id);
                 reservation.Attach(Context, projected);
                 m_owned.Add((reservation, projected));

@@ -1042,18 +1042,20 @@ namespace Opc.Ua.WotCon.Server.Materialization
             ArrayOf<QualifiedName> path, in DataValue value, ExpandedNodeId branchId)
         {
             Variant mapped = value.WrappedValue;
+            StatusCode status = value.StatusCode;
             if (IdentityMode == WoTEventIdentityModeEnum.LocalReEmission &&
                 path.Count == 1 && path[0] == QualifiedName.From(Ua.BrowseNames.BranchId))
             {
                 mapped = new Variant(branchId.IsNull ? NodeId.Null :
                     new NodeId(result.NodeId + "#Branch:" + branchId, EventTypeId.NamespaceIndex));
+                status = StatusCodes.Good;
             }
-            SetField(result, path, mapped, value.StatusCode, value.SourceTimestamp);
-            var projectedValue = new DataValue(mapped, value.StatusCode, value.SourceTimestamp, value.ServerTimestamp);
+            SetField(result, path, mapped, status, value.SourceTimestamp);
+            var projectedValue = new DataValue(mapped, status, value.SourceTimestamp, value.ServerTimestamp);
             result.AddField(path, projectedValue);
             if (condition is not null && branchId.IsNull)
             {
-                SetField(condition, path, mapped, value.StatusCode, value.SourceTimestamp);
+                SetField(condition, path, mapped, status, value.SourceTimestamp);
             }
         }
 
@@ -1109,13 +1111,17 @@ namespace Opc.Ua.WotCon.Server.Materialization
         private void SetIdentity(BaseEventState state, ByteString eventId, DateTimeUtc now)
         {
             state.EventId ??= PropertyState<ByteString>.With<VariantBuilder>(state);
+            // a value of this server replaces that of the device, together with its status.
             state.EventId.Value = eventId;
+            state.EventId.StatusCode = StatusCodes.Good;
             state.EventType ??= PropertyState<NodeId>.With<VariantBuilder>(state);
             state.EventType.Value = EventTypeId;
+            state.EventType.StatusCode = StatusCodes.Good;
             state.SourceNode ??= PropertyState<NodeId>.With<VariantBuilder>(state);
             if (IdentityMode == WoTEventIdentityModeEnum.LocalReEmission)
             {
                 state.SourceNode.Value = Notifier.NodeId;
+                state.SourceNode.StatusCode = StatusCodes.Good;
             }
             state.SourceName ??= PropertyState<string>.With<VariantBuilder>(
                 state, Notifier.BrowseName.Name ?? string.Empty);
@@ -1124,6 +1130,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             if (m_nativePublication)
             {
                 state.ReceiveTime.Value = now;
+                state.ReceiveTime.StatusCode = StatusCodes.Good;
             }
             state.Message ??= PropertyState<LocalizedText>.With<VariantBuilder>(
                 state, new LocalizedText(string.Empty));

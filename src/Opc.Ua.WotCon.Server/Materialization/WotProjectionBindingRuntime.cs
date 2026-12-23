@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua.Server.Fluent;
@@ -157,30 +158,65 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     continue;
                 }
                 RegisterNamespace(form.Addressing.Target);
-                foreach (string value in form.Addressing.Metadata.Values)
+                foreach (KeyValuePair<string, string> value in form.Addressing.Metadata)
                 {
-                    RegisterNamespace(value);
+                    if (value.Key == "componentOfCandidates")
+                    {
+                        RegisterCandidates(value.Value);
+                    }
+                    else
+                    {
+                        RegisterNamespace(value.Value);
+                    }
                 }
                 if (form.Addressing.BrowsePathTarget is { } path)
                 {
                     RegisterNamespace(path.AnchorId);
                     foreach (WotBrowsePathStep step in path.Elements)
                     {
-                        if (!string.IsNullOrEmpty(step.TargetName.NamespaceUri))
+                        RegisterUri(step.TargetName.NamespaceUri);
+                        RegisterUri(step.ReferenceName.NamespaceUri);
+                    }
+                }
+            }
+
+            void RegisterCandidates(string json)
+            {
+                try
+                {
+                    using var document = JsonDocument.Parse(json);
+                    if (document.RootElement.ValueKind != JsonValueKind.Array)
+                    {
+                        return;
+                    }
+                    foreach (JsonElement candidate in document.RootElement.EnumerateArray())
+                    {
+                        if (candidate.ValueKind == JsonValueKind.String)
                         {
-                            m_builder.Context.NamespaceUris.GetIndexOrAppend(step.TargetName.NamespaceUri!);
+                            RegisterNamespace(candidate.GetString());
                         }
                     }
+                }
+                catch (JsonException)
+                {
+                    // the binding reports an invalid list when the action is called.
                 }
             }
 
             void RegisterNamespace(string? text)
             {
                 if (text is not null && text.StartsWith("nsu=", StringComparison.Ordinal) &&
-                    ExpandedNodeId.TryParse(text, out ExpandedNodeId nodeId) &&
-                    !string.IsNullOrEmpty(nodeId.NamespaceUri))
+                    ExpandedNodeId.TryParse(text, out ExpandedNodeId nodeId))
                 {
-                    m_builder.Context.NamespaceUris.GetIndexOrAppend(nodeId.NamespaceUri!);
+                    RegisterUri(nodeId.NamespaceUri);
+                }
+            }
+
+            void RegisterUri(string? namespaceUri)
+            {
+                if (!string.IsNullOrEmpty(namespaceUri))
+                {
+                    m_builder.Context.NamespaceUris.GetIndexOrAppend(namespaceUri!);
                 }
             }
         }

@@ -251,6 +251,33 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             }
         }
 
+        /// <summary>
+        /// Verifies that the identities a Condition gets from the server are good, although the
+        /// source named its own ones in a namespace the server does not know.
+        /// </summary>
+        [Test]
+        public async Task ConditionIdentitiesOfTheServerAreGoodAsync()
+        {
+            await using var h = new CapacityHarness();
+            WotProjectedEventBinding binding = h.CreateBinding("local-re-emission");
+
+            (BaseEventState? projected, StatusCode status) = await TryProjectAsync(
+                binding, h.Notification(1, sourceNamespace: 2, typeNamespace: 2)).ConfigureAwait(false);
+
+            Assert.That(status, Is.EqualTo(StatusCodes.Good));
+            foreach (BaseEventState state in new[] { projected!, h.Conditions[0] })
+            {
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(state.SourceNode!.Value, Is.EqualTo(binding.Notifier.NodeId));
+                    Assert.That(state.SourceNode.StatusCode, Is.EqualTo(StatusCodes.Good));
+                    Assert.That(state.EventType!.Value, Is.EqualTo(binding.EventTypeId));
+                    Assert.That(state.EventType.StatusCode, Is.EqualTo(StatusCodes.Good));
+                    Assert.That(state.EventId!.StatusCode, Is.EqualTo(StatusCodes.Good));
+                }
+            }
+        }
+
         private static async Task<(BaseEventState? Event, StatusCode Status)> TryProjectAsync(
             WotProjectedEventBinding binding, WotNotification notification)
         {
@@ -366,16 +393,17 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             /// <param name="branch">The branch flag supplied by the caller.</param>
             /// <param name="severity">The event severity.</param>
             /// <param name="sourceNamespace">The namespace index of the source node at the source.</param>
+            /// <param name="typeNamespace">The namespace index of the event type at the source.</param>
             public WotNotification Notification(
                 byte id, bool branch = false, ushort severity = 412, bool isCondition = true,
-                ushort sourceNamespace = 1)
+                ushort sourceNamespace = 1, ushort typeNamespace = 1)
             {
                 ArrayOf<WotResolvedEventSelectClause> clauses = isCondition
                     ? WotCapturedEvent.RequiredSelectClauses : WotEventSelectClauses.Default;
                 ArrayOf<Variant> values = clauses.ConvertAll(clause => clause.BrowsePath switch
                 {
                     "EventId" => new Variant(ByteString.From(new byte[] { 0xD3, 0xC2, id })),
-                    "EventType" => new Variant(new NodeId("EventType", 1)),
+                    "EventType" => new Variant(new NodeId("EventType", typeNamespace)),
                     "SourceNode" => new Variant(new NodeId("Pump", sourceNamespace)),
                     "" => new Variant(new NodeId("Condition", 1)),
                     "BranchId" => new Variant(branch ? new NodeId("Branch", 1) : NodeId.Null),

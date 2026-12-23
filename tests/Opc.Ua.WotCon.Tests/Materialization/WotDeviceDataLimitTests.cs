@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
@@ -60,10 +61,13 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         /// <summary>
         /// Verifies that a value can use the namespaces that the form of its Thing Description names.
         /// </summary>
-        /// <param name="metadata">Whether the form names the namespace in its metadata.</param>
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task ReadValueUsesNamespaceOfFormAsync(bool metadata)
+        /// <param name="place">The part of the form that names the namespace.</param>
+        [TestCase("target")]
+        [TestCase("owner")]
+        [TestCase("ownerCandidates")]
+        [TestCase("pathTargetName")]
+        [TestCase("pathReferenceName")]
+        public async Task ReadValueUsesNamespaceOfFormAsync(string place)
         {
             const string declared = "nsu=urn:device:0;s=Variable";
             var h = new WotProjectionBindingRuntimeTestHarness();
@@ -75,10 +79,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 WotAffordanceKind.Property, "scalar", "/properties/scalar/forms/0",
                 WoTBindingCapabilityEnum.ReadProperty, "readproperty",
                 new WotEndpointDescriptor("test", null, -1, "test://source"),
-                metadata
-                    ? new WotAddressingDescriptor(string.Empty,
-                        ImmutableDictionary<string, string>.Empty.Add("callObjectId", declared))
-                    : new WotAddressingDescriptor(declared),
+                CreateAddressing(place, declared),
                 new WotOperationDescriptor(WoTBindingCapabilityEnum.ReadProperty, "readproperty", "Read"),
                 new WotPayloadDescriptor("application/json", "json"), [], true,
                 new WotTargetMappingDescriptor(targetNodeId: h.ScalarNodeIdText), null, null);
@@ -102,6 +103,55 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     Is.EqualTo(new ExpandedNodeId("Node", "urn:device:0")));
                 Assert.That(h.Builder.Context.NamespaceUris.Count, Is.EqualTo(before + 1));
             }
+        }
+
+        /// <summary>
+        /// Verifies that a list of owners that cannot be read does not prevent the activation.
+        /// </summary>
+        /// <param name="candidates">The list of owners.</param>
+        [TestCase("[")]
+        [TestCase("{}")]
+        [TestCase("[1,null]")]
+        public async Task InvalidOwnerCandidatesDoNotPreventActivationAsync(string candidates)
+        {
+            var h = new WotProjectionBindingRuntimeTestHarness();
+            int before = h.Builder.Context.NamespaceUris.Count;
+            var form = new WotCompiledForm(
+                new WotBindingIdentity("test", "1.0", "urn:test"),
+                WotAffordanceKind.Property, "scalar", "/properties/scalar/forms/0",
+                WoTBindingCapabilityEnum.ReadProperty, "readproperty",
+                new WotEndpointDescriptor("test", null, -1, "test://source"),
+                new WotAddressingDescriptor(string.Empty,
+                    ImmutableDictionary<string, string>.Empty.Add("componentOfCandidates", candidates)),
+                new WotOperationDescriptor(WoTBindingCapabilityEnum.ReadProperty, "readproperty", "Read"),
+                new WotPayloadDescriptor("application/json", "json"), [], true,
+                new WotTargetMappingDescriptor(targetNodeId: h.ScalarNodeIdText), null, null);
+            h.ChannelFactory.SetChannel(form, new FakeWotBindingChannel(form));
+
+            await using IAsyncDisposable? runtime = await new WotProjectionBindingRuntimeFactory(h.ChannelFactory)
+                .CreateAsync(h.Builder, [WotProjectionBindingRuntimeTestHarness.Plan(form)]).ConfigureAwait(false);
+
+            Assert.That(runtime, Is.Not.Null);
+            Assert.That(h.Builder.Context.NamespaceUris.Count, Is.EqualTo(before));
+        }
+
+        /// <summary>
+        /// Verifies that a client that selects a range of a field still gets the status of the field.
+        /// </summary>
+        [Test]
+        public void IndexRangeKeepsTheStatusOfABadField()
+        {
+            ISystemContext context = new WotProjectionBindingRuntimeTestHarness().Builder.Context;
+            ArrayOf<QualifiedName> path = [new QualifiedName("Nodes", 1)];
+            var projected = new WotProjectedEventState();
+            projected.AddField(path, new DataValue(Variant.Null, StatusCodes.BadNodeIdInvalid));
+            var filter = new FilterContext(context.NamespaceUris, context.TypeTable, context.Telemetry);
+
+            Variant value = projected.GetAttributeValue(
+                filter, NodeId.Null, path, Attributes.Value, NumericRange.Parse("0:1"));
+
+            Assert.That(value.TryGetValue(out StatusCode status), Is.True);
+            Assert.That(status, Is.EqualTo(StatusCodes.BadNodeIdInvalid));
         }
 
         /// <summary>
@@ -258,6 +308,31 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             native.Initialize(h.Context, h.Bindings[0].Notifier, EventSeverity.Medium, new LocalizedText("Native"));
 
             Assert.That(() => h.EventManager.AdmitEvent(h.Context, native), Throws.Nothing);
+        }
+
+        private static WotAddressingDescriptor CreateAddressing(string place, string declared)
+        {
+            ImmutableDictionary<string, string> none = ImmutableDictionary<string, string>.Empty;
+            switch (place)
+            {
+                case "target":
+                    return new WotAddressingDescriptor(declared);
+                case "owner":
+                    return new WotAddressingDescriptor(string.Empty, none.Add("callObjectId", declared));
+                case "ownerCandidates":
+                    return new WotAddressingDescriptor(string.Empty,
+                        none.Add("componentOfCandidates", "[\"i=85\",\"" + declared + "\"]"));
+                default:
+                    string path = place == "pathTargetName"
+                        ? "/{urn:device:0}Value" : "<{urn:device:0}Contains>Server";
+                    string document = "{\"properties\":{\"scalar\":{\"forms\":[{\"uav:id\":\"i=85\"," +
+                        "\"uav:browsePath\":\"" + path + "\"}]}}}";
+                    using (var parsed = WotDocument.Parse(Encoding.UTF8.GetBytes(document)))
+                    {
+                        return new WotAddressingDescriptor(string.Empty).WithBrowsePathTarget(
+                            WotBrowsePathTarget.FromForm(parsed, "/properties/scalar/forms/0")!);
+                    }
+            }
         }
 
         private static ServiceMessageContext CreateSource(out Variant value)

@@ -21,7 +21,8 @@ namespace Opc.Ua.Server
         /// to <see cref="MaxEventIdentities"/>. Each source of projected events (for example an
         /// event declaration of a WoT Thing Description) that reported an event has an equal
         /// share. A source that exceeds its share stops tracking its own oldest EventId, so it
-        /// affects neither native events nor other sources.
+        /// affects neither native events nor other sources. With more sources than identities the
+        /// share is zero, and the EventIds of projected events are not tracked.
         /// </summary>
         public int MaxProjectedEventIdentities { get; init; } = 65_536;
     }

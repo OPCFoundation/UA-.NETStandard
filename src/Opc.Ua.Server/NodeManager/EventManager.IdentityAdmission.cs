@@ -100,7 +100,9 @@ namespace Opc.Ua.Server
         /// Reserves an EventId for a source that is limited to a share of the identities.
         /// </summary>
         /// <remarks>
-        /// When the share is used up, the oldest identity of the same source is no longer listed.
+        /// The identity uses the share only when the reservation is attached to an event, so a
+        /// reservation that is given up changes neither this share nor the others. When the share is
+        /// used up, the oldest identity of the same source is then no longer listed.
         /// Its occurrence stays admitted and can still be delivered and refreshed, but the EventId
         /// is not compared with the events of other sources any more.
         /// </remarks>
@@ -117,36 +119,28 @@ namespace Opc.Ua.Server
             lock (m_identityLock)
             {
                 RequireEventIdentityAdmissionCore();
-                if (!m_identityShares.Contains(share))
+                if (share.Disposed)
                 {
                     throw new ObjectDisposedException(nameof(EventIdentityShare));
                 }
-                IdentityClaim claim = ReserveIdentityCore(eventId, source, share);
+                IdentityClaim claim = ReserveIdentityCore(eventId, source, projected: true);
                 claim.Reservations++;
+                claim.Pending++;
                 return new EventIdentityReservation(this, claim, share);
             }
         }
 
         /// <summary>
-        /// Creates the share of one source of projected events. All shares have the same size and
-        /// divide <see cref="EventIdentityAdmissionOptions.MaxProjectedEventIdentities"/>, so a
-        /// source can use neither the identities of another source nor those of native events.
+        /// Creates the share of one source of projected events. The shares that were used have the
+        /// same size and divide <see cref="EventIdentityAdmissionOptions.MaxProjectedEventIdentities"/>,
+        /// so a source can use neither the identities of another source nor those of native events.
+        /// A share does not count until its source commits its first event.
         /// </summary>
         /// <returns>The share. Dispose it to release all identities of the source.</returns>
         internal EventIdentityShare CreateEventIdentityShare()
         {
-            lock (m_identityLock)
-            {
-                ThrowIfIdentityDisposed();
-                var share = new EventIdentityShare(this);
-                m_identityShares.Add(share);
-                // the other shares become smaller.
-                foreach (EventIdentityShare other in m_identityShares)
-                {
-                    TrimIdentityShare(other, GetIdentityShareSize());
-                }
-                return share;
-            }
+            ThrowIfIdentityDisposed();
+            return new EventIdentityShare(this);
         }
 
         /// <summary>
@@ -384,7 +378,8 @@ namespace Opc.Ua.Server
         }
 
         private void AttachIdentity(
-            IdentityClaim claim, EventIdentityShare? share, ISystemContext context, IFilterTarget occurrence)
+            EventIdentityReservation reservation, IdentityClaim claim, ISystemContext context,
+            IFilterTarget occurrence)
         {
             if (context is null)
             {
@@ -403,81 +398,237 @@ namespace Opc.Ua.Server
                     throw new ServiceResultException(StatusCodes.BadSecurityChecksFailed,
                         "The published EventId differs from its reserved occurrence.");
                 }
-                if (share is not null)
+                if (reservation.Share is { } share)
                 {
                     ListSharedIdentity(claim, share);
+                    EndPendingReservation(reservation, claim);
                 }
                 claim.Attached = true;
                 SetIdentityStamp(occurrence, new IdentityStamp(claim, snapshot));
             }
         }
 
-        private void ReleaseIdentity(IdentityClaim claim)
+        private void ReleaseIdentity(EventIdentityReservation reservation, IdentityClaim claim)
         {
             lock (m_identityLock)
             {
                 claim.Reservations--;
+                if (reservation.Share is not null)
+                {
+                    EndPendingReservation(reservation, claim);
+                }
                 if (claim.Reservations == 0 && !claim.Attached &&
                     m_eventIdentities.TryGetValue(claim.EventId, out IdentityEntry? entry) &&
+                    entry is not SharedIdentityEntry &&
                     entry.Claim.TryGetTarget(out IdentityClaim? current) && ReferenceEquals(current, claim))
                 {
-                    RemoveIdentity(claim.EventId, entry);
+                    m_eventIdentities.Remove(claim.EventId);
                 }
             }
         }
 
         /// <summary>
-        /// Lists an identity again that its source used after it was no longer listed.
+        /// Ends the time in which a reservation keeps an identity that no share lists.
+        /// </summary>
+        private void EndPendingReservation(EventIdentityReservation reservation, IdentityClaim claim)
+        {
+            if (!reservation.Pending)
+            {
+                return;
+            }
+            reservation.Pending = false;
+            claim.Pending--;
+            if (claim.Pending == 0 &&
+                m_eventIdentities.TryGetValue(claim.EventId, out IdentityEntry? entry) &&
+                entry is SharedIdentityEntry { Share: null } unlisted &&
+                unlisted.Claim.TryGetTarget(out IdentityClaim? current) && ReferenceEquals(current, claim))
+            {
+                RemoveIdentity(unlisted);
+            }
+        }
+
+        /// <summary>
+        /// Lists the identity of a committed event in the share of its source. This also lists an
+        /// identity again that its source used after it was no longer listed.
         /// </summary>
         private void ListSharedIdentity(IdentityClaim claim, EventIdentityShare share)
         {
             if (m_eventIdentities.TryGetValue(claim.EventId, out IdentityEntry? entry))
             {
-                if (entry.Claim.TryGetTarget(out IdentityClaim? current))
+                if (TryGetClaim(entry, out IdentityClaim? current))
                 {
                     if (!ReferenceEquals(current, claim))
                     {
                         ThrowIfDifferentOccurrence(current, claim.Source);
                     }
-                    return;
+                    if (entry is not SharedIdentityEntry shared || FindListing(shared, share) is not null)
+                    {
+                        return;
+                    }
                 }
-                RemoveIdentity(claim.EventId, entry);
+                else
+                {
+                    RemoveIdentityEntries(claim.EventId, entry);
+                }
             }
-            if (m_identityShares.Contains(share))
+            if (share.Disposed)
             {
-                AddSharedIdentity(claim, share);
+                return;
+            }
+            if (!m_identityShares.Contains(share))
+            {
+                ActivateIdentityShare(share);
+            }
+            int size = GetIdentityShareSize(m_identityShares.Count);
+            if (size == 0)
+            {
+                return;
+            }
+            TrimIdentityShare(share, size - 1);
+            AddListing(claim, share);
+        }
+
+        /// <summary>
+        /// Counts a share, which makes the other shares smaller.
+        /// </summary>
+        private void ActivateIdentityShare(EventIdentityShare share)
+        {
+            int previous = m_identityShares.Count == 0
+                ? m_maxProjectedEventIdentities : GetIdentityShareSize(m_identityShares.Count);
+            m_identityShares.Add(share);
+            int size = GetIdentityShareSize(m_identityShares.Count);
+            if (size < previous)
+            {
+                foreach (EventIdentityShare other in m_identityShares)
+                {
+                    TrimIdentityShare(other, size);
+                }
             }
         }
 
-        private void AddSharedIdentity(IdentityClaim claim, EventIdentityShare share)
+        private void AddListing(IdentityClaim claim, EventIdentityShare share)
         {
-            TrimIdentityShare(share, GetIdentityShareSize() - 1);
+            if (!m_eventIdentities.TryGetValue(claim.EventId, out IdentityEntry? entry) ||
+                entry is not SharedIdentityEntry first)
+            {
+                first = AddProjectedIdentity(claim);
+            }
+            else if (first.Share is not null)
+            {
+                // several sources report the occurrence: each of them keeps the identity.
+                var listing = new SharedIdentityEntry(claim) { NextListing = first.NextListing };
+                first.NextListing = listing;
+                first = listing;
+            }
+            share.Append(first);
+        }
+
+        private SharedIdentityEntry AddProjectedIdentity(IdentityClaim claim)
+        {
             var entry = new SharedIdentityEntry(claim);
-            share.Append(entry);
             m_eventIdentities.Add(claim.EventId, entry);
             m_sharedIdentityCount++;
+            return entry;
         }
 
-        private int GetIdentityShareSize()
+        private static SharedIdentityEntry? FindListing(SharedIdentityEntry first, EventIdentityShare share)
         {
-            return Math.Max(1, m_maxProjectedEventIdentities / m_identityShares.Count);
+            for (SharedIdentityEntry? listing = first; listing is not null; listing = listing.NextListing)
+            {
+                if (ReferenceEquals(listing.Share, share))
+                {
+                    return listing;
+                }
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Gets the claim of an identity, which is alive as long as one of its sources keeps it.
+        /// </summary>
+        private static bool TryGetClaim(IdentityEntry entry, [NotNullWhen(true)] out IdentityClaim? claim)
+        {
+            if (entry.Claim.TryGetTarget(out claim))
+            {
+                return true;
+            }
+            SharedIdentityEntry? listing = (entry as SharedIdentityEntry)?.NextListing;
+            while (listing is not null)
+            {
+                if (listing.Claim.TryGetTarget(out claim))
+                {
+                    return true;
+                }
+                listing = listing.NextListing;
+            }
+            return false;
+        }
+
+        private int GetIdentityShareSize(int shares)
+        {
+            return m_maxProjectedEventIdentities / shares;
         }
 
         private void TrimIdentityShare(EventIdentityShare share, int count)
         {
             while (share.Count > count && share.Oldest is { } oldest)
             {
-                RemoveIdentity(oldest.EventId, oldest);
+                share.Remove(oldest);
+                if (oldest.NextListing is null &&
+                    m_eventIdentities.TryGetValue(oldest.EventId, out IdentityEntry? first) &&
+                    ReferenceEquals(first, oldest) &&
+                    oldest.Claim.TryGetTarget(out IdentityClaim? claim) && claim.Pending > 0)
+                {
+                    // another source is about to commit the occurrence.
+                    continue;
+                }
+                RemoveIdentity(oldest);
             }
         }
 
-        private void RemoveIdentity(ByteString eventId, IdentityEntry entry)
+        /// <summary>
+        /// Removes an entry that is not listed in a share, and the identity with its last entry.
+        /// </summary>
+        private void RemoveIdentity(SharedIdentityEntry entry)
+        {
+            if (!m_eventIdentities.TryGetValue(entry.EventId, out IdentityEntry? value) ||
+                value is not SharedIdentityEntry first)
+            {
+                return;
+            }
+            if (!ReferenceEquals(first, entry))
+            {
+                while (first.NextListing is { } next && !ReferenceEquals(next, entry))
+                {
+                    first = next;
+                }
+                first.NextListing = entry.NextListing;
+            }
+            else if (entry.NextListing is { } next)
+            {
+                m_eventIdentities[entry.EventId] = next;
+            }
+            else
+            {
+                m_eventIdentities.Remove(entry.EventId);
+                m_sharedIdentityCount--;
+            }
+            entry.NextListing = null;
+        }
+
+        /// <summary>
+        /// Removes an identity that none of its sources keeps any more.
+        /// </summary>
+        private void RemoveIdentityEntries(ByteString eventId, IdentityEntry entry)
         {
             m_eventIdentities.Remove(eventId);
-            if (entry is SharedIdentityEntry { Share: { } share } shared)
+            if (entry is SharedIdentityEntry first)
             {
-                share.Remove(shared);
                 m_sharedIdentityCount--;
+                for (SharedIdentityEntry? listing = first; listing is not null; listing = listing.NextListing)
+                {
+                    listing.Share?.Remove(listing);
+                }
             }
         }
 
@@ -485,6 +636,7 @@ namespace Opc.Ua.Server
         {
             lock (m_identityLock)
             {
+                share.Disposed = true;
                 if (m_identityShares.Remove(share))
                 {
                     TrimIdentityShare(share, 0);
@@ -524,29 +676,22 @@ namespace Opc.Ua.Server
         }
 
         private IdentityClaim ReserveIdentityCore(
-            ByteString eventId, IEventIdentitySource source, EventIdentityShare? share = null)
+            ByteString eventId, IEventIdentitySource source, bool projected = false)
         {
             if (m_eventIdentities.TryGetValue(eventId, out IdentityEntry? entry))
             {
-                if (entry.Claim.TryGetTarget(out IdentityClaim? existing))
+                if (TryGetClaim(entry, out IdentityClaim? existing))
                 {
                     ThrowIfDifferentOccurrence(existing, source);
-                    if (share is not null && entry is SharedIdentityEntry { Share: { } owner } &&
-                        !ReferenceEquals(owner, share))
-                    {
-                        // the latest source keeps the identity when the earlier one is removed.
-                        RemoveIdentity(eventId, entry);
-                        AddSharedIdentity(existing, share);
-                    }
                     return existing;
                 }
-                RemoveIdentity(eventId, entry);
+                RemoveIdentityEntries(eventId, entry);
             }
-            if (share is not null)
+            if (projected)
             {
-                var projected = new IdentityClaim(eventId, source);
-                AddSharedIdentity(projected, share);
-                return projected;
+                var pending = new IdentityClaim(eventId, source);
+                AddProjectedIdentity(pending);
+                return pending;
             }
             if (m_eventIdentities.Count - m_sharedIdentityCount >= m_maxEventIdentities)
             {
@@ -674,8 +819,19 @@ namespace Opc.Ua.Server
             {
                 m_manager = manager;
                 m_claim = claim;
-                m_share = share;
+                Share = share;
+                Pending = share is not null;
             }
+
+            /// <summary>
+            /// Gets the share the identity is listed in when an event is attached, or <c>null</c>.
+            /// </summary>
+            internal EventIdentityShare? Share { get; }
+
+            /// <summary>
+            /// Gets or sets whether no event was attached yet. The identity lock protects it.
+            /// </summary>
+            internal bool Pending { get; set; }
 
             /// <summary>
             /// Attaches the reserved identity to an output or retained representation.
@@ -688,7 +844,7 @@ namespace Opc.Ua.Server
             {
                 IdentityClaim claim = Volatile.Read(ref m_claim) ??
                     throw new ObjectDisposedException(nameof(EventIdentityReservation));
-                m_manager.AttachIdentity(claim, m_share, context, occurrence);
+                m_manager.AttachIdentity(this, claim, context, occurrence);
             }
 
             /// <inheritdoc/>
@@ -697,12 +853,11 @@ namespace Opc.Ua.Server
                 IdentityClaim? claim = Interlocked.Exchange(ref m_claim, null);
                 if (claim is not null)
                 {
-                    m_manager.ReleaseIdentity(claim);
+                    m_manager.ReleaseIdentity(this, claim);
                 }
             }
 
             private readonly EventManager m_manager;
-            private readonly EventIdentityShare? m_share;
             private IdentityClaim? m_claim;
         }
 
@@ -716,6 +871,11 @@ namespace Opc.Ua.Server
             /// Gets the number of listed identities.
             /// </summary>
             internal int Count { get; private set; }
+
+            /// <summary>
+            /// Gets or sets whether the source was removed.
+            /// </summary>
+            internal bool Disposed { get; set; }
 
             /// <summary>
             /// Gets the oldest listed identity.
@@ -792,6 +952,11 @@ namespace Opc.Ua.Server
             public int Reservations { get; set; }
 
             /// <summary>
+            /// Gets or sets the number of reservations of projected events without an event yet.
+            /// </summary>
+            public int Pending { get; set; }
+
+            /// <summary>
             /// Gets or sets the attached for <c>IdentityClaim</c>.
             /// </summary>
             public bool Attached { get; set; }
@@ -806,7 +971,8 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// An identity in the share of a source of projected events.
+        /// The identity of a projected event, listed in the share of its source once the event is
+        /// committed. An occurrence that several sources report has one entry for each of them.
         /// </summary>
         internal sealed class SharedIdentityEntry(IdentityClaim claim) : IdentityEntry(claim)
         {
@@ -816,7 +982,7 @@ namespace Opc.Ua.Server
             public ByteString EventId { get; } = claim.EventId;
 
             /// <summary>
-            /// Gets or sets the share that lists the identity.
+            /// Gets or sets the share that lists the identity, or <c>null</c> while it is reserved only.
             /// </summary>
             public EventIdentityShare? Share { get; set; }
 
@@ -829,6 +995,11 @@ namespace Opc.Ua.Server
             /// Gets or sets the next newer identity of the share.
             /// </summary>
             public SharedIdentityEntry? Next { get; set; }
+
+            /// <summary>
+            /// Gets or sets the entry of another source that reported the same occurrence.
+            /// </summary>
+            public SharedIdentityEntry? NextListing { get; set; }
         }
 
         private sealed record IdentitySnapshot(ByteString EventId, ArrayOf<Variant> Facts);
