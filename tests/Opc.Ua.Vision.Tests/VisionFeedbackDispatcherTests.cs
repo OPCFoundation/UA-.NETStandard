@@ -44,7 +44,7 @@ namespace Opc.Ua.Vision.Tests
             var harness = new FeedbackHarness(pipelineId: 601, feedbackSink: null);
 
             SubmitDetectionsMethodStateResult result = await harness.InvokeSubmitDetections(
-                purpose: VisionFeedbackPurposeEnum.Reconciliation,
+                purpose: VisionFeedbackPurposeEnum.Trigger,
                 detections: [],
                 frameReference: new VisionImageReferenceDataType(),
                 inlineImage: default).ConfigureAwait(false);
@@ -69,7 +69,7 @@ namespace Opc.Ua.Vision.Tests
             ArrayOf<VisionDetectionDataType> detections = OneDetection();
 
             SubmitDetectionsMethodStateResult result = await harness.InvokeSubmitDetections(
-                purpose: VisionFeedbackPurposeEnum.Reconciliation,
+                purpose: VisionFeedbackPurposeEnum.Overlay,
                 detections: detections,
                 frameReference: frameRef,
                 inlineImage: inline).ConfigureAwait(false);
@@ -79,7 +79,7 @@ namespace Opc.Ua.Vision.Tests
                 Assert.That(ServiceResult.IsGood(result.ServiceResult), Is.True);
                 Assert.That(captured, Is.Not.Null);
                 Assert.That(captured!.Pipeline, Is.EqualTo(harness.PipelineNodeId));
-                Assert.That(captured!.Purpose, Is.EqualTo(VisionFeedbackPurposeEnum.Reconciliation));
+                Assert.That(captured!.Purpose, Is.EqualTo(VisionFeedbackPurposeEnum.Overlay));
                 Assert.That(captured!.InlineImage, Is.EqualTo(inline));
             });
         }
@@ -93,7 +93,7 @@ namespace Opc.Ua.Vision.Tests
             var harness = new FeedbackHarness(pipelineId: 603, feedbackSink: sink.Object);
 
             SubmitDetectionsMethodStateResult result = await harness.InvokeSubmitDetections(
-                purpose: VisionFeedbackPurposeEnum.Reconciliation,
+                purpose: VisionFeedbackPurposeEnum.Trigger,
                 detections: [],
                 frameReference: new VisionImageReferenceDataType(),
                 inlineImage: default).ConfigureAwait(false);
@@ -111,7 +111,7 @@ namespace Opc.Ua.Vision.Tests
             var harness = new FeedbackHarness(pipelineId: 604, feedbackSink: sink.Object);
 
             SubmitDetectionsMethodStateResult result = await harness.InvokeSubmitDetections(
-                purpose: VisionFeedbackPurposeEnum.Reconciliation,
+                purpose: VisionFeedbackPurposeEnum.Trigger,
                 detections: OneDetection(),
                 frameReference: new VisionImageReferenceDataType(),
                 inlineImage: default).ConfigureAwait(false);
@@ -129,7 +129,7 @@ namespace Opc.Ua.Vision.Tests
 
             Assert.That(
                 async () => await harness.InvokeSubmitDetections(
-                    purpose: VisionFeedbackPurposeEnum.Reconciliation,
+                    purpose: VisionFeedbackPurposeEnum.Trigger,
                     detections: OneDetection(),
                     frameReference: new VisionImageReferenceDataType(),
                     inlineImage: default).ConfigureAwait(false),
@@ -199,7 +199,7 @@ namespace Opc.Ua.Vision.Tests
 
             SubmitCorrectionMethodStateResult result = await harness.InvokeSubmitCorrection(
                 resultId: null!,
-                purpose: VisionFeedbackPurposeEnum.Reconciliation,
+                purpose: VisionFeedbackPurposeEnum.GroundTruthLabel,
                 correctedDetections: [],
                 correctedCharacteristics: [],
                 reason: new LocalizedText("en", "no result-id supplied"),
@@ -225,7 +225,7 @@ namespace Opc.Ua.Vision.Tests
 
             SubmitCorrectionMethodStateResult result = await harness.InvokeSubmitCorrection(
                 resultId: "r-1",
-                purpose: VisionFeedbackPurposeEnum.Reconciliation,
+                purpose: VisionFeedbackPurposeEnum.GroundTruthLabel,
                 correctedDetections: OneDetection(),
                 correctedCharacteristics: [],
                 reason: default,
@@ -244,7 +244,7 @@ namespace Opc.Ua.Vision.Tests
 
             SubmitCorrectionMethodStateResult result = await harness.InvokeSubmitCorrection(
                 resultId: "r-1",
-                purpose: VisionFeedbackPurposeEnum.Reconciliation,
+                purpose: VisionFeedbackPurposeEnum.GroundTruthLabel,
                 correctedDetections: OneDetection(),
                 correctedCharacteristics: [],
                 reason: default,
@@ -259,7 +259,7 @@ namespace Opc.Ua.Vision.Tests
             var harness = new FeedbackHarness(pipelineId: 611, feedbackSink: null, feedbackWithSubmitOnly: true);
 
             SubmitDetectionsMethodStateResult result = await harness.InvokeSubmitDetections(
-                purpose: VisionFeedbackPurposeEnum.Reconciliation,
+                purpose: VisionFeedbackPurposeEnum.Trigger,
                 detections: [],
                 frameReference: new VisionImageReferenceDataType(),
                 inlineImage: default).ConfigureAwait(false);
@@ -278,7 +278,7 @@ namespace Opc.Ua.Vision.Tests
             // SceneIsEmpty is a lost payload, not an observation. The strict mock
             // proves the sink is never consulted - the dispatcher owns this rule.
             SubmitDetectionsMethodStateResult result = await harness.InvokeSubmitDetections(
-                purpose: VisionFeedbackPurposeEnum.Reconciliation,
+                purpose: VisionFeedbackPurposeEnum.Trigger,
                 detections: [],
                 frameReference: new VisionImageReferenceDataType(),
                 inlineImage: default).ConfigureAwait(false);
@@ -529,6 +529,24 @@ namespace Opc.Ua.Vision.Tests
                 It.Is<VisionSubmitImageReferenceRequest>(request =>
                     request.Image.Uri == frame.Uri && request.ResultId == resultId),
                 It.IsAny<CancellationToken>()), Times.Once);
+            sink.VerifyNoOtherCalls();
+        }
+
+        [Test]
+        public async Task SubmitCorrectionRefusesOverlayWithoutCallingTheSink()
+        {
+            var sink = new Mock<IVisionFeedbackSink>(MockBehavior.Strict);
+            var harness = new FeedbackHarness(pipelineId: 616, feedbackSink: sink.Object);
+
+            SubmitCorrectionMethodStateResult result = await harness.InvokeSubmitCorrection(
+                resultId: "r-1",
+                purpose: VisionFeedbackPurposeEnum.Overlay,
+                correctedDetections: OneDetection(),
+                correctedCharacteristics: [],
+                reason: default,
+                inlineImage: default).ConfigureAwait(false);
+
+            Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadNotSupported));
             sink.VerifyNoOtherCalls();
         }
 

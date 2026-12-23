@@ -27,7 +27,7 @@ namespace Opc.Ua.Vision.Tests
                 feedbackSink: null);
 
             SubmitImageReferenceMethodStateResult result = await harness.InvokeSubmitImageReference(
-                purpose: VisionFeedbackPurposeEnum.Reconciliation,
+                purpose: VisionFeedbackPurposeEnum.Trigger,
                 image: new VisionImageReferenceDataType(),
                 resultId: "img-1").ConfigureAwait(false);
 
@@ -84,7 +84,7 @@ namespace Opc.Ua.Vision.Tests
                 feedbackSink: sink.Object);
 
             SubmitImageReferenceMethodStateResult result = await harness.InvokeSubmitImageReference(
-                purpose: VisionFeedbackPurposeEnum.Reconciliation,
+                purpose: VisionFeedbackPurposeEnum.Trigger,
                 image: new VisionImageReferenceDataType(),
                 resultId: "r-1").ConfigureAwait(false);
 
@@ -103,7 +103,7 @@ namespace Opc.Ua.Vision.Tests
                 feedbackSink: sink.Object);
 
             SubmitImageReferenceMethodStateResult result = await harness.InvokeSubmitImageReference(
-                purpose: VisionFeedbackPurposeEnum.Reconciliation,
+                purpose: VisionFeedbackPurposeEnum.Trigger,
                 image: new VisionImageReferenceDataType(),
                 resultId: "r-1").ConfigureAwait(false);
 
@@ -122,7 +122,7 @@ namespace Opc.Ua.Vision.Tests
                 feedbackSink: sink.Object);
 
             Assert.That(async () => await harness.InvokeSubmitImageReference(
-                    purpose: VisionFeedbackPurposeEnum.Reconciliation,
+                    purpose: VisionFeedbackPurposeEnum.Trigger,
                     image: new VisionImageReferenceDataType(),
                     resultId: "r-1").ConfigureAwait(false),
                 Throws.InstanceOf<OperationCanceledException>());

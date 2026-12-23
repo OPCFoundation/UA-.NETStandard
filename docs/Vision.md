@@ -1394,19 +1394,18 @@ ArrayOf<VisionDetectionDataType> detections = new[]
 }.ToArrayOf();
 
 await feedback.SubmitDetectionsAsync(
-    VisionFeedbackPurposeEnum.Reconciliation,
+    VisionFeedbackPurposeEnum.Overlay,
     detections,
     frameReference: null,
     inlineImage: ByteString.Empty,
     cancellationToken: ct);
 ```
 
-The `Purpose` values `Overlay`, `Reconciliation`, `GroundTruthLabel`
-and `Trigger` are all defined; a Server refuses the ones it does not
-permit with `Bad_NotSupported`. `SubmitCorrection` accepts *at most
-one* of the two `corrected*` arrays non-empty — passing both is an
-argument error (§9.5). `SubmitInspectionResult` accepts measurements when available
-and returns the reconciliation NodeId from a supporting server.
+Reconciliation uses `SubmitInspectionResult`, which does not take a `Purpose` argument.
+`SubmitDetections` and `SubmitImageReference` reject `Reconciliation` with `Bad_NotSupported`.
+`SubmitCorrection` accepts only `GroundTruthLabel` and at most one non-empty `corrected*`
+array (§9.5). `SubmitInspectionResult` accepts measurements when available and returns
+the reconciliation NodeId from a supporting server.
 
 > **Reporting an empty scene, and retracting a false positive.**
 > `SubmitDetections` takes a `SceneIsEmpty` flag and `SubmitCorrection`
