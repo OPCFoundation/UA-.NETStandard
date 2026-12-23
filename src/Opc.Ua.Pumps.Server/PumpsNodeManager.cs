@@ -122,9 +122,7 @@ namespace Opc.Ua.Pumps.Server
         }
 
         /// <inheritdoc/>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
+        protected override NodeStateCollection CreatePredefinedNodes(ISystemContext context)
         {
             var nodes = new NodeStateCollection();
             nodes.AddOpcUaDi(context);
@@ -134,7 +132,7 @@ namespace Opc.Ua.Pumps.Server
             }
             nodes.AddOpcUaMachinery(context);
             nodes.AddOpcUaPumps(context);
-            return new ValueTask<NodeStateCollection>(nodes);
+            return nodes;
         }
 
         /// <inheritdoc/>

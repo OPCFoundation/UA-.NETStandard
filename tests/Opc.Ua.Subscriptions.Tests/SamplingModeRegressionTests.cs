@@ -195,9 +195,13 @@ namespace Opc.Ua.Subscriptions.Tests
             /// <summary>
             /// Registers the readable and writable Double with a 50 millisecond minimum sampling interval.
             /// </summary>
-            public override async ValueTask CreateAddressSpaceAsync(
-                IDictionary<NodeId, IList<IReference>> externalReferences,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+            {
+                base.DefineAddressSpace(definition);
+                definition.Configure((_, ct) => AddTestNodesAsync(ct));
+            }
+
+            private async ValueTask AddTestNodesAsync(CancellationToken cancellationToken)
             {
                 var variable = new BaseDataVariableState(null);
                 variable.CreateAsPredefinedNode(SystemContext, cancellationToken);
@@ -211,7 +215,7 @@ namespace Opc.Ua.Subscriptions.Tests
                 variable.AccessLevel = AccessLevels.CurrentReadOrWrite;
                 variable.UserAccessLevel = AccessLevels.CurrentReadOrWrite;
                 variable.Value = new Variant(1.0);
-                await AddPredefinedNodeAsync(variable, cancellationToken).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(variable, cancellationToken).ConfigureAwait(false);
             }
         }
     }

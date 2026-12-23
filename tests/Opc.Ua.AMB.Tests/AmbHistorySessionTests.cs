@@ -200,7 +200,7 @@ namespace Opc.Ua.AMB.Tests
             DateTime start = DateTime.UtcNow.AddHours(-1);
             var handle = (AssetHandle)asset;
             var vendorClass = new NodeId("VendorInspectionConditionClass", device.NodeId.NamespaceIndex);
-            handle.Owner.AddNode(new BaseObjectTypeState
+            handle.AddressSpace.AddNode(new BaseObjectTypeState
             {
                 NodeId = vendorClass,
                 BrowseName = new QualifiedName("VendorInspectionConditionClass", device.NodeId.NamespaceIndex),
@@ -1090,13 +1090,15 @@ namespace Opc.Ua.AMB.Tests
             var owner = new Mock<IAsyncNodeManager>(MockBehavior.Strict);
             var published = new List<NodeId>();
             var registrationFailure = new InvalidOperationException("The owner failed after indexing metadata.");
-            owner.Setup(value => value.AddNode(It.IsAny<NodeState>()))
-                .Callback<NodeState>(node =>
+            var editor = new Mock<IAddressSpaceEditor>(MockBehavior.Strict);
+            editor.Setup(value => value.AddNode(It.IsAny<NodeState>(), It.IsAny<AddNodeOptions?>()))
+                .Callback<NodeState, AddNodeOptions?>((node, options) =>
                 {
-                    original.Owner.AddNode(node);
+                    original.AddressSpace.AddNode(node, options);
                     published.AddRange(MetadataNodeIds(node, original.Context));
                     throw registrationFailure;
                 });
+            owner.As<IAddressSpaceEditorProvider>().SetupGet(value => value.AddressSpace).Returns(editor.Object);
             owner.Setup(value => value.DeleteNodeAsync(
                     It.IsAny<OperationContext>(), It.IsAny<DeleteNodesItem>(), It.IsAny<CancellationToken>()))
                 .Returns((OperationContext context, DeleteNodesItem item, CancellationToken ct) =>
@@ -1165,7 +1167,7 @@ namespace Opc.Ua.AMB.Tests
                     CancellationToken.None).ConfigureAwait(false);
                 Assert.That(archived.Values.IsEmpty, Is.True);
             }
-            owner.Verify(value => value.AddNode(It.IsAny<NodeState>()), Times.Once);
+            editor.Verify(value => value.AddNode(It.IsAny<NodeState>(), It.IsAny<AddNodeOptions?>()), Times.Once);
         }
 
         [TestCase(AssetHistoryKinds.DeviceHealth, 0)]

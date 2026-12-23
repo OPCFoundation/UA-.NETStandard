@@ -1286,11 +1286,28 @@ namespace Opc.Ua.PubSub.Server.Tests
                     RegisterNode(SetSecurityKeysMethod);
                     RegisterNode(AddConnectionMethod);
                     RegisterNode(RemoveConnectionMethod);
-                    diagnosticsNm.Setup(m => m.AddNode(It.IsAny<NodeState>()))
-                        .Callback<NodeState>(RegisterNode);
+                    var diagnosticsEditor = new Mock<IAddressSpaceEditor>();
+                    diagnosticsEditor.Setup(m => m.AddNode(It.IsAny<NodeState>(), It.IsAny<AddNodeOptions?>()))
+                        .Returns((NodeState node, AddNodeOptions? _) =>
+                        {
+                            RegisterNode(node);
+                            return node;
+                        });
+                    diagnosticsNm.SetupGet(m => m.AddressSpace).Returns(diagnosticsEditor.Object);
                     diagnosticsNm.Setup(m => m.FindPredefinedNode<MethodState>(It.IsAny<NodeId>()))
                         .Returns((NodeId nodeId) => FindRegisteredNode<MethodState>(nodeId)!);
                 }
+                // The PubSub nodes are added under parents of the diagnostics manager; the
+                // address space editor publishes the parent's reference through the master,
+                // which resolves those parents to the diagnostics manager.
+                mockMaster.Setup(m => m.GetManagerHandleAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                    .Returns((NodeId nodeId, CancellationToken _) =>
+                    {
+                        NodeState? owned = FindDiagnosticsNode(nodeId);
+                        return new ValueTask<(NodeHandle?, IAsyncNodeManager?)>(owned is null
+                            ? (null, null)
+                            : (new NodeHandle(nodeId, owned), diagnosticsNm.Object));
+                    });
                 MockServer.Setup(s => s.ServerNodeManager).Returns(diagnosticsNm.Object);
 
                 Application = new PubSubApplicationBuilder(NUnitTelemetryContext.Create())
@@ -1352,6 +1369,25 @@ namespace Opc.Ua.PubSub.Server.Tests
             public BaseObjectState SecurityGroupsObject { get; }
             public BaseObjectState KeyPushTargetsObject { get; }
             public ServerSystemContext Context { get; }
+
+            private NodeState? FindDiagnosticsNode(NodeId nodeId)
+            {
+                foreach (NodeState node in new NodeState[]
+                {
+                    PublishSubscribeObject,
+                    PublishedDataSetsObject,
+                    DataSetFolderPlaceholderObject,
+                    SecurityGroupsObject,
+                    KeyPushTargetsObject
+                })
+                {
+                    if (node.NodeId == nodeId)
+                    {
+                        return node;
+                    }
+                }
+                return FindRegisteredNode<NodeState>(nodeId);
+            }
 
             public T? FindRegisteredNode<T>(NodeId nodeId) where T : NodeState
             {

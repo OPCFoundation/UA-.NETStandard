@@ -358,6 +358,9 @@ namespace Opc.Ua.Bindings
                     // responses produced meanwhile wait for the gate.
                     dropped = DetachTransport();
 
+                    // An Error message still held back for the dropped transport is not sent.
+                    CancelErrorDelay();
+
                     ActivateToken(token);
 
                     if (transport is IUaSCByteTransportLimits transportLimits)

@@ -947,9 +947,18 @@ namespace Opc.Ua.Redundancy.Server.Tests.Identity
             }
 
             /// <inheritdoc/>
-            protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+            {
+                base.DefineAddressSpace(definition);
+                definition.AddNodes(CreateNodesAsync);
+            }
+
+            /// <summary>
+            /// Creates the replica's root folder and its assets or diagnostics.
+            /// </summary>
+            private ValueTask<NodeStateCollection> CreateNodesAsync(
                 ISystemContext context,
-                CancellationToken cancellationToken = default)
+                CancellationToken cancellationToken)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var root = new FolderState(null)

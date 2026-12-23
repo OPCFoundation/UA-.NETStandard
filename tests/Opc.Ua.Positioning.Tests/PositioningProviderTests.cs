@@ -39,7 +39,7 @@ namespace Opc.Ua.Positioning.Tests
                 DisplayName = new LocalizedText("ProviderOwner"),
                 TypeDefinitionId = ObjectTypeIds.BaseObjectType
             };
-            await m_fixture.Manager.AddPredefinedNodeAsync(m_owner)
+            await m_fixture.Manager.AddressSpace.AddNodeAsync(m_owner)
                 .ConfigureAwait(false);
         }
 

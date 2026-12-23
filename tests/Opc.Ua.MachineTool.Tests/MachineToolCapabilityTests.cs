@@ -108,13 +108,11 @@ namespace Opc.Ua.MachineTool.Tests
             {
                 case 0:
                     runtime.State.RemoveChild(declaration);
-                    await fixture.Context.Manager.DeleteNodeAsync(
-                        fixture.Context.Manager.SystemContext, declaration.NodeId).ConfigureAwait(false);
+                    await fixture.Context.Manager.AddressSpace.RemoveNodeAsync(declaration.NodeId).ConfigureAwait(false);
                     break;
                 case 1:
                     declaration.RemoveChild(variable);
-                    await fixture.Context.Manager.DeleteNodeAsync(
-                        fixture.Context.Manager.SystemContext, variable.NodeId).ConfigureAwait(false);
+                    await fixture.Context.Manager.AddressSpace.RemoveNodeAsync(variable.NodeId).ConfigureAwait(false);
                     break;
                 case 2:
                     variable.StatusCode = StatusCodes.BadUserAccessDenied;

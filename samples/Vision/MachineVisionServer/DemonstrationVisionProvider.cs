@@ -9,6 +9,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua;
+using Opc.Ua.Server;
 using Opc.Ua.Vision.MachineVision;
 using Opc.Ua.Vision.Perception;
 using Opc.Ua.Vision.Server;
@@ -207,12 +208,14 @@ namespace MachineVisionSample
             result.CreateOrReplaceEvaluation(context.Context, null).Value = VisionResultEvaluationEnum.Ok;
             result.CreateOrReplaceCharacteristics(context.Context, null).Value = [];
             results.AddChild(result);
-            await context.Manager.AddPredefinedNodeAsync(result, ct).ConfigureAwait(false);
+            await context.Manager.AddressSpace.AddNodeAsync(
+                result, new AddNodeOptions { EmitModelChange = false }, ct)
+                .ConfigureAwait(false);
             m_draftResults.Enqueue(result);
             while (m_draftResults.Count > 32 && m_draftResults.TryDequeue(out InspectionResultState? oldest))
             {
                 results.RemoveChild(oldest);
-                await context.Manager.DeleteNodeAsync(context.Manager.SystemContext, oldest.NodeId, ct)
+                await context.Manager.AddressSpace.RemoveNodeAsync(oldest.NodeId, ct)
                     .ConfigureAwait(false);
             }
         }

@@ -56,7 +56,7 @@ namespace Opc.Ua.Robotics.Server.Tests
                 IsAbstract = false,
                 IsPartOfTypeHierarchy = true
             };
-            await context.Manager.AddPredefinedNodeAsync(type).ConfigureAwait(false);
+            await context.Manager.AddressSpace.AddNodeAsync(type).ConfigureAwait(false);
             MotionDeviceSystemState? created = null;
 
             IMotionDeviceSystemBuilder system = await context.AddMotionDeviceSystemAsync(
@@ -532,7 +532,10 @@ namespace Opc.Ua.Robotics.Server.Tests
                     manager.CreateRoboticsBuildContext(options);
                 IRoboticsBuildContext secondContext =
                     manager.CreateRoboticsBuildContext(options);
-                manager.PauseNextRootRegistrations(2);
+                // the editor serializes registrations on one manager: the first
+                // registration pauses inside the edit gate while the second context
+                // reserves its NodeIds and then waits for the gate.
+                manager.PauseNextRootRegistrations(1);
 
                 Task<IMotionDeviceSystemBuilder> firstTask = firstContext
                     .AddMotionDeviceSystemAsync(
@@ -772,7 +775,7 @@ namespace Opc.Ua.Robotics.Server.Tests
                 DisplayName = new LocalizedText("Existing"),
                 TypeDefinitionId = global::Opc.Ua.ObjectTypeIds.BaseObjectType
             };
-            await fixture.Manager.AddPredefinedNodeAsync(existing)
+            await fixture.Manager.AddressSpace.AddNodeAsync(existing)
                 .ConfigureAwait(false);
 
             NodeId allocated = fixture.Manager.New(
@@ -796,7 +799,7 @@ namespace Opc.Ua.Robotics.Server.Tests
                 DisplayName = new LocalizedText("Existing"),
                 TypeDefinitionId = global::Opc.Ua.ObjectTypeIds.BaseObjectType
             };
-            await fixture.Manager.AddPredefinedNodeAsync(existing)
+            await fixture.Manager.AddressSpace.AddNodeAsync(existing)
                 .ConfigureAwait(false);
 
             IMotionDeviceSystemBuilder system =
@@ -1889,7 +1892,7 @@ namespace Opc.Ua.Robotics.Server.Tests
                 IsAbstract = false,
                 IsPartOfTypeHierarchy = true
             };
-            await context.Manager.AddPredefinedNodeAsync(type).ConfigureAwait(false);
+            await context.Manager.AddressSpace.AddNodeAsync(type).ConfigureAwait(false);
             return type.NodeId;
         }
 
@@ -2298,21 +2301,28 @@ namespace Opc.Ua.Robotics.Server.Tests
                 resume.TrySetResult(true);
             }
 
-            protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-                ISystemContext context,
-                CancellationToken cancellationToken = default)
+            protected override NodeStateCollection CreatePredefinedNodes(ISystemContext context)
             {
                 var nodes = new NodeStateCollection();
                 nodes.AddRoboticsTypeSystem(context);
-                return new ValueTask<NodeStateCollection>(nodes);
+                return nodes;
             }
 
-            protected override async ValueTask AddPredefinedNodeAsync(
-                ISystemContext context,
-                NodeState node,
-                PredefinedNodeRegistration registration,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
             {
+                base.DefineAddressSpace(definition);
+                // runs before a motion device system is indexed, as the paused
+                // registration did before calling the base registration.
+                definition.OnInstanceOf(
+                    Robotics.ObjectTypeIds.MotionDeviceSystemType,
+                    new InstanceHook<BaseObjectState>(PauseRootRegistrationAsync));
+            }
+
+            private async ValueTask PauseRootRegistrationAsync(
+                InstanceHookContext context,
+                BaseObjectState node)
+            {
+                CancellationToken cancellationToken = context.CancellationToken;
                 Task? resumeTask = null;
                 TaskCompletionSource<bool>? paused = null;
                 lock (m_registrationPauseLock)
@@ -2335,8 +2345,6 @@ namespace Opc.Ua.Robotics.Server.Tests
                     await resumeTask.ConfigureAwait(false);
                     cancellationToken.ThrowIfCancellationRequested();
                 }
-                await base.AddPredefinedNodeAsync(context, node, registration, cancellationToken)
-                    .ConfigureAwait(false);
             }
 
             private readonly Lock m_registrationPauseLock = new();
@@ -2396,13 +2404,11 @@ namespace Opc.Ua.Robotics.Server.Tests
             {
             }
 
-            protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-                ISystemContext context,
-                CancellationToken cancellationToken = default)
+            protected override NodeStateCollection CreatePredefinedNodes(ISystemContext context)
             {
                 var nodes = new NodeStateCollection();
                 nodes.AddRoboticsTypeSystem(context);
-                return new ValueTask<NodeStateCollection>(nodes);
+                return nodes;
             }
         }
 

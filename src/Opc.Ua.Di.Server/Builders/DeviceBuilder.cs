@@ -307,7 +307,7 @@ namespace Opc.Ua.Di.Server.Builders
             created.NodeId = Context.RequireNodeIdFactory().New(Context, created);
             typed.Value = value;
 
-            Manager.AddPredefinedNodeAsync(
+            Manager.AddressSpace.AddNodeAsync(
                 created,
                 System.Threading.CancellationToken.None)
                 .AsTask().GetAwaiter().GetResult();

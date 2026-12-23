@@ -44,7 +44,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var data = new ServerInternalData(
                 new ServerProperties(), configuration, ServiceMessageContext.Create(telemetry));
             var sessions = new Mock<SessionManager>(data, configuration);
-            var subscriptions = new Mock<ISubscriptionManager>();
+            var subscriptions = new Mock<SubscriptionManager>(data, configuration);
             data.SetSessionManager(sessions.Object, subscriptions.Object);
             data.SetMonitoredItemQueueFactory(new MonitoredItemQueueFactory(telemetry));
             var users = new Mock<IUserManagement>();

@@ -86,7 +86,7 @@ namespace Opc.Ua.Di.Server.Builders
             };
             info.NodeId = device.Context.RequireNodeIdFactory().New(device.Context, info);
             device.Device.AddChild(info);
-            device.Manager.AddPredefinedNodeAsync(info, CancellationToken.None)
+            device.Manager.AddressSpace.AddNodeAsync(info, CancellationToken.None)
                 .AsTask().GetAwaiter().GetResult();
             return info;
         }

@@ -51,6 +51,14 @@ namespace Opc.Ua.Server
             return TryAddManagedNodeReferenceAsync(owner, target, reference, cancellationToken);
         }
 
+        ValueTask<bool?> IManagedNodeHost.TryRemoveManagedNodeReferenceAsync(
+            AsyncCustomNodeManager owner,
+            LocalReference reference,
+            CancellationToken cancellationToken)
+        {
+            return TryRemoveManagedNodeReferenceAsync(owner, reference, cancellationToken);
+        }
+
         ValueTask IManagedNodeHost.RemoveManagedNodeReferencesAsync(
             AsyncCustomNodeManager owner,
             List<LocalReference> referencesToRemove,
