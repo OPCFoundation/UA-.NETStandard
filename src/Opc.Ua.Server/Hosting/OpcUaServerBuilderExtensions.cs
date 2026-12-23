@@ -1206,20 +1206,7 @@ namespace Microsoft.Extensions.DependencyInjection
             this IOpcUaServerBuilder builder,
             IFileSystemProvider provider)
         {
-            if (builder is null)
-            {
-                throw new ArgumentNullException(nameof(builder));
-            }
-            if (provider is null)
-            {
-                throw new ArgumentNullException(nameof(provider));
-            }
-
-            builder.Services.AddSingleton(provider);
-            builder.Services.AddSingleton<FileSystemNodeManagerFactory>();
-            builder.Services.AddSingleton(sp => new OpcUaServerNodeManagerRegistration(
-                (IAsyncNodeManagerFactory)sp.GetRequiredService<FileSystemNodeManagerFactory>()));
-            return builder;
+            return builder.AddFileSystem(provider, _ => { });
         }
 
         /// <summary>

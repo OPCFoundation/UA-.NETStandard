@@ -498,6 +498,39 @@ namespace Opc.Ua.Server.Tests.Hosting
             Assert.That(() => builder.AddFileSystem(provider, null!), Throws.ArgumentNullException);
         }
 
+        /// <summary>
+        /// Every registration mounts its own provider, whichever overloads are combined.
+        /// </summary>
+        [Test]
+        public void AddFileSystemMountsEveryRegisteredProvider()
+        {
+            IOpcUaServerBuilder builder = CreateBuilder();
+            builder.AddFileSystem(Mock.Of<IFileSystemProvider>(p => p.MountName == "First"))
+                .AddFileSystem(
+                    Mock.Of<IFileSystemProvider>(p => p.MountName == "Second"),
+                    factory => factory.MaxTotalBytes = 42)
+                .AddFileSystem(".", "Third", isWritable: false);
+
+            using ServiceProvider services = builder.Services.BuildServiceProvider();
+            var mounts = new List<string>();
+            var limits = new List<long>();
+            foreach (OpcUaServerNodeManagerRegistration registration in
+                services.GetServices<OpcUaServerNodeManagerRegistration>())
+            {
+                var factory = (FileSystemNodeManagerFactory)registration.AsyncFactory!;
+                mounts.Add(factory.NamespacesUris[0]);
+                limits.Add(factory.MaxTotalBytes);
+            }
+
+            Assert.That(mounts, Is.EqualTo(new[]
+            {
+                FileSystemNodeManager.NamespaceUriBase + "/First",
+                FileSystemNodeManager.NamespaceUriBase + "/Second",
+                FileSystemNodeManager.NamespaceUriBase + "/Third"
+            }));
+            Assert.That(limits, Is.EqualTo(new[] { 1024L * 1024 * 1024, 42, 1024L * 1024 * 1024 }));
+        }
+
         [Test]
         public void AddFileSystemDirectoryRegistersPhysicalProvider()
         {
