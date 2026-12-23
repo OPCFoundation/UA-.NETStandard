@@ -160,7 +160,7 @@ namespace Opc.Ua.Robotics.Intent.Tests
                     fixtureType,
                     BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
                     binder: null,
-                    args: [false, false],
+                    args: [false, false, null],
                     culture: CultureInfo.InvariantCulture)!;
                 await InvokeValueTaskAsync(fixture, "StartAsync").ConfigureAwait(false);
                 return new LiveChannelFixture(fixture);

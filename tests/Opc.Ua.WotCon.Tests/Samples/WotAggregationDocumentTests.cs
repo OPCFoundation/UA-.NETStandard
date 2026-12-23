@@ -1919,24 +1919,6 @@ namespace Opc.Ua.WotCon.Tests.Samples
                 }
             }
 
-            var membersNameById = new Dictionary<string, string>(StringComparer.Ordinal);
-            if (expectedSupport.Count > 0 && fileName != $"{pumpName}.Members.td.json")
-            {
-                using WotDocument membersDocument = WotDocument.Parse(
-                    File.ReadAllBytes(DocumentPath($"{pumpName}.Members.td.json")),
-                    WotAggregationDocumentGenerator.CreateLargeDocumentOptions());
-                WotConversionResult<WotDocument> membersResult = await resolver.ResolveAsync(membersDocument)
-                    .ConfigureAwait(false);
-                Assert.That(membersResult.Success, Is.True, pumpName + " members");
-                using WotDocument membersView = membersResult.Value!;
-                foreach (JsonProperty entry in membersView.RootElement.GetProperty("properties").EnumerateObject())
-                {
-                    string entryId = entry.Value.GetProperty("uav:id").GetString()!;
-                    Assert.That(membersNameById.TryAdd(entryId, entry.Name), Is.True,
-                        "duplicate members-view identity " + entryId);
-                }
-            }
-
             using IDisposable multipleScope = Assert.EnterMultipleScope();
             Assert.That(
                 PropertyNames(map).Where(name => expectedMembers.Contains(name)),
@@ -1960,11 +1942,8 @@ namespace Opc.Ua.WotCon.Tests.Samples
                     continue;
                 }
                 JsonProperty support = carried[0];
-                string supportReference = fileName == $"{pumpName}.Members.td.json"
-                    ? supportDeclaration.ResourceId + "#" + supportDeclaration.Pointer
-                    : membersNameById.TryGetValue(supportId, out string? membersName)
-                        ? $"{pumpName.ToLowerInvariant()}-members#/properties/{EscapePointer(membersName)}"
-                        : "<unmatched>";
+                string supportReference = WotAggregationDocumentGenerator.ProjectionDocumentBase +
+                    supportDeclaration.ResourceId + "#" + supportDeclaration.Pointer;
                 Assert.That(
                     support.Value.GetProperty("uav:resolvedFrom").GetString(),
                     Is.EqualTo(supportReference),
@@ -2003,8 +1982,8 @@ namespace Opc.Ua.WotCon.Tests.Samples
                     : member.Name;
                 string localId = LocalNodeId(pumpName, localPath);
                 Affordance declaration = FindAffordance(sources, mapName, localId);
-                string reference = document.RootElement.GetProperty(mapName).GetProperty(member.Name)
-                    .GetProperty("tm:ref").GetString()!;
+                string reference = WotAggregationDocumentGenerator.ProjectionDocumentBase +
+                    declaration.ResourceId + "#" + declaration.Pointer;
                 Assert.That(
                     member.Value.GetProperty("uav:resolvedFrom").GetString(),
                     Is.EqualTo(reference),

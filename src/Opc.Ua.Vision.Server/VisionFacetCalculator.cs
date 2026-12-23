@@ -34,6 +34,7 @@ namespace Opc.Ua.Vision.Server
             var children = new List<BaseInstanceState>();
             sensors.GetChildren(context, children);
             var sensorIds = new HashSet<string>(StringComparer.Ordinal);
+            bool baselineQualified = true;
             foreach (BaseInstanceState child in children)
             {
                 if (child is not VisionSensorState sensor ||
@@ -58,10 +59,59 @@ namespace Opc.Ua.Vision.Server
                     !HasQualifiedRtsp(registration, media, provider, sensorId, isRegistered) ||
                     !HasQualifiedJpeg(registration, media, provider, sensorId, isRegistered))
                 {
-                    return [];
+                    baselineQualified = false;
                 }
             }
-            return sensorIds.Count == 0 ? [] : s_baseline;
+            var profiles = baselineQualified && sensorIds.Count > 0
+                ? new List<string>(s_baseline.ToArray() ?? [])
+                : [];
+            foreach (PipelineRegistration pipeline in registry.Pipelines.Values)
+            {
+                if (!HasQualifiedInference(pipeline, registry, isRegistered))
+                {
+                    continue;
+                }
+                string profile = pipeline.IsOnServer
+                    ? VisionConformanceUris.Facets.InferenceOnServer
+                    : VisionConformanceUris.Facets.InferenceOffServer;
+                if (!profiles.Contains(profile))
+                {
+                    profiles.Add(profile);
+                }
+            }
+            return profiles.ToArrayOf();
+        }
+
+        private static bool HasQualifiedInference(
+            PipelineRegistration pipeline,
+            VisionRegistry registry,
+            Func<NodeState, bool> isRegistered)
+        {
+            if (pipeline.InferenceProvider == null ||
+                !registry.TryGetPipeline(pipeline.NodeId, out PipelineRegistration? registeredPipeline) ||
+                !ReferenceEquals(pipeline, registeredPipeline) ||
+                !isRegistered(pipeline.Pipeline) ||
+                pipeline.Pipeline.Results is not { } results ||
+                !isRegistered(results) ||
+                pipeline.Pipeline.Sensor?.Value is not { } sensorNodeId ||
+                sensorNodeId.IsNull ||
+                !registry.TryGetSensor(sensorNodeId, out SensorRegistration? sensor) ||
+                !isRegistered(sensor!.Sensor))
+            {
+                return false;
+            }
+            if (pipeline.IsOnServer)
+            {
+                return pipeline.Pipeline.RunInference?.OnCall != null &&
+                    pipeline.Pipeline.StartContinuous?.OnCall != null &&
+                    pipeline.Pipeline.Stop?.OnCall != null;
+            }
+            return pipeline.FeedbackSink != null &&
+                pipeline.Pipeline.Feedback is { } feedback &&
+                isRegistered(feedback) &&
+                feedback.SubmitDetections?.OnCall != null &&
+                feedback.SubmitCorrection?.OnCall != null &&
+                feedback.SubmitImageReference?.OnCall != null;
         }
 
         private static bool HasDistinctEndpointIds(SensorRegistration sensor)

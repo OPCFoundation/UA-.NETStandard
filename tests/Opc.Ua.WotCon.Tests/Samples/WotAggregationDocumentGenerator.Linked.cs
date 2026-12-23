@@ -476,6 +476,10 @@ namespace Opc.Ua.WotCon.Tests.Samples
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 string href = reference.StartsWith("./", StringComparison.Ordinal) ? reference[2..] : reference;
+                if (href.StartsWith(ProjectionDocumentBase, StringComparison.Ordinal))
+                {
+                    href = href[ProjectionDocumentBase.Length..];
+                }
                 foreach (SampleDocument document in documents)
                 {
                     if (string.Equals(document.ResourceId, href, StringComparison.Ordinal) ||

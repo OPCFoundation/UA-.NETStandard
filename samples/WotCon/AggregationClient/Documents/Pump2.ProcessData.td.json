@@ -12,6 +12,7 @@
     "uav:projection",
     "dataset"
   ],
+  "base": "https://opcfoundation.org/UA/WotAggregation/Documents/",
   "id": "urn:opcfoundation.org:UA:WotAggregation:Asset:Pump2:ProcessData",
   "properties": {
     "DifferentialPressure": {

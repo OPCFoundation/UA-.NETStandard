@@ -988,6 +988,7 @@ namespace Opc.Ua.RobotIntent.Server
                         ordering.Message ?? "The replacement steps are not valid.");
                 }
                 if (m_options.MissionBranchingSupported &&
+                    (!transitions.IsEmpty || !entry.Mission.Transitions.IsEmpty) &&
                     !transitions.Equals(entry.Mission.Transitions))
                 {
                     return new MissionUpdateOutcome(
@@ -1159,6 +1160,7 @@ namespace Opc.Ua.RobotIntent.Server
                 ExecutionStateEnum.Failed => StateHalted,
                 ExecutionStateEnum.Cancelled => StateHalted,
                 ExecutionStateEnum.Retriable => StateHalted,
+                ExecutionStateEnum.WaitingForRelease => StateRunning,
                 _ => throw new ArgumentOutOfRangeException(nameof(state), state,
                     "ExecutionStateEnum has no clause 6.3 pairing.")
             };

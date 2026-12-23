@@ -140,6 +140,9 @@
       "readOnly": true,
       "title": "EURange",
       "uav:browseName": "EURange",
+      "uav:componentOf": [
+        "nsu=urn:opcfoundation.org:UA:WotAggregation:PumpInstance;s=Pump2.Operational.Measurements.DifferentialPressure"
+      ],
       "uav:id": "nsu=urn:opcfoundation.org:UA:WotAggregation:PumpInstance;s=Pump2.Operational.Measurements.DifferentialPressure.EURange",
       "uav:mapToType": "i=884"
     },
@@ -166,6 +169,9 @@
       "readOnly": true,
       "title": "EURange",
       "uav:browseName": "EURange",
+      "uav:componentOf": [
+        "nsu=urn:opcfoundation.org:UA:WotAggregation:PumpInstance;s=Pump2.Operational.Measurements.FluidTemperature"
+      ],
       "uav:id": "nsu=urn:opcfoundation.org:UA:WotAggregation:PumpInstance;s=Pump2.Operational.Measurements.FluidTemperature.EURange",
       "uav:mapToType": "i=884"
     },
@@ -192,6 +198,9 @@
       "readOnly": true,
       "title": "EURange",
       "uav:browseName": "EURange",
+      "uav:componentOf": [
+        "nsu=urn:opcfoundation.org:UA:WotAggregation:PumpInstance;s=Pump2.Operational.Measurements.BearingTemperature"
+      ],
       "uav:id": "nsu=urn:opcfoundation.org:UA:WotAggregation:PumpInstance;s=Pump2.Operational.Measurements.BearingTemperature.EURange",
       "uav:mapToType": "i=884"
     },
@@ -218,6 +227,9 @@
       "readOnly": true,
       "title": "EURange",
       "uav:browseName": "EURange",
+      "uav:componentOf": [
+        "nsu=urn:opcfoundation.org:UA:WotAggregation:PumpInstance;s=Pump2.Operational.Measurements.PumpPowerInput"
+      ],
       "uav:id": "nsu=urn:opcfoundation.org:UA:WotAggregation:PumpInstance;s=Pump2.Operational.Measurements.PumpPowerInput.EURange",
       "uav:mapToType": "i=884"
     },
@@ -244,6 +256,9 @@
       "readOnly": true,
       "title": "EURange",
       "uav:browseName": "EURange",
+      "uav:componentOf": [
+        "nsu=urn:opcfoundation.org:UA:WotAggregation:PumpInstance;s=Pump2.Operational.Measurements.MassFlow"
+      ],
       "uav:id": "nsu=urn:opcfoundation.org:UA:WotAggregation:PumpInstance;s=Pump2.Operational.Measurements.MassFlow.EURange",
       "uav:mapToType": "i=884"
     },
@@ -270,6 +285,9 @@
       "readOnly": true,
       "title": "EURange",
       "uav:browseName": "EURange",
+      "uav:componentOf": [
+        "nsu=urn:opcfoundation.org:UA:WotAggregation:PumpInstance;s=Pump2.Operational.Measurements.PumpEfficiency"
+      ],
       "uav:id": "nsu=urn:opcfoundation.org:UA:WotAggregation:PumpInstance;s=Pump2.Operational.Measurements.PumpEfficiency.EURange",
       "uav:mapToType": "i=884"
     },
@@ -296,6 +314,9 @@
       "readOnly": true,
       "title": "EURange",
       "uav:browseName": "EURange",
+      "uav:componentOf": [
+        "nsu=urn:opcfoundation.org:UA:WotAggregation:PumpInstance;s=Pump2.Operational.Measurements.Level"
+      ],
       "uav:id": "nsu=urn:opcfoundation.org:UA:WotAggregation:PumpInstance;s=Pump2.Operational.Measurements.Level.EURange",
       "uav:mapToType": "i=884"
     },

@@ -43,6 +43,7 @@
       "tm:ref": "sample-pump-pump-2#/actions/SourceBStop"
     }
   },
+  "base": "https://opcfoundation.org/UA/WotAggregation/Documents/",
   "events": {
     "CavitationAlarm": {
       "tm:ref": "sample-pump-pump-2#/events/CavitationAlarm"
