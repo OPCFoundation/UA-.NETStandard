@@ -35,7 +35,7 @@ namespace Opc.Ua.Gds.Server.Hosting
     /// subclass that wires the optional services into the
     /// <see cref="ApplicationsNodeManager"/>.
     /// </summary>
-    internal sealed class GdsServerHostedService : BackgroundService
+    internal sealed class GdsServerHostedService : BackgroundService, IServerStartupHost
     {
         private readonly GdsServerOptions m_options;
         private readonly ITelemetryContext m_telemetry;
@@ -53,14 +53,9 @@ namespace Opc.Ua.Gds.Server.Hosting
         private readonly IConfigurationDataStore? m_configurationStore;
         private readonly bool m_enableBuiltInApplicationSelfAdminProvider;
         private readonly ILogger<GdsServerHostedService> m_logger;
-
-        // CA2213: IApplicationInstance is IAsyncDisposable; the lifecycle here
-        // is managed via the async StopAsync override which calls
-        // m_application.DisposeAsync.
-#pragma warning disable CA2213
-        private IApplicationInstance? m_application;
-#pragma warning restore CA2213
+        private readonly ServerStartupOrchestrator m_orchestrator;
         private GdsHostedServer? m_server;
+        private const string DefaultApplicationName = "GlobalDiscoveryServer";
 
         public GdsServerHostedService(
             IOptions<GdsServerOptions> options,
@@ -143,7 +138,13 @@ namespace Opc.Ua.Gds.Server.Hosting
             m_authorizationServiceManager = authorizationServiceManager;
             m_keyCredentialStore = keyCredentialStore;
             m_configurationStore = configurationStore;
+            m_orchestrator = new ServerStartupOrchestrator(this);
         }
+
+        /// <summary>
+        /// The hosted application, from its creation until the service stops.
+        /// </summary>
+        internal IApplicationInstance? Application => m_orchestrator.Application;
 
         private static T RequireStore<T>(IServiceProvider services, string serviceName)
             where T : class
@@ -270,22 +271,38 @@ namespace Opc.Ua.Gds.Server.Hosting
             return providers;
         }
 
-        protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+        /// <inheritdoc/>
+        protected override Task ExecuteAsync(CancellationToken stoppingToken)
         {
-            string appName = ResolveApplicationName(m_options);
+            return m_orchestrator.RunAsync(stoppingToken);
+        }
 
-            string pkiRoot = string.IsNullOrEmpty(m_options.PkiRoot)
-                ? DefaultPkiRoot.Get(appName, m_logger)
-                : m_options.PkiRoot;
+        /// <inheritdoc/>
+        bool IServerStartupHost.OwnsApplication => true;
 
-            string subject = string.IsNullOrEmpty(m_options.SubjectName)
-                ? $"CN={appName}, O=OPC Foundation, DC=localhost"
-                : m_options.SubjectName;
+        /// <inheritdoc/>
+        bool IServerStartupHost.ServeClientsDuringStartupTasks => m_options.ServeClientsDuringStartupTasks;
 
-            m_application = m_applicationFactory.Create(m_telemetry);
-            m_application.ApplicationName = appName;
-            m_application.ApplicationType = ApplicationType.Server;
-            if (m_application is ApplicationInstance applicationInstance)
+        /// <inheritdoc/>
+        IApplicationInstance IServerStartupHost.CreateApplication()
+        {
+            return m_applicationFactory.Create(m_telemetry);
+        }
+
+        /// <inheritdoc/>
+        async ValueTask IServerStartupHost.ConfigureApplicationAsync(
+            IApplicationInstance application,
+            CancellationToken ct)
+        {
+            var identity = new HostedApplicationIdentity(
+                m_options.ApplicationName,
+                DefaultApplicationName,
+                m_options.PkiRoot,
+                m_options.SubjectName,
+                m_logger);
+            application.ApplicationName = identity.ApplicationName;
+            application.ApplicationType = ApplicationType.Server;
+            if (application is ApplicationInstance applicationInstance)
             {
                 // The hosted configuration creates its own certificate manager, which also
                 // supplies the authorization issuer's signing key. Give it the store providers
@@ -300,18 +317,11 @@ namespace Opc.Ua.Gds.Server.Hosting
                 }
             }
 
-            ArrayOf<CertificateIdentifier> certs =
-                ApplicationConfigurationBuilder.CreateDefaultApplicationCertificates(
-                    subject, CertificateStoreType.Directory, pkiRoot);
-
-            string[] urls = new string[m_options.EndpointUrls.Count];
-            m_options.EndpointUrls.CopyTo(urls, 0);
-
-            IApplicationConfigurationBuilderServerSelected serverBuilder = m_application
+            IApplicationConfigurationBuilderServerSelected serverBuilder = application
                 .Build(m_options.ApplicationUri, m_options.ProductUri)
                 .SetMaxByteStringLength((int)m_options.MaxByteStringLength)
                 .SetMaxArrayLength((int)m_options.MaxArrayLength)
-                .AsServer(urls);
+                .AsServer([.. m_options.EndpointUrls]);
 
             if (m_options.IncludeSignAndEncryptPolicies)
             {
@@ -323,9 +333,9 @@ namespace Opc.Ua.Gds.Server.Hosting
                 serverBuilder = serverBuilder.AddUnsecurePolicyNone();
             }
 
-            DefaultAuthenticatorOptions? defaultAuthenticatorOptions =
-                GetDefaultAuthenticatorOptions(m_services);
-            foreach (UserTokenType tokenType in GetUserTokenTypes(m_options, defaultAuthenticatorOptions))
+            foreach (UserTokenType tokenType in GetUserTokenTypes(
+                m_options,
+                GetDefaultAuthenticatorOptions(m_services)))
             {
                 serverBuilder = serverBuilder.AddUserTokenPolicy(tokenType);
             }
@@ -336,13 +346,13 @@ namespace Opc.Ua.Gds.Server.Hosting
             if (m_options.ReverseConnect is ServerReverseConnectOptions reverseConnect)
             {
                 optionsBuilder = optionsBuilder.SetReverseConnect(
-                    ToReverseConnectConfiguration(reverseConnect));
+                    reverseConnect.ToReverseConnectConfiguration());
             }
 
             m_options.ConfigureBuilder?.Invoke(serverBuilder);
 
             IApplicationConfigurationBuilderSecurityOptions securityBuilder = optionsBuilder
-                .AddSecurityConfiguration(certs, pkiRoot)
+                .AddSecurityConfiguration(identity.CreateCertificates(), identity.PkiRoot)
                 .SetAutoAcceptUntrustedCertificates(m_options.AutoAcceptUntrustedCertificates);
 
             await securityBuilder
@@ -350,21 +360,27 @@ namespace Opc.Ua.Gds.Server.Hosting
                     new XmlQualifiedName(
                         nameof(GlobalDiscoveryServerConfiguration),
                         Namespaces.OpcUaGds + "Configuration.xsd"),
-                    BuildGdsConfiguration(m_options, pkiRoot))
-                .CreateAsync(stoppingToken)
+                    BuildGdsConfiguration(m_options, identity.PkiRoot))
+                .CreateAsync(ct)
                 .ConfigureAwait(false);
+        }
 
-            bool haveCert = await m_application
-                .CheckApplicationInstanceCertificatesAsync(
-                    silent: true, CertificateFactory.DefaultLifeTime, stoppingToken)
-                .ConfigureAwait(false);
-            if (!haveCert)
-            {
-                throw new InvalidOperationException(
-                    "Application instance certificate invalid.");
-            }
+        /// <inheritdoc/>
+        ValueTask<bool> IServerStartupHost.CheckApplicationCertificatesAsync(
+            IApplicationInstance application,
+            ApplicationConfiguration configuration,
+            CancellationToken ct)
+        {
+            return ServerStartupOrchestrator.CheckOwnCertificatesAsync(application, ct);
+        }
 
-            m_authorizationServiceManager?.Initialize(m_application.ApplicationConfiguration!);
+        /// <inheritdoc/>
+        ServerBase IServerStartupHost.CreateServer(
+            IApplicationInstance application,
+            ApplicationConfiguration configuration,
+            CancellationToken ct)
+        {
+            m_authorizationServiceManager?.Initialize(configuration);
 
             if (m_options.AutoApprove)
             {
@@ -398,15 +414,12 @@ namespace Opc.Ua.Gds.Server.Hosting
                 m_server.TransportBindings = transportBindings;
             }
 
-            // Shared registrations (plain IServerStartupTask, IServerPreStartupTask
-            // and IRoleManager) are meant for the regular server when one shares
-            // the container; the GDS then only uses its own registrations.
-            bool useSharedRegistrations = !HostsRegularServer(m_services);
+            bool useSharedRegistrations = UseSharedRegistrations;
 
             // Identity registrations are staged before start so they are in place
             // when the endpoints open; the server registers them after its
             // built-in authenticators, so they replace the built-ins.
-            m_server.BuiltInAuthenticatorOptions = defaultAuthenticatorOptions;
+            m_server.BuiltInAuthenticatorOptions = GetDefaultAuthenticatorOptions(m_services);
             // The GDS does not use the container as its service provider: a regular server
             // sharing it has its own components there. The GDS registers its components
             // with its own services instead.
@@ -426,59 +439,62 @@ namespace Opc.Ua.Gds.Server.Hosting
                 m_server.Services.AddSingleton(auditEventSink);
             }
             m_server.StageIdentityRegistrations(
-                CreateIdentityAuthenticators(),
+                CreateIdentityAuthenticators(configuration.CertificateManager),
                 CreateIdentityAugmenters());
             foreach (IServerPreStartupTask task in GetPreStartupTasks(useSharedRegistrations))
             {
                 m_server.StagePreStartupTask(task);
             }
 
-            // The endpoints are bound by StartAsync but serve clients only
-            // once the startup tasks below have run, unless opted out.
-            m_server.AcceptConnectionsOnStart = m_options.ServeClientsDuringStartupTasks;
-            await m_application.StartAsync(m_server, stoppingToken).ConfigureAwait(false);
-
-            foreach (IServerStartupTask startupTask in GetStartupTasks(useSharedRegistrations))
-            {
-                try
-                {
-                    stoppingToken.ThrowIfCancellationRequested();
-                    await startupTask
-                        .OnServerStartedAsync(m_server.CurrentInstance, stoppingToken)
-                        .ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    m_logger.GdsServerStartupTaskFailed(ex, startupTask.GetType().FullName);
-                    throw;
-                }
-            }
-
-            await m_server.StartAcceptingConnectionsAsync(stoppingToken).ConfigureAwait(false);
-
-            foreach (string url in urls)
-            {
-                m_logger.GdsServerListening(url);
-            }
-
-            try
-            {
-                await Task.Delay(Timeout.Infinite, stoppingToken).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                // Expected on host shutdown.
-            }
+            return m_server;
         }
 
-        private List<IUserTokenAuthenticator> CreateIdentityAuthenticators()
+        /// <inheritdoc/>
+        async ValueTask IServerStartupHost.OnServerStartedAsync(CancellationToken ct)
         {
-            ICertificateValidatorEx? certificateValidator =
-                m_application?.ApplicationConfiguration?.CertificateManager;
+            await ServerStartupTaskRunner
+                .RunAsync(
+                    GetStartupTasks(UseSharedRegistrations),
+                    m_server!,
+                    m_logger.GdsServerStartupTaskFailed,
+                    ct)
+                .ConfigureAwait(false);
+        }
+
+        /// <inheritdoc/>
+        IEnumerable<string> IServerStartupHost.GetListenEndpointUrls(ApplicationConfiguration configuration)
+        {
+            return m_options.EndpointUrls;
+        }
+
+        /// <inheritdoc/>
+        void IServerStartupHost.LogListening(string endpointUrl)
+        {
+            m_logger.GdsServerListening(endpointUrl);
+        }
+
+        /// <inheritdoc/>
+        void IServerStartupHost.LogStopping()
+        {
+            m_logger.StoppingGdsServer();
+        }
+
+        /// <inheritdoc/>
+        void IServerStartupHost.LogStopFailed(Exception exception)
+        {
+            m_logger.ErrorWhileStoppingGdsServer(exception);
+        }
+
+        /// <summary>
+        /// Shared registrations (plain IServerStartupTask, IServerPreStartupTask
+        /// and IRoleManager) are meant for the regular server when one shares
+        /// the container; the GDS then only uses its own registrations.
+        /// </summary>
+        private bool UseSharedRegistrations => !HostsRegularServer(m_services);
+
+        private List<IUserTokenAuthenticator> CreateIdentityAuthenticators(
+            ICertificateValidatorEx? certificateValidator)
+        {
             var authenticators = new List<IUserTokenAuthenticator>();
             foreach (OpcUaServerIdentityAuthenticatorRegistration registration in m_identityRegistrations)
             {
@@ -627,23 +643,7 @@ namespace Opc.Ua.Gds.Server.Hosting
         {
             await base.StopAsync(cancellationToken).ConfigureAwait(false);
 
-            if (m_application != null)
-            {
-                m_logger.StoppingGdsServer();
-                try
-                {
-                    await m_application.StopAsync(cancellationToken).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    m_logger.ErrorWhileStoppingGdsServer(ex);
-                }
-                finally
-                {
-                    await m_application.DisposeAsync().ConfigureAwait(false);
-                    m_application = null;
-                }
-            }
+            await m_orchestrator.StopAsync(cancellationToken).ConfigureAwait(false);
         }
 
         public override void Dispose()
@@ -659,7 +659,7 @@ namespace Opc.Ua.Gds.Server.Hosting
         internal static string ResolveApplicationName(GdsServerOptions options)
         {
             return string.IsNullOrEmpty(options.ApplicationName)
-                ? "GlobalDiscoveryServer"
+                ? DefaultApplicationName
                 : options.ApplicationName;
         }
 
@@ -753,30 +753,6 @@ namespace Opc.Ua.Gds.Server.Hosting
                 CACertificateLifetime = group.CACertificateLifetime,
                 CACertificateKeySize = group.CACertificateKeySize,
                 CACertificateHashSize = group.CACertificateHashSize
-            };
-        }
-
-        private static ReverseConnectServerConfiguration ToReverseConnectConfiguration(
-            ServerReverseConnectOptions options)
-        {
-            var clients = new ReverseConnectClient[options.Clients.Count];
-            for (int i = 0; i < options.Clients.Count; i++)
-            {
-                ServerReverseConnectClientOptions c = options.Clients[i];
-                clients[i] = new ReverseConnectClient
-                {
-                    EndpointUrl = c.EndpointUrl,
-                    Timeout = c.Timeout,
-                    Enabled = c.Enabled
-                };
-            }
-
-            return new ReverseConnectServerConfiguration
-            {
-                Clients = new ArrayOf<ReverseConnectClient>(clients),
-                ConnectInterval = options.ConnectIntervalMs,
-                ConnectTimeout = options.ConnectTimeoutMs,
-                RejectTimeout = options.RejectTimeoutMs
             };
         }
 

@@ -28,7 +28,7 @@ namespace Opc.Ua.Server.Hosting
     /// <see cref="OpcUaServerNodeManagerRegistration"/> resolved from DI
     /// before starting the server.
     /// </summary>
-    internal sealed class OpcUaServerHostedService : BackgroundService
+    internal sealed class OpcUaServerHostedService : BackgroundService, IServerStartupHost
     {
         private readonly OpcUaServerOptions m_options;
         private readonly ITelemetryContext m_telemetry;
@@ -42,11 +42,7 @@ namespace Opc.Ua.Server.Hosting
         private readonly HostedNodeManagerLifecycle m_nodeManagerLifecycle;
         private readonly TimeProvider m_timeProvider;
         private readonly ILogger<OpcUaServerHostedService> m_logger;
-        // CA2213: ApplicationInstance is IAsyncDisposable; it is owned either
-        // by this service and disposed during execution cleanup or by the shared provider.
-#pragma warning disable CA2213
-        private IApplicationInstance? m_application;
-#pragma warning restore CA2213
+        private readonly ServerStartupOrchestrator m_orchestrator;
         private StandardServer? m_server;
         private readonly Lock m_serverDisposalLock = new();
         private bool m_ownsApplication;
@@ -95,6 +91,7 @@ namespace Opc.Ua.Server.Hosting
                 throw new ArgumentNullException(nameof(nodeManagerLifecycle));
             m_logger = logger ?? throw new ArgumentNullException(nameof(logger));
             m_timeProvider = timeProvider ?? TimeProvider.System;
+            m_orchestrator = new ServerStartupOrchestrator(this);
         }
 
         /// <summary>
@@ -122,11 +119,18 @@ namespace Opc.Ua.Server.Hosting
         {
             try
             {
-                await RunServerAsync(stoppingToken).ConfigureAwait(false);
+                await m_orchestrator.RunAsync(stoppingToken).ConfigureAwait(false);
             }
             finally
             {
-                await StopApplicationAsync(CancellationToken.None).ConfigureAwait(false);
+                try
+                {
+                    await m_orchestrator.StopAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+                finally
+                {
+                    DisposeServer();
+                }
             }
         }
 
@@ -143,13 +147,15 @@ namespace Opc.Ua.Server.Hosting
             }
         }
 
-        /// <summary>
-        /// Applies host configuration and injected features before startup, then waits for host shutdown.
-        /// </summary>
-        private async Task RunServerAsync(CancellationToken stoppingToken)
+        /// <inheritdoc/>
+        bool IServerStartupHost.OwnsApplication => m_ownsApplication;
+
+        /// <inheritdoc/>
+        bool IServerStartupHost.ServeClientsDuringStartupTasks => m_options.ServeClientsDuringStartupTasks;
+
+        /// <inheritdoc/>
+        IApplicationInstance IServerStartupHost.CreateApplication()
         {
-            ICertificateManager? certificateManager =
-                m_services.GetService<ICertificateManager>();
             if (HasSuppliedConfiguration)
             {
                 bool hasConfigurationFile = !string.IsNullOrEmpty(m_options.ConfigurationFile);
@@ -166,53 +172,71 @@ namespace Opc.Ua.Server.Hosting
                         "OpcUaServerOptions.ConfigurationFile must not be a " +
                         "white-space path.");
                 }
-
-                // An explicitly supplied configuration document is the most
-                // specific intent and therefore wins over a shared
-                // application registered via ConfigureApplication(...).
-                m_ownsApplication = true;
-                await LoadSuppliedApplicationConfigurationAsync(
-                    certificateManager,
-                    stoppingToken).ConfigureAwait(false);
             }
             else if (m_configurationProvider != null)
             {
-                m_application = m_configurationProvider.Application;
-                ApplyDependencyInjectedCertificateManager(certificateManager);
-                await m_configurationProvider.GetAsync(stoppingToken).ConfigureAwait(false);
+                return m_configurationProvider.Application;
+            }
+
+            m_ownsApplication = true;
+            return m_applicationFactory.Create(m_telemetry);
+        }
+
+        /// <inheritdoc/>
+        async ValueTask IServerStartupHost.ConfigureApplicationAsync(
+            IApplicationInstance application,
+            CancellationToken ct)
+        {
+            ICertificateManager? certificateManager = m_services.GetService<ICertificateManager>();
+            if (HasSuppliedConfiguration)
+            {
+                // An explicitly supplied configuration document is the most
+                // specific intent and therefore wins over a shared
+                // application registered via ConfigureApplication(...).
+                await LoadSuppliedApplicationConfigurationAsync(
+                    application,
+                    certificateManager,
+                    ct).ConfigureAwait(false);
+            }
+            else if (m_configurationProvider != null)
+            {
+                ApplyDependencyInjectedCertificateManager(application, certificateManager);
+                await m_configurationProvider.GetAsync(ct).ConfigureAwait(false);
             }
             else
             {
-                m_ownsApplication = true;
                 await CreateApplicationConfigurationAsync(
+                    application,
                     certificateManager,
-                    stoppingToken).ConfigureAwait(false);
+                    ct).ConfigureAwait(false);
             }
+        }
 
-            IApplicationInstance application = m_application ??
-                throw new InvalidOperationException(
-                    "The application configuration was not created.");
-            ApplicationConfiguration configuration =
-                application.ApplicationConfiguration ??
-                throw new InvalidOperationException(
-                    "The application configuration was not assigned.");
-            bool haveCert = certificateManager is null or CertificateManager
-                ? await application
-                    .CheckApplicationInstanceCertificatesAsync(
-                        silent: true,
-                        CertificateFactory.DefaultLifeTime,
-                        stoppingToken)
+        /// <inheritdoc/>
+        async ValueTask<bool> IServerStartupHost.CheckApplicationCertificatesAsync(
+            IApplicationInstance application,
+            ApplicationConfiguration configuration,
+            CancellationToken ct)
+        {
+            ICertificateManager? certificateManager = m_services.GetService<ICertificateManager>();
+            return certificateManager is null or CertificateManager
+                ? await ServerStartupOrchestrator
+                    .CheckOwnCertificatesAsync(application, ct)
                     .ConfigureAwait(false)
                 : await HasApplicationCertificateAsync(
                     certificateManager,
                     configuration,
-                    stoppingToken).ConfigureAwait(false);
-            if (!haveCert)
-            {
-                throw new InvalidOperationException(
-                    "Application instance certificate invalid.");
-            }
+                    ct).ConfigureAwait(false);
+        }
 
+        /// <summary>
+        /// Creates the server and applies the host configuration and injected features.
+        /// </summary>
+        ServerBase IServerStartupHost.CreateServer(
+            IApplicationInstance application,
+            ApplicationConfiguration configuration,
+            CancellationToken ct)
+        {
             m_server = m_serverFactory.CreateServer(m_telemetry, m_timeProvider);
             m_services.GetService<ServerApplicationCertificateActivator>()?.Attach(m_server);
             StandardServer server = m_server;
@@ -243,7 +267,7 @@ namespace Opc.Ua.Server.Hosting
             foreach (OpcUaServerNodeManagerRegistration reg in
                 m_services.GetServices<OpcUaServerNodeManagerRegistration>())
             {
-                stoppingToken.ThrowIfCancellationRequested();
+                ct.ThrowIfCancellationRequested();
                 foreach (IAsyncNodeManagerFactory factory in reg.ResolveAsyncFactories(m_services, configuration))
                 {
                     m_server.AddNodeManager(factory ??
@@ -252,88 +276,71 @@ namespace Opc.Ua.Server.Hosting
                 }
             }
 
-            RegisterIdentityAuthenticators();
-            RegisterIdentityAugmenters();
+            RegisterIdentityAuthenticators(m_server, configuration);
+            RegisterIdentityAugmenters(m_server);
+            return m_server;
+        }
 
-            // The endpoints are bound by StartAsync but serve clients only
-            // once the startup tasks below have run.
-            m_server.AcceptConnectionsOnStart = m_options.ServeClientsDuringStartupTasks;
-            await application.StartAsync(m_server, stoppingToken).ConfigureAwait(false);
-            await BindKeyCredentialPushAsync(stoppingToken).ConfigureAwait(false);
+        /// <summary>
+        /// Binds the KeyCredential push subjects, then runs the startup tasks (e.g.
+        /// distributed address-space wiring) now that the server is fully initialized and
+        /// CurrentInstance is available. Features register these without subclassing the
+        /// server.
+        /// </summary>
+        async ValueTask IServerStartupHost.OnServerStartedAsync(CancellationToken ct)
+        {
+            StandardServer server = m_server!;
+            await BindKeyCredentialPushAsync(server.CurrentInstance, m_keyCredentialPushSubjects, ct)
+                .ConfigureAwait(false);
+            await ServerStartupTaskRunner
+                .RunAsync(
+                    m_services.GetServices<IServerStartupTask>(),
+                    server,
+                    m_logger.ServerStartupTaskStartupTaskFailedAfterServer,
+                    ct)
+                .ConfigureAwait(false);
+        }
 
-            // Run post-start tasks (e.g. distributed address-space wiring)
-            // now that the server is fully initialized and CurrentInstance is
-            // available. Features register these without subclassing the server.
-            foreach (IServerStartupTask startupTask in m_services.GetServices<IServerStartupTask>())
-            {
-                try
-                {
-                    stoppingToken.ThrowIfCancellationRequested();
-                    await startupTask
-                        .OnServerStartedAsync(m_server.CurrentInstance, stoppingToken)
-                        .ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception ex)
-                {
-                    if (m_logger.IsEnabled(LogLevel.Error))
-                    {
-                        m_logger.ServerStartupTaskStartupTaskFailedAfterServer(ex, startupTask.GetType().FullName);
-                    }
-                    throw;
-                }
-            }
+        /// <inheritdoc/>
+        void IServerStartupHost.LogListening(string endpointUrl)
+        {
+            m_logger.OPCUAServerListeningAtEndpoint(endpointUrl);
+        }
 
-            await m_server.StartAcceptingConnectionsAsync(stoppingToken).ConfigureAwait(false);
+        /// <inheritdoc/>
+        void IServerStartupHost.LogStopping()
+        {
+            m_logger.StoppingOPCUAServer();
+        }
 
-            foreach (string url in GetListenEndpointUrls(configuration))
-            {
-                m_logger.OPCUAServerListeningAtEndpoint(url);
-            }
-
-            try
-            {
-                await Task.Delay(Timeout.Infinite, stoppingToken).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                // Expected on host shutdown.
-            }
+        /// <inheritdoc/>
+        void IServerStartupHost.LogStopFailed(Exception exception)
+        {
+            m_logger.ErrorWhileStoppingOPCUAServer(exception);
         }
 
         private async Task CreateApplicationConfigurationAsync(
+            IApplicationInstance application,
             ICertificateManager? certificateManager,
             CancellationToken ct)
         {
-            string appName = string.IsNullOrEmpty(m_options.ApplicationName)
-                ? "OpcUaServer"
-                : m_options.ApplicationName;
-            string pkiRoot = string.IsNullOrEmpty(m_options.PkiRoot)
-                ? DefaultPkiRoot.Get(appName, m_logger)
-                : m_options.PkiRoot;
-            string subject = string.IsNullOrEmpty(m_options.SubjectName)
-                ? $"CN={appName}, O=OPC Foundation, DC=localhost"
-                : m_options.SubjectName;
+            var identity = new HostedApplicationIdentity(
+                m_options.ApplicationName,
+                "OpcUaServer",
+                m_options.PkiRoot,
+                m_options.SubjectName,
+                m_logger);
 
-            m_application = m_applicationFactory.Create(m_telemetry);
-            m_application.ApplicationName = appName;
-            m_application.ApplicationType = ApplicationType.Server;
+            application.ApplicationName = identity.ApplicationName;
+            application.ApplicationType = ApplicationType.Server;
 
             IApplicationConfigurationBuilderSecurity securityBuilder =
                 OpcUaServerApplicationConfigurationFeature.Configure(
-                    m_application.Build(m_options.ApplicationUri, m_options.ProductUri),
+                    application.Build(m_options.ApplicationUri, m_options.ProductUri),
                     m_options);
-            ApplyDependencyInjectedCertificateManager(certificateManager);
-            ArrayOf<CertificateIdentifier> certificates =
-                ApplicationConfigurationBuilder.CreateDefaultApplicationCertificates(
-                    subject,
-                    CertificateStoreType.Directory,
-                    pkiRoot);
+            ApplyDependencyInjectedCertificateManager(application, certificateManager);
             IApplicationConfigurationBuilderSecurityOptions securityOptions = securityBuilder
-                .AddSecurityConfiguration(certificates, pkiRoot)
+                .AddSecurityConfiguration(identity.CreateCertificates(), identity.PkiRoot)
                 .SetAutoAcceptUntrustedCertificates(m_options.AutoAcceptUntrustedCertificates)
                 .SetRejectSHA1SignedCertificates(m_options.RejectSHA1Certificates);
             if (m_options.MinCertificateKeySize > 0)
@@ -363,11 +370,10 @@ namespace Opc.Ua.Server.Hosting
         /// override callback. A supplied stream is read once and disposed.
         /// </summary>
         private async Task LoadSuppliedApplicationConfigurationAsync(
+            IApplicationInstance application,
             ICertificateManager? certificateManager,
             CancellationToken ct)
         {
-            IApplicationInstance application = m_applicationFactory.Create(m_telemetry);
-            m_application = application;
             application.ApplicationType = ApplicationType.Server;
             application.CertificatePasswordProvider =
                 m_services.GetService<ICertificatePasswordProvider>();
@@ -394,7 +400,7 @@ namespace Opc.Ua.Server.Hosting
 
             application.ApplicationName = configuration.ApplicationName;
             m_options.ConfigureLoadedConfiguration?.Invoke(configuration);
-            ApplyDependencyInjectedCertificateManager(certificateManager);
+            ApplyDependencyInjectedCertificateManager(application, certificateManager);
         }
 
         /// <summary>
@@ -403,7 +409,7 @@ namespace Opc.Ua.Server.Hosting
         /// otherwise the base addresses of the effective configuration
         /// (e.g. when it was loaded from a configuration file).
         /// </summary>
-        private string[] GetListenEndpointUrls(ApplicationConfiguration configuration)
+        IEnumerable<string> IServerStartupHost.GetListenEndpointUrls(ApplicationConfiguration configuration)
         {
             if (m_options.EndpointUrls.Count > 0)
             {
@@ -423,13 +429,6 @@ namespace Opc.Ua.Server.Hosting
             }
 
             return [];
-        }
-
-        private Task BindKeyCredentialPushAsync(CancellationToken ct)
-        {
-            return m_server == null
-                ? Task.CompletedTask
-                : BindKeyCredentialPushAsync(m_server.CurrentInstance, m_keyCredentialPushSubjects, ct);
         }
 
         /// <summary>
@@ -459,22 +458,15 @@ namespace Opc.Ua.Server.Hosting
             }
         }
 
-        private void RegisterIdentityAuthenticators()
+        private void RegisterIdentityAuthenticators(
+            StandardServer server,
+            ApplicationConfiguration configuration)
         {
-            if (m_server == null)
-            {
-                return;
-            }
-
-            ICertificateValidatorEx? certificateValidator =
-                m_application?.ApplicationConfiguration?.CertificateManager;
-
             List<IUserTokenAuthenticator> authenticators = CreateIdentityAuthenticators(
                 m_identityRegistrations,
                 m_services,
-                certificateValidator);
-            ServerConfiguration? serverConfiguration =
-                m_application?.ApplicationConfiguration?.ServerConfiguration;
+                configuration.CertificateManager);
+            ServerConfiguration? serverConfiguration = configuration.ServerConfiguration;
             if (authenticators.Exists(a => a is AnonymousRejectingAuthenticator) &&
                 m_options.UserTokenPolicies.Count == 0 &&
                 !HasSuppliedConfiguration &&
@@ -496,7 +488,7 @@ namespace Opc.Ua.Server.Hosting
             else if (authenticators.Exists(a => a is AnonymousRejectingAuthenticator))
             {
                 foreach (UserTokenType tokenType in
-                    GetAdvertisedUserTokenTypes(m_application?.ApplicationConfiguration))
+                    GetAdvertisedUserTokenTypes(configuration))
                 {
                     if (tokenType == UserTokenType.Anonymous)
                     {
@@ -507,15 +499,13 @@ namespace Opc.Ua.Server.Hosting
                 }
             }
 
-            WarnForUnmatchedUserTokenPolicies(
-                authenticators,
-                m_application?.ApplicationConfiguration);
+            WarnForUnmatchedUserTokenPolicies(authenticators, configuration);
 
             foreach (IUserTokenAuthenticator authenticator in authenticators)
             {
                 // JWT issuer registrations expand to one authenticator per issuer because JwtAuthenticator
                 // validates one fixed IssuerUri through its resolver.
-                m_server.RegisterIdentityAuthenticator(authenticator);
+                server.RegisterIdentityAuthenticator(authenticator);
             }
         }
 
@@ -594,30 +584,23 @@ namespace Opc.Ua.Server.Hosting
             return new ArrayOf<UserTokenPolicy>(result.ToArray());
         }
 
-        private void RegisterIdentityAugmenters()
+        private void RegisterIdentityAugmenters(StandardServer server)
         {
-            if (m_server == null)
-            {
-                return;
-            }
-
             foreach (OpcUaServerIdentityAugmenterRegistration registration in m_augmenterRegistrations)
             {
-                m_server.RegisterIdentityAugmenter(
+                server.RegisterIdentityAugmenter(
                     registration.CreateAugmenter(m_services));
             }
         }
 
-        private void ApplyDependencyInjectedCertificateManager(
+        private static void ApplyDependencyInjectedCertificateManager(
+            IApplicationInstance application,
             ICertificateManager? certificateManager)
         {
-            if (certificateManager == null ||
-                m_application?.ApplicationConfiguration == null)
+            if (certificateManager != null)
             {
-                return;
+                application.ApplicationConfiguration?.SetBorrowedCertificateManager(certificateManager);
             }
-
-            m_application.ApplicationConfiguration.SetBorrowedCertificateManager(certificateManager);
         }
 
         private static async Task<bool> HasApplicationCertificateAsync(
@@ -636,7 +619,7 @@ namespace Opc.Ua.Server.Hosting
 
         private void WarnForUnmatchedUserTokenPolicies(
             IReadOnlyList<IUserTokenAuthenticator> authenticators,
-            ApplicationConfiguration? configuration)
+            ApplicationConfiguration configuration)
         {
             foreach (UserTokenType tokenType in GetAdvertisedUserTokenTypes(configuration))
             {
@@ -660,7 +643,7 @@ namespace Opc.Ua.Server.Hosting
         /// anonymous fallback otherwise.
         /// </summary>
         private IEnumerable<UserTokenType> GetAdvertisedUserTokenTypes(
-            ApplicationConfiguration? configuration)
+            ApplicationConfiguration configuration)
         {
             if (m_options.UserTokenPolicies.Count > 0)
             {
@@ -672,7 +655,7 @@ namespace Opc.Ua.Server.Hosting
             }
 
             if (HasSuppliedConfiguration &&
-                configuration?.ServerConfiguration != null)
+                configuration.ServerConfiguration != null)
             {
                 ArrayOf<UserTokenPolicy> policies =
                     configuration.ServerConfiguration.UserTokenPolicies;
@@ -730,37 +713,6 @@ namespace Opc.Ua.Server.Hosting
                         StatusCodes.BadIdentityTokenRejected,
                         new LocalizedText(
                             "Anonymous access is disabled by the server identity configuration."))));
-            }
-        }
-
-        private async ValueTask StopApplicationAsync(CancellationToken cancellationToken)
-        {
-            IApplicationInstance? application = Interlocked.Exchange(ref m_application, null);
-            if (application != null)
-            {
-                m_logger.StoppingOPCUAServer();
-                try
-                {
-                    await application.StopAsync(cancellationToken).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    m_logger.ErrorWhileStoppingOPCUAServer(ex);
-                }
-                finally
-                {
-                    try
-                    {
-                        if (m_ownsApplication)
-                        {
-                            await application.DisposeAsync().ConfigureAwait(false);
-                        }
-                    }
-                    finally
-                    {
-                        DisposeServer();
-                    }
-                }
             }
         }
 

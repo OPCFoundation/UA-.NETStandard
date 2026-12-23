@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -24,7 +25,7 @@ namespace Opc.Ua.Lds.Server.Hosting
     /// multicast layer is attached via <see cref="LdsServer.MulticastFactory"/>
     /// so it starts and stops with the server.
     /// </summary>
-    internal sealed class LdsServerHostedService : BackgroundService
+    internal sealed class LdsServerHostedService : BackgroundService, IServerStartupHost
     {
         private readonly LdsServerOptions m_options;
         private readonly ITelemetryContext m_telemetry;
@@ -33,12 +34,7 @@ namespace Opc.Ua.Lds.Server.Hosting
         private readonly ILdsMulticastDiscoveryFactory? m_multicastFactory;
         private readonly ITransportBindingRegistry? m_transportBindings;
         private readonly ILogger<LdsServerHostedService> m_logger;
-        // CA2213: ApplicationInstance is IAsyncDisposable; the lifecycle here is
-        // managed via the async StopAsync override which disposes m_application
-        // via DisposeAsync.
-#pragma warning disable CA2213
-        private IApplicationInstance? m_application;
-#pragma warning restore CA2213
+        private readonly ServerStartupOrchestrator m_orchestrator;
         private LdsServer? m_server;
 
         public LdsServerHostedService(
@@ -61,35 +57,45 @@ namespace Opc.Ua.Lds.Server.Hosting
             m_logger = logger ?? throw new ArgumentNullException(nameof(logger));
             m_multicastFactory = multicastFactory;
             m_transportBindings = transportBindings;
+            m_orchestrator = new ServerStartupOrchestrator(this);
         }
 
-        protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+        /// <inheritdoc/>
+        protected override Task ExecuteAsync(CancellationToken stoppingToken)
         {
-            string appName = GetApplicationName(m_options);
-            string pkiRoot = GetPkiRoot(m_options, m_logger);
+            return m_orchestrator.RunAsync(stoppingToken);
+        }
 
-            string subject = string.IsNullOrEmpty(m_options.SubjectName)
-                ? $"CN={appName}, O=OPC Foundation, DC=localhost"
-                : m_options.SubjectName;
+        /// <inheritdoc/>
+        bool IServerStartupHost.OwnsApplication => true;
 
-            m_application = m_applicationFactory.Create(m_telemetry);
-            m_application.ApplicationName = appName;
+        /// <summary>
+        /// The LDS has no startup tasks, so it serves clients as soon as it is started.
+        /// </summary>
+        bool IServerStartupHost.ServeClientsDuringStartupTasks => true;
+
+        /// <inheritdoc/>
+        IApplicationInstance IServerStartupHost.CreateApplication()
+        {
+            return m_applicationFactory.Create(m_telemetry);
+        }
+
+        /// <inheritdoc/>
+        async ValueTask IServerStartupHost.ConfigureApplicationAsync(
+            IApplicationInstance application,
+            CancellationToken ct)
+        {
+            HostedApplicationIdentity identity = GetIdentity(m_options, m_logger);
+            application.ApplicationName = identity.ApplicationName;
             // Build the configuration as a regular Server (the
             // ApplicationConfigurationBuilder rejects DiscoveryServer in
             // AsServer); we promote to DiscoveryServer after CreateAsync
             // so the LDS is correctly advertised per OPC 10000-12.
-            m_application.ApplicationType = ApplicationType.Server;
+            application.ApplicationType = ApplicationType.Server;
 
-            ArrayOf<CertificateIdentifier> certs =
-                ApplicationConfigurationBuilder.CreateDefaultApplicationCertificates(
-                    subject, CertificateStoreType.Directory, pkiRoot);
-
-            string[] urls = new string[m_options.EndpointUrls.Count];
-            m_options.EndpointUrls.CopyTo(urls, 0);
-
-            IApplicationConfigurationBuilderServerSelected serverBuilder = m_application
+            IApplicationConfigurationBuilderServerSelected serverBuilder = application
                 .Build(m_options.ApplicationUri, m_options.ProductUri)
-                .AsServer(urls);
+                .AsServer([.. m_options.EndpointUrls]);
 
             foreach (string capability in m_options.ServerCapabilities)
             {
@@ -109,26 +115,32 @@ namespace Opc.Ua.Lds.Server.Hosting
             m_options.ConfigureBuilder?.Invoke(serverBuilder);
 
             ApplicationConfiguration configuration = await optionsBuilder
-                .AddSecurityConfiguration(certs, pkiRoot)
+                .AddSecurityConfiguration(identity.CreateCertificates(), identity.PkiRoot)
                 .SetAutoAcceptUntrustedCertificates(m_options.AutoAcceptUntrustedCertificates)
-                .CreateAsync(stoppingToken)
+                .CreateAsync(ct)
                 .ConfigureAwait(false);
 
             // Promote to DiscoveryServer per OPC 10000-12 Part 12 so the
             // LDS self-describes correctly to peers (FindServers, mDNS).
             configuration.ApplicationType = ApplicationType.DiscoveryServer;
-            m_application.ApplicationType = ApplicationType.DiscoveryServer;
+            application.ApplicationType = ApplicationType.DiscoveryServer;
+        }
 
-            bool haveCert = await m_application
-                .CheckApplicationInstanceCertificatesAsync(
-                    silent: true, CertificateFactory.DefaultLifeTime, stoppingToken)
-                .ConfigureAwait(false);
-            if (!haveCert)
-            {
-                throw new InvalidOperationException(
-                    "Application instance certificate invalid.");
-            }
+        /// <inheritdoc/>
+        ValueTask<bool> IServerStartupHost.CheckApplicationCertificatesAsync(
+            IApplicationInstance application,
+            ApplicationConfiguration configuration,
+            CancellationToken ct)
+        {
+            return ServerStartupOrchestrator.CheckOwnCertificatesAsync(application, ct);
+        }
 
+        /// <inheritdoc/>
+        ServerBase IServerStartupHost.CreateServer(
+            IApplicationInstance application,
+            ApplicationConfiguration configuration,
+            CancellationToken ct)
+        {
             m_server = new LdsServer(m_telemetry, m_store);
 
             if (m_transportBindings != null)
@@ -144,22 +156,37 @@ namespace Opc.Ua.Lds.Server.Hosting
             }
 
             m_server.RegistrationStore.StartPruneTimer();
+            return m_server;
+        }
 
-            await m_application.StartAsync(m_server, stoppingToken).ConfigureAwait(false);
+        /// <inheritdoc/>
+        ValueTask IServerStartupHost.OnServerStartedAsync(CancellationToken ct)
+        {
+            return default;
+        }
 
-            foreach (string url in urls)
-            {
-                m_logger.OpcUaLdsListening(url);
-            }
+        /// <inheritdoc/>
+        IEnumerable<string> IServerStartupHost.GetListenEndpointUrls(ApplicationConfiguration configuration)
+        {
+            return m_options.EndpointUrls;
+        }
 
-            try
-            {
-                await Task.Delay(Timeout.Infinite, stoppingToken).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                // Expected on host shutdown.
-            }
+        /// <inheritdoc/>
+        void IServerStartupHost.LogListening(string endpointUrl)
+        {
+            m_logger.OpcUaLdsListening(endpointUrl);
+        }
+
+        /// <inheritdoc/>
+        void IServerStartupHost.LogStopping()
+        {
+            m_logger.StoppingOpcUaLds();
+        }
+
+        /// <inheritdoc/>
+        void IServerStartupHost.LogStopFailed(Exception exception)
+        {
+            m_logger.ErrorWhileStoppingOpcUaLds(exception);
         }
 
         /// <summary>
@@ -168,44 +195,26 @@ namespace Opc.Ua.Lds.Server.Hosting
         internal static string GetRegistrationStorePath(LdsServerOptions options)
         {
             string path = string.IsNullOrEmpty(options.RegistrationStorePath)
-                ? Path.Combine(GetPkiRoot(options, logger: null), "registrations.json")
+                ? Path.Combine(GetIdentity(options, logger: null).PkiRoot, "registrations.json")
                 : options.RegistrationStorePath;
             return Utils.ReplaceSpecialFolderNames(path) ?? path;
         }
 
-        private static string GetApplicationName(LdsServerOptions options)
+        private static HostedApplicationIdentity GetIdentity(LdsServerOptions options, ILogger? logger)
         {
-            return string.IsNullOrEmpty(options.ApplicationName) ? "LdsServer" : options.ApplicationName;
-        }
-
-        private static string GetPkiRoot(LdsServerOptions options, ILogger? logger)
-        {
-            return string.IsNullOrEmpty(options.PkiRoot)
-                ? DefaultPkiRoot.Get(GetApplicationName(options), logger)
-                : options.PkiRoot;
+            return new HostedApplicationIdentity(
+                options.ApplicationName,
+                "LdsServer",
+                options.PkiRoot,
+                options.SubjectName,
+                logger);
         }
 
         public override async Task StopAsync(CancellationToken cancellationToken)
         {
             await base.StopAsync(cancellationToken).ConfigureAwait(false);
 
-            if (m_application != null)
-            {
-                m_logger.StoppingOpcUaLds();
-                try
-                {
-                    await m_application.StopAsync(cancellationToken).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    m_logger.ErrorWhileStoppingOpcUaLds(ex);
-                }
-                finally
-                {
-                    await m_application.DisposeAsync().ConfigureAwait(false);
-                    m_application = null;
-                }
-            }
+            await m_orchestrator.StopAsync(cancellationToken).ConfigureAwait(false);
         }
 
         public override void Dispose()
