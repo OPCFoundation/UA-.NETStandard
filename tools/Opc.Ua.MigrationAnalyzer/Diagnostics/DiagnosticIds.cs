@@ -30,6 +30,19 @@ namespace Opc.Ua.MigrationAnalyzer.Diagnostics
         public const string Category = "Migration";
 
         /// <summary>
+        /// Obsolete address space helper of <c>AsyncCustomNodeManager</c>. Also the
+        /// DiagnosticId of the <c>[Obsolete]</c> attributes on those helpers, which the
+        /// compiler reports on .NET 5 and later; the analyzer reports it on .NET Framework.
+        /// </summary>
+        public const string UA0032 = "UA0032";
+
+        /// <summary>Override of a removed address space activation virtual.</summary>
+        public const string UA0033 = "UA0033";
+
+        /// <summary>Call of a removed address space helper that has no obsolete forwarder.</summary>
+        public const string UA0034 = "UA0034";
+
+        /// <summary>
         /// Base URL for per-rule help. Each rule appends its own ID.
         /// Points at the migration guide, whose 2.0 to 2.1 section lists the
         /// removed APIs and their replacements.

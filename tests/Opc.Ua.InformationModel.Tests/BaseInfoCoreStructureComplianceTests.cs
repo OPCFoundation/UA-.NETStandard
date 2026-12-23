@@ -173,7 +173,6 @@ namespace Opc.Ua.InformationModel.Tests
 
         [Test]
         [Property("Compliance", "Base Info Core Structure | 004")]
-        [Ignore("Server defect: Server.LocalTime.Offset is always 0 instead of the offset of the server time zone.")]
         public async Task LocalTimeMatchesTimeZoneOfServerAsync()
         {
             // The server runs in-process, so its time zone is the local time zone
@@ -190,6 +189,39 @@ namespace Opc.Ua.InformationModel.Tests
             DateTime local = utc.AddMinutes(localTime.Offset);
             DateTime expected = TimeZoneInfo.ConvertTimeFromUtc(utc, TimeZoneInfo.Local);
             Assert.That(local, Is.EqualTo(expected).Within(TimeSpan.FromSeconds(1)));
+        }
+
+        [Test]
+        public void LocalTimeIsSampledForMonitoredItems()
+        {
+            // No one reports a daylight saving change, so subscribers only see it when
+            // the server samples the property.
+            PropertyState<TimeZoneDataType>? localTime = ReferenceServer.CurrentInstance.ServerObject.LocalTime;
+            Assert.That(localTime, Is.Not.Null);
+            Assert.That(localTime!.ValueSource.ReportsChanges, Is.False);
+        }
+
+        [Test]
+        public async Task DecimalVariableAcceptsItsOwnValueAsync()
+        {
+            NodeId node = ToNodeId(new ExpandedNodeId("Scalar_Static_Decimal", Quickstarts.ReferenceServer.Namespaces.ReferenceServer));
+            DataValue before = await ReadAsync(node).ConfigureAwait(false);
+            Assert.That(StatusCode.IsGood(before.StatusCode), Is.True, $"Read: {before.StatusCode}");
+
+            WriteResponse response = await Session.WriteAsync(null,
+                new WriteValue[]
+                {
+                    new()
+                    {
+                        NodeId = node,
+                        AttributeId = Attributes.Value,
+                        Value = new DataValue(before.WrappedValue)
+                    }
+                }.ToArrayOf(), CancellationToken.None).ConfigureAwait(false);
+            Assert.That(response.Results[0], Is.EqualTo(StatusCodes.Good));
+
+            DataValue after = await ReadAsync(node).ConfigureAwait(false);
+            Assert.That(after.WrappedValue, Is.EqualTo(before.WrappedValue));
         }
 
         [Test]
@@ -779,7 +811,6 @@ namespace Opc.Ua.InformationModel.Tests
 
         [Test]
         [Property("Compliance", "Address Space Base | 003")]
-        [Ignore("Server defect: Scalar_Static_Decimal has DataType i=17861 (DecimalDataType), which the 1.05 NodeSet does not define.")]
         public async Task VariablesUseValidDataTypesAsync()
         {
             List<ReferenceDescription> instances = await GetInstancesAsync().ConfigureAwait(false);
@@ -1144,13 +1175,19 @@ namespace Opc.Ua.InformationModel.Tests
             m_modellingRules = result;
             return result;
         }
+
+        /// <summary>
+        /// Returns the subtypes of Structure that are described by a StructureDefinition.
+        /// Subtypes of OptionSet have an EnumDefinition instead (Part 3 5.8.3).
+        /// </summary>
         private async Task<List<(NodeId Id, NodeId Supertype, StructureDefinition? Definition, bool IsAbstract)>>
             GetStructuresAsync()
         {
             Dictionary<NodeId, NodeId> supertypes = await GetSupertypesAsync().ConfigureAwait(false);
             var structures = supertypes.Keys
                 .Where(t => t != DataTypeIds.Structure && t != DataTypeIds.Union &&
-                    IsSubtypeOf(t, DataTypeIds.Structure, supertypes))
+                    IsSubtypeOf(t, DataTypeIds.Structure, supertypes) &&
+                    (t == DataTypeIds.OptionSet || !IsSubtypeOf(t, DataTypeIds.OptionSet, supertypes)))
                 .ToList();
             var result = new List<(NodeId, NodeId, StructureDefinition?, bool)>();
             for (int offset = 0; offset < structures.Count; offset += 500)

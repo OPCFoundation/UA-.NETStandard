@@ -241,16 +241,16 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 if (registerBeforeShutdown)
                 {
-                    await harness.Manager.AddPredefinedNodeAsync(node, token);
+                    await harness.Manager.AddressSpace.AddNodeAsync(node, token);
                 }
                 entered.TrySetResult(true);
                 await release.Task.ConfigureAwait(false);
                 if (!registerBeforeShutdown)
                 {
-                    await harness.Manager.AddPredefinedNodeAsync(node, token);
+                    await harness.Manager.AddressSpace.AddNodeAsync(node, token);
                 }
                 Assert.That(harness.Manager.FindPredefinedNode<BaseObjectState>(node.NodeId), Is.SameAs(node));
-                Assert.That(await harness.Manager.DeleteNodeAsync(harness.Manager.SystemContext, node.NodeId, token),
+                Assert.That(await harness.Manager.AddressSpace.RemoveNodeAsync(node.NodeId, token),
                     Is.True);
                 Assert.That(harness.Manager.FindPredefinedNode<BaseObjectState>(node.NodeId), Is.Null);
                 return 42;

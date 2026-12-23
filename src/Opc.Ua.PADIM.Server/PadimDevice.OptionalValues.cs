@@ -70,7 +70,7 @@ namespace Opc.Ua.PADIM.Server
                 try
                 {
                     binding = BindValue(variable, key, provider);
-                    await Manager.AddPredefinedNodeAsync(State, ct).ConfigureAwait(false);
+                    await Manager.AddressSpace.AddNodeAsync(State, ct).ConfigureAwait(false);
                 }
                 catch (Exception failure)
                 {
@@ -88,7 +88,7 @@ namespace Opc.Ua.PADIM.Server
                     parent.RemoveChild(variable);
                     try
                     {
-                        await Manager.DeleteNodeAsync(Context, variable.NodeId, CancellationToken.None)
+                        await Manager.AddressSpace.RemoveNodeAsync(variable.NodeId, CancellationToken.None)
                             .ConfigureAwait(false);
                     }
                     catch (Exception cleanupFailure)

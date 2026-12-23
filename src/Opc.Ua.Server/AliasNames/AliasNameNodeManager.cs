@@ -110,9 +110,21 @@ namespace Opc.Ua.Server.AliasNames
         public AliasNameNodeManagerOptions Options { get; }
 
         /// <inheritdoc/>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+        {
+            base.DefineAddressSpace(definition);
+            definition.Configure(MaterializeStoreAsync);
+            definition.OnActivated((_, _) =>
+            {
+                Store.Changed += OnStoreChanged;
+                m_aliasRefresh?.RequestRefresh();
+                return default;
+            });
+        }
+
+        private async ValueTask MaterializeStoreAsync(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
         {
             if (Options.RegisterWithServerRegistry)
             {
@@ -129,24 +141,19 @@ namespace Opc.Ua.Server.AliasNames
                     ValidateRegistryRegistration(registry, Store, replacesRegistration);
                 }
             }
-            await base.CreateAddressSpaceAsync(externalReferences, cancellationToken)
-                .ConfigureAwait(false);
 
             var created = new List<NodeState>();
             var visited = new HashSet<NodeId>();
 
             await m_materializer.MaterializeStoreAsync(
                 Store,
-                externalReferences,
+                activation.ExternalReferences,
                 created,
                 visited,
                 Options.MaterializeAliasNodes,
                 cancellationToken).ConfigureAwait(false);
 
             m_aliasLogger.MaterializedAliasNameNodes(created.Count);
-
-            Store.Changed += OnStoreChanged;
-            m_aliasRefresh?.RequestRefresh();
         }
 
         /// <inheritdoc/>
@@ -340,14 +347,14 @@ namespace Opc.Ua.Server.AliasNames
         ValueTask IAliasNameMaterializerHost.RegisterNodeAsync(
             NodeState node, CancellationToken cancellationToken)
         {
-            return AddPredefinedNodeAsync(node, cancellationToken);
+            return new ValueTask(AddressSpace.AddNodeAsync(node, cancellationToken).AsTask());
         }
 
         async ValueTask IAliasNameMaterializerHost.RemoveNodeAsync(
             NodeId nodeId,
             CancellationToken cancellationToken)
         {
-            await DeleteNodeAsync(SystemContext, nodeId, cancellationToken)
+            await AddressSpace.RemoveNodeAsync(nodeId, cancellationToken)
                 .ConfigureAwait(false);
         }
 

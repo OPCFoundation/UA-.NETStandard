@@ -11,10 +11,18 @@ namespace Opc.Ua
         /// Returns the TimeZone information for the current local time.
         /// </summary>
         /// <returns>The TimeZone information for the current local time.</returns>
-        public static TimeZoneDataType Local => new()
+        public static TimeZoneDataType Local
         {
-            Offset = (short)TimeZoneInfo.Local.GetUtcOffset(DateTime.Now).TotalMinutes,
-            DaylightSavingInOffset = true
-        };
+            get
+            {
+                DateTime nowUtc = DateTime.UtcNow;
+                TimeZoneInfo timeZone = TimeZoneInfo.Local;
+                return new TimeZoneDataType
+                {
+                    Offset = (short)timeZone.GetUtcOffset(nowUtc).TotalMinutes,
+                    DaylightSavingInOffset = timeZone.IsDaylightSavingTime(nowUtc)
+                };
+            }
+        }
     }
 }

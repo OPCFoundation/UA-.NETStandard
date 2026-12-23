@@ -329,7 +329,7 @@ namespace Opc.Ua.Di.Tests
             /// <summary>
             /// Indexes a test node in this manager.
             /// </summary>
-            public ValueTask AddForTestAsync(NodeState node) => AddPredefinedNodeAsync(node);
+            public ValueTask<NodeState> AddForTestAsync(NodeState node) => AddressSpace.AddNodeAsync(node);
         }
 
         /// <summary>

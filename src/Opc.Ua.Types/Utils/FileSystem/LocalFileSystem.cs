@@ -41,8 +41,9 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public Stream OpenWrite(string path)
         {
+            // the directory is empty for a file name in the current directory.
             string? directoryName = Path.GetDirectoryName(path);
-            if (directoryName != null && !Directory.Exists(directoryName))
+            if (!string.IsNullOrEmpty(directoryName) && !Directory.Exists(directoryName))
             {
                 Directory.CreateDirectory(directoryName);
             }
@@ -73,7 +74,7 @@ namespace Opc.Ua
         public void Replace(string sourcePath, string destinationPath)
         {
             string? directoryName = Path.GetDirectoryName(destinationPath);
-            if (directoryName != null && !Directory.Exists(directoryName))
+            if (!string.IsNullOrEmpty(directoryName) && !Directory.Exists(directoryName))
             {
                 Directory.CreateDirectory(directoryName);
             }

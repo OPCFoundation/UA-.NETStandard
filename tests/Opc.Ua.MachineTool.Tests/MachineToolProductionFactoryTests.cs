@@ -302,7 +302,7 @@ namespace Opc.Ua.MachineTool.Tests
                 NodeState definition = definitions[i];
                 if (fixture.Context.Manager.FindPredefinedNode(definition.NodeId) == null)
                 {
-                    await fixture.Context.Manager.AddPredefinedNodeAsync(definition).ConfigureAwait(false);
+                    await fixture.Context.Manager.AddressSpace.AddNodeAsync(definition).ConfigureAwait(false);
                 }
             }
         }

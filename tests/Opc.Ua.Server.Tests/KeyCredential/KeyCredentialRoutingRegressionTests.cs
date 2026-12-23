@@ -74,7 +74,7 @@ namespace Opc.Ua.Server.Tests.KeyCredential
                 DisplayName = LocalizedText.From(BrowseNames.KeyCredentialConfiguration),
                 TypeDefinitionId = ObjectTypeIds.KeyCredentialConfigurationFolderType
             };
-            await m_manager.AddPredefinedNodeAsync(m_folder).ConfigureAwait(false);
+            await m_manager.AddressSpace.AddNodeAsync(m_folder).ConfigureAwait(false);
             m_store = new InMemoryKeyCredentialStore();
         }
 
@@ -328,13 +328,12 @@ namespace Opc.Ua.Server.Tests.KeyCredential
                 DisplayName = LocalizedText.From("CustomCredentials"),
                 TypeDefinitionId = ObjectTypeIds.KeyCredentialConfigurationFolderType
             };
-            await m_customManager.AddPredefinedNodeAsync(m_folder).ConfigureAwait(false);
+            await m_customManager.AddressSpace.AddNodeAsync(m_folder).ConfigureAwait(false);
             await subject.BindAsync(
                 m_folder,
                 m_customManager.SystemContext,
-                m_customManager.AddPredefinedNodeAsync,
-                async (node, ct) => await m_customManager.DeleteNodeAsync(
-                    m_customManager.SystemContext, node.NodeId, ct).ConfigureAwait(false))
+                async (node, ct) => await m_customManager.AddressSpace.AddNodeAsync(node, ct).ConfigureAwait(false),
+                async (node, ct) => await m_customManager.AddressSpace.RemoveNodeAsync(node.NodeId, ct).ConfigureAwait(false))
                 .ConfigureAwait(false);
             return m_customManager;
         }

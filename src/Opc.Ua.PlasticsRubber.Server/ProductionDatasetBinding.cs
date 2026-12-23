@@ -89,7 +89,7 @@ namespace Opc.Ua.PlasticsRubber.Server
             try
             {
                 binding.SelectMembers();
-                await owner.AddPredefinedNodeAsync(node, cancellationToken).ConfigureAwait(false);
+                await owner.AddressSpace.AddNodeAsync(node, cancellationToken).ConfigureAwait(false);
                 binding.BindStatus(node.ActiveProductionDatasetStatus!, StorageEnumeration.PRODUCTION);
                 if (node.ProductionDatasetInPreparationStatus != null)
                 {
@@ -546,7 +546,7 @@ namespace Opc.Ua.PlasticsRubber.Server
                 {
                     try
                     {
-                        await m_owner.DeleteNodeAsync(m_owner.SystemContext, typeId, CancellationToken.None)
+                        await m_owner.AddressSpace.RemoveNodeAsync(typeId, CancellationToken.None)
                             .ConfigureAwait(false);
                     }
                     catch (Exception exception)

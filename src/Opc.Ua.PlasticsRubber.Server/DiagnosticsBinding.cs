@@ -192,7 +192,7 @@ namespace Opc.Ua.PlasticsRubber.Server
             {
                 try
                 {
-                    await m_owner.DeleteNodeAsync(m_owner.SystemContext, typeId, CancellationToken.None)
+                    await m_owner.AddressSpace.RemoveNodeAsync(typeId, CancellationToken.None)
                         .ConfigureAwait(false);
                 }
                 catch (Exception failure)
@@ -289,7 +289,7 @@ namespace Opc.Ua.PlasticsRubber.Server
                 throw Error("The concrete diagnostics event identity is already owned.");
             }
             m_eventTypes.Add(type.NodeId);
-            await m_owner.AddPredefinedNodeAsync(type, ct).ConfigureAwait(false);
+            await m_owner.AddressSpace.AddNodeAsync(type, ct).ConfigureAwait(false);
             return type.NodeId;
         }
 

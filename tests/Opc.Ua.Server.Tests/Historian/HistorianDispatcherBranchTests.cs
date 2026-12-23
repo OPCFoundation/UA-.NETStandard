@@ -233,6 +233,35 @@ namespace Opc.Ua.Server.Tests.Historian
             Assert.That(await ReadRawCountAsync(h, node, nodeId).ConfigureAwait(false), Is.EqualTo(4));
         }
 
+        /// <summary>
+        /// Verifies that a raw or modified deletion that finds nothing in the
+        /// range reports BadNoData (Part 11 6.9.5.2 and 6.9.5.3).
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task DispatchDeleteRawOfEmptyRangeReturnsBadNoDataAsync(bool isDeleteModified)
+        {
+            HarnessFixture h = CreateHarness();
+            NodeId nodeId = h.SeedSamples(5);
+            BaseDataVariableState node = CreateVariable(nodeId);
+
+            var details = new DeleteRawModifiedDetails
+            {
+                NodeId = nodeId,
+                StartTime = HarnessFixture.BaseTime.AddHours(1),
+                EndTime = HarnessFixture.BaseTime.AddHours(2),
+                IsDeleteModified = isDeleteModified
+            };
+
+            var result = new HistoryUpdateResult();
+            ServiceResult error = await HistorianDispatcher.DispatchDeleteRawAsync(
+                h.SystemContext, h.Provider, node, details, result, CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadNoData));
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadNoData));
+            Assert.That(await ReadRawCountAsync(h, node, nodeId).ConfigureAwait(false), Is.EqualTo(5));
+        }
+
         private static async Task<int> ReadRawCountAsync(
             HarnessFixture h,
             BaseDataVariableState node,
@@ -1549,7 +1578,7 @@ namespace Opc.Ua.Server.Tests.Historian
         /// Verifies that releasing an empty continuation returns BadContinuationPointInvalid.
         /// </summary>
         [Test]
-        public void ReleaseContinuationPointWithEmptyContinuationReturnsBadContinuationPointInvalid()
+        public async Task ReleaseContinuationPointWithEmptyContinuationReturnsBadContinuationPointInvalidAsync()
         {
             HarnessFixture h = CreateHarness();
             var nodeToRead = new HistoryReadValueId
@@ -1557,8 +1586,8 @@ namespace Opc.Ua.Server.Tests.Historian
                 ContinuationPoint = ByteString.Empty
             };
 
-            ServiceResult error = HistorianDispatcher.ReleaseContinuationPoint(
-                h.SystemContext, nodeToRead);
+            ServiceResult error = await HistorianDispatcher.ReleaseContinuationPointAsync(
+                h.SystemContext, nodeToRead).ConfigureAwait(false);
 
             Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadContinuationPointInvalid));
         }
@@ -1567,7 +1596,7 @@ namespace Opc.Ua.Server.Tests.Historian
         /// Verifies that releasing an unknown continuation returns BadContinuationPointInvalid.
         /// </summary>
         [Test]
-        public void ReleaseContinuationPointWithUnknownContinuationReturnsBadContinuationPointInvalid()
+        public async Task ReleaseContinuationPointWithUnknownContinuationReturnsBadContinuationPointInvalidAsync()
         {
             HarnessFixture h = CreateHarness();
             var randomCp = new ByteString(Guid.NewGuid().ToByteArray());
@@ -1576,8 +1605,8 @@ namespace Opc.Ua.Server.Tests.Historian
                 ContinuationPoint = randomCp
             };
 
-            ServiceResult error = HistorianDispatcher.ReleaseContinuationPoint(
-                h.SystemContext, nodeToRead);
+            ServiceResult error = await HistorianDispatcher.ReleaseContinuationPointAsync(
+                h.SystemContext, nodeToRead).ConfigureAwait(false);
 
             Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadContinuationPointInvalid));
         }

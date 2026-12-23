@@ -210,7 +210,7 @@ namespace Opc.Ua.Recycling
                 identity.SerialNumber!.Value = m_options.LineId + "-" + name;
                 identity.AddProductInstanceUri(context.Context, value => value.Value = AssetUri(name));
                 part.AddChild(identity);
-                await context.Manager.AddPredefinedNodeAsync(identity, cancellationToken).ConfigureAwait(false);
+                await context.Manager.AddressSpace.AddNodeAsync(identity, cancellationToken).ConfigureAwait(false);
             }
             await RegisterAssetAsync(part, cancellationToken).ConfigureAwait(false);
             Protect(part);

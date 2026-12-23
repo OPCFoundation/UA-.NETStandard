@@ -32,7 +32,7 @@ namespace Opc.Ua.Server
         IDisposable,
         IAsyncDisposable,
         ILocalAddressSpaceSource,
-        IPredefinedNodeSubtypeReplacer,
+        IAddressSpaceEditorProvider,
         INodeManagerMonitoredItemSource,
         INodeValuePublication,
         INodeManagerOverrideBrowseCapability
@@ -152,21 +152,12 @@ namespace Opc.Ua.Server
             // never has to repeat this assignment.
             SystemContext.NodeIdFactory = this;
 
-            // add the uris to the server's namespace table and cache the indexes.
-            ushort[] namespaceIndexes = [];
-            if (namespaceUris != null)
-            {
-                namespaceIndexes = new ushort[namespaceUris.Length];
-
-                for (int ii = 0; ii < namespaceUris.Length; ii++)
-                {
-                    namespaceIndexes[ii] = Server.NamespaceUris.GetIndexOrAppend(namespaceUris[ii]);
-                }
-            }
-
-            // add the table of namespaces that are used by the NodeManager.
+            // the namespaces the manager owns; BindNamespaces is the one place that adds
+            // them to the server's namespace table (here, because routing and the NodeId
+            // factory need the indexes before activation, and again at activation).
             m_namespaceUris = namespaceUris;
-            m_namespaceIndexes = namespaceIndexes;
+            m_namespaceIndexes = [];
+            BindNamespaces();
 
             // nodes created at runtime get a deterministic NodeId derived
             // from their browse path unless a sub-class picks another rule.
@@ -729,12 +720,6 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        public void AddNode(NodeState node)
-        {
-            AddPredefinedNodeSynchronously(node);
-        }
-
-        /// <inheritdoc/>
         public void AddRootNotifier(NodeState notifier)
         {
             AddRootNotifierSynchronously(notifier);
@@ -766,94 +751,6 @@ namespace Opc.Ua.Server
                 throw new ArgumentNullException(nameof(notifier));
             }
             return AddRootNotifierAsync(notifier, cancellationToken);
-        }
-
-        /// <summary>
-        /// Adds a reference from an externally owned node to an indexed node owned by this manager.
-        /// </summary>
-        /// <remarks>
-        /// The reciprocal reference is added to <paramref name="target"/>. During lifecycle
-        /// preparation the external reference is staged until publication and discarded if
-        /// the target is deleted or replaced. For a published manager it is added through the
-        /// master node manager. Finish changes to a prepared candidate before starting its commit.
-        /// Published in-memory source owners receive the reference. A supported source owner added by
-        /// a later lifecycle publication receives the recorded reference when publication succeeds.
-        /// If any source has an opaque handle, the existing first-owner route is used; changes made
-        /// by an opaque source before it throws cannot be rolled back reliably. An in-memory source
-        /// callback can retire its node manager, but retirement completes after the callback returns.
-        /// Deleting the target through this manager removes the reference. If the operation throws,
-        /// delete the target to discard any partial registration.
-        /// </remarks>
-        /// <param name="target">The indexed node owned by this manager.</param>
-        /// <param name="sourceId">The identifier of the external source node.</param>
-        /// <param name="referenceTypeId">The reference type from the source to the target.</param>
-        /// <param name="isInverse">Whether the reference from the source is inverse.</param>
-        /// <param name="cancellationToken">The cancellation token.</param>
-        /// <exception cref="ArgumentNullException"><paramref name="target"/> is null.</exception>
-        /// <exception cref="ArgumentException">
-        /// The target is not the indexed node owned by this manager, the source is owned by this
-        /// manager, or a reference identifier is null.
-        /// </exception>
-        /// <exception cref="ServiceResultException">
-        /// The external source is not available in a published address space.
-        /// </exception>
-        /// <exception cref="InvalidOperationException">
-        /// The manager is detached, the target or source owner retires, the source is replaced or does not
-        /// retain the reference, or the operation is called from a deletion callback while another
-        /// address-space change is in progress.
-        /// </exception>
-        public ValueTask AddExternalReferenceAsync(
-            NodeState target,
-            NodeId sourceId,
-            NodeId referenceTypeId,
-            bool isInverse,
-            CancellationToken cancellationToken = default)
-        {
-            return AddReferenceFromNodeCoreAsync(
-                target, sourceId, referenceTypeId, isInverse, requireExternalSource: true, cancellationToken);
-        }
-
-        /// <summary>
-        /// Adds a reference from a local or external source to an indexed node owned by this manager.
-        /// </summary>
-        /// <remarks>
-        /// The reciprocal reference is added to <paramref name="target"/>. During lifecycle
-        /// preparation the source reference is staged until publication and discarded if
-        /// the target is deleted or replaced. Finish changes to a prepared candidate before
-        /// starting its commit. Published in-memory source owners receive the reference. A supported
-        /// source owner added by a later lifecycle publication receives the recorded reference when
-        /// publication succeeds. If any source has an opaque handle, the existing first-owner route
-        /// is used; changes made by an opaque source before it throws cannot be rolled back reliably.
-        /// An in-memory source callback can retire its node manager, but retirement completes after
-        /// the callback returns. If the operation throws, delete the target to discard any partial
-        /// registration.
-        /// </remarks>
-        /// <param name="target">The indexed node owned by this manager.</param>
-        /// <param name="sourceId">The identifier of the source node.</param>
-        /// <param name="referenceTypeId">The reference type from the source to the target.</param>
-        /// <param name="isInverse">Whether the reference from the source is inverse.</param>
-        /// <param name="cancellationToken">The cancellation token.</param>
-        /// <exception cref="ArgumentNullException"><paramref name="target"/> is null.</exception>
-        /// <exception cref="ArgumentException">
-        /// The target is not the indexed node owned by this manager, or a reference identifier is null.
-        /// </exception>
-        /// <exception cref="ServiceResultException">
-        /// The source is not available in a published address space.
-        /// </exception>
-        /// <exception cref="InvalidOperationException">
-        /// The manager is detached, the target or source owner retires, the source is replaced or does not
-        /// retain the reference, or the operation is called from a deletion callback while another
-        /// address-space change is in progress.
-        /// </exception>
-        public ValueTask AddReferenceFromNodeAsync(
-            NodeState target,
-            NodeId sourceId,
-            NodeId referenceTypeId,
-            bool isInverse,
-            CancellationToken cancellationToken = default)
-        {
-            return AddReferenceFromNodeCoreAsync(
-                target, sourceId, referenceTypeId, isInverse, requireExternalSource: false, cancellationToken);
         }
 
         private async ValueTask AddReferenceFromNodeCoreAsync(
@@ -1011,7 +908,9 @@ namespace Opc.Ua.Server
             var addressSpace = new PredefinedNodesAddressSpace(
                 SystemContext,
                 PredefinedNodes,
-                (node, cancellationToken) => AddPredefinedNodeAsync(SystemContext, node, PredefinedNodeRegistration.FromAddressSpace, cancellationToken),
+                async (node, cancellationToken) => await RegisterSubtreeAsync(
+                    SystemContext, node, PredefinedNodeRegistration.FromAddressSpace, cancellationToken)
+                    .ConfigureAwait(false),
                 DeleteNodeFromLocalAddressSpaceAsync);
             return Interlocked.CompareExchange(ref m_localAddressSpace, addressSpace, null) ?? addressSpace;
         }
@@ -1877,46 +1776,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Sets the namespaces supported by the NodeManager.
-        /// </summary>
-        /// <param name="namespaceUris">The namespace uris.</param>
-        protected void SetNamespaces(params string[] namespaceUris)
-        {
-            // add the uris to the server's namespace table and cache the indexes.
-            ushort[] namespaceIndexes = new ushort[namespaceUris.Length];
-
-            for (int ii = 0; ii < namespaceUris.Length; ii++)
-            {
-                namespaceIndexes[ii] = Server.NamespaceUris.GetIndexOrAppend(namespaceUris[ii]);
-            }
-
-            // create the immutable table of namespaces that are used by the NodeManager.
-            ushort previousDefault = DefaultNamespaceIndex;
-            m_namespaceUris = namespaceUris;
-            m_namespaceIndexes = namespaceIndexes;
-            RebaseNodeIdFactory(previousDefault);
-        }
-
-        /// <summary>
-        /// Sets the namespace indexes supported by the NodeManager.
-        /// </summary>
-        protected void SetNamespaceIndexes(ushort[] namespaceIndexes)
-        {
-            string[] namespaceUris = new string[namespaceIndexes.Length];
-
-            for (int ii = 0; ii < namespaceIndexes.Length; ii++)
-            {
-                namespaceUris[ii] = Server.NamespaceUris.GetString(namespaceIndexes[ii])!;
-            }
-
-            // create the immutable table of namespaces that are used by the NodeManager.
-            ushort previousDefault = DefaultNamespaceIndex;
-            m_namespaceUris = namespaceUris;
-            m_namespaceIndexes = namespaceIndexes;
-            RebaseNodeIdFactory(previousDefault);
-        }
-
-        /// <summary>
         /// Returns true if the namespace for the node id is one of the namespaces managed by the node manager.
         /// </summary>
         /// <remarks>
@@ -1972,166 +1831,6 @@ namespace Opc.Ua.Server
             }
 
             return null;
-        }
-
-        /// <summary>
-        /// Creates a new instance and assigns unique identifiers to all children.
-        /// </summary>
-        /// <param name="context">The operation context.</param>
-        /// <param name="parentId">An optional parent identifier.</param>
-        /// <param name="referenceTypeId">The reference type from the parent.</param>
-        /// <param name="browseName">The browse name.</param>
-        /// <param name="instance">The instance to create.</param>
-        /// <param name="cancellationToken">The cancellation token.</param>
-        /// <returns>The new node id.</returns>
-        /// <exception cref="ServiceResultException"></exception>
-        public async ValueTask<NodeId> CreateNodeAsync(
-            ServerSystemContext context,
-            NodeId parentId,
-            NodeId referenceTypeId,
-            QualifiedName browseName,
-            BaseInstanceState instance,
-            CancellationToken cancellationToken = default)
-        {
-            ServerSystemContext contextToUse = SystemContext.Copy(context);
-
-            instance.ReferenceTypeId = referenceTypeId;
-
-            if (!parentId.IsNull)
-            {
-                if (!PredefinedNodes.TryGetValue(parentId, out NodeState? parent))
-                {
-                    throw ServiceResultException.Create(
-                        StatusCodes.BadNodeIdUnknown,
-                        "Cannot find parent with id: {0}",
-                        parentId);
-                }
-
-                parent.AddChild(instance);
-            }
-
-            instance.Create(contextToUse, default, browseName, default, true);
-            await AddPredefinedNodeAsync(contextToUse, instance, PredefinedNodeRegistration.TopLevel, cancellationToken).ConfigureAwait(false);
-
-            // Refresh the parent's cached component view so a Browse issued
-            // after this runtime add reflects the new child.
-            await RefreshParentComponentCacheAsync(parentId, cancellationToken).ConfigureAwait(false);
-
-            NodeId resultId = instance.NodeId;
-
-            if (ModelChangeEmissionEnabled)
-            {
-                ModelChangeAggregator.RecordNodeAdded(resultId, instance.TypeDefinitionId);
-                if (!parentId.IsNull)
-                {
-                    ModelChangeAggregator.RecordReferenceAdded(parentId);
-                }
-                EmitModelChange(contextToUse);
-            }
-
-            return resultId;
-        }
-
-        /// <summary>
-        /// Adds an instance and its children to the NodeManager address space.
-        /// </summary>
-        /// <remarks>
-        /// Assigns NodeIds if needed, updates reference targets, and completes
-        /// the create lifecycle before indexing the subtree.
-        /// </remarks>
-        /// <param name="context">The operation context.</param>
-        /// <param name="parentId">An optional parent identifier.</param>
-        /// <param name="instance">The instance to create.</param>
-        /// <param name="cancellationToken">The cancellation token.</param>
-        /// <returns>The node id of the Node that was added.</returns>
-        /// <exception cref="ServiceResultException"></exception>
-        public async ValueTask<NodeId> AddNodeAsync(
-            ServerSystemContext context,
-            NodeId parentId,
-            BaseInstanceState instance,
-            CancellationToken cancellationToken = default)
-        {
-            ServerSystemContext contextToUse = SystemContext.Copy(context);
-
-            if (!parentId.IsNull)
-            {
-                if (!PredefinedNodes.TryGetValue(parentId, out NodeState? parent))
-                {
-                    throw ServiceResultException.Create(
-                        StatusCodes.BadNodeIdUnknown,
-                        "Cannot find parent with id: {0}",
-                        parentId);
-                }
-
-                parent.AddChild(instance);
-            }
-
-            var mappingTable = new Dictionary<NodeId, NodeId>();
-            instance.AssignNodeIds(context, mappingTable);
-            instance.UpdateReferenceTargets(context, mappingTable);
-
-            await AddPredefinedNodeAsync(contextToUse, instance, PredefinedNodeRegistration.TopLevel, cancellationToken).ConfigureAwait(false);
-
-            // Refresh the parent's cached component view so a Browse issued
-            // after this runtime add reflects the new child.
-            await RefreshParentComponentCacheAsync(parentId, cancellationToken).ConfigureAwait(false);
-
-            NodeId resultId = instance.NodeId;
-
-            if (ModelChangeEmissionEnabled)
-            {
-                ModelChangeAggregator.RecordNodeAdded(resultId, instance.TypeDefinitionId);
-                if (!parentId.IsNull)
-                {
-                    ModelChangeAggregator.RecordReferenceAdded(parentId);
-                }
-                EmitModelChange(contextToUse);
-            }
-
-            return resultId;
-        }
-
-        /// <summary>
-        /// Adds an already-constructed node subtree (a "predefined" subtree)
-        /// to this manager's address space while preserving the caller-supplied
-        /// NodeIds.
-        /// </summary>
-        /// <remarks>
-        /// <para>
-        /// Use this when a node is materialized dynamically at runtime and the
-        /// caller has already allocated NodeIds for the root and every child
-        /// (e.g. via <see cref="IRoleManager.AddRole"/>). Unlike the
-        /// <see cref="AddNodeAsync(ServerSystemContext, NodeId, BaseInstanceState, CancellationToken)"/>
-        /// overload, this method does <strong>not</strong>
-        /// run <c>AssignNodeIds</c> — the NodeIds set on the instance and its
-        /// children are kept verbatim and used as PredefinedNodes keys.
-        /// </para>
-        /// <para>
-        /// Registration completes the create lifecycle for nodes which have
-        /// not already passed through
-        /// <see cref="NodeState.CreateAsPredefinedNode(ISystemContext)"/>.
-        /// </para>
-        /// <para>
-        /// The supplied <paramref name="node"/> should already be attached to
-        /// its parent (via <c>parent.AddChild</c>) when invoked, if a parent
-        /// linkage is required for browse references.
-        /// </para>
-        /// </remarks>
-        /// <param name="node">The pre-built node subtree to register.</param>
-        /// <param name="cancellationToken">The cancellation token.</param>
-        /// <exception cref="ArgumentNullException">
-        /// <paramref name="node"/> is null.
-        /// </exception>
-        public ValueTask AddPredefinedNodeAsync(
-            NodeState node,
-            CancellationToken cancellationToken = default)
-        {
-            if (node == null)
-            {
-                throw new ArgumentNullException(nameof(node));
-            }
-
-            return AddPredefinedNodeAsync(SystemContext, node, PredefinedNodeRegistration.TopLevel, cancellationToken);
         }
 
         /// <summary>
@@ -2306,13 +2005,13 @@ namespace Opc.Ua.Server
         /// <exception cref="ArgumentNullException">
         /// <paramref name="existingNode"/> or <paramref name="newInstance"/> is null.
         /// </exception>
-        public async ValueTask<BaseInstanceState> ReplacePredefinedInstanceSubtypeAsync(
+        private async ValueTask<BaseInstanceState> ReplaceInstanceCoreAsync(
             ISystemContext context,
             BaseInstanceState existingNode,
             BaseInstanceState newInstance,
-            IReadOnlyDictionary<QualifiedName, NodeId>? newChildNodeIds = null,
-            Action<BaseInstanceState>? onReplaced = null,
-            CancellationToken cancellationToken = default)
+            IReadOnlyDictionary<QualifiedName, NodeId>? newChildNodeIds,
+            Action<BaseInstanceState>? onReplaced,
+            CancellationToken cancellationToken)
         {
             if (existingNode == null)
             {
@@ -2339,16 +2038,29 @@ namespace Opc.Ua.Server
 
             // swap the subtree in the address-space index.
             var referencesToRemove = new List<LocalReference>();
-            await RemovePredefinedNodeAsync(context, existingNode, referencesToRemove, cancellationToken)
-                .ConfigureAwait(false);
+            using (new EditCallbackScope(s_editCallback.Value))
+            {
+                // unlike a plain removal, this one runs its callbacks while the edit gate
+                // is held: an edit they make must fail instead of waiting for the gate.
+                await RemovePredefinedNodeAsync(context, existingNode, referencesToRemove, cancellationToken)
+                    .ConfigureAwait(false);
+            }
 
             parent?.AddChild(newInstance);
 
-            await AddPredefinedNodeAsync(context, newInstance, PredefinedNodeRegistration.TopLevel, cancellationToken).ConfigureAwait(false);
+            if (await RegisterSubtreeAsync(context, newInstance, PredefinedNodeRegistration.TopLevel, cancellationToken)
+                .ConfigureAwait(false) is BaseInstanceState registered)
+            {
+                newInstance = registered;
+            }
 
-            onReplaced?.Invoke(newInstance);
+            if (onReplaced != null)
+            {
+                using var callbackScope = new EditCallbackScope(s_editCallback.Value);
+                onReplaced(newInstance);
+            }
 
-            if (ModelChangeEmissionEnabled)
+            if (!IsActivatingAddressSpace && ModelChangeEmissionEnabled)
             {
                 ModelChangeAggregator.RecordNodeDeleted(nodeId, oldTypeDefinition);
                 ModelChangeAggregator.RecordNodeAdded(newInstance.NodeId, newInstance.TypeDefinitionId);
@@ -2440,19 +2152,8 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Deletes a node and all of its children.
-        /// </summary>
-        public ValueTask<bool> DeleteNodeAsync(
-            ServerSystemContext context,
-            NodeId nodeId,
-            CancellationToken cancellationToken = default)
-        {
-            return DeleteNodeAsync(context, nodeId, emitModelChange: true, cancellationToken);
-        }
-
-        /// <summary>
-        /// Deletes a subtree with the normal reference, monitored-item and resource lifetime handling,
-        /// allowing its transaction to control automatic model-change emission for this call only.
+        /// Deletes a subtree with the normal reference, monitored-item and resource
+        /// lifetime handling (the core of <see cref="IAddressSpaceEditor.RemoveNodeAsync(NodeId, RemoveNodeOptions, CancellationToken)"/>).
         /// </summary>
         /// <param name="context">The operation's system context.</param>
         /// <param name="nodeId">The root to remove.</param>
@@ -2461,19 +2162,23 @@ namespace Opc.Ua.Server
         /// This does not modify the manager's policy or suppress deletion lifecycle callbacks.
         /// </param>
         /// <param name="cancellationToken">Cancels deletion.</param>
+        /// <param name="expected">
+        /// When set, the node is removed only while <paramref name="nodeId"/> indexes this instance.
+        /// </param>
         /// <returns>Whether the node existed and was removed.</returns>
-        public ValueTask<bool> DeleteNodeAsync(
+        private ValueTask<bool> DeleteSubtreeAsync(
             ServerSystemContext context,
             NodeId nodeId,
             bool emitModelChange,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            NodeState? expected = null)
         {
             return CompleteNodeDeletionAsync(
                 SystemContext.Copy(context),
                 nodeId,
                 deleteTargetReferences: true,
                 emitModelChange,
-                () => DeleteNodeCoreAsync(context, nodeId, notifyAddressSpace: true, cancellationToken));
+                () => DeleteNodeCoreAsync(context, nodeId, notifyAddressSpace: true, cancellationToken, expected));
         }
 
         /// <summary>
@@ -2528,7 +2233,8 @@ namespace Opc.Ua.Server
             ServerSystemContext context,
             NodeId nodeId,
             bool notifyAddressSpace,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            NodeState? expected = null)
         {
             ServerSystemContext contextToUse = SystemContext.Copy(context);
 
@@ -2536,7 +2242,11 @@ namespace Opc.Ua.Server
                 ? new List<LocalReference>()
                 : new UnannouncedRemovalReferences();
 
-            if (!PredefinedNodes.TryGetValue(nodeId, out NodeState? node))
+            // the lookup runs before the first await; RemovePredefinedNodeAsync removes
+            // the captured instance only, so a same-id replacement published while the
+            // removal awaits is never deleted.
+            if (!PredefinedNodes.TryGetValue(nodeId, out NodeState? node) ||
+                (expected != null && !ReferenceEquals(node, expected)))
             {
                 return false;
             }
@@ -2683,6 +2393,15 @@ namespace Opc.Ua.Server
                 instance.DisplayName = new LocalizedText(item.BrowseName.Name);
             }
 
+            // Serialize the NodeId and BrowseName checks and reservations with the
+            // address space editor, so an add waits for an editor edit in progress and
+            // sees its nodes. The gate is left before registration: instance hooks and
+            // the owning manager of a remote parent may await (another add, too). From
+            // there the reservations keep the identifiers and the BrowseName unique,
+            // registration refuses an identifier another node took, and a rollback,
+            // like a removal, is not gated.
+            using var editLease = new EditLease(await EnterEditAsync(cancellationToken).ConfigureAwait(false));
+
             // Resolve target NodeId: honour caller-supplied NodeId when present and
             // valid, otherwise allocate a fresh one from this manager's namespace.
             //
@@ -2798,8 +2517,9 @@ namespace Opc.Ua.Server
                 {
                     instance.AddReference(item.ReferenceTypeId, true, parentNodeId);
                 }
+                editLease.Dispose();
 
-                await AddPredefinedNodeAsync(
+                await RegisterSubtreeAsync(
                     systemContext,
                     instance,
                     PredefinedNodeRegistration.ForAddNodes(newNodeId),
@@ -4006,204 +3726,77 @@ namespace Opc.Ua.Server
         /// All NodeIds exposed by the node manager must be qualified by a namespace URI. This property
         /// returns the URIs used by the node manager. In this example all NodeIds use a single URI.
         /// </remarks>
-        /// <exception cref="ArgumentNullException"></exception>
+        /// <exception cref="ArgumentNullException">The value set is <c>null</c>.</exception>
         public virtual IEnumerable<string> NamespaceUris
         {
             get => m_namespaceUris!;
-            protected set
-            {
-                if (value == null)
-                {
-                    throw new ArgumentNullException(nameof(value));
-                }
-
-                var namespaceUris = new List<string>(value);
-                SetNamespaces([.. namespaceUris]);
-            }
+#if NET5_0_OR_GREATER
+            [Obsolete(AddressSpaceDeprecation.SetNamespaces,
+                DiagnosticId = AddressSpaceDeprecation.DiagnosticId,
+                UrlFormat = AddressSpaceDeprecation.UrlFormat)]
+#else
+            [Obsolete(AddressSpaceDeprecation.SetNamespaces)]
+#endif
+            protected set => ReplaceNamespaces([.. value ?? throw new ArgumentNullException(nameof(value))]);
         }
 
         /// <summary>
-        /// Does any initialization required before the address space can be used.
-        /// </summary>
-        /// <remarks>
-        /// The externalReferences is an out parameter that allows the node manager to link to nodes
-        /// in other node managers. For example, the 'Objects' node is managed by the server node manager (<see cref="ServerNodeManager"/>) and
-        /// should have a reference to the root folder node(s) exposed by this node manager.
-        /// </remarks>
-        public virtual ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
-        {
-            return LoadPredefinedNodesAsync(SystemContext, externalReferences, cancellationToken);
-        }
-
-        /// <summary>
-        /// Loads a node set from a file or resource and adds them to the set of predefined nodes.
-        /// </summary>
-        public virtual async ValueTask LoadPredefinedNodesAsync(
-            ISystemContext context,
-            Assembly assembly,
-            string resourcePath,
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
-        {
-            // load the predefined nodes from an XML document.
-            var predefinedNodes = new NodeStateCollection();
-            predefinedNodes.LoadFromResource(context, resourcePath, assembly, true);
-
-            // add the predefined nodes to the node manager.
-            for (int ii = 0; ii < predefinedNodes.Count; ii++)
-            {
-                await AddPredefinedNodeAsync(context, predefinedNodes[ii], PredefinedNodeRegistration.TopLevel, cancellationToken).ConfigureAwait(false);
-            }
-
-            // ensure the reverse references exist.
-            await AddReverseReferencesAsync(externalReferences, cancellationToken).ConfigureAwait(false);
-        }
-
-        /// <summary>
-        /// Loads a node set from a file or resource and adds them to the set of predefined nodes.
-        /// </summary>
-        protected virtual ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(ISystemContext context,
-                                                                                  CancellationToken cancellationToken = default)
-        {
-            return new ValueTask<NodeStateCollection>([]);
-        }
-
-        /// <summary>
-        /// Loads a node set from a file or resource and adds them to the set of predefined nodes.
-        /// </summary>
-        protected virtual async ValueTask LoadPredefinedNodesAsync(
-            ISystemContext context,
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
-        {
-            // load the predefined nodes from an XML document.
-            NodeStateCollection predefinedNodes = await LoadPredefinedNodesAsync(context, cancellationToken).ConfigureAwait(false);
-
-            // add the predefined nodes to the node manager.
-            for (int ii = 0; ii < predefinedNodes.Count; ii++)
-            {
-                await AddPredefinedNodeAsync(context, predefinedNodes[ii], PredefinedNodeRegistration.TopLevel, cancellationToken).ConfigureAwait(false);
-            }
-
-            // ensure the reverse references exist.
-            await AddReverseReferencesAsync(externalReferences, cancellationToken).ConfigureAwait(false);
-        }
-
-        /// <summary>
-        /// Replaces the generic node with a node specific to the model.
-        /// </summary>
-        protected virtual ValueTask<NodeState> AddBehaviourToPredefinedNodeAsync(
-            ISystemContext context,
-            NodeState predefinedNode,
-            CancellationToken cancellationToken = default)
-        {
-            return new ValueTask<NodeState>(predefinedNode);
-        }
-
-        /// <summary>
-        /// Recursively indexes the node and its children.
+        /// Called after a node and its children are indexed.
         /// </summary>
         /// <remarks>
         /// <para>
-        /// Calls <see cref="OnPredefinedNodeAdded"/> for every node of the subtree once it
-        /// and its children are indexed. The children are registered through this method
-        /// with <see cref="PredefinedNodeRegistration.ForChild"/>.
+        /// Runs once per node of a registered subtree, children before their parent,
+        /// for every registration: activation, the <see cref="IAddressSpaceEditor"/>
+        /// (async and sync) and the AddNodes service. Override it for work that must
+        /// follow every registration, such as raising per-node lifecycle notifications.
         /// </para>
         /// <para>
-        /// An override passes <paramref name="registration"/> on to the base implementation
-        /// unchanged. Code that starts a new registration passes
-        /// <see cref="PredefinedNodeRegistration.TopLevel"/>.
+        /// An observer: it is synchronous because the synchronous editor can run while
+        /// a caller holds a lock. Keep it short, do not call back into the server and
+        /// do not edit the address space from it.
         /// </para>
         /// </remarks>
         /// <param name="context">The system context of the registration.</param>
-        /// <param name="node">The node subtree to register.</param>
-        /// <param name="registration">The registration the node is part of.</param>
-        /// <param name="cancellationToken">Cancels the registration.</param>
-        /// <exception cref="ArgumentNullException">
-        /// <paramref name="registration"/> is null.
-        /// </exception>
-        protected virtual ValueTask AddPredefinedNodeAsync(
-            ISystemContext context,
-            NodeState node,
-            PredefinedNodeRegistration registration,
-            CancellationToken cancellationToken = default)
-        {
-            if (registration == null)
-            {
-                throw new ArgumentNullException(nameof(registration));
-            }
-            return AddPredefinedNodeCoreAsync(context, node, registration, cancellationToken);
-        }
-
-        private async ValueTask AddPredefinedNodeCoreAsync(
-            ISystemContext context,
-            NodeState node,
-            PredefinedNodeRegistration registration,
-            CancellationToken cancellationToken)
-        {
-            NodeState active = await RegisterPredefinedNodeAsync(
-                context,
-                node,
-                registration,
-                cancellationToken).ConfigureAwait(false);
-            if (registration.NotifiesAddressSpace)
-            {
-                m_localAddressSpace?.NotifyAdded(active);
-            }
-            OnPredefinedNodeAdded(context, active);
-        }
-
-        /// <summary>
-        /// Called after a node and its children are indexed as predefined nodes.
-        /// </summary>
-        /// <remarks>
-        /// <para>
-        /// Runs once per node of a registered subtree, children before their parent, on
-        /// both registration paths: <see cref="AddPredefinedNodeAsync(ISystemContext, NodeState, PredefinedNodeRegistration, CancellationToken)"/>
-        /// and the synchronous <see cref="IAsyncNodeManager.AddNode"/>. Override it for work
-        /// that must follow every registration, such as raising per-node lifecycle
-        /// notifications; an override of <c>AddPredefinedNodeAsync</c> does not run for
-        /// nodes added through <c>AddNode</c>.
-        /// </para>
-        /// <para>
-        /// The hook is synchronous because <c>AddNode</c> can run while a caller holds a
-        /// lock. Keep it short and do not call back into the server from it.
-        /// </para>
-        /// </remarks>
-        /// <param name="context">The system context of the registration.</param>
-        /// <param name="node">The indexed node, after any behaviour replacement.</param>
+        /// <param name="node">The indexed node, after any instance-hook replacement.</param>
         protected virtual void OnPredefinedNodeAdded(ISystemContext context, NodeState node)
         {
         }
 
-        private async ValueTask<NodeState> RegisterPredefinedNodeAsync(
+        /// <summary>
+        /// Registers a node and its children: assigns missing or colliding instance
+        /// NodeIds, completes the create lifecycle, runs the instance hooks, indexes
+        /// the node, recurses into the children and raises
+        /// <see cref="OnPredefinedNodeAdded"/>. The one registration pipeline behind
+        /// activation, the editor and the AddNodes service.
+        /// </summary>
+        /// <param name="context">The system context of the registration.</param>
+        /// <param name="node">The node subtree to register.</param>
+        /// <param name="registration">The registration the node is part of.</param>
+        /// <param name="cancellationToken">Cancels the registration.</param>
+        /// <param name="addition">Records what the registration changes, for a caller that rolls it back.</param>
+        /// <returns>The registered node: <paramref name="node"/> or its replacement by an instance hook.</returns>
+        internal async ValueTask<NodeState> RegisterSubtreeAsync(
             ISystemContext context,
             NodeState node,
             PredefinedNodeRegistration registration,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            SubtreeAddition? addition = null)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
             PrepareInstanceNodeIdsForRegistration(context, node);
-            NodeStateLifecycle.CompleteForRegistration(
-                context,
-                node,
-                m_logger,
-                cancellationToken);
-            NodeState activeNode = await AddBehaviourToPredefinedNodeAsync(context, node, cancellationToken).ConfigureAwait(false);
+            CompleteLifecycleForRegistration(context, node, cancellationToken);
+            NodeState? parent = (node as BaseInstanceState)?.Parent;
+            NodeState activeNode = await ApplyInstanceHooksAsync(context, node, cancellationToken).ConfigureAwait(false);
             if (!ReferenceEquals(activeNode, node))
             {
+                addition?.RecordReplacement(node, parent, activeNode);
                 PrepareInstanceNodeIdsForRegistration(context, activeNode);
-                NodeStateLifecycle.CompleteForRegistration(
-                    context,
-                    activeNode,
-                    m_logger,
-                    cancellationToken);
+                CompleteLifecycleForRegistration(context, activeNode, cancellationToken);
             }
 
             cancellationToken.ThrowIfCancellationRequested();
+            addition?.RecordIndexing(activeNode, Find(activeNode.NodeId));
             IndexPredefinedNode(activeNode, registration.ReservedNodeId);
 
             var children = new List<BaseInstanceState>();
@@ -4218,7 +3811,8 @@ namespace Opc.Ua.Server
                     children[ii].IsPartOfTypeHierarchy = true;
                 }
 
-                await AddPredefinedNodeAsync(context, children[ii], childRegistration, cancellationToken).ConfigureAwait(false);
+                await RegisterSubtreeAsync(context, children[ii], childRegistration, cancellationToken, addition)
+                    .ConfigureAwait(false);
             }
 
             if (NodeManagerGenerationRegistry.Of(Server).GetHost(this, out _) is { } recovery)
@@ -4228,25 +3822,33 @@ namespace Opc.Ua.Server
                     [activeNode.NodeId],
                     cancellationToken).ConfigureAwait(false);
             }
+
+            if (registration.NotifiesAddressSpace)
+            {
+                m_localAddressSpace?.NotifyAdded(activeNode);
+            }
+            using (new EditCallbackScope(s_editCallback.Value))
+            {
+                OnPredefinedNodeAdded(context, activeNode);
+            }
             return activeNode;
         }
 
         /// <summary>
-        /// Adds a predefined node and publishes its parent reference when the
-        /// parent is owned by another NodeManager.
+        /// Completes the create lifecycle of a node that was not created yet. Its create
+        /// callbacks run inside the edit, so an edit they make is rejected.
         /// </summary>
-        protected async ValueTask AddPredefinedNodeAsync(
+        private void CompleteLifecycleForRegistration(
             ISystemContext context,
             NodeState node,
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken)
         {
-            await AddPredefinedNodeAsync(
-                context,
-                node,
-                PredefinedNodeRegistration.TopLevel,
-                cancellationToken).ConfigureAwait(false);
-            AddExternalParentReferenceIfNeeded(context, node, externalReferences);
+            if (node.IsCreated)
+            {
+                return;
+            }
+            using var callbackScope = new EditCallbackScope(s_editCallback.Value);
+            NodeStateLifecycle.CompleteForRegistration(context, node, m_logger, cancellationToken);
         }
 
         private void PrepareInstanceNodeIdsForRegistration(
@@ -4364,7 +3966,7 @@ namespace Opc.Ua.Server
                 !node.IsPartOfTypeHierarchy;
         }
 
-        private void AddExternalParentReferenceIfNeeded(
+        internal void AddExternalParentReferenceIfNeeded(
             ISystemContext context,
             NodeState node,
             IDictionary<NodeId, IList<IReference>> externalReferences)
@@ -4404,68 +4006,65 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Synchronously indexes a dynamically created node (and its
-        /// children) into the manager's address space.
+        /// Synchronous form of <see cref="RegisterSubtreeAsync"/>, used by
+        /// <see cref="IAddressSpaceEditor.AddNode"/>. Instance hooks must complete
+        /// synchronously, and the resolution of monitored-item sources that other
+        /// node managers left pending is skipped. Registration is idempotent.
         /// </summary>
-        /// <remarks>
-        /// Used by fluent builder extensions (e.g.
-        /// <c>WithProperty</c>) that create nodes from inside synchronous
-        /// configuration callbacks after the predefined-node tree has
-        /// already been registered, and by <see cref="IAsyncNodeManager.AddNode"/>.
-        /// Like
-        /// <see cref="AddPredefinedNodeAsync(ISystemContext, NodeState, PredefinedNodeRegistration, CancellationToken)"/>
-        /// it assigns instance NodeIds that are missing or collide with a
-        /// declaration, completes the create lifecycle before indexing and
-        /// calls <see cref="OnPredefinedNodeAdded"/> for every node.
-        /// It cannot await, so it does not invoke
-        /// <see cref="AddBehaviourToPredefinedNodeAsync"/>, overrides of
-        /// <c>AddPredefinedNodeAsync</c>, or the resolution of sources that
-        /// other node managers left pending. It is intended for plain
-        /// instance nodes; register nodes that need behaviour wiring with
-        /// <c>AddPredefinedNodeAsync</c>.
-        /// Registration is idempotent, so a subsequent tree registration
-        /// that includes the same node is safe.
-        /// </remarks>
+        /// <param name="context">The system context of the registration.</param>
         /// <param name="node">The node subtree to register.</param>
-        /// <exception cref="ArgumentNullException">
-        /// <paramref name="node"/> is null.
-        /// </exception>
-        protected internal void AddPredefinedNodeSynchronously(NodeState node)
-        {
-            if (node == null)
-            {
-                throw new ArgumentNullException(nameof(node));
-            }
-
-            AddPredefinedNodeSynchronously(SystemContext, node);
-            m_localAddressSpace?.NotifyAdded(node);
-        }
-
-        private void AddPredefinedNodeSynchronously(ISystemContext context, NodeState node)
+        /// <param name="addition">Records what the registration changes, for the rollback.</param>
+        /// <returns>The registered node: <paramref name="node"/> or its replacement by an instance hook.</returns>
+        private NodeState RegisterSubtree(ISystemContext context, NodeState node, SubtreeAddition addition)
         {
             PrepareInstanceNodeIdsForRegistration(context, node);
-            NodeStateLifecycle.CompleteForRegistration(
-                context,
-                node,
-                m_logger,
-                CancellationToken.None);
-            IndexPredefinedNode(node, NodeId.Null);
+            CompleteLifecycleForRegistration(context, node, CancellationToken.None);
+            NodeState? parent = (node as BaseInstanceState)?.Parent;
+            NodeState activeNode = ApplyInstanceHooks(context, node);
+            if (!ReferenceEquals(activeNode, node))
+            {
+                addition.RecordReplacement(node, parent, activeNode);
+                PrepareInstanceNodeIdsForRegistration(context, activeNode);
+                CompleteLifecycleForRegistration(context, activeNode, CancellationToken.None);
+            }
+            addition.RecordIndexing(activeNode, Find(activeNode.NodeId));
+            IndexPredefinedNode(activeNode, NodeId.Null);
 
             var children = new List<BaseInstanceState>();
-            node.GetChildren(context, children);
+            activeNode.GetChildren(context, children);
 
             for (int ii = 0; ii < children.Count; ii++)
             {
                 // Propagate type hierarchy flag from parent to children
-                if (node.IsPartOfTypeHierarchy)
+                if (activeNode.IsPartOfTypeHierarchy)
                 {
                     children[ii].IsPartOfTypeHierarchy = true;
                 }
 
-                AddPredefinedNodeSynchronously(context, children[ii]);
+                RegisterSubtree(context, children[ii], addition);
             }
 
-            OnPredefinedNodeAdded(context, node);
+            using (new EditCallbackScope(s_editCallback.Value))
+            {
+                OnPredefinedNodeAdded(context, activeNode);
+            }
+            return activeNode;
+        }
+
+        /// <summary>
+        /// Indexes one node ahead of the registration of its subtree, for the 2.0.3
+        /// migration shim: its per-node hooks look up the node and its parents before
+        /// the subtree is added. Adding the subtree indexes the node again.
+        /// </summary>
+        /// <param name="context">The system context of the registration.</param>
+        /// <param name="node">The node to index, without its children.</param>
+        internal void IndexNodeAhead(ISystemContext context, NodeState node)
+        {
+            PrepareInstanceNodeIdsForRegistration(context, node);
+            if (!node.NodeId.IsNull)
+            {
+                IndexPredefinedNode(node, NodeId.Null);
+            }
         }
 
         /// <summary>
@@ -4566,7 +4165,7 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Recursively indexes the node and its children.
         /// </summary>
-        protected virtual async ValueTask RemovePredefinedNodeAsync(
+        internal async ValueTask RemovePredefinedNodeAsync(
             ISystemContext context,
             NodeState node,
             List<LocalReference> referencesToRemove,
@@ -4586,6 +4185,7 @@ namespace Opc.Ua.Server
             {
                 stagingServer.DiscardNodeReferences(node);
             }
+            DiscardStagedActivationReferences(node);
             DisposeValueReadAuthorization(node);
             // Drop any cached component view so a later resolution does not
             // return the removed node.
@@ -4647,6 +4247,8 @@ namespace Opc.Ua.Server
 
                 referencesToRemove.Add(referenceToRemove);
             }
+            OnPredefinedNodeRemoved(context, node);
+
             // the local address space announces a removal it drives itself.
             if (referencesToRemove is not UnannouncedRemovalReferences)
             {
@@ -4752,7 +4354,7 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="externalReferences">A list of references to add to external targets.</param>
         /// <param name="cancellationToken">The cancellation token</param>
-        protected virtual async ValueTask AddReverseReferencesAsync(
+        private protected async ValueTask AddReverseReferencesAsync(
             IDictionary<NodeId, IList<IReference>> externalReferences,
             CancellationToken cancellationToken = default)
         {
@@ -4829,7 +4431,7 @@ namespace Opc.Ua.Server
         /// same manager (e.g. after fluent <c>Configure</c> callbacks
         /// register additional nodes).
         /// </summary>
-        protected void AddExternalReference(
+        internal void AddExternalReference(
             NodeId sourceId,
             NodeId referenceTypeId,
             bool isInverse,
@@ -5028,6 +4630,15 @@ namespace Opc.Ua.Server
         public virtual async ValueTask DeleteAddressSpaceAsync(
             CancellationToken cancellationToken = default)
         {
+            await DeletePredefinedNodesAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Deletes every predefined node and root notifier of the manager: the body of
+        /// <see cref="DeleteAddressSpaceAsync"/>, also used to roll back a failed activation.
+        /// </summary>
+        private protected async ValueTask DeletePredefinedNodesAsync(CancellationToken cancellationToken)
+        {
             NodeState[] notifiers = [.. RootNotifiers.Values];
             NodeState[] nodes = [.. PredefinedNodes.Values];
             ISystemContext context = SystemContext;
@@ -5056,6 +4667,7 @@ namespace Opc.Ua.Server
                 {
                     continue;
                 }
+                DiscardStagedActivationReferences(node);
 
                 DisposeValueReadAuthorization(node);
                 await OnNodeRemovedAsync(node, cancellationToken).ConfigureAwait(false);
@@ -5153,9 +4765,17 @@ namespace Opc.Ua.Server
         /// <remarks>
         /// The additional references are optional, however, the NodeManager should support them.
         /// </remarks>
-        public virtual async ValueTask AddReferencesAsync(IDictionary<NodeId, IList<IReference>> references, CancellationToken cancellationToken = default)
+        /// <exception cref="ArgumentNullException"><paramref name="references"/> is <c>null</c>.</exception>
+        public virtual async ValueTask AddReferencesAsync(
+            ExternalReferences references,
+            CancellationToken cancellationToken = default)
         {
-            foreach (KeyValuePair<NodeId, IList<IReference>> current in references)
+            if (references == null)
+            {
+                throw new ArgumentNullException(nameof(references));
+            }
+
+            foreach (KeyValuePair<NodeId, IList<IReference>> current in references.Map)
             {
                 // get the handle.
                 NodeHandle source = await GetManagerHandleAsync(SystemContext, current.Key, null!, cancellationToken).ConfigureAwait(false);
@@ -5539,6 +5159,20 @@ namespace Opc.Ua.Server
                 throw new ServiceResultException(StatusCodes.BadNodeNotInView);
             }
 
+            // the following pages use the View membership of the first one.
+            ViewMembership? membership = null;
+            if (continuationPoint.Data is not BrowserContext)
+            {
+                membership = await ViewMembership.CreateAsync(
+                    Server, systemContext, continuationPoint.View, cancellationToken).ConfigureAwait(false);
+                if (membership != null &&
+                    !await membership.ContainsSourceAsync(systemContext, source, cancellationToken)
+                        .ConfigureAwait(false))
+                {
+                    throw new ServiceResultException(StatusCodes.BadNodeNotInView);
+                }
+            }
+
             if (context.RoutingSnapshot is { } referenceSnapshot)
             {
                 continuationPoint.ValidateOverrideReferences(referenceSnapshot, source, systemContext);
@@ -5558,7 +5192,7 @@ namespace Opc.Ua.Server
                     null,
                     false), context.RoutingSnapshot);
 
-                continuationPoint.Data = browserContext = new BrowserContext(browser);
+                continuationPoint.Data = browserContext = new BrowserContext(browser, membership);
             }
 
             // prevent multiple access the browser object.
@@ -5566,6 +5200,7 @@ namespace Opc.Ua.Server
             try
             {
                 INodeBrowser browser = browserContext.Browser;
+                membership = browserContext.ViewMembership;
                 // apply filters to references.
                 var cache = new Dictionary<NodeId, NodeState>();
 
@@ -5582,6 +5217,12 @@ namespace Opc.Ua.Server
                     ReferenceDescription description;
                     try
                     {
+                        if (membership != null &&
+                            !await membership.ContainsReferenceAsync(
+                                systemContext, source, reference, cancellationToken).ConfigureAwait(false))
+                        {
+                            continue;
+                        }
                         // validate Browse permission
                         ServiceResult serviceResult = await ValidateRolePermissionsAsync(
                             context,
@@ -5689,9 +5330,9 @@ namespace Opc.Ua.Server
             NodeId viewId,
             NodeState node)
         {
-            // The base node manager does not filter by View membership; override to
-            // restrict a View. A View owned by another node manager (a View may organize
-            // nodes of several) must not fail here either.
+            // Browse limits a View to the nodes accessible from the View node (see
+            // ViewMembership); override to restrict a View further. A View owned by another
+            // node manager (a View may organize nodes of several) must not fail here.
             return true;
         }
 
@@ -6097,7 +5738,7 @@ namespace Opc.Ua.Server
                             .ConfigureAwait(false);
                     }
 
-                    value = StampReadTimestamps(nodeToRead.AttributeId, value, readTime);
+                    value = StampReadTimestamps(nodeToRead.AttributeId, value, error, readTime);
                     if (servedFromCacheAt != DateTimeUtc.MinValue)
                     {
                         // a cached value shows when the server received it, also when the
@@ -6233,13 +5874,26 @@ namespace Opc.Ua.Server
         /// keeps ServerTimestamp aligned with SourceTimestamp (issue #2771); a
         /// stored/static value is verified now, so ServerTimestamp is stamped with the
         /// current read time to keep it within the requested MaxAge.
+        /// A failed read gets no SourceTimestamp the source did not report: it is no sample of
+        /// the value, and an aggregate monitored item that samples through this read reports it
+        /// as a sampling error instead of passing it to its calculator. A value with a Bad
+        /// StatusCode has the SourceTimestamp of the variable.
         /// </remarks>
-        private static DataValue StampReadTimestamps(uint attributeId, DataValue value, DateTimeUtc readTime)
+        private static DataValue StampReadTimestamps(
+            uint attributeId,
+            DataValue value,
+            ServiceResult? error,
+            DateTimeUtc readTime)
         {
             if (attributeId == Attributes.Value)
             {
                 if (value.SourceTimestamp == DateTimeUtc.MinValue)
                 {
+                    if (ServiceResult.IsBad(error))
+                    {
+                        return value.WithServerTimestamp(readTime);
+                    }
+
                     value = value.WithSourceTimestamp(readTime);
                 }
                 return value.WithServerTimestamp(
@@ -6324,7 +5978,7 @@ namespace Opc.Ua.Server
                 (ServiceResult error, DataValue value) = variable.CompleteValueRead(
                     systemContext, read.Request, results[ii], new DataValue());
                 AttributeMiddlewarePipeline.OnRead(middleware, read.Access, ref value, ref error);
-                value = StampReadTimestamps(Attributes.Value, value, read.ReadTime);
+                value = StampReadTimestamps(Attributes.Value, value, error, read.ReadTime);
 
                 ReadOperation operation = operations.Span[read.Index];
                 operation.SetResult(value, error);
@@ -6568,6 +6222,27 @@ namespace Opc.Ua.Server
             }
 
             return node;
+        }
+
+        /// <summary>
+        /// Returns the node of a handle, which <see cref="ValidateNodeAsync"/> provides when the
+        /// node is not in memory, and the context of this node manager for the operation.
+        /// </summary>
+        internal async ValueTask<(NodeState? Node, ServerSystemContext Context)> ResolveHandleAsync(
+            OperationContext? context,
+            NodeHandle handle,
+            CancellationToken cancellationToken)
+        {
+            ServerSystemContext systemContext = GetOperationSystemContext(context!);
+            NodeState? node = handle.Node;
+            if (node == null)
+            {
+                var cache = new Dictionary<NodeId, NodeState>();
+                TakeLookupCache(handle, cache);
+                node = await ValidateNodeAsync(systemContext, handle, cache, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            return (node, systemContext);
         }
 
         /// <summary>
@@ -7448,8 +7123,7 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The model change aggregator used by <see cref="CreateNodeAsync"/> /
-        /// <see cref="DeleteNodeAsync(ServerSystemContext, NodeId, CancellationToken)"/>
+        /// The model change aggregator used by the <see cref="AddressSpace"/> editor
         /// to batch address-space changes per publish cycle.
         /// </summary>
         protected ModelChangeAggregator ModelChangeAggregator { get; }
@@ -7457,8 +7131,8 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Gets or sets whether the framework automatically emits
-        /// <c>GeneralModelChangeEventType</c> from <see cref="CreateNodeAsync"/>
-        /// / <see cref="DeleteNodeAsync(ServerSystemContext, NodeId, CancellationToken)"/>.
+        /// <c>GeneralModelChangeEventType</c> from <see cref="AddressSpace"/> edits
+        /// and the node management services.
         /// Default: <c>true</c>.
         /// </summary>
         public bool ModelChangeEmissionEnabled { get; set; } = true;
@@ -8594,6 +8268,18 @@ namespace Opc.Ua.Server
                         }
 
                         nodesToProcess.Add((operation, handle ?? new NodeHandle(node.NodeId, node)));
+                        continue;
+                    }
+
+                    // a Variable with a history archive (collecting or paused) whose AccessLevel
+                    // does not allow history updates.
+                    if (node is BaseVariableState readOnlyHistory &&
+                        (readOnlyHistory.AccessLevel & AccessLevels.HistoryRead) != 0 &&
+                        ResolveHistorianProvider(readOnlyHistory) is IHistorianProvider archive &&
+                        await archive.IsHistorizingAsync(readOnlyHistory.NodeId, cancellationToken)
+                            .ConfigureAwait(false))
+                    {
+                        operation.SetResult(result, StatusCodes.BadNotWritable);
                         continue;
                     }
 
@@ -11089,6 +10775,9 @@ namespace Opc.Ua.Server
             {
                 return (authorization, DataValue.FromStatusCode(authorization.StatusCode));
             }
+            value = await MonitoredReadAuthorization.RestrictUserWriteMaskAsync(
+                this, subscriberContext.OperationContext!, handle.NodeId, monitoredItem.AttributeId, value,
+                cancellationToken).ConfigureAwait(false);
             return (error, value);
         }
 
@@ -11160,11 +10849,9 @@ namespace Opc.Ua.Server
             ServiceResult error,
             bool failCreation = false)
         {
-            var value = new DataValue(
-                Variant.Null,
-                error.StatusCode,
-                serverTimestamp,
-                serverTimestamp);
+            // an error has no SourceTimestamp: with one, an aggregate monitored item would take
+            // it for a raw value with a Bad StatusCode and pass it to its calculator.
+            DataValue value = DataValue.FromStatusCode(error.StatusCode, serverTimestamp);
             QueueInitialValue(
                 monitoredItem,
                 value,
@@ -13429,6 +13116,11 @@ namespace Opc.Ua.Server
             public INodeBrowser Browser { get; }
 
             /// <summary>
+            /// Gets the membership of the requested View, or <c>null</c> when nothing is filtered.
+            /// </summary>
+            public ViewMembership? ViewMembership { get; }
+
+            /// <summary>
             /// Gets the semaphore that serializes access to this browser's continuation state.
             /// </summary>
             public SemaphoreSlim Semaphore { get; } = new(1, 1);
@@ -13436,9 +13128,10 @@ namespace Opc.Ua.Server
             /// <summary>
             /// Takes ownership of a browser and its continuation-state synchronization lifetime.
             /// </summary>
-            public BrowserContext(INodeBrowser browser)
+            public BrowserContext(INodeBrowser browser, ViewMembership? viewMembership)
             {
                 Browser = browser;
+                ViewMembership = viewMembership;
             }
 
             /// <summary>
@@ -13589,6 +13282,24 @@ namespace Opc.Ua.Server
         [LoggerMessage(EventId = ServerEventIds.AsyncCustomNodeManager, Level = LogLevel.Error,
             Message = "Deferred node-manager resource cleanup failed.")]
         public static partial void NodeManagerDeferredCleanupFailed(this ILogger logger, Exception exception);
+
+        /// <summary>
+        /// Reports a rollback of a failed activation that failed itself; the activation's
+        /// own error still propagates.
+        /// </summary>
+        [LoggerMessage(EventId = ServerEventIds.AsyncCustomNodeManager + 3, Level = LogLevel.Warning,
+            Message = "Rolling back the failed activation of {NodeManager} failed; the activation failed with: {Error}")]
+        public static partial void ActivationRollbackFailed(
+            this ILogger logger, Exception exception, string nodeManager, string error);
+
+        /// <summary>
+        /// Reports a rollback of a failed add that failed itself; the add's own error
+        /// still propagates.
+        /// </summary>
+        [LoggerMessage(EventId = ServerEventIds.AsyncCustomNodeManager + 4, Level = LogLevel.Error,
+            Message = "Rolling back the failed add of node {NodeId} failed; the add failed with: {Error}")]
+        public static partial void AddRollbackFailed(
+            this ILogger logger, Exception exception, NodeId nodeId, string error);
 
         /// <summary>
         /// Reports an item-level restoration failure without aborting the remaining stored items.

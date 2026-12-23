@@ -47,13 +47,19 @@ namespace Quickstarts.ReferenceServer
         }
 
         /// <inheritdoc/>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
-            await base.CreateAddressSpaceAsync(externalReferences, cancellationToken)
-                .ConfigureAwait(false);
+            base.DefineAddressSpace(definition);
+            definition.Configure(ConfigureAddressSpaceAsync);
+        }
 
+        /// <summary>
+        /// Activation work that runs once the predefined nodes are indexed.
+        /// </summary>
+        private async ValueTask ConfigureAddressSpaceAsync(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
+        {
             ushort diagnosticsNamespaceIndex = Server.NamespaceUris
                 .GetIndexOrAppend(ReferenceServer.DiagnosticsNamespaceUri);
 
@@ -142,7 +148,7 @@ namespace Quickstarts.ReferenceServer
                 };
                 serverNode.AddReference(ReferenceTypeIds.HasAddIn, false, addIn.NodeId);
                 addIn.AddReference(ReferenceTypeIds.HasAddIn, true, serverNode.NodeId);
-                await AddPredefinedNodeAsync(addIn, cancellationToken)
+                await AddressSpace.AddNodeAsync(addIn, cancellationToken)
                     .ConfigureAwait(false);
             }
 
@@ -170,13 +176,13 @@ namespace Quickstarts.ReferenceServer
                 euProperty.NodeId = new NodeId(Opc.Ua.BrowseNames.EngineeringUnits, diagnosticsNamespaceIndex);
                 euProperty.BrowseName = new QualifiedName(Opc.Ua.BrowseNames.EngineeringUnits, 0);
                 euProperty.DisplayName = LocalizedText.From(Opc.Ua.BrowseNames.EngineeringUnits);
-                euProperty.DataType = DataTypeIds.EUInformation;
+                euProperty.DataType = Opc.Ua.DataTypeIds.EUInformation;
                 euProperty.ValueRank = ValueRanks.Scalar;
                 euProperty.AccessLevel = AccessLevels.CurrentRead;
                 euProperty.UserAccessLevel = AccessLevels.CurrentRead;
                 euProperty.Value = new EUInformation();
                 analogItemType.AddChild(euProperty);
-                await AddPredefinedNodeAsync(euProperty, cancellationToken)
+                await AddressSpace.AddNodeAsync(euProperty, cancellationToken)
                     .ConfigureAwait(false);
             }
 
@@ -279,7 +285,7 @@ namespace Quickstarts.ReferenceServer
                     ReferenceTypeIds.HasComponent, false, dataSet.NodeId);
                 dataSet.AddReference(
                     ReferenceTypeIds.HasComponent, true, publishedDataSets.NodeId);
-                await AddPredefinedNodeAsync(dataSet, cancellationToken)
+                await AddressSpace.AddNodeAsync(dataSet, cancellationToken)
                     .ConfigureAwait(false);
             }
 
@@ -365,7 +371,7 @@ namespace Quickstarts.ReferenceServer
             {
                 if (FindPredefinedNode<NodeState>(folderNodeId) != null)
                 {
-                    await DeleteNodeAsync(SystemContext, folderNodeId, cancellationToken)
+                    await AddressSpace.RemoveNodeAsync(folderNodeId, cancellationToken)
                         .ConfigureAwait(false);
                 }
             }

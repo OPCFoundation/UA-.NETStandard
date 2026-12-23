@@ -275,6 +275,7 @@ namespace Opc.Ua.Di.Tests
                 NodeId = new NodeId("Devices", manager.InstanceNamespaceIndex),
                 BrowseName = new QualifiedName("Devices", manager.InstanceNamespaceIndex)
             };
+            await manager.AddressSpace.AddNodeAsync(parent).ConfigureAwait(false);
             IDeviceBuilder<DeviceState> device = await manager.CreateDeviceAsync(
                 new QualifiedName("Device", manager.InstanceNamespaceIndex), parent).ConfigureAwait(false);
             var folder = new FileSystemSoftwareFolder(m_provider, device.Device.NodeId);

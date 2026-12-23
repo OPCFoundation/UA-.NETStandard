@@ -97,9 +97,24 @@ namespace Opc.Ua.Core.Security.Tests
         /// Creates the subscription on <paramref name="session"/> and waits until
         /// the monitored item is reporting.
         /// </summary>
+        public static Task<AuditEventRecorder> StartAsync(
+            ISession session,
+            bool ownsSession,
+            params (NodeId Type, string Name)[] extraFields)
+        {
+            var where = new ContentFilter();
+            where.Push(FilterOperator.OfType, new Variant(ObjectTypeIds.AuditEventType));
+            return StartAsync(session, ownsSession, where, extraFields);
+        }
+
+        /// <summary>
+        /// Creates the subscription on <paramref name="session"/> with an event item that
+        /// uses the where clause <paramref name="where"/>.
+        /// </summary>
         public static async Task<AuditEventRecorder> StartAsync(
             ISession session,
             bool ownsSession,
+            ContentFilter where,
             params (NodeId Type, string Name)[] extraFields)
         {
             if (session == null)
@@ -120,8 +135,6 @@ namespace Opc.Ua.Core.Security.Tests
                     AttributeId = Attributes.Value
                 });
             }
-            var where = new ContentFilter();
-            where.Push(FilterOperator.OfType, new Variant(ObjectTypeIds.AuditEventType));
             filter.WhereClause = where;
 
             var item = new MonitoredItemCreateRequest

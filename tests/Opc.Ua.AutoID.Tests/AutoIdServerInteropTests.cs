@@ -249,11 +249,10 @@ namespace Opc.Ua.AutoID.Tests
             {
             }
 
-            protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-                ISystemContext context,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
             {
-                return new ValueTask<NodeStateCollection>(new NodeStateCollection().AddAutoIdTypeSystem(context));
+                base.DefineAddressSpace(definition);
+                definition.AddNodes(context => new NodeStateCollection().AddAutoIdTypeSystem(context));
             }
         }
 

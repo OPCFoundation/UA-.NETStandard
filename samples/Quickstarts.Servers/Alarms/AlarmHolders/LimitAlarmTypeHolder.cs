@@ -51,33 +51,33 @@ namespace Alarms
 
             LimitAlarmState alarm = GetAlarm();
 
-            alarm.HighLimit ??= PropertyState<double>.With<VariantBuilder>(alarm);
-            alarm.HighHighLimit ??= PropertyState<double>.With<VariantBuilder>(alarm);
-            alarm.LowLimit ??= PropertyState<double>.With<VariantBuilder>(alarm);
-            alarm.LowLowLimit ??= PropertyState<double>.With<VariantBuilder>(alarm);
+            alarm.AddHighLimit(SystemContext)
+                .AddHighHighLimit(SystemContext)
+                .AddLowLimit(SystemContext)
+                .AddLowLowLimit(SystemContext);
 
             if (Optional)
             {
-                alarm.BaseHighLimit = PropertyState<double>.With<VariantBuilder>(alarm);
-                alarm.BaseHighHighLimit = PropertyState<double>.With<VariantBuilder>(alarm);
-                alarm.BaseLowLimit = PropertyState<double>.With<VariantBuilder>(alarm);
-                alarm.BaseLowLowLimit = PropertyState<double>.With<VariantBuilder>(alarm);
+                alarm.AddBaseHighLimit(SystemContext)
+                    .AddBaseHighHighLimit(SystemContext)
+                    .AddBaseLowLimit(SystemContext)
+                    .AddBaseLowLowLimit(SystemContext);
             }
 
             // Call the base class to set parameters
             base.Initialize(alarmTypeIdentifier, name, maxTimeShelved);
 
-            alarm.HighLimit.Value = AlarmDefines.HIGH_ALARM;
-            alarm.HighHighLimit.Value = AlarmDefines.HIGHHIGH_ALARM;
-            alarm.LowLimit.Value = AlarmDefines.LOW_ALARM;
-            alarm.LowLowLimit.Value = AlarmDefines.LOWLOW_ALARM;
+            alarm.HighLimit!.Value = HighLimit;
+            alarm.HighHighLimit!.Value = HighHighLimit;
+            alarm.LowLimit!.Value = LowLimit;
+            alarm.LowLowLimit!.Value = LowLowLimit;
 
             if (Optional)
             {
-                alarm.BaseHighLimit!.Value = AlarmDefines.HIGH_ALARM;
-                alarm.BaseHighHighLimit!.Value = AlarmDefines.HIGHHIGH_ALARM;
-                alarm.BaseLowLimit!.Value = AlarmDefines.LOW_ALARM;
-                alarm.BaseLowLowLimit!.Value = AlarmDefines.LOWLOW_ALARM;
+                alarm.BaseHighLimit!.Value = HighLimit;
+                alarm.BaseHighHighLimit!.Value = HighHighLimit;
+                alarm.BaseLowLimit!.Value = LowLimit;
+                alarm.BaseLowLowLimit!.Value = LowLowLimit;
             }
             else
             {
@@ -85,6 +85,59 @@ namespace Alarms
                 alarm.BaseLowLimit = null;
                 alarm.BaseLowLowLimit = null;
             }
+        }
+
+        /// <summary>
+        /// The limit of the HighHigh state.
+        /// </summary>
+        protected virtual double HighHighLimit => AlarmDefines.HIGHHIGH_ALARM;
+
+        /// <summary>
+        /// The limit of the High state.
+        /// </summary>
+        protected virtual double HighLimit => AlarmDefines.HIGH_ALARM;
+
+        /// <summary>
+        /// The limit of the Low state.
+        /// </summary>
+        protected virtual double LowLimit => AlarmDefines.LOW_ALARM;
+
+        /// <summary>
+        /// The limit of the LowLow state.
+        /// </summary>
+        protected virtual double LowLowLimit => AlarmDefines.LOWLOW_ALARM;
+
+        /// <summary>
+        /// Returns the quantity that is compared with the limits: the value of the source for a level
+        /// alarm, its deviation from the setpoint or its rate of change for the other limit alarms.
+        /// </summary>
+        protected virtual double GetLimitInput()
+        {
+            return m_alarmController.GetValue();
+        }
+
+        /// <inheritdoc/>
+        protected override ushort GetSeverity()
+        {
+            double input = GetLimitInput();
+
+            if (input <= LowLowLimit)
+            {
+                return AlarmDefines.LOWLOW_SEVERITY;
+            }
+            if (input <= LowLimit)
+            {
+                return AlarmDefines.LOW_SEVERITY;
+            }
+            if (input >= HighHighLimit)
+            {
+                return AlarmDefines.HIGHHIGH_SEVERITY;
+            }
+            if (input >= HighLimit)
+            {
+                return AlarmDefines.HIGH_SEVERITY;
+            }
+            return AlarmDefines.INACTIVE_SEVERITY;
         }
 
         private LimitAlarmState GetAlarm()

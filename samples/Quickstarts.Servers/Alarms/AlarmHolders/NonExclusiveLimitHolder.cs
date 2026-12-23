@@ -51,11 +51,10 @@ namespace Alarms
 
             NonExclusiveLimitAlarmState alarm = GetAlarm();
 
-            alarm.HighState = new TwoStateVariableState(alarm);
-
-            alarm.HighHighState = new TwoStateVariableState(alarm);
-            alarm.LowState = new TwoStateVariableState(alarm);
-            alarm.LowLowState = new TwoStateVariableState(alarm);
+            alarm.AddHighState(SystemContext)
+                .AddHighHighState(SystemContext)
+                .AddLowState(SystemContext)
+                .AddLowLowState(SystemContext);
 
             // Call the base class to set parameters
             base.Initialize(alarmTypeIdentifier, name, maxTimeShelved);
