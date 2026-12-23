@@ -482,6 +482,16 @@ namespace Opc.Ua.Server
                     "Current user has no granted role.");
             }
 
+            // the usual few entries or roles are compared directly; otherwise every role would scan
+            // long lists again.
+            Dictionary<NodeId, PermissionType>? roleLookup = null;
+            Dictionary<NodeId, PermissionType>? userRoleLookup = null;
+            if (currentRoleIds.Count > kMaxScanningRoles)
+            {
+                roleLookup = GroupByRole(rolePermissions);
+                userRoleLookup = GroupByRole(userRolePermissions);
+            }
+
             PermissionType userActualPermissions = PermissionType.None;
 
             for (int ii = 0; ii < currentRoleIds.Count; ii++)
@@ -489,7 +499,9 @@ namespace Opc.Ua.Server
                 userActualPermissions |= GetRolePermissions(
                     currentRoleIds[ii],
                     rolePermissions,
+                    roleLookup,
                     userRolePermissions,
+                    userRoleLookup,
                     nodeMetadata.GrantsSecurityAdminBrowseAndCall);
                 if ((userActualPermissions & requestedPermission) == requestedPermission)
                 {
@@ -521,16 +533,21 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="roleId">The role.</param>
         /// <param name="rolePermissions">The role permissions.</param>
+        /// <param name="roleLookup">The role permissions grouped by role, or null to scan them.</param>
         /// <param name="userRolePermissions">The user role permissions.</param>
+        /// <param name="userRoleLookup">The user role permissions grouped by role, or null to scan
+        /// them.</param>
         /// <param name="grantSecurityAdmin">Whether non-empty role permissions also grant
         /// <see cref="PermissionMetadata.SecurityAdminGrant"/> to SecurityAdmin.</param>
         private static PermissionType GetRolePermissions(
             NodeId roleId,
             ArrayOf<RolePermissionType> rolePermissions,
+            Dictionary<NodeId, PermissionType>? roleLookup,
             ArrayOf<RolePermissionType> userRolePermissions,
+            Dictionary<NodeId, PermissionType>? userRoleLookup,
             bool grantSecurityAdmin)
         {
-            PermissionType permissions = Combine(roleId, rolePermissions);
+            PermissionType permissions = Combine(roleId, rolePermissions, roleLookup);
             if (grantSecurityAdmin &&
                 !rolePermissions.IsEmpty &&
                 roleId == ObjectIds.WellKnownRole_SecurityAdmin)
@@ -538,15 +555,23 @@ namespace Opc.Ua.Server
                 permissions |= PermissionMetadata.SecurityAdminGrant;
             }
 
-            PermissionType userPermissions = Combine(roleId, userRolePermissions);
+            PermissionType userPermissions = Combine(roleId, userRolePermissions, userRoleLookup);
             if (rolePermissions.IsEmpty)
             {
                 return userPermissions;
             }
             return userRolePermissions.IsEmpty ? permissions : permissions & userPermissions;
 
-            static PermissionType Combine(NodeId roleId, ArrayOf<RolePermissionType> entries)
+            static PermissionType Combine(
+                NodeId roleId,
+                ArrayOf<RolePermissionType> entries,
+                Dictionary<NodeId, PermissionType>? lookup)
             {
+                if (lookup != null)
+                {
+                    return lookup.TryGetValue(roleId, out PermissionType grouped) ? grouped : PermissionType.None;
+                }
+
                 PermissionType combined = PermissionType.None;
                 foreach (RolePermissionType entry in entries.Span)
                 {
@@ -558,6 +583,35 @@ namespace Opc.Ua.Server
                 return combined;
             }
         }
+
+        /// <summary>
+        /// Combines the entries of each role, or returns null for a list short enough to scan.
+        /// </summary>
+        private static Dictionary<NodeId, PermissionType>? GroupByRole(ArrayOf<RolePermissionType> entries)
+        {
+            if (entries.Count <= kMaxScannedEntries)
+            {
+                return null;
+            }
+
+            var lookup = new Dictionary<NodeId, PermissionType>(entries.Count);
+            foreach (RolePermissionType entry in entries.Span)
+            {
+                lookup.TryGetValue(entry.RoleId, out PermissionType permissions);
+                lookup[entry.RoleId] = permissions | (PermissionType)entry.Permissions;
+            }
+            return lookup;
+        }
+
+        /// <summary>
+        /// The most roles of a user that each scan a permission list of any length.
+        /// </summary>
+        private const int kMaxScanningRoles = 8;
+
+        /// <summary>
+        /// The most entries of a permission list that any number of roles scan.
+        /// </summary>
+        private const int kMaxScannedEntries = 16;
 
         /// <summary>
         /// The denial for callers that only use the status code: a Browse leaves the reference out.

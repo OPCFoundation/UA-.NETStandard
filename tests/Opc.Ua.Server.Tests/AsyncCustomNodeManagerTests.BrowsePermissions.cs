@@ -94,6 +94,109 @@ namespace Opc.Ua.Server.Tests
             Assert.That(await setup.BrowseAsync().ConfigureAwait(false), Is.EqualTo(s_targetOnly));
         }
 
+        /// <summary>
+        /// The permissions of the node may change while the namespace defaults are looked up: a role list
+        /// from before the change must not be combined with a user role list from after it.
+        /// </summary>
+        [Test]
+        public async Task RoleCheckDoesNotMixPermissionsFromBeforeAndAfterTheDefaultLookupAsync()
+        {
+            await using BrowseSetup setup = await CreateBrowseSetupAsync().ConfigureAwait(false);
+            BaseObjectState target = await setup.AddTargetAsync("Target").ConfigureAwait(false);
+            target.RolePermissions = Roles(s_browserRoleId, PermissionType.Browse);
+            target.UserRolePermissions = Roles(s_browserRoleId, PermissionType.Read);
+            var lookup = new TaskCompletionSource<NamespaceMetadataState?>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var configuration = new Mock<INamespaceMetadataService>();
+            configuration
+                .Setup(value => value.GetNamespaceMetadataStateAsync(It.IsAny<ushort>(), It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask<NamespaceMetadataState?>(lookup.Task));
+            m_mockServer.Setup(server => server.NamespaceMetadata).Returns(configuration.Object);
+
+            using OperationContext context = setup.CreateContext();
+            Task<ServiceResult> check = setup.Manager
+                .ValidateRolePermissionsAsync(context, target.NodeId, PermissionType.Browse).AsTask();
+            Assert.That(check.IsCompleted, Is.False, "The lookup must suspend the check.");
+
+            // neither the permissions before, between nor after these changes grant Browse.
+            target.RolePermissions = Roles(s_browserRoleId, PermissionType.Read);
+            target.UserRolePermissions[0].Permissions = (uint)PermissionType.Browse;
+            lookup.SetResult(null);
+
+            ServiceResult result = await check.ConfigureAwait(false);
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+        }
+
+        /// <summary>
+        /// The reverse order: defaults from before a change must not be used for a node that lost its own
+        /// permissions after it.
+        /// </summary>
+        [Test]
+        public async Task RoleCheckDoesNotUseDefaultsThatChangedBeforeTheNodeWasReadAsync()
+        {
+            await using BrowseSetup setup = await CreateBrowseSetupAsync().ConfigureAwait(false);
+            BaseObjectState target = await setup.AddTargetAsync("Target").ConfigureAwait(false);
+            target.RolePermissions = Roles(s_otherRoleId, PermissionType.Browse);
+            var granting = new NamespaceMetadataState(null);
+            granting.AddDefaultRolePermissions(setup.Manager.SystemContext);
+            granting.DefaultRolePermissions!.Value = Roles(s_browserRoleId, PermissionType.Browse);
+            var denying = new NamespaceMetadataState(null);
+            denying.AddDefaultRolePermissions(setup.Manager.SystemContext);
+            denying.DefaultRolePermissions!.Value = Roles(s_otherRoleId, PermissionType.Browse);
+            int lookups = 0;
+            var configuration = new Mock<INamespaceMetadataService>();
+            configuration
+                .Setup(value => value.GetNamespaceMetadataStateAsync(It.IsAny<ushort>(), It.IsAny<CancellationToken>()))
+                .Returns(() =>
+                {
+                    if (++lookups > 1)
+                    {
+                        return new ValueTask<NamespaceMetadataState?>(denying);
+                    }
+
+                    // the defaults are tightened before the node gives up its own permissions.
+                    NamespaceDefaultPermissionReader.Invalidate();
+                    target.RolePermissions = default;
+                    return new ValueTask<NamespaceMetadataState?>(granting);
+                });
+            m_mockServer.Setup(server => server.NamespaceMetadata).Returns(configuration.Object);
+
+            using OperationContext context = setup.CreateContext();
+            ServiceResult result = await setup.Manager
+                .ValidateRolePermissionsAsync(context, target.NodeId, PermissionType.Browse).ConfigureAwait(false);
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            Assert.That(lookups, Is.EqualTo(2));
+        }
+
+        [Test]
+        public async Task BrowseDoesNotReserveRoomForEveryRejectedReferenceAsync()
+        {
+            await using BrowseSetup setup = await CreateBrowseSetupAsync().ConfigureAwait(false);
+            for (int ii = 0; ii < 3000; ii++)
+            {
+                // a target no node manager serves is left out of the result.
+                setup.Parent.AddReference(
+                    ReferenceTypeIds.HasComponent, false, new NodeId((uint)ii + 1, setup.Manager.NamespaceIndex));
+            }
+            var continuationPoint = new ContinuationPoint
+            {
+                NodeToBrowse = new NodeHandle(setup.Parent.NodeId, setup.Parent),
+                Manager = setup.Manager,
+                View = new ViewDescription(),
+                BrowseDirection = BrowseDirection.Forward,
+                IncludeSubtypes = true,
+                NodeClassMask = (uint)NodeClass.Method,
+                ResultMask = BrowseResultMask.All
+            };
+            var references = new List<ReferenceDescription>();
+
+            using OperationContext context = setup.CreateContext();
+            await setup.Manager.BrowseAsync(context, continuationPoint, references).ConfigureAwait(false);
+
+            Assert.That(references, Is.Empty);
+            Assert.That(references.Capacity, Is.InRange(1, 1024));
+        }
+
         [Test]
         public async Task BrowseUsesPermissionCallbacksOfTheTargetAsync()
         {
@@ -268,12 +371,12 @@ namespace Opc.Ua.Server.Tests
 
         /// <summary>
         /// Compares the role check with the definition it implements, for random role lists with roles
-        /// named more than once and with either list missing.
+        /// named more than once and with either list missing. Long lists and many roles use a lookup.
         /// </summary>
         [Test]
-        public void RoleCheckCombinesEntriesPerRoleAndIntersectsUserPermissions()
+        public void RoleCheckCombinesEntriesPerRoleAndIntersectsUserPermissions([Values] bool longLists)
         {
-            NodeId[] roles = [s_browserRoleId, s_otherRoleId, new NodeId(7), new NodeId(8)];
+            NodeId[] roles = Enumerable.Range(1, longLists ? 24 : 4).Select(id => new NodeId((uint)id)).ToArray();
             var random = new Random(4779);
             int granted = 0;
             const int rounds = 5000;
@@ -315,13 +418,15 @@ namespace Opc.Ua.Server.Tests
 
             ArrayOf<RolePermissionType> CreateList()
             {
-                var list = new RolePermissionType[random.Next(5)];
+                int length = longLists && random.Next(4) != 0 ? random.Next(10, 40) : random.Next(5);
+                var list = new RolePermissionType[length];
                 for (int ii = 0; ii < list.Length; ii++)
                 {
                     list[ii] = new RolePermissionType
                     {
                         RoleId = roles[random.Next(roles.Length)],
-                        Permissions = (uint)random.Next(8)
+                        // few permissions per entry, or long lists would nearly always grant.
+                        Permissions = longLists && random.Next(3) != 0 ? 0 : (uint)random.Next(8)
                     };
                 }
                 return list;

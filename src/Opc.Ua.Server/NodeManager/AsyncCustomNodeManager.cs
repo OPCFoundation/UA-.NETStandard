@@ -5369,7 +5369,13 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Makes room for the references of the default browser in the result list in one step.
+        /// The most references <see cref="ReserveReferences"/> makes room for before any is accepted.
+        /// </summary>
+        private const int kMaxReservedReferences = 1024;
+
+        /// <summary>
+        /// Makes room for the references of the default browser in the result list in one step, up to
+        /// <see cref="kMaxReservedReferences"/>.
         /// </summary>
         private static void ReserveReferences(
             IList<ReferenceDescription> references,
@@ -5386,6 +5392,10 @@ namespace Opc.Ua.Server
             {
                 capacity = Math.Min(capacity, maxResultsToReturn);
             }
+
+            // the filters can reject any number of the references: beyond the limit, the list
+            // grows with the references that are returned.
+            capacity = Math.Min(capacity, kMaxReservedReferences);
             if (list.Capacity < capacity)
             {
                 list.Capacity = (int)capacity;
@@ -12912,21 +12922,35 @@ namespace Opc.Ua.Server
             ArrayOf<RolePermissionType> userRolePermissions = default;
             bool grantsSecurityAdmin = false;
             Variant[]? scratch = null;
+            NamespaceDefaultPermissions? resolvedDefaults = permissionDefaults;
             if (uniqueNodesServiceAttributesCache == null &&
-                (permissionsOnly || RequiresDynamicPermissionReads(target)) &&
-                !TryGetPermissionsWithoutRead(
+                (permissionsOnly || RequiresDynamicPermissionReads(target)))
+            {
+                // the permissions taken from the node are its live entries: everything that can
+                // await comes first, so the verdict uses them before anything else runs.
+                resolvedDefaults ??= await NamespaceDefaultPermissionReader.ReadAsync(
+                    Server, systemContext, target.NodeId.NamespaceIndex, cancellationToken).ConfigureAwait(false);
+                if (!StatusCode.IsGood(resolvedDefaults.Value.Status))
+                {
+                    return new ServiceResult(resolvedDefaults.Value.Status);
+                }
+
+                if (!TryGetPermissionsWithoutRead(
                     target,
-                    permissionDefaults,
+                    resolvedDefaults.Value,
+                    permissionDefaults.HasValue,
                     out accessRestrictions,
                     out rolePermissions,
                     out userRolePermissions,
                     out grantsSecurityAdmin))
-            {
-                // nothing keeps the values beyond this method: read them into the array of
-                // the thread.
-                values = scratch = t_validationValues ?? new Variant[3];
-                t_validationValues = null;
-                ReadValidationAttributes(systemContext, target, ref values, permissionDefaults);
+                {
+                    // nothing keeps the values beyond this method: read them into the array of
+                    // the thread. The read copies the entries; the defaults are read after it.
+                    values = scratch = t_validationValues ?? new Variant[3];
+                    t_validationValues = null;
+                    ReadValidationAttributes(systemContext, target, ref values, permissionDefaults);
+                    resolvedDefaults = permissionDefaults;
+                }
             }
 
             // the same conversions as SetAccessAndRolePermissions; the arrays are only read
@@ -12953,7 +12977,7 @@ namespace Opc.Ua.Server
                 t_validationValues = scratch;
             }
 
-            NamespaceDefaultPermissions defaults = permissionDefaults ??
+            NamespaceDefaultPermissions defaults = resolvedDefaults ??
                 await NamespaceDefaultPermissionReader.ReadAsync(
                     Server, systemContext, target.NodeId.NamespaceIndex, cancellationToken).ConfigureAwait(false);
             if (!StatusCode.IsGood(defaults.Status))
@@ -12993,8 +13017,9 @@ namespace Opc.Ua.Server
         /// configuration grant that is being retired or namespace defaults that changed meanwhile.
         /// </remarks>
         /// <param name="target">The node.</param>
-        /// <param name="grantDefaults">The namespace defaults read for a node with a configuration grant
-        /// (see <see cref="RequiresDynamicPermissionReads"/>), or null for any other node.</param>
+        /// <param name="defaults">The namespace defaults the check uses.</param>
+        /// <param name="requiresGrant">Whether the node has a configuration grant
+        /// (see <see cref="RequiresDynamicPermissionReads"/>).</param>
         /// <param name="accessRestrictions">The access restrictions of the node.</param>
         /// <param name="rolePermissions">The role permissions of the node.</param>
         /// <param name="userRolePermissions">The user role permissions of the node.</param>
@@ -13002,23 +13027,26 @@ namespace Opc.Ua.Server
         /// <see cref="PermissionMetadata.SecurityAdminGrant"/>.</param>
         private static bool TryGetPermissionsWithoutRead(
             NodeState target,
-            NamespaceDefaultPermissions? grantDefaults,
+            in NamespaceDefaultPermissions defaults,
+            bool requiresGrant,
             out AccessRestrictionType accessRestrictions,
             out ArrayOf<RolePermissionType> rolePermissions,
             out ArrayOf<RolePermissionType> userRolePermissions,
             out bool grantsSecurityAdmin)
         {
             grantsSecurityAdmin = false;
-            if (!grantDefaults.HasValue)
+            if (!requiresGrant)
             {
-                bool stored = target.TryGetStoredPermissions(
-                    out AccessRestrictionType? restrictions, out rolePermissions, out userRolePermissions);
-                accessRestrictions = restrictions ?? AccessRestrictionType.None;
-                return stored;
+                // the defaults were read before the node: they must not have changed meanwhile.
+                if (target.TryGetStoredPermissions(
+                        out AccessRestrictionType? restrictions, out rolePermissions, out userRolePermissions) &&
+                    defaults.Generation == NamespaceDefaultPermissionReader.Generation)
+                {
+                    accessRestrictions = restrictions ?? AccessRestrictionType.None;
+                    return true;
+                }
             }
-
-            NamespaceDefaultPermissions defaults = grantDefaults.Value;
-            if (target.OnReadRolePermissions?.Target is SecurityAdminCallPermissionGrant { HasOriginalCallback: false } grant &&
+            else if (target.OnReadRolePermissions?.Target is SecurityAdminCallPermissionGrant { HasOriginalCallback: false } grant &&
                 grant.IsCurrent(target) &&
                 defaults.NamespaceIndex == target.NodeId.NamespaceIndex &&
                 target.TryGetStoredPermissionsIgnoringRoleCallback(
