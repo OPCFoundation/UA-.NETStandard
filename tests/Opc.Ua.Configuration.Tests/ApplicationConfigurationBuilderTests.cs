@@ -2092,6 +2092,7 @@ namespace Opc.Ua.Configuration.Tests
         }
 
         [Test]
+        [Property("Compliance", "Security Administration | 003")]
         public async Task CreateAsyncForServerAddsDefaultUserTokenPolicyAsync()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();

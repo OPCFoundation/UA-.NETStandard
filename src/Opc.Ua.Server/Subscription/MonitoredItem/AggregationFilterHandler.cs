@@ -46,6 +46,11 @@ namespace Opc.Ua.Server
         public MonitoringFilter? Filter { get; private set; }
 
         /// <summary>
+        /// The calculator of the active filter.
+        /// </summary>
+        internal IAggregateCalculator? Calculator => m_calculator;
+
+        /// <summary>
         /// Checks whether the active calculator's interval has ended long enough ago to be
         /// published as a partial interval.
         /// </summary>

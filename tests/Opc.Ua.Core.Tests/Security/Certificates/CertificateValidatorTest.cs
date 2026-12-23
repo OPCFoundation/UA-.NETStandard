@@ -545,6 +545,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         /// Verify self signed app certs are trusted.
         /// </summary>
         [Test]
+        [Property("Compliance", "Security Certificate Administration | 002")]
         public async Task VerifySelfSignedAppCertsTrustedAsync()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
@@ -601,6 +602,10 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         /// Verify signed app certs validate. One of all trusted.
         /// </summary>
         [Test]
+        [Property("Compliance", "Security Certificate Administration | 001")]
+        [Property("Compliance", "Security Certificate Administration | 004")]
+        [Property("Compliance", "Security Administration | 006")]
+        [Property("Compliance", "Security Certificate Validation | 036")]
         public async Task VerifyAppChainsOneTrustedAsync()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
@@ -676,6 +681,8 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         /// Verify app certs with incomplete chain throw.
         /// </summary>
         [Test]
+        [Property("Compliance", "Security Certificate Validation | 040")]
+        [Property("Compliance", "Security Certificate Validation | 041")]
         public async Task VerifyAppChainsIncompleteChainAsync()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
@@ -789,6 +796,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         /// Verify cert is revoked with CRL in trusted store
         /// </summary>
         [Test]
+        [Property("Compliance", "Security Certificate Validation | 024")]
         public async Task VerifyRevokedTrustedStoreAppChainsAsync()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
@@ -833,6 +841,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         /// Verify cert is revoked with CRL in issuer store
         /// </summary>
         [Test]
+        [Property("Compliance", "Security Certificate Validation | 031")]
         public async Task VerifyRevokedIssuerStoreAppChainsAsync()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
@@ -1017,6 +1026,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         /// Verify trusted app certs with issuer chain.
         /// </summary>
         [Test]
+        [Property("Compliance", "Security Certificate Administration | 003")]
         public async Task VerifyIssuerChainIncompleteTrustedAppCertsAsync()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
@@ -1202,6 +1212,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         /// Verify self signed certs, not yet valid.
         /// </summary>
         [Theory]
+        [Property("Compliance", "Security Certificate Validation | 008b")]
         public async Task VerifyNotBeforeInvalidAsync(bool trusted)
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
@@ -1255,6 +1266,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         /// Verify self signed certs, not after invalid.
         /// </summary>
         [Theory]
+        [Property("Compliance", "Security Certificate Validation | 007b")]
         public async Task VerifyNotAfterInvalidAsync(bool trusted)
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
@@ -1678,6 +1690,10 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         /// </summary>
         [Theory]
         [NonParallelizable]
+        [Property("Compliance", "Security Administration | 008")]
+        [Property("Compliance", "Security Administration | 009")]
+        [Property("Compliance", "Security – No Application Authentication | 001")]
+        [Property("Compliance", "Security – No Application Authentication | 002")]
         public async Task TestAutoAcceptAsync(bool trusted, bool autoAccept)
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
@@ -1891,6 +1907,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         ///  No revoked certificate.
         /// </summary>
         [Theory]
+        [Property("Compliance", "Security Certificate Validation | 003")]
         public async Task VerifySomeMissingCRLTrustedStoreAppChainsAsync(
             bool rejectUnknownRevocationStatus)
         {
@@ -2131,6 +2148,7 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         /// No certificate is trusted, and one CRL is missing
         /// </summary>
         [Theory]
+        [Property("Compliance", "Security Certificate Validation | 020")]
         public async Task VerifyMissingCRLNoTrustAsync(bool rejectUnknownRevocationStatus)
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
