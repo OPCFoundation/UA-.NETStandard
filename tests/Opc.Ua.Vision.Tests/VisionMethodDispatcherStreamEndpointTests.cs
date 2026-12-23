@@ -51,7 +51,7 @@ namespace Opc.Ua.Vision.Tests
                     Protocol = VisionStreamProtocolEnum.Rtsp,
                     ExpiresAt = new DateTimeUtc(new DateTime(2025, 5, 5, 0, 0, 0, DateTimeKind.Utc))
                 },
-                new NodeId(9999u, 4));
+                NodeId.Null);
             var mediaProvider = new Mock<IVisionMediaProvider>();
             mediaProvider
                 .Setup(p => p.GetStreamAsync(
@@ -70,8 +70,7 @@ namespace Opc.Ua.Vision.Tests
                 Assert.That(ServiceResult.IsGood(result.ServiceResult), Is.True);
                 Assert.That(result.Session, Is.Not.Null);
                 Assert.That(result.Session.Uri, Is.EqualTo("rtsp://cam.local/main"));
-                Assert.That(result.SelectedEndpoint, Is.EqualTo(new NodeId(9999u, 4)),
-                    "the dispatcher must not rewrite the resolved endpoint the provider returned");
+                Assert.That(result.SelectedEndpoint, Is.EqualTo(harness.EndpointNodeId));
             });
             mediaProvider.Verify(p => p.GetStreamAsync(
                 It.Is<VisionStreamRequest>(r =>
@@ -79,6 +78,86 @@ namespace Opc.Ua.Vision.Tests
                     r.ProfileName == "high" &&
                     r.PreferredProtocol == VisionStreamProtocolEnum.Rtsp),
                 It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [TestCase(VisionStreamProtocolEnum.Rtsp, false)]
+        [TestCase(VisionStreamProtocolEnum.WebRtc, true)]
+        public async Task GetStreamEndpointChoosesTheRequestedProtocolBeforeThePreferredFallback(
+            VisionStreamProtocolEnum protocol, bool fallback)
+        {
+            var provider = new Mock<IVisionMediaProvider>(MockBehavior.Strict);
+            var harness = new StreamHarness(provider.Object);
+            NodeId preferred = harness.AddStream(802u, VisionStreamProtocolEnum.Hls);
+            harness.Media.PreferredStreamEndpoint!.Value = preferred;
+            NodeId expected = fallback ? preferred : harness.EndpointNodeId;
+            VisionStreamProtocolEnum selectedProtocol = fallback
+                ? VisionStreamProtocolEnum.Hls
+                : VisionStreamProtocolEnum.Rtsp;
+            provider.Setup(p => p.GetStreamAsync(It.IsAny<VisionStreamRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((VisionStreamRequest request, CancellationToken _) => new VisionStreamLease(
+                    ServiceResult.Good,
+                    new VisionStreamSessionDataType { Protocol = request.PreferredProtocol, Uri = "urn:test:stream" },
+                    request.Endpoint));
+
+            GetStreamEndpointMethodStateResult result = await harness.InvokeGetStreamEndpoint(
+                NodeId.Null, string.Empty, protocol).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(result.SelectedEndpoint, Is.EqualTo(expected));
+                Assert.That(result.Session.Protocol, Is.EqualTo(selectedProtocol));
+            });
+            provider.Verify(p => p.GetStreamAsync(
+                It.Is<VisionStreamRequest>(r => r.Endpoint == expected && r.PreferredProtocol == selectedProtocol),
+                It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [TestCase(true, VisionStreamProtocolEnum.DataChannel, true)]
+        [TestCase(false, VisionStreamProtocolEnum.Rtsp, false)]
+        [TestCase(true, VisionStreamProtocolEnum.Hls, true)]
+        public async Task GetStreamEndpointRefusesReservedOrIneligibleRequestsWithoutALease(
+            bool knownEndpoint, VisionStreamProtocolEnum protocol, bool unsupported)
+        {
+            var provider = new Mock<IVisionMediaProvider>(MockBehavior.Strict);
+            var harness = new StreamHarness(provider.Object);
+            NodeId endpoint = knownEndpoint ? harness.EndpointNodeId : new NodeId(9999u, 4);
+
+            GetStreamEndpointMethodStateResult result = await harness.InvokeGetStreamEndpoint(
+                endpoint, string.Empty, protocol).ConfigureAwait(false);
+
+            Assert.That(result.ServiceResult.StatusCode,
+                Is.EqualTo(unsupported ? StatusCodes.BadNotSupported : StatusCodes.BadNotFound));
+            provider.Verify(p => p.GetStreamAsync(It.IsAny<VisionStreamRequest>(), It.IsAny<CancellationToken>()),
+                Times.Never);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task GetStreamEndpointReleasesAnInconsistentProviderLease(bool wrongEndpoint)
+        {
+            var provider = new Mock<IVisionMediaProvider>(MockBehavior.Strict);
+            var harness = new StreamHarness(provider.Object);
+            ByteString token = ByteString.From([42]);
+            provider.Setup(p => p.GetStreamAsync(It.IsAny<VisionStreamRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new VisionStreamLease(ServiceResult.Good, new VisionStreamSessionDataType
+                {
+                    Protocol = wrongEndpoint ? VisionStreamProtocolEnum.Rtsp : VisionStreamProtocolEnum.Hls,
+                    SessionToken = token,
+                    Uri = "urn:test:wrong-stream"
+                }, wrongEndpoint ? new NodeId(9999u, 4) : harness.EndpointNodeId));
+            provider.Setup(p => p.ReleaseStreamAsync(token, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ServiceResult.Good);
+
+            GetStreamEndpointMethodStateResult result = await harness.InvokeGetStreamEndpoint(
+                harness.EndpointNodeId, string.Empty, VisionStreamProtocolEnum.Rtsp).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInternalError));
+                Assert.That(result.SelectedEndpoint.IsNull, Is.True);
+            });
+            provider.Verify(p => p.ReleaseStreamAsync(token, It.IsAny<CancellationToken>()), Times.Once);
         }
 
         [Test]
@@ -365,7 +444,7 @@ namespace Opc.Ua.Vision.Tests
                         null!, NodeId.Null)
                 };
                 sensor.Media = Media;
-                var registration = new SensorRegistration(
+                m_registration = new SensorRegistration(
                     "cam",
                     SensorNodeId,
                     sensor,
@@ -374,7 +453,8 @@ namespace Opc.Ua.Vision.Tests
 
                     mediaProvider);
                 m_registry = new VisionRegistry();
-                m_registry.AddSensor(registration);
+                m_registry.AddSensor(m_registration);
+                AddStream(801u, VisionStreamProtocolEnum.Rtsp);
                 var dispatcher = new VisionMethodDispatcher(m_registry, NullLogger.Instance);
                 dispatcher.AttachMediaMethods(SensorNodeId, Media);
                 m_getStream = Media.GetStreamEndpoint.OnCall;
@@ -399,11 +479,25 @@ namespace Opc.Ua.Vision.Tests
 
             public VisionMediaManagementState Media { get; }
 
+            public NodeId AddStream(uint id, VisionStreamProtocolEnum protocol)
+            {
+                var endpoint = new StreamEndpointState(null)
+                {
+                    NodeId = new NodeId(id, 4),
+                    BrowseName = new QualifiedName("Stream", 4),
+                    EndpointUri = PropertyState<string>.With<VariantBuilder>(null!, "urn:test:stream"),
+                    StreamProtocol = PropertyState<VisionStreamProtocolEnum>
+                        .With<EnumerationBuilder<VisionStreamProtocolEnum>>(null!, protocol)
+                };
+                m_registration.StreamEndpoints.Add(endpoint);
+                return endpoint.NodeId;
+            }
+
             public async Task<GetStreamEndpointMethodStateResult> InvokeGetStreamEndpoint(
                 NodeId endpoint, string profileName, VisionStreamProtocolEnum protocol)
             {
                 return await m_getStream!(
-                    TestCallContext.Create(),
+                    new NodeCallbackContext(Mock.Of<ISystemContext>(context => context.NamespaceUris == s_namespaces)),
                     Media.GetStreamEndpoint!,
                     SensorNodeId,
                     endpoint,
@@ -449,6 +543,9 @@ namespace Opc.Ua.Vision.Tests
             }
 
             private readonly VisionRegistry m_registry;
+            private readonly SensorRegistration m_registration;
+            private static readonly NamespaceTable s_namespaces =
+                new([Namespaces.OpcUa, "urn:test:1", "urn:test:2", "urn:test:3", "urn:test:4"]);
             private readonly GetStreamEndpointMethodStateMethodCallHandler? m_getStream;
             private readonly ReleaseStreamEndpointMethodStateMethodCallHandler? m_releaseStream;
             private readonly ConfigureStreamEndpointMethodStateMethodCallHandler? m_configureStream;
