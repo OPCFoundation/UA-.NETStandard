@@ -1880,6 +1880,12 @@ the mission submit it for execution. The server validates replacement steps befo
 revision. A refused update leaves the original horizon and revision intact, so a client can correct
 the update and retry the same revision.
 
+`HostedMissionRejectsInvalidHorizonBeforeReleasingIt` verifies the invalid-step refusal and
+revision preservation over a real Session. It also checks that a waiting mission remains the
+controller's sole `ActiveMission` and that a valid release continues without `Resume`. This is
+partial evidence for `CTT-RI-Mission-Horizon-05`, `-11`, and `-14`: it does not exercise the
+paused run or independently read Part 10 state and the `ActiveMissions` array.
+
 The generated `UpdateMission` method takes the complete proposed `Transitions` array.
 The current host accepts step-only revisions and rejects modifications to a branching
 mission's graph. The high-level step-update helper sends an empty transition array, so
