@@ -411,10 +411,18 @@ namespace Opc.Ua.Bindings.WebApi
                 tokenContext.Features.Set(tracker);
                 IWssRequestContextIsolation? isolation = services.GetService<IWssRequestContextIsolation>() ??
                     services.GetService<IHttpContextAccessor>() as IWssRequestContextIsolation;
-                using IDisposable? ambient = isolation?.Enter(tokenContext);
+                if (isolation == null)
+                {
+                    throw new InvalidOperationException(
+                        "WSS bearer authentication requires an isolated HTTP context accessor. " +
+                        "Use the listener-managed accessor or register IWssRequestContextIsolation.");
+                }
+                using IDisposable? ambient = isolation.Enter(tokenContext);
                 if (ambient == null)
                 {
-                    return false;
+                    throw new InvalidOperationException(
+                        "WSS bearer authentication could not isolate the ambient HTTP context. " +
+                        "Use the listener-managed accessor for authentication and authorization callbacks.");
                 }
 
                 IAuthenticationSchemeProvider? schemes = services.GetService<IAuthenticationSchemeProvider>();
@@ -434,7 +442,7 @@ namespace Opc.Ua.Bindings.WebApi
                 PublishValidatedItems(context, tokenContext);
                 context.User = principal;
                 context.Request.Headers.Authorization = bearerAuthorization;
-                context.Features.Set(ValidatedWssBearerToken.Instance);
+                context.Features.Set(new ValidatedWssBearerToken(tracker.ExpiresAt));
 
                 // Published items may contain scoped services needed after the validator returns.
                 context.Response.RegisterForDisposeAsync(scope);
@@ -537,6 +545,7 @@ namespace Opc.Ua.Bindings.WebApi
                     .ConfigureAwait(false);
                 if (authorization.Succeeded)
                 {
+                    tracker.ObserveExpiry(authentication.Properties?.ExpiresUtc);
                     return principal;
                 }
             }
@@ -684,7 +693,7 @@ namespace Opc.Ua.Bindings.WebApi
             }
             foreach (KeyValuePair<object, object?> item in items.ToArray())
             {
-                if (CanShareItem(item) && !validatedItems.ContainsKey(item.Key))
+                if (WssRequestItemsSnapshot.CanShare(item) && !validatedItems.ContainsKey(item.Key))
                 {
                     items.Remove(item.Key);
                 }
@@ -699,19 +708,6 @@ namespace Opc.Ua.Bindings.WebApi
             }
         }
 
-        private static bool CanShareItem(KeyValuePair<object, object?> item)
-        {
-            return (item.Key is Type || item.Key.GetType() == typeof(object) || IsImmutableItemValue(item.Key)) &&
-                IsImmutableItemValue(item.Value);
-        }
-
-        private static bool IsImmutableItemValue(object? value)
-        {
-            return value is null or string or bool or char or byte or sbyte or short or ushort or int or uint
-                or long or ulong or float or double or decimal
-                or Guid or DateTime or DateTimeOffset or TimeSpan or Enum;
-        }
-
         private sealed class WssBearerValidationTracker(string expectedToken)
         {
             private const string kProofProperty = ".opcua.wss_token_proof";
@@ -719,17 +715,31 @@ namespace Opc.Ua.Bindings.WebApi
             private readonly string m_proof = Guid.NewGuid().ToString("N");
             private bool m_observedJwtHandler;
 
+            public DateTimeOffset? ExpiresAt { get; private set; }
+
             public bool TryEnterScheme(string scheme) => m_activeSchemes.Add(scheme);
 
             public void LeaveScheme(string scheme) => m_activeSchemes.Remove(scheme);
 
             public void ObserveJwtHandler() => m_observedJwtHandler = true;
 
-            public void RecordValidatedToken(string? token, AuthenticationProperties properties)
+            public void ObserveExpiry(DateTimeOffset? expiry)
+            {
+                if (expiry is { } expires && (ExpiresAt == null || expires < ExpiresAt.Value))
+                {
+                    ExpiresAt = expires;
+                }
+            }
+
+            public void RecordValidatedToken(
+                string? token,
+                AuthenticationProperties properties,
+                DateTimeOffset? jwtExpiry)
             {
                 if (string.Equals(token, expectedToken, StringComparison.Ordinal))
                 {
                     properties.Items[kProofProperty] = m_proof;
+                    ObserveExpiry(jwtExpiry);
                 }
             }
 
@@ -746,7 +756,13 @@ namespace Opc.Ua.Bindings.WebApi
                     (!m_observedJwtHandler &&
                         string.Equals(
                             properties.GetTokenValue("access_token"), expectedToken, StringComparison.Ordinal));
-                return matches ? result.Ticket : null;
+                if (matches)
+                {
+                    ObserveExpiry(properties.ExpiresUtc);
+                    ObserveExpiry(HttpsTransportListener.GetCredentialExpiry(result.Principal));
+                    return result.Ticket;
+                }
+                return null;
             }
         }
 
@@ -847,12 +863,14 @@ namespace Opc.Ua.Bindings.WebApi
 
             public override async Task TokenValidated(TokenValidatedContext context)
             {
+                DateTimeOffset? jwtExpiry = context.Properties.ExpiresUtc;
                 await m_inner.TokenValidated(context).ConfigureAwait(false);
                 if (context.Result == null || context.Result.Succeeded)
                 {
                     m_tracker.RecordValidatedToken(
                         m_selectedToken,
-                        context.Result?.Properties ?? context.Properties);
+                        context.Result?.Properties ?? context.Properties,
+                        jwtExpiry);
                 }
             }
         }
@@ -923,16 +941,9 @@ namespace Opc.Ua.Bindings.WebApi
                     new ReadOnlyWebSocketFeature(webSocketFeature.IsWebSocketRequest));
             }
 
-            if (context.Features.Get<IItemsFeature>()?.Items is { Count: > 0 } items)
+            if (context.Features.Get<WssRequestItemsSnapshot>() is { } snapshot)
             {
-                // Opaque mutable application metadata stays on the original request.
-                foreach (KeyValuePair<object, object?> item in items)
-                {
-                    if (CanShareItem(item))
-                    {
-                        tokenContext.Items[item.Key] = item.Value;
-                    }
-                }
+                tokenContext.Items = new Dictionary<object, object?>(snapshot.Items);
             }
 
             return tokenContext;

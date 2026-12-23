@@ -1717,6 +1717,15 @@ namespace Opc.Ua.Bindings
         /// </summary>
         internal static Task RunHttpRequestAsync(HttpContext context, Func<Task> next)
         {
+#if NET8_0_OR_GREATER
+            if (context.WebSockets.IsWebSocketRequest &&
+                context.WebSockets.WebSocketRequestedProtocols.Any(static protocol =>
+                    protocol?.StartsWith(
+                        Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix, StringComparison.Ordinal) == true))
+            {
+                WssRequestItemsSnapshot.Capture(context);
+            }
+#endif
             CompleteHttpHandshake(context);
             HttpConnectionActivity? activity = context.Features.Get<IHttpsTransportAdmissionFeature>()?.Activity;
             if (activity == null)
@@ -3272,6 +3281,13 @@ namespace Opc.Ua.Bindings
             // already expired is refused and the channel closes when it
             // expires.
             DateTimeOffset? credentialExpiry = GetCredentialExpiry(context.User);
+#if NET8_0_OR_GREATER
+            if (context.Features.Get<WebApi.ValidatedWssBearerToken>()?.ExpiresAt is { } validatedExpiry &&
+                (credentialExpiry == null || validatedExpiry < credentialExpiry.Value))
+            {
+                credentialExpiry = validatedExpiry;
+            }
+#endif
             if (credentialExpiry is DateTimeOffset expiry && expiry <= TimeProvider.GetUtcNow())
             {
                 m_logger.OpenApiCredentialExpired(expiry);
@@ -3393,7 +3409,7 @@ namespace Opc.Ua.Bindings
         }
 
         /// <summary>
-        /// Returns the expiry (<c>exp</c> claim, RFC 7519 NumericDate) of
+        /// Returns the earliest expiry (<c>exp</c> claims, RFC 7519 NumericDate) of
         /// the credential the request authenticated with, or <c>null</c>
         /// when the principal carries none (Basic, mutual TLS).
         /// </summary>
@@ -3403,24 +3419,26 @@ namespace Opc.Ua.Bindings
             {
                 return null;
             }
-            Claim? exp = user.FindFirst("exp");
-            if (exp == null ||
-                !double.TryParse(exp.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds) ||
-                double.IsNaN(seconds))
+            DateTimeOffset? earliest = null;
+            foreach (Claim exp in user.FindAll("exp"))
             {
-                return null;
+                if (!double.TryParse(exp.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds) ||
+                    double.IsNaN(seconds))
+                {
+                    continue;
+                }
+                // Clamp out-of-range values without overlooking an earlier expiry from another identity.
+                DateTimeOffset expiry = seconds <= DateTimeOffset.MinValue.ToUnixTimeSeconds()
+                    ? DateTimeOffset.MinValue
+                    : seconds >= DateTimeOffset.MaxValue.ToUnixTimeSeconds()
+                        ? DateTimeOffset.MaxValue
+                        : DateTimeOffset.FromUnixTimeMilliseconds((long)(seconds * 1000));
+                if (earliest == null || expiry < earliest.Value)
+                {
+                    earliest = expiry;
+                }
             }
-            // Out-of-range values clamp, so a garbage exp fails closed
-            // (minimum) or never fires (maximum).
-            if (seconds <= DateTimeOffset.MinValue.ToUnixTimeSeconds())
-            {
-                return DateTimeOffset.MinValue;
-            }
-            if (seconds >= DateTimeOffset.MaxValue.ToUnixTimeSeconds())
-            {
-                return DateTimeOffset.MaxValue;
-            }
-            return DateTimeOffset.FromUnixTimeMilliseconds((long)(seconds * 1000));
+            return earliest;
         }
 
         /// <summary>

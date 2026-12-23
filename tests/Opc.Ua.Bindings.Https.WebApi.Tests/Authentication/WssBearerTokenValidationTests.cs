@@ -71,6 +71,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             var services = new ServiceCollection();
             services.AddOpcUa().AddWebApiAnonymousAuth();
             services.AddAuthentication();
+            services.AddAuthorization();
+            WebApiHttpsStartupContributor.ConfigureIsolatedWssAuthentication(services);
 
             using ServiceProvider serviceProvider = services.BuildServiceProvider();
             HttpContext context = CreateContext(serviceProvider, accessToken: "any.token.value");
@@ -378,6 +380,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             context.Connection.ClientCertificate = clientCert;
             context.TraceIdentifier = "trace-123";
             context.Items["correlation"] = "corr-123";
+            WssRequestItemsSnapshot.Capture(context);
 
             IAuthenticationService authService = requestScope.ServiceProvider.GetRequiredService<IAuthenticationService>();
             AuthenticateResult preAuth = await authService
@@ -537,6 +540,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             context.Connection.ClientCertificate = clientCert;
             context.Items["correlation"] = "corr-123";
             context.Items["header-only"] = "preserve on rejection";
+            WssRequestItemsSnapshot.Capture(context);
 
             IAuthenticationService authService = requestScope.ServiceProvider.GetRequiredService<IAuthenticationService>();
             AuthenticateResult preAuth = await authService
@@ -601,11 +605,45 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             accessor.HttpContext = context;
             try
             {
-                bool ok = await WebApiHttpsStartupContributor
-                    .ValidateWssBearerTokenAsync(context, token).ConfigureAwait(false);
+                await Assert.ThatAsync(
+                    () => WebApiHttpsStartupContributor.ValidateWssBearerTokenAsync(context, token),
+                    Throws.TypeOf<InvalidOperationException>().With.Message.Contains("IWssRequestContextIsolation"))
+                    .ConfigureAwait(false);
                 Assert.Multiple(() =>
                 {
-                    Assert.That(ok, Is.False);
+                    Assert.That(context.User, Is.SameAs(originalUser));
+                    Assert.That(accessor.HttpContext, Is.SameAs(context));
+                });
+            }
+            finally
+            {
+                accessor.HttpContext = null;
+            }
+        }
+
+        [Test]
+        public async Task ValidateWssBearerTokenAsyncRejectsAnUnregisteredFrameworkAmbientRequestAsync()
+        {
+            var accessor = new HttpContextAccessor();
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
+                configureServices: services => services.AddAuthorizationBuilder().SetDefaultPolicy(
+                    new AuthorizationPolicyBuilder().RequireAssertion(_ =>
+                        accessor.HttpContext?.User.HasClaim("permission", "allowed") == true).Build()));
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "guest");
+            HttpContext context = CreateContext(requestScope.ServiceProvider, token);
+            var originalUser = new ClaimsPrincipal(
+                new ClaimsIdentity([new Claim("permission", "allowed")], "existing"));
+            context.User = originalUser;
+            accessor.HttpContext = context;
+            try
+            {
+                await Assert.ThatAsync(
+                    () => WebApiHttpsStartupContributor.ValidateWssBearerTokenAsync(context, token),
+                    Throws.TypeOf<InvalidOperationException>().With.Message.Contains("could not isolate"))
+                    .ConfigureAwait(false);
+                Assert.Multiple(() =>
+                {
                     Assert.That(context.User, Is.SameAs(originalUser));
                     Assert.That(accessor.HttpContext, Is.SameAs(context));
                 });
@@ -623,16 +661,12 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
         {
             string headerToken = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "alice");
             string forgedSubProtocolToken = "forged.subprotocol.token";
-            var accessor = new HttpContextAccessor();
 
             var events = new JwtBearerEvents
             {
                 OnMessageReceived = ctx =>
                 {
-                    if (accessor.HttpContext != null)
-                    {
-                        ctx.Request.Headers.Authorization = accessor.HttpContext.Request.Headers.Authorization;
-                    }
+                    ctx.Request.Headers.Authorization = $"Bearer {headerToken}";
                     return Task.CompletedTask;
                 }
             };
@@ -644,7 +678,6 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             HttpContext context = CreateContext(requestScope.ServiceProvider, accessToken: forgedSubProtocolToken);
             string originalHeader = $"Bearer {headerToken}";
             context.Request.Headers.Authorization = originalHeader;
-            accessor.HttpContext = context;
 
             bool ok = await WebApiHttpsStartupContributor
                 .ValidateWssBearerTokenAsync(context, forgedSubProtocolToken)
@@ -731,18 +764,12 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
         {
             string headerToken = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "alice");
             string forgedSubProtocolToken = "forged.subprotocol.token";
-            var accessor = new HttpContextAccessor();
 
             var events = new JwtBearerEvents
             {
                 OnMessageReceived = ctx =>
                 {
-                    string? auth = accessor.HttpContext?.Request.Headers.Authorization.ToString();
-                    if (!string.IsNullOrEmpty(auth) &&
-                        auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
-                    {
-                        ctx.Token = auth["Bearer ".Length..].Trim();
-                    }
+                    ctx.Token = headerToken;
                     return Task.CompletedTask;
                 },
                 OnTokenValidated = ctx =>
@@ -759,7 +786,6 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             HttpContext context = CreateContext(requestScope.ServiceProvider, accessToken: forgedSubProtocolToken);
             string originalHeader = $"Bearer {headerToken}";
             context.Request.Headers.Authorization = originalHeader;
-            accessor.HttpContext = context;
 
             bool ok = await WebApiHttpsStartupContributor
                 .ValidateWssBearerTokenAsync(context, forgedSubProtocolToken)
@@ -801,6 +827,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             context.Items["identity"] = "alice";
             context.Items["header-only"] = "remove on success";
             context.Items["unrelated"] = "preserve";
+            WssRequestItemsSnapshot.Capture(context);
 
             IAuthenticationService authService = requestScope.ServiceProvider.GetRequiredService<IAuthenticationService>();
             AuthenticateResult preAuth = await authService
@@ -851,6 +878,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 ["mutable"] = mutableMetadata
             });
             context.Items = originalItems;
+            WssRequestItemsSnapshot.Capture(context);
 
             bool ok = await WebApiHttpsStartupContributor
                 .ValidateWssBearerTokenAsync(context, token).ConfigureAwait(false);
@@ -1352,6 +1380,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             context.Items["identity"] = "original";
             context.Items["header-only"] = "original";
             context.Items["unrelated"] = "preserve";
+            WssRequestItemsSnapshot.Capture(context);
 
             bool ok = await WebApiHttpsStartupContributor
                 .ValidateWssBearerTokenAsync(context, token).ConfigureAwait(false);

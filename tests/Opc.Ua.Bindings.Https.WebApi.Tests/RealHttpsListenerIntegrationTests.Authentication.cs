@@ -16,6 +16,7 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authentication;
@@ -26,6 +27,8 @@ using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.IdentityModel.Tokens;
 using NUnit.Framework;
@@ -567,6 +570,45 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             }
         }
 
+        [Test]
+        public async Task TokenOpenApiWebSocketUpgradeDoesNotInheritItemsFromHeaderAuthenticationAsync()
+        {
+            const string grant = "wss-policy-grant";
+            int headerGrantPublished = 0;
+            await using AuthListener listener = await OpenAuthListenerAsync(
+                "bearer",
+                configureBeforeWebApi: app => app.UseAuthentication(),
+                configureListenerServices: services => services.AddAuthorizationBuilder()
+                    .SetDefaultPolicy(new AuthorizationPolicyBuilder().RequireAssertion(authorization =>
+                        authorization.Resource is HttpContext request &&
+                        request.Items.TryGetValue(grant, out object? value) && value is true).Build()),
+                configureBearer: options => options.Events = new JwtBearerEvents
+                {
+                    OnTokenValidated = context =>
+                    {
+                        if (context.Principal?.HasClaim(ClaimTypes.NameIdentifier, "member") == true)
+                        {
+                            context.HttpContext.Items[grant] = true;
+                            Interlocked.Exchange(ref headerGrantPublished, 1);
+                        }
+                        return Task.CompletedTask;
+                    }
+                }).ConfigureAwait(false);
+            string headerToken = CreateJwt(s_jwtSigningKey, subject: "member");
+            string companionToken = CreateJwt(s_jwtSigningKey, subject: "guest");
+
+            using ClientWebSocket socket = await listener.ConnectWebSocketAsync(
+                Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + companionToken,
+                new AuthenticationHeaderValue("Bearer", headerToken)).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(Volatile.Read(ref headerGrantPublished), Is.EqualTo(1));
+                Assert.That(socket.HttpStatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+                Assert.That(socket.State, Is.Not.EqualTo(WebSocketState.Open));
+            });
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public async Task TokenOpenApiWebSocketUpgradeTracksJwtRegisteredByTheLastContributorAsync(bool decorate)
@@ -625,15 +667,23 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             }
         }
 
-        [TestCase(true)]
-        [TestCase(false)]
-        public async Task OpenApiWebSocketUpgradeWithExpiredTokenIsRejectedAsync(bool tokenInSubProtocol)
+        [TestCase(true, false)]
+        [TestCase(false, false)]
+        [TestCase(true, true)]
+        public async Task OpenApiWebSocketUpgradeWithExpiredTokenIsRejectedAsync(
+            bool tokenInSubProtocol,
+            bool useSameTokenPolicy)
         {
-            await using AuthListener listener = await OpenAuthListenerAsync("bearer").ConfigureAwait(false);
             // Expired, but within the JwtBearer default clock skew of five
             // minutes, so the scheme alone still accepts it.
             DateTime now = DateTime.UtcNow;
             string token = CreateJwt(s_jwtSigningKey, notBefore: now.AddMinutes(-2), expires: now.AddSeconds(-30));
+            await using AuthListener listener = await OpenAuthListenerAsync(
+                "bearer",
+                configureListenerServices: useSameTokenPolicy
+                    ? services => ConfigureSameTokenPolicy(services, token)
+                    : null)
+                .ConfigureAwait(false);
 
             using ClientWebSocket socket = tokenInSubProtocol
                 ? await listener.ConnectWebSocketAsync(
@@ -650,22 +700,28 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
         }
 
         // 40 days exceeds a single timer wait, so the expiry wait re-arms.
-        [TestCase(5.0)]
-        [TestCase(40 * 24 * 60.0)]
-        public async Task OpenApiWebSocketIsClosedWhenTheTokenExpiresAsync(double lifetimeMinutes)
+        [TestCase(5.0, false)]
+        [TestCase(40 * 24 * 60.0, false)]
+        [TestCase(5.0, true)]
+        public async Task OpenApiWebSocketIsClosedWhenTheTokenExpiresAsync(
+            double lifetimeMinutes,
+            bool useSameTokenPolicy)
         {
             TimeSpan lifetime = TimeSpan.FromMinutes(lifetimeMinutes);
             // The listener enforces the expiry on its own clock, so the
             // handshake is not raced against a short real-time token.
             var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+            DateTime now = clock.GetUtcNow().UtcDateTime;
+            string token = CreateJwt(s_jwtSigningKey, notBefore: now.AddMinutes(-1), expires: now + lifetime);
             // Advance the credential clock independently of the connection's idle deadline.
             await using AuthListener listener = await OpenAuthListenerAsync(
                 "bearer",
                 timeProvider: clock,
-                configureSettings: settings => settings.Configuration!.ChannelLifetime = 0)
+                configureSettings: settings => settings.Configuration!.ChannelLifetime = 0,
+                configureListenerServices: useSameTokenPolicy
+                    ? services => ConfigureSameTokenPolicy(services, token)
+                    : null)
                 .ConfigureAwait(false);
-            DateTime now = clock.GetUtcNow().UtcDateTime;
-            string token = CreateJwt(s_jwtSigningKey, notBefore: now.AddMinutes(-1), expires: now + lifetime);
 
             using ClientWebSocket socket = await listener
                 .ConnectWebSocketAsync(Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + token, authorization: null)
@@ -716,6 +772,15 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             {
                 RequestHeader = new RequestHeader { RequestHandle = requestHandle, Timestamp = DateTime.UtcNow }
             };
+        }
+
+        private static void ConfigureSameTokenPolicy(IServiceCollection services, string token)
+        {
+            const string scheme = "SameTokenPolicy";
+            services.AddAuthentication().AddScheme<SameTokenPolicyOptions, SameTokenPolicyHandler>(
+                scheme, options => options.Token = token);
+            services.AddAuthorizationBuilder().SetDefaultPolicy(
+                new AuthorizationPolicyBuilder(scheme).RequireAuthenticatedUser().Build());
         }
 
         [Test]
@@ -1028,7 +1093,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             Action<TransportListenerSettings>? configureSettings = null,
             Action<IServiceCollection>? configureListenerServices = null,
             Action<JwtBearerOptions>? configureBearer = null,
-            bool decorateWebApi = false)
+            bool decorateWebApi = false,
+            Action<IApplicationBuilder>? configureBeforeWebApi = null)
         {
             var services = new ServiceCollection();
             configureServices?.Invoke(services);
@@ -1099,7 +1165,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 new ServiceProviderOptions { ValidateScopes = true });
             var callback = new StubTransportListenerCallback();
             var factory = new HttpsTransportListenerFactory();
-            var upgrade = new WebSocketUpgradeRecorder(configureListenerServices);
+            var upgrade = new WebSocketUpgradeRecorder(configureListenerServices, configureBeforeWebApi);
             WebApiHttpsStartupContributor webApiContributor =
                 provider.GetRequiredService<WebApiHttpsStartupContributor>();
             IHttpsListenerStartupContributor webApi = decorateWebApi
@@ -1263,6 +1329,34 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             public IUserIdentity? Resolve(HttpContext context) => null;
         }
 
+        private sealed class SameTokenPolicyOptions : AuthenticationSchemeOptions
+        {
+            public string? Token { get; set; }
+        }
+
+        private sealed class SameTokenPolicyHandler(
+            IOptionsMonitor<SameTokenPolicyOptions> options,
+            ILoggerFactory logger,
+            UrlEncoder encoder) : AuthenticationHandler<SameTokenPolicyOptions>(options, logger, encoder)
+        {
+            protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+            {
+                if (Options.Token is not { } token ||
+                    !string.Equals(
+                        Request.Headers.Authorization.ToString(), $"Bearer {token}", StringComparison.Ordinal))
+                {
+                    return Task.FromResult(AuthenticateResult.NoResult());
+                }
+
+                var principal = new ClaimsPrincipal(
+                    new ClaimsIdentity([new Claim(ClaimTypes.Name, "policy-user")], Scheme.Name));
+                var properties = new AuthenticationProperties { ExpiresUtc = DateTimeOffset.UtcNow.AddDays(1) };
+                properties.StoreTokens([new AuthenticationToken { Name = "access_token", Value = token }]);
+                return Task.FromResult(AuthenticateResult.Success(
+                    new AuthenticationTicket(principal, properties, Scheme.Name)));
+            }
+        }
+
         private sealed class WebApiContributorDecorator(WebApiHttpsStartupContributor inner) :
             IHttpsListenerStartupContributor,
             IHttpsListenerServiceContributor
@@ -1352,7 +1446,9 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
         /// <summary>
         /// Records incoming upgrade credentials before authentication can modify the headers.
         /// </summary>
-        private sealed class WebSocketUpgradeRecorder(Action<IServiceCollection>? configureServices) :
+        private sealed class WebSocketUpgradeRecorder(
+            Action<IServiceCollection>? configureServices,
+            Action<IApplicationBuilder>? configure) :
             IHttpsListenerStartupContributor,
             IHttpsListenerServiceContributor
         {
@@ -1375,6 +1471,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             /// <inheritdoc/>
             public void Configure(IApplicationBuilder appBuilder, HttpsTransportListener listener)
             {
+                configure?.Invoke(appBuilder);
                 appBuilder.Use(async (context, next) =>
                 {
                     if (context.WebSockets.IsWebSocketRequest)

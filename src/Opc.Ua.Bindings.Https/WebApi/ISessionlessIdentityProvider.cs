@@ -85,12 +85,7 @@ namespace Opc.Ua.Bindings.WebApi
     /// <summary>
     /// Marks a request whose published bearer identity came from a validated WSS offer.
     /// </summary>
-    internal sealed class ValidatedWssBearerToken
-    {
-        /// <summary>
-        /// The shared marker; it carries no credential material.
-        /// </summary>
-        internal static ValidatedWssBearerToken Instance { get; } = new();
-    }
+    /// <param name="ExpiresAt">The earliest verified credential expiry, when known.</param>
+    internal sealed record ValidatedWssBearerToken(DateTimeOffset? ExpiresAt);
 }
 #endif

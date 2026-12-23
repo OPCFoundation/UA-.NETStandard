@@ -247,11 +247,15 @@ upgrade request. The listener's injected `IHttpContextAccessor` exposes
 the isolated request during callbacks; only the sub-protocol token's
 identity is used for authorization. Scoped services published through
 `HttpContext.Items` on success remain available until the upgrade request
-completes. Mutable values already in the original `Items` are not copied
-into the validation context. The built-in accessor keeps its ambient
-state separate from ASP.NET Core's framework accessor. Hosts that supply
-a custom accessor can register `IWssRequestContextIsolation` to expose
-the isolated context safely; otherwise bearer-prefix upgrades are refused.
+completes. Only immutable request metadata captured before header
+authentication is seeded into validation; grants added for the header
+identity are not inherited. The listener enforces the earliest verified
+credential expiry even if the policy principal omits the expiry claim.
+The built-in accessor keeps its ambient state separate from ASP.NET
+Core's framework accessor and refuses validation if a framework accessor
+still exposes a live request. Hosts with a custom accessor can register
+`IWssRequestContextIsolation`; without safe isolation, the listener logs
+the configuration error and refuses the upgrade.
 
 On success, the default identity provider maps the validated token to
 the default OPC UA `UserIdentity` for the WebSocket. A configured custom
