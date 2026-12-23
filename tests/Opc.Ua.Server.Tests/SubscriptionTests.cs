@@ -2088,8 +2088,8 @@ namespace Opc.Ua.Server.Tests
                 SetExpiryTime(
                     subscription,
                     TimeProvider.System.GetTimestampMilliseconds() - 100);
-                manager.ProcessAbandonedPublishTimers(
-                    manager.CaptureAbandonedPublishTimerSnapshot());
+                manager.Expiry.ProcessAbandonedPublishTimers(
+                    manager.Expiry.CaptureAbandonedPublishTimerSnapshot());
             }
             Assert.That(GetPrivateField<bool>(subscription, "m_waitingForPublish"), Is.True);
 
@@ -2465,7 +2465,7 @@ namespace Opc.Ua.Server.Tests
                 .Returns(() => default(ValueTask));
 
             ExpireOnNextPublishTimer(subscription);
-            manager.ProcessAbandonedPublishTimers(manager.CaptureAbandonedPublishTimerSnapshot());
+            manager.Expiry.ProcessAbandonedPublishTimers(manager.Expiry.CaptureAbandonedPublishTimerSnapshot());
 
             TransferSubscriptionsResponse transferred = await manager.TransferSubscriptionsAsync(
                 fixture.DestinationContext,
@@ -2681,10 +2681,10 @@ namespace Opc.Ua.Server.Tests
                 async () =>
                 {
                     IReadOnlyList<ISubscriptionPublishPipeline> snapshot =
-                        manager.CaptureAbandonedPublishTimerSnapshot();
+                        manager.Expiry.CaptureAbandonedPublishTimerSnapshot();
                     snapshotCaptured.TrySetResult(true);
                     await releaseSnapshot.Task.ConfigureAwait(false);
-                    manager.ProcessAbandonedPublishTimers(snapshot);
+                    manager.Expiry.ProcessAbandonedPublishTimers(snapshot);
                 });
 
             Task captured = await Task.WhenAny(
@@ -2767,8 +2767,8 @@ namespace Opc.Ua.Server.Tests
 
             if (abandonBeforeExpiration)
             {
-                manager.ProcessAbandonedPublishTimers(
-                    manager.CaptureAbandonedPublishTimerSnapshot());
+                manager.Expiry.ProcessAbandonedPublishTimers(
+                    manager.Expiry.CaptureAbandonedPublishTimerSnapshot());
             }
             else
             {

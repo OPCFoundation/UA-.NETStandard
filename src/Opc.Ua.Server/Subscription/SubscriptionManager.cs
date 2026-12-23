@@ -82,9 +82,7 @@ namespace Opc.Ua.Server
             // create a event to signal shutdown.
             m_shutdownEvent = new ManualResetEvent(true);
 
-            m_backgroundWork = new BackgroundTaskScope(
-                nameof(SubscriptionManager),
-                server.Telemetry);
+            m_expiry = new SubscriptionExpiry(m_server, m_registry, m_statusMessages, m_logger);
 
             m_conditionRefresh = new ConditionRefreshWorker(m_logger);
         }
@@ -98,6 +96,11 @@ namespace Opc.Ua.Server
         /// is only logged and the subscriptions concerned are lost.
         /// </summary>
         public bool ContinueOnRestoreFailure { get; set; }
+
+        /// <summary>
+        /// Ends the subscriptions of this manager that expire.
+        /// </summary>
+        internal SubscriptionExpiry Expiry => m_expiry;
 
         /// <summary>
         /// Gets the cancellation token of the current subscription-publish worker.
@@ -153,7 +156,7 @@ namespace Opc.Ua.Server
                     subscription?.Dispose();
                 }
 
-                m_backgroundWork.Dispose();
+                m_expiry.Dispose();
                 m_shutdownEvent.Dispose();
                 m_conditionRefresh.Dispose();
                 m_registry.Dispose();
@@ -302,16 +305,7 @@ namespace Opc.Ua.Server
 
                 m_shutdownEvent.Reset();
 
-                // ShutdownAsync drains and disposes the expiry cleanup scope. A
-                // disposed scope refuses new work, so a restarted manager needs a
-                // fresh one or expired subscriptions would never be deleted.
-                if (m_backgroundWorkStopped)
-                {
-                    m_backgroundWork = new BackgroundTaskScope(
-                        nameof(SubscriptionManager),
-                        m_server.Telemetry);
-                    m_backgroundWorkStopped = false;
-                }
+                m_expiry.Start();
 
                 // Recreated on every startup: a token source cannot be reset once
                 // ShutdownAsync has cancelled it, and the manager supports restart.
@@ -378,8 +372,7 @@ namespace Opc.Ua.Server
             // delete subscriptions through the server and take the manager
             // registry gate without honouring cancellation (a claimed expiry must
             // not be dropped), so drain them before taking the gate.
-            m_backgroundWorkStopped = true;
-            await m_backgroundWork.DisposeAsync().ConfigureAwait(false);
+            await m_expiry.StopAsync().ConfigureAwait(false);
 
             await m_registry.EnterAfterTransfersAsync(null, cancellationToken).ConfigureAwait(false);
             try
@@ -1118,7 +1111,7 @@ namespace Opc.Ua.Server
                     session,
                     m_maxPublishRequestCount,
                     m_timeProvider,
-                    this);
+                    m_expiry);
                 m_registry.SetPublishQueue(session.Id, queue);
             }
             queue.Add(subscription);
@@ -1206,74 +1199,6 @@ namespace Opc.Ua.Server
                 Results = results,
                 DiagnosticInfos = diagnosticInfos
             };
-        }
-
-        /// <summary>
-        /// Called when a subscription expires.
-        /// </summary>
-        /// <param name="subscription">The subscription.</param>
-        internal void SubscriptionExpired(ISubscriptionPublishPipeline subscription)
-        {
-            m_statusMessages.QueueExpired(subscription);
-        }
-
-        /// <summary>
-        /// Claims an expiration from the exact current session queue entry.
-        /// </summary>
-        /// <remarks>
-        /// Runs on the publish sweep, possibly inside <c>Parallel.For</c>, so it never
-        /// takes the registry gate: the claim is decided by the
-        /// subscription's own expiry flag and the exact queue entry, both under the
-        /// queue lock (see the lock order at <see cref="SubscriptionRegistry"/>).
-        /// </remarks>
-        internal bool TryClaimSubscriptionExpiration(
-            SessionPublishQueue sourceQueue,
-            ISession sourceSession,
-            SessionPublishQueue.QueuedSubscription queuedSubscription)
-        {
-            ISubscriptionPublishPipeline subscription = queuedSubscription.Subscription;
-
-            // Lock-free pre-checks against the concurrent dictionaries; the queue
-            // entry claim below is what makes the expiry exclusive.
-            return m_registry.TryGet(
-                    subscription.Id,
-                    out ISubscriptionPublishPipeline? currentSubscription) &&
-                ReferenceEquals(currentSubscription, subscription) &&
-                m_registry.TryGetPublishQueue(
-                    sourceSession.Id,
-                    out SessionPublishQueue? currentQueue) &&
-                ReferenceEquals(currentQueue, sourceQueue) &&
-                sourceQueue.TryClaimForExpiration(queuedSubscription, sourceSession);
-        }
-
-        /// <summary>
-        /// Claims the expiration of an exact abandoned subscription.
-        /// </summary>
-        /// <remarks>
-        /// Runs on the publish sweep without the registry gate, like
-        /// <see cref="TryClaimSubscriptionExpiration"/>.
-        /// </remarks>
-        private bool TryClaimAbandonedSubscriptionExpiration(ISubscriptionPublishPipeline subscription)
-        {
-            if (!m_registry.TryGet(
-                    subscription.Id,
-                    out ISubscriptionPublishPipeline? currentSubscription) ||
-                !ReferenceEquals(currentSubscription, subscription) ||
-                !subscription.TryClaimExpiration(null))
-            {
-                return false;
-            }
-
-            // A transfer of an abandoned subscription reserves it (TryBeginTransfer)
-            // before it removes it from the abandoned set, so with the claim held
-            // only a delete or a restore rollback can take the entry away first.
-            if (m_registry.TryRemoveAbandoned(subscription))
-            {
-                return true;
-            }
-
-            subscription.ReleaseExpirationClaim();
-            return false;
         }
 
         /// <summary>
@@ -1921,7 +1846,7 @@ namespace Opc.Ua.Server
                                         context.Session,
                                         m_maxPublishRequestCount,
                                         m_timeProvider,
-                                        this);
+                                        m_expiry);
                                     m_registry.SetPublishQueue(context.SessionId, destinationPublishQueue);
                                 }
                                 destinationPublishQueue.Add(subscription);
@@ -2755,7 +2680,7 @@ namespace Opc.Ua.Server
             // snapshot for the current pass without taking the registry gate.
             SessionPublishQueue[] queues = [.. m_registry.PublishQueues];
             IReadOnlyList<ISubscriptionPublishPipeline> abandonedSubscriptions =
-                CaptureAbandonedPublishTimerSnapshot();
+                m_expiry.CaptureAbandonedPublishTimerSnapshot();
 
             // check the publish timer for each subscription.
             CheckPublishTimers(
@@ -2764,7 +2689,7 @@ namespace Opc.Ua.Server
                 m_timeProvider,
                 m_sequentialPublishBudget);
 
-            ProcessAbandonedPublishTimers(abandonedSubscriptions);
+            m_expiry.ProcessAbandonedPublishTimers(abandonedSubscriptions);
 
             return !m_shutdownEvent.WaitOne(0);
         }
@@ -2813,99 +2738,6 @@ namespace Opc.Ua.Server
                 }
             }
             return false;
-        }
-
-        /// <summary>
-        /// Captures the abandoned subscriptions processed by one publish timer pass.
-        /// </summary>
-        internal IReadOnlyList<ISubscriptionPublishPipeline> CaptureAbandonedPublishTimerSnapshot()
-        {
-            return [.. m_registry.AbandonedSubscriptions];
-        }
-
-        /// <summary>
-        /// Checks the publish timer for an exact abandoned subscription snapshot.
-        /// </summary>
-        internal void ProcessAbandonedPublishTimers(
-            IReadOnlyList<ISubscriptionPublishPipeline> abandonedSubscriptions)
-        {
-            if (abandonedSubscriptions.Count == 0)
-            {
-                return;
-            }
-
-            var subscriptionsToDelete = new List<ISubscriptionPublishPipeline>();
-            for (int ii = 0; ii < abandonedSubscriptions.Count; ii++)
-            {
-                ISubscriptionPublishPipeline subscription = abandonedSubscriptions[ii];
-                if (!m_registry.ContainsAbandoned(subscription) ||
-                    subscription.PublishTimerExpired() != PublishingState.Expired ||
-                    !TryClaimAbandonedSubscriptionExpiration(subscription))
-                {
-                    continue;
-                }
-
-                subscriptionsToDelete.Add(subscription);
-                SubscriptionExpired(subscription);
-                m_logger.SubscriptionAbandonedSubscriptionIdSubscriptionId(subscription.Id);
-            }
-
-            CleanupSubscriptions(subscriptionsToDelete);
-        }
-
-        /// <summary>
-        /// Schedules the deletion of subscriptions whose expiration was claimed.
-        /// </summary>
-        /// <remarks>
-        /// The deletion runs on the manager's scope, not on the scope of the session
-        /// publish queue that detected the expiry: a claimed subscription is no longer
-        /// in any publish queue or in the abandoned set, so a cleanup cancelled by a
-        /// closing session would leak it until restart.
-        /// </remarks>
-        /// <param name="subscriptionsToDelete">The subscriptions to delete.</param>
-        internal void CleanupSubscriptions(IList<ISubscriptionPublishPipeline> subscriptionsToDelete)
-        {
-            if (subscriptionsToDelete != null && subscriptionsToDelete.Count > 0)
-            {
-                m_logger.ServerCountSubscriptionsScheduledForDelete(subscriptionsToDelete.Count);
-
-                IServerInternal server = m_server;
-                ILogger logger = m_logger;
-                m_backgroundWork.Run(
-                    nameof(CleanupSubscriptionsCoreAsync),
-                    async _ => await CleanupSubscriptionsCoreAsync(
-                        server, subscriptionsToDelete, logger).ConfigureAwait(false));
-            }
-        }
-
-        /// <summary>
-        /// Deletes any expired subscriptions.
-        /// </summary>
-        /// <remarks>
-        /// Each deletion runs without a cancellation token and in its own try block:
-        /// the expiry is already claimed, so nothing else would delete the subscription.
-        /// </remarks>
-        private static async ValueTask CleanupSubscriptionsCoreAsync(
-            IServerInternal server,
-            IList<ISubscriptionPublishPipeline> subscriptionsToDelete,
-            ILogger logger)
-        {
-            logger.ServerCleanupSubscriptionsTaskStarted();
-
-            foreach (ISubscriptionPublishPipeline subscription in subscriptionsToDelete)
-            {
-                try
-                {
-                    await server.DeleteSubscriptionAsync(subscription.Id, CancellationToken.None)
-                        .ConfigureAwait(false);
-                }
-                catch (Exception e)
-                {
-                    logger.ServerCleanupSubscriptionsTaskHaltedUnexpectedly(e);
-                }
-            }
-
-            logger.ServerCleanupSubscriptionsTaskCompleted();
         }
 
         /// <summary>
@@ -3079,8 +2911,7 @@ namespace Opc.Ua.Server
         private readonly ManualResetEvent m_shutdownEvent;
         private readonly ConditionRefreshWorker m_conditionRefresh;
         private readonly ISubscriptionStore m_subscriptionStore;
-        private BackgroundTaskScope m_backgroundWork;
-        private bool m_backgroundWorkStopped;
+        private readonly SubscriptionExpiry m_expiry;
         private Task? m_publishWorkerTask;
         private CancellationTokenSource? m_workerCts;
 

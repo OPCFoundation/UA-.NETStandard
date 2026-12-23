@@ -31,7 +31,7 @@ namespace Opc.Ua.Server
             ISession session,
             int maxPublishRequests,
             TimeProvider? timeProvider)
-            : this(server, session, maxPublishRequests, timeProvider, owner: null)
+            : this(server, session, maxPublishRequests, timeProvider, expiry: null)
         {
         }
 
@@ -42,18 +42,18 @@ namespace Opc.Ua.Server
         /// <param name="session">The session the queue belongs to.</param>
         /// <param name="maxPublishRequests">The most publish requests the queue holds.</param>
         /// <param name="timeProvider">The time provider, or <c>null</c> for the server's.</param>
-        /// <param name="owner">
-        /// The subscription manager that owns the queue and claims and cleans up the
-        /// subscriptions that expire in it, or <c>null</c> for the server's.
+        /// <param name="expiry">
+        /// Claims and deletes the subscriptions that expire in the queue, or <c>null</c> for
+        /// that of the server's subscription manager.
         /// </param>
         internal SessionPublishQueue(
             IServerInternal server,
             ISession session,
             int maxPublishRequests,
             TimeProvider? timeProvider,
-            SubscriptionManager? owner)
+            SubscriptionExpiry? expiry)
         {
-            m_owner = owner;
+            m_expiry = expiry;
             m_server = server ?? throw new ArgumentNullException(nameof(server));
             m_logger = server.Telemetry.CreateLogger<SessionPublishQueue>();
             m_session = session ?? throw new ArgumentNullException(nameof(session));
@@ -685,17 +685,10 @@ namespace Opc.Ua.Server
                 // check for expired subscription.
                 if (state == PublishingState.Expired)
                 {
-                    SubscriptionManager subscriptionManager = Owner;
-                    if (!subscriptionManager.TryClaimSubscriptionExpiration(
-                            this,
-                            m_session,
-                            subscription))
+                    if (Expiry.TryExpire(this, m_session, subscription))
                     {
-                        continue;
+                        subscriptionsToDelete.Add(subscription.Subscription);
                     }
-
-                    subscriptionsToDelete.Add(subscription.Subscription);
-                    subscriptionManager.SubscriptionExpired(subscription.Subscription);
                     continue;
                 }
 
@@ -755,20 +748,20 @@ namespace Opc.Ua.Server
             // closing session cannot cancel the deletion of a claimed expiry.
             if (subscriptionsToDelete.Count > 0)
             {
-                Owner.CleanupSubscriptions(subscriptionsToDelete);
+                Expiry.ScheduleDeletion(subscriptionsToDelete);
             }
         }
 
         /// <summary>
-        /// The subscription manager that claims and cleans up the subscriptions that
-        /// expire in this queue: the one that created the queue, else the server's.
+        /// Claims and deletes the subscriptions that expire in this queue: of the
+        /// subscription manager that created the queue, else of the server's.
         /// </summary>
         /// <exception cref="ServiceResultException">
         /// <see cref="StatusCodes.BadInternalError"/> when the queue was created outside a
         /// subscription manager and the server's subscription manager is only a view.
         /// </exception>
-        private SubscriptionManager Owner
-            => m_owner ?? SubscriptionManager.Require(m_server.SubscriptionManager);
+        private SubscriptionExpiry Expiry
+            => m_expiry ?? SubscriptionManager.Require(m_server.SubscriptionManager).Expiry;
 
         /// <summary>
         /// Removes the exact queue entry captured by a publish timer pass.
@@ -1298,7 +1291,7 @@ namespace Opc.Ua.Server
         private readonly Lock m_lock = new();
         private readonly ILogger m_logger;
         private readonly IServerInternal m_server;
-        private readonly SubscriptionManager? m_owner;
+        private readonly SubscriptionExpiry? m_expiry;
         private readonly ISession m_session;
         private readonly LinkedList<QueuedPublishRequest> m_queuedRequests;
         private readonly ConcurrentDictionary<uint, QueuedSubscription> m_queuedSubscriptions;

@@ -196,7 +196,7 @@ namespace Opc.Ua.Server.Tests
                         CancellationToken.None)
                     .ConfigureAwait(false);
                 ExpireOnNextPublishTimer(subscription);
-                manager.ProcessAbandonedPublishTimers(manager.CaptureAbandonedPublishTimerSnapshot());
+                manager.Expiry.ProcessAbandonedPublishTimers(manager.Expiry.CaptureAbandonedPublishTimerSnapshot());
 
                 await deleted.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
                 Assert.That(manager.TryGetSubscription(subscription.Id, out _), Is.False);
@@ -273,9 +273,9 @@ namespace Opc.Ua.Server.Tests
                 ISubscription restored = manager.GetSubscriptions()[0];
                 Assert.That(restored.IsDurable, Is.True);
                 clock.Advance(TimeSpan.FromMilliseconds(1_001));
-                manager.ProcessAbandonedPublishTimers(manager.CaptureAbandonedPublishTimerSnapshot());
+                manager.Expiry.ProcessAbandonedPublishTimers(manager.Expiry.CaptureAbandonedPublishTimerSnapshot());
                 clock.Advance(TimeSpan.FromMilliseconds(1_000));
-                manager.ProcessAbandonedPublishTimers(manager.CaptureAbandonedPublishTimerSnapshot());
+                manager.Expiry.ProcessAbandonedPublishTimers(manager.Expiry.CaptureAbandonedPublishTimerSnapshot());
                 await cleanupRan.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
                 Assert.That(manager.GetSubscriptions(), Has.Count.EqualTo(1));
 
