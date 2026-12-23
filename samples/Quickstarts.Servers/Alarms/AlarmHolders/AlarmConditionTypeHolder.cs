@@ -53,26 +53,17 @@ namespace Alarms
 
             if (Optional)
             {
-                alarm.SuppressedState ??= new TwoStateVariableState(alarm);
-
-                alarm.OutOfServiceState ??= new TwoStateVariableState(alarm);
-
-                alarm.SilenceState ??= new TwoStateVariableState(alarm);
-
-                if (alarm.ShelvingState == null)
-                {
-                    alarm.ShelvingState = new ShelvedStateMachineState(alarm);
-                    alarm.ShelvingState.Create(
-                        SystemContext,
-                        default,
-                        QualifiedName.From(BrowseNames.ShelvingState),
-                        LocalizedText.From(BrowseNames.ShelvingState),
-                        false);
-                    alarm.ShelvingState.AddLastTransition(SystemContext);
-                }
-                // Off normal does not create MaxTimeShelved.
-                alarm.MaxTimeShelved ??= PropertyState<double>.With<VariantBuilder>(alarm);
-                alarm.AddLatchedState(SystemContext);
+                // The generated factories set the BrowseName and the ReferenceType: a child
+                // created with new() is an event field, but a client cannot find it by browsing.
+                alarm.AddSuppressedState(SystemContext)
+                    .AddOutOfServiceState(SystemContext)
+                    .AddSilenceState(SystemContext)
+                    .AddShelvingState(SystemContext)
+                    .AddMaxTimeShelved(SystemContext)
+                    .AddLatchedState(SystemContext)
+                    // An active alarm latches; without Reset it would be retained forever.
+                    .AddReset(SystemContext);
+                alarm.ShelvingState!.AddLastTransition(SystemContext);
             }
 
             // Call the base class to set parameters
@@ -155,6 +146,17 @@ namespace Alarms
         protected override bool GetRetainState()
         {
             AlarmConditionState alarm = GetAlarm();
+
+            if (!alarm.EnabledState!.Id!.Value)
+            {
+                return false;
+            }
+
+            if (alarm.LatchedState?.Id?.Value == true)
+            {
+                // Only Reset releases a latched alarm.
+                return true;
+            }
 
             bool retainState = true;
 

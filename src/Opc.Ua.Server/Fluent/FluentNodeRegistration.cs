@@ -61,7 +61,12 @@ namespace Opc.Ua.Server.Fluent
             INodeManagerBuilder builder,
             NodeState node)
         {
-            builder.NodeManager.AddNode(node);
+            // A manager without an address space editor (a stand-in) has nowhere to
+            // register the node; the builder still owns it.
+            if (builder.NodeManager is IAddressSpaceEditorProvider provider)
+            {
+                provider.AddressSpace.AddNode(node);
+            }
         }
 
         /// <summary>

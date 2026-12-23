@@ -212,7 +212,7 @@ namespace Opc.Ua.Server
 
             if (useSimpleBounds)
             {
-                value = value.WithStatus(GetTimeBasedStatusCode(regions, value.StatusCode));
+                value = value.WithStatus(GetTimeBasedStatusCode(regions, value.StatusCode, hasResult: true));
             }
             else
             {

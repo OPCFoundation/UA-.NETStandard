@@ -207,9 +207,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// <summary>
             /// Registers the method's parent object in the manager's address space.
             /// </summary>
-            public ValueTask InitializeAsync()
+            public async ValueTask InitializeAsync()
             {
-                return AddPredefinedNodeAsync(Parent);
+                await AddressSpace.AddNodeAsync(Parent).ConfigureAwait(false);
             }
         }
     }

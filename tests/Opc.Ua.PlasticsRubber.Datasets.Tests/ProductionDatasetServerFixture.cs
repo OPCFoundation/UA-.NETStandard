@@ -260,11 +260,17 @@ namespace Opc.Ua.PlasticsRubber.Datasets.Tests
         internal ProductionDatasetBinding Binding { get; private set; } = null!;
 
         /// <inheritdoc/>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
-            await base.CreateAddressSpaceAsync(externalReferences, cancellationToken).ConfigureAwait(false);
+            base.DefineAddressSpace(definition);
+            definition.AddNodes(LoadModels);
+            definition.Configure(BindDatasetsAsync);
+        }
+
+        private async ValueTask BindDatasetsAsync(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
+        {
             ushort index = SystemContext.NamespaceUris.GetIndexOrAppend(InstanceNamespaceUri);
             var root = new FolderState(null)
             {
@@ -274,35 +280,32 @@ namespace Opc.Ua.PlasticsRubber.Datasets.Tests
                 TypeDefinitionId = Opc.Ua.ObjectTypeIds.FolderType,
                 ReferenceTypeId = ReferenceTypeIds.Organizes
             };
-            root.AddReference(ReferenceTypeIds.Organizes, true, Opc.Ua.ObjectIds.ObjectsFolder);
-            await AddPredefinedNodeAsync(root, cancellationToken).ConfigureAwait(false);
+            await AddressSpace.AddNodeAsync(root, new AddNodeOptions
+            {
+                ParentId = Opc.Ua.ObjectIds.ObjectsFolder,
+                ReferenceTypeId = ReferenceTypeIds.Organizes
+            }, cancellationToken).ConfigureAwait(false);
             var node = SystemContext.CreateInstanceOfProductionDatasetManagementType(
                 root, new QualifiedName("Datasets", index));
             m_select?.Invoke(node, SystemContext);
             root.AddChild(node);
-            if (!externalReferences.TryGetValue(Opc.Ua.ObjectIds.ObjectsFolder, out IList<IReference>? references))
-            {
-                references = [];
-                externalReferences.Add(Opc.Ua.ObjectIds.ObjectsFolder, references);
-            }
-            references.Add(new NodeStateReference(ReferenceTypeIds.Organizes, false, root.NodeId));
             Binding = await ProductionDatasetBinding.CreateAsync(
                 this, node, m_provider, m_policy, m_options, timeProvider: m_clock,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
         }
 
-        /// <inheritdoc/>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context, CancellationToken cancellationToken = default)
+        /// <summary>
+        /// Loads the DI and Plastics and Rubber models and their encodeable types.
+        /// </summary>
+        private static NodeStateCollection LoadModels(ISystemContext context)
         {
-            cancellationToken.ThrowIfCancellationRequested();
             var nodes = new NodeStateCollection();
             nodes.AddOpcUaDi(context);
             nodes.AddOpcUaPlasticsRubber(context);
             IEncodeableFactoryBuilder builder = context.EncodeableFactory.Builder;
             builder.AddOpcUaPlasticsRubber();
             builder.Commit();
-            return new ValueTask<NodeStateCollection>(nodes);
+            return nodes;
         }
 
         /// <summary>The fixture's application-instance namespace.</summary>

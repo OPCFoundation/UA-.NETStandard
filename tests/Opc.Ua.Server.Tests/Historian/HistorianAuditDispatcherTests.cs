@@ -87,7 +87,11 @@ namespace Opc.Ua.Server.Tests.Historian
                     result,
                     CancellationToken.None).ConfigureAwait(false);
 
-            Assert.That(ServiceResult.IsBad(serviceResult), Is.True);
+            // Part 11 6.9.7.2: no matching event is Bad_NoData for the node.
+            Assert.That(serviceResult.StatusCode, Is.EqualTo(StatusCodes.BadNoData));
+            Assert.That(
+                result.OperationResults.ToArray(),
+                Is.EqualTo(new StatusCode[] { StatusCodes.BadNoEntryExists }));
             Assert.That(fixture.Events, Has.Count.EqualTo(1));
             audit = (AuditHistoryEventDeleteEventState)fixture.Events[0];
             Assert.That(audit.Status?.Value, Is.False);

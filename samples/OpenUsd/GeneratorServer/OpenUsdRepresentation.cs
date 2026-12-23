@@ -13,6 +13,7 @@ using Opc.Ua;
 using Opc.Ua.Generators;
 using Opc.Ua.OpenUsd;
 using Opc.Ua.OpenUsd.Server;
+using Opc.Ua.Server;
 
 namespace Generators
 {
@@ -103,7 +104,7 @@ namespace Generators
                 UsdAssetDelivery.AttachStageAssets(SystemContext, m_powerhouseStage, ns, servedAssets, "generators");
 
                 SystemContext.AssignInstanceChildNodeIds(root);
-                await AddPredefinedNodeAsync(root, cancellationToken)
+                await AddressSpace.AddNodeAsync(root, cancellationToken)
                     .ConfigureAwait(false);
 
                 m_openUsdRoot = root;
@@ -154,40 +155,35 @@ namespace Generators
         }
 
         /// <inheritdoc/>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
-            await base.CreateAddressSpaceAsync(externalReferences, cancellationToken)
-                .ConfigureAwait(false);
-            LinkOpenUsdRootToServer(externalReferences);
+            // The base definition loads the predefined nodes and runs ConfigureAsync,
+            // which materialises the OpenUSD facility; the link step follows it.
+            base.DefineAddressSpace(definition);
+            definition.Configure(LinkOpenUsdRootToServerAsync);
         }
 
         /// <summary>
-        /// Adds the Server to OpenUSD forward reference through the shared
-        /// external-reference dictionary, so the facility is browsable from the
+        /// Adds the Server to OpenUSD forward reference through the address
+        /// space editor, so the facility is browsable from the
         /// Server Object even though that node belongs to the core node manager.
         /// </summary>
-        /// <param name="externalReferences">The shared reference dictionary.</param>
-        private void LinkOpenUsdRootToServer(
-            IDictionary<NodeId, IList<IReference>> externalReferences)
+        /// <param name="activation">The activation.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        private async ValueTask LinkOpenUsdRootToServerAsync(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
         {
             if (m_openUsdRoot == null)
             {
                 return;
             }
-            if (!externalReferences.TryGetValue(
+            await AddressSpace.AddReferenceAsync(
                 Opc.Ua.ObjectIds.Server,
-                out IList<IReference>? references))
-            {
-                references = new List<IReference>();
-                externalReferences[Opc.Ua.ObjectIds.Server] = references;
-            }
-            references.Add(
-                new NodeStateReference(
-                    ReferenceTypeIds.HasComponent,
-                    false,
-                    m_openUsdRoot.NodeId));
+                ReferenceTypeIds.HasComponent,
+                false,
+                m_openUsdRoot.NodeId,
+                cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -391,7 +387,7 @@ namespace Generators
             {
                 if (signal != null)
                 {
-                    await AddPredefinedNodeAsync(signal, cancellationToken)
+                    await AddressSpace.AddNodeAsync(signal, cancellationToken)
                         .ConfigureAwait(false);
                 }
             }
@@ -482,7 +478,7 @@ namespace Generators
             // The sets then render as live values on prims that have nothing behind
             // them - an empty powerhouse that reports 250 kW.
             SystemContext.AssignInstanceChildNodeIds(plant);
-            await AddPredefinedNodeAsync(plant, cancellationToken)
+            await AddressSpace.AddNodeAsync(plant, cancellationToken)
                 .ConfigureAwait(false);
 
             if (m_openUsdRoot?.Representations is FolderState registry)

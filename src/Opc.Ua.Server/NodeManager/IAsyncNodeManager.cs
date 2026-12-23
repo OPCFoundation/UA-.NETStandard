@@ -649,29 +649,11 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Registers a node, and everything below it, with the NodeManager so
-        /// it can be browsed and read.
-        /// </summary>
-        /// <remarks>
-        /// Synchronous because the fluent authoring surface builds a graph
-        /// inside a caller's <c>Configure</c> delegate, which has nowhere to
-        /// await. A NodeManager that cannot register synchronously is free
-        /// to make this a no-op.
-        /// <see cref="AsyncCustomNodeManager"/> assigns missing instance
-        /// NodeIds and raises the same per-node added notifications as its
-        /// asynchronous registration, but cannot attach asynchronous
-        /// behaviour: nodes that need it are registered with
-        /// <c>AddPredefinedNodeAsync</c>.
-        /// </remarks>
-        /// <param name="node">The node to register.</param>
-        void AddNode(NodeState node);
-
-        /// <summary>
         /// Registers a node as a root notifier, so events it reports reach
         /// subscribers of the Server object.
         /// </summary>
         /// <remarks>
-        /// Synchronous for the same reason as <see cref="AddNode"/>.
+        /// Synchronous so it can run under the caller's locks.
         /// </remarks>
         /// <param name="notifier">The notifier to register.</param>
         void AddRootNotifier(NodeState notifier);
@@ -692,15 +674,19 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Creates the address space by loading any configuration information an connecting to an underlying system (if applicable).
         /// </summary>
-        /// <returns>A table of references that need to be added to other node managers.</returns>
+        /// <param name="externalReferences">
+        /// Receives the references the node manager needs on nodes of other node managers. Every node
+        /// manager gets a set of its own, tagged with it as <see cref="ExternalReferences.Publisher"/>.
+        /// </param>
+        /// <param name="cancellationToken">Cancels the activation.</param>
         /// <remarks>
         /// A node manager owns a set of nodes. These nodes may be known in advance or they may be stored in an
         /// external system are retrived on demand. These nodes may have two way references to nodes that are owned
         /// by other node managers. In these cases, the node managers only manage one half of those references. The
-        /// other half of the reference should be returned to the MasterNodeManager.
+        /// other half of the reference is declared in <paramref name="externalReferences"/>.
         /// </remarks>
         ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
+            ExternalReferences externalReferences,
             CancellationToken cancellationToken = default);
 
         /// <summary>
@@ -736,13 +722,17 @@ namespace Opc.Ua.Server
         ValueTask<NodeHandle?> GetManagerHandleAsync(NodeId nodeId, CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Adds references to the node manager.
+        /// Adds the references other node managers declared on nodes of this node manager.
         /// </summary>
+        /// <param name="references">
+        /// The declared references; they may include references on nodes this node manager does not own.
+        /// </param>
+        /// <param name="cancellationToken">Cancels the operation.</param>
         /// <remarks>
-        /// The node manager checks the dictionary for nodes that it owns and ensures the associated references exist.
+        /// The node manager adds the references whose source it owns, unless they exist, and ignores the others.
         /// </remarks>
         ValueTask AddReferencesAsync(
-            IDictionary<NodeId, IList<IReference>> references,
+            ExternalReferences references,
             CancellationToken cancellationToken = default);
 
         /// <summary>

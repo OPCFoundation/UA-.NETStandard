@@ -75,7 +75,7 @@ namespace Opc.Ua.Di.Tests
                 ReferenceTypeId = Types.ReferenceTypeIds.HasComponent
             };
             folder.AddChild(root);
-            await m_manager.AddPredefinedNodeAsync(root).ConfigureAwait(false);
+            await m_manager.AddressSpace.AddNodeAsync(root).ConfigureAwait(false);
 
             DeviceState nested = (await m_manager.CreateDeviceAsync(
                 Name("Nested"), root).ConfigureAwait(false)).Device;
@@ -120,14 +120,16 @@ namespace Opc.Ua.Di.Tests
                 NodeId = Id("Unrelated"),
                 BrowseName = Name("Unrelated")
             };
-            var folder = new BaseObjectState(unrelated)
+            var folder = new BaseObjectState(null)
             {
                 NodeId = Id("Condition"),
                 BrowseName = Name("Condition"),
                 ReferenceTypeId = Types.ReferenceTypeIds.HasCondition
             };
+            await m_manager.AddressSpace.AddNodeAsync(folder).ConfigureAwait(false);
+            // linked after the folder is indexed: the unrelated device stays out of the
+            // address space (the editor treats an unindexed parent as another manager's node).
             unrelated.AddChild(folder);
-            await m_manager.AddPredefinedNodeAsync(folder).ConfigureAwait(false);
 
             DeviceState device = (await m_manager.CreateDeviceAsync(
                 Name("Nested"), folder).ConfigureAwait(false)).Device;
@@ -196,7 +198,7 @@ namespace Opc.Ua.Di.Tests
                 IsPartOfTypeHierarchy = declaration
             };
 
-            await m_manager.AddPredefinedNodeAsync(device).ConfigureAwait(false);
+            await m_manager.AddressSpace.AddNodeAsync(device).ConfigureAwait(false);
 
             AssertOrganized(device, !declaration);
         }
@@ -220,7 +222,7 @@ namespace Opc.Ua.Di.Tests
             };
             root.AddChild(child);
 
-            await m_manager.AddPredefinedNodeAsync(root).ConfigureAwait(false);
+            await m_manager.AddressSpace.AddNodeAsync(root).ConfigureAwait(false);
 
             Assert.That(m_deviceSet.ReferenceExists(
                 Types.ReferenceTypeIds.Organizes, false, root.NodeId), Is.True);
@@ -240,8 +242,7 @@ namespace Opc.Ua.Di.Tests
             AssertOrganized(root, true);
             AssertOrganized(child, false);
 
-            Assert.That(await m_manager.DeleteNodeAsync(
-                m_manager.SystemContext, root.NodeId).ConfigureAwait(false), Is.True);
+            Assert.That(await m_manager.AddressSpace.RemoveNodeAsync(root.NodeId).ConfigureAwait(false), Is.True);
 
             AssertOrganized(root, false);
             Assert.That(m_manager.FindPredefinedNode(root.NodeId), Is.Null);
@@ -277,7 +278,7 @@ namespace Opc.Ua.Di.Tests
                 BrowseName = Name(name),
                 TypeDefinitionId = Opc.Ua.ObjectTypeIds.FolderType
             };
-            await m_manager.AddPredefinedNodeAsync(folder).ConfigureAwait(false);
+            await m_manager.AddressSpace.AddNodeAsync(folder).ConfigureAwait(false);
             return folder;
         }
 

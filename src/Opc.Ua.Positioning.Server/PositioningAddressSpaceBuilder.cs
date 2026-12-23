@@ -62,8 +62,10 @@ namespace Opc.Ua.Positioning.Server
             CancellationToken cancellationToken = default)
         {
             node.ThrowIfNull(nameof(node));
-            await NodeManager.AddPredefinedNodeAsync(
+            // the builder versions the list and reports its own model change.
+            await NodeManager.AddressSpace.AddNodeAsync(
                 node,
+                new AddNodeOptions { EmitModelChange = false },
                 cancellationToken).ConfigureAwait(false);
             SynchronizeFrameSubtree(node);
 

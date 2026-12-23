@@ -48,16 +48,20 @@ namespace Opc.Ua.Server.Network
         /// Asynchronously creates and registers the dynamic model below the existing
         /// namespace-zero Part 22 entry points before runtime observation begins.
         /// </summary>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
-            await base.CreateAddressSpaceAsync(externalReferences, cancellationToken).ConfigureAwait(false);
+            base.DefineAddressSpace(definition);
+            definition.Configure(ApplyInitialSnapshotAsync);
+        }
 
+        private async ValueTask ApplyInitialSnapshotAsync(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
+        {
             try
             {
                 NetworkModelSnapshot snapshot = await m_provider.ReadAsync(cancellationToken).ConfigureAwait(false);
-                await ApplySnapshotAsync(snapshot, externalReferences, cancellationToken).ConfigureAwait(false);
+                await ApplySnapshotAsync(snapshot, activation.ExternalReferences, cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -454,7 +458,7 @@ namespace Opc.Ua.Server.Network
             CancellationToken cancellationToken)
         {
             entity.Root.AddReference(entity.Root.ReferenceTypeId, true, entity.ParentId);
-            await AddPredefinedNodeAsync(entity.Root, cancellationToken).ConfigureAwait(false);
+            await AddressSpace.AddNodeAsync(entity.Root, cancellationToken).ConfigureAwait(false);
             if (externalReferences is not null)
             {
                 AddExternalReference(externalReferences, entity.ParentId,
@@ -482,7 +486,7 @@ namespace Opc.Ua.Server.Network
             }
             m_entities.Remove(key);
 
-            await DeleteNodeAsync(SystemContext, entity.Root.NodeId, cancellationToken).ConfigureAwait(false);
+            await AddressSpace.RemoveNodeAsync(entity.Root.NodeId, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -990,7 +994,7 @@ namespace Opc.Ua.Server.Network
             {
                 if (variable is not null)
                 {
-                    await DeleteNodeAsync(SystemContext, variable.NodeId, cancellationToken).ConfigureAwait(false);
+                    await AddressSpace.RemoveNodeAsync(variable.NodeId, cancellationToken).ConfigureAwait(false);
                     if (supported)
                     {
                         localSystem.SystemCapabilitiesSupported = null;
@@ -1021,7 +1025,7 @@ namespace Opc.Ua.Server.Network
                     throw new ServiceResultException(StatusCodes.BadConfigurationError,
                         $"The standard LLDP {browseName} property could not be created.");
                 }
-                await AddPredefinedNodeAsync(variable, cancellationToken).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(variable, cancellationToken).ConfigureAwait(false);
             }
 
             PublishValue(variable, Variant.From(value.Value), snapshot.StatusCode, snapshot.Timestamp);
@@ -1340,7 +1344,7 @@ namespace Opc.Ua.Server.Network
             {
                 if (!desired.ContainsKey(child.NodeId))
                 {
-                    await DeleteNodeAsync(SystemContext, child.NodeId, cancellationToken).ConfigureAwait(false);
+                    await AddressSpace.RemoveNodeAsync(child.NodeId, cancellationToken).ConfigureAwait(false);
                 }
             }
             foreach (BaseInstanceState child in sourceChildren)
@@ -1353,7 +1357,7 @@ namespace Opc.Ua.Server.Network
                 {
                     child.Parent = target;
                     target.ReplaceChild(SystemContext, child);
-                    await AddPredefinedNodeAsync(child, cancellationToken).ConfigureAwait(false);
+                    await AddressSpace.AddNodeAsync(child, cancellationToken).ConfigureAwait(false);
                 }
             }
         }

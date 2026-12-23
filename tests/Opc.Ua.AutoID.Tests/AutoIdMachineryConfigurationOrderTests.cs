@@ -43,7 +43,7 @@ namespace Opc.Ua.AutoID.Tests
             await using var standardNodes = new StandardNodeManager(server.Object, configuration);
             foreach (NodeState node in new NodeStateCollection().AddOpcUa(standardNodes.SystemContext))
             {
-                await standardNodes.AddPredefinedNodeAsync(node).ConfigureAwait(false);
+                await standardNodes.AddressSpace.AddNodeAsync(node).ConfigureAwait(false);
             }
             var manager = (AutoIdNodeManager)await factory.CreateAsync(
                 server.Object, configuration).ConfigureAwait(false);
@@ -148,15 +148,15 @@ namespace Opc.Ua.AutoID.Tests
                 .ConfigureAwait(false);
             try
             {
-                await manager.AddPredefinedNodeAsync(CreateIndexedFolder(
+                await manager.AddressSpace.AddNodeAsync(CreateIndexedFolder(
                     NodeId.Create(Di.Objects.DeviceSet, Di.Namespaces.OpcUaDi,
                         manager.SystemContext.NamespaceUris),
                     "DeviceSet")).ConfigureAwait(false);
-                await manager.AddPredefinedNodeAsync(CreateIndexedFolder(
+                await manager.AddressSpace.AddNodeAsync(CreateIndexedFolder(
                     NodeId.Create(Machinery.Objects.Machines, Machinery.Namespaces.Machinery,
                         manager.SystemContext.NamespaceUris),
                     "Machines")).ConfigureAwait(false);
-                await manager.AddPredefinedNodeAsync(CreateIndexedFolder(
+                await manager.AddressSpace.AddNodeAsync(CreateIndexedFolder(
                     ExpandedNodeId.ToNodeId(Opc.Ua.AutoID.ObjectTypeIds.AutoIdDeviceType,
                         manager.SystemContext.NamespaceUris),
                     "AutoIdDeviceType")).ConfigureAwait(false);

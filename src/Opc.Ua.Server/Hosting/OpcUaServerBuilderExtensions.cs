@@ -1067,7 +1067,7 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <exception cref="ArgumentNullException"></exception>
         public static IOpcUaServerBuilder AddSubscriptionManager(
             this IOpcUaServerBuilder builder,
-            Func<IServiceProvider, IServerInternal, ApplicationConfiguration, ISubscriptionManager> factory)
+            Func<IServiceProvider, IServerInternal, ApplicationConfiguration, SubscriptionManager> factory)
         {
             if (builder is null)
             {
@@ -1078,7 +1078,9 @@ namespace Microsoft.Extensions.DependencyInjection
                 throw new ArgumentNullException(nameof(factory));
             }
 
-            AddComponentFactory(builder.Services, factory);
+            AddComponentFactory<ISubscriptionManager>(
+                builder.Services,
+                (sp, server, configuration) => factory(sp, server, configuration));
             return builder;
         }
 
@@ -1090,7 +1092,7 @@ namespace Microsoft.Extensions.DependencyInjection
         public static IOpcUaServerBuilder AddSubscriptionManager<
             [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TManager>(
                 this IOpcUaServerBuilder builder)
-            where TManager : class, ISubscriptionManager
+            where TManager : SubscriptionManager
         {
             if (builder is null)
             {

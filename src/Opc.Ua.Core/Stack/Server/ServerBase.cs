@@ -1307,6 +1307,10 @@ namespace Opc.Ua
                 };
 
                 settings.MaxChannelCount = Configuration!.ServerConfiguration!.MaxChannelCount;
+                settings.MinTransportErrorDelay = TimeSpan.FromMilliseconds(
+                    Configuration.ServerConfiguration.MinTransportErrorDelay);
+                settings.MaxTransportErrorDelay = TimeSpan.FromMilliseconds(
+                    Configuration.ServerConfiguration.MaxTransportErrorDelay);
                 if (Utils.IsUriHttpsScheme(endpointUri.AbsoluteUri))
                 {
                     settings.HttpsMutualTls = Configuration.ServerConfiguration

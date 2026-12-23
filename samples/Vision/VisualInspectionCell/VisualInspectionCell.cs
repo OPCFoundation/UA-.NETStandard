@@ -193,7 +193,7 @@ namespace Vision.VisualInspectionCell
             dialog.Severity!.Value = (ushort)EventSeverity.MediumHigh;
             dialog.EventNotifier = EventNotifiers.SubscribeToEvents;
             context.Root.AddChild(dialog);
-            await context.Manager.AddPredefinedNodeAsync(dialog, cancellationToken).ConfigureAwait(false);
+            await context.Manager.AddressSpace.AddNodeAsync(dialog, cancellationToken).ConfigureAwait(false);
             m_operatorDialog.Attach(context.Context, dialog);
             OperatorDialogNodeId = dialog.NodeId;
         }

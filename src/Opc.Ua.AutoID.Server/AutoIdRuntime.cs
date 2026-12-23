@@ -568,7 +568,7 @@ namespace Opc.Ua.AutoID.Server
             {
                 if (ReferenceEquals(Manager.FindPredefinedNode(device.NodeId), device))
                 {
-                    await Manager.DeleteNodeAsync(Manager.SystemContext, device.NodeId, CancellationToken.None)
+                    await Manager.AddressSpace.RemoveNodeAsync(device.NodeId, CancellationToken.None)
                         .ConfigureAwait(false);
                 }
             }

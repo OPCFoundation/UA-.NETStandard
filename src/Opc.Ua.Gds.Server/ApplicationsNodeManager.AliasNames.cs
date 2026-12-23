@@ -576,7 +576,7 @@ namespace Opc.Ua.Gds.Server
             CancellationToken cancellationToken)
         {
             node.AddReference(ReferenceTypeIds.Organizes, true, parentId);
-            await AddPredefinedNodeAsync(node, cancellationToken).ConfigureAwait(false);
+            await AddressSpace.AddNodeAsync(node, cancellationToken).ConfigureAwait(false);
 
             if (m_aliasNodes.TryGetValue(parentId, out AliasNameNodeEntry? parent))
             {
@@ -603,7 +603,7 @@ namespace Opc.Ua.Gds.Server
             m_aliasNodes.Remove(nodeId);
             // Removes the parent's Organizes reference too, whichever node
             // manager owns the parent.
-            await DeleteNodeAsync(SystemContext, nodeId, cancellationToken).ConfigureAwait(false);
+            await AddressSpace.RemoveNodeAsync(nodeId, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>

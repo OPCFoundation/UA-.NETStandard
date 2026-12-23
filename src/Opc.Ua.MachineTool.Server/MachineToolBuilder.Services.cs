@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua.Machinery.Jobs;
 using Opc.Ua.Machinery.Server.Builders;
+using Opc.Ua.Server;
 using Opc.Ua.Server.FileSystem;
 
 namespace Opc.Ua.MachineTool.Server
@@ -215,7 +216,9 @@ namespace Opc.Ua.MachineTool.Server
                         NodeState? registered = m_context.Manager.FindPredefinedNode(node.NodeId);
                         if (registered == null)
                         {
-                            await m_context.Manager.AddPredefinedNodeAsync(node, ct).ConfigureAwait(false);
+                            await m_context.Manager.AddressSpace.AddNodeAsync(
+                                node, new AddNodeOptions { EmitModelChange = false }, ct)
+                                .ConfigureAwait(false);
                         }
                         else if (!ReferenceEquals(registered, node))
                         {
@@ -227,7 +230,7 @@ namespace Opc.Ua.MachineTool.Server
                     {
                         if (ReferenceEquals(m_context.Manager.FindPredefinedNode(node.NodeId), node))
                         {
-                            await m_context.Manager.DeleteNodeAsync(m_context.Manager.SystemContext, node.NodeId, ct)
+                            await m_context.Manager.AddressSpace.RemoveNodeAsync(node.NodeId, ct)
                                 .ConfigureAwait(false);
                         }
                     },

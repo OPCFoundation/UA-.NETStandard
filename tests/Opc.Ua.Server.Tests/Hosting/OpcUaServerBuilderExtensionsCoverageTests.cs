@@ -435,7 +435,7 @@ namespace Opc.Ua.Server.Tests.Hosting
         public void AddSubscriptionManagerFactoryRegistersComponentFactory()
         {
             IOpcUaServerBuilder builder = CreateBuilder();
-            builder.AddSubscriptionManager((_, _, _) => Mock.Of<ISubscriptionManager>());
+            builder.AddSubscriptionManager((_, _, _) => null!);
 
             Assert.That(
                 builder.Services,
