@@ -73,7 +73,7 @@ namespace Opc.Ua.Server
             long reserved = Interlocked.Add(ref m_reserved, -bytes);
             if (m_parent != null &&
                 Volatile.Read(ref m_covered) - Math.Max(reserved, m_guaranteed) >=
-                    (reserved <= m_guaranteed ? kParentBlock : 2 * kParentBlock))
+                    (reserved <= m_guaranteed ? 1 : 2 * kParentBlock))
             {
                 ReturnSpareBlocks();
             }
@@ -117,7 +117,8 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Draws enough blocks from the parent budget to cover everything reserved.
+        /// Draws enough from the parent budget to cover everything reserved: whole blocks, or
+        /// less when the parent has no room for them.
         /// </summary>
         private bool Cover()
         {
@@ -132,12 +133,16 @@ namespace Opc.Ua.Server
                 {
                     return true;
                 }
-                long block = (missing + kParentBlock - 1) / kParentBlock * kParentBlock;
-                if (!m_parent!.TryReserve(block))
+                long drawn = (missing + kParentBlock - 1) / kParentBlock * kParentBlock;
+                while (!m_parent!.TryReserve(drawn))
                 {
-                    return false;
+                    if (drawn == missing)
+                    {
+                        return false;
+                    }
+                    drawn = Math.Max(drawn / 2, missing);
                 }
-                Volatile.Write(ref m_covered, m_covered + block);
+                Volatile.Write(ref m_covered, m_covered + drawn);
                 return true;
             }
         }
@@ -157,8 +162,7 @@ namespace Opc.Ua.Server
                 long reserved = Volatile.Read(ref m_reserved);
                 long spare = m_covered - Math.Max(reserved, m_guaranteed) -
                     (reserved <= m_guaranteed ? 0 : kParentBlock);
-                long blocks = spare / kParentBlock * kParentBlock;
-                if (blocks <= 0)
+                if (spare <= 0)
                 {
                     return;
                 }
@@ -168,24 +172,24 @@ namespace Opc.Ua.Server
                 // m_covered. Lowering m_covered before m_reserved is read again means that a
                 // concurrent reservation either sees the lower value and waits in Cover, or is
                 // seen here and keeps its blocks. Both sides need the full fence.
-                long lowered = m_covered - blocks;
+                long lowered = m_covered - spare;
                 Interlocked.Exchange(ref m_covered, lowered);
                 long missing = Interlocked.Read(ref m_reserved) - lowered;
                 if (missing > 0)
                 {
-                    long kept = Math.Min(blocks, (missing + kParentBlock - 1) / kParentBlock * kParentBlock);
+                    long kept = Math.Min(spare, (missing + kParentBlock - 1) / kParentBlock * kParentBlock);
                     Volatile.Write(ref m_covered, lowered + kept);
-                    blocks -= kept;
+                    spare -= kept;
                 }
-                if (blocks > 0)
+                if (spare > 0)
                 {
-                    m_parent!.Release(blocks);
+                    m_parent!.Release(spare);
                 }
             }
         }
 
         /// <summary>
-        /// Invoked after the number of blocks to return was calculated. Lets a test reserve
+        /// Invoked after the memory to return was calculated. Lets a test reserve
         /// memory at that point.
         /// </summary>
         internal Action? ReturningSpareBlocks { get; set; }

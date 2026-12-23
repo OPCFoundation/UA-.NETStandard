@@ -498,6 +498,62 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// A server budget that has less room than a whole block is used up to its limit, and
+        /// everything drawn from it is returned.
+        /// </summary>
+        [TestCase(1)]
+        [TestCase(128 * 1024)]
+        [TestCase((256 * 1024) + 5000)]
+        public void ServerBudgetIsUsedUpToItsLimit(int serverLimit)
+        {
+            const long guaranteed = 64 * 1024;
+            const long step = 100;
+            var server = new EventQueueBudget(serverLimit);
+            var first = new EventQueueBudget(0, server, guaranteed);
+            var second = new EventQueueBudget(0, server, guaranteed);
+
+            foreach (EventQueueBudget budget in new[] { first, second })
+            {
+                while (budget.TryReserve(step))
+                {
+                }
+                Assert.That(budget.Reserved, Is.InRange(guaranteed + serverLimit - step, guaranteed + serverLimit));
+                Assert.That(server.Reserved, Is.LessThanOrEqualTo(serverLimit));
+
+                budget.Release(budget.Reserved);
+                Assert.That(server.Reserved, Is.Zero);
+            }
+        }
+
+        /// <summary>
+        /// A queue that discarded all its events for a larger one that does not fit either
+        /// returns their memory, so other queues can use it.
+        /// </summary>
+        [Test]
+        public void QueueEmptiedByALargerEventReturnsItsMemory()
+        {
+            long small = EventQueueLease.GetCost(1);
+            var budget = new EventQueueBudget(4 * small);
+            using var queue = new EventQueueHandler(false, m_queueFactory, 1, m_serverMock.Object.Telemetry);
+            queue.SetQueueSize(10, true);
+            queue.UseBudget(budget, 1);
+            queue.QueueEvent(NewEvent(1));
+            queue.QueueEvent(NewEvent(1));
+            Assert.That(budget.TryReserve(4 * small - budget.Reserved), Is.True, "Other queues use the rest.");
+
+            queue.QueueEvent(NewEvent(1000));
+
+            Assert.That(queue.ItemsInQueue, Is.Zero);
+            Assert.That(queue.Overflow, Is.True);
+            Assert.That(budget.TryReserve(2 * small), Is.True);
+
+            static QueuedEvent NewEvent(int fieldCount)
+            {
+                return new QueuedEvent(new EventFieldList { EventFields = new Variant[fieldCount] });
+            }
+        }
+
+        /// <summary>
         /// A reservation made while the budget of the subscription returns spare blocks keeps
         /// the memory of the server that backs it.
         /// </summary>

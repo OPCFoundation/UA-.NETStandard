@@ -399,6 +399,10 @@ namespace Opc.Ua.Server
                 {
                     TrackDiscardedEvent(handle);
                     ReportDiscardedEvents(1);
+
+                    // the discarded events may have been smaller than the incoming one: what
+                    // they held is of no use here, but other queues can use it.
+                    m_lease.Settle(m_eventQueue.ItemsInQueue);
                     return false;
                 }
                 ReportDiscardedEvents(1);
