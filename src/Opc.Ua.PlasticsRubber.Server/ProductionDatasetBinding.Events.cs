@@ -138,7 +138,7 @@ namespace Opc.Ua.PlasticsRubber.Server
                 throw Error(StatusCodes.BadNodeIdExists, "The dataset event type identity is already owned.");
             }
             m_eventTypes.Add(type.NodeId);
-            await m_owner.AddPredefinedNodeAsync(type, ct).ConfigureAwait(false);
+            await m_owner.AddressSpace.AddNodeAsync(type, ct).ConfigureAwait(false);
             return type.NodeId;
         }
 

@@ -540,19 +540,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
                 var candidate = CreateLifecycleNodeManager(candidateUri);
                 candidate.Setup(manager => manager.CreateAddressSpaceAsync(
-                    It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
+                    It.IsAny<ExternalReferences>(),
                     It.IsAny<CancellationToken>()))
-                    .Callback<IDictionary<NodeId, IList<IReference>>, CancellationToken>((references, _) =>
+                    .Callback<ExternalReferences, CancellationToken>((references, _) =>
                     {
-                        MasterNodeManager.CreateExternalReference(
-                            references,
-                            ownerRootId,
+                        references.Add(ownerRootId,
                             ReferenceTypeIds.HasComponent,
                             false,
                             candidateRootId);
-                        MasterNodeManager.CreateExternalReference(
-                            references,
-                            unsupportedSourceId,
+                        references.Add(unsupportedSourceId,
                             ReferenceTypeIds.HasComponent,
                             false,
                             candidateRootId);
@@ -563,12 +559,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 int addReferencesAttempts = 0;
                 unsupportedManager
                     .Setup(manager => manager.AddReferencesAsync(
-                        It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
+                        It.IsAny<ExternalReferences>(),
                         It.IsAny<CancellationToken>()))
-                    .Callback<IDictionary<NodeId, IList<IReference>>, CancellationToken>(
+                    .Callback<ExternalReferences, CancellationToken>(
                         (additions, _) =>
                         {
-                            deliveredAdditions = additions;
+                            deliveredAdditions = additions.Map;
                             addReferencesAttempts++;
                         })
                     .Returns(() => failAddReferences
@@ -637,14 +633,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(result.Issues.ToList().Any(issue =>
                         issue.Stage == NodeManagerReconciliationStage.References), Is.False);
                     unsupportedManager.Verify(manager => manager.AddReferencesAsync(
-                        It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
+                        It.IsAny<ExternalReferences>(),
                         It.IsAny<CancellationToken>()), Times.Exactly(2));
 
                     await result.RetryReconciliationAsync(timeout.Token).ConfigureAwait(false);
                     Assert.That(referenceNotificationAttempts, Is.EqualTo(2),
                         "A completed observer notification is not replayed by a repeated retry.");
                     unsupportedManager.Verify(manager => manager.AddReferencesAsync(
-                        It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
+                        It.IsAny<ExternalReferences>(),
                         It.IsAny<CancellationToken>()), Times.Exactly(2));
 
                     ownerRoot.OnReferenceAdded = previousObserver;
@@ -719,19 +715,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
                 var candidate = CreateLifecycleNodeManager(candidateUri);
                 candidate.Setup(manager => manager.CreateAddressSpaceAsync(
-                    It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
+                    It.IsAny<ExternalReferences>(),
                     It.IsAny<CancellationToken>()))
-                    .Callback<IDictionary<NodeId, IList<IReference>>, CancellationToken>((references, _) =>
+                    .Callback<ExternalReferences, CancellationToken>((references, _) =>
                     {
-                        MasterNodeManager.CreateExternalReference(
-                            references,
-                            ownerRootId,
+                        references.Add(ownerRootId,
                             ReferenceTypeIds.HasComponent,
                             false,
                             candidateRootId);
-                        MasterNodeManager.CreateExternalReference(
-                            references,
-                            unsupportedSourceId,
+                        references.Add(unsupportedSourceId,
                             ReferenceTypeIds.HasComponent,
                             false,
                             candidateRootId);
@@ -742,12 +734,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 int addReferencesAttempts = 0;
                 unsupportedManager
                     .Setup(manager => manager.AddReferencesAsync(
-                        It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
+                        It.IsAny<ExternalReferences>(),
                         It.IsAny<CancellationToken>()))
-                    .Callback<IDictionary<NodeId, IList<IReference>>, CancellationToken>(
+                    .Callback<ExternalReferences, CancellationToken>(
                         (additions, _) =>
                         {
-                            deliveredAdditions = additions;
+                            deliveredAdditions = additions.Map;
                             addReferencesAttempts++;
                         })
                     .Returns(() => failAddReferences
@@ -816,14 +808,14 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(result.Issues.ToList().Any(issue =>
                         issue.Stage == NodeManagerReconciliationStage.References), Is.False);
                     unsupportedManager.Verify(manager => manager.AddReferencesAsync(
-                        It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
+                        It.IsAny<ExternalReferences>(),
                         It.IsAny<CancellationToken>()), Times.Exactly(2));
 
                     await result.RetryReconciliationAsync(timeout.Token).ConfigureAwait(false);
                     Assert.That(referenceNotificationAttempts, Is.EqualTo(2),
                         "A completed observer notification is not replayed by a repeated retry.");
                     unsupportedManager.Verify(manager => manager.AddReferencesAsync(
-                        It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
+                        It.IsAny<ExternalReferences>(),
                         It.IsAny<CancellationToken>()), Times.Exactly(2));
 
                     ownerRoot.OnReferenceAdded = previousObserver;
@@ -2084,7 +2076,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var failingManager = new Mock<IAsyncNodeManager>();
             failingManager
                 .Setup(m => m.CreateAddressSpaceAsync(
-                    It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
+                    It.IsAny<ExternalReferences>(),
                     It.IsAny<CancellationToken>()))
                 .Throws(new SentinelException());
             var cleanupOrder = new List<string>();
@@ -4235,7 +4227,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             };
             ISession session = server.SessionManager
                 .GetSession(m_requestHeader.AuthenticationToken)!;
-            server.SubscriptionManager.ConditionRefresh(
+            Opc.Ua.Server.SubscriptionManager.Require(server.SubscriptionManager).ConditionRefresh(
                 new OperationContext(session!, DiagnosticsMasks.None),
                 eventSubscriptionId);
             await refreshEntered.Task
@@ -4348,7 +4340,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             ISession session = server.SessionManager
                 .GetSession(m_requestHeader.AuthenticationToken)!;
-            server.SubscriptionManager.ConditionRefresh(
+            Opc.Ua.Server.SubscriptionManager.Require(server.SubscriptionManager).ConditionRefresh(
                 new OperationContext(session, DiagnosticsMasks.None),
                 eventSubscriptionId);
             await dispatchEntered.Task
@@ -4439,7 +4431,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 };
                 ISession session = server.SessionManager
                     .GetSession(m_requestHeader.AuthenticationToken)!;
-                server.SubscriptionManager.ConditionRefresh(
+                Opc.Ua.Server.SubscriptionManager.Require(server.SubscriptionManager).ConditionRefresh(
                     new OperationContext(session!, DiagnosticsMasks.None),
                     eventSubscriptionId);
                 await refreshEntered.Task
@@ -4550,7 +4542,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 };
                 ISession session = server.SessionManager
                     .GetSession(m_requestHeader.AuthenticationToken)!;
-                server.SubscriptionManager.ConditionRefresh(
+                Opc.Ua.Server.SubscriptionManager.Require(server.SubscriptionManager).ConditionRefresh(
                     new OperationContext(session!, DiagnosticsMasks.None),
                     eventSubscriptionId);
                 await refreshEntered.Task
@@ -4786,7 +4778,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             ISession session = server.SessionManager
                 .GetSession(m_requestHeader.AuthenticationToken)!;
-            server.SubscriptionManager.ConditionRefresh(
+            Opc.Ua.Server.SubscriptionManager.Require(server.SubscriptionManager).ConditionRefresh(
                 new OperationContext(session, DiagnosticsMasks.None),
                 subscriptionId);
             await WaitForConditionRefreshCountAsync(replacementManager!, 1).ConfigureAwait(false);
@@ -5049,7 +5041,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             };
             ISession session = server.SessionManager
                 .GetSession(m_requestHeader.AuthenticationToken)!;
-            server.SubscriptionManager.ConditionRefresh(
+            Opc.Ua.Server.SubscriptionManager.Require(server.SubscriptionManager).ConditionRefresh(
                 new OperationContext(session!, DiagnosticsMasks.None),
                 subscriptionId);
             await refreshEntered.Task
@@ -5662,7 +5654,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 originalManager.As<IDisposable>();
             originalManager
                 .Setup(manager => manager.CreateAddressSpaceAsync(
-                    It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
+                    It.IsAny<ExternalReferences>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(default(ValueTask));
             originalManager
@@ -5690,11 +5682,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 replacementManager.As<IDisposable>();
             replacementManager
                 .Setup(manager => manager.CreateAddressSpaceAsync(
-                    It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
+                    It.IsAny<ExternalReferences>(),
                     It.IsAny<CancellationToken>()))
                 .Callback<
-                    IDictionary<NodeId, IList<IReference>>,
-                    CancellationToken>((externalReferences, _) => externalReferences[ownerSourceId] =
+                    ExternalReferences,
+                    CancellationToken>((externalReferences, _) => externalReferences.Map[ownerSourceId] =
                     [
                         new NodeStateReference(
                             ReferenceTypeIds.HasComponent,
@@ -5705,7 +5697,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             bool failReplacementAddReferences = true;
             replacementManager
                 .Setup(manager => manager.AddReferencesAsync(
-                    It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
+                    It.IsAny<ExternalReferences>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(() => failReplacementAddReferences
                     ? new ValueTask(Task.FromException(
@@ -5812,7 +5804,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 .Returns([NamespaceUri]);
             nodeManager
                 .Setup(m => m.CreateAddressSpaceAsync(
-                    It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
+                    It.IsAny<ExternalReferences>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask());
             nodeManager
@@ -6178,7 +6170,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Mock<IAsyncNodeManager> nodeManager = CreateLifecycleNodeManager(NamespaceUri);
             nodeManager
                 .Setup(manager => manager.CreateAddressSpaceAsync(
-                    It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
+                    It.IsAny<ExternalReferences>(),
                     It.IsAny<CancellationToken>()))
                 .Throws(createFailure);
             nodeManager
@@ -6234,7 +6226,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Is.False);
                 nodeManager.Verify(
                     manager => manager.CreateAddressSpaceAsync(
-                        It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
+                        It.IsAny<ExternalReferences>(),
                         It.IsAny<CancellationToken>()),
                     Times.Once);
                 nodeManager.Verify(
@@ -6702,11 +6694,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 retainedManager.As<IDisposable>();
             retainedManager
                 .Setup(manager => manager.CreateAddressSpaceAsync(
-                    It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
+                    It.IsAny<ExternalReferences>(),
                     It.IsAny<CancellationToken>()))
                 .Callback<
-                    IDictionary<NodeId, IList<IReference>>,
-                    CancellationToken>((externalReferences, _) => externalReferences[ownerSourceId] =
+                    ExternalReferences,
+                    CancellationToken>((externalReferences, _) => externalReferences.Map[ownerSourceId] =
                     [
                         new NodeStateReference(
                             ReferenceTypeIds.HasComponent,
@@ -6717,7 +6709,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             bool failAddReferences = true;
             retainedManager
                 .Setup(manager => manager.AddReferencesAsync(
-                    It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
+                    It.IsAny<ExternalReferences>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(() => failAddReferences
                     ? new ValueTask(Task.FromException(
@@ -6852,11 +6844,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 originalManager.As<IDisposable>();
             originalManager
                 .Setup(manager => manager.CreateAddressSpaceAsync(
-                    It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
+                    It.IsAny<ExternalReferences>(),
                     It.IsAny<CancellationToken>()))
                 .Callback<
-                    IDictionary<NodeId, IList<IReference>>,
-                    CancellationToken>((externalReferences, _) => externalReferences[ownerSourceId] =
+                    ExternalReferences,
+                    CancellationToken>((externalReferences, _) => externalReferences.Map[ownerSourceId] =
                     [
                         new NodeStateReference(
                             ReferenceTypeIds.HasComponent,
@@ -6889,11 +6881,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 replacementManager.As<IDisposable>();
             replacementManager
                 .Setup(manager => manager.CreateAddressSpaceAsync(
-                    It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
+                    It.IsAny<ExternalReferences>(),
                     It.IsAny<CancellationToken>()))
                 .Callback<
-                    IDictionary<NodeId, IList<IReference>>,
-                    CancellationToken>((externalReferences, _) => externalReferences[ownerSourceId] =
+                    ExternalReferences,
+                    CancellationToken>((externalReferences, _) => externalReferences.Map[ownerSourceId] =
                     [
                         new NodeStateReference(
                             ReferenceTypeIds.HasComponent,
@@ -6904,7 +6896,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             bool failReplacementAddReferences = true;
             replacementManager
                 .Setup(manager => manager.AddReferencesAsync(
-                    It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
+                    It.IsAny<ExternalReferences>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(() => failReplacementAddReferences
                     ? new ValueTask(Task.FromException(
@@ -7400,7 +7392,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 .Returns([NamespaceUri]);
             nodeManager
                 .Setup(manager => manager.CreateAddressSpaceAsync(
-                    It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
+                    It.IsAny<ExternalReferences>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(default(ValueTask));
             nodeManager
@@ -8863,7 +8855,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             }
             nodeManager
                 .Setup(manager => manager.CreateAddressSpaceAsync(
-                    It.IsAny<IDictionary<NodeId, IList<IReference>>>(),
+                    It.IsAny<ExternalReferences>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(default(ValueTask));
             nodeManager
@@ -9039,9 +9031,15 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             public override bool AllowNodeManagement => true;
 
-            public override async ValueTask CreateAddressSpaceAsync(
-                IDictionary<NodeId, IList<IReference>> externalReferences,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+            {
+                base.DefineAddressSpace(definition);
+                definition.Configure(AddRootAsync);
+            }
+
+            private async ValueTask AddRootAsync(
+                AddressSpaceActivationContext activation,
+                CancellationToken cancellationToken)
             {
                 ushort namespaceIndex = NamespaceIndexes[0];
                 NodeId externalParentId =
@@ -9097,13 +9095,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     variable.AddChild(euRange);
                 }
                 root.AddChild(variable);
-                await AddPredefinedNodeAsync(root, cancellationToken).ConfigureAwait(false);
-                MasterNodeManager.CreateExternalReference(
-                    externalReferences,
-                    externalParentId,
-                    externalReferenceTypeId,
-                    false,
-                    root.NodeId);
+                // the activation's reverse-reference pass publishes the forward end of
+                // the inverse reference to the external parent.
+                await activation.Editor.AddNodeAsync(root, cancellationToken).ConfigureAwait(false);
             }
 
             public ValueTask<ArrayOf<LocalReference>> PrepareReloadAsync(
@@ -9411,7 +9405,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         Value = 42
                     };
                     root.AddChild(child);
-                    await AddPredefinedNodeAsync(child, cancellationToken).ConfigureAwait(false);
+                    await AddressSpace.AddNodeAsync(child, cancellationToken).ConfigureAwait(false);
                 }
             }
 

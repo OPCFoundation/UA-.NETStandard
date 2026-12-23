@@ -5397,8 +5397,7 @@ namespace Opc.Ua.Server.Tests
                 Task transition;
                 if (deleteNode)
                 {
-                    transition = owner.AsyncManager.DeleteNodeAsync(
-                        owner.SystemContext, source.NodeId, transitionCancellation.Token).AsTask();
+                    transition = owner.AsyncManager.AddressSpace.RemoveNodeAsync(source.NodeId, transitionCancellation.Token).AsTask();
                 }
                 else
                 {
@@ -5916,7 +5915,7 @@ namespace Opc.Ua.Server.Tests
 
             public ValueTask<bool> DeleteNodeAsync(NodeId nodeId)
             {
-                return m_asyncManager.DeleteNodeAsync(SystemContext, nodeId);
+                return m_asyncManager.AddressSpace.RemoveNodeAsync(nodeId);
             }
 
             public bool ContainsNode(NodeId nodeId)

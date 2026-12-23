@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
@@ -740,6 +741,24 @@ namespace Opc.Ua.PubSub.Server.Tests
                     .Returns(SecurityGroupsObject);
                 diagnosticsNm.Setup(m => m.FindPredefinedNode<BaseObjectState>(new NodeId(25440u)))
                     .Returns(KeyPushTargetsObject);
+                // The PubSub nodes are added under parents of the diagnostics manager; the
+                // address space editor publishes the parent's reference through the master,
+                // which resolves those parents to the diagnostics manager.
+                var diagnosticsNodes = new NodeState[]
+                {
+                    PublishSubscribeObject,
+                    PublishedDataSetsObject,
+                    SecurityGroupsObject,
+                    KeyPushTargetsObject
+                };
+                mockMaster.Setup(m => m.GetManagerHandleAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                    .Returns((NodeId nodeId, CancellationToken _) =>
+                    {
+                        NodeState? owned = Array.Find(diagnosticsNodes, node => node.NodeId == nodeId);
+                        return new ValueTask<(NodeHandle?, IAsyncNodeManager?)>(owned is null
+                            ? (null, null)
+                            : (new NodeHandle(nodeId, owned), diagnosticsNm.Object));
+                    });
                 if (!withoutServerNodeManager)
                 {
                     MockServer.Setup(s => s.ServerNodeManager).Returns(diagnosticsNm.Object);

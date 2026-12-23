@@ -1836,7 +1836,7 @@ namespace Opc.Ua.Server
         /// </summary>
         private protected void QueueOverflowHandler()
         {
-            (m_subscription as ISubscriptionPublishPipeline)?.QueueOverflowHandler();
+            ((ISubscriptionPublishPipeline?)Subscription.Resolve(m_subscription))?.QueueOverflowHandler();
         }
 
         /// <inheritdoc/>

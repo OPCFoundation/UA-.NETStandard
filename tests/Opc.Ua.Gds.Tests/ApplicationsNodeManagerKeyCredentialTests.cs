@@ -576,7 +576,7 @@ namespace Opc.Ua.Gds.Tests
                 // KeyCredentialManagement folder and wires each one, the
                 // same call the GDS makes for the nodes it owns.
                 await ConfigureKeyCredentialServiceAsync(service).ConfigureAwait(false);
-                await AddPredefinedNodeAsync(service).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(service).ConfigureAwait(false);
                 return service;
             }
         }

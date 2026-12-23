@@ -27,6 +27,7 @@ migrations, is
   - [Custom certificate store types](#custom-certificate-store-types)
   - [Custom history continuation stores](#custom-history-continuation-stores)
   - [One session type, one session manager](#one-session-type-one-session-manager)
+  - [One subscription type, one subscription manager](#one-subscription-type-one-subscription-manager)
   - [Behaviour changes in 2.1](#behaviour-changes-in-21)
   - [Node manager service contract](#node-manager-service-contract)
   - [Variable value sources and method binding](#variable-value-sources-and-method-binding)
@@ -89,7 +90,11 @@ copilot plugin install opcua-v20-migration@opcua-dotnet
      return types.
    - **`AddNode` registers like `AddPredefinedNodeAsync`.** It assigns NodeIds
      and calls the new `OnPredefinedNodeAdded` hook; move work that must
-     follow every registration into that hook.
+     follow every registration into that hook. In 2.1 `IAsyncNodeManager.AddNode`
+     is removed; `AsyncCustomNodeManager.AddNode` and `AddPredefinedNodeAsync`
+     remain as `[Obsolete]` forwarders (`UA0032`) to the address space editor
+     (`AddressSpace.AddNode` / `AddNodeAsync`); see
+     [Declarative address space build](migrate/2.1/node-managers.md#declarative-address-space-build-and-the-address-space-editor).
    - **Sample factories.** `MemoryBufferNodeManagerFactory` is asynchronous
      only, and `Quickstarts.Servers.Utils.NodeManagerFactories` was removed;
      use `Utils.AsyncNodeManagerFactories`.
@@ -108,6 +113,8 @@ Every other row concerns servers.
 | The API that 2.0.x marks `[Obsolete]` is removed | still has obsolete warnings against the latest 2.0.x | [Removed obsolete API](#removed-obsolete-api), [Behaviour changes](#behaviour-changes-in-21) |
 | Node managers receive only their own operations, with typed `NodeHandle` handles | overrides `ReadAsync`, `WriteAsync`, `CallAsync`, the history or monitored-item service methods, implements `IAsyncNodeManager` directly, or uses `Processed` / `ReadValueId.Handle` | [Node manager service contract](#node-manager-service-contract) |
 | A variable has one value source, a method one call binding | sets `OnSimpleReadValue`, `OnReadValue`, `OnWriteValue` (or their `…Async` forms), `OnCallMethod`, `OnCallMethod2[Async]`, or the generated `OnCall` / `OnCallAsync` of a method state | [Variable value sources and method binding](#variable-value-sources-and-method-binding) |
+| Node managers describe their address space in `DefineAddressSpace` and edit it through `AddressSpace` | overrides `CreateAddressSpaceAsync`, `LoadPredefinedNodesAsync` or `AddBehaviourToPredefinedNodeAsync`, calls `AddPredefinedNodeAsync`, `AddNodeAsync`, `CreateNodeAsync` or `DeleteNodeAsync`, or implements `IPredefinedNodeSubtypeReplacer` | [Declarative address space build](migrate/2.1/node-managers.md#declarative-address-space-build-and-the-address-space-editor) |
+| References to nodes of other node managers are declared in an `ExternalReferences` set | implements `IAsyncNodeManager` directly, overrides `AddReferencesAsync` of a node manager, mocks either, or calls `MasterNodeManager.CreateExternalReference` | [References across node managers](migrate/2.1/node-managers.md#references-across-node-managers) |
 | One `ServerNodeManager` replaces `CoreNodeManager`, `DiagnosticsNodeManager` and `ConfigurationNodeManager` | subclasses or calls those managers, serves nodes in namespace 1 without registering it, or mocks `IServerInternal` | [One ServerNodeManager](#one-servernodemanager-replaces-the-system-node-managers) |
 | A custom master handle lookup is an explicit opt-in | overrides `MasterNodeManager.GetManagerHandleAsync` | [Custom handle lookup](#custom-handle-lookup-on-the-master-node-manager) |
 | The server `MonitoredItem` is split into data-change and event items | creates, subclasses, implements or mocks server monitored items, or overrides `OnMonitoredItemAttachedAsync` / `OnMonitoredItemDetachedAsync` | [Server monitored items](#server-monitored-items) |
@@ -118,6 +125,7 @@ Every other row concerns servers.
 | Custom certificate store types are `ICertificateStoreProvider` instances | registers a store type with `CertificateStoreType.RegisterCertificateStoreType`, or opens a custom store with `CertificateStoreIdentifier.OpenStore(telemetry)` | [Custom certificate store types](#custom-certificate-store-types) |
 | History continuation point stores receive the `OperationContext`; the history members are asynchronous only; `IContinuationPointStore` mirrors Browse points only | implements `ISessionContinuationPoints` or `IContinuationPointStore`, uses `ContinuationPointKind` or `ContinuationPointEnvelope.Kind`, or calls `SaveHistoryContinuationPoint`, `RestoreHistoryContinuationPoint` or `HistorianDispatcher.ReleaseContinuationPoint` | [Custom history continuation stores](#custom-history-continuation-stores) |
 | The server runs only `Session` objects created by a `SessionManager`; `ISession` and `ISessionManager` are read-only views | implements `ISession` or `ISessionManager`, derives from `Session`, overrides `SessionManager.CreateSession` or `RestoreSessionAsync`, or calls a mutating `ISession` member or a session service through `ISessionManager` | [One session type, one session manager](#one-session-type-one-session-manager) |
+| The server runs only `Subscription` objects created by a `SubscriptionManager`; `ISubscription` and `ISubscriptionManager` are read-only views | implements `ISubscription` or `ISubscriptionManager`, overrides `SubscriptionManager.CreateSubscription` or `RestoreSubscriptionAsync`, calls a subscription service through `ISubscription` or `ISubscriptionManager`, or calls `IServerInternal.ConditionRefresh` | [One subscription type, one subscription manager](#one-subscription-type-one-subscription-manager) |
 | The migration analyzer drops the 1.x rules | still migrates 1.x code | [Migration analyzer](#migration-analyzer) |
 
 ### Removed obsolete API
@@ -150,7 +158,7 @@ below.
 | Client | `PublishSequenceNumbersToAcknowledge` | `ManagedSessionOptions.AcknowledgementProvider` | [PublishSequenceNumbersToAcknowledge](#migrating-from-the-publishsequencenumberstoacknowledge-event) |
 | Client | `ManagedSessionOptions.Identity` setter | `IdentityProvider`, `WithUserIdentity` | [identity](migrate/2.0.x/identity.md#managedsessionoptionsidentity--identityprovider) |
 | Node managers | `CustomNodeManager2`, `INodeManager`, `INodeManager2`, `INodeManager3`, `IAsyncNodeManager.SyncNodeManager`, `SyncNodeManagerAdapter`, `ToSyncNodeManager`, `INodeManagerFactory`, `AsyncNodeManagerAdapter`, `ToAsyncNodeManager`, `AsAsync`, `AddSyncNodeManager`, `AddNodeManager(INodeManagerFactory)`, the sync factory members of `IStandardServer`, `FileSystemNodeManagerFactory.Create`, `ProgramNodeManagerFactory.Create` | `AsyncCustomNodeManager`, `IAsyncNodeManagerFactory`, `AddNodeManager(IAsyncNodeManagerFactory)`, `CreateAsync` | [node managers](migrate/2.0.3/node-managers.md#removed-in-21) |
-| Node managers | The obsolete `IMasterNodeManager` / `MasterNodeManager` members and constructors, the obsolete `AsyncCustomNodeManager` overloads, `EventManager.ReportEvent`, `MonitoredNode.OnReportEvent` / `OnMonitoredNodeChanged`, the server `MonitoredItem` constructor | The asynchronous members, `AddPredefinedNodeAsync(PredefinedNodeRegistration)`, `SubscribeToEventsAsync(…, AllEventsRootChange)` | [Master node manager overloads](#master-node-manager-callback-and-lookup-overloads), [AddPredefinedNodeAsync](#addpredefinednodeasync-registration-overload), [event subscription](#event-subscription-overloads) |
+| Node managers | The obsolete `IMasterNodeManager` / `MasterNodeManager` members and constructors, the obsolete `AsyncCustomNodeManager` overloads, `EventManager.ReportEvent`, `MonitoredNode.OnReportEvent` / `OnMonitoredNodeChanged`, the server `MonitoredItem` constructor | The asynchronous members, `AddressSpace.AddNodeAsync` (`AddPredefinedNodeAsync(node)` is an `[Obsolete]` forwarder in 2.1, `UA0032`), `SubscribeToEventsAsync(…, AllEventsRootChange)` | [Master node manager overloads](#master-node-manager-callback-and-lookup-overloads), [AddPredefinedNodeAsync](#addpredefinednodeasync-registration-overload), [address space editor](migrate/2.1/node-managers.md#declarative-address-space-build-and-the-address-space-editor), [event subscription](#event-subscription-overloads) |
 | Server | `ServerBase` sync hooks and `GetServiceContract`, `StandardServer.RegisterWithDiscoveryServer`, `Lock`, `ShutDownDelay`, `GetStatus`, sync `OnConfigurationChanged`, `ServerInternalData.Status`, `TransferListenerChannel` | The `*Async` hooks, `OnConfigurationChangedAsync`, `CurrentState`, `TransferListenerChannelAsync` | [startup and reload hooks](#migrating-synchronous-standardserver-startup-and-reload-hooks) |
 | Server | `ISessionManager.ImpersonateUser` and `ValidateSessionLessRequest` events and their argument types | `IUserTokenAuthenticator`, `AddSessionlessInvocation` | [identity](migrate/2.0.x/identity.md#sessionmanagerimpersonateuser--registry-authenticators), [session-less invocation](SessionlessInvocation.md) |
 | Server | `OperationContext.SetStatusCode`, `RequestManager.RequestCompleted`, `ServerUtils.CreateDiagnosticInfo` (3 arguments), `AggregateCalculator` / `Aggregators.CreateStandardCalculator` without telemetry, two `AuditEvents` history overloads | `RequestLifetime.TryCancel`, disposing the `OperationContext`, the telemetry and `ILogger` overloads | [sessions](migrate/2.0.x/sessions-subscriptions.md#request-completion-is-owned-by-operationcontext) |
@@ -384,6 +392,69 @@ public sealed class ReplicaSessionManager(
 }
 ```
 
+### One subscription type, one subscription manager
+
+In 2.1 the server runs every subscription through the `Subscription` that a
+`SubscriptionManager` created, as it does for sessions. The publish pipeline
+drives subscriptions through an internal contract, so in 2.0 an
+`ISubscription` of another type was already refused at creation, and a
+custom `ISubscriptionManager` lost the server-wide EventId admission. 2.1
+makes that explicit and narrows the public interfaces to read-only views:
+
+- `Subscription` is `sealed`; its constructors and `RestoreAsync` are
+  internal. The protected virtual `SubscriptionManager.CreateSubscription`
+  is removed; revise the parameters of new subscriptions with
+  `CalculatePublishingInterval`, `CalculateKeepAliveCount`,
+  `CalculateLifetimeCount` and `CalculateMaxNotificationsPerPublish`.
+  `SubscriptionManager.RestoreSubscriptionAsync` returns
+  `ValueTask<Subscription>`: an override can refuse a stored subscription by
+  throwing, or observe the result of the base implementation.
+- A subscription manager must derive from `SubscriptionManager`.
+  `AddSubscriptionManager<TManager>` requires `TManager : SubscriptionManager`,
+  the factory overload returns `SubscriptionManager`, and a registered
+  `ISubscriptionManager` of another type (also through
+  `AddComponent<ISubscriptionManager>`) fails server startup with
+  `BadConfigurationError`. `EventManager.SupportsEventIdentityAdmission` is
+  `true` for classes that derive from `SubscriptionManager`.
+- `ISubscription` is a read-only view for node managers, monitored items,
+  event handlers and diagnostics. It keeps `Session`, `EffectiveIdentity`,
+  `Id`, `SessionId`, `MonitoredItemCount`, `Priority`, `PublishingInterval`,
+  `IsDurable`, `IsDeleted`, `ReadDiagnostics`, `Diagnostics` and
+  `GetMonitoredItems`. These members are internal to `Subscription`:
+  `UpdateDiagnostics`, `Modify`, `SetPublishingMode`,
+  `SetMonitoringModeAsync`, `CreateMonitoredItemsAsync`,
+  `ModifyMonitoredItemsAsync`, `DeleteMonitoredItemsAsync`, `SetTriggering`,
+  `SetSubscriptionDurable`, `ResendData`, `Republish`, `DeleteAsync`,
+  `ConditionRefreshAsync`, `ConditionRefresh2Async`,
+  `ValidateConditionRefresh`, `ValidateConditionRefresh2`,
+  `IsTransferIdentityCompatible` and `ToStorableSubscription`.
+  `ISubscription` no longer extends `IDisposable`; the subscription manager
+  disposes the subscriptions it created.
+- `ISubscriptionManager` keeps `SubscriptionCreated`, `SubscriptionDeleted`,
+  `GetSubscriptions` and `TryGetSubscription`. The subscription and
+  monitored item services (`CreateSubscriptionAsync`,
+  `ModifySubscription`, `SetPublishingMode`, `SetSubscriptionDurable`,
+  `TransferSubscriptionsAsync`, `DeleteSubscriptionsAsync`,
+  `DeleteSubscriptionAsync`, `PublishAsync`, `Republish`, `SetTriggering`,
+  `CreateMonitoredItemsAsync`, `ModifyMonitoredItemsAsync`,
+  `DeleteMonitoredItemsAsync`, `SetMonitoringModeAsync`, `ConditionRefresh`,
+  `ConditionRefresh2`), `SessionClosingAsync`, `StartupAsync`,
+  `ShutdownAsync`, `StoreSubscriptionsAsync` and `RestoreSubscriptionsAsync`
+  are members of `SubscriptionManager` only, and `ISubscriptionManager` no
+  longer extends `IDisposable`.
+- `IServerInternal.ConditionRefresh` and `ConditionRefresh2` (and the
+  `ServerInternalData` methods) are removed.
+
+| 2.0 | 2.1 |
+| --- | --- |
+| `server.SubscriptionManager.CreateSubscriptionAsync(…)` and the other services through `ISubscriptionManager` | the same member on `SubscriptionManager`; a host that holds the view casts it, a server resolves it once at startup |
+| `server.ConditionRefresh(context, subscriptionId)` / `ConditionRefresh2(…)` on `IServerInternal` | `SubscriptionManager.ConditionRefresh(context, subscriptionId)` / `ConditionRefresh2(…)` |
+| `subscription.ResendData(context)`, `Republish(…)`, `Modify(…)` or another service on `ISubscription` | the matching subscription service of `SubscriptionManager` (`ModifySubscription`, `Republish`, …); ResendData is the `ResendData` method of the Server object |
+| `override ISubscription CreateSubscription(…)` | the `Calculate*` overrides of `SubscriptionManager`; a subscription is always a `Subscription` |
+| `override ValueTask<ISubscription> RestoreSubscriptionAsync(…)` | `override ValueTask<Subscription> RestoreSubscriptionAsync(…)` |
+| A custom `ISubscriptionManager` | a class that derives from `SubscriptionManager` |
+| `using` / `Dispose()` on an `ISubscription` or `ISubscriptionManager` | nothing: the manager disposes its subscriptions, and the server disposes the manager it created |
+
 ### Behaviour changes in 2.1
 
 These changes come with the removals above and can affect code that already
@@ -555,7 +626,7 @@ The services are not node managers. Replace the old names as follows:
 | Was | Now |
 | --- | --- |
 | `CoreNodeManager`, `ICoreNodeManager` | removed; `ServerNodeManager` owns every namespace 0 node |
-| `ICoreNodeManager.ImportNodesAsync` | add references to namespace 0 nodes through `MasterNodeManager.AddReferencesAsync`; add nodes through the owning manager's `AddPredefinedNodeAsync` |
+| `ICoreNodeManager.ImportNodesAsync` | add references to namespace 0 nodes through `MasterNodeManager.AddReferencesAsync`; add nodes through the owning manager's editor, `AddressSpace.AddNodeAsync` |
 | `DiagnosticsNodeManager`, `ConfigurationNodeManager` (class, base class of a subclass) | `ServerNodeManager` (same constructors as the former `DiagnosticsNodeManager`) |
 | `IDiagnosticsNodeManager`, `IConfigurationNodeManager` | `IServerNodeManager` |
 | `DiagnosticsEnabled`, `SetDiagnosticsEnabledAsync`, `ForceDiagnosticsScan`, `Create*DiagnosticsAsync`, `Delete*DiagnosticsAsync` | `server.Diagnostics.X` (`IServerDiagnostics`) |
@@ -1016,11 +1087,20 @@ handle is `IMonitoredItem.ManagerHandle`.
 The 2.1 `OPCFoundation.NetStandard.Opc.Ua.MigrationAnalyzer` package no
 longer contains the 1.5.378 → 2.0 rules (`UA0001`–`UA0030`), their code
 fixes, the `<Type>Collection` generator or the 1.5.378 shim. Migrate 1.x code
-with a 2.0.x version of the package first. The package has no 2.0 → 2.1
-rules yet; they will start at `UA0032`, and `UA0031` stays retired. Until
-then, the compiler errors of the removed API are the checklist: the
+with a 2.0.x version of the package first. The 2.0 → 2.1 rules start at
+`UA0032`; `UA0031` stays retired. For the rest of the removed API the
+compiler errors are the checklist: the
 [`migrate/2.1/`](migrate/2.1/README.md) index maps them to the section that
 fixes them.
+
+| Rule | Reports | Code fix |
+| --- | --- | --- |
+| <a id="ua0032"></a>`UA0032` | a use of an obsolete address space helper of `AsyncCustomNodeManager` (also the DiagnosticId of their `[Obsolete]` attributes) | rewrites the call to `AddressSpace` |
+| <a id="ua0033"></a>`UA0033` | an override of a removed address space activation virtual | `LoadPredefinedNodesAsync` that only returns its nodes |
+| <a id="ua0034"></a>`UA0034` | a call of a removed address space helper without a forwarder | none |
+
+[Obsolete forwarders and analyzer rules](migrate/2.1/node-managers.md#obsolete-forwarders-and-analyzer-rules)
+describes each rule and what the forwarders keep.
 
 The package contains a 2.0.3 to 2.1 compatibility shim
 (`Opc.Ua.MigrationAnalyzer.Core.dll`). It restores public API that 2.0.3

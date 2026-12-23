@@ -58,7 +58,7 @@ namespace Opc.Ua.ISA95.Server
         /// </summary>
         /// <remarks>
         /// Created once on the startup thread by
-        /// <see cref="CreateAddressSpaceAsync"/>, before anything that runs
+        /// the configure step of the activation, before anything that runs
         /// concurrently can reach it.
         /// </remarks>
         private Isa95JobControlV2Binder V2Binder =>
@@ -66,31 +66,38 @@ namespace Opc.Ua.ISA95.Server
                 StatusCodes.BadInvalidState,
                 "The ISA-95 address space has not been created yet.");
 
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
+        /// <inheritdoc/>
+        protected override ushort DefaultBrowseNamespaceIndex => InstanceNamespaceIndex;
+
+        /// <inheritdoc/>
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+        {
+            base.DefineAddressSpace(definition);
+            definition
+                .AddNodes(CreatePredefinedNodes)
+                .ConfigureFluent(ConfigureIsa95Async)
+                .OnActivated(ActivateIsa95Async);
+        }
+
+        private static NodeStateCollection CreatePredefinedNodes(ISystemContext context)
         {
             var nodes = new NodeStateCollection();
             nodes.AddOpcUaISA95(context);
             V1.OpcUaISA95JobControlV1Extensions.AddOpcUaISA95JobControlV1(nodes, context);
             V2Extensions.AddOpcUaISA95JobControlV2(nodes, context);
-            return new ValueTask<NodeStateCollection>(nodes);
+            return nodes;
         }
 
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        private async ValueTask ConfigureIsa95Async(
+            INodeManagerBuilder builder,
+            CancellationToken cancellationToken)
         {
-            await LoadPredefinedNodesAsync(SystemContext, externalReferences, cancellationToken)
-                .ConfigureAwait(false);
-
             m_v2Binder = new Isa95JobControlV2Binder(
                 SystemContext,
                 Server.NamespaceUris,
                 RefreshJobOrderListsAsync);
 
             await CreateV2StatusEventTypeAsync(cancellationToken).ConfigureAwait(false);
-            NodeManagerBuilder builder = CreateFluentBuilder(InstanceNamespaceIndex);
             Root = CreateRoot();
             CreateJobControlV1Endpoints(Root);
             CreateJobControlV2Endpoints(Root);
@@ -99,11 +106,13 @@ namespace Opc.Ua.ISA95.Server
             // registered together and the reverse-reference pass publishes the
             // root's Organizes edge to the Objects folder.
             builder.Add(Root);
-            await RegisterAuthoredNodesAsync(builder, cancellationToken).ConfigureAwait(false);
-            await CompleteConfigureAsync(externalReferences, cancellationToken)
-                .ConfigureAwait(false);
-            await builder.SealAsync(cancellationToken).ConfigureAwait(false);
-            await ConfigureCommonModelAsync(Root, cancellationToken).ConfigureAwait(false);
+        }
+
+        private async ValueTask ActivateIsa95Async(
+            AddressSpaceActivationContext activation,
+            CancellationToken cancellationToken)
+        {
+            await ConfigureCommonModelAsync(Root!, cancellationToken).ConfigureAwait(false);
             await ConfigureCatalogChangesAsync(cancellationToken).ConfigureAwait(false);
             await RefreshJobOrderListsAsync(cancellationToken).ConfigureAwait(false);
             await ConfigureStatusEventsAsync(cancellationToken).ConfigureAwait(false);
@@ -571,7 +580,7 @@ namespace Opc.Ua.ISA95.Server
                 IsAbstract = false,
                 IsPartOfTypeHierarchy = true
             };
-            await AddPredefinedNodeAsync(eventType, ct).ConfigureAwait(false);
+            await AddressSpace.AddNodeAsync(eventType, ct).ConfigureAwait(false);
         }
 
         private async ValueTask ConfigureCommonModelAsync(
@@ -586,7 +595,7 @@ namespace Opc.Ua.ISA95.Server
                 SystemContext,
                 root,
                 InstanceNamespaceIndex,
-                AddPredefinedNodeAsync);
+                async (node, ct) => await AddressSpace.AddNodeAsync(node, ct).ConfigureAwait(false));
             foreach (IIsa95ModelConfigurator configurator in m_configurators)
             {
                 await configurator.ConfigureAsync(builder, ct).ConfigureAwait(false);

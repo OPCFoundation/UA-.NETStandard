@@ -66,7 +66,7 @@ namespace Opc.Ua.PADIM.Server
                 var builder = await Manager.CreatePadimDeviceAsync(
                     browseName, kind, State.SubDevices, ct).ConfigureAwait(false);
                 child = builder.BindPadim();
-                await Manager.AddPredefinedNodeAsync(State, ct).ConfigureAwait(false);
+                await Manager.AddressSpace.AddNodeAsync(State, ct).ConfigureAwait(false);
             }, cancellationToken).ConfigureAwait(false);
             return child!;
         }
@@ -102,7 +102,7 @@ namespace Opc.Ua.PADIM.Server
                 try
                 {
                     configure(new PadimGroupBuilder(this, group, declarations));
-                    await Manager.AddPredefinedNodeAsync(State, ct).ConfigureAwait(false);
+                    await Manager.AddressSpace.AddNodeAsync(State, ct).ConfigureAwait(false);
                 }
                 catch (Exception failure)
                 {
@@ -113,7 +113,7 @@ namespace Opc.Ua.PADIM.Server
                     parent.RemoveChild(group);
                     try
                     {
-                        await Manager.DeleteNodeAsync(Context, group.NodeId, CancellationToken.None)
+                        await Manager.AddressSpace.RemoveNodeAsync(group.NodeId, CancellationToken.None)
                             .ConfigureAwait(false);
                     }
                     catch (Exception cleanupFailure)

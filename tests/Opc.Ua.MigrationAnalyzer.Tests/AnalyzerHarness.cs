@@ -164,9 +164,33 @@ namespace Opc.Ua.MigrationAnalyzer.Tests
                     reportSuppressedDiagnostics: true));
             ImmutableArray<Diagnostic> diags = await withAnalyzers.GetAnalyzerDiagnosticsAsync()
                 .ConfigureAwait(false);
+            return await ApplyFixesAsync(codeFix, compilation, diags, stubSource).ConfigureAwait(false);
+        }
 
+        /// <summary>
+        /// Apply <paramref name="codeFix"/> to every compiler diagnostic with the id
+        /// <paramref name="diagnosticId"/> (for example the DiagnosticId of an
+        /// <c>[Obsolete]</c> attribute) and return the fixed source string for "Test.cs".
+        /// </summary>
+        public static Task<string> ApplyCompilerFixAsync(
+            string diagnosticId,
+            CodeFixProvider codeFix,
+            string userSource,
+            string? stubSource = null)
+        {
+            CSharpCompilation compilation = Compile(userSource, stubSource);
+            ImmutableArray<Diagnostic> diags = [.. compilation.GetDiagnostics().Where(d => d.Id == diagnosticId)];
+            return ApplyFixesAsync(codeFix, compilation, diags, stubSource);
+        }
+
+        private static async Task<string> ApplyFixesAsync(
+            CodeFixProvider codeFix,
+            CSharpCompilation compilation,
+            ImmutableArray<Diagnostic> diags,
+            string? stubSource)
+        {
             SyntaxTree testTree = compilation.SyntaxTrees.First(t => t.FilePath == "Test.cs");
-            Document document = CreateDocument(testTree, codeFix);
+            Document document = CreateDocument(testTree, stubSource);
 
             foreach (Diagnostic diag in diags)
             {
@@ -208,15 +232,21 @@ namespace Opc.Ua.MigrationAnalyzer.Tests
             return resultText.ToString();
         }
 
-        private static Document CreateDocument(SyntaxTree tree, CodeFixProvider _)
+        private static Document CreateDocument(SyntaxTree tree, string? stubSource)
         {
             var workspace = new AdhocWorkspace();
             var projectId = ProjectId.CreateNewId();
             var documentId = DocumentId.CreateNewId(projectId);
             Solution solution = workspace.CurrentSolution
                 .AddProject(projectId, "TestProject", "TestProject", LanguageNames.CSharp)
+                .WithProjectParseOptions(projectId, tree.Options)
                 .AddMetadataReferences(projectId, s_baseReferences)
                 .AddDocument(documentId, "Test.cs", tree.GetText());
+            if (stubSource != null)
+            {
+                // the fix binds to, and simplifies names against, the API the stubs model.
+                solution = solution.AddDocument(DocumentId.CreateNewId(projectId), "Stubs.cs", stubSource);
+            }
             return solution.GetDocument(documentId)!;
         }
     }

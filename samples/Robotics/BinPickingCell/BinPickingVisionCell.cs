@@ -309,7 +309,7 @@ namespace Vision.BinPickingCell
             simulated.CreateOrReplacePrimPath(context.Context, null).Value = CameraPrimPath;
             simulated.CreateOrReplaceGroundTruthAvailable(context.Context, null).Value = true;
             sensor.AddChild(simulated);
-            await context.Manager.AddPredefinedNodeAsync(simulated, cancellationToken).ConfigureAwait(false);
+            await context.Manager.AddressSpace.AddNodeAsync(simulated, cancellationToken).ConfigureAwait(false);
         }
 
         private static ImageSensorState? FindSensor(IVisionBuildContext context, string browseName)

@@ -89,18 +89,15 @@ namespace OnboardingRegistrar
             : base(
                 server,
                 configuration,
-                server.Telemetry.CreateLogger<OnboardingRegistrarNodeManager>())
+                server.Telemetry.CreateLogger<OnboardingRegistrarNodeManager>(),
+                Opc.Ua.Onboarding.Namespaces.OpcUaOnboarding,
+                Opc.Ua.Gds.Namespaces.OpcUaGds)
         {
             m_ticketStore = ticketStore ??
                 throw new ArgumentNullException(nameof(ticketStore));
             m_ticketValidator = new OnboardingTicketValidator(ticketTrustProvider, server.MessageContext);
             m_certificateManager = certificateManager ??
                 throw new ArgumentNullException(nameof(certificateManager));
-            NamespaceUris =
-            [
-                Opc.Ua.Onboarding.Namespaces.OpcUaOnboarding,
-                Opc.Ua.Gds.Namespaces.OpcUaGds
-            ];
 
             Server.Factory.Builder
                 .AddOpcUaGds()
@@ -113,9 +110,13 @@ namespace OnboardingRegistrar
         }
 
         /// <inheritdoc/>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+        {
+            base.DefineAddressSpace(definition);
+            definition.AddNodes(CreatePredefinedNodes);
+        }
+
+        private NodeStateCollection CreatePredefinedNodes(ISystemContext context)
         {
             NodeStateCollection nodes = new NodeStateCollection()
                 .AddOpcUaGds(context)
@@ -129,7 +130,7 @@ namespace OnboardingRegistrar
             administration.BindToTicketStore(m_ticketStore, m_ticketValidator);
             m_authorityTrustLists = new DeviceRegistrarAuthorityTrustLists(
                 administration, context, m_certificateManager, Server, Server.Telemetry);
-            return new ValueTask<NodeStateCollection>(nodes);
+            return nodes;
         }
 
         /// <inheritdoc/>

@@ -547,9 +547,13 @@ namespace Opc.Ua.History.Tests
             /// <summary>
             /// Registers interpolation, quality, event-paging, extrema, and output-limit nodes.
             /// </summary>
-            public override async ValueTask CreateAddressSpaceAsync(
-                IDictionary<NodeId, IList<IReference>> externalReferences,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+            {
+                base.DefineAddressSpace(definition);
+                definition.Configure((_, ct) => AddTestNodesAsync(ct));
+            }
+
+            private async ValueTask AddTestNodesAsync(CancellationToken cancellationToken)
             {
                 await AddVariableAsync(
                     "Stepped",
@@ -606,7 +610,7 @@ namespace Opc.Ua.History.Tests
                         capabilities: capabilities,
                         autoCapture: false,
                         cancellationToken: cancellationToken).ConfigureAwait(false);
-                    await AddPredefinedNodeAsync(variable, cancellationToken).ConfigureAwait(false);
+                    await AddressSpace.AddNodeAsync(variable, cancellationToken).ConfigureAwait(false);
                 }
             }
 
@@ -661,7 +665,7 @@ namespace Opc.Ua.History.Tests
                 variable.UserAccessLevel = variable.AccessLevel;
                 provider.Register(variable.NodeId, capabilities);
                 m_historyVariables.Add((variable, provider, capabilities));
-                await AddPredefinedNodeAsync(variable, cancellationToken).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(variable, cancellationToken).ConfigureAwait(false);
             }
 
             /// <summary>
@@ -682,7 +686,7 @@ namespace Opc.Ua.History.Tests
                     {
                         EventTypes = [ObjectTypeIds.BaseEventType]
                     });
-                await AddPredefinedNodeAsync(notifier, cancellationToken).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(notifier, cancellationToken).ConfigureAwait(false);
             }
 
             /// <summary>

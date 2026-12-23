@@ -118,7 +118,7 @@ namespace Opc.Ua.Tools.Tests
             Store.Setup(value => value.AcknowledgeAsync(It.IsAny<ArrayOf<string>>(), It.IsAny<CancellationToken>()))
                 .Returns((ArrayOf<string> ids, CancellationToken ct) => storage.AcknowledgeAsync(ids, ct));
             VendorType = new NodeId("VendorGmsType", context.InstanceNamespaceIndex);
-            await Manager.AddPredefinedNodeAsync(new BaseObjectTypeState
+            await Manager.AddressSpace.AddNodeAsync(new BaseObjectTypeState
             {
                 NodeId = VendorType,
                 BrowseName = new QualifiedName("VendorGmsType", context.InstanceNamespaceIndex),

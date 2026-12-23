@@ -297,7 +297,7 @@ namespace Opc.Ua.AMB.Server.Assets
             {
                 variable.NodeId = owner.New(context, variable);
             }
-            owner.AddNode(variable);
+            ((IAddressSpaceEditorProvider)owner).AddressSpace.AddNode(variable);
             return variable;
         }
 
