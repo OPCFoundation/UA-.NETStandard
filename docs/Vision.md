@@ -982,8 +982,11 @@ The provider abstractions live in `Opc.Ua.Vision.Server`:
   simulation or refuses everything with `Bad_NotSupported` (the
   `EdgeOffServer` case).
 - **`IVisionFeedbackSink`** — receives `SubmitDetections`, `SubmitCorrection`
-  and `SubmitImageReference`. The SDK server does not expose
-  `SubmitInspectionResult` until it can return a retained reconciliation record.
+  and `SubmitImageReference`. A sink that implements `IVisionInspectionReconciliationSink`
+  and supplies a positive `MaxRetainedReconciliations` also enables `SubmitInspectionResult`.
+  The sink authorizes each reconciliation independently. The server checks that the result
+  is retained by this pipeline, appends an immutable record, and returns its NodeId. Repeating
+  the call creates a new record; at the limit the server removes the oldest record first.
 
 When a feedback sink is bound, the server publishes `MaxInlineFeedbackImageSize`.
 Set `VisionServerOptions.MaxInlineFeedbackImageSize` to lower the limit, or to zero
@@ -1402,8 +1405,8 @@ The `Purpose` values `Overlay`, `Reconciliation`, `GroundTruthLabel`
 and `Trigger` are all defined; a Server refuses the ones it does not
 permit with `Bad_NotSupported`. `SubmitCorrection` accepts *at most
 one* of the two `corrected*` arrays non-empty — passing both is an
-argument error (§9.5). The `SubmitInspectionResult` client requires at least one
-characteristic and returns the reconciliation NodeId from a supporting server.
+argument error (§9.5). `SubmitInspectionResult` accepts measurements when available
+and returns the reconciliation NodeId from a supporting server.
 
 > **Reporting an empty scene, and retracting a false positive.**
 > `SubmitDetections` takes a `SceneIsEmpty` flag and `SubmitCorrection`

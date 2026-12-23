@@ -239,7 +239,7 @@ namespace Opc.Ua.Vision.Server
         {
             try
             {
-                await m_registry.DisposeMachineVisionResourcesAsync().ConfigureAwait(false);
+                await m_registry.DisposeOwnedResourcesAsync().ConfigureAwait(false);
             }
             finally
             {

@@ -144,7 +144,7 @@ namespace Microsoft.Extensions.DependencyInjection
 
             public ValueTask DisposeAsync()
             {
-                return m_registry.DisposeMachineVisionResourcesAsync();
+                return m_registry.DisposeOwnedResourcesAsync();
             }
 
             private readonly VisionServerOptions m_options;

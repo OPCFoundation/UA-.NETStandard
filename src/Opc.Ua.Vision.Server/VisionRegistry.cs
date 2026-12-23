@@ -51,13 +51,13 @@ namespace Opc.Ua.Vision.Server
         public ArrayOf<string> ServerProfiles => [];
 
         /// <summary>
-        /// Gives a released control or asset runtime the lifetime of its owning manager.
+        /// Gives an owned Vision resource the lifetime of its node manager.
         /// </summary>
-        internal void AdoptMachineVisionResource(IAsyncDisposable resource)
+        internal void AdoptResource(IAsyncDisposable resource)
         {
             lock (m_resourceGate)
             {
-                m_machineVisionResources.Add(resource);
+                m_ownedResources.Add(resource);
                 if (resource is IConformanceContributor contributor)
                 {
                     m_machineVisionContributors.Add(contributor);
@@ -66,16 +66,16 @@ namespace Opc.Ua.Vision.Server
         }
 
         /// <summary>
-        /// Releases all released-model runtimes and removes their conformance contributions.
+        /// Releases owned Vision resources and removes their conformance contributions.
         /// </summary>
         /// <exception cref="AggregateException"></exception>
-        internal async ValueTask DisposeMachineVisionResourcesAsync()
+        internal async ValueTask DisposeOwnedResourcesAsync()
         {
             IAsyncDisposable[] resources;
             lock (m_resourceGate)
             {
-                resources = [.. m_machineVisionResources];
-                m_machineVisionResources.Clear();
+                resources = [.. m_ownedResources];
+                m_ownedResources.Clear();
                 m_machineVisionContributors.Clear();
             }
             List<Exception>? failures = null;
@@ -92,7 +92,7 @@ namespace Opc.Ua.Vision.Server
             }
             if (failures != null)
             {
-                throw new AggregateException("Machine Vision resource disposal failed.", failures);
+                throw new AggregateException("Vision resource disposal failed.", failures);
             }
         }
 
@@ -232,7 +232,7 @@ namespace Opc.Ua.Vision.Server
 
         private readonly Dictionary<string, SensorRegistration> m_sensorsByBrowseName = new(StringComparer.Ordinal);
         private readonly Lock m_resourceGate = new();
-        private readonly List<IAsyncDisposable> m_machineVisionResources = [];
+        private readonly List<IAsyncDisposable> m_ownedResources = [];
         private readonly List<IConformanceContributor> m_machineVisionContributors = [];
         private readonly Dictionary<NodeId, SensorRegistration> m_sensorsByNodeId = [];
         private readonly Dictionary<string, PipelineRegistration> m_pipelinesByBrowseName = new(StringComparer.Ordinal);
@@ -325,6 +325,11 @@ namespace Opc.Ua.Vision.Server
         public bool IsOnServer { get; init; } = true;
 
         public IVisionFeedbackSink? FeedbackSink { get; set; }
+
+        /// <summary>
+        /// The owned reconciliation publisher, when enabled for this pipeline.
+        /// </summary>
+        internal VisionReconciliationPublisher? Reconciliation { get; set; }
     }
 
     /// <summary>

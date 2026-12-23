@@ -110,9 +110,9 @@ builder.Services
   or in a simulator. The Server publishes the result nodes and applies the
   spec's method conventions regardless of where inference runs.
 - Implement `IVisionFeedbackSink` to receive `SubmitDetections`,
-  `SubmitInspectionResult`, `SubmitCorrection` and
-  `SubmitImageReference`. Off-server VLM agents publish through this path,
-  and the Server records what it did not compute.
+  `SubmitCorrection` and `SubmitImageReference`. To enable `SubmitInspectionResult`,
+  implement `IVisionInspectionReconciliationSink`, specify a positive retention limit,
+  and authorize reconciliation calls separately.
 
 ## Related packages
 
