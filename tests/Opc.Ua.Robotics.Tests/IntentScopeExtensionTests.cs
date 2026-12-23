@@ -993,26 +993,37 @@ namespace Opc.Ua.Robotics.Tests
             });
         }
 
-        [Test]
-        public async Task ARetryPolicyReattemptsUpToTheConfiguredBound()
+        [TestCase(ExecutionStateEnum.Failed, false, 1)]
+        [TestCase(ExecutionStateEnum.Retriable, false, 3)]
+        [TestCase(ExecutionStateEnum.Retriable, true, 3)]
+        public async Task RetryPolicyOnlyRepeatsRetriableAttemptsWithinTheOriginalLimit(
+            ExecutionStateEnum attemptState,
+            bool lowerLimitAfterStart,
+            int expectedAttempts)
         {
             IntentControllerHostOptions options = Options(retrySupported: true);
             options.MaxStepRetries = 2;
             using IntentControllerHost host = NewHost(options);
-            m_executor.AlwaysFail = true;
+            m_executor.Outcome = attemptState == ExecutionStateEnum.Retriable
+                ? IntentOutcome.Retriable(IntentFailureEnum.Other)
+                : IntentOutcome.Fail(IntentFailureEnum.Other);
+            if (lowerLimitAfterStart)
+            {
+                m_executor.OnExecute = _ => options.MaxStepRetries = 0;
+            }
 
             MissionStepDataType step = Step("s1", 1);
             step.ErrorPolicy = ErrorPolicyEnum.Retry;
 
-            host.SubmitMission(m_context, null, new MissionDataType
+            MissionAdmission admission = host.SubmitMission(m_context, null, new MissionDataType
             {
                 MissionId = "m1",
                 Steps = new[] { step }
             });
 
+            Assert.That(admission.Accepted, Is.True, admission.Message);
             await WaitAsync(() => MissionReached(ExecutionStateEnum.Failed)).ConfigureAwait(false);
-            Assert.That(m_executor.Started, Has.Length.EqualTo(3),
-                "one attempt plus two retries");
+            Assert.That(m_executor.Started, Has.Length.EqualTo(expectedAttempts));
         }
 
         [Test]
@@ -1413,7 +1424,6 @@ namespace Opc.Ua.Robotics.Tests
             public ConcurrentQueue<NodeState> Added { get; } = new();
             public string[] Started => [.. StartedQueue];
             public bool FailFirst { get; set; }
-            public bool AlwaysFail { get; set; }
             public IntentOutcome Outcome { get; set; } = IntentOutcome.Success;
             public IntentDataType? LastIntent { get; private set; }
             public Action<IntentExecution>? OnExecute { get; set; }
@@ -1425,7 +1435,7 @@ namespace Opc.Ua.Robotics.Tests
                 StartedQueue.Enqueue(execution.Intent.IntentId ?? execution.IntentId);
                 LastIntent = execution.Intent;
                 OnExecute?.Invoke(execution);
-                if (AlwaysFail || (FailFirst && call == 1))
+                if (FailFirst && call == 1)
                 {
                     return new ValueTask<IntentOutcome>(
                         IntentOutcome.Fail(IntentFailureEnum.Other, "scripted failure"));

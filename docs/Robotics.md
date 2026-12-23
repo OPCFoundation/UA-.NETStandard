@@ -1396,7 +1396,8 @@ switch (update.Result)
 
 Transitions turn the flat list into a step graph. `MissionCondition.Always()` creates the empty
 `ContentFilter` that OPC UA defines as true; an empty `Transitions` array leaves the mission as a flat
-sequence.
+sequence. The example's `Retry` policy requires the server to advertise `RetrySupported` for
+`CallProgram`.
 
 ```csharp
 MissionDataType branched = RobotIntentBuilder.Mission("inspect-or-rework")
@@ -1898,6 +1899,8 @@ grammar, reused rather than invented — and `DivergenceKind` says whether exact
 (`Parallel`). Per-step `ErrorPolicy` covers `Abort`, `Retry`, `Skip`, `Fallback` and `Compensate`. An
 empty `Transitions` array leaves the mission as a flat sequence. The server refuses a mission or
 horizon update that assigns `Retry` to a step whose intent type does not advertise `RetrySupported`.
+For an admitted step, only a `Retriable` outcome starts a new attempt. The server fixes the retry
+limit before the first attempt; a `Failed` outcome ends the mission without retrying.
 
 Where a step has outgoing transitions and none of their conditions holds, the mission terminates `Failed` with
 `NoTransition` (`IntentFailureEnum` value 20). The same outcome is reported if the selected transition target no

@@ -452,7 +452,7 @@ namespace Opc.Ua.Robotics.Tests
             int call = 0;
             m_executor.OnExecute = execution => executed.Add(execution.IntentId);
             m_executor.OutcomeFunc = _ => Interlocked.Increment(ref call) == 1
-                ? IntentOutcome.Fail(IntentFailureEnum.Other, "retry once")
+                ? IntentOutcome.Retriable(IntentFailureEnum.Other, "retry once")
                 : IntentOutcome.Success;
 
             MissionAdmission admission = m_host.SubmitMission(m_context, null, new MissionDataType

@@ -2325,6 +2325,10 @@ namespace Opc.Ua.RobotIntent.Server
                 return MissionAdvanceResult.Refused;
             }
 
+            if (mission.RetriesUsed == 0)
+            {
+                mission.RetryLimit = m_options.MaxStepRetries;
+            }
             string baseId = mission.GetBaseIntentId(step, mission.NextIndex);
             int attempt = mission.IncrementAttempt(mission.CurrentStepId);
             string admittedId = attempt == 1
@@ -2507,7 +2511,8 @@ namespace Opc.Ua.RobotIntent.Server
             switch (policy)
             {
                 case ErrorPolicyEnum.Retry:
-                    if (mission.RetriesUsed < m_options.MaxStepRetries)
+                    bool retriable = stepOutcome.State == ExecutionStateEnum.Retriable;
+                    if (retriable && mission.RetriesUsed < mission.RetryLimit)
                     {
                         mission.RetriesUsed++;
                         StartNextStepLocked(context, mission, ControlOwner);
@@ -2516,7 +2521,8 @@ namespace Opc.Ua.RobotIntent.Server
                     FinishMissionLocked(
                         context, mission, ExecutionStateEnum.Failed,
                         stepOutcome.Failure,
-                        stepOutcome.Message ?? "Retries exhausted.");
+                        stepOutcome.Message ??
+                        (retriable ? "Retries exhausted." : "The mission step is not retriable."));
                     return;
                 case ErrorPolicyEnum.Skip:
                     mission.RetriesUsed = 0;
@@ -3905,6 +3911,12 @@ namespace Opc.Ua.RobotIntent.Server
             public string FailureMessage { get; set; } = string.Empty;
             public int NextIndex { get; set; }
             public uint RetriesUsed { get; set; }
+
+            /// <summary>
+            /// The retry budget captured before the current step's first attempt.
+            /// </summary>
+            public uint RetryLimit { get; set; }
+
             public bool Compensating { get; set; }
             public string CurrentStepId { get; set; } = string.Empty;
             public string CurrentIntentId { get; set; } = string.Empty;
