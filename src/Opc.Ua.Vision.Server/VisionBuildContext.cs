@@ -37,6 +37,7 @@ namespace Opc.Ua.Vision.Server
             Root = root ?? throw new ArgumentNullException(nameof(root));
             Context = manager.SystemContext;
             CancellationToken = cancellationToken;
+            MaxInlineFeedbackImageSize = options.MaxInlineFeedbackImageSize;
             m_services = services;
             int instanceIndex = Context.NamespaceUris.GetIndex(options.InstanceNamespaceUri);
             if (instanceIndex < 0)
@@ -75,6 +76,11 @@ namespace Opc.Ua.Vision.Server
         public VisionRootState Root { get; }
 
         public IVisionNodeBuilder Nodes { get; }
+
+        /// <summary>
+        /// The configured inline image cap for feedback objects built in this context.
+        /// </summary>
+        internal uint? MaxInlineFeedbackImageSize { get; }
 
         internal VisionRegistry Registry { get; }
 

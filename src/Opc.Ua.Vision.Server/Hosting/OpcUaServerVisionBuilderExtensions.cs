@@ -64,6 +64,7 @@ namespace Microsoft.Extensions.DependencyInjection
             {
                 options.InstanceNamespaceUri = selected.InstanceNamespaceUri;
                 options.SpecificationVersion = selected.SpecificationVersion;
+                options.MaxInlineFeedbackImageSize = selected.MaxInlineFeedbackImageSize;
 
                 options.MachineVisionParts = selected.MachineVisionParts;
             });

@@ -94,6 +94,7 @@ namespace Microsoft.Extensions.DependencyInjection
                 {
                     MachineVisionParts = selected.MachineVisionParts,
                     SpecificationVersion = selected.SpecificationVersion,
+                    MaxInlineFeedbackImageSize = selected.MaxInlineFeedbackImageSize,
 
                     InstanceNamespaceUri =
                         machinery.Context.NamespaceUris.GetString(machinery.InstanceNamespaceIndex) ??

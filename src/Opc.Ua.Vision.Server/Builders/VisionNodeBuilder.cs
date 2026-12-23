@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using Opc.Ua.Server;
 using Opc.Ua.Vision.Perception;
 
 namespace Opc.Ua.Vision.Server.Builders
@@ -1110,7 +1111,7 @@ namespace Opc.Ua.Vision.Server.Builders
             m_endpoint.CreateOrReplaceLatestClipMetadata(m_context.Context, null);
             m_endpoint.CreateOrReplaceLatestClipEnvelope(m_context.Context, null);
             m_endpoint.InlineDeliveryEnabled!.Value = enabled;
-            m_endpoint.MaxInlineClipSize!.Value = VisionMethodDispatcher.BoundInlineClipSize(
+            m_endpoint.MaxInlineClipSize!.Value = VisionMethodDispatcher.BoundInlineImageSize(
                 maxInlineClipSize, m_context.Manager.Context.ServerObject, m_context.Manager.Context.MessageContext);
             StatusCode inlineStatus = enabled ? StatusCodes.BadNoDataAvailable : StatusCodes.BadNotSupported;
             m_endpoint.LatestClip!.StatusCode = inlineStatus;
@@ -1246,6 +1247,12 @@ namespace Opc.Ua.Vision.Server.Builders
                 feedback.ReferenceTypeId = ReferenceTypeIds.HasComponent;
                 feedback.TypeDefinitionId = ExpandedNodeId.ToNodeId(
                     Perception.ObjectTypeIds.VisionFeedbackType, context.NamespaceUris);
+                INodeProviderContext server = m_context.Manager.Context;
+                uint inlineLimit = VisionMethodDispatcher.BoundInlineImageSize(
+                    m_context.MaxInlineFeedbackImageSize ?? uint.MaxValue, server.ServerObject, server.MessageContext);
+                feedback.CreateOrReplaceMaxInlineFeedbackImageSize(context, null).Value = inlineLimit == uint.MaxValue
+                    ? (uint)DefaultEncodingLimits.MaxByteStringLength
+                    : inlineLimit;
                 feedback.CreateOrReplaceSubmitDetections(
                     context, context.CreateVisionFeedbackType_SubmitDetections(feedback, forInstance: true));
                 feedback.CreateOrReplaceSubmitCorrection(
