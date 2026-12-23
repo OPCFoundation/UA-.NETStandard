@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
@@ -53,16 +52,12 @@ namespace Opc.Ua.Server
 
             m_server = server ?? throw new ArgumentNullException(nameof(server));
             m_logger = server.Telemetry.CreateLogger<SubscriptionManager>();
-            m_publishWorkerDecorator = publishWorkerDecorator;
             m_timeProvider = timeProvider
                 ?? (server as ITimeProviderProvider)?.TimeProvider
                 ?? TimeProvider.System;
 
             ServerConfiguration serverConfiguration = configuration.ServerConfiguration!;
             m_revisionLimits = new SubscriptionRevisionLimits(serverConfiguration);
-            m_publishingResolution = serverConfiguration.PublishingResolution;
-            m_sequentialPublishBudget = Math.Max(1, m_publishingResolution) * m_timeProvider.TimestampFrequency /
-                (1000L * kSequentialPublishBudgetDivisor);
             m_durableSubscriptionsEnabled = serverConfiguration.DurableSubscriptionsEnabled;
             m_maxMessageCount = Math.Max(1u, (uint)serverConfiguration.MaxMessageQueueSize);
             m_maxPublishRequestCount = serverConfiguration.MaxPublishRequestCount;
@@ -79,10 +74,14 @@ namespace Opc.Ua.Server
                 Nonce.CreateRandomNonceData(sizeof(uint)),
                 0);
 
-            // create a event to signal shutdown.
-            m_shutdownEvent = new ManualResetEvent(true);
-
             m_expiry = new SubscriptionExpiry(m_server, m_registry, m_statusMessages, m_logger);
+            m_publishSweep = new SubscriptionPublishSweep(
+                m_registry,
+                m_expiry,
+                serverConfiguration.PublishingResolution,
+                m_timeProvider,
+                publishWorkerDecorator,
+                m_logger);
 
             m_conditionRefresh = new ConditionRefreshWorker(m_logger);
         }
@@ -106,8 +105,7 @@ namespace Opc.Ua.Server
         /// Gets the cancellation token of the current subscription-publish worker.
         /// </summary>
         /// <exception cref="InvalidOperationException">The subscription worker is not running.</exception>
-        internal CancellationToken PublishWorkerCancellationToken =>
-            (m_workerCts ?? throw new InvalidOperationException("The subscription worker is not running.")).Token;
+        internal CancellationToken PublishWorkerCancellationToken => m_publishSweep.WorkerCancellationToken;
 
         /// <summary>
         /// Frees any unmanaged resources.
@@ -132,8 +130,7 @@ namespace Opc.Ua.Server
                 try
                 {
                     m_conditionRefresh.RequestStop();
-                    m_shutdownEvent.Set();
-                    m_workerCts?.Cancel();
+                    m_publishSweep.RequestStop();
 
                     publishQueues = [.. m_registry.PublishQueues];
                     m_registry.ClearPublishQueues();
@@ -157,11 +154,9 @@ namespace Opc.Ua.Server
                 }
 
                 m_expiry.Dispose();
-                m_shutdownEvent.Dispose();
                 m_conditionRefresh.Dispose();
                 m_registry.Dispose();
-                m_workerCts?.Dispose();
-                m_workerCts = null;
+                m_publishSweep.Dispose();
             }
         }
 
@@ -303,17 +298,9 @@ namespace Opc.Ua.Server
                 await RestoreSubscriptionsAsync(cancellationToken)
                     .ConfigureAwait(false);
 
-                m_shutdownEvent.Reset();
-
                 m_expiry.Start();
 
-                // Recreated on every startup: a token source cannot be reset once
-                // ShutdownAsync has cancelled it, and the manager supports restart.
-                m_workerCts?.Dispose();
-                m_workerCts = new CancellationTokenSource();
-
-                Task worker = StartPublishWorker(m_workerCts.Token);
-                m_publishWorkerTask = m_publishWorkerDecorator is { } decorate ? decorate(worker) : worker;
+                m_publishSweep.Start();
                 m_conditionRefresh.Start();
             }
             finally
@@ -330,29 +317,23 @@ namespace Opc.Ua.Server
             // Stop and drain workers before taking the registry gate, which
             // is then held across StoreSubscriptionsAsync.
             m_conditionRefresh.RequestStop();
-            m_shutdownEvent.Set();
             var failures = new List<Exception>();
             try
             {
-                m_workerCts?.Cancel();
+                m_publishSweep.RequestStop();
             }
             catch (Exception failure) when (failure is not OutOfMemoryException)
             {
                 failures.Add(failure);
             }
 
-            Task? publishWorkerTask = m_publishWorkerTask;
-            if (publishWorkerTask is not null)
+            try
             {
-                try
-                {
-                    await publishWorkerTask.ConfigureAwait(false);
-                }
-                catch (Exception failure) when (failure is not OutOfMemoryException)
-                {
-                    failures.Add(failure);
-                }
-                m_publishWorkerTask = null;
+                await m_publishSweep.WaitStoppedAsync().ConfigureAwait(false);
+            }
+            catch (Exception failure) when (failure is not OutOfMemoryException)
+            {
+                failures.Add(failure);
             }
 
             try
@@ -369,7 +350,7 @@ namespace Opc.Ua.Server
             }
 
             // Expired-subscription cleanups scheduled by the publish sweep still
-            // delete subscriptions through the server and take the manager
+            // delete subscriptions through the server and take the
             // registry gate without honouring cancellation (a claimed expiry must
             // not be dropped), so drain them before taking the gate.
             await m_expiry.StopAsync().ConfigureAwait(false);
@@ -377,8 +358,7 @@ namespace Opc.Ua.Server
             await m_registry.EnterAfterTransfersAsync(null, cancellationToken).ConfigureAwait(false);
             try
             {
-                m_workerCts?.Dispose();
-                m_workerCts = null;
+                m_publishSweep.Dispose();
 
                 // dispose of publish queues.
                 foreach (SessionPublishQueue queue in m_registry.PublishQueues)
@@ -2591,156 +2571,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Periodically checks if the sessions have timed out.
-        /// </summary>
-        private async ValueTask PublishSubscriptionsAsync(int sleepCycle, CancellationToken cancellationToken = default)
-        {
-            try
-            {
-                m_logger.SubscriptionPublishTaskTaskIdX8Started(Task.CurrentId);
-
-                await RunAtFixedPeriodAsync(
-                    m_timeProvider,
-                    sleepCycle,
-                    PublishTimerPass,
-                    cancellationToken).ConfigureAwait(false);
-
-                m_logger.SubscriptionPublishTaskTaskIdX8ExitedNormally(Task.CurrentId);
-            }
-            catch (ObjectDisposedException)
-            {
-                m_logger.SubscriptionPublishTaskTaskIdX8ExitedNormally2(Task.CurrentId);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                m_logger.SubscriptionPublishTaskTaskIdX8ExitedNormally2(Task.CurrentId);
-            }
-            catch (Exception e)
-            {
-                m_logger.SubscriptionPublishTaskTaskIdX8ExitedUnexpectedly(e, Task.CurrentId);
-            }
-        }
-
-        /// <summary>
-        /// Runs a pass every <paramref name="periodMs"/> milliseconds until it returns
-        /// <c>false</c>.
-        /// </summary>
-        /// <remarks>
-        /// The passes start on a fixed cadence: the wait after a pass is what is left of the
-        /// period, so the time a pass takes does not push the following passes back. A pass
-        /// that overruns the period is followed by the next pass at once, and the cadence
-        /// restarts from that pass; the missed periods are not caught up with extra passes.
-        /// A wait that ends a full period or more after its deadline (a GC pause, a starved
-        /// thread pool) restarts the cadence from the late pass in the same way.
-        /// </remarks>
-        internal static async ValueTask RunAtFixedPeriodAsync(
-            TimeProvider timeProvider,
-            int periodMs,
-            Func<bool> pass,
-            CancellationToken cancellationToken)
-        {
-            long period = Math.Max(1, periodMs);
-            long nextPass = timeProvider.GetTimestampMilliseconds();
-
-            while (true)
-            {
-                long start = timeProvider.GetTimestampMilliseconds();
-                if (start - nextPass >= period)
-                {
-                    nextPass = start;
-                }
-
-                if (!pass())
-                {
-                    return;
-                }
-
-                nextPass += period;
-                long now = timeProvider.GetTimestampMilliseconds();
-                if (nextPass > now)
-                {
-                    await timeProvider.Delay(TimeSpan.FromMilliseconds(nextPass - now), cancellationToken)
-                        .ConfigureAwait(false);
-                }
-                else
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    nextPass = now;
-                }
-            }
-        }
-
-        /// <summary>
-        /// Checks the publish timer of every subscription once.
-        /// </summary>
-        /// <returns><c>false</c> when the manager shuts down.</returns>
-        private bool PublishTimerPass()
-        {
-            // ConcurrentDictionary enumeration is thread-safe and provides a stable
-            // snapshot for the current pass without taking the registry gate.
-            SessionPublishQueue[] queues = [.. m_registry.PublishQueues];
-            IReadOnlyList<ISubscriptionPublishPipeline> abandonedSubscriptions =
-                m_expiry.CaptureAbandonedPublishTimerSnapshot();
-
-            // check the publish timer for each subscription.
-            CheckPublishTimers(
-                queues,
-                static queue => queue.PublishTimerExpired(),
-                m_timeProvider,
-                m_sequentialPublishBudget);
-
-            m_expiry.ProcessAbandonedPublishTimers(abandonedSubscriptions);
-
-            return !m_shutdownEvent.WaitOne(0);
-        }
-
-        /// <summary>
-        /// Checks the publish timer of each session publish queue, on the calling thread
-        /// while the pass stays within <paramref name="sequentialBudget"/> and in parallel
-        /// for the queues that are left once it is used up.
-        /// </summary>
-        /// <remarks>
-        /// The cost of a pass follows the monitored items that have data to report, not the
-        /// number of sessions. A pass with little to do completes on the calling thread
-        /// without waking pool threads, which costs more CPU than it saves when the pass
-        /// fits easily into the publishing resolution. A pass that takes a large part of
-        /// the resolution is completed across cores, so that the publish cycle keeps up.
-        /// Each queue has its own lock and subscription state, so the queues are
-        /// independent.
-        /// </remarks>
-        /// <typeparam name="T">The queue type.</typeparam>
-        /// <param name="queues">The queues to check.</param>
-        /// <param name="check">Checks the publish timer of one queue.</param>
-        /// <param name="timeProvider">The clock that measures the pass.</param>
-        /// <param name="sequentialBudget">The time, in <see cref="TimeProvider.GetTimestamp"/>
-        /// ticks, after which the remaining queues are checked in parallel.</param>
-        /// <returns><c>true</c> when part of the pass ran in parallel.</returns>
-        internal static bool CheckPublishTimers<T>(
-            T[] queues,
-            Action<T> check,
-            TimeProvider timeProvider,
-            long sequentialBudget)
-        {
-            long start = timeProvider.GetTimestamp();
-            int next = 0;
-            while (next < queues.Length)
-            {
-                check(queues[next++]);
-                if (next < queues.Length &&
-                    timeProvider.GetTimestamp() - start > sequentialBudget)
-                {
-                    Parallel.For(
-                        next,
-                        queues.Length,
-                        s_parallelPublishOptions,
-                        ii => check(queues[ii]));
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        /// <summary>
         /// The fields of the stored subscriptions and monitored items that a restore
         /// writes, captured before the restore so that an aborted restore returns the
         /// stored objects to the store as it provided them. A store may return the
@@ -2878,17 +2708,6 @@ namespace Opc.Ua.Server
             private readonly IEventMonitoredItemQueue? m_restoredEventQueue;
         }
 
-        /// <summary>
-        /// The part of the publishing resolution a publish timer pass may take on the
-        /// sweep thread before the remaining queues are checked in parallel.
-        /// </summary>
-        private const int kSequentialPublishBudgetDivisor = 4;
-
-        private static readonly ParallelOptions s_parallelPublishOptions = new()
-        {
-            MaxDegreeOfParallelism = Environment.ProcessorCount
-        };
-
         // Locking: see SubscriptionRegistry for the gate, the lock order and the invariants.
         private readonly SubscriptionRegistry m_registry = new();
         private uint m_lastSubscriptionId;
@@ -2896,56 +2715,22 @@ namespace Opc.Ua.Server
         private readonly IServerInternal m_server;
         private readonly TimeProvider m_timeProvider;
 
-        /// <summary>Decorates the real subscription-publish worker task at startup.</summary>
-        private readonly Func<Task, Task>? m_publishWorkerDecorator;
-
         private readonly SubscriptionRevisionLimits m_revisionLimits;
-        private readonly int m_publishingResolution;
-        private readonly long m_sequentialPublishBudget;
         private readonly uint m_maxMessageCount;
         private readonly int m_maxPublishRequestCount;
         private readonly int m_maxSubscriptionCount;
         private readonly MonitoredItemQuota m_monitoredItemQuota;
         private readonly bool m_durableSubscriptionsEnabled;
         private readonly SessionStatusMessageQueues m_statusMessages;
-        private readonly ManualResetEvent m_shutdownEvent;
         private readonly ConditionRefreshWorker m_conditionRefresh;
         private readonly ISubscriptionStore m_subscriptionStore;
         private readonly SubscriptionExpiry m_expiry;
-        private Task? m_publishWorkerTask;
-        private CancellationTokenSource? m_workerCts;
+        private readonly SubscriptionPublishSweep m_publishSweep;
 
         private readonly Lock m_eventLock = new();
         private event SubscriptionEventHandler? m_SubscriptionCreated;
         private event SubscriptionEventHandler? m_SubscriptionDeleted;
 
-        /// <summary>
-        /// Starts the publish timer loop and returns a task that completes when the
-        /// loop has actually exited.
-        /// </summary>
-        /// <remarks>
-        /// The inner <c>AsTask</c> plus <c>Unwrap</c> matter: <see cref="Task.Factory"/>
-        /// hands back a task that completes as soon as the loop first yields, so
-        /// awaiting the raw <see cref="Task.Factory"/> result would only await the
-        /// scheduling of the loop and let shutdown race ahead of it.
-        /// </remarks>
-        private Task StartPublishWorker(CancellationToken cancellationToken)
-        {
-            return Task.Factory.StartNew(
-                    static state =>
-                    {
-                        (SubscriptionManager manager, CancellationToken ct) =
-                            ((SubscriptionManager, CancellationToken))state!;
-                        return manager
-                            .PublishSubscriptionsAsync(manager.m_publishingResolution, ct)
-                            .AsTask();
-                    },
-                    (this, cancellationToken),
-                    CancellationToken.None,
-                    TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach,
-                    TaskScheduler.Default)
-                .Unwrap();
-        }
     }
 
     /// <summary>

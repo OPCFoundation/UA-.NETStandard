@@ -1338,7 +1338,7 @@ namespace Opc.Ua.Server.Tests
             // Shutdown clears the manager's task field after draining the worker.
             Task publishWorker = GetPrivateField<Task>(
                 manager,
-                "m_publishWorkerTask");
+                "m_publishSweep.m_workerTask");
             Assert.That(publishWorker.IsCompleted, Is.False);
             SemaphoreSlim semaphore = GetPrivateField<SemaphoreSlim>(
                 manager,
