@@ -1149,6 +1149,7 @@ NodeId does not prove those dependencies. OPC 40100 claims remain separate.
 | `CTT-VIS-Base-05` | `VisionFacetDiscoveryTests.HostedFluentAndNamedDiExposeIdenticalFacetsAndCallableMedia` reads the three profile URIs over an OPC UA Session. It does not qualify the actual media endpoints. |
 | `CTT-VIS-Base-03`, `CTT-VIS-Base-04`, `CTT-VIS-Base-06`, `CTT-VIS-Media-Rtsp-02` | `VisionFacetDiscoveryTests.IneligibleSensorsSuppressEveryVisionClaim` checks the advertisement gate for duplicate IDs, RTSP/2.0, unavailable or incomplete per-sensor media, and unqualified providers. `DirectCompositionPublishesAndWithdrawsOnlyTheQualifiedBaseline` checks republishing and preservation of unrelated profiles, not aggregate facet conformance. |
 | `CTT-VIS-Media-Rtsp-02`, `CTT-VIS-Media-Jpeg-02` | The hosted test checks that UA calls reach the bound provider without proving an actual RTSP exchange or JPEG fetch. Those trials and the remaining behavioral CTT cases still require qualified deployment fixtures. |
+| `CTT-VIS-Media-Jpeg-04` | `GetClipRejectsBothOrNeitherSelectorBeforeCallingProvider` verifies that the dispatcher refuses ambiguous selectors without invoking the provider. The by-reference regression also verifies that unrequested inline bytes are not returned. |
 
 ## Using the client libraries
 

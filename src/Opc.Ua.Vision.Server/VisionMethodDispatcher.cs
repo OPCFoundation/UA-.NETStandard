@@ -224,6 +224,14 @@ namespace Opc.Ua.Vision.Server
         {
             return async (context, method, objectId, endpoint, resultId, timestamp, format, requestInline) =>
             {
+                if (string.IsNullOrEmpty(resultId) == timestamp.IsNull)
+                {
+                    return new GetClipMethodStateResult
+                    {
+                        ServiceResult = ServiceResult.Create(
+                            StatusCodes.BadInvalidArgument, "Specify exactly one of ResultId and Timestamp.")
+                    };
+                }
                 CancellationToken ct = context.CancellationToken;
                 IVisionMediaProvider? provider = ResolveMediaProvider(sensorNodeId);
                 if (provider == null)
@@ -247,7 +255,7 @@ namespace Opc.Ua.Vision.Server
                     VisionClipResult clipResult = await provider.GetClipAsync(
                         new VisionClipRequest(endpoint, resultId, timestamp, format, requestInline),
                         ct).ConfigureAwait(false);
-                    GetClipMethodStateResult result = EnforceInlineLimit(clipEndpoint, clipResult);
+                    GetClipMethodStateResult result = EnforceInlineLimit(clipEndpoint, requestInline, clipResult);
                     PublishLatestClip(context.SystemContext, clipEndpoint, result, timestamp);
                     return result;
                 }
@@ -663,9 +671,10 @@ namespace Opc.Ua.Vision.Server
 
         private static GetClipMethodStateResult EnforceInlineLimit(
             ClipEndpointState? clip,
+            bool requestInline,
             VisionClipResult providerResult)
         {
-            ByteString inline = providerResult.InlineImage;
+            ByteString inline = requestInline ? providerResult.InlineImage : default;
             if (!inline.IsNull &&
                 !inline.IsEmpty &&
                 clip?.MaxInlineClipSize is PropertyState<uint> limit &&
