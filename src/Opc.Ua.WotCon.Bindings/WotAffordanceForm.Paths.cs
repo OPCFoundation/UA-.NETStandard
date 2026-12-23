@@ -294,14 +294,18 @@ namespace Opc.Ua.WotCon.Bindings
                 return Uri.TryCreate(baseAddress, UriKind.Absolute, out Uri? baseUri) &&
                     IsOpcUaScheme(baseUri.Scheme);
             }
-            if (Uri.TryCreate(href, UriKind.Absolute, out Uri? absolute))
+            // Treat a leading slash as a URI reference, not an implicit file URI on Unix.
+            if (!Uri.TryCreate(href, UriKind.RelativeOrAbsolute, out Uri? reference))
             {
-                effectiveHref = absolute.AbsoluteUri;
-                return IsOpcUaScheme(absolute.Scheme);
+                return false;
+            }
+            if (reference.IsAbsoluteUri)
+            {
+                effectiveHref = reference.AbsoluteUri;
+                return IsOpcUaScheme(reference.Scheme);
             }
             if (Uri.TryCreate(baseAddress, UriKind.Absolute, out Uri? source) &&
-                Uri.TryCreate(href, UriKind.Relative, out Uri? relative) &&
-                Uri.TryCreate(source, relative, out Uri? resolved) &&
+                Uri.TryCreate(source, reference, out Uri? resolved) &&
                 IsOpcUaScheme(resolved.Scheme))
             {
                 effectiveHref = resolved.AbsoluteUri;
