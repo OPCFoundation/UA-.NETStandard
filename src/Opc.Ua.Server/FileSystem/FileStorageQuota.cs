@@ -543,8 +543,8 @@ namespace Opc.Ua.Server.FileSystem
         {
             Dictionary<string, FileWriter> writers = SnapshotWriters();
             long started = m_timeProvider.GetTimestamp();
-            Usage found = await MeasureTreeAsync(
-                string.Empty, writers, countWriters: false, ct).ConfigureAwait(false);
+            var stored = new HashSet<FileWriter>();
+            Usage found = await MeasureTreeAsync(string.Empty, writers, stored, ct).ConfigureAwait(false);
             lock (m_lock)
             {
                 // Files open for writing contribute their current length, which includes bytes the
@@ -554,7 +554,8 @@ namespace Opc.Ua.Server.FileSystem
                 {
                     bytes = Add(bytes, writer.Length);
                 }
-                int entries = found.Entries;
+                // A provider may store a new file only when it is closed.
+                int entries = found.Entries + writers.Count - stored.Count;
                 if (found.Failure != null && m_measured)
                 {
                     // An incomplete measurement must not release space.
@@ -590,7 +591,7 @@ namespace Opc.Ua.Server.FileSystem
                 if (!entry.Value.IsDirectory)
                 {
                     var file = new Usage { Entries = 1 };
-                    file.AddFile(FindWriter(writers, path)?.Length ?? entry.Value.Length);
+                    file.AddFile(Math.Max(FindWriter(writers, path)?.Length ?? 0, entry.Value.Length));
                     return file;
                 }
             }
@@ -598,15 +599,20 @@ namespace Opc.Ua.Server.FileSystem
             {
                 return new Usage { Failure = ex };
             }
-            Usage tree = await MeasureTreeAsync(path, writers, countWriters: true, ct).ConfigureAwait(false);
+            Usage tree = await MeasureTreeAsync(path, writers, stored: null, ct).ConfigureAwait(false);
             tree.Entries++;
             return tree;
         }
 
+        /// <summary>
+        /// Measures the contents of a directory. Files open for writing are added to
+        /// <paramref name="stored"/> instead of counting their bytes. Without it they count the larger
+        /// of the written and the stored length, because a provider may store the content on close.
+        /// </summary>
         private async ValueTask<Usage> MeasureTreeAsync(
             string path,
             Dictionary<string, FileWriter> writers,
-            bool countWriters,
+            HashSet<FileWriter>? stored,
             CancellationToken ct)
         {
             Usage usage = default;
@@ -631,9 +637,13 @@ namespace Opc.Ua.Server.FileSystem
                         {
                             usage.AddFile(entry.Length);
                         }
-                        else if (countWriters)
+                        else if (stored != null)
                         {
-                            usage.AddFile(writer.Length);
+                            stored.Add(writer);
+                        }
+                        else
+                        {
+                            usage.AddFile(Math.Max(writer.Length, entry.Length));
                         }
                     }
                 }

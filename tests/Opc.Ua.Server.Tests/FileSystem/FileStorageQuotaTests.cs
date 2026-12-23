@@ -704,6 +704,56 @@ namespace Opc.Ua.Server.Tests.FileSystem
             });
         }
 
+        /// <summary>
+        /// A copy counts the content a provider still stores while an erased file is open.
+        /// </summary>
+        [Test]
+        public async Task CopyCountsContentThatIsNotReplacedYetAsync()
+        {
+            m_manager.MaxTotalBytes = 1500;
+            using var stream = new MemoryStream();
+            m_provider.Setup(p => p.OpenWriteAsync(
+                    "a/x.bin", FileWriteMode.Truncate, It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask<Stream>(stream));
+            FileObjectState file = CreateFile("a/x.bin");
+
+            uint handle = await OpenAsync(file, 0x06).ConfigureAwait(false);
+            ServiceResult copy = await MoveOrCopyAsync(string.Empty, DirId("a"), DirId(string.Empty), true, "b")
+                .ConfigureAwait(false);
+            ServiceResult refused = await WriteAsync(file, handle, 501).ConfigureAwait(false);
+            ServiceResult accepted = await WriteAsync(file, handle, 500).ConfigureAwait(false);
+            await CloseAsync(file, handle).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(copy.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(refused.StatusCode, Is.EqualTo(StatusCodes.BadResourceUnavailable));
+                Assert.That(accepted.StatusCode, Is.EqualTo(StatusCodes.Good));
+            });
+        }
+
+        /// <summary>
+        /// Measuring the mount again keeps the entry of an open file that the provider stores only
+        /// when it is closed.
+        /// </summary>
+        [Test]
+        public async Task MeasuringKeepsTheEntryOfAnOpenFileThatIsNotStoredYetAsync()
+        {
+            m_manager.MaxTotalEntries = 3;
+            using var stream = new MemoryStream();
+            m_provider.Setup(p => p.OpenWriteAsync(
+                    "new.bin", It.IsAny<FileWriteMode>(), It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask<Stream>(stream));
+            FileObjectState file = CreateFile("new.bin");
+
+            uint handle = await OpenAsync(file, 0x02).ConfigureAwait(false);
+            m_time.Advance(TimeSpan.FromSeconds(10));
+            ServiceResult refused = await CreateFileAsync("other.bin").ConfigureAwait(false);
+            await CloseAsync(file, handle).ConfigureAwait(false);
+
+            Assert.That(refused.StatusCode, Is.EqualTo(StatusCodes.BadResourceUnavailable));
+        }
+
         private void ForwardToPhysicalProvider()
         {
             m_provider.SetupGet(p => p.MountName).Returns("Quota");
