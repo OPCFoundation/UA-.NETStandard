@@ -218,16 +218,17 @@ both are offered and OpenAPI is selected, the listener validates the
 companion token regardless of offer order, but returns only
 `opcua+openapi` in `Sec-WebSocket-Protocol`.
 
-The built-in client offers both protocols by default. To connect to an
-older listener that ignores a companion token when both are offered,
-enable the token-only offer explicitly:
+The built-in client requires the token-bearing protocol by default, so an
+older listener cannot select plain OpenAPI and silently skip bearer
+authentication. Opt in to dual offers only for a listener known to
+validate companion tokens:
 
 ```csharp
 builder.UseWssOpenApiEndpoint(url)
     .WithWebApiAuthentication(options =>
     {
         options.BearerToken = accessToken;
-        options.UseLegacyWssBearerOffer = true;
+        options.OfferWssBearerAsCompanion = true;
     });
 ```
 
@@ -235,7 +236,9 @@ Bearer-prefix upgrades use the listener's configured authentication
 pipeline and policy evaluator. The default policy uses the Bearer scheme
 when it does not name any schemes. When it names schemes, only tickets
 that prove authentication of the same token are available to the policy
-evaluator. A different credential cannot satisfy the policy. Built-in JWT
+evaluator. The listener resolves the policy for the resulting principal
+and refuses the upgrade if scheme selection cannot stabilize. A different
+credential cannot satisfy the policy. Built-in JWT
 handlers verify the exact token even when Bearer forwards to another
 built-in JWT scheme or `JwtBearerOptions.SaveToken` is disabled. A custom
 handler that does not participate in built-in tracking must report the validated token as
@@ -248,8 +251,10 @@ the isolated request during callbacks; only the sub-protocol token's
 identity is used for authorization. Scoped services published through
 `HttpContext.Items` on success remain available until the upgrade request
 completes. Only immutable request metadata captured before header
-authentication is seeded into validation; grants added for the header
-identity are not inherited. The listener enforces the earliest verified
+authentication is seeded into validation. On success, the listener
+preserves the original request metadata and the verified callback
+updates, but discards entries added only for the header identity,
+including mutable values. The listener enforces the earliest verified
 credential expiry even if the policy principal omits the expiry claim.
 The built-in accessor keeps its ambient state separate from ASP.NET
 Core's framework accessor and refuses validation if a framework accessor

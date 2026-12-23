@@ -479,67 +479,48 @@ namespace Opc.Ua.Bindings.WebApi
             tokenContext.User = bearerTicket?.Principal ?? new ClaimsPrincipal(new ClaimsIdentity());
             tokenContext.Request.Headers.Authorization = bearerAuthorization;
             IAuthorizationPolicyProvider provider = services.GetRequiredService<IAuthorizationPolicyProvider>();
+            IPolicyEvaluator? evaluator = null;
+            IDictionary<object, object?> bearerItems = new Dictionary<object, object?>(tokenContext.Items);
             AuthorizationPolicy policy = await provider.GetDefaultPolicyAsync().ConfigureAwait(false);
-            Dictionary<string, AuthenticationTicket> verified = await AuthenticateWssPolicySchemesAsync(
-                tokenContext, policy, bearerAuthorization, tracker, bearerTicket, previousPrincipal)
-                .ConfigureAwait(false);
-            if (bearerTicket == null)
+            PolicyAuthorizationResult authorization = PolicyAuthorizationResult.Forbid();
+            // A custom provider may change schemes based on the verified identity. Never authorize an unstable cycle.
+            const int maxPolicyPasses = 8;
+            for (int pass = 0; pass < maxPolicyPasses; pass++)
             {
-                if (verified.Count == 0)
+                tokenContext.Items = new Dictionary<object, object?>(bearerItems);
+                tokenContext.Features.Set<IAuthenticateResultFeature>(null);
+                Dictionary<string, AuthenticationTicket> verified = await AuthenticateWssPolicySchemesAsync(
+                    tokenContext, policy, bearerAuthorization, tracker, bearerTicket, previousPrincipal)
+                    .ConfigureAwait(false);
+                if (bearerTicket == null && verified.Count == 0)
                 {
                     return null;
                 }
 
-                // The anonymous policy only discovers candidates; resolve the real policy with the verified identity.
-                tokenContext.User = new ClaimsPrincipal(
-                    verified.Values.SelectMany(ticket => ticket.Principal.Identities));
                 tokenContext.Request.Headers.Authorization = bearerAuthorization;
-                AuthorizationPolicy authenticatedPolicy = await provider.GetDefaultPolicyAsync().ConfigureAwait(false);
-                if (!policy.AuthenticationSchemes.SequenceEqual(
-                    authenticatedPolicy.AuthenticationSchemes, StringComparer.Ordinal))
+                evaluator ??= services.GetRequiredService<IPolicyEvaluator>();
+                AuthenticateResult authentication = await EvaluateWssPolicyAuthenticationAsync(
+                    tokenContext, policy, evaluator, verified, bearerTicket).ConfigureAwait(false);
+                if (!authentication.Succeeded || authentication.Principal is not { } principal)
                 {
-                    tokenContext.Items = originalItems;
-                    verified = await AuthenticateWssPolicySchemesAsync(
-                        tokenContext, authenticatedPolicy, bearerAuthorization,
-                        tracker, bearerTicket, previousPrincipal)
-                        .ConfigureAwait(false);
+                    break;
                 }
-                policy = authenticatedPolicy;
-            }
 
-            tokenContext.Request.Headers.Authorization = bearerAuthorization;
-            IPolicyEvaluator evaluator = services.GetRequiredService<IPolicyEvaluator>();
-            var verifiedServices = new WssPolicyAuthenticationServices(services, verified, bearerTicket);
-            tokenContext.User = bearerTicket?.Principal ??
-                new ClaimsPrincipal(verified.Values.SelectMany(ticket => ticket.Principal.Identities));
-            if (policy.AuthenticationSchemes.Count == 0 && bearerTicket != null)
-            {
-                tokenContext.Features.Set<IAuthenticateResultFeature>(new WssAuthenticationResultFeature
-                {
-                    AuthenticateResult = AuthenticateResult.Success(bearerTicket)
-                });
-            }
-            AuthenticateResult authentication;
-            tokenContext.RequestServices = verifiedServices;
-            try
-            {
-                authentication = await evaluator.AuthenticateAsync(policy, tokenContext).ConfigureAwait(false);
-            }
-            finally
-            {
-                tokenContext.RequestServices = services;
-            }
-
-            PolicyAuthorizationResult authorization = PolicyAuthorizationResult.Forbid();
-            if (authentication.Succeeded &&
-                authentication.Principal is { } principal &&
-                verifiedServices.ContainsOnlyVerifiedIdentities(principal))
-            {
                 tokenContext.User = principal;
+                tokenContext.Request.Headers.Authorization = bearerAuthorization;
                 tokenContext.Features.Set<IAuthenticateResultFeature>(new WssAuthenticationResultFeature
                 {
                     AuthenticateResult = authentication
                 });
+                AuthorizationPolicy finalPolicy = await provider.GetDefaultPolicyAsync().ConfigureAwait(false);
+                bool sameSchemes = policy.AuthenticationSchemes.SequenceEqual(
+                    finalPolicy.AuthenticationSchemes, StringComparer.Ordinal);
+                policy = finalPolicy;
+                if (!sameSchemes)
+                {
+                    continue;
+                }
+
                 authorization = await evaluator
                     .AuthorizeAsync(policy, authentication, tokenContext, resource: tokenContext)
                     .ConfigureAwait(false);
@@ -548,11 +529,7 @@ namespace Opc.Ua.Bindings.WebApi
                     tracker.ObserveExpiry(authentication.Properties?.ExpiresUtc);
                     return principal;
                 }
-            }
-            else
-            {
-                tokenContext.User = bearerTicket?.Principal ??
-                    new ClaimsPrincipal(verified.Values.SelectMany(ticket => ticket.Principal.Identities));
+                break;
             }
 
             // Write the denial to the real response without changing the real request's identity.
@@ -566,6 +543,46 @@ namespace Opc.Ua.Bindings.WebApi
                 .ConfigureAwait(false);
             await context.Response.CompleteAsync().ConfigureAwait(false);
             return null;
+        }
+
+        private static async Task<AuthenticateResult> EvaluateWssPolicyAuthenticationAsync(
+            HttpContext tokenContext,
+            AuthorizationPolicy policy,
+            IPolicyEvaluator evaluator,
+            Dictionary<string, AuthenticationTicket> verified,
+            AuthenticationTicket? bearerTicket)
+        {
+            IServiceProvider services = tokenContext.RequestServices;
+            var verifiedServices = new WssPolicyAuthenticationServices(services, verified, bearerTicket);
+            var verifiedPrincipal = new ClaimsPrincipal(
+                verified.Values.SelectMany(ticket => ticket.Principal.Identities));
+            tokenContext.User = verifiedPrincipal;
+            if (policy.AuthenticationSchemes.Count == 0 && bearerTicket != null)
+            {
+                tokenContext.Features.Set<IAuthenticateResultFeature>(new WssAuthenticationResultFeature
+                {
+                    AuthenticateResult = AuthenticateResult.Success(bearerTicket)
+                });
+            }
+
+            AuthenticateResult authentication;
+            tokenContext.RequestServices = verifiedServices;
+            try
+            {
+                authentication = await evaluator.AuthenticateAsync(policy, tokenContext).ConfigureAwait(false);
+            }
+            finally
+            {
+                tokenContext.RequestServices = services;
+            }
+            if (authentication.Succeeded &&
+                authentication.Principal is { } principal &&
+                verifiedServices.ContainsOnlyVerifiedIdentities(principal))
+            {
+                return authentication;
+            }
+            tokenContext.User = verifiedPrincipal;
+            return AuthenticateResult.NoResult();
         }
 
         private static async Task<Dictionary<string, AuthenticationTicket>> AuthenticateWssPolicySchemesAsync(
@@ -648,7 +665,57 @@ namespace Opc.Ua.Bindings.WebApi
 
             public bool ContainsOnlyVerifiedIdentities(ClaimsPrincipal principal)
             {
-                return principal.Identities.Any() && principal.Identities.All(m_verifiedIdentities.Contains);
+                return principal.Identities.Any() && principal.Identities.All(identity =>
+                    m_verifiedIdentities.Contains(identity) ||
+                    m_verifiedIdentities.Any(verified => IsEquivalentIdentity(identity, verified)));
+            }
+
+            private static bool IsEquivalentIdentity(ClaimsIdentity candidate, ClaimsIdentity verified)
+            {
+                if (candidate.GetType() != verified.GetType() ||
+                    candidate.IsAuthenticated != verified.IsAuthenticated ||
+                    !string.Equals(
+                        candidate.AuthenticationType, verified.AuthenticationType, StringComparison.Ordinal) ||
+                    !string.Equals(candidate.Name, verified.Name, StringComparison.Ordinal) ||
+                    !string.Equals(candidate.NameClaimType, verified.NameClaimType, StringComparison.Ordinal) ||
+                    !string.Equals(candidate.RoleClaimType, verified.RoleClaimType, StringComparison.Ordinal) ||
+                    !string.Equals(candidate.Label, verified.Label, StringComparison.Ordinal) ||
+                    (!ReferenceEquals(candidate.BootstrapContext, verified.BootstrapContext) &&
+                        !(candidate.BootstrapContext is string text && verified.BootstrapContext is string original &&
+                            string.Equals(text, original, StringComparison.Ordinal))))
+                {
+                    return false;
+                }
+                if (candidate.Actor is { } actor)
+                {
+                    if (verified.Actor is not { } verifiedActor || !IsEquivalentIdentity(actor, verifiedActor))
+                    {
+                        return false;
+                    }
+                }
+                else if (verified.Actor != null)
+                {
+                    return false;
+                }
+
+                Claim[] candidateClaims = candidate.Claims.ToArray();
+                Claim[] verifiedClaims = verified.Claims.ToArray();
+                return candidateClaims.Length == verifiedClaims.Length &&
+                    candidateClaims.Zip(verifiedClaims, IsEquivalentClaim).All(static equal => equal);
+            }
+
+            private static bool IsEquivalentClaim(Claim candidate, Claim verified)
+            {
+                return candidate.GetType() == verified.GetType() &&
+                    string.Equals(candidate.Type, verified.Type, StringComparison.Ordinal) &&
+                    string.Equals(candidate.Value, verified.Value, StringComparison.Ordinal) &&
+                    string.Equals(candidate.ValueType, verified.ValueType, StringComparison.Ordinal) &&
+                    string.Equals(candidate.Issuer, verified.Issuer, StringComparison.Ordinal) &&
+                    string.Equals(candidate.OriginalIssuer, verified.OriginalIssuer, StringComparison.Ordinal) &&
+                    candidate.Properties.Count == verified.Properties.Count &&
+                    candidate.Properties.All(property =>
+                        verified.Properties.TryGetValue(property.Key, out string? value) &&
+                        string.Equals(property.Value, value, StringComparison.Ordinal));
             }
 
             public Task<AuthenticateResult> AuthenticateAsync(HttpContext context, string? scheme)
@@ -679,8 +746,8 @@ namespace Opc.Ua.Bindings.WebApi
 
         private static void PublishValidatedItems(HttpContext context, HttpContext tokenContext)
         {
-            if (tokenContext.Features.Get<IItemsFeature>()?.Items is not { } validatedItems ||
-                ReferenceEquals(context.Items, validatedItems))
+            IDictionary<object, object?>? validatedItems = tokenContext.Features.Get<IItemsFeature>()?.Items;
+            if (ReferenceEquals(context.Items, validatedItems))
             {
                 return;
             }
@@ -689,18 +756,28 @@ namespace Opc.Ua.Bindings.WebApi
             bool readOnly = items.IsReadOnly;
             if (readOnly)
             {
-                items = new Dictionary<object, object?>(items);
+                items = new Dictionary<object, object?>();
             }
-            foreach (KeyValuePair<object, object?> item in items.ToArray())
+            else
             {
-                if (WssRequestItemsSnapshot.CanShare(item) && !validatedItems.ContainsKey(item.Key))
+                items.Clear();
+            }
+            if (context.Features.Get<WssRequestItemsSnapshot>() is { } snapshot)
+            {
+                foreach (KeyValuePair<object, object?> item in snapshot.Items)
                 {
-                    items.Remove(item.Key);
+                    if (!WssRequestItemsSnapshot.CanShare(item))
+                    {
+                        items[item.Key] = item.Value;
+                    }
                 }
             }
-            foreach (KeyValuePair<object, object?> item in validatedItems)
+            if (validatedItems != null)
             {
-                items[item.Key] = item.Value;
+                foreach (KeyValuePair<object, object?> item in validatedItems)
+                {
+                    items[item.Key] = item.Value;
+                }
             }
             if (readOnly)
             {
@@ -943,7 +1020,8 @@ namespace Opc.Ua.Bindings.WebApi
 
             if (context.Features.Get<WssRequestItemsSnapshot>() is { } snapshot)
             {
-                tokenContext.Items = new Dictionary<object, object?>(snapshot.Items);
+                tokenContext.Items = new Dictionary<object, object?>(
+                    snapshot.Items.Where(WssRequestItemsSnapshot.CanShare));
             }
 
             return tokenContext;

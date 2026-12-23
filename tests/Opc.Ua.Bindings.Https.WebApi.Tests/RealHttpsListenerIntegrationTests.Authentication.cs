@@ -464,14 +464,34 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
         [Test]
         public async Task TokenOpenApiWebSocketUpgradeWithValidAuthorizationHeaderUsesSubProtocolIdentityAsync()
         {
+            const string rolesKey = "header-roles";
+            int headerRolesPublished = 0;
+            bool? mapperSawHeaderRoles = null;
             await using AuthListener listener = await OpenAuthListenerAsync(
                 "bearer",
                 configureServices: services => services.AddSingleton<ISessionlessIdentityProvider>(
                     new JwtClaimSessionlessIdentityProvider(
                         new JwtClaimSessionlessIdentityProviderOptions
                         {
-                            SubjectClaim = ClaimTypes.NameIdentifier
-                        })))
+                            SubjectClaim = ClaimTypes.NameIdentifier,
+                            TransformIdentity = (context, _, identity) =>
+                            {
+                                mapperSawHeaderRoles = context.Items.ContainsKey(rolesKey);
+                                return identity;
+                            }
+                        })),
+                configureBearer: options => options.Events = new JwtBearerEvents
+                {
+                    OnTokenValidated = context =>
+                    {
+                        if (context.Principal?.HasClaim(ClaimTypes.NameIdentifier, "alice") == true)
+                        {
+                            context.HttpContext.Items[rolesKey] = new List<string> { "header-role" };
+                            Interlocked.Exchange(ref headerRolesPublished, 1);
+                        }
+                        return Task.CompletedTask;
+                    }
+                })
                 .ConfigureAwait(false);
 
             string aliceHeaderToken = CreateJwt(s_jwtSigningKey, subject: "alice");
@@ -497,6 +517,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 .ConfigureAwait(false);
 
             Assert.That(response, Is.InstanceOf<ReadResponse>());
+            Assert.That(Volatile.Read(ref headerRolesPublished), Is.EqualTo(1));
+            Assert.That(mapperSawHeaderRoles, Is.False);
             IUserIdentity? channelIdentity = listener.Callback.LastChannelContext?.UpstreamIdentity;
             Assert.That(channelIdentity, Is.Not.Null);
             Assert.That(channelIdentity!.TokenType, Is.EqualTo(UserTokenType.IssuedToken));
@@ -637,15 +659,19 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             Assert.That(socket.State, Is.EqualTo(WebSocketState.Open));
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task TokenOpenApiWebSocketUpgradeRequiresDefaultUaIdentityAsync(bool useNullMapper)
+        [TestCase(false, true)]
+        [TestCase(false, false)]
+        [TestCase(true, true)]
+        public async Task TokenOpenApiWebSocketUpgradeRequiresDefaultUaIdentityAsync(
+            bool useNullMapper,
+            bool mapInboundClaims)
         {
             await using AuthListener listener = await OpenAuthListenerAsync(
                 "bearer",
                 configureServices: useNullMapper
                     ? services => services.AddSingleton<ISessionlessIdentityProvider, NullIdentityProvider>()
-                    : null).ConfigureAwait(false);
+                    : null,
+                configureBearer: options => options.MapInboundClaims = mapInboundClaims).ConfigureAwait(false);
             string token = CreateJwt(s_jwtSigningKey, subject: "member");
 
             using ClientWebSocket socket = await listener
@@ -661,6 +687,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                     .ConfigureAwait(false);
                 IUserIdentity? identity = listener.Callback.LastChannelContext?.UpstreamIdentity;
                 Assert.That(identity?.TokenType, Is.EqualTo(UserTokenType.IssuedToken));
+                Assert.That(JwtClaimSessionlessIdentityProvider.GetSubject(identity), Is.EqualTo("member"));
                 Assert.That(identity?.TokenHandler, Is.InstanceOf<IssuedIdentityTokenHandler>());
                 var handler = (IssuedIdentityTokenHandler)identity!.TokenHandler;
                 Assert.That(handler.DecryptedTokenData, Is.EqualTo(Encoding.UTF8.GetBytes(token)));

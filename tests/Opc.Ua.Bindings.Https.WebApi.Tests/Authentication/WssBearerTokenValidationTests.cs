@@ -879,6 +879,11 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             });
             context.Items = originalItems;
             WssRequestItemsSnapshot.Capture(context);
+            context.Items = new ReadOnlyDictionary<object, object?>(new Dictionary<object, object?>(originalItems)
+            {
+                ["mutable"] = new List<string> { "header-replacement" },
+                ["header-added"] = new List<string> { "must not survive" }
+            });
 
             bool ok = await WebApiHttpsStartupContributor
                 .ValidateWssBearerTokenAsync(context, token).ConfigureAwait(false);
@@ -890,6 +895,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 Assert.That(context.Items["correlation"], Is.EqualTo("preserved"));
                 Assert.That(callbackSawMutableMetadata, Is.False);
                 Assert.That(context.Items["mutable"], Is.SameAs(mutableMetadata));
+                Assert.That(context.Items.ContainsKey("header-added"), Is.False);
                 Assert.That(context.Items.IsReadOnly, Is.True);
                 Assert.That(originalItems.ContainsKey("identity"), Is.False);
             });
@@ -1102,6 +1108,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
         [TestCase("member", true)]
         [TestCase("guest", false)]
         [TestCase("unmapped", false)]
+        [TestCase("cloned", true)]
+        [TestCase("changed-clone", false)]
         public async Task ValidateWssBearerTokenAsyncHonorsConfiguredPolicyAuthenticationAsync(
             string subject,
             bool accepted)
@@ -1228,6 +1236,51 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             Assert.That(ok, Is.EqualTo(accepted));
             Assert.That(context.Response.StatusCode, Is.EqualTo(
                 (int)(accepted ? HttpStatusCode.OK : HttpStatusCode.Forbidden)));
+        }
+
+        [TestCase("requirements", null)]
+        [TestCase("replacement", "limited")]
+        [TestCase("cycle", null)]
+        public async Task ValidateWssBearerTokenAsyncStabilizesPolicyForTheMergedIdentityAsync(
+            string behavior,
+            string? expectedSubject)
+        {
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
+                configureServices: services =>
+                {
+                    services.AddAuthentication()
+                        .AddScheme<ReportedTokenOptions, ReportingBearerHandler>(
+                            SwitchingPolicyProvider.GuestScheme, options =>
+                            {
+                                options.ReportedToken = token;
+                                options.Subject = "guest";
+                            })
+                        .AddScheme<ReportedTokenOptions, ReportingBearerHandler>(
+                            SwitchingPolicyProvider.ReplacementScheme, options =>
+                            {
+                                options.ReportedToken = token;
+                                options.Subject = "limited";
+                            });
+                    services.AddSingleton<IAuthorizationPolicyProvider>(provider =>
+                        new SwitchingPolicyProvider(
+                            provider.GetRequiredService<IOptions<AuthorizationOptions>>(),
+                            provider.GetRequiredService<IHttpContextAccessor>(),
+                            behavior));
+                });
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            HttpContext context = CreateContext(requestScope.ServiceProvider, token);
+
+            bool ok = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(context, token).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ok, Is.EqualTo(expectedSubject != null));
+                Assert.That(context.User.FindFirst(ClaimTypes.NameIdentifier)?.Value, Is.EqualTo(expectedSubject));
+                Assert.That(context.Response.StatusCode, Is.EqualTo(
+                    (int)(expectedSubject == null ? HttpStatusCode.Forbidden : HttpStatusCode.OK)));
+            });
         }
 
         [TestCase("member", true)]
@@ -1789,11 +1842,22 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                         new ClaimsIdentity([new Claim("host-policy", "approved")], "another-source"));
                     return result;
                 }
-                if (!identity.HasClaim(ClaimTypes.NameIdentifier, "member"))
+                string? subject = identity.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                if (subject is not ("member" or "cloned" or "changed-clone"))
                 {
                     return AuthenticateResult.Fail("The listener policy did not approve the subject.");
                 }
                 identity.AddClaim(new Claim("host-policy", "approved"));
+                if (subject is "cloned" or "changed-clone")
+                {
+                    ClaimsIdentity clone = identity.Clone();
+                    if (subject == "changed-clone")
+                    {
+                        clone.AddClaim(new Claim("unverified", "extra"));
+                    }
+                    return AuthenticateResult.Success(new AuthenticationTicket(
+                        new ClaimsPrincipal(clone), result.Properties, result.Ticket!.AuthenticationScheme));
+                }
                 return result;
             }
 
@@ -1801,6 +1865,36 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 AuthorizationPolicy policy, AuthenticateResult authenticationResult,
                 HttpContext context, object? resource) =>
                 m_inner.AuthorizeAsync(policy, authenticationResult, context, resource);
+        }
+
+        private sealed class SwitchingPolicyProvider(
+            IOptions<AuthorizationOptions> options,
+            IHttpContextAccessor accessor,
+            string behavior) : DefaultAuthorizationPolicyProvider(options), IAuthorizationPolicyProvider
+        {
+            public const string GuestScheme = "GuestPolicy";
+            public const string ReplacementScheme = "ReplacementPolicy";
+
+            Task<AuthorizationPolicy> IAuthorizationPolicyProvider.GetDefaultPolicyAsync()
+            {
+                string? subject = accessor.HttpContext?.User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+                string scheme = subject switch
+                {
+                    "guest" when behavior != "requirements" => ReplacementScheme,
+                    "limited" when behavior == "replacement" => ReplacementScheme,
+                    _ => GuestScheme
+                };
+                var policy = new AuthorizationPolicyBuilder(scheme).RequireAuthenticatedUser();
+                if (subject == "guest" && behavior == "requirements")
+                {
+                    policy.RequireClaim("permission", "allowed");
+                }
+                if (subject == "limited" && behavior == "replacement")
+                {
+                    policy.RequireClaim(ClaimTypes.NameIdentifier, "limited");
+                }
+                return Task.FromResult(policy.Build());
+            }
         }
 
         private sealed class TestIsolatedAccessor : IHttpContextAccessor, IWssRequestContextIsolation
@@ -1841,6 +1935,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
         private sealed class ReportedTokenOptions : AuthenticationSchemeOptions
         {
             public string? ReportedToken { get; set; }
+
+            public string? Subject { get; set; }
         }
 
         private sealed class ReportingBearerHandler(
@@ -1853,8 +1949,12 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 Context.Items["identity"] = "custom";
                 Context.Items["validated-authorization"] = Request.Headers.Authorization.ToString();
                 Context.Items.Remove("header-only");
-                var principal = new ClaimsPrincipal(
-                    new ClaimsIdentity([new Claim(ClaimTypes.Name, "custom")], Scheme.Name));
+                var identity = new ClaimsIdentity([new Claim(ClaimTypes.Name, "custom")], Scheme.Name);
+                if (Options.Subject is { } subject)
+                {
+                    identity.AddClaim(new Claim(ClaimTypes.NameIdentifier, subject));
+                }
+                var principal = new ClaimsPrincipal(identity);
                 var properties = new AuthenticationProperties();
                 if (Options.ReportedToken is { } reportedToken)
                 {

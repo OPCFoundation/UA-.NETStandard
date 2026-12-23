@@ -25,7 +25,8 @@ namespace Opc.Ua.Bindings.WebApi
     {
         /// <summary>
         /// Name of the claim that supplies the subject identifier.
-        /// Defaults to <c>"sub"</c> (RFC 7519 §4.1.2).
+        /// Defaults to <c>"sub"</c> (RFC 7519 §4.1.2), with a fallback to
+        /// <see cref="ClaimTypes.NameIdentifier"/> for mapped JWT claims.
         /// </summary>
         public string SubjectClaim { get; set; } = "sub";
 
@@ -143,6 +144,9 @@ namespace Opc.Ua.Bindings.WebApi
             }
 
             string subject = principal.FindFirst(m_options.SubjectClaim)?.Value
+                ?? (string.Equals(m_options.SubjectClaim, "sub", StringComparison.Ordinal)
+                    ? principal.FindFirst(ClaimTypes.NameIdentifier)?.Value
+                    : null)
                 ?? principal.Identity.Name
                 ?? string.Empty;
 

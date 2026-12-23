@@ -197,7 +197,7 @@ namespace Opc.Ua.Client.WebApi
             }
 
             var ws = new ClientWebSocket();
-            if (!hasBearerToken || !m_userOptions.UseLegacyWssBearerOffer)
+            if (!hasBearerToken || m_userOptions.OfferWssBearerAsCompanion)
             {
                 ws.Options.AddSubProtocol(Profiles.OpcUaWsSubProtocolOpenApi);
             }

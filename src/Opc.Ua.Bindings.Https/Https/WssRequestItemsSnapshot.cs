@@ -10,9 +10,9 @@ using Microsoft.AspNetCore.Http.Features;
 namespace Opc.Ua.Bindings
 {
     /// <summary>
-    /// Immutable request metadata captured before the listener's authentication middleware.
+    /// Request item baseline captured before the listener's authentication middleware.
     /// </summary>
-    /// <param name="Items">The metadata that can be copied into an isolated token request.</param>
+    /// <param name="Items">The original item entries. Only immutable entries are shared with validation.</param>
     internal sealed record WssRequestItemsSnapshot(Dictionary<object, object?> Items)
     {
         /// <summary>
@@ -25,17 +25,9 @@ namespace Opc.Ua.Bindings
                 return;
             }
 
-            var snapshot = new Dictionary<object, object?>();
-            if (context.Features.Get<IItemsFeature>()?.Items is { } items)
-            {
-                foreach (KeyValuePair<object, object?> item in items)
-                {
-                    if (CanShare(item))
-                    {
-                        snapshot.Add(item.Key, item.Value);
-                    }
-                }
-            }
+            Dictionary<object, object?> snapshot = context.Features.Get<IItemsFeature>()?.Items is { } items
+                ? new Dictionary<object, object?>(items)
+                : [];
             context.Features.Set(new WssRequestItemsSnapshot(snapshot));
         }
 

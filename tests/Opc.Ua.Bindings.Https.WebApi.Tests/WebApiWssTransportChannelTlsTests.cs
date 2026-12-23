@@ -172,20 +172,23 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
 
         [TestCase(false)]
         [TestCase(true)]
-        public async Task OpenAsyncOffersCompanionBearerTokenUnlessLegacyModeIsSelectedAsync(bool legacy)
+        public async Task OpenAsyncOffersBothOpenApiProtocolsOnlyWhenOptedInAsync(bool companionOffer)
         {
             const string token = "test.jwt.value";
-            using var channel = new WebApiWssTransportChannel(
-                new TelemetryStub(),
-                new WebApiClientOptions { BearerToken = token, UseLegacyWssBearerOffer = legacy });
+            var options = new WebApiClientOptions { BearerToken = token };
+            if (companionOffer)
+            {
+                options.OfferWssBearerAsCompanion = true;
+            }
+            using var channel = new WebApiWssTransportChannel(new TelemetryStub(), options);
             TransportChannelSettings settings = CreateSettings(new PermissiveCertificateValidator());
 
             await channel.OpenAsync(m_baseUri, settings, CancellationToken.None).ConfigureAwait(false);
 
             string companion = Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + token;
-            Assert.That(m_offeredProtocols, Is.EqualTo(legacy
-                ? new[] { companion }
-                : new[] { Profiles.OpcUaWsSubProtocolOpenApi, companion }));
+            Assert.That(m_offeredProtocols, Is.EqualTo(companionOffer
+                ? new[] { Profiles.OpcUaWsSubProtocolOpenApi, companion }
+                : new[] { companion }));
         }
 
         private TransportChannelSettings CreateSettings(ICertificateValidatorEx? certificateValidator)
