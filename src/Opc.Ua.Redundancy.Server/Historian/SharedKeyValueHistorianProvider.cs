@@ -263,7 +263,8 @@ namespace Opc.Ua.Redundancy.Server
                 snapshot.Manifest.Generation,
                 ReadKind.Raw,
                 resumeToken,
-                request.MaxValues);
+                request.MaxValues,
+                request.PageLimit);
             await PinPageGenerationAsync(
                 page,
                 snapshot.Manifest.Generation,
@@ -517,7 +518,8 @@ namespace Opc.Ua.Redundancy.Server
                 snapshot.Manifest.Generation,
                 ReadKind.Modified,
                 resumeToken,
-                request.MaxValues);
+                request.MaxValues,
+                request.PageLimit);
             await PinPageGenerationAsync(
                 page,
                 snapshot.Manifest.Generation,
@@ -588,7 +590,8 @@ namespace Opc.Ua.Redundancy.Server
                 snapshot.Manifest.Generation,
                 ReadKind.Processed,
                 resumeToken,
-                request.MaxValues);
+                request.MaxValues,
+                request.PageLimit);
             await PinPageGenerationAsync(
                 page,
                 snapshot.Manifest.Generation,
@@ -2432,7 +2435,8 @@ namespace Opc.Ua.Redundancy.Server
             Guid generation,
             ReadKind kind,
             HistorianResumeToken token,
-            uint requestedMax)
+            uint requestedMax,
+            uint pageLimit = 0)
         {
             int offset = token.IsEmpty
                 ? 0
@@ -2448,6 +2452,10 @@ namespace Opc.Ua.Redundancy.Server
             uint configuredLimit = Math.Min(
                 requestLimit,
                 m_options.MaxValuesPerPage);
+            if (pageLimit != 0)
+            {
+                configuredLimit = Math.Min(configuredLimit, pageLimit);
+            }
             int count = Math.Min(
                 values.Count - offset,
                 (int)configuredLimit);

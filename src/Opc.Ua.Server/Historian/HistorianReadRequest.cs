@@ -91,12 +91,18 @@ namespace Opc.Ua.Server.Historian
         public required DateTimeUtc EndTime { get; init; }
 
         /// <summary>
-        /// Maximum number of values to return in one page, zero for the provider's own page
-        /// size. A page that leaves values out has to carry a resume token. The framework
-        /// lowers the limit when the response cannot hold more values, also between the
-        /// pages of one read, so it is not a quota of the whole read.
+        /// Maximum number of values to return. Zero = unbounded.
         /// </summary>
         public uint MaxValues { get; init; }
+
+        /// <summary>
+        /// Maximum number of values the provider should emit in this page, in addition to
+        /// <see cref="MaxValues"/> and the provider's own page size. Zero means no further
+        /// limit. The framework sets it to the values the rest of the response can hold, so
+        /// it differs between the pages of one read and is not a quota: a page that leaves
+        /// values out because of it has to carry a resume token.
+        /// </summary>
+        public uint PageLimit { get; init; }
 
         /// <summary>
         /// True for forward-in-time reads, false for reverse.
@@ -178,11 +184,18 @@ namespace Opc.Ua.Server.Historian
         public required double ProcessingInterval { get; init; }
 
         /// <summary>
-        /// Maximum values returned per page. Zero means no provider limit. The framework
-        /// lowers the limit when the response cannot hold more values, also between the
-        /// pages of one read.
+        /// Maximum values returned per page. Zero means no provider limit.
         /// </summary>
         public uint MaxValues { get; init; }
+
+        /// <summary>
+        /// Maximum number of values the provider should emit in this page, in addition to
+        /// <see cref="MaxValues"/> and the provider's own page size. Zero means no further
+        /// limit. The framework sets it to the values the rest of the response can hold, so
+        /// it differs between the pages of one read and is not a quota: a page that leaves
+        /// values out because of it has to carry a resume token.
+        /// </summary>
+        public uint PageLimit { get; init; }
 
         /// <summary>
         /// Aggregate configuration overrides (Part 11 §5.2.6.4).

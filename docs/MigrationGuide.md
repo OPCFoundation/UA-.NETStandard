@@ -481,6 +481,12 @@ uses the replacements:
   `IAsyncNodeManager` that wraps another manager no longer shares that
   manager's generation, cleanup or monitored-item ownership through
   `SyncNodeManager`; it is a separate manager.
+- **History page limits.** Modified and processed HistoryReads are paged to the
+  message size limit, as raw reads are. A custom historian provider should
+  honor the new `PageLimit` of `HistorianModifiedReadRequest` and
+  `HistorianProcessedReadRequest`; `MaxValues` keeps its meaning. Without it,
+  pages that exceed the limit are refused, as before. See
+  [Modified history](HistoricalAccess.md#modified-history).
 - **File system storage limits.** A mounted or bound file system now limits
   the size of a file (256 MiB), its total size (1 GiB) and its number of
   entries (10,000). Set `MaxFileSize`, `MaxTotalBytes` and

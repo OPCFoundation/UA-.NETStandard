@@ -850,13 +850,13 @@ namespace Opc.Ua.Server.Historian
                     await ReadPageWithinResponseBudgetAsync(
                         systemContext,
                         token,
-                        processedRequest.MaxValues,
+                        processedRequest.PageLimit,
                         kMinHistoryDataValueSize,
                         limit => native.ReadProcessedAsync(
                             opContext,
-                            limit is not { } maxValues || maxValues == processedRequest.MaxValues
-                                ? processedRequest
-                                : processedRequest with { MaxValues = maxValues },
+                            limit is { } pageLimit
+                                ? processedRequest with { PageLimit = pageLimit }
+                                : processedRequest,
                             token,
                             cancellationToken),
                         page => new FilledPage(FillHistoryData(
@@ -3077,13 +3077,11 @@ namespace Opc.Ua.Server.Historian
                 token = default;
             }
 
-            // a raw page is limited by the budget also when the client and the node set no
-            // limit: the provider applies its own page size on top of the page limit.
             (HistorianPage<HistoricalDataValue> page, int valueCount, bool resumeAtStart) =
                 await ReadPageWithinResponseBudgetAsync(
                     systemContext,
                     token,
-                    request.PageLimit == 0 ? uint.MaxValue : request.PageLimit,
+                    request.PageLimit,
                     kMinHistoryDataValueSize,
                     limit => data.ReadRawAsync(
                         opContext,
@@ -3173,8 +3171,8 @@ namespace Opc.Ua.Server.Historian
         /// <param name="systemContext">The context of the read.</param>
         /// <param name="token">The position the page starts at.</param>
         /// <param name="pageLimit">
-        /// The most values the page may hold, which the budget only lowers; 0 leaves the size
-        /// of the first page read to the provider.
+        /// The most values the page may hold, 0 for no limit. The budget lowers it, also when
+        /// it is 0: the provider applies its own page size on top.
         /// </param>
         /// <param name="minValueSize">The smallest encoded size of a value of the page.</param>
         /// <param name="readPage">
@@ -3201,9 +3199,11 @@ namespace Opc.Ua.Server.Historian
         {
             OperationContext? operationContext = systemContext.OperationContext;
             long responseBytes = operationContext?.Execution.ResponseBytesRemaining ?? -1;
-            uint? limit = responseBytes < 0 || pageLimit == 0
+            uint? limit = responseBytes < 0
                 ? null
-                : (uint)Math.Min(pageLimit, Math.Max(1, responseBytes / minValueSize));
+                : (uint)Math.Min(
+                    pageLimit == 0 ? uint.MaxValue : pageLimit,
+                    Math.Max(1, responseBytes / minValueSize));
 
             HistorianPage<T> page = await readPage(limit).ConfigureAwait(false);
             FilledPage filled = fillPage(page);
@@ -3521,13 +3521,11 @@ namespace Opc.Ua.Server.Historian
                 await ReadPageWithinResponseBudgetAsync(
                     systemContext,
                     token,
-                    request.MaxValues,
+                    request.PageLimit,
                     kMinModifiedDataValueSize,
                     limit => modified.ReadModifiedAsync(
                         opContext,
-                        limit is not { } maxValues || maxValues == request.MaxValues
-                            ? request
-                            : request with { MaxValues = maxValues },
+                        limit is { } pageLimit ? request with { PageLimit = pageLimit } : request,
                         token,
                         cancellationToken),
                     page => FillModifiedPage(

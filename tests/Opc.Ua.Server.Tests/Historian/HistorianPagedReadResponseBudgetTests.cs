@@ -140,6 +140,56 @@ namespace Opc.Ua.Server.Tests.Historian
         }
 
         /// <summary>
+        /// A provider that does not know the page limit and takes MaxValues as the quota of
+        /// the whole read gets the client's MaxValues, never one lowered to the budget: a
+        /// page that does not fit is refused instead of being returned as a complete read
+        /// with values missing.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ModifiedReadOfAProviderWithoutPageLimitIsNeverTruncatedAsync(bool isBudgetUsed)
+        {
+            var h = new Harness(userName: "user");
+            var nodeId = new NodeId("legacy", 1);
+            var requests = new List<HistorianModifiedReadRequest>();
+            IHistorianProvider provider = CreateQuotaProvider(requests);
+            h.Execution.StartResponseBudget(1000);
+            if (isBudgetUsed)
+            {
+                Assert.That(h.Execution.TryChargeResponse(500), Is.True);
+            }
+            var result = new HistoryReadResult();
+            ValueTask<ServiceResult> ReadAsync()
+            {
+                return HistorianDispatcher.DispatchRawReadAsync(
+                    h.SystemContext,
+                    provider,
+                    CreateVariable(nodeId),
+                    new HistoryReadValueId { NodeId = nodeId },
+                    CreateModifiedDetails(100),
+                    TimestampsToReturn.Source,
+                    result,
+                    CancellationToken.None);
+            }
+
+            if (isBudgetUsed)
+            {
+                Assert.That(ServiceResult.IsGood(await ReadAsync()), Is.True);
+                Assert.That(GetIndexes(result), Is.Empty);
+                Assert.That(result.ContinuationPoint.IsEmpty, Is.False);
+            }
+            else
+            {
+                ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await ReadAsync()))!;
+                Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadResponseTooLarge));
+            }
+            Assert.That(requests, Is.Not.Empty);
+            Assert.That(requests.Select(request => request.MaxValues), Is.All.EqualTo(100u));
+            Assert.That(requests.Select(request => request.PageLimit), Is.All.InRange(1u, 1000u / 25u));
+        }
+
+        /// <summary>
         /// A processed read of many nodes whose values exceed the message size limit returns
         /// responses that encode within the limit, and the continuation points return every
         /// interval once and in order, whether the provider computes the aggregate or the
@@ -335,6 +385,45 @@ namespace Opc.Ua.Server.Tests.Historian
         }
 
         /// <summary>
+        /// Creates a provider that returns MaxValues modifications without a resume token,
+        /// whatever the page limit is.
+        /// </summary>
+        private static IHistorianProvider CreateQuotaProvider(List<HistorianModifiedReadRequest> requests)
+        {
+            var provider = new Mock<IHistorianProvider>();
+            provider
+                .Setup(p => p.IsHistorizingAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<bool>(true));
+            provider
+                .Setup(p => p.GetCapabilitiesAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                .Returns(new ValueTask<HistorianNodeCapabilities>(HistorianNodeCapabilities.ReadOnly));
+            provider.As<IHistorianModifiedProvider>()
+                .Setup(p => p.ReadModifiedAsync(
+                    It.IsAny<HistorianOperationContext>(),
+                    It.IsAny<HistorianModifiedReadRequest>(),
+                    It.IsAny<HistorianResumeToken>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns((
+                    HistorianOperationContext _,
+                    HistorianModifiedReadRequest request,
+                    HistorianResumeToken _,
+                    CancellationToken _) =>
+                {
+                    requests.Add(request);
+                    ModifiedDataValue[] values = [.. Enumerable.Range(0, (int)request.MaxValues)
+                        .Select(ii => new ModifiedDataValue(
+                            new DataValue(
+                                new Variant(ii),
+                                StatusCodes.Good,
+                                sourceTimestamp: Harness.BaseTime.AddSeconds(ii)),
+                            new ModificationInfo { ModificationTime = Harness.GetModificationTime(ii) }))];
+                    return new ValueTask<HistorianPage<ModifiedDataValue>>(
+                        new HistorianPage<ModifiedDataValue>(values));
+                });
+            return provider.Object;
+        }
+
+        /// <summary>
         /// Creates a provider that computes aggregates itself and pages them by offset.
         /// </summary>
         private static IHistorianProvider CreateProcessedProvider(int valueCount)
@@ -359,9 +448,8 @@ namespace Opc.Ua.Server.Tests.Historian
                     CancellationToken _) =>
                 {
                     int offset = token.IsEmpty ? 0 : BitConverter.ToInt32(token.State.ToArray(), 0);
-                    int count = request.MaxValues == 0
-                        ? valueCount - offset
-                        : (int)Math.Min(request.MaxValues, valueCount - offset);
+                    Assert.That(request.PageLimit, Is.InRange(1u, kMaxMessageSize / 9u), "capped by the budget");
+                    int count = (int)Math.Min(request.PageLimit, valueCount - offset);
                     DataValue[] values = [.. Enumerable.Range(offset, count).Select(ii => new DataValue(
                         new Variant((double)ii),
                         StatusCodes.Good,

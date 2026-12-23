@@ -2070,6 +2070,10 @@ namespace Opc.Ua.Server.Historian.InMemory
             DateTime hi = start <= end ? end : start;
 
             uint cap = request.MaxValues > 0 ? request.MaxValues : kMaxValuesPerPage;
+            if (request.PageLimit > 0)
+            {
+                cap = Math.Min(cap, request.PageLimit);
+            }
             var output = new List<ModifiedDataValue>((int)Math.Min(cap, kMaxValuesPerPage));
 
             var source = archive.ModifiedLog
