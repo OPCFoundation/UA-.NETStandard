@@ -1876,7 +1876,9 @@ update is applied **atomically**.
 
 When the next step is unreleased, the mission reports `WaitingForRelease` (Part 10 `Running`)
 without creating an operation for that step. An accepted update that releases the next step lets
-the mission submit it for execution.
+the mission submit it for execution. The server validates replacement steps before advancing the
+revision. A refused update leaves the original horizon and revision intact, so a client can correct
+the update and retry the same revision.
 
 The generated `UpdateMission` method takes the complete proposed `Transitions` array.
 The current host accepts step-only revisions and rejects modifications to a branching

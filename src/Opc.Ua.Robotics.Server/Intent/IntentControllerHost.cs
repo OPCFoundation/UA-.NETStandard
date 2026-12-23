@@ -854,14 +854,14 @@ namespace Opc.Ua.RobotIntent.Server
                     return MissionAdmission.Refused(IntentFailureEnum.ParameterInvalid,
                         "A mission must carry at least one step.");
                 }
-                if (MissionExceedsSafeSpeedLocked(mission))
+                if (MissionExceedsSafeSpeedLocked(mission.Steps))
                 {
                     return MissionAdmission.Refused(IntentFailureEnum.SafetyLimitExceeded,
                         FormattableString.Invariant(
                             $"The requested speed exceeds the enforced safe limit of {m_safety.SafeSpeedLimit} m/s."));
                 }
 
-                Check capability = ValidateMissionCapabilitiesLocked(context, mission);
+                Check capability = ValidateMissionCapabilitiesLocked(context, mission.Steps, mission.Transitions);
                 if (!capability.Ok)
                 {
                     return MissionAdmission.Refused(IntentFailureEnum.CapabilityNotSupported,
@@ -879,7 +879,7 @@ namespace Opc.Ua.RobotIntent.Server
                     return MissionAdmission.Refused(IntentFailureEnum.ParameterInvalid,
                         graph.Message ?? "The mission graph is not valid.");
                 }
-                Check parameters = ValidateMissionParametersLocked(mission);
+                Check parameters = ValidateMissionParametersLocked(mission.Steps);
                 if (!parameters.Ok)
                 {
                     return MissionAdmission.Refused(IntentFailureEnum.ParameterInvalid,
@@ -1002,17 +1002,53 @@ namespace Opc.Ua.RobotIntent.Server
                         graph.Message ?? "The mission graph is not valid.");
                 }
 
+                var horizon = new List<MissionStepDataType>(steps.Count - (int)released);
+                for (int ii = (int)released; ii < steps.Count; ii++)
+                {
+                    if (steps[ii].Clone() is not MissionStepDataType step)
+                    {
+                        throw new InvalidOperationException("The generated mission step did not clone correctly.");
+                    }
+                    step.Status = ExecutionStateEnum.Accepted;
+                    step.Operation = NodeId.Null;
+                    horizon.Add(step);
+                }
+                ArrayOf<MissionStepDataType> replacement = [.. horizon];
+                if (MissionExceedsSafeSpeedLocked(replacement))
+                {
+                    return new MissionUpdateOutcome(MissionUpdateResultEnum.Rejected,
+                        FormattableString.Invariant(
+                            $"The requested speed exceeds the enforced safe limit of {m_safety.SafeSpeedLimit} m/s."));
+                }
+                Check capability = ValidateMissionCapabilitiesLocked(context, replacement, default);
+                if (!capability.Ok)
+                {
+                    return new MissionUpdateOutcome(MissionUpdateResultEnum.Rejected,
+                        capability.Message ?? "An updated step requires an unsupported capability.");
+                }
+                Check parameters = ValidateMissionParametersLocked(replacement);
+                if (!parameters.Ok)
+                {
+                    return new MissionUpdateOutcome(MissionUpdateResultEnum.Rejected,
+                        parameters.Message ?? "An updated step contains an invalid intent.");
+                }
+
+                var merged = new List<MissionStepDataType>(steps.Count);
                 var reservedIds = new HashSet<string>(StringComparer.Ordinal);
                 for (int ii = 0; ii < released; ii++)
                 {
-                    string baseId = entry.GetBaseIntentId(entry.Mission.Steps[ii], ii);
+                    MissionStepDataType step = entry.Mission.Steps[ii];
+                    merged.Add(step);
+                    string baseId = entry.GetBaseIntentId(step, ii);
                     if (!string.IsNullOrEmpty(baseId))
                     {
                         reservedIds.Add(baseId);
                     }
                 }
+                merged.AddRange(horizon);
+                ArrayOf<MissionStepDataType> candidate = [.. merged];
                 Check intentIds = PreflightStepIntentIdsLocked(
-                    steps,
+                    candidate,
                     entry.MissionId,
                     (int)released,
                     reservedIds);
@@ -1023,16 +1059,7 @@ namespace Opc.Ua.RobotIntent.Server
                         intentIds.Message ?? "A horizon step IntentId is invalid.");
                 }
 
-                var merged = new List<MissionStepDataType>(steps.Count);
-                for (int ii = 0; ii < released; ii++)
-                {
-                    merged.Add(entry.Mission.Steps[ii]);
-                }
-                for (int ii = (int)released; ii < steps.Count; ii++)
-                {
-                    merged.Add(steps[ii]);
-                }
-                entry.ReplaceSteps([.. merged], (int)released);
+                entry.ReplaceSteps(candidate, (int)released);
                 entry.Mission.MissionUpdateId = missionUpdateId;
                 if (entry.State == ExecutionStateEnum.WaitingForRelease)
                 {
@@ -1496,13 +1523,16 @@ namespace Opc.Ua.RobotIntent.Server
             return false;
         }
 
-        private Check ValidateMissionCapabilitiesLocked(ISystemContext context, MissionDataType mission)
+        private Check ValidateMissionCapabilitiesLocked(
+            ISystemContext context,
+            ArrayOf<MissionStepDataType> steps,
+            ArrayOf<MissionTransitionDataType> transitions)
         {
-            if (!mission.Transitions.IsNull)
+            if (!transitions.IsNull)
             {
-                for (int ii = 0; ii < mission.Transitions.Count; ii++)
+                for (int ii = 0; ii < transitions.Count; ii++)
                 {
-                    MissionTransitionDataType transition = mission.Transitions[ii];
+                    MissionTransitionDataType transition = transitions[ii];
                     if (transition?.DivergenceKind == DivergenceKindEnum.Parallel)
                     {
                         return Check.Fail(
@@ -1510,9 +1540,9 @@ namespace Opc.Ua.RobotIntent.Server
                     }
                 }
             }
-            for (int ii = 0; ii < mission.Steps.Count; ii++)
+            for (int ii = 0; ii < steps.Count; ii++)
             {
-                IntentDataType? intent = mission.Steps[ii]?.Intent;
+                IntentDataType? intent = steps[ii]?.Intent;
                 if (intent == null)
                 {
                     continue;
@@ -1546,11 +1576,11 @@ namespace Opc.Ua.RobotIntent.Server
             return Check.Pass;
         }
 
-        private bool MissionExceedsSafeSpeedLocked(MissionDataType mission)
+        private bool MissionExceedsSafeSpeedLocked(ArrayOf<MissionStepDataType> steps)
         {
-            for (int ii = 0; ii < mission.Steps.Count; ii++)
+            for (int ii = 0; ii < steps.Count; ii++)
             {
-                if (mission.Steps[ii]?.Intent is { } intent && ExceedsSafeSpeedLocked(intent))
+                if (steps[ii]?.Intent is { } intent && ExceedsSafeSpeedLocked(intent))
                 {
                     return true;
                 }
@@ -1558,11 +1588,11 @@ namespace Opc.Ua.RobotIntent.Server
             return false;
         }
 
-        private Check ValidateMissionParametersLocked(MissionDataType mission)
+        private Check ValidateMissionParametersLocked(ArrayOf<MissionStepDataType> steps)
         {
-            for (int ii = 0; ii < mission.Steps.Count; ii++)
+            for (int ii = 0; ii < steps.Count; ii++)
             {
-                IntentDataType? intent = mission.Steps[ii]?.Intent;
+                IntentDataType? intent = steps[ii]?.Intent;
                 if (intent == null)
                 {
                     continue;

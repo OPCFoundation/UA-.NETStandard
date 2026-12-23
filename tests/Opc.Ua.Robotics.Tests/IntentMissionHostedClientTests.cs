@@ -23,6 +23,7 @@ using Opc.Ua.Robotics.Server.Builders;
 using Opc.Ua.RobotIntent;
 using Opc.Ua.RobotIntent.Server;
 using Opc.Ua.Server.Hosting;
+using ClientMissionUpdateOutcome = Opc.Ua.Robotics.Client.Intent.MissionUpdateOutcome;
 
 namespace Opc.Ua.Robotics.Tests
 {
@@ -144,6 +145,70 @@ namespace Opc.Ua.Robotics.Tests
                 Assert.That(terminal.Failure, Is.EqualTo(IntentFailureEnum.SafetyLimitExceeded));
                 Assert.That(terminal.FailureMessage.Text, Is.EqualTo("hosted safety limit"));
             });
+        }
+
+        /// <summary>
+        /// Verifies that a refused horizon update leaves the live revision available for a valid update.
+        /// </summary>
+        [Test]
+        public async Task HostedMissionRejectsInvalidHorizonBeforeReleasingIt()
+        {
+            await using var fixture = new HostedMissionFixture();
+            await fixture.StartAsync().ConfigureAwait(false);
+            await using HostedMissionClient client = await fixture.ConnectAsync().ConfigureAwait(false);
+            RobotIntentClient discovery = new(client.Session, fixture.Telemetry, client.Streaming);
+            ArrayOf<RobotIntentNodeLookupEntry> controllers =
+                await discovery.DiscoverControllersAsync().ConfigureAwait(false);
+            RobotIntentControllerClient controller = discovery.Controller(controllers[0].NodeId);
+            await using CommandAuthorityLease authority = await controller.RequireAuthorityAsync()
+                .ConfigureAwait(false);
+
+            MissionDataType mission = CreateMission("hosted-horizon");
+            mission.Steps =
+            [
+                mission.Steps[0],
+                new MissionStepDataType
+                {
+                    StepId = "pending",
+                    SequenceId = 2,
+                    Intent = new WaitIntentDataType { Duration = 1.0 }
+                }
+            ];
+            MissionSubmissionResult admission = await controller.SubmitMissionAsync(mission).ConfigureAwait(false);
+            Assert.That(admission.Accepted, Is.True, admission.Message.Text);
+            fixture.ReleaseExecution();
+            await WaitUntilAsync(
+                async () => (await controller.Transport.ReadMissionSnapshotAsync(admission.Operation)
+                    .ConfigureAwait(false)).ExecutionState == ExecutionStateEnum.WaitingForRelease,
+                "hosted mission waiting for horizon release").ConfigureAwait(false);
+            MissionSnapshot waiting = await controller.Transport.ReadMissionSnapshotAsync(admission.Operation)
+                .ConfigureAwait(false);
+            Assert.That(waiting.Mission.Steps[1].Operation.IsNull, Is.True);
+
+            MissionStepDataType pending = waiting.Mission.Steps[1];
+            pending.Released = true;
+            pending.Intent = new LinearMoveIntentDataType();
+            ClientMissionUpdateOutcome refused = await controller.UpdateMissionAsync(
+                admission.MissionId, 1, waiting.Mission.Steps).ConfigureAwait(false);
+            Assert.That(refused.Result, Is.EqualTo(MissionUpdateResultEnum.Rejected));
+
+            MissionSnapshot unchanged = await controller.Transport.ReadMissionSnapshotAsync(admission.Operation)
+                .ConfigureAwait(false);
+            Assert.Multiple(() =>
+            {
+                Assert.That(unchanged.MissionUpdateId, Is.Zero);
+                Assert.That(unchanged.ExecutionState, Is.EqualTo(ExecutionStateEnum.WaitingForRelease));
+                Assert.That(unchanged.Mission.Steps[1].Operation.IsNull, Is.True);
+            });
+
+            pending.Intent = new WaitIntentDataType { Duration = 1.0 };
+            ClientMissionUpdateOutcome accepted = await controller.UpdateMissionAsync(
+                admission.MissionId, 1, waiting.Mission.Steps).ConfigureAwait(false);
+            Assert.That(accepted.Result, Is.EqualTo(MissionUpdateResultEnum.Accepted), accepted.Message.Text);
+            await WaitUntilAsync(
+                async () => (await controller.Transport.ReadMissionSnapshotAsync(admission.Operation)
+                    .ConfigureAwait(false)).ExecutionState == ExecutionStateEnum.Succeeded,
+                "hosted mission completing after horizon release").ConfigureAwait(false);
         }
 
         private static MissionDataType CreateMission(string missionId)
