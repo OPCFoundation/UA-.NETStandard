@@ -124,7 +124,10 @@ it is not invented to force a result.
 The fixture clip endpoint and pipeline advertise `Ready` after their in-process
 providers are attached. `GetClip` selects a fixture by its file name or a known
 published ResultId; `RunInference` requires an explicit acquisition timestamp for
-stable result correlation. The sample does not implement continuous inference.
+stable result correlation. A retained clip keeps its acquisition ID, digest, and
+bounds. If the fixture bytes have changed, the cell refuses to serve them for that
+acquisition. Inline reads also publish the verified acquisition in
+`LatestClipEnvelope`. The sample does not implement continuous inference.
 
 ## Deliberately not implemented
 
