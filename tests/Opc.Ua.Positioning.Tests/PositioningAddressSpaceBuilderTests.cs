@@ -52,7 +52,7 @@ namespace Opc.Ua.Positioning.Tests
                 DisplayName = new LocalizedText("TrackedAsset"),
                 TypeDefinitionId = ObjectTypeIds.BaseObjectType
             };
-            await manager.AddPredefinedNodeAsync(owner).ConfigureAwait(false);
+            await manager.AddressSpace.AddNodeAsync(owner).ConfigureAwait(false);
 
             EUInformation metres = new(
                 "m",
@@ -210,7 +210,7 @@ namespace Opc.Ua.Positioning.Tests
                 DisplayName = new LocalizedText("ValidationOwner"),
                 TypeDefinitionId = ObjectTypeIds.BaseObjectType
             };
-            await manager.AddPredefinedNodeAsync(owner).ConfigureAwait(false);
+            await manager.AddressSpace.AddNodeAsync(owner).ConfigureAwait(false);
             EUInformation metres = new(
                 "m",
                 "metre",

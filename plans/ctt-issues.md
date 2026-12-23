@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # CTT (Compliance Test Tool) failing test cases
 
 This file lists the test cases of CTT 1.05.06 (scripts 1.05.513) that fail, warn or skip against the OPC
@@ -189,6 +192,14 @@ procedure for running the CTT is in [ctt-testing.md](ctt-testing.md).
   values were not recorded. Related: [11274](https://mantis.opcfoundation.org/view.php?id=11274). The server
   interpolates non-numeric values stepped whatever the Stepped property says (a String bound between "23" and
   "24" is "23").
+- **C67. PercentDataGood 90 / PercentDataBad 10 (withdrawn, server defect).** `009.js` of the Aggregate CUs (test
+  suite 3335, TreatUncertainAsBad = True) failed for Average, Count, DurationInStateZero/NonZero, Minimum2, Maximum2,
+  MinimumActualTime2, MaximumActualTime2, NumberOfTransitions, Range2, TimeAverage2 and Total2: the CTT expects
+  `UncertainDataSubNormal`, the server returned Bad. The CTT is right. Part 13 §4.2.1.2 uses only the
+  PercentDataGood calculation if PercentDataGood = 100 - PercentDataBad, so an interval below 90 % Good is Uncertain
+  although §5.4.3.2.1 alone makes it Bad. Annex A agrees (TimeAverage2, Historian3, 50/50: 60 % Bad is
+  `UncertainDataSubNormal`), and [11466](https://mantis.opcfoundation.org/view.php?id=11466) was closed as no change
+  required. The server now follows §4.2.1.2; an interval without any Good data stays Bad.
 
 ## Spec questions
 
@@ -324,7 +335,12 @@ Tests skipped because of reference server sample-data gaps or missing CTT projec
   channels without a Session idle for about 51 s. The server closes such channels after `ChannelLifetime`
   (default 30 s); `Ctt.ReferenceServer.Config.xml` sets 120000, and both pass (`005.js` keeps the C50 warning).
 - **Security coverage.**
-  - 50 of the 53 Security General CUs contain only *Not Implemented* test cases.
+  - 50 of the 53 Security General CUs contain only *Not Implemented* test cases (`notImplementedMessageBox`
+    stubs in scripts 1.05.513; no project setting enables them). The Server test suite cases behind them are
+    covered by NUnit tests tagged `[Property("Compliance", ...)]`.
+  - Security Aes128-Sha256-RsaOaep and Aes256-Sha256-RsaPss need Aes endpoints (`initialize.js` skips
+    otherwise); `Ctt.ReferenceServer.Config.xml` offers both with Sign and SignAndEncrypt. Basic 128Rsa15 and
+    Basic 256 skip on purpose: the deprecated policies stay disabled (Security Policy Required 003).
   - Certificate Validation `004.js` skips because the CTT cannot send an empty client certificate.
   - `049.js`/`050.js` need the deprecated Basic128Rsa15 policy.
   - Security User Anonymous `003.js` needs a secure endpoint without Anonymous.

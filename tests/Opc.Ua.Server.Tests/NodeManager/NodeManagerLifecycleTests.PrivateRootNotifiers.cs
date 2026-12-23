@@ -81,7 +81,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     BrowseName = new QualifiedName("PublishedLateRoot", candidate.NamespaceIndexes[0]),
                     EventNotifier = EventNotifiers.SubscribeToEvents
                 };
-                await candidate.AddPredefinedNodeAsync(lateRoot, timeout.Token).ConfigureAwait(false);
+                await candidate.AddressSpace.AddNodeAsync(lateRoot, timeout.Token).ConfigureAwait(false);
                 Assert.That(master.IsPublishedNodeManager(registered), Is.False);
                 Assert.That(master.IsPublishedNodeManager(alternate), Is.False);
 
@@ -163,8 +163,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             LifecycleResult result = await prepared.CommitAsync(async cancellationToken =>
             {
-                bool deleted = await candidate.DeleteNodeAsync(
-                    candidate.SystemContext, rootId, emitModelChange: false, cancellationToken).ConfigureAwait(false);
+                bool deleted = await candidate.AddressSpace.RemoveNodeAsync(
+                    rootId,
+                    new RemoveNodeOptions { EmitModelChange = false },
+                    cancellationToken).ConfigureAwait(false);
                 Assert.That(deleted, Is.True);
                 Assert.That(HasServerNotifierReference(rootId), Is.False);
             }, timeout.Token).ConfigureAwait(false);
@@ -362,24 +364,29 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// <summary>
             /// Creates and registers the test root notifier.
             /// </summary>
-            /// <param name="externalReferences">References contributed by this manager.</param>
-            /// <param name="cancellationToken">Cancels address-space creation.</param>
-            public override async ValueTask CreateAddressSpaceAsync(
-                IDictionary<NodeId, IList<IReference>> externalReferences,
-                CancellationToken cancellationToken = default)
+            /// <param name="definition">The address space definition.</param>
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
             {
-                var root = new BaseObjectState(null)
+                base.DefineAddressSpace(definition);
+                definition.Configure(async (activation, cancellationToken) =>
                 {
-                    NodeId = RootNotifierId,
-                    BrowseName = new QualifiedName("RootNotifier", NamespaceIndexes[0]),
-                    EventNotifier = EventNotifiers.SubscribeToEvents
-                };
-                await AddPredefinedNodeAsync(root, cancellationToken).ConfigureAwait(false);
-                await AddRootNotifierAsync(root, cancellationToken).ConfigureAwait(false);
-                ServerReferenceExistsAfterCreation = Server.ServerObject!.ReferenceExists(
-                    ReferenceTypeIds.HasNotifier,
-                    false,
-                    RootNotifierId);
+                    var root = new BaseObjectState(null)
+                    {
+                        NodeId = RootNotifierId,
+                        BrowseName = new QualifiedName("RootNotifier", NamespaceIndexes[0]),
+                        EventNotifier = EventNotifiers.SubscribeToEvents
+                    };
+                    await activation.Editor.AddNodeAsync(root, cancellationToken).ConfigureAwait(false);
+                    await AddRootNotifierAsync(root, cancellationToken).ConfigureAwait(false);
+                });
+                definition.OnActivated((_, _) =>
+                {
+                    ServerReferenceExistsAfterCreation = Server.ServerObject!.ReferenceExists(
+                        ReferenceTypeIds.HasNotifier,
+                        false,
+                        RootNotifierId);
+                    return default;
+                });
             }
 
             /// <summary>

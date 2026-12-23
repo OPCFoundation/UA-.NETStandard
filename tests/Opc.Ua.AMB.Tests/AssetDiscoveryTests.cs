@@ -229,7 +229,7 @@ namespace Opc.Ua.AMB.Tests
                         own.BrowseName = new QualifiedName("AssetId", di);
                         own.NodeId = setup.Manager.New(context, own);
                         own.WrappedValue = Variant.From("PRESS-A");
-                        setup.Manager.AddNode(own);
+                        setup.Manager.AddressSpace.AddNode(own);
                         assetId = own;
                         await setup.Assets.RegisterAssetAsync(machine, null, setup.CancellationToken)
                             .ConfigureAwait(false);

@@ -77,7 +77,8 @@ namespace Opc.Ua.Server
         /// <c>Good</c> on success;
         /// <c>Bad_NodeIdUnknown</c> if the role is unknown;
         /// <c>Bad_RequestNotAllowed</c> if the role is reserved;
-        /// <c>Bad_InvalidArgument</c> if the URI is empty;
+        /// <c>Bad_InvalidArgument</c> if the URI is empty or not a well-formed
+        /// absolute URI;
         /// <c>Bad_AlreadyExists</c> if the URI is already assigned.
         /// </returns>
         ServiceResult AddApplication(NodeId roleId, string applicationUri);
@@ -102,7 +103,8 @@ namespace Opc.Ua.Server
         /// <c>Bad_NodeIdUnknown</c> if the role is unknown;
         /// <c>Bad_RequestNotAllowed</c> if the role is reserved;
         /// <c>Bad_InvalidArgument</c> if the endpoint is null or every field has
-        /// its default value;
+        /// its default value, or if the EndpointUrl is set but is not a
+        /// well-formed endpoint URL;
         /// <c>Bad_AlreadyExists</c> if an equivalent endpoint already exists.
         /// </returns>
         ServiceResult AddEndpoint(NodeId roleId, EndpointType endpoint);

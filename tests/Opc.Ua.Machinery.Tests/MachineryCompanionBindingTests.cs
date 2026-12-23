@@ -45,13 +45,13 @@ namespace Opc.Ua.Machinery.Tests
                 .WithRegistrationBinding((_, _, _) => new ValueTask<IAsyncDisposable>(second.Object))
                 .BuildAsync();
 
-            Assert.That(await fixture.Manager.DeleteNodeAsync(fixture.Manager.SystemContext, firstMachine.NodeId),
+            Assert.That(await fixture.Manager.AddressSpace.RemoveNodeAsync(firstMachine.NodeId),
                 Is.True);
 
             first.Verify(value => value.DisposeAsync(), Times.Once);
             second.Verify(value => value.DisposeAsync(), Times.Never);
             Assert.That(fixture.Manager.FindPredefinedNode(secondMachine.NodeId), Is.SameAs(secondMachine.State));
-            Assert.That(await fixture.Manager.DeleteNodeAsync(fixture.Manager.SystemContext, secondMachine.NodeId),
+            Assert.That(await fixture.Manager.AddressSpace.RemoveNodeAsync(secondMachine.NodeId),
                 Is.True);
             second.Verify(value => value.DisposeAsync(), Times.Once);
         }
@@ -76,7 +76,7 @@ namespace Opc.Ua.Machinery.Tests
                 .BuildAsync();
 
             InvalidOperationException error = (await Assert.ThrowsAsync<InvalidOperationException>(
-                async () => await fixture.Manager.DeleteNodeAsync(fixture.Manager.SystemContext, machine.NodeId)))!;
+                async () => await fixture.Manager.AddressSpace.RemoveNodeAsync(machine.NodeId)))!;
 
             Assert.That(error.Message, Is.EqualTo("owned cleanup failed"));
             first.Verify(value => value.DisposeAsync(), Times.Once);
@@ -537,7 +537,7 @@ namespace Opc.Ua.Machinery.Tests
                 SuperTypeId = readyBase,
                 IsAbstract = true
             };
-            await fixture.Manager.AddPredefinedNodeAsync(intermediate);
+            await fixture.Manager.AddressSpace.AddNodeAsync(intermediate);
             fixture.Manager.Server.TypeTree.AddSubtype(intermediate.NodeId, readyBase);
             ResultManagementState? management = null;
             IMachineHandle<BaseObjectState> machine = await context

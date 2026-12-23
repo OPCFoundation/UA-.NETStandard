@@ -1034,8 +1034,20 @@ URIs, control characters, alternate streams, reserved DOS device names, and
 ambiguous dot/space components are rejected with `BadInvalidArgument` before
 filesystem access, including offline requests. The store independently checks
 paths before registration and pruning; unsafe entries loaded or seeded into the
-store are pruned without probing their paths. The built-in store is in-memory;
-there is no registration persistence loader.
+store are pruned without probing their paths.
+
+Registrations with an existing semaphore file survive an LDS restart (OPC UA
+Part 4 §7.31): the store saves them to a JSON file, restores them at start, and
+drops those whose semaphore file is gone. The hosted LDS keeps the file at
+`LdsServerOptions.RegistrationStorePath`, by default `registrations.json` in the
+PKI root. Without hosting, pass a `RegisteredServerStore` created with a
+persistence path to the `LdsServer` constructor; `new LdsServer(telemetry)` alone
+uses an in-memory store. All other registrations are never saved.
+
+`RegisterServer2` answers an invalid `MdnsDiscoveryConfiguration` with
+`BadInvalidArgument` in `configurationResults` and does not apply it, while the
+registration itself succeeds: the `mdnsServerName` must be shorter than 64 UTF-8
+bytes, and the capability `NA` cannot be combined with others.
 
 Ordinary existing local semaphore files retain their liveness behavior: a missing
 file removes the registration. The filesystem can be injected through
@@ -1051,6 +1063,7 @@ through a non-loopback interface must reconnect through loopback to use semaphor
 | RegisterServer | ✅ | `LdsServer.RegisterServerAsync` | `LocalDiscoveryTests.cs` |
 | RegisterServer2 | ✅ | `LdsServer.RegisterServer2Async` | `LocalDiscoveryTests.cs` |
 | Local semaphore path and peer validation | ✅ | `LdsServer.ValidateRegistration`, `RegisteredServerStore` | `RegistrationValidationTests.cs`, `SemaphorePathTests.cs` |
+| Semaphore registrations kept across a restart | ✅ | `RegisteredServerStore` | `SemaphorePersistenceTests.cs` |
 | FindServersOnNetwork | ✅ | `LdsServer.FindServersOnNetworkAsync` | `LocalDiscoveryTests.cs`, `LdsServerStaticTests.cs` |
 | LDS-ME capability | ✅ | `ComputeServerCapabilities` | `ServerCapabilitiesTests.cs`, `ServerCapabilityTests.cs` |
 | mDNS _opcua-tcp._tcp | ✅ | `MulticastDiscovery.OpcUaServiceType` | `LdsServerStaticTests.cs` |

@@ -46,11 +46,38 @@ namespace Opc.Ua.Server
         public MonitoringFilter? Filter { get; private set; }
 
         /// <summary>
-        /// Checks whether the active calculator's interval has ended.
+        /// The calculator of the active filter.
         /// </summary>
+        internal IAggregateCalculator? Calculator => m_calculator;
+
+        /// <summary>
+        /// Checks whether the active calculator's interval has ended long enough ago to be
+        /// published as a partial interval.
+        /// </summary>
+        /// <remarks>
+        /// The bounding value at the end of an interval is the first raw value after it, so it
+        /// arrives after the interval ends. Part 13 §4.3.2 lets the server wait, normally no more
+        /// than one processing interval, before it calculates an interval without its late bound
+        /// (with the Partial bit). The handler waits one processing interval: an interval whose
+        /// late bound arrives within it is published complete, by <see cref="TryQueueValue"/>,
+        /// and has the value a HistoryReadProcessed of the same data returns.
+        /// </remarks>
         internal bool HasEndTimePassed(DateTime utcNow)
         {
-            return m_calculator?.HasEndTimePassed(utcNow) == true;
+            return m_calculator?.HasEndTimePassed(GetPartialCutoff(utcNow)) == true;
+        }
+
+        /// <summary>
+        /// The latest interval end that may be published as partial at the given time.
+        /// </summary>
+        private DateTimeUtc GetPartialCutoff(DateTime utcNow)
+        {
+            double wait = Filter is ServerAggregateFilter filter &&
+                filter.ProcessingInterval.IsFinite() &&
+                filter.ProcessingInterval > 0
+                ? filter.ProcessingInterval
+                : 0;
+            return ((DateTimeUtc)utcNow).SubtractMilliseconds(wait);
         }
 
         /// <summary>
@@ -232,7 +259,8 @@ namespace Opc.Ua.Server
                     }
 
                     // Timestamp/key identities cover archived samples; unkeyed values require full equality.
-                    bool alreadyRepresented = ServiceResult.IsGood(pending.Error) &&
+                    bool alreadyRepresented =
+                        (ServiceResult.IsGood(pending.Error) || IsBadSample(pending.Value, pending.Error)) &&
                         (TryGetInitialValueKey(value, out HistoricalValueKey key)
                             ? initialValueKeys?.Contains(key) == true
                             : initialValuesWithoutSourceTimestamp?.Exists(candidate => candidate.Equals(value)) == true);
@@ -247,11 +275,12 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Publishes completed aggregates and an available partial interval when the calculator is ready.
+        /// Publishes completed aggregates and an available partial interval once the late bound
+        /// of the current interval has not arrived within one processing interval of its end.
         /// </summary>
         internal void Publish(DateTime utcNow)
         {
-            if (m_calculator == null || !m_calculator.HasEndTimePassed(utcNow))
+            if (m_calculator == null || !m_calculator.HasEndTimePassed(GetPartialCutoff(utcNow)))
             {
                 return;
             }
@@ -316,6 +345,51 @@ namespace Opc.Ua.Server
                 existing.StartTime == filter.StartTime &&
                 existing.Stepped == filter.Stepped &&
                 existing.AggregateConfiguration.IsEqual(filter.AggregateConfiguration);
+        }
+
+        /// <summary>
+        /// Returns true if a Bad error is the StatusCode of a sampled value, which the calculator
+        /// counts as data (Part 13 §3.1.7), rather than a sampling error, which is reported as it is.
+        /// </summary>
+        /// <remarks>
+        /// A sampled value has a SourceTimestamp, and its StatusCode is the error. The error of a
+        /// read that failed says so (<see cref="ServiceResult.IsFailedRead"/>), also when the source
+        /// reported a SourceTimestamp with it. For a node manager that queues its own errors, a Read
+        /// operation level result (Part 4 §5.11.2.4 Table 49: unknown node, access denied, index
+        /// range or data encoding failures) is a sampling error as well.
+        /// </remarks>
+        internal static bool IsBadSample(in DataValue value, ServiceResult? error)
+        {
+            if (error == null ||
+                error.IsFailedRead ||
+                value.IsNull ||
+                value.SourceTimestamp == DateTimeUtc.MinValue ||
+                !StatusCode.IsBad(value.StatusCode) ||
+                !StatusCode.IsBad(error.StatusCode))
+            {
+                return false;
+            }
+
+            uint codeBits = error.StatusCode.CodeBits;
+            return value.StatusCode.CodeBits == codeBits && !IsReadOperationError(codeBits);
+        }
+
+        /// <summary>
+        /// Returns true for the operation level result codes of a Read (Part 4 Table 49).
+        /// </summary>
+        private static bool IsReadOperationError(uint codeBits)
+        {
+            return codeBits == StatusCodes.BadNodeIdInvalid.CodeBits ||
+                codeBits == StatusCodes.BadNodeIdUnknown.CodeBits ||
+                codeBits == StatusCodes.BadAttributeIdInvalid.CodeBits ||
+                codeBits == StatusCodes.BadIndexRangeInvalid.CodeBits ||
+                codeBits == StatusCodes.BadIndexRangeNoData.CodeBits ||
+                codeBits == StatusCodes.BadIndexRangeDataMismatch.CodeBits ||
+                codeBits == StatusCodes.BadDataEncodingInvalid.CodeBits ||
+                codeBits == StatusCodes.BadDataEncodingUnsupported.CodeBits ||
+                codeBits == StatusCodes.BadNotReadable.CodeBits ||
+                codeBits == StatusCodes.BadUserAccessDenied.CodeBits ||
+                codeBits == StatusCodes.BadSecurityModeInsufficient.CodeBits;
         }
 
         private bool TryGetInitialValueKey(in DataValue value, out HistoricalValueKey key)

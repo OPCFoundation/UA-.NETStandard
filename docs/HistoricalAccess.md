@@ -808,10 +808,11 @@ completion, release, eviction, cancellation, or Session teardown. A caller that
 keeps the disposed state can still retain its provider and source node. See
 [NodeManager continuation points](NodeManagers.md#continuation-points).
 
-The generic `IContinuationPointStore` mirrors continuation identity and, for
-Browse, request parameters, but does not reconstruct a NodeManager's cursor.
-A standby that only has that record returns `BadContinuationPointInvalid`,
-and the client starts a new `HistoryRead`.
+HistoryRead continuation points are persisted only by an
+`IHistoryContinuationPointStore`. The generic `IContinuationPointStore` mirrors
+Browse continuation points only. Without a history store, a standby does not
+know the identifier, returns `BadContinuationPointInvalid`, and the client
+starts a new `HistoryRead`.
 
 When an `IHistoryContinuationPointStore` is configured, the historian codec
 can restore a portable history record on a standby. It requires a matching
@@ -876,10 +877,10 @@ for per-value failures**. Validate inputs and surface the per-value outcome:
 | `InsertAsync` | `Good` / `GoodEntryInserted` | `BadEntryExists` when the source timestamp is already present. |
 | `ReplaceAsync` | `Good` / `GoodEntryReplaced` | `BadNoEntryExists` when no entry exists at the timestamp. |
 | `UpdateAsync` (upsert) | `GoodEntryInserted` or `GoodEntryReplaced` | n/a (insert if absent, replace if present). |
-| `DeleteRawAsync` | `Good` for the whole range | `BadInvalidArgument` etc. for malformed ranges; do not fail per-sample. Returns a single `StatusCode`, not a list. |
+| `DeleteRawAsync` | `Good` for the whole range | `BadNoData` when the range holds no matching raw or modified entry; `BadInvalidArgument` etc. for malformed ranges; do not fail per-sample. Returns a single `StatusCode`, not a list. |
 | `DeleteAtTimeAsync` | `Good` per timestamp | Deletes every raw or structured entry at that source timestamp, including each composite uniqueness key. Returns `BadNoEntryExists` when the exact timestamp has nothing to delete. |
 | Annotation variants | Same patterns, keyed by `AnnotationTime`. | Same status codes. |
-| Event variants | Same patterns, keyed by `EventId`. | `BadNoEntryExists` / `BadEntryExists`. |
+| Event variants | Same patterns, keyed by `EventId`. | `BadNoEntryExists` / `BadEntryExists`. When a delete matches no event, the dispatcher reports `BadNoData` for the node. |
 
 **`SourceTimestamp` uniqueness rule**: a historizing variable has at most one live value per source timestamp. Explicit
 `HistoryUpdate` Insert operations log the inserted value as an `INSERT` modified-history entry, and Update operations

@@ -4245,12 +4245,14 @@ namespace Opc.Ua.Server.Tests.Network
             : AsyncCustomNodeManager(server, configuration, "urn:network:startup-probe")
         {
             /// <inheritdoc/>
-            public override async ValueTask CreateAddressSpaceAsync(
-                IDictionary<NodeId, IList<IReference>> externalReferences,
-                CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
             {
-                await base.CreateAddressSpaceAsync(externalReferences, cancellationToken).ConfigureAwait(false);
-                inspect(externalReferences);
+                base.DefineAddressSpace(definition);
+                definition.Configure((activation, _) =>
+                {
+                    inspect(activation.ExternalReferences);
+                    return default;
+                });
             }
         }
 

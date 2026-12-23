@@ -72,6 +72,22 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken);
 
         /// <summary>
+        /// Removes one reference between nodes that stay from every in-memory source owner
+        /// and forgets its contribution.
+        /// </summary>
+        /// <param name="owner">The manager that removes the reference.</param>
+        /// <param name="reference">The reference.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>
+        /// Whether a source held the reference, or null when the owner is not published or a
+        /// source requires the opaque-owner path.
+        /// </returns>
+        ValueTask<bool?> TryRemoveManagedNodeReferenceAsync(
+            AsyncCustomNodeManager owner,
+            LocalReference reference,
+            CancellationToken cancellationToken);
+
+        /// <summary>
         /// Removes references a managed node contributed to other managers.
         /// </summary>
         /// <param name="owner">The manager that removes the references.</param>

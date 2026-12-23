@@ -1092,11 +1092,44 @@ in full:
 - Discovery NetworkMessages
   ([§7.2.4.7](https://reference.opcfoundation.org/specs/OPC-10000-14/v1.05.06/7.2.4.7)) —
   Request / Response / DataSetMessage variants.
-- **Chunking** ([§7.2.4.6](https://reference.opcfoundation.org/specs/OPC-10000-14/v1.05.06/7.2.4.6))
-  splits NetworkMessages whose encoded length exceeds the
-  configured `MaxNetworkMessageSize` into ChunkData /
-  ChunkData-Final fragments at the byte level; the receive side
-  reassembles via `UadpReassembler`.
+- **Chunking** ([§7.2.4.6](https://reference.opcfoundation.org/specs/OPC-10000-14/v1.05.06/7.2.4.6)):
+  a NetworkMessage whose encoded length exceeds the
+  `MaxNetworkMessageSize` of the WriterGroup is first split into
+  successive NetworkMessages that each hold as many of its
+  DataSetMessages as fit. Only a DataSetMessage that does not fit a
+  NetworkMessage on its own is cut into ChunkData fragments at the
+  byte level, and each such DataSetMessage is encoded and chunked
+  separately. A batch without a PayloadHeader (such as
+  UADP-Periodic-Fixed) is always sent as chunks when it is too large,
+  because its DataSetMessages are identified by position and only a
+  chunk carries the DataSetWriterId. The receive side reassembles the
+  fragments via `UadpReassembler`. Every chunk NetworkMessage carries the
+  PayloadHeader with the DataSetWriterId of its DataSetMessage
+  (Table 158). This holds also for WriterGroups configured without a
+  PayloadHeader, such as UADP-Periodic-Fixed. Chunks keep the broker
+  topic of the NetworkMessage.
+- **DataSetOrdering**
+  ([§6.3.1.1.3](https://reference.opcfoundation.org/specs/OPC-10000-14/v1.05.06/6.3.1.1.3))
+  of `UadpWriterGroupMessageDataType`:
+  - `AscendingWriterId` orders the DataSetMessages of a cycle by
+    DataSetWriterId. It sends one NetworkMessage per
+    `NetworkMessageNumber` configured on the writers. Writers without
+    a number (0) follow in NetworkMessages filled up to the size
+    limit.
+  - `AscendingWriterIdSingle` sends one NetworkMessage per
+    DataSetMessage.
+  - `Undefined` keeps the writer order.
+  - The DataSetClassId only has to match across the writers of one
+    NetworkMessage.
+- **NetworkMessageNumber**
+  ([§6.3.1.3.4](https://reference.opcfoundation.org/specs/OPC-10000-14/v1.05.06/6.3.1.3.4))
+  starts at 1 in every PublishingInterval and stays unique within it.
+  The split and chunk NetworkMessages take the next free numbers, and
+  a configured number is used while it is still free.
+  A group that sends the field can send 65535 NetworkMessages, chunks
+  included, per PublishingInterval; the DataSetMessages beyond that are
+  not sent and the publish error is logged, because a repeated number
+  would be ambiguous.
 - **RawData padding**
   ([§7.2.4.5.11](https://reference.opcfoundation.org/specs/OPC-10000-14/v1.05.06/7.2.4.5.11))
   pads strings, byte-strings, XML elements and arrays to the

@@ -129,38 +129,22 @@ namespace Opc.Ua.Robotics.Server
         }
 
         /// <inheritdoc/>
-        protected override async ValueTask AddPredefinedNodeAsync(
-            ISystemContext context,
-            NodeState node,
-            PredefinedNodeRegistration registration,
-            CancellationToken cancellationToken = default)
+        protected override void OnPredefinedNodeAdded(ISystemContext context, NodeState node)
         {
-            try
-            {
-                await base.AddPredefinedNodeAsync(context, node, registration, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            finally
-            {
-                if (!node.NodeId.IsNull &&
-                    ReferenceEquals(FindPredefinedNode(node.NodeId), node))
-                {
-                    m_buildCoordinator.ReleaseNodeId(node.NodeId, node);
-                }
-            }
+            base.OnPredefinedNodeAdded(context, node);
+            // The node is indexed: its reserved NodeId is no longer needed.
+            m_buildCoordinator.ReleaseNodeId(node.NodeId, node);
         }
 
         /// <inheritdoc/>
-        protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-            ISystemContext context,
-            CancellationToken cancellationToken = default)
+        protected override NodeStateCollection CreatePredefinedNodes(ISystemContext context)
         {
             var nodes = new NodeStateCollection();
             for (int ii = 0; ii < m_providers.Count; ii++)
             {
                 m_providers[ii].AddPredefinedNodes(nodes, context);
             }
-            return new ValueTask<NodeStateCollection>(nodes);
+            return nodes;
         }
 
         /// <inheritdoc/>

@@ -179,73 +179,43 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                     @"(?s):\s*global::Opc\.Ua\.Server\.Fluent\.FluentNodeManagerBase"));
             Assert.That(mgr, Does.Match(@"public\s+partial\s+class\s+\w+NodeManager"));
 
-            // Node-manager lifecycle members emitted by the generated partial.
-            Assert.That(mgr, Does.Contain("LoadPredefinedNodesAsync"));
-            Assert.That(mgr, Does.Contain("CreateAddressSpaceAsync"));
-            Assert.That(mgr, Does.Contain("OnPredefinedNodeAdded"));
-            Assert.That(mgr, Does.Contain("RemovePredefinedNodeAsync"));
+            // The generated partial only describes the address space; the
+            // activation pipeline (load, configure, authored nodes, external
+            // references, seal) is owned by AsyncCustomNodeManager and
+            // FluentNodeManagerBase.
+            Assert.That(mgr, Does.Contain("protected override void DefineAddressSpace("));
+            Assert.That(mgr, Does.Contain("partial void Define(global::Opc.Ua.Server.AddressSpaceDefinitionBuilder definition);"));
+            Assert.That(mgr, Does.Not.Contain("LoadPredefinedNodesAsync"));
+            Assert.That(mgr, Does.Not.Contain("CreateAddressSpaceAsync"));
+            Assert.That(mgr, Does.Not.Contain("OnPredefinedNodeAdded"));
+            Assert.That(mgr, Does.Not.Contain("RemovePredefinedNodeAsync"));
+            Assert.That(mgr, Does.Not.Contain("GetIndexOrAppend"),
+                "Namespaces are registered once, by the activation");
             Assert.That(
                 mgr,
                 Does.Not.Contain("OnMonitoredItemCreated"),
                 "Monitored-item lifecycle forwarding is owned by FluentNodeManagerBase");
 
-            // The user code-behind hook + the runtime builder type.
+            // The user code-behind hooks.
             Assert.That(mgr, Does.Contain("partial void Configure("));
-            Assert.That(mgr, Does.Contain("global::Opc.Ua.Server.Fluent.NodeManagerBuilder"));
             Assert.That(mgr, Does.Contain("global::Opc.Ua.Server.Fluent.INodeManagerBuilder"));
 
-            // The ConfigureAsync/Configure/RegisterAuthoredNodes/
-            // CompleteConfigure/SealConfiguration sequence inside
-            // CreateAddressSpace is part of the contract and is exercised by
-            // the hybrid integration test. ConfigureAsync is the awaitable
-            // wiring seam and runs first so the nodes it materialises exist
-            // before the synchronous Configure partial(s) wire callbacks
-            // against them. CompleteConfigureAsync re-runs the
-            // reverse-reference pass so configure-created nodes publish
-            // references to nodes owned by other managers (issue #4329).
-            // SealConfigurationAsync then seals, replays NotifyNodeAdded, and
-            // only then completes the registrations Configure could not await
-            // (root notifiers) and starts the simulations — so the replay
-            // cannot author nodes and no simulated value change precedes the
-            // OnNodeAdded handler of its own node.
-            int idxConfigureAsync = mgr.IndexOf(
-                "await ConfigureAsync(__m_builder, cancellationToken)",
-                StringComparison.Ordinal);
-            int idxConfigure = mgr.IndexOf("Configure(__m_builder)", StringComparison.Ordinal);
-            int idxRegister = mgr.IndexOf(
-                "await RegisterAuthoredNodesAsync(__m_builder, cancellationToken)",
-                StringComparison.Ordinal);
-            int idxBase = mgr.IndexOf(
-                "await LoadPredefinedNodesAsync(SystemContext, externalReferences, cancellationToken)",
-                StringComparison.Ordinal);
-            Assert.That(idxConfigureAsync, Is.GreaterThan(idxBase),
-                "ConfigureAsync must run after the predefined nodes are loaded");
-            Assert.That(idxConfigure, Is.GreaterThan(idxConfigureAsync),
-                "Configure must run after ConfigureAsync");
-            int idxComplete = mgr.IndexOf(
-                "await CompleteConfigureAsync(externalReferences, cancellationToken)",
-                StringComparison.Ordinal);
-            int idxSeal = mgr.IndexOf(
-                "await SealConfigurationAsync(__m_builder, cancellationToken)",
-                StringComparison.Ordinal);
-            Assert.That(idxConfigureAsync, Is.GreaterThan(0),
-                "ConfigureAsync call must be emitted");
-            Assert.That(idxConfigure, Is.GreaterThan(idxConfigureAsync),
-                "Configure must run after ConfigureAsync");
-            Assert.That(idxRegister, Is.GreaterThan(idxConfigure),
-                "RegisterAuthoredNodesAsync must run after Configure");
-            Assert.That(idxComplete, Is.GreaterThan(idxRegister),
-                "CompleteConfigureAsync must run after RegisterAuthoredNodesAsync");
-            Assert.That(idxSeal, Is.GreaterThan(idxComplete),
-                "SealConfigurationAsync must run after CompleteConfigureAsync");
-            Assert.That(
-                mgr,
-                Does.Not.Contain("__m_builder.Seal()"),
-                "The replay must not run after a Seal() that already started the simulations");
-            Assert.That(
-                mgr,
-                Does.Not.Contain("SealConfiguration(__m_builder)"),
-                "Sealing must go through the awaited SealConfigurationAsync path");
+            // Inside DefineAddressSpace: the base definition first (its fluent
+            // ConfigureAsync step runs before the Configure partials), then the
+            // model's nodes, then the Configure partials as one fluent
+            // configure step, then the user's Define partial.
+            int idxBase = mgr.IndexOf("base.DefineAddressSpace(definition);", StringComparison.Ordinal);
+            int idxNodes = mgr.IndexOf("definition.AddNodes(", StringComparison.Ordinal);
+            int idxFluent = mgr.IndexOf("FluentAddressSpaceDefinitionExtensions.ConfigureFluent(", StringComparison.Ordinal);
+            int idxConfigure = mgr.IndexOf("Configure(__builder);", StringComparison.Ordinal);
+            int idxTyped = mgr.IndexOf("TypedBuilder(__builder));", StringComparison.Ordinal);
+            int idxDefine = mgr.IndexOf("Define(definition);", StringComparison.Ordinal);
+            Assert.That(idxBase, Is.GreaterThan(0), "The base definition must be included");
+            Assert.That(idxNodes, Is.GreaterThan(idxBase), "The model nodes follow the base definition");
+            Assert.That(idxFluent, Is.GreaterThan(idxNodes), "The Configure partials run as a fluent step");
+            Assert.That(idxConfigure, Is.GreaterThan(idxFluent));
+            Assert.That(idxTyped, Is.GreaterThan(idxConfigure), "The typed Configure runs after the plain one");
+            Assert.That(idxDefine, Is.GreaterThan(idxTyped), "The Define partial runs last");
         }
 
         [Test]
@@ -424,7 +394,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                 Does.Match(
                     @"global::TestModel\.TestModelExtensions\.AddTestModel\(\s*" +
                     @"new global::Opc\.Ua\.NodeStateCollection\(\),\s*context\)"),
-                "LoadPredefinedNodesAsync must invoke the model composer as a fully-qualified static method");
+                "DefineAddressSpace must invoke the model composer as a fully-qualified static method");
         }
 
         [Test]

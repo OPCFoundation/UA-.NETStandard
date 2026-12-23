@@ -121,22 +121,14 @@ namespace Alarms
         /// Does any initialization required before the address space can be used.
         /// </summary>
         /// <remarks>
-        /// The externalReferences is an out parameter that allows the node manager to link to nodes
-        /// in other node managers. For example, the 'Objects' node is managed by the server node manager (ServerNodeManager) and
-        /// should have a reference to the root folder node(s) exposed by this node manager.
+        /// The alarms folder carries an inverse Organizes reference to the Objects
+        /// folder; the activation publishes the forward reference on its owner.
         /// </remarks>
         /// <exception cref="InvalidOperationException">The Alarms.AlarmController type could not be found.</exception>
-        public override async ValueTask CreateAddressSpaceAsync(
-            IDictionary<NodeId, IList<IReference>> externalReferences,
-            CancellationToken cancellationToken = default)
+        protected override async ValueTask ConfigureAsync(
+            INodeManagerBuilder builder,
+            CancellationToken cancellationToken)
         {
-            if (!externalReferences.TryGetValue(
-                ObjectIds.ObjectsFolder,
-                out IList<IReference>? references))
-            {
-                externalReferences[ObjectIds.ObjectsFolder] = references = [];
-            }
-
             FolderState? alarmsFolder = null;
             MethodState? startMethod = null;
             MethodState? startBranchMethod = null;
@@ -159,11 +151,6 @@ namespace Alarms
                     ReferenceTypeIds.Organizes,
                     true,
                     ObjectIds.ObjectsFolder);
-                references.Add(
-                    new NodeStateReference(
-                        ReferenceTypeIds.Organizes,
-                        false,
-                        alarmsFolder.NodeId));
                 alarmsFolder.EventNotifier = EventNotifiers.SubscribeToEvents;
                 await AddRootNotifierAsync(alarmsFolder, cancellationToken).ConfigureAwait(false);
 
@@ -240,6 +227,23 @@ namespace Alarms
                     booleanAlarmController);
                 m_triggerMap.Add("Boolean", booleanSourceController);
 
+                // The value of the analog source changes at a constant rate, so the
+                // RateOfChange alarms have a source of their own.
+                const string rateTriggerName = "RateSource";
+                const string rateTriggerNodeName = alarmsNodeName + "." + rateTriggerName;
+                BaseDataVariableState rateTrigger = AlarmHelpers.CreateVariable(
+                    alarmsFolder,
+                    NamespaceIndex,
+                    rateTriggerNodeName,
+                    rateTriggerName,
+                    DataTypes.Double);
+                rateTrigger.Value = 0.0;
+                rateTrigger.OnWrite(OnWriteRateSourceAsync);
+                var rateSourceController = new SourceController(
+                    rateTrigger,
+                    new RateOfChangeAlarmController(rateTrigger, interval, false, Server.Telemetry));
+                m_triggerMap.Add("Rate", rateSourceController);
+
                 const string setpointSourceName = "SetpointSource";
                 const string setpointSourceNodeName =
                     alarmsNodeName +
@@ -250,6 +254,7 @@ namespace Alarms
                     NamespaceIndex,
                     setpointSourceNodeName,
                     setpointSourceName);
+                setpointSource.OnWrite(OnWriteSetpoint);
 
                 const string discrepancyTargetSourceName = AlarmDefines.DISCREPANCY_TARGET_NAME;
                 const string discrepancyTargetSourceNodeName =
@@ -363,14 +368,14 @@ namespace Alarms
                     GetSupportedAlarmConditionType(ref conditionTypeIndex),
                     alarmControllerType,
                     interval,
-                    setpointSource.NodeId,
+                    setpointSource,
                     optional: true);
                 m_alarms.Add(exclusiveDeviationAlarm.AlarmNodeName, exclusiveDeviationAlarm);
 
                 AlarmHolder exclusiveRateOfChangeAlarm = new ExclusiveRateOfChangeAlarmTypeHolder(
                     this,
-                    analogTrigger,
-                    analogSourceController,
+                    rateTrigger,
+                    rateSourceController,
                     intervalString,
                     GetSupportedAlarmConditionType(ref conditionTypeIndex),
                     alarmControllerType,
@@ -397,14 +402,14 @@ namespace Alarms
                     GetSupportedAlarmConditionType(ref conditionTypeIndex),
                     alarmControllerType,
                     interval,
-                    setpointSource.NodeId,
+                    setpointSource,
                     optional: true);
                 m_alarms.Add(nonExclusiveDeviationAlarm.AlarmNodeName, nonExclusiveDeviationAlarm);
 
                 AlarmHolder nonExclusiveRateOfChangeAlarm = new NonExclusiveRateOfChangeAlarmTypeHolder(
                     this,
-                    analogTrigger,
-                    analogSourceController,
+                    rateTrigger,
+                    rateSourceController,
                     intervalString,
                     GetSupportedAlarmConditionType(ref conditionTypeIndex),
                     alarmControllerType,
@@ -467,7 +472,7 @@ namespace Alarms
                         b,
                     [.. GetAlarmStates()]);
 
-                await AddPredefinedNodeAsync(alarmsFolder, cancellationToken).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(alarmsFolder, cancellationToken).ConfigureAwait(false);
 
                 // ownership transferred to predefined nodes
                 alarmsFolder = null;
@@ -488,19 +493,16 @@ namespace Alarms
             // activated none of its behaviors.
             //
             // The simulation timer is a resource with a lifetime, so it is attached as a
-            // manager-scoped behavior instead of being started by hand. Sealing activates
+            // manager-scoped behavior instead of being started by hand. The activation's seal activates
             // it, and the lease returned here is what stops it again — released in
             // reverse order with every other behavior when the address space is deleted,
             // rather than depending on Dispose remembering to.
-            NodeManagerBuilder builder = CreateFluentBuilder(NamespaceIndex);
             builder.Attach((_, _) =>
             {
                 StartTimer();
                 m_allowEntry = true;
                 return new ValueTask<IAsyncDisposable?>(new SimulationLease(this));
             });
-
-            await builder.SealAsync(cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -571,7 +573,8 @@ namespace Alarms
         /// <summary>
         /// Re-evaluates the suppression engine whenever the
         /// <c>MaintenanceMode</c> variable is written. Suppresses every
-        /// alarm in the analog group when MaintenanceMode is true.
+        /// alarm in the analog group when MaintenanceMode is true and
+        /// reports the change of every active alarm (Part 9 Table B.3).
         /// </summary>
         private ServiceResult OnMaintenanceModeWritten(
             NodeCallbackContext callContext,
@@ -582,8 +585,37 @@ namespace Alarms
             {
                 variable.Value = value;
             }
-            m_suppressionEngine?.Evaluate(SystemContext);
+
+            lock (m_alarmsLock)
+            {
+                var active = new List<(ConditionTypeHolder Holder, AlarmConditionState Alarm, bool Suppressed)>();
+                foreach (AlarmHolder holder in m_alarms.Values)
+                {
+                    if (holder is ConditionTypeHolder conditionHolder &&
+                        holder.Alarm is AlarmConditionState { ActiveState.Id.Value: true } alarm)
+                    {
+                        active.Add((conditionHolder, alarm, IsSuppressed(alarm)));
+                    }
+                }
+
+                m_suppressionEngine?.Evaluate(SystemContext);
+
+                foreach ((ConditionTypeHolder holder, AlarmConditionState alarm, bool suppressed) in active)
+                {
+                    if (IsSuppressed(alarm) != suppressed)
+                    {
+                        alarm.Message!.Value = LocalizedText.From(
+                            suppressed ? "The alarm is no longer suppressed" : "The alarm is suppressed");
+                        holder.ReportEvent();
+                    }
+                }
+            }
             return ServiceResult.Good;
+
+            static bool IsSuppressed(AlarmConditionState alarm)
+            {
+                return alarm.SuppressedState?.Id?.Value == true;
+            }
         }
 
         /// <summary>
@@ -609,13 +641,41 @@ namespace Alarms
             return folder;
         }
 
+        /// <summary>
+        /// Moves the setpoint of the Deviation alarms and evaluates them again.
+        /// </summary>
+        private ServiceResult OnWriteSetpoint(
+            NodeCallbackContext callContext,
+            BaseVariableState node,
+            ref Variant value)
+        {
+            if (!value.TryGetValue(out int setpoint))
+            {
+                return StatusCodes.BadTypeMismatch;
+            }
+
+            lock (m_alarmsLock)
+            {
+                node.Value = setpoint;
+                foreach (AlarmHolder holder in m_alarms.Values)
+                {
+                    if (holder is ExclusiveDeviationAlarmTypeHolder or NonExclusiveDeviationAlarmTypeHolder)
+                    {
+                        holder.Update(true);
+                    }
+                }
+            }
+
+            return ServiceResult.Good;
+        }
+
         private void DoSimulation(object? state)
         {
             if (m_allowEntry)
             {
                 m_allowEntry = false;
 
-                lock (m_alarms)
+                lock (m_alarmsLock)
                 {
                     m_success++;
                     try
@@ -635,7 +695,7 @@ namespace Alarms
                                 string identifier = reference.TargetId.ToString();
                                 if (m_alarms.TryGetValue(identifier, out AlarmHolder? holder))
                                 {
-                                    holder.Update(updated);
+                                    holder.Update(updated, controller.Source.Timestamp);
                                 }
                             }
                         }
@@ -681,7 +741,7 @@ namespace Alarms
                 m_logger.StartingAlarmGroup(GetUnitFromNodeId(node.NodeId));
             }
 
-            lock (m_alarms)
+            lock (m_alarmsLock)
             {
                 foreach (SourceController sourceController in sourceControllers.Values)
                 {
@@ -699,7 +759,7 @@ namespace Alarms
                             holder.SetBranching(false);
                             holder.Start(seconds);
                             bool updated = holder.Controller.Update(SystemContext);
-                            holder.Update(updated);
+                            holder.Update(updated, sourceController.Source.Timestamp);
                         }
                     }
                 }
@@ -735,7 +795,7 @@ namespace Alarms
                 m_logger.StartingBranchForAlarmGroup(GetUnitFromNodeId(node.NodeId));
             }
 
-            lock (m_alarms)
+            lock (m_alarmsLock)
             {
                 foreach (SourceController sourceController in sourceControllers.Values)
                 {
@@ -753,7 +813,7 @@ namespace Alarms
                             holder.SetBranching(true);
                             holder.Start(seconds);
                             bool updated = holder.Controller.Update(SystemContext);
-                            holder.Update(updated);
+                            holder.Update(updated, sourceController.Source.Timestamp);
                         }
                     }
                 }
@@ -772,7 +832,7 @@ namespace Alarms
                 m_logger.StoppingAlarmGroup(GetUnitFromNodeId(node.NodeId));
             }
 
-            lock (m_alarms)
+            lock (m_alarmsLock)
             {
                 foreach (SourceController sourceController in sourceControllers.Values)
                 {
@@ -815,7 +875,7 @@ namespace Alarms
 
             m_logger.ManualWrite(value, node.NodeId);
 
-            lock (m_alarms)
+            lock (m_alarmsLock)
             {
                 if (value.TryGetValue(out int intValue))
                 {
@@ -831,23 +891,67 @@ namespace Alarms
                 {
                     return StatusCodes.BadTypeMismatch;
                 }
-                IList<IReference> references = [];
-                sourceController.Source.GetReferences(
-                    SystemContext,
-                    references,
-                    ReferenceTypeIds.HasCondition,
-                    false);
-                foreach (IReference reference in references)
-                {
-                    string identifier = reference.TargetId.ToString();
-                    if (m_alarms.TryGetValue(identifier, out AlarmHolder? holder))
-                    {
-                        holder.Update(true);
-                    }
-                }
+                UpdateAlarms(sourceController);
             }
 
             return StatusCodes.Good;
+        }
+
+        /// <summary>
+        /// Passes a written value to the controller of the RateOfChange alarms. The controller publishes
+        /// it, so that the source timestamp is the time the rate is calculated with.
+        /// </summary>
+        private ValueTask<AttributeWriteResult> OnWriteRateSourceAsync(
+            NodeCallbackContext callContext,
+            BaseVariableState node,
+            ValueWriteRequest request)
+        {
+            SourceController? sourceController = GetSourceControllerFromNodeState(node, GetUnitAlarms(node));
+            if (sourceController?.Controller is not RateOfChangeAlarmController controller)
+            {
+                return new ValueTask<AttributeWriteResult>(StatusCodes.BadNodeIdUnknown);
+            }
+            if (!request.Value.TryGetValue(out double value))
+            {
+                return new ValueTask<AttributeWriteResult>(StatusCodes.BadTypeMismatch);
+            }
+            if (double.IsNaN(value) || double.IsInfinity(value))
+            {
+                // The rate of this and of all following samples would be undefined.
+                return new ValueTask<AttributeWriteResult>(StatusCodes.BadOutOfRange);
+            }
+
+            m_logger.ManualWrite(request.Value, node.NodeId);
+
+            lock (m_alarmsLock)
+            {
+                controller.AddManualSample(SystemContext, value, request.StatusCode);
+                UpdateAlarms(sourceController);
+            }
+
+            return new ValueTask<AttributeWriteResult>(
+                new AttributeWriteResult(ServiceResult.Good) { SuppressCacheUpdate = true });
+        }
+
+        /// <summary>
+        /// Evaluates the alarms of a source after a client wrote its value.
+        /// </summary>
+        private void UpdateAlarms(SourceController sourceController)
+        {
+            IList<IReference> references = [];
+            sourceController.Source.GetReferences(
+                SystemContext,
+                references,
+                ReferenceTypeIds.HasCondition,
+                false);
+            foreach (IReference reference in references)
+            {
+                string identifier = reference.TargetId.ToString();
+                if (m_alarms.TryGetValue(identifier, out AlarmHolder? holder))
+                {
+                    holder.Update(true);
+                }
+            }
         }
 
         private AlarmHolder? GetAlarmHolder(NodeId node)
@@ -1216,6 +1320,7 @@ namespace Alarms
 
         private readonly Dictionary<string, AlarmHolder> m_alarms = [];
         private readonly Dictionary<string, SourceController> m_triggerMap = [];
+        private readonly Lock m_alarmsLock = new();
         private bool m_allowEntry;
         private uint m_success;
         private uint m_missed;
