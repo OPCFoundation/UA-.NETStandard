@@ -61,8 +61,13 @@ namespace Opc.Ua.Gds.Server
             }
             if (state?.Imported == null ||
                 state.Rejected == null ||
-                state.Imported.Contains(null!) ||
-                state.Rejected.Contains(null!))
+                !state.Imported.TrueForAll(i =>
+                    !string.IsNullOrWhiteSpace(i?.ApplicationUri) &&
+                    !string.IsNullOrWhiteSpace(i!.DiscoveryServer) &&
+                    !string.IsNullOrWhiteSpace(i.RecordFingerprint)) ||
+                !state.Rejected.TrueForAll(r =>
+                    !string.IsNullOrWhiteSpace(r?.ApplicationUri) &&
+                    !string.IsNullOrWhiteSpace(r!.Fingerprint)))
             {
                 throw new InvalidDataException($"The LDS import state '{path}' is not complete.");
             }
@@ -105,7 +110,16 @@ namespace Opc.Ua.Gds.Server
             /// Whether an administrator approved the content. The GDS never
             /// connects to the DiscoveryUrls of a record nobody approved.
             /// </summary>
+            [JsonRequired]
             public bool Reviewed { get; set; }
+
+            /// <summary>
+            /// Whether an import without approval may not have finished to write
+            /// the record. Its content is then unknown and never counts as a
+            /// change by somebody else.
+            /// </summary>
+            [JsonRequired]
+            public bool Interrupted { get; set; }
 
             /// <summary>
             /// The <see cref="LdsRegistration.ComputeFingerprint(ApplicationRecordDataType)"/>

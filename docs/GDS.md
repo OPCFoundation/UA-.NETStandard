@@ -1138,7 +1138,7 @@ meantime, `ApproveAsync` throws `BadNotFound`.
 | A discovery server cannot be read | The servers it reported last are kept, and the other discovery servers are still read |
 | The GDS restarts | Records stay in the applications database and pending servers are found again. Without `StateStorePath` the GDS forgets which records it imported, so it no longer offers their changes, and it offers rejected servers again |
 | `StateStorePath` cannot be read, is empty or is incomplete | The GDS starts without the import and logs an error. It reads no AliasNames of a server until the server is registered or updated again. Repair the file and restart |
-| `StateStorePath` cannot be written | An error is logged and the save is repeated. Nothing is registered without approval in the meantime |
+| `StateStorePath` cannot be written | An error is logged and the save is repeated. Nothing is registered without approval in the meantime. If the GDS restarts before the save succeeds, it recognizes the changes of an administrator by the content of the record; to accept an `AutoApprove` record without changing it, call UpdateApplication again |
 
 ### Security
 

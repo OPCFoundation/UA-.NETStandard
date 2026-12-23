@@ -284,7 +284,7 @@ namespace Opc.Ua.Gds.Server
             lock (m_lock)
             {
                 ApplicationRecordDataType? record = m_database.GetApplication(applicationId);
-                return record == null || IsUnreviewed(record.ApplicationUri) ? null : record;
+                return record == null || IsUnreviewed(record) ? null : record;
             }
         }
 
@@ -484,8 +484,10 @@ namespace Opc.Ua.Gds.Server
                     await Task.Delay(m_pollingInterval, ct).ConfigureAwait(false);
                 }
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            catch (Exception ex) when (ex is not OutOfMemoryException && ct.IsCancellationRequested)
             {
+                // A refresh can also fail because the import has stopped or its
+                // connection was closed; the shutdown must go on.
             }
         }
 
@@ -554,9 +556,9 @@ namespace Opc.Ua.Gds.Server
         {
             lock (m_lock)
             {
-                return string.IsNullOrEmpty(applicationUri) || IsUnreviewed(applicationUri)
-                    ? null
-                    : FindRecord(applicationUri!);
+                ApplicationRecordDataType? record =
+                    string.IsNullOrEmpty(applicationUri) ? null : FindRecord(applicationUri!);
+                return record == null || IsUnreviewed(record) ? null : record;
             }
         }
 
@@ -564,13 +566,56 @@ namespace Opc.Ua.Gds.Server
         /// Whether the content of a record came from a LocalDiscoveryServer and
         /// nobody approved it, or this is unknown; called under the lock.
         /// </summary>
-        private bool IsUnreviewed(string? applicationUri)
+        /// <remarks>
+        /// Other content than the import wrote came from an administrator or the
+        /// device registrar, also if that could not be saved before a restart.
+        /// </remarks>
+        private bool IsUnreviewed(ApplicationRecordDataType record)
         {
             if (m_stateError != null)
             {
-                return applicationUri == null || !m_maintained.Contains(applicationUri);
+                return record.ApplicationUri == null || !m_maintained.Contains(record.ApplicationUri);
             }
-            return m_state.Imported.Exists(i => !i.Reviewed && i.ApplicationUri == applicationUri);
+            return m_state.Imported.Exists(i =>
+                !i.Reviewed &&
+                i.ApplicationUri == record.ApplicationUri &&
+                (i.Interrupted || HasImportedContent(i, record)));
+        }
+
+        /// <summary>
+        /// Whether a record has the content the import wrote, read the same way
+        /// as after the write; called under the lock.
+        /// </summary>
+        private bool HasImportedContent(
+            LdsImportState.ImportedRecord imported,
+            ApplicationRecordDataType record)
+        {
+            return imported.RecordFingerprint == LdsRegistration.ComputeFingerprint(
+                m_database.GetApplication(record.ApplicationId) ?? record);
+        }
+
+        /// <summary>
+        /// Drops the entries of records that were unregistered or changed by
+        /// somebody else; called under the lock.
+        /// </summary>
+        private bool ReconcileImported()
+        {
+            bool changed = false;
+            foreach (LdsImportState.ImportedRecord imported in m_state.Imported.ToArray())
+            {
+                ApplicationRecordDataType? record = FindRecord(imported.ApplicationUri);
+                if (record != null && HasImportedContent(imported, record))
+                {
+                    changed |= imported.Interrupted;
+                    imported.Interrupted = false;
+                }
+                else if (record == null || !imported.Interrupted)
+                {
+                    m_state.Imported.Remove(imported);
+                    changed = true;
+                }
+            }
+            return changed;
         }
 
         /// <summary>
@@ -659,7 +704,7 @@ namespace Opc.Ua.Gds.Server
                 }
             }
 
-            bool changed = m_state.Imported.RemoveAll(i => FindRecord(i.ApplicationUri) == null) > 0;
+            bool changed = ReconcileImported();
             changed |= UpdateRejections(sources);
             foreach (string applicationUri in affected)
             {
@@ -809,6 +854,7 @@ namespace Opc.Ua.Gds.Server
                 ApplicationUri = applicationUri,
                 DiscoveryServer = discoveryServer,
                 Reviewed = reviewed,
+                Interrupted = !reviewed,
                 RecordFingerprint = LdsRegistration.ComputeFingerprint(record)
             };
             SetImported(applicationUri, imported);
@@ -840,6 +886,7 @@ namespace Opc.Ua.Gds.Server
                 if (previous != null)
                 {
                     previous.Reviewed &= reviewed;
+                    previous.Interrupted = true;
                     SetImported(applicationUri, previous);
                 }
                 m_unsaved = true;
@@ -849,6 +896,7 @@ namespace Opc.Ua.Gds.Server
             // The database can store the content in another form.
             imported.RecordFingerprint = LdsRegistration.ComputeFingerprint(
                 m_database.GetApplication(record.ApplicationId) ?? record);
+            imported.Interrupted = false;
             m_logger.RegistrationImported(applicationUri, discoveryServer);
             return record;
         }
@@ -884,7 +932,7 @@ namespace Opc.Ua.Gds.Server
             LdsImportState.ImportedRecord? imported =
                 m_state.Imported.Find(i => i.ApplicationUri == record.ApplicationUri);
             return imported != null &&
-                imported.RecordFingerprint == LdsRegistration.ComputeFingerprint(record)
+                HasImportedContent(imported, record)
                     ? imported
                     : null;
         }

@@ -480,6 +480,14 @@ namespace Opc.Ua.Gds.Tests
         [TestCase("{}")]
         [TestCase("{\"Imported\":null,\"Rejected\":[]}")]
         [TestCase("{\"Imported\":[null],\"Rejected\":[]}")]
+        [TestCase("{\"Imported\":[{}],\"Rejected\":[]}")]
+        [TestCase("{\"Imported\":[{\"DiscoveryServer\":\"a\",\"Reviewed\":false,\"Interrupted\":false," +
+            "\"RecordFingerprint\":\"b\"}],\"Rejected\":[]}")]
+        [TestCase("{\"Imported\":[{\"ApplicationUri\":\"urn:a\",\"DiscoveryServer\":\"a\"," +
+            "\"Interrupted\":false,\"RecordFingerprint\":\"b\"}],\"Rejected\":[]}")]
+        [TestCase("{\"Imported\":[{\"ApplicationUri\":\"urn:a\",\"DiscoveryServer\":\"a\"," +
+            "\"Reviewed\":false,\"Interrupted\":false}],\"Rejected\":[]}")]
+        [TestCase("{\"Imported\":[],\"Rejected\":[{}]}")]
         public async Task UnreadableStateFileStopsOnlyTheImportAsync(string content)
         {
             Directory.CreateDirectory(m_directory);
@@ -639,12 +647,61 @@ namespace Opc.Ua.Gds.Tests
             UnblockStateFile();
 
             LdsRegistrationImporter restarted = CreateImporter(c => c.AutoApprove = true);
+            Assert.That(restarted.GetReviewedApplication(record.ApplicationId), Is.Not.Null);
             await restarted.RefreshAsync().ConfigureAwait(false);
 
             Assert.That(
                 m_database.FindApplications(AppUri).Single().DiscoveryUrls[0],
                 Is.EqualTo("opc.tcp://admin:4840"));
             Assert.That(restarted.PendingRegistrations.Count, Is.Zero);
+            Assert.That(restarted.GetReviewedApplication(record.ApplicationId), Is.Not.Null);
+            Assert.That(LdsImportState.Load(StatePath()).Imported, Is.Empty, "The handover is saved.");
+        }
+
+        /// <summary>
+        /// The GDS stopped while it changed a record without approval: the old
+        /// content must not look like the change of an administrator.
+        /// </summary>
+        [Test]
+        public async Task InterruptedImportIsNotTakenForAChangeByAnAdministratorAsync()
+        {
+            LdsRegistrationImporter importer = CreateImporter(c => c.AutoApprove = true);
+            m_reader.Set(LdsA, Server(AppUri, "ALIAS"));
+            await importer.RefreshAsync().ConfigureAwait(false);
+            NodeId id = m_database.FindApplications(AppUri).Single().ApplicationId;
+            var state = LdsImportState.Load(StatePath());
+            Assert.That(state.Imported.Single().Interrupted, Is.False);
+            state.Imported[0].Interrupted = true;
+            state.Imported[0].RecordFingerprint = "content that was not written";
+            state.Save(StatePath());
+
+            LdsRegistrationImporter restarted = CreateImporter(c => c.AutoApprove = true);
+            Assert.That(restarted.GetReviewedApplication(id), Is.Null);
+            await restarted.RefreshAsync().ConfigureAwait(false);
+            Assert.That(restarted.GetReviewedApplication(id), Is.Null);
+
+            ApplicationRecordDataType record = m_database.GetApplication(id)!;
+            LdsRegistrationImporter.Maintain(m_database, AppUri, () => m_database.UpdateApplication(record));
+            Assert.That(restarted.GetReviewedApplication(id), Is.Not.Null);
+        }
+
+        [Test]
+        public async Task UnapprovedRecordStaysUnreviewedAfterTheDatabaseIsReloadedAsync()
+        {
+            Directory.CreateDirectory(m_directory);
+            string databasePath = Path.Combine(m_directory, "gdsdb.json");
+            m_database = JsonApplicationsDatabase.Load(databasePath);
+            LdsRegistrationImporter importer = CreateImporter(c => c.AutoApprove = true);
+            m_reader.Set(LdsA, Server(AppUri), Server("urn:test:server2", "LDS"));
+            await importer.RefreshAsync().ConfigureAwait(false);
+
+            m_database = JsonApplicationsDatabase.Load(databasePath);
+            LdsRegistrationImporter restarted = CreateImporter(c => c.AutoApprove = true);
+            foreach (string applicationUri in Strings(AppUri, "urn:test:server2"))
+            {
+                NodeId id = m_database.FindApplications(applicationUri).Single().ApplicationId;
+                Assert.That(restarted.GetReviewedApplication(id), Is.Null, applicationUri);
+            }
         }
 
         [Test]
@@ -790,6 +847,29 @@ namespace Opc.Ua.Gds.Tests
             }
             await importer.StopAsync().ConfigureAwait(false);
             Assert.That(Single(importer).ApplicationUri, Is.EqualTo(AppUri));
+        }
+
+        [Test]
+        [CancelAfter(60_000)]
+        public async Task StopSucceedsWhenTheCanceledRefreshFailsAsync(CancellationToken ct)
+        {
+            LdsRegistrationImporter importer = CreateImporter();
+            var reading = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            m_reader.Set(LdsA, async token =>
+            {
+                reading.TrySetResult(true);
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+                throw new ServiceResultException(StatusCodes.BadInvalidState);
+            });
+            importer.Start(() => true);
+            await reading.Task.WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(async () => await importer.StopAsync().ConfigureAwait(false), Throws.Nothing);
         }
 
         [Test]
