@@ -160,30 +160,29 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         }
 
         /// <summary>
-        /// Verifies that both forms of the OPC UA namespace are the same value, but not a string with
-        /// that content, and that a value with a URI the context does not have is another one.
+        /// Verifies that both forms of the OPC UA namespace have the same text, but a string with that
+        /// content or an identifier that contains the URI of another namespace does not.
         /// </summary>
         [Test]
-        public void PortableValuesAreComparedIndependentOfTheirForm()
+        public void PortableTextIsEqualOnlyForEqualValues()
         {
             ServiceMessageContext context = ServiceMessageContext.CreateEmpty(
                 TelemetryExtensions.InternalOnly__TelemetryHook());
             ServiceMessageContext other = ServiceMessageContext.CreateEmpty(
                 TelemetryExtensions.InternalOnly__TelemetryHook());
             ushort index = other.NamespaceUris.GetIndexOrAppend("urn:device");
-            string byIndex = Text(new Variant(new ExpandedNodeId("Node", 0)), context);
-            string byUri = Text(new Variant(new ExpandedNodeId("Node", Ua.Namespaces.OpcUa)), context);
-            string stringByIndex = Text(new Variant("s=Node"), context);
-            string stringByUri = Text(new Variant("nsu=" + Ua.Namespaces.OpcUa + ";s=Node"), context);
-            string unknown = Text(new Variant(new NodeId("Node", index)), other);
-            string known = Text(new Variant(new NodeId("Node", 0)), context);
+            const string text = "nsu=urn:device;s=Node";
+            var zero = new Variant(new ExpandedNodeId("Zero", Ua.Namespaces.OpcUa));
+            ArrayOf<Variant> values = [zero, new Variant(new NodeId("Node", index))];
+            ArrayOf<Variant> texts = [zero, new Variant(new NodeId(text, 0))];
 
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(byIndex, Is.Not.EqualTo(byUri));
-                Assert.That(WotBindingValueMapper.IsSamePortableValue(byIndex, byUri, context), Is.True);
-                Assert.That(WotBindingValueMapper.IsSamePortableValue(stringByIndex, stringByUri, context), Is.False);
-                Assert.That(WotBindingValueMapper.IsSamePortableValue(unknown, known, context), Is.False);
+                Assert.That(Text(zero, context), Is.EqualTo(Text(new Variant(new ExpandedNodeId("Zero", 0)), other)));
+                Assert.That(
+                    Text(new Variant("nsu=" + Ua.Namespaces.OpcUa + ";s=Zero"), context),
+                    Is.Not.EqualTo(Text(new Variant("s=Zero"), context)));
+                Assert.That(Text(new Variant(values), other), Is.Not.EqualTo(Text(new Variant(texts), context)));
             }
 
             static string Text(Variant value, ServiceMessageContext source)

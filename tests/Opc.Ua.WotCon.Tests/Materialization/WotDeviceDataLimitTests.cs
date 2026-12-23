@@ -394,6 +394,41 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         }
 
         /// <summary>
+        /// Verifies that a reused EventId is rejected if the new value only contains the text of the
+        /// old one, and the source no longer has the namespace of the old one.
+        /// </summary>
+        [Test]
+        public async Task ReplayWithTextOfRemovedNamespaceIsRejectedAsync(
+            [Values("NodeId", "ExpandedNodeId", "QualifiedName", "Array")] string type)
+        {
+            await using var h = new EventHarness(new EventIdentityAdmissionOptions(), declarations: 1, maxRoutes: 8);
+            Assert.That(await ProjectAsync(["urn:old"], "Node", 1).ConfigureAwait(false), Is.Not.Null);
+
+            ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await ProjectAsync(
+                    ["urn:new"], type == "QualifiedName" ? "nsu=urn:old;Node" : "nsu=urn:old;s=Node", 0)
+                    .ConfigureAwait(false)).ConfigureAwait(false);
+
+            Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadSecurityChecksFailed));
+
+            ValueTask<BaseEventState?> ProjectAsync(string[] namespaces, string name, ushort index)
+            {
+                ServiceMessageContext source = CreateContext(namespaces);
+                source.ServerUris = new StringTable(["urn:device", "urn:device:remote"]);
+                ArrayOf<NodeId> ids = [new NodeId(name, index)];
+                Variant value = type switch
+                {
+                    "ExpandedNodeId" => new Variant(new ExpandedNodeId(name, index, null, 1)),
+                    "QualifiedName" => new Variant(new QualifiedName(name, index)),
+                    "Array" => new Variant(ids),
+                    _ => new Variant(new NodeId(name, index))
+                };
+                return h.Bindings[0].ProjectAsync(
+                    h.CreateNotification(1, value).WithContext(source), CancellationToken.None);
+            }
+        }
+
+        /// <summary>
         /// Verifies that the events of a source with many namespaces keep only those they use, also
         /// when other namespaces of the source change with every event.
         /// </summary>

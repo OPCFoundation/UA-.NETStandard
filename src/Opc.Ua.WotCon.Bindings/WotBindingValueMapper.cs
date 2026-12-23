@@ -161,7 +161,7 @@ namespace Opc.Ua.WotCon.Bindings
                 translated = Variant.Null;
                 return false;
             }
-            using var decoder = new JsonDecoder(GetPortableText(value, source), target, new JsonDecoderOptions
+            using var decoder = new JsonDecoder(Encode(value, source), target, new JsonDecoderOptions
             {
                 ParseStrict = true,
                 UpdateNamespaceTable = false
@@ -172,13 +172,42 @@ namespace Opc.Ua.WotCon.Bindings
 
         /// <summary>
         /// Gets a text that names the namespaces and servers of a value by their URIs. It does not
-        /// depend on the tables of the source, so equal texts mean equal values. Equal values can
-        /// have different texts, compare them with <see cref="IsSamePortableValue"/>.
+        /// depend on the tables of the source, so values are equal if their texts are equal.
         /// </summary>
+        /// <remarks>
+        /// An ExpandedNodeId can name the OPC UA namespace by its URI or by index 0. Decoding makes
+        /// both the same. This must only use the tables of the source itself: with other tables, a
+        /// URI that is not in them could be read as a part of the identifier.
+        /// </remarks>
         /// <exception cref="ServiceResultException">The text exceeds the limits of the source.</exception>
         /// <param name="value">The value, which is valid in its source context.</param>
         /// <param name="source">The context the value was received in.</param>
         internal static string GetPortableText(in Variant value, IServiceMessageContext source)
+        {
+            string encoded = Encode(value, source);
+            if (encoded.IndexOf(kNamespaceZero, StringComparison.Ordinal) < 0)
+            {
+                return encoded;
+            }
+            Variant decoded;
+            try
+            {
+                using var decoder = new JsonDecoder(encoded, source, new JsonDecoderOptions
+                {
+                    ParseStrict = true,
+                    UpdateNamespaceTable = false
+                });
+                decoded = decoder.ReadVariant("Value");
+            }
+            catch (ServiceResultException)
+            {
+                // the text still identifies the value, only the other form of it is not recognized.
+                return encoded;
+            }
+            return Encode(decoded, source);
+        }
+
+        private static string Encode(in Variant value, IServiceMessageContext source)
         {
             using var encoder = new JsonEncoder(source, s_encoding);
             encoder.WriteVariant("Value", value);
@@ -188,41 +217,6 @@ namespace Opc.Ua.WotCon.Bindings
                 throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded);
             }
             return encoded;
-        }
-
-        /// <summary>
-        /// Compares two texts of <see cref="GetPortableText"/>. An ExpandedNodeId can name the
-        /// OPC UA namespace by its URI or by index 0, so texts that differ are compared again in
-        /// the form that decoding gives them.
-        /// </summary>
-        /// <param name="left">The text of a value.</param>
-        /// <param name="right">The text of a value that was received in the context.</param>
-        /// <param name="context">The context to decode the values in, which does not change.</param>
-        internal static bool IsSamePortableValue(string left, string right, IServiceMessageContext context)
-        {
-            if (left == right)
-            {
-                return true;
-            }
-            try
-            {
-                return Normalize(left, context) == Normalize(right, context);
-            }
-            catch (ServiceResultException)
-            {
-                // a value that names a URI the context does not have is a different one.
-                return false;
-            }
-        }
-
-        private static string Normalize(string text, IServiceMessageContext context)
-        {
-            using var decoder = new JsonDecoder(text, context, new JsonDecoderOptions
-            {
-                ParseStrict = true,
-                UpdateNamespaceTable = false
-            });
-            return GetPortableText(decoder.ReadVariant("Value"), context);
         }
 
         /// <summary>
@@ -484,6 +478,8 @@ namespace Opc.Ua.WotCon.Bindings
             }
             throw new ServiceResultException(StatusCodes.BadTypeMismatch);
         }
+
+        private const string kNamespaceZero = "nsu=" + Ua.Namespaces.OpcUa + ";";
 
         private static readonly JsonEncoderOptions s_encoding = JsonEncoderOptions.Verbose with
         {
