@@ -175,7 +175,7 @@ namespace Opc.Ua.Server.Tests
                         return default;
                     });
                 manager
-                    .Setup(m => m.TranslateBrowsePathAsync(
+                    .TranslateCalls().Setup(m => m.TranslateBrowsePathAsync(
                         It.IsAny<OperationContext>(),
                         It.IsAny<NodeHandle>(),
                         It.IsAny<RelativePathElement>(),

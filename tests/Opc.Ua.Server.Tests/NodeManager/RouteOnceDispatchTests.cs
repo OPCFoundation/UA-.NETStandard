@@ -692,6 +692,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         ReadOnlyMemory<MonitoredItemCreateOperation> operations, bool _, MonitoredItemIdFactory _,
                         CancellationToken _) => new ValueTask(CreateAsync(operations)));
                 SetupBrowse();
+                SetupTranslate();
             }
 
             public string Tag { get; }

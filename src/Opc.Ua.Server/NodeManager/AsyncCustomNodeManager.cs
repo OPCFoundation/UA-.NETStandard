@@ -5518,27 +5518,52 @@ namespace Opc.Ua.Server
             return description;
         }
 
-        /// <summary>
-        /// Returns the target of the specified browse path fragment(s).
-        /// </summary>
-        /// <remarks>
-        /// If reference exists but the node manager does not know the browse name it must
-        /// return the NodeId as an unresolvedTargetIds. The caller will try to check the
-        /// browse name.
-        /// </remarks>
-        public virtual async ValueTask TranslateBrowsePathAsync(
+        /// <inheritdoc/>
+        public async ValueTask TranslateBrowsePathsAsync(
             OperationContext context,
-            NodeHandle sourceHandle,
-            RelativePathElement relativePath,
-            IList<ExpandedNodeId> targetIds,
-            IList<NodeId> unresolvedTargetIds,
+            ReadOnlyMemory<TranslateOperation> operations,
             CancellationToken cancellationToken = default)
         {
             ServerSystemContext systemContext = GetOperationSystemContext(context);
-            IDictionary<NodeId, NodeState> operationCache = new Dictionary<NodeId, NodeState>();
+            var operationCache = new Dictionary<NodeId, NodeState>();
+            for (int ii = 0; ii < operations.Length; ii++)
+            {
+                TranslateOperation operation = operations.Span[ii];
+                try
+                {
+                    await TranslateStepAsync(context, systemContext, operation, operationCache, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception e)
+                {
+                    operation.SetException(e);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Adds the targets of the references of one source node that match a path element.
+        /// </summary>
+        /// <remarks>
+        /// If a reference exists but the node manager does not know the browse name of its
+        /// target, the target is added as an unresolved one and the dispatcher checks the
+        /// browse name.
+        /// </remarks>
+        private async ValueTask TranslateStepAsync(
+            OperationContext context,
+            ServerSystemContext systemContext,
+            TranslateOperation operation,
+            IDictionary<NodeId, NodeState> operationCache,
+            CancellationToken cancellationToken)
+        {
+            RelativePathElement relativePath = operation.Element;
 
             // check for valid handle.
-            NodeHandle? handle = IsHandleInNamespace(sourceHandle);
+            NodeHandle? handle = IsHandleInNamespace(operation.Handle);
 
             if (handle == null)
             {
@@ -5581,7 +5606,7 @@ namespace Opc.Ua.Server
 
                     if (context.Execution.RoutingSnapshot?.NodeOverrides.ContainsKey((NodeId)reference.TargetId) == true)
                     {
-                        unresolvedTargetIds.Add((NodeId)reference.TargetId);
+                        operation.AddUnresolvedTarget((NodeId)reference.TargetId);
                         continue;
                     }
 
@@ -5601,7 +5626,7 @@ namespace Opc.Ua.Server
                         // the target may be a reference to a node in another node manager.
                         if (!IsNodeIdInNamespace(targetId))
                         {
-                            unresolvedTargetIds.Add((NodeId)reference.TargetId);
+                            operation.AddUnresolvedTarget((NodeId)reference.TargetId);
                             continue;
                         }
 
@@ -5634,10 +5659,9 @@ namespace Opc.Ua.Server
                     }
 
                     // check browse name.
-                    if (target.BrowseName == relativePath.TargetName &&
-                        !targetIds.Contains(reference.TargetId))
+                    if (target.BrowseName == relativePath.TargetName)
                     {
-                        targetIds.Add(reference.TargetId);
+                        operation.AddTarget(reference.TargetId);
                     }
                 }
             }

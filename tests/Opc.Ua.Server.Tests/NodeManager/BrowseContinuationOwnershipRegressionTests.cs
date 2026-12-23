@@ -230,7 +230,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
                 .Returns((NodeId id, CancellationToken _) =>
                     new ValueTask<NodeHandle?>(new NodeHandle { NodeId = id }));
-            harness.Manager.Setup(value => value.TranslateBrowsePathAsync(
+            harness.Manager.TranslateCalls().Setup(value => value.TranslateBrowsePathAsync(
                     It.IsAny<OperationContext>(), It.IsAny<NodeHandle>(), It.IsAny<RelativePathElement>(),
                     It.IsAny<IList<ExpandedNodeId>>(), It.IsAny<IList<NodeId>>(), It.IsAny<CancellationToken>()))
                 .Returns((OperationContext _, NodeHandle handle, RelativePathElement element,

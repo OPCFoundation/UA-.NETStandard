@@ -709,7 +709,7 @@ namespace Opc.Ua.Server.Tests.Fluent
                         TypeDefinition = ObjectTypeIds.BaseObjectType
                     });
                 });
-            external.Setup(value => value.TranslateBrowsePathAsync(
+            external.TranslateCalls().Setup(value => value.TranslateBrowsePathAsync(
                     It.IsAny<OperationContext>(), It.IsAny<NodeHandle>(), It.IsAny<RelativePathElement>(),
                     It.IsAny<IList<ExpandedNodeId>>(), It.IsAny<IList<NodeId>>(), It.IsAny<CancellationToken>()))
                 .Returns((OperationContext _, NodeHandle handle, RelativePathElement element,

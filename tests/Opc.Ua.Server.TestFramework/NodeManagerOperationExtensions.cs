@@ -100,6 +100,44 @@ namespace Opc.Ua.Server.TestFramework
         }
 
         /// <summary>
+        /// Follows one element of a browse path from a node with the node manager.
+        /// </summary>
+        /// <param name="manager">The node manager.</param>
+        /// <param name="context">The operation context.</param>
+        /// <param name="sourceHandle">The handle of the source node.</param>
+        /// <param name="element">The element to follow.</param>
+        /// <param name="targetIds">The targets are added to this list.</param>
+        /// <param name="unresolvedTargetIds">The targets of other node managers are added to this list.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <exception cref="ServiceResultException">The node manager failed the operation.</exception>
+        public static async ValueTask TranslateBrowsePathAsync(
+            this IAsyncNodeManager manager,
+            OperationContext context,
+            NodeHandle sourceHandle,
+            RelativePathElement element,
+            IList<ExpandedNodeId> targetIds,
+            IList<NodeId> unresolvedTargetIds,
+            CancellationToken cancellationToken = default)
+        {
+            var step = new BrowsePathStep(0, int.MaxValue, new TranslateBrowsePathBudget(int.MaxValue));
+            step.Begin(manager, sourceHandle, element);
+            await manager.TranslateBrowsePathsAsync(
+                context, new TranslateOperation[] { new(step) }, cancellationToken).ConfigureAwait(false);
+            if (step.Failure != null)
+            {
+                throw step.Failure;
+            }
+            foreach (ExpandedNodeId targetId in step.Targets)
+            {
+                targetIds.Add(targetId);
+            }
+            foreach (NodeId targetId in step.UnresolvedTargets)
+            {
+                unresolvedTargetIds.Add(targetId);
+            }
+        }
+
+        /// <summary>
         /// Writes the nodes with the node manager.
         /// </summary>
         public static async ValueTask WriteAsync(

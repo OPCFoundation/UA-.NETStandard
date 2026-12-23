@@ -274,18 +274,6 @@ namespace Opc.Ua.Server
             m_serviceDispatch.UpdateDiagnostics(context, diagnosticsExist, ref diagnosticInfos);
         }
 
-        /// <summary>
-        /// Translates a browse path.
-        /// </summary>
-        protected ValueTask<ServiceResult> TranslateBrowsePathAsync(
-            OperationContext context,
-            BrowsePath browsePath,
-            BrowsePathResult result,
-            CancellationToken cancellationToken)
-        {
-            return m_serviceDispatch.TranslateBrowsePathAsync(context, browsePath, result, cancellationToken);
-        }
-
         /// <inheritdoc/>
         public virtual ValueTask<(ArrayOf<BrowseResult> results, ArrayOf<DiagnosticInfo> diagnosticInfos)> BrowseAsync(
             OperationContext context,

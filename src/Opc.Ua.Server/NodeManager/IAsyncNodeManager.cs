@@ -236,34 +236,38 @@ namespace Opc.Ua.Server
     }
 
     /// <summary>
-    /// Asynchronous handling of the TranslateBrowsePath service operation.
+    /// The "TranslateBrowsePathsToNodeIds" service of a node manager.
     /// </summary>
     public interface ITranslateBrowsePathAsyncNodeManager
     {
         /// <summary>
-        /// Finds the targets of the relative path from the source node.
+        /// Finds the targets of path elements from source nodes owned by this node manager.
         /// </summary>
-        /// <param name="context">The context to used when processing the request.</param>
-        /// <param name="sourceHandle">The handle for the source node.</param>
-        /// <param name="relativePath">The relative path to follow.</param>
-        /// <param name="targetIds">The NodeIds for any target at the end of the relative path.</param>
-        /// <param name="unresolvedTargetIds">The NodeIds for any local target that is in another NodeManager.</param>
-        /// <param name="cancellationToken">The cancellation token</param>
         /// <remarks>
-        /// Called per source node: the dispatcher resolves the source handle first.
-        /// A null context indicates that the server's internal logic is making the call.
-        /// The first target in the list must be the target that matches the instance declaration (if applicable).
-        /// Any local targets that belong to other NodeManagers are returned as unresolvedTargetIds.
-        /// The caller must check the BrowseName to determine if it matches the relativePath.
-        /// The implementor must not throw an exception if the source or target nodes do not exist.
+        /// <para>
+        /// Every operation is one step of a browse path: a source node owned by this node
+        /// manager and the element to follow. The dispatcher checked the Browse permission of
+        /// the source node. The node manager adds the matching targets it owns with
+        /// <see cref="TranslateOperation.AddTarget"/>, the one that matches the instance
+        /// declaration (if applicable) first, and the targets that belong to other node
+        /// managers with <see cref="TranslateOperation.AddUnresolvedTarget"/>, whose browse
+        /// name the dispatcher checks. An operation without targets has no match; a source or
+        /// target node that does not exist is not an error.
+        /// </para>
+        /// <para>
+        /// The dispatcher calls the node manager again for the next steps of the paths. It may
+        /// call other node managers for the same request concurrently, but never this node
+        /// manager twice at the same time for one request. The operations are valid until the
+        /// returned task completes; read <c>operations.Span[i]</c> again after an await (a span
+        /// cannot cross an await, the operation struct can).
+        /// </para>
         /// </remarks>
-        /// <exception cref="ArgumentNullException">Thrown if the sourceHandle, relativePath or targetIds parameters are null.</exception>
-        ValueTask TranslateBrowsePathAsync(
+        /// <param name="context">The context of the request.</param>
+        /// <param name="operations">The steps from nodes owned by this node manager.</param>
+        /// <param name="cancellationToken">The cancellation token.</param>
+        ValueTask TranslateBrowsePathsAsync(
             OperationContext context,
-            NodeHandle sourceHandle,
-            RelativePathElement relativePath,
-            IList<ExpandedNodeId> targetIds,
-            IList<NodeId> unresolvedTargetIds,
+            ReadOnlyMemory<TranslateOperation> operations,
             CancellationToken cancellationToken = default);
     }
 
