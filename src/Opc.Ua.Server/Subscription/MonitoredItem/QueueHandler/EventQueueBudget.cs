@@ -72,7 +72,8 @@ namespace Opc.Ua.Server
         {
             long reserved = Interlocked.Add(ref m_reserved, -bytes);
             if (m_parent != null &&
-                Volatile.Read(ref m_covered) - Math.Max(reserved, m_guaranteed) >= 2 * kParentBlock)
+                Volatile.Read(ref m_covered) - Math.Max(reserved, m_guaranteed) >=
+                    (reserved <= m_guaranteed ? kParentBlock : 2 * kParentBlock))
             {
                 ReturnSpareBlocks();
             }
@@ -151,8 +152,11 @@ namespace Opc.Ua.Server
                 }
 
                 // keeps one spare block, so that a queue that drains and fills does not
-                // draw from the parent every time.
-                long spare = m_covered - Math.Max(Volatile.Read(ref m_reserved), m_guaranteed) - kParentBlock;
+                // draw from the parent every time. A subscription that fits in its guaranteed
+                // part keeps none: it may stay idle and would hold it from the others.
+                long reserved = Volatile.Read(ref m_reserved);
+                long spare = m_covered - Math.Max(reserved, m_guaranteed) -
+                    (reserved <= m_guaranteed ? 0 : kParentBlock);
                 long blocks = spare / kParentBlock * kParentBlock;
                 if (blocks <= 0)
                 {

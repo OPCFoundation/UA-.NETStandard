@@ -162,6 +162,39 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// A subscription without queued events holds no memory of the server, so the others
+        /// can use all of it while the subscription still exists.
+        /// </summary>
+        [Test]
+        public async Task ServerMemoryIsReturnedWhenItemsAreRemovedAsync([Values] bool publish)
+        {
+            const long serverLimit = 256 * 1024;
+            SubscriptionManager manager = CreateManager(new ServerConfiguration { MaxEventQueueMemory = serverLimit });
+            Subscription idle = await CreateSubscriptionAsync(manager).ConfigureAwait(false);
+            Subscription busy = await CreateSubscriptionAsync(manager).ConfigureAwait(false);
+            EventMonitoredItem idleItem = AddItem(idle, 16, 10_000, true);
+            EventMonitoredItem busyItem = AddItem(busy, 16, 10_000, true);
+            long cost = EventQueueLease.GetCost(16);
+
+            Fill(idleItem, 1000);
+            Assert.That(idleItem.ItemsInQueue * cost, Is.GreaterThan(serverLimit));
+            Fill(busyItem, 1000);
+            Assert.That(busyItem.ItemsInQueue * cost, Is.LessThanOrEqualTo(64 * 1024));
+
+            if (publish)
+            {
+                Publish(idleItem);
+            }
+            else
+            {
+                idleItem.Dispose();
+            }
+
+            Fill(busyItem, 1000);
+            Assert.That(busyItem.ItemsInQueue * cost, Is.GreaterThan(serverLimit));
+        }
+
+        /// <summary>
         /// An exhausted budget is reported like a full queue: an overflow event at the start
         /// with discardOldest and after the queued events without it, also for an item that
         /// has nothing queued.
@@ -361,6 +394,49 @@ namespace Opc.Ua.Server.Tests
             item.Publish(operation, published, 100);
             Assert.That(published, Has.Count.EqualTo(2 * capacity));
             Assert.That(published.Select(queued => queued.AdmissionStamp), Is.All.Not.Null);
+        }
+
+        /// <summary>
+        /// Another source cannot use the EventId of a refresh event, neither while the refresh
+        /// event is queued nor later. Other EventIds of the same length are admitted.
+        /// </summary>
+        [Test]
+        public async Task EventIdOfARefreshEventIsNotAdmittedForOtherSourcesAsync()
+        {
+            var eventManager = new EventManager(m_serverMock.Object, 10_000, 10_000);
+            m_disposables.Add(eventManager);
+            m_serverMock.Setup(server => server.EventManager).Returns(eventManager);
+            IEventIdentitySource source = new Mock<IEventIdentitySource>().Object;
+            eventManager.ReserveEventIdentity(ByteString.From(new byte[32]), source).Dispose();
+
+            Subscription subscription = await CreateSubscriptionAsync(CreateManager(new ServerConfiguration()))
+                .ConfigureAwait(false);
+            EventMonitoredItem item = AddItem(subscription, 1, 10, true);
+            await subscription.ConditionRefreshAsync().ConfigureAwait(false);
+
+            using var operation = new OperationContext(m_session, DiagnosticsMasks.None);
+            var published = new Queue<QueuedEvent>();
+            item.Publish(operation, published, 100);
+            Assert.That(published, Has.Count.EqualTo(2));
+            ISystemContext context = m_serverMock.Object.DefaultSystemContext;
+            foreach (QueuedEvent queued in published)
+            {
+                Assert.That(queued.EventFields[0].TryGetValue(out ByteString eventId), Is.True);
+                Assert.That(
+                    () => eventManager.ReserveEventIdentity(eventId, source),
+                    Throws.TypeOf<ServiceResultException>()
+                        .With.Property(nameof(ServiceResultException.StatusCode))
+                        .EqualTo(StatusCodes.BadSecurityChecksFailed));
+
+                var copy = new BaseEventState(null);
+                copy.Initialize(context, null, EventSeverity.Low, new LocalizedText("event"));
+                copy.EventId!.Value = eventId;
+                Assert.That(
+                    () => eventManager.AdmitEvent(context, copy),
+                    Throws.TypeOf<ServiceResultException>()
+                        .With.Property(nameof(ServiceResultException.StatusCode))
+                        .EqualTo(StatusCodes.BadSecurityChecksFailed));
+            }
         }
 
         /// <summary>

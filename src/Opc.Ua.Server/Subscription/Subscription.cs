@@ -4397,8 +4397,14 @@ namespace Opc.Ua.Server
             BaseEventState e,
             Func<BaseEventState> createEvent)
         {
-            var target = new RefreshEventTarget(m_server.DefaultSystemContext, e, createEvent);
-            m_server.TryGetEventManager()?.AdmitRefreshEvent(target, e.EventId!.Value);
+            ServerSystemContext systemContext = m_server.DefaultSystemContext;
+            EventManager? eventManager = m_server.TryGetEventManager();
+            if (eventManager != null)
+            {
+                e.EventId!.Value = eventManager.CreateRefreshEventId();
+            }
+            var target = new RefreshEventTarget(systemContext, e, createEvent);
+            eventManager?.AdmitRefreshEvent(systemContext, target, e);
             Dictionary<EventMonitoredItem.SharedEventFilterKey, EventMonitoredItem.SharedEventEvaluation>?
                 evaluations = null;
 

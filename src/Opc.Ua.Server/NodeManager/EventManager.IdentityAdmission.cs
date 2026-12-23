@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using System.Threading;
 using Microsoft.Extensions.Logging;
 
@@ -228,16 +229,24 @@ namespace Opc.Ua.Server
         /// Admits a RefreshStartEvent or RefreshEndEvent without using capacity.
         /// </summary>
         /// <remarks>
-        /// The server creates these events with a random EventId for one subscription, reports
-        /// them once and never again, so no other occurrence can have the same EventId. They
-        /// are not listed: clients cause them, and an event that stays queued would keep its
-        /// entry from the events of all other sources. The caller must not change the event
-        /// afterwards.
+        /// The server creates these events for one subscription, reports them once and never
+        /// again. They are not listed: clients cause them, and an event that stays queued would
+        /// keep its entry from the events of all other sources. Their EventId comes from
+        /// <see cref="CreateRefreshEventId"/>, which no other occurrence is admitted with. The
+        /// caller must not change the event afterwards.
         /// </remarks>
-        /// <param name="occurrence">The event that is queued to the items.</param>
-        /// <param name="eventId">The EventId of the event.</param>
-        internal void AdmitRefreshEvent(IFilterTarget occurrence, ByteString eventId)
+        /// <param name="context">The system context.</param>
+        /// <param name="occurrence">The representation of the event that is queued to the items.</param>
+        /// <param name="e">The event, which items of other types receive.</param>
+        internal void AdmitRefreshEvent(ISystemContext context, IFilterTarget occurrence, BaseEventState e)
         {
+            if (Volatile.Read(ref m_identityUntracked))
+            {
+                ThrowIfIdentityDisposed();
+                return;
+            }
+            IdentitySnapshot captured = CaptureIdentity(context, e);
+            ByteString eventId = captured.EventId;
             lock (m_identityLock)
             {
                 ThrowIfIdentityDisposed();
@@ -246,8 +255,57 @@ namespace Opc.Ua.Server
                     var snapshot = new IdentitySnapshot(eventId, []);
                     var claim = new IdentityClaim(eventId, new NativeIdentitySource(snapshot));
                     SetIdentityStamp(occurrence, new IdentityStamp(claim, snapshot) { Sealed = true });
+                    SetIdentityStamp(e, new IdentityStamp(claim, captured) { Sealed = true });
                 }
             }
+        }
+
+        /// <summary>
+        /// Creates the EventId of a RefreshStartEvent or RefreshEndEvent: random bytes followed
+        /// by their authentication code. Admission recognizes such an EventId without a list of
+        /// the refresh events that are still queued, and other sources cannot create one.
+        /// </summary>
+        internal ByteString CreateRefreshEventId()
+        {
+            byte[] eventId = new byte[kRefreshEventIdLength];
+            using (var random = RandomNumberGenerator.Create())
+            {
+                random.GetBytes(eventId, 0, kRefreshNonceLength);
+            }
+            WriteRefreshCode(eventId);
+            return ByteString.From(eventId);
+        }
+
+        /// <summary>
+        /// Whether <see cref="CreateRefreshEventId"/> created the EventId.
+        /// </summary>
+        private bool IsRefreshEventId(ByteString eventId)
+        {
+            // most EventIds have another length and cost nothing more.
+            if (eventId.Length != kRefreshEventIdLength)
+            {
+                return false;
+            }
+            byte[] expected = new byte[kRefreshEventIdLength];
+            eventId.Span[..kRefreshNonceLength].CopyTo(expected);
+            WriteRefreshCode(expected);
+            return eventId.Span.SequenceEqual(expected);
+        }
+
+        private void WriteRefreshCode(byte[] eventId)
+        {
+            using var hmac = new HMACSHA256(m_refreshEventIdKey);
+            hmac.ComputeHash(eventId, 0, kRefreshNonceLength)
+                .AsSpan(0, kRefreshEventIdLength - kRefreshNonceLength)
+                .CopyTo(eventId.AsSpan(kRefreshNonceLength));
+        }
+
+        private static byte[] CreateRefreshEventIdKey()
+        {
+            byte[] key = new byte[32];
+            using var random = RandomNumberGenerator.Create();
+            random.GetBytes(key);
+            return key;
         }
 
         /// <summary>
@@ -443,6 +501,11 @@ namespace Opc.Ua.Server
                     return existing;
                 }
                 m_eventIdentities.Remove(eventId);
+            }
+            if (IsRefreshEventId(eventId))
+            {
+                throw new ServiceResultException(StatusCodes.BadSecurityChecksFailed,
+                    "The EventId is already owned by a refresh event of the server.");
             }
             if (m_eventIdentities.Count >= m_maxEventIdentities)
             {
@@ -675,6 +738,9 @@ namespace Opc.Ua.Server
             }
         }
 
+        private const int kRefreshNonceLength = 16;
+        private const int kRefreshEventIdLength = 32;
+        private readonly byte[] m_refreshEventIdKey = CreateRefreshEventIdKey();
         private readonly int m_maxEventIdentities;
         private readonly Lock m_identityLock = new();
         private readonly Dictionary<ByteString, IdentityEntry> m_eventIdentities = [];

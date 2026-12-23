@@ -292,7 +292,8 @@ The server-wide `EventIdentityAdmissionOptions.MaxEventIdentities` defaults to
 events share that domain. Live event targets, retained Condition snapshots, queues,
 and retransmission fields own native claims; after drain they are reclaimable,
 possibly after collection. No server-lifetime strong table reference pins them.
-RefreshStart and RefreshEnd events do not use an entry. When native events use up
+RefreshStart and RefreshEnd events do not use an entry: the server recognizes
+their EventIds and admits them for no other occurrence. When native events use up
 the entries before strict admission was required, the server stops tracking them,
 and strict admission is unavailable (`BadNotSupported`) until it restarts.
 
