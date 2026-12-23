@@ -129,9 +129,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             Task<IServiceResponse> first = SendAsync(channel, 10);
             channel.LastRequestId = 0;
 
-            ServiceResultException? refused = await Assert.ThrowsAsync<ServiceResultException>(
-                async () => await SendAsync(channel, 11).ConfigureAwait(false)).ConfigureAwait(false);
-            Assert.That(refused!.StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
+            await AssertFailsAsync(SendAsync(channel, 11), StatusCodes.BadUnexpectedError).ConfigureAwait(false);
             Assert.That(first.IsCompleted, Is.False);
             Assert.That(channel.PendingOperationCount, Is.EqualTo(1));
 
@@ -210,6 +208,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             const int senders = 6;
             const int requestsPerSender = 1500;
             using PendingRequestChannel channel = CreateOpenChannel();
+            using var stop = new CancellationTokenSource();
             int responses = 0;
             int timeouts = 0;
             int interrupted = 0;
@@ -221,7 +220,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                     uint handle = (uint)((sender * requestsPerSender) + ii);
                     using var cancellation = new CancellationTokenSource();
                     Task<IServiceResponse> request = SendAsync(
-                        channel, handle, timeout: ii % 3 == 0 ? 1 : 60000, ct: cancellation.Token);
+                        channel, handle, timeout: ii % 3 == 0 ? 1 : int.MaxValue, ct: cancellation.Token);
                     if (ii % 3 == 1)
                     {
                         cancellation.Cancel();
@@ -256,11 +255,25 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             Task receiving = Task.Run(async () =>
             {
                 SentRequest? previous = null;
-                while (!allSent.IsCompleted)
+                var expired = new SentRequest?[senders];
+                while (!allSent.IsCompleted && !stop.IsCancellationRequested)
                 {
                     if (!channel.Unanswered.TryDequeue(out SentRequest? request))
                     {
                         await Task.Yield();
+                        continue;
+                    }
+                    uint sender = request.RequestHandle / requestsPerSender;
+                    if (expired[sender] is { } late)
+                    {
+                        // its sender sent another request, so this one has timed out
+                        expired[sender] = null;
+                        await channel.ReplyAsync(late).ConfigureAwait(false);
+                    }
+                    if (request.RequestHandle % 9 == 0)
+                    {
+                        // not answered until it has timed out
+                        expired[sender] = request;
                         continue;
                     }
                     await channel.ReplyAsync(request).ConfigureAwait(false);
@@ -274,20 +287,27 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             });
             Task expiring = Task.Run(async () =>
             {
-                while (!allSent.IsCompleted)
+                while (!allSent.IsCompleted && !stop.IsCancellationRequested)
                 {
-                    // 60 s are never reached
-                    if (m_time.GetElapsedTime(0).TotalSeconds < 30)
-                    {
-                        m_time.Advance(TimeSpan.FromMilliseconds(1));
-                    }
+                    m_time.Advance(TimeSpan.FromMilliseconds(1));
                     await Task.Yield();
                 }
             });
 
-            await Task.WhenAll(allSent, receiving, expiring).ConfigureAwait(false);
+            try
+            {
+                await Task.WhenAll(allSent, receiving, expiring)
+                    .WaitAsync(TimeSpan.FromSeconds(60))
+                    .ConfigureAwait(false);
+            }
+            finally
+            {
+                // ends the loops if a request was lost
+                stop.Cancel();
+            }
             Assert.That(responses + timeouts + interrupted, Is.EqualTo(senders * requestsPerSender));
             Assert.That(responses, Is.GreaterThanOrEqualTo(senders * requestsPerSender / 3));
+            Assert.That(timeouts, Is.GreaterThanOrEqualTo(senders * requestsPerSender / 9));
             Assert.That(channel.PendingOperationCount, Is.Zero);
         }
 
