@@ -756,7 +756,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         It.IsAny<BrowseResultMask>(), It.IsAny<CancellationToken>()))
                     .Returns<OperationContext, NodeHandle, BrowseResultMask, CancellationToken>(
                         (context, handle, mask, ct) => m_nodes.GetNodeMetadataAsync(context, handle, mask, ct));
-                manager.Setup(value => value.DeleteNodeAsync(
+                manager.NodeManagementCalls().Setup(value => value.DeleteNodeAsync(
                         It.IsAny<OperationContext>(), It.IsAny<DeleteNodesItem>(),
                         It.IsAny<CancellationToken>()))
                     .Returns(async (OperationContext context, DeleteNodesItem item, CancellationToken ct) =>
@@ -764,7 +764,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         bool deleted = await m_nodes.AddressSpace.RemoveNodeAsync(item.NodeId, ct).ConfigureAwait(false);
                         return deleted ? ServiceResult.Good : new ServiceResult(StatusCodes.BadNodeIdUnknown);
                     });
-                manager.Setup(value => value.AddNodeAsync(
+                manager.NodeManagementCalls().Setup(value => value.AddNodeAsync(
                         It.IsAny<OperationContext>(), It.IsAny<AddNodesItem>(),
                         It.IsAny<CancellationToken>()))
                     .Returns(async (OperationContext context, AddNodesItem item, CancellationToken ct) =>

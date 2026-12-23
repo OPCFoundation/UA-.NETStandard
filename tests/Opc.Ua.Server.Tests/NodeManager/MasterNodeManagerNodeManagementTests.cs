@@ -278,7 +278,7 @@ namespace Opc.Ua.Server.Tests
             NodeId parentNodeId = ConfigureParent(manager, namespaceIndex);
             var requestedNodeId = new NodeId("Requested", namespaceIndex);
             manager
-                .Setup(m => m.AddNodeAsync(
+                .NodeManagementCalls().Setup(m => m.AddNodeAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddNodesItem>(),
                     It.IsAny<CancellationToken>()))
@@ -346,7 +346,7 @@ namespace Opc.Ua.Server.Tests
             }
 
             harness.SourceManager
-                .Setup(manager => manager.AddNodeAsync(
+                .NodeManagementCalls().Setup(manager => manager.AddNodeAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddNodesItem>(),
                     It.IsAny<CancellationToken>()))
@@ -402,7 +402,7 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Each node callback has its own permit but uses the batch's routing view and diagnostics.
+        /// Each call of an owner has its own permit but uses the routing view and diagnostics of the request.
         /// </summary>
         [TestCase(RequestType.AddNodes)]
         [TestCase(RequestType.DeleteNodes)]
@@ -441,15 +441,18 @@ namespace Opc.Ua.Server.Tests
 
             if (requestType == RequestType.AddNodes)
             {
-                harness.SourceManager.Setup(manager => manager.AddNodeAsync(
+                harness.SourceManager.NodeManagementCalls().Setup(manager => manager.AddNodeAsync(
                         It.IsAny<OperationContext>(), It.IsAny<AddNodesItem>(), It.IsAny<CancellationToken>()))
                     .Returns((OperationContext callback, AddNodesItem _, CancellationToken _) =>
                     {
                         ObserveCallback(callback);
                         return new ValueTask<(ServiceResult, NodeId)>((ServiceResult.Good, harness.SourceNodeId));
                     });
+                // an added node that can change permissions ends its batch, so the owner is called twice.
+                AddNodesItem metadata = harness.CreateAddNodesItem();
+                metadata.TypeDefinition = ObjectTypeIds.NamespaceMetadataType;
                 (ArrayOf<AddNodesResult> results, _) = await harness.Sut.AddNodesAsync(
-                    request, [harness.CreateAddNodesItem(), harness.CreateAddNodesItem()], CancellationToken.None)
+                    request, [metadata, harness.CreateAddNodesItem()], CancellationToken.None)
                     .ConfigureAwait(false);
                 Assert.That(results.Count, Is.EqualTo(2));
                 Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
@@ -457,7 +460,7 @@ namespace Opc.Ua.Server.Tests
             }
             else
             {
-                harness.SourceManager.Setup(manager => manager.DeleteNodeAsync(
+                harness.SourceManager.NodeManagementCalls().Setup(manager => manager.DeleteNodeAsync(
                         It.IsAny<OperationContext>(), It.IsAny<DeleteNodesItem>(), It.IsAny<CancellationToken>()))
                     .Returns((OperationContext callback, DeleteNodesItem _, CancellationToken _) =>
                     {
@@ -530,7 +533,7 @@ namespace Opc.Ua.Server.Tests
                 .Returns((OperationContext context, NodeId _, bool _, CancellationToken cancellationToken) =>
                     new ValueTask(OnSessionClosingAsync(context, cancellationToken)));
             harness.SourceManager
-                .Setup(manager => manager.AddNodeAsync(
+                .NodeManagementCalls().Setup(manager => manager.AddNodeAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddNodesItem>(),
                     It.IsAny<CancellationToken>()))
@@ -625,7 +628,7 @@ namespace Opc.Ua.Server.Tests
                     return default;
                 });
             harness.SourceManager
-                .Setup(manager => manager.AddNodeAsync(
+                .NodeManagementCalls().Setup(manager => manager.AddNodeAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddNodesItem>(),
                     It.IsAny<CancellationToken>()))
@@ -665,7 +668,7 @@ namespace Opc.Ua.Server.Tests
             ushort namespaceIndex = GetTestNamespaceIndex();
             NodeId parentNodeId = ConfigureParent(manager, namespaceIndex);
             manager
-                .Setup(m => m.AddNodeAsync(
+                .NodeManagementCalls().Setup(m => m.AddNodeAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddNodesItem>(),
                     It.IsAny<CancellationToken>()))
@@ -724,7 +727,7 @@ namespace Opc.Ua.Server.Tests
             NodeId parentNodeId = ConfigureParent(manager, namespaceIndex);
             var addedNodeId = new NodeId($"Added{referenceKind}", namespaceIndex);
             manager
-                .Setup(m => m.AddNodeAsync(
+                .NodeManagementCalls().Setup(m => m.AddNodeAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddNodesItem>(),
                     It.IsAny<CancellationToken>()))
@@ -1195,7 +1198,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.AddNodeAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddNodesItem>(),
@@ -1220,7 +1223,7 @@ namespace Opc.Ua.Server.Tests
 
             Assert.That(results[0].StatusCode,
                 Is.EqualTo(allowed ? StatusCodes.Good : StatusCodes.BadUserAccessDenied));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.AddNodeAsync(
                     It.IsAny<OperationContext>(), It.IsAny<AddNodesItem>(), It.IsAny<CancellationToken>()),
                 allowed ? Times.Once() : Times.Never());
@@ -1261,7 +1264,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.AddNodeAsync(
                     It.Is<OperationContext>(callback =>
                         MatchesNodeManagementRequest(callback, harness.AddNodesContext)),
@@ -1284,7 +1287,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.AddNodeAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddNodesItem>(),
@@ -1309,7 +1312,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.BadSecurityModeInsufficient));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.AddNodeAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddNodesItem>(),
@@ -1335,7 +1338,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
-            harness.TargetManager.Verify(
+            harness.TargetManager.NodeManagementCalls().Verify(
                 manager => manager.AddNodeAsync(
                     It.Is<OperationContext>(callback =>
                         MatchesNodeManagementRequest(callback, harness.AddNodesContext)),
@@ -1368,7 +1371,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
-            harness.TargetManager.Verify(
+            harness.TargetManager.NodeManagementCalls().Verify(
                 manager => manager.AddNodeAsync(
                     It.Is<OperationContext>(callback =>
                         MatchesNodeManagementRequest(callback, harness.AddNodesContext)),
@@ -1398,7 +1401,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.BadSecurityModeInsufficient));
-            harness.TargetManager.Verify(
+            harness.TargetManager.NodeManagementCalls().Verify(
                 manager => manager.AddNodeAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddNodesItem>(),
@@ -1431,7 +1434,7 @@ namespace Opc.Ua.Server.Tests
                     true,
                     It.IsAny<CancellationToken>()),
                 Times.Once);
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.DeleteNodeAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<DeleteNodesItem>(),
@@ -1454,7 +1457,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0], Is.EqualTo(StatusCodes.Good));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.DeleteNodeAsync(
                     It.Is<OperationContext>(callback =>
                         MatchesNodeManagementRequest(callback, harness.DeleteNodesContext)),
@@ -1482,7 +1485,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0], Is.EqualTo(StatusCodes.BadSecurityModeInsufficient));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.DeleteNodeAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<DeleteNodesItem>(),
@@ -1503,13 +1506,13 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0], Is.EqualTo(StatusCodes.BadUserAccessDenied));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.AddReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddReferencesItem>(),
                     It.IsAny<CancellationToken>()),
                 Times.Never);
-            harness.TargetManager.Verify(
+            harness.TargetManager.NodeManagementCalls().Verify(
                 manager => manager.AddReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddReferencesItem>(),
@@ -1533,13 +1536,13 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0], Is.EqualTo(StatusCodes.BadSecurityModeInsufficient));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.AddReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddReferencesItem>(),
                     It.IsAny<CancellationToken>()),
                 Times.Never);
-            harness.TargetManager.Verify(
+            harness.TargetManager.NodeManagementCalls().Verify(
                 manager => manager.AddReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddReferencesItem>(),
@@ -1560,13 +1563,13 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0], Is.EqualTo(StatusCodes.Good));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.AddReferenceAsync(
                     harness.AddReferencesContext,
                     item,
                     It.IsAny<CancellationToken>()),
                 Times.Once);
-            harness.TargetManager.Verify(
+            harness.TargetManager.NodeManagementCalls().Verify(
                 manager => manager.AddReferenceAsync(
                     harness.AddReferencesContext,
                     It.Is<AddReferencesItem>(inverse =>
@@ -1594,7 +1597,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0], Is.EqualTo(StatusCodes.Good));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.AddReferenceAsync(
                     harness.AddReferencesContext,
                     item,
@@ -1609,7 +1612,7 @@ namespace Opc.Ua.Server.Tests
                     It.IsAny<bool>(),
                     It.IsAny<CancellationToken>()),
                 Times.Never);
-            harness.TargetManager.Verify(
+            harness.TargetManager.NodeManagementCalls().Verify(
                 manager => manager.AddReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddReferencesItem>(),
@@ -1633,7 +1636,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0], Is.EqualTo(StatusCodes.Good));
-            harness.TargetManager.Verify(
+            harness.TargetManager.NodeManagementCalls().Verify(
                 manager => manager.AddReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddReferencesItem>(),
@@ -1656,7 +1659,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0], Is.EqualTo(StatusCodes.Good));
-            harness.TargetManager.Verify(
+            harness.TargetManager.NodeManagementCalls().Verify(
                 manager => manager.AddReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddReferencesItem>(),
@@ -1677,7 +1680,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0], Is.EqualTo(StatusCodes.Good));
-            harness.TargetManager.Verify(
+            harness.TargetManager.NodeManagementCalls().Verify(
                 manager => manager.AddReferenceAsync(
                     harness.AddReferencesContext,
                     It.Is<AddReferencesItem>(inverse =>
@@ -1693,7 +1696,7 @@ namespace Opc.Ua.Server.Tests
             using var harness = new AuthorizationHarness();
             AddReferencesItem item = harness.CreateAddReferencesItem();
             harness.TargetManager
-                .Setup(manager => manager.AddReferenceAsync(
+                .NodeManagementCalls().Setup(manager => manager.AddReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddReferencesItem>(),
                     It.IsAny<CancellationToken>()))
@@ -1708,7 +1711,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(
                 results[0],
                 Is.EqualTo(StatusCodes.BadUnexpectedError));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.DeleteReferenceAsync(
                     harness.AddReferencesContext,
                     It.Is<DeleteReferencesItem>(rollback =>
@@ -1726,7 +1729,7 @@ namespace Opc.Ua.Server.Tests
         public async Task AddReferenceWithExistingInverseSucceedsWithoutRollbackAsync(bool throws)
         {
             using var harness = new AuthorizationHarness();
-            harness.TargetManager.Setup(manager => manager.AddReferenceAsync(
+            harness.TargetManager.NodeManagementCalls().Setup(manager => manager.AddReferenceAsync(
                     It.IsAny<OperationContext>(), It.IsAny<AddReferencesItem>(), It.IsAny<CancellationToken>()))
                 .Returns(() => throws
                     ? throw new ServiceResultException(StatusCodes.BadDuplicateReferenceNotAllowed)
@@ -1736,7 +1739,7 @@ namespace Opc.Ua.Server.Tests
                 harness.AddReferencesContext, [harness.CreateAddReferencesItem()]).ConfigureAwait(false);
 
             Assert.That(results[0], Is.EqualTo(StatusCodes.Good));
-            harness.SourceManager.Verify(manager => manager.DeleteReferenceAsync(
+            harness.SourceManager.NodeManagementCalls().Verify(manager => manager.DeleteReferenceAsync(
                 It.IsAny<OperationContext>(), It.IsAny<DeleteReferencesItem>(), It.IsAny<CancellationToken>()),
                 Times.Never);
         }
@@ -1746,7 +1749,7 @@ namespace Opc.Ua.Server.Tests
         public async Task DeleteReferenceWithMissingInverseSucceedsWithoutRollbackAsync(bool throws)
         {
             using var harness = new AuthorizationHarness();
-            harness.TargetManager.Setup(manager => manager.DeleteReferenceAsync(
+            harness.TargetManager.NodeManagementCalls().Setup(manager => manager.DeleteReferenceAsync(
                     It.IsAny<OperationContext>(), It.IsAny<DeleteReferencesItem>(), It.IsAny<CancellationToken>()))
                 .Returns(() => throws
                     ? throw new ServiceResultException(StatusCodes.BadNoMatch)
@@ -1756,7 +1759,7 @@ namespace Opc.Ua.Server.Tests
                 harness.DeleteReferencesContext, [harness.CreateDeleteReferencesItem()]).ConfigureAwait(false);
 
             Assert.That(results[0], Is.EqualTo(StatusCodes.Good));
-            harness.SourceManager.Verify(manager => manager.AddReferenceAsync(
+            harness.SourceManager.NodeManagementCalls().Verify(manager => manager.AddReferenceAsync(
                 It.IsAny<OperationContext>(), It.IsAny<AddReferencesItem>(), It.IsAny<CancellationToken>()),
                 Times.Never);
         }
@@ -1769,7 +1772,7 @@ namespace Opc.Ua.Server.Tests
             using var requestCts = new CancellationTokenSource();
             var cleanupToken = default(CancellationToken);
             harness.SourceManager
-                .Setup(manager => manager.DeleteReferenceAsync(
+                .NodeManagementCalls().Setup(manager => manager.DeleteReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<DeleteReferencesItem>(),
                     It.IsAny<CancellationToken>()))
@@ -1779,7 +1782,7 @@ namespace Opc.Ua.Server.Tests
                     CancellationToken token) => cleanupToken = token)
                 .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
             harness.TargetManager
-                .Setup(manager => manager.AddReferenceAsync(
+                .NodeManagementCalls().Setup(manager => manager.AddReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddReferencesItem>(),
                     It.IsAny<CancellationToken>()))
@@ -1820,13 +1823,13 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0], Is.EqualTo(StatusCodes.BadUserAccessDenied));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.DeleteReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<DeleteReferencesItem>(),
                     It.IsAny<CancellationToken>()),
                 Times.Never);
-            harness.TargetManager.Verify(
+            harness.TargetManager.NodeManagementCalls().Verify(
                 manager => manager.DeleteReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<DeleteReferencesItem>(),
@@ -1850,13 +1853,13 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0], Is.EqualTo(StatusCodes.BadSecurityModeInsufficient));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.DeleteReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<DeleteReferencesItem>(),
                     It.IsAny<CancellationToken>()),
                 Times.Never);
-            harness.TargetManager.Verify(
+            harness.TargetManager.NodeManagementCalls().Verify(
                 manager => manager.DeleteReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<DeleteReferencesItem>(),
@@ -1876,7 +1879,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0], Is.EqualTo(StatusCodes.Good));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.DeleteReferenceAsync(
                     harness.DeleteReferencesContext,
                     It.Is<DeleteReferencesItem>(source =>
@@ -1887,7 +1890,7 @@ namespace Opc.Ua.Server.Tests
                         !source.DeleteBidirectional),
                     It.IsAny<CancellationToken>()),
                 Times.Once);
-            harness.TargetManager.Verify(
+            harness.TargetManager.NodeManagementCalls().Verify(
                 manager => manager.DeleteReferenceAsync(
                     harness.DeleteReferencesContext,
                     It.Is<DeleteReferencesItem>(inverse =>
@@ -1916,7 +1919,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0], Is.EqualTo(StatusCodes.Good));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.DeleteReferenceAsync(
                     harness.DeleteReferencesContext,
                     It.Is<DeleteReferencesItem>(source =>
@@ -1925,7 +1928,7 @@ namespace Opc.Ua.Server.Tests
                         !source.DeleteBidirectional),
                     It.IsAny<CancellationToken>()),
                 Times.Once);
-            harness.TargetManager.Verify(
+            harness.TargetManager.NodeManagementCalls().Verify(
                 manager => manager.DeleteReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<DeleteReferencesItem>(),
@@ -1946,7 +1949,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0], Is.EqualTo(StatusCodes.Good));
-            harness.TargetManager.Verify(
+            harness.TargetManager.NodeManagementCalls().Verify(
                 manager => manager.DeleteReferenceAsync(
                     harness.DeleteReferencesContext,
                     It.Is<DeleteReferencesItem>(inverse =>
@@ -1963,7 +1966,7 @@ namespace Opc.Ua.Server.Tests
             harness.UseOptimizedMetadataWithoutNodeClasses();
             DeleteReferencesItem item = harness.CreateDeleteReferencesItem();
             harness.TargetManager
-                .Setup(manager => manager.DeleteReferenceAsync(
+                .NodeManagementCalls().Setup(manager => manager.DeleteReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<DeleteReferencesItem>(),
                     It.IsAny<CancellationToken>()))
@@ -1976,7 +1979,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0], Is.EqualTo(StatusCodes.BadUnexpectedError));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.AddReferenceAsync(
                     harness.DeleteReferencesContext,
                     It.Is<AddReferencesItem>(rollback =>
@@ -1997,7 +2000,7 @@ namespace Opc.Ua.Server.Tests
             DeleteReferencesItem item = harness.CreateDeleteReferencesItem();
             var cleanupToken = default(CancellationToken);
             harness.SourceManager
-                .Setup(manager => manager.AddReferenceAsync(
+                .NodeManagementCalls().Setup(manager => manager.AddReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddReferencesItem>(),
                     It.IsAny<CancellationToken>()))
@@ -2007,7 +2010,7 @@ namespace Opc.Ua.Server.Tests
                     CancellationToken token) => cleanupToken = token)
                 .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
             harness.TargetManager
-                .Setup(manager => manager.DeleteReferenceAsync(
+                .NodeManagementCalls().Setup(manager => manager.DeleteReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<DeleteReferencesItem>(),
                     It.IsAny<CancellationToken>()))
@@ -2047,7 +2050,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.BadNodeIdRejected));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.AddNodeAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddNodesItem>(),
@@ -2075,7 +2078,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.AddNodeAsync(
                     It.Is<OperationContext>(callback => MatchesNodeManagementRequest(callback, contextWithoutSession)),
                     item,
@@ -2096,7 +2099,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0], Is.EqualTo(StatusCodes.BadUserAccessDenied));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.AddReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddReferencesItem>(),
@@ -2127,7 +2130,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0], Is.EqualTo(StatusCodes.BadTargetNodeIdInvalid));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.AddReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddReferencesItem>(),
@@ -2163,7 +2166,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0], Is.EqualTo(StatusCodes.Good));
-            manager.Verify(
+            manager.NodeManagementCalls().Verify(
                 m => m.AddReferenceAsync(
                     context,
                     It.Is<AddReferencesItem>(request =>
@@ -2172,7 +2175,7 @@ namespace Opc.Ua.Server.Tests
                         request.IsForward),
                     It.IsAny<CancellationToken>()),
                 Times.Once);
-            manager.Verify(
+            manager.NodeManagementCalls().Verify(
                 m => m.AddReferenceAsync(
                     context,
                     It.Is<AddReferencesItem>(request =>
@@ -2198,7 +2201,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0], Is.EqualTo(StatusCodes.BadUserAccessDenied));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.AddReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddReferencesItem>(),
@@ -2219,13 +2222,13 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0], Is.EqualTo(StatusCodes.BadSourceNodeIdInvalid));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.AddReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddReferencesItem>(),
                     It.IsAny<CancellationToken>()),
                 Times.Never);
-            harness.TargetManager.Verify(
+            harness.TargetManager.NodeManagementCalls().Verify(
                 manager => manager.AddReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddReferencesItem>(),
@@ -2246,13 +2249,13 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0], Is.EqualTo(StatusCodes.BadTargetNodeIdInvalid));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.AddReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddReferencesItem>(),
                     It.IsAny<CancellationToken>()),
                 Times.Never);
-            harness.TargetManager.Verify(
+            harness.TargetManager.NodeManagementCalls().Verify(
                 manager => manager.AddReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddReferencesItem>(),
@@ -2266,7 +2269,7 @@ namespace Opc.Ua.Server.Tests
             using var harness = new AuthorizationHarness();
             AddReferencesItem item = harness.CreateAddReferencesItem();
             harness.TargetManager
-                .Setup(manager => manager.AddReferenceAsync(
+                .NodeManagementCalls().Setup(manager => manager.AddReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddReferencesItem>(),
                     It.IsAny<CancellationToken>()))
@@ -2278,7 +2281,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0], Is.EqualTo(StatusCodes.BadInvalidState));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.DeleteReferenceAsync(
                     harness.AddReferencesContext,
                     It.Is<DeleteReferencesItem>(rollback =>
@@ -2297,14 +2300,14 @@ namespace Opc.Ua.Server.Tests
             using var harness = new AuthorizationHarness();
             AddReferencesItem item = harness.CreateAddReferencesItem();
             harness.TargetManager
-                .Setup(manager => manager.AddReferenceAsync(
+                .NodeManagementCalls().Setup(manager => manager.AddReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddReferencesItem>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ServiceResult>(
                     new ServiceResult(StatusCodes.BadUnexpectedError)));
             harness.SourceManager
-                .Setup(manager => manager.DeleteReferenceAsync(
+                .NodeManagementCalls().Setup(manager => manager.DeleteReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<DeleteReferencesItem>(),
                     It.IsAny<CancellationToken>()))
@@ -2318,7 +2321,7 @@ namespace Opc.Ua.Server.Tests
 
             // The original inverse failure is surfaced, not the rollback failure.
             Assert.That(results[0], Is.EqualTo(StatusCodes.BadUnexpectedError));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.DeleteReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<DeleteReferencesItem>(),
@@ -2332,14 +2335,14 @@ namespace Opc.Ua.Server.Tests
             using var harness = new AuthorizationHarness();
             AddReferencesItem item = harness.CreateAddReferencesItem();
             harness.TargetManager
-                .Setup(manager => manager.AddReferenceAsync(
+                .NodeManagementCalls().Setup(manager => manager.AddReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddReferencesItem>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ServiceResult>(
                     new ServiceResult(StatusCodes.BadUnexpectedError)));
             harness.SourceManager
-                .Setup(manager => manager.DeleteReferenceAsync(
+                .NodeManagementCalls().Setup(manager => manager.DeleteReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<DeleteReferencesItem>(),
                     It.IsAny<CancellationToken>()))
@@ -2352,7 +2355,7 @@ namespace Opc.Ua.Server.Tests
 
             // The rollback exception is swallowed; the inverse failure is returned.
             Assert.That(results[0], Is.EqualTo(StatusCodes.BadUnexpectedError));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.DeleteReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<DeleteReferencesItem>(),
@@ -2373,7 +2376,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0], Is.EqualTo(StatusCodes.BadUserAccessDenied));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.DeleteReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<DeleteReferencesItem>(),
@@ -2403,7 +2406,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0], Is.EqualTo(StatusCodes.BadTargetNodeIdInvalid));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.DeleteReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<DeleteReferencesItem>(),
@@ -2439,7 +2442,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0], Is.EqualTo(StatusCodes.Good));
-            manager.Verify(
+            manager.NodeManagementCalls().Verify(
                 m => m.DeleteReferenceAsync(
                     context,
                     It.Is<DeleteReferencesItem>(request =>
@@ -2449,7 +2452,7 @@ namespace Opc.Ua.Server.Tests
                         !request.DeleteBidirectional),
                     It.IsAny<CancellationToken>()),
                 Times.Once);
-            manager.Verify(
+            manager.NodeManagementCalls().Verify(
                 m => m.DeleteReferenceAsync(
                     context,
                     It.Is<DeleteReferencesItem>(request =>
@@ -2476,7 +2479,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0], Is.EqualTo(StatusCodes.BadUserAccessDenied));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.DeleteReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<DeleteReferencesItem>(),
@@ -2497,7 +2500,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0], Is.EqualTo(StatusCodes.BadTargetNodeIdInvalid));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.DeleteReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<DeleteReferencesItem>(),
@@ -2511,7 +2514,7 @@ namespace Opc.Ua.Server.Tests
             using var harness = new AuthorizationHarness();
             DeleteReferencesItem item = harness.CreateDeleteReferencesItem();
             harness.TargetManager
-                .Setup(manager => manager.DeleteReferenceAsync(
+                .NodeManagementCalls().Setup(manager => manager.DeleteReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<DeleteReferencesItem>(),
                     It.IsAny<CancellationToken>()))
@@ -2523,7 +2526,7 @@ namespace Opc.Ua.Server.Tests
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(results[0], Is.EqualTo(StatusCodes.BadInvalidState));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.AddReferenceAsync(
                     harness.DeleteReferencesContext,
                     It.Is<AddReferencesItem>(restore =>
@@ -2543,14 +2546,14 @@ namespace Opc.Ua.Server.Tests
             using var harness = new AuthorizationHarness();
             DeleteReferencesItem item = harness.CreateDeleteReferencesItem();
             harness.TargetManager
-                .Setup(manager => manager.DeleteReferenceAsync(
+                .NodeManagementCalls().Setup(manager => manager.DeleteReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<DeleteReferencesItem>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ServiceResult>(
                     new ServiceResult(StatusCodes.BadUnexpectedError)));
             harness.SourceManager
-                .Setup(manager => manager.AddReferenceAsync(
+                .NodeManagementCalls().Setup(manager => manager.AddReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddReferencesItem>(),
                     It.IsAny<CancellationToken>()))
@@ -2564,7 +2567,7 @@ namespace Opc.Ua.Server.Tests
 
             // The original inverse failure is surfaced, not the restore failure.
             Assert.That(results[0], Is.EqualTo(StatusCodes.BadUnexpectedError));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.AddReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddReferencesItem>(),
@@ -2578,14 +2581,14 @@ namespace Opc.Ua.Server.Tests
             using var harness = new AuthorizationHarness();
             DeleteReferencesItem item = harness.CreateDeleteReferencesItem();
             harness.TargetManager
-                .Setup(manager => manager.DeleteReferenceAsync(
+                .NodeManagementCalls().Setup(manager => manager.DeleteReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<DeleteReferencesItem>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ServiceResult>(
                     new ServiceResult(StatusCodes.BadUnexpectedError)));
             harness.SourceManager
-                .Setup(manager => manager.AddReferenceAsync(
+                .NodeManagementCalls().Setup(manager => manager.AddReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddReferencesItem>(),
                     It.IsAny<CancellationToken>()))
@@ -2598,7 +2601,7 @@ namespace Opc.Ua.Server.Tests
 
             // The restore exception is swallowed; the inverse failure is returned.
             Assert.That(results[0], Is.EqualTo(StatusCodes.BadUnexpectedError));
-            harness.SourceManager.Verify(
+            harness.SourceManager.NodeManagementCalls().Verify(
                 manager => manager.AddReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddReferencesItem>(),
@@ -2767,7 +2770,7 @@ namespace Opc.Ua.Server.Tests
                 item.BrowseName = new QualifiedName(BrowseNames.DefaultRolePermissions);
             }
             harness.SourceManager
-                .Setup(manager => manager.AddNodeAsync(
+                .NodeManagementCalls().Setup(manager => manager.AddNodeAsync(
                     It.IsAny<OperationContext>(), It.IsAny<AddNodesItem>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<(ServiceResult, NodeId)>(
                     (ServiceResult.Good, new NodeId("Added", harness.SourceNamespaceIndex))));
@@ -2797,7 +2800,7 @@ namespace Opc.Ua.Server.Tests
             item.NodeClass = nodeClass;
             item.TypeDefinition = ExpandedNodeId.Null;
             harness.SourceManager
-                .Setup(manager => manager.AddNodeAsync(
+                .NodeManagementCalls().Setup(manager => manager.AddNodeAsync(
                     It.IsAny<OperationContext>(), It.IsAny<AddNodesItem>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<(ServiceResult, NodeId)>(
                     (ServiceResult.Good, new NodeId("AddedType", harness.SourceNamespaceIndex))));
@@ -2823,7 +2826,7 @@ namespace Opc.Ua.Server.Tests
             item.NodeClass = NodeClass.ObjectType;
             item.TypeDefinition = ExpandedNodeId.Null;
             harness.SourceManager
-                .Setup(manager => manager.AddNodeAsync(
+                .NodeManagementCalls().Setup(manager => manager.AddNodeAsync(
                     It.IsAny<OperationContext>(), It.IsAny<AddNodesItem>(), It.IsAny<CancellationToken>()))
                 .ThrowsAsync(new ServiceResultException(StatusCodes.BadInternalError));
             long version = NodeState.RolePermissionsVersion;
@@ -2852,7 +2855,7 @@ namespace Opc.Ua.Server.Tests
             next.RequestedNewNodeId = new NodeId("Next", harness.SourceNamespaceIndex);
             long versionAtNext = -1;
             harness.SourceManager
-                .Setup(manager => manager.AddNodeAsync(
+                .NodeManagementCalls().Setup(manager => manager.AddNodeAsync(
                     It.IsAny<OperationContext>(), It.IsAny<AddNodesItem>(), It.IsAny<CancellationToken>()))
                 .Returns((OperationContext _, AddNodesItem item, CancellationToken _) =>
                 {
@@ -2884,7 +2887,7 @@ namespace Opc.Ua.Server.Tests
             int calls = 0;
             long versionAtSecond = -1;
             harness.SourceManager
-                .Setup(manager => manager.DeleteNodeAsync(
+                .NodeManagementCalls().Setup(manager => manager.DeleteNodeAsync(
                     It.IsAny<OperationContext>(), It.IsAny<DeleteNodesItem>(), It.IsAny<CancellationToken>()))
                 .Returns(() =>
                 {
@@ -2917,7 +2920,7 @@ namespace Opc.Ua.Server.Tests
         {
             using var harness = new AuthorizationHarness();
             harness.SourceManager
-                .Setup(manager => manager.DeleteNodeAsync(
+                .NodeManagementCalls().Setup(manager => manager.DeleteNodeAsync(
                     It.IsAny<OperationContext>(), It.IsAny<DeleteNodesItem>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ServiceResult>(new ServiceResult(StatusCodes.BadUserAccessDenied)));
             long version = NodeState.RolePermissionsVersion;
@@ -2947,7 +2950,7 @@ namespace Opc.Ua.Server.Tests
         {
             using var harness = new AuthorizationHarness();
             harness.SourceManager
-                .Setup(manager => manager.DeleteNodeAsync(
+                .NodeManagementCalls().Setup(manager => manager.DeleteNodeAsync(
                     It.IsAny<OperationContext>(), It.IsAny<DeleteNodesItem>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
             long version = NodeState.RolePermissionsVersion;
@@ -3048,7 +3051,7 @@ namespace Opc.Ua.Server.Tests
                     harness.SetAddNodePermissions(PermissionType.AddNode);
                     var firstId = new NodeId("First", harness.SourceNamespaceIndex);
                     var lastId = new NodeId("Last", harness.SourceNamespaceIndex);
-                    harness.SourceManager.SetupSequence(manager => manager.AddNodeAsync(
+                    harness.SourceManager.NodeManagementCalls().SetupSequence(manager => manager.AddNodeAsync(
                             It.IsAny<OperationContext>(), It.IsAny<AddNodesItem>(), It.IsAny<CancellationToken>()))
                         .Returns(new ValueTask<(ServiceResult, NodeId)>((ServiceResult.Good, firstId)))
                         .Returns(() => throw failure())
@@ -3062,7 +3065,7 @@ namespace Opc.Ua.Server.Tests
                     Assert.That(additions[2].AddedNodeId, Is.EqualTo(lastId));
                     return [additions[0].StatusCode, additions[1].StatusCode, additions[2].StatusCode];
                 case RequestType.DeleteNodes:
-                    harness.SourceManager.SetupSequence(manager => manager.DeleteNodeAsync(
+                    harness.SourceManager.NodeManagementCalls().SetupSequence(manager => manager.DeleteNodeAsync(
                             It.IsAny<OperationContext>(), It.IsAny<DeleteNodesItem>(), It.IsAny<CancellationToken>()))
                         .Returns(new ValueTask<ServiceResult>(ServiceResult.Good))
                         .Returns(() => throw failure())
@@ -3073,7 +3076,7 @@ namespace Opc.Ua.Server.Tests
                         .ConfigureAwait(false);
                     return deletions;
                 case RequestType.AddReferences:
-                    harness.SourceManager.SetupSequence(manager => manager.AddReferenceAsync(
+                    harness.SourceManager.NodeManagementCalls().SetupSequence(manager => manager.AddReferenceAsync(
                             It.IsAny<OperationContext>(), It.IsAny<AddReferencesItem>(), It.IsAny<CancellationToken>()))
                         .Returns(new ValueTask<ServiceResult>(ServiceResult.Good))
                         .Returns(() => throw failure())
@@ -3084,7 +3087,7 @@ namespace Opc.Ua.Server.Tests
                         .ConfigureAwait(false);
                     return addedReferences;
                 case RequestType.DeleteReferences:
-                    harness.SourceManager.SetupSequence(manager => manager.DeleteReferenceAsync(
+                    harness.SourceManager.NodeManagementCalls().SetupSequence(manager => manager.DeleteReferenceAsync(
                             It.IsAny<OperationContext>(),
                             It.IsAny<DeleteReferencesItem>(),
                             It.IsAny<CancellationToken>()))
@@ -3191,13 +3194,13 @@ namespace Opc.Ua.Server.Tests
                     NodeClass = NodeClass.Object
                 }));
             manager
-                .Setup(m => m.AddReferenceAsync(
+                .NodeManagementCalls().Setup(m => m.AddReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<AddReferencesItem>(),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ServiceResult.Good);
             manager
-                .Setup(m => m.DeleteReferenceAsync(
+                .NodeManagementCalls().Setup(m => m.DeleteReferenceAsync(
                     It.IsAny<OperationContext>(),
                     It.IsAny<DeleteReferencesItem>(),
                     It.IsAny<CancellationToken>()))
@@ -3332,45 +3335,45 @@ namespace Opc.Ua.Server.Tests
 
                 var addedNodeId = new NodeId("Added", SourceNamespaceIndex);
                 SourceManager
-                    .Setup(manager => manager.AddNodeAsync(
+                    .NodeManagementCalls().Setup(manager => manager.AddNodeAsync(
                         It.IsAny<OperationContext>(),
                         It.IsAny<AddNodesItem>(),
                         It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<(ServiceResult result, NodeId addedNodeId)>(
                         (ServiceResult.Good, addedNodeId)));
                 TargetManager
-                    .Setup(manager => manager.AddNodeAsync(
+                    .NodeManagementCalls().Setup(manager => manager.AddNodeAsync(
                         It.IsAny<OperationContext>(),
                         It.IsAny<AddNodesItem>(),
                         It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<(ServiceResult result, NodeId addedNodeId)>(
                         (ServiceResult.Good, new NodeId("Added", TargetNamespaceIndex))));
                 SourceManager
-                    .Setup(manager => manager.DeleteNodeAsync(
+                    .NodeManagementCalls().Setup(manager => manager.DeleteNodeAsync(
                         It.IsAny<OperationContext>(),
                         It.IsAny<DeleteNodesItem>(),
                         It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
                 SourceManager
-                    .Setup(manager => manager.AddReferenceAsync(
+                    .NodeManagementCalls().Setup(manager => manager.AddReferenceAsync(
                         It.IsAny<OperationContext>(),
                         It.IsAny<AddReferencesItem>(),
                         It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
                 SourceManager
-                    .Setup(manager => manager.DeleteReferenceAsync(
+                    .NodeManagementCalls().Setup(manager => manager.DeleteReferenceAsync(
                         It.IsAny<OperationContext>(),
                         It.IsAny<DeleteReferencesItem>(),
                         It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
                 TargetManager
-                    .Setup(manager => manager.AddReferenceAsync(
+                    .NodeManagementCalls().Setup(manager => manager.AddReferenceAsync(
                         It.IsAny<OperationContext>(),
                         It.IsAny<AddReferencesItem>(),
                         It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<ServiceResult>(ServiceResult.Good));
                 TargetManager
-                    .Setup(manager => manager.DeleteReferenceAsync(
+                    .NodeManagementCalls().Setup(manager => manager.DeleteReferenceAsync(
                         It.IsAny<OperationContext>(),
                         It.IsAny<DeleteReferencesItem>(),
                         It.IsAny<CancellationToken>()))

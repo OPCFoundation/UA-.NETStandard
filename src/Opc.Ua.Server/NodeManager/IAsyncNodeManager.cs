@@ -525,66 +525,85 @@ namespace Opc.Ua.Server
         bool AllowNodeManagement { get; }
 
         /// <summary>
-        /// Adds a single node defined by <paramref name="item"/>. The implementation
-        /// owns the target namespace identified by the requested NodeId, or by the
-        /// BrowseName when the Server assigns the NodeId.
+        /// Adds nodes to the namespaces of this node manager.
         /// </summary>
+        /// <remarks>
+        /// <para>
+        /// The dispatcher validates the parent, the reference type and the permissions, and
+        /// routes a node by the namespace of its requested NodeId, or of its BrowseName when the
+        /// server assigns the NodeId. It passes nodes that do not depend on each other in one
+        /// call; a node whose parent is added by the same request comes in a later one. The node
+        /// managers of a request are called one after the other.
+        /// </para>
+        /// <para>
+        /// The node manager handles the operations in order and reports a result for each; one
+        /// that fails does not stop the others. The operations are valid until the returned task
+        /// completes.
+        /// </para>
+        /// </remarks>
         /// <param name="context">The operation context.</param>
-        /// <param name="item">The AddNodesItem to process.</param>
+        /// <param name="operations">The nodes for this node manager.</param>
         /// <param name="cancellationToken">Cancellation token.</param>
-        /// <returns>A tuple containing the service result and the assigned NodeId
-        /// (NodeId.Null on failure).</returns>
-        ValueTask<(ServiceResult result, NodeId addedNodeId)> AddNodeAsync(
+        ValueTask AddNodesAsync(
             OperationContext context,
-            AddNodesItem item,
+            ReadOnlyMemory<AddNodeOperation> operations,
             CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Deletes a single node defined by <paramref name="item"/>. The implementation
-        /// owns the node identified by <see cref="DeleteNodesItem.NodeId"/>.
+        /// Deletes nodes owned by this node manager.
         /// </summary>
+        /// <remarks>
+        /// <para>
+        /// The dispatcher routes the nodes and checks the permissions. A node whose deletion can
+        /// change the permissions of others comes last in its call. An operation can name a node
+        /// that an earlier one deleted; its result is
+        /// <see cref="StatusCodes.BadNodeIdUnknown"/>.
+        /// </para>
+        /// <para>
+        /// With <see cref="DeleteNodesItem.DeleteTargetReferences"/> the server also removes the
+        /// references of other node managers to the deleted node.
+        /// </para>
+        /// </remarks>
         /// <param name="context">The operation context.</param>
-        /// <param name="item">The DeleteNodesItem to process.</param>
+        /// <param name="operations">The nodes to delete.</param>
         /// <param name="cancellationToken">Cancellation token.</param>
-        /// <returns>The service result. When <see cref="DeleteNodesItem.DeleteTargetReferences"/>
-        /// is <c>true</c>, inverse references targeting the deleted node in other node
-        /// managers are removed by the master dispatcher.</returns>
-        ValueTask<ServiceResult> DeleteNodeAsync(
+        ValueTask DeleteNodesAsync(
             OperationContext context,
-            DeleteNodesItem item,
+            ReadOnlyMemory<DeleteNodeOperation> operations,
             CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Adds a single reference whose source is owned by this node
-        /// manager. The master dispatcher routes the complementary inverse edge
-        /// to the target's owning node manager when the target is local.
+        /// Adds references whose source nodes are owned by this node manager.
         /// </summary>
+        /// <remarks>
+        /// The dispatcher validates the references and their permissions, and adds the inverse
+        /// reference of a target in this server with an operation for the owner of the target,
+        /// which is a second call for the same request when this node manager owns it. When that
+        /// fails, it removes the reference again with
+        /// <see cref="DeleteReferencesAsync(OperationContext, ReadOnlyMemory{DeleteReferenceOperation}, CancellationToken)"/>.
+        /// </remarks>
         /// <param name="context">The operation context.</param>
-        /// <param name="item">The AddReferencesItem describing the edge to add.</param>
+        /// <param name="operations">The references to add.</param>
         /// <param name="cancellationToken">Cancellation token.</param>
-        /// <returns>
-        /// <see cref="StatusCodes.Good"/> only when the edge was added, or
-        /// <see cref="StatusCodes.BadDuplicateReferenceNotAllowed"/> when it already
-        /// existed and was not changed. The existence check and addition must be atomic.
-        /// Other results report a failure without claiming ownership of an edge.
-        /// </returns>
-        ValueTask<ServiceResult> AddReferenceAsync(
+        ValueTask AddReferencesAsync(
             OperationContext context,
-            AddReferencesItem item,
+            ReadOnlyMemory<AddReferenceOperation> operations,
             CancellationToken cancellationToken = default);
 
         /// <summary>
-        /// Deletes a single reference whose source is owned by this node manager.
-        /// When <see cref="DeleteReferencesItem.DeleteBidirectional"/> is <c>true</c>
-        /// the master dispatcher removes the complementary inverse edge from the
-        /// target's owning node manager when the target is local.
+        /// Deletes references whose source nodes are owned by this node manager.
         /// </summary>
+        /// <remarks>
+        /// The dispatcher routes the references and checks their permissions. For a bidirectional
+        /// delete it removes the inverse reference with an operation for the owner of the target;
+        /// when that fails, it adds the reference again.
+        /// </remarks>
         /// <param name="context">The operation context.</param>
-        /// <param name="item">The DeleteReferencesItem describing the edge to remove.</param>
+        /// <param name="operations">The references to delete.</param>
         /// <param name="cancellationToken">Cancellation token.</param>
-        ValueTask<ServiceResult> DeleteReferenceAsync(
+        ValueTask DeleteReferencesAsync(
             OperationContext context,
-            DeleteReferencesItem item,
+            ReadOnlyMemory<DeleteReferenceOperation> operations,
             CancellationToken cancellationToken = default);
     }
 

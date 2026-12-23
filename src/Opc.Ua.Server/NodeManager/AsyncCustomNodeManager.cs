@@ -2325,7 +2325,10 @@ namespace Opc.Ua.Server
         /// </remarks>
         public virtual bool AllowNodeManagement => false;
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Adds one node of an AddNodes request;
+        /// <see cref="AddNodesAsync"/> calls it for every operation.
+        /// </summary>
         public virtual ValueTask<(ServiceResult result, NodeId addedNodeId)> AddNodeAsync(
             OperationContext context,
             AddNodesItem item,
@@ -2772,7 +2775,10 @@ namespace Opc.Ua.Server
             }
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Deletes one node of a DeleteNodes request;
+        /// <see cref="DeleteNodesAsync"/> calls it for every operation.
+        /// </summary>
         public virtual ValueTask<ServiceResult> DeleteNodeAsync(
             OperationContext context,
             DeleteNodesItem item,
@@ -3048,7 +3054,10 @@ namespace Opc.Ua.Server
             }
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Adds one reference whose source is a node of this node manager;
+        /// the AddReferences service calls it for every operation.
+        /// </summary>
         public virtual ValueTask<ServiceResult> AddReferenceAsync(
             OperationContext context,
             AddReferencesItem item,
@@ -3096,7 +3105,10 @@ namespace Opc.Ua.Server
             return new ValueTask<ServiceResult>(ServiceResult.Good);
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Deletes one reference whose source is a node of this node manager;
+        /// the DeleteReferences service calls it for every operation.
+        /// </summary>
         public virtual ValueTask<ServiceResult> DeleteReferenceAsync(
             OperationContext context,
             DeleteReferencesItem item,

@@ -200,84 +200,56 @@ namespace Opc.Ua.Server
                 INodeManagerBatchAdmission mutationAdmission,
                 CancellationToken cancellationToken)
         {
-            bool invalidatePermissionCache = false;
-            try
+            using RequestExecutionState.RoutingScope requestRouting = m_serviceDispatch.CaptureRouting(context);
+
+            var results = new ServiceResult[nodesToAdd.Count];
+            var addedNodeIds = new NodeId[nodesToAdd.Count];
+            var batch = new List<NodeManagementChange<AddNodesItem>>();
+            for (int ii = 0; ii < nodesToAdd.Count; ii++)
             {
-                using RequestExecutionState.RoutingScope requestRouting = m_serviceDispatch.CaptureRouting(context);
-
-                var results = new AddNodesResult[nodesToAdd.Count];
-                var diagnosticInfos = new DiagnosticInfo[nodesToAdd.Count];
-                bool anyDiagnostics = false;
-
-                for (int ii = 0; ii < nodesToAdd.Count; ii++)
+                AddNodesItem item = nodesToAdd[ii];
+                (ServiceResult? error, IAsyncNodeManager? owner) = await ValidateNodeManagementItemAsync(
+                    () => ValidateAddNodeAsync(context, item, cancellationToken), cancellationToken)
+                    .ConfigureAwait(false);
+                if (error != null && batch.Count > 0)
                 {
-                    AddNodesItem item = nodesToAdd[ii];
-                    ServiceResult result;
-                    NodeId addedNodeId = NodeId.Null;
-                    try
-                    {
-                        (result, addedNodeId) = await DispatchAddNodeAsync(
-                            context, item, mutationAdmission, cancellationToken).ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                    {
-                        // the owner may have added part of the node before it was cancelled.
-                        NodeState.InvalidateAddressSpaceVersion();
-                        invalidatePermissionCache |= RequiresServerWideInvalidation(item);
-                        throw;
-                    }
-                    catch (Exception exception)
-                    {
-                        NodeState.InvalidateAddressSpaceVersion();
-                        invalidatePermissionCache |= RequiresServerWideInvalidation(item);
-                        result = CreateNodeManagementError(exception);
-                    }
-
-                    // a type or a node that may define namespace defaults changes cached verdicts
-                    // (see RequiresServerWideInvalidation); any other added node is a new instance,
-                    // which only event verdicts may have checked while its NodeId was unknown, and
-                    // a rejected item changed nothing.
-                    if (ServiceResult.IsGood(result))
-                    {
-                        NodeState.InvalidateAddressSpaceVersion();
-                        invalidatePermissionCache |= RequiresServerWideInvalidation(item);
-                    }
-
-                    // retire them before the next item can suspend the request.
-                    if (invalidatePermissionCache)
-                    {
-                        NodeState.InvalidateRolePermissionsCache();
-                        invalidatePermissionCache = false;
-                    }
-
-                    results[ii] = new AddNodesResult
-                    {
-                        StatusCode = result.StatusCode,
-                        AddedNodeId = addedNodeId
-                    };
-                    if (ServiceResult.IsBad(result) &&
-                        (context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                    {
-                        anyDiagnostics = true;
-                        diagnosticInfos[ii] = new DiagnosticInfo(
-                            result,
-                            context.DiagnosticsMask,
-                            false,
-                            context.StringTable,
-                            m_logger);
-                    }
+                    // the item may need a node the batch adds, such as its parent.
+                    await AddNodesBatchAsync(
+                        context, batch, results, addedNodeIds, mutationAdmission, cancellationToken)
+                        .ConfigureAwait(false);
+                    (error, owner) = await ValidateNodeManagementItemAsync(
+                        () => ValidateAddNodeAsync(context, item, cancellationToken), cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                if (error != null)
+                {
+                    results[ii] = error;
+                    continue;
                 }
 
-                return (results.ToArrayOf(), anyDiagnostics ? diagnosticInfos.ToArrayOf() : default);
-            }
-            finally
-            {
-                if (invalidatePermissionCache)
+                batch.Add(new NodeManagementChange<AddNodesItem>(
+                    ii, item, owner!, handle: null, StatusCodes.BadNotSupported));
+                if (RequiresServerWideInvalidation(item))
                 {
-                    // Also retires verdicts resolved while the item was being added.
-                    NodeState.InvalidateRolePermissionsCache();
+                    // the node can change the permissions of the following items.
+                    await AddNodesBatchAsync(
+                        context, batch, results, addedNodeIds, mutationAdmission, cancellationToken)
+                        .ConfigureAwait(false);
                 }
             }
+            await AddNodesBatchAsync(context, batch, results, addedNodeIds, mutationAdmission, cancellationToken)
+                .ConfigureAwait(false);
+
+            var addResults = new AddNodesResult[results.Length];
+            for (int ii = 0; ii < results.Length; ii++)
+            {
+                addResults[ii] = new AddNodesResult
+                {
+                    StatusCode = results[ii].StatusCode,
+                    AddedNodeId = addedNodeIds[ii]
+                };
+            }
+            return (addResults.ToArrayOf(), CreateNodeManagementDiagnostics(context, results));
         }
 
         /// <inheritdoc/>
@@ -296,73 +268,36 @@ namespace Opc.Ua.Server
                     GetExplicitCallbackPermit(context),
                     cancellationToken)
                 .ConfigureAwait(false);
-            bool invalidatePermissionCache = false;
-            try
+            using RequestExecutionState.RoutingScope requestRouting = m_serviceDispatch.CaptureRouting(context);
+
+            var results = new ServiceResult[nodesToDelete.Count];
+            var batch = new List<NodeManagementChange<DeleteNodesItem>>();
+            for (int ii = 0; ii < nodesToDelete.Count; ii++)
             {
-                using RequestExecutionState.RoutingScope requestRouting = m_serviceDispatch.CaptureRouting(context);
-
-                var results = new StatusCode[nodesToDelete.Count];
-                var diagnosticInfos = new DiagnosticInfo[nodesToDelete.Count];
-                bool anyDiagnostics = false;
-                for (int ii = 0; ii < nodesToDelete.Count; ii++)
+                DeleteNodesItem item = nodesToDelete[ii];
+                (ServiceResult? error, NodeManagementChange<DeleteNodesItem>? change) =
+                    await ValidateNodeManagementItemAsync(
+                        () => ValidateDeleteNodeAsync(context, ii, item, cancellationToken), cancellationToken)
+                        .ConfigureAwait(false);
+                if (error != null)
                 {
-                    DeleteNodesItem item = nodesToDelete[ii];
-                    ServiceResult result;
-                    try
-                    {
-                        bool invalidateAll;
-                        (result, invalidateAll) = await DispatchDeleteNodeAsync(
-                            context, item, mutationAdmission, cancellationToken).ConfigureAwait(false);
-                        invalidatePermissionCache |= invalidateAll;
-                        if (ServiceResult.IsGood(result))
-                        {
-                            // an event type NodeId may have resolved to the removed node.
-                            NodeState.InvalidateAddressSpaceVersion();
-                        }
-                    }
-                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                    {
-                        // the owner may have removed part of the subtree before it was cancelled.
-                        invalidatePermissionCache = true;
-                        throw;
-                    }
-                    catch (Exception exception)
-                    {
-                        invalidatePermissionCache = true;
-                        result = CreateNodeManagementError(exception);
-                    }
-
-                    // retire them before the next item can suspend the request.
-                    if (invalidatePermissionCache)
-                    {
-                        NodeState.InvalidateRolePermissionsCache();
-                        invalidatePermissionCache = false;
-                    }
-
-                    results[ii] = result.StatusCode;
-                    if (ServiceResult.IsBad(result) &&
-                        (context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                    {
-                        anyDiagnostics = true;
-                        diagnosticInfos[ii] = new DiagnosticInfo(
-                            result,
-                            context.DiagnosticsMask,
-                            false,
-                            context.StringTable,
-                            m_logger);
-                    }
+                    results[ii] = error;
+                    continue;
                 }
 
-                return (results.ToArrayOf(), anyDiagnostics ? diagnosticInfos.ToArrayOf() : default);
-            }
-            finally
-            {
-                if (invalidatePermissionCache)
+                batch.Add(change!);
+                if (RequiresServerWideInvalidation(change!.Owner, change.Handle!.Node))
                 {
-                    // Also retires verdicts resolved while the node was being deleted.
-                    NodeState.InvalidateRolePermissionsCache();
+                    // the deletion can change the permissions of the following items, and other
+                    // requests must not use the verdicts it invalidates.
+                    await DeleteNodesBatchAsync(context, batch, results, mutationAdmission, cancellationToken)
+                        .ConfigureAwait(false);
                 }
             }
+            await DeleteNodesBatchAsync(context, batch, results, mutationAdmission, cancellationToken)
+                .ConfigureAwait(false);
+
+            return CreateNodeManagementResponse(context, results);
         }
 
         /// <inheritdoc/>
@@ -380,44 +315,31 @@ namespace Opc.Ua.Server
             await WaitForLifecycleDecisionAsync(cancellationToken).ConfigureAwait(false);
             using RequestExecutionState.RoutingScope requestRouting = m_serviceDispatch.CaptureRouting(context);
 
-            var results = new StatusCode[referencesToAdd.Count];
-            var diagnosticInfos = new DiagnosticInfo[referencesToAdd.Count];
-            bool anyDiagnostics = false;
-
+            var results = new ServiceResult[referencesToAdd.Count];
+            var batch = new ReferenceBatch<AddReferencesItem>();
             for (int ii = 0; ii < referencesToAdd.Count; ii++)
             {
                 AddReferencesItem item = referencesToAdd[ii];
-                ServiceResult result;
-                try
+                (ServiceResult? error, ReferenceChange<AddReferencesItem>? change) =
+                    await ValidateNodeManagementItemAsync(
+                        () => ValidateAddReferenceAsync(context, ii, item, cancellationToken), cancellationToken)
+                        .ConfigureAwait(false);
+                if (error != null)
                 {
-                    result = await DispatchAddReferenceAsync(
-                        context, item, cancellationToken).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception exception)
-                {
-                    result = CreateNodeManagementError(exception);
+                    results[ii] = error;
+                    continue;
                 }
 
-                results[ii] = result.StatusCode;
-
-                if (ServiceResult.IsBad(result) &&
-                    (context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
+                bool isConstrained = IsConstrainedReferenceType(item.ReferenceTypeId);
+                if (batch.DependsOn(item.SourceNodeId, change!.TargetNodeId, item.IsForward, isConstrained))
                 {
-                    anyDiagnostics = true;
-                    diagnosticInfos[ii] = new DiagnosticInfo(
-                        result,
-                        context.DiagnosticsMask,
-                        false,
-                        context.StringTable,
-                        m_logger);
+                    await AddReferencesBatchAsync(context, batch, results, cancellationToken).ConfigureAwait(false);
                 }
+                batch.Add(change, item.SourceNodeId, item.IsForward, isConstrained);
             }
+            await AddReferencesBatchAsync(context, batch, results, cancellationToken).ConfigureAwait(false);
 
-            return (results.ToArrayOf(), anyDiagnostics ? diagnosticInfos.ToArrayOf() : default);
+            return CreateNodeManagementResponse(context, results);
         }
 
         /// <inheritdoc/>
@@ -435,44 +357,32 @@ namespace Opc.Ua.Server
             await WaitForLifecycleDecisionAsync(cancellationToken).ConfigureAwait(false);
             using RequestExecutionState.RoutingScope requestRouting = m_serviceDispatch.CaptureRouting(context);
 
-            var results = new StatusCode[referencesToDelete.Count];
-            var diagnosticInfos = new DiagnosticInfo[referencesToDelete.Count];
-            bool anyDiagnostics = false;
-
+            var results = new ServiceResult[referencesToDelete.Count];
+            var batch = new ReferenceBatch<DeleteReferencesItem>();
             for (int ii = 0; ii < referencesToDelete.Count; ii++)
             {
                 DeleteReferencesItem item = referencesToDelete[ii];
-                ServiceResult result;
-                try
+                (ServiceResult? error, ReferenceChange<DeleteReferencesItem>? change) =
+                    await ValidateNodeManagementItemAsync(
+                        () => ValidateDeleteReferenceAsync(context, ii, item, cancellationToken), cancellationToken)
+                        .ConfigureAwait(false);
+                if (error != null)
                 {
-                    result = await DispatchDeleteReferenceAsync(
-                        context, item, cancellationToken).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception exception)
-                {
-                    result = CreateNodeManagementError(exception);
+                    results[ii] = error;
+                    continue;
                 }
 
-                results[ii] = result.StatusCode;
-
-                if (ServiceResult.IsBad(result) &&
-                    (context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
+                if (batch.DependsOn(
+                    item.SourceNodeId, change!.TargetNodeId, item.IsForward, isConstrained: false))
                 {
-                    anyDiagnostics = true;
-                    diagnosticInfos[ii] = new DiagnosticInfo(
-                        result,
-                        context.DiagnosticsMask,
-                        false,
-                        context.StringTable,
-                        m_logger);
+                    await DeleteReferencesBatchAsync(context, batch, results, cancellationToken)
+                        .ConfigureAwait(false);
                 }
+                batch.Add(change, item.SourceNodeId, item.IsForward, isConstrained: false);
             }
+            await DeleteReferencesBatchAsync(context, batch, results, cancellationToken).ConfigureAwait(false);
 
-            return (results.ToArrayOf(), anyDiagnostics ? diagnosticInfos.ToArrayOf() : default);
+            return CreateNodeManagementResponse(context, results);
         }
 
         private ServiceResult CreateNodeManagementError(Exception exception)
@@ -563,42 +473,45 @@ namespace Opc.Ua.Server
                 .ConfigureAwait(false) is ReferenceTypeState { IsAbstract: true };
         }
 
-        private async ValueTask<(ServiceResult result, NodeId addedNodeId)> DispatchAddNodeAsync(
+        /// <summary>
+        /// Validates and routes one item of an AddNodes request.
+        /// </summary>
+        /// <returns>The error, or the node manager that adds the node.</returns>
+        private async ValueTask<(ServiceResult? Error, IAsyncNodeManager? Owner)> ValidateAddNodeAsync(
             OperationContext context,
             AddNodesItem item,
-            INodeManagerBatchAdmission admission,
             CancellationToken cancellationToken)
         {
             StatusCode preRoutingStatus = GetPreRoutingAddNodeStatus(item);
             if (preRoutingStatus != StatusCodes.Good)
             {
-                return (new ServiceResult(preRoutingStatus), NodeId.Null);
+                return (new ServiceResult(preRoutingStatus), null);
             }
 
             if (item.ReferenceTypeId.IsNull ||
                 !Server.TypeTree.IsKnown(item.ReferenceTypeId) ||
                 !Server.TypeTree.IsTypeOf(item.ReferenceTypeId, ReferenceTypeIds.References))
             {
-                return (new ServiceResult(StatusCodes.BadReferenceTypeIdInvalid), NodeId.Null);
+                return (new ServiceResult(StatusCodes.BadReferenceTypeIdInvalid), null);
             }
 
             if (await IsAbstractReferenceTypeAsync(context, item.ReferenceTypeId, cancellationToken)
                 .ConfigureAwait(false))
             {
-                return (new ServiceResult(StatusCodes.BadReferenceTypeIdInvalid), NodeId.Null);
+                return (new ServiceResult(StatusCodes.BadReferenceTypeIdInvalid), null);
             }
 
             if (!Server.TypeTree.IsTypeOf(
                     item.ReferenceTypeId,
                     ReferenceTypeIds.HierarchicalReferences))
             {
-                return (new ServiceResult(StatusCodes.BadReferenceNotAllowed), NodeId.Null);
+                return (new ServiceResult(StatusCodes.BadReferenceNotAllowed), null);
             }
 
             var parentNodeId = ExpandedNodeId.ToNodeId(item.ParentNodeId, Server.NamespaceUris);
             if (parentNodeId.IsNull)
             {
-                return (new ServiceResult(StatusCodes.BadParentNodeIdInvalid), NodeId.Null);
+                return (new ServiceResult(StatusCodes.BadParentNodeIdInvalid), null);
             }
 
             bool hasRequestedNodeId = !item.RequestedNewNodeId.IsNull;
@@ -610,7 +523,7 @@ namespace Opc.Ua.Server
                     item.RequestedNewNodeId, Server.NamespaceUris);
                 if (requestedNodeId.IsNull)
                 {
-                    return (new ServiceResult(StatusCodes.BadNodeIdRejected), NodeId.Null);
+                    return (new ServiceResult(StatusCodes.BadNodeIdRejected), null);
                 }
 
                 targetNamespaceIndex = requestedNodeId.NamespaceIndex;
@@ -620,13 +533,13 @@ namespace Opc.Ua.Server
                         out IReadOnlyList<IAsyncNodeManager>? namespaceOwners) ||
                     namespaceOwners.Count == 0)
                 {
-                    return (new ServiceResult(StatusCodes.BadNodeIdRejected), NodeId.Null);
+                    return (new ServiceResult(StatusCodes.BadNodeIdRejected), null);
                 }
 
                 nodeManagement = FindNodeManagementOwner(targetNamespaceIndex);
                 if (nodeManagement == null)
                 {
-                    return (new ServiceResult(StatusCodes.BadNodeIdRejected), NodeId.Null);
+                    return (new ServiceResult(StatusCodes.BadNodeIdRejected), null);
                 }
             }
             else
@@ -639,7 +552,7 @@ namespace Opc.Ua.Server
                     .ConfigureAwait(false);
             if (parentHandle == null || parentOwner == null)
             {
-                return (new ServiceResult(StatusCodes.BadParentNodeIdInvalid), NodeId.Null);
+                return (new ServiceResult(StatusCodes.BadParentNodeIdInvalid), null);
             }
 
             NodeMetadata? parentMetadata;
@@ -653,12 +566,12 @@ namespace Opc.Ua.Server
             }
             catch (ServiceResultException ex)
             {
-                return (new ServiceResult(ex), NodeId.Null);
+                return (new ServiceResult(ex), null);
             }
 
             if (parentMetadata == null)
             {
-                return (new ServiceResult(StatusCodes.BadParentNodeIdInvalid), NodeId.Null);
+                return (new ServiceResult(StatusCodes.BadParentNodeIdInvalid), null);
             }
 
             if (!IsReferenceAllowedForNodeClasses(
@@ -666,7 +579,7 @@ namespace Opc.Ua.Server
                     parentMetadata.NodeClass,
                     item.NodeClass))
             {
-                return (new ServiceResult(StatusCodes.BadReferenceNotAllowed), NodeId.Null);
+                return (new ServiceResult(StatusCodes.BadReferenceNotAllowed), null);
             }
 
             if (nodeManagement == null)
@@ -676,13 +589,13 @@ namespace Opc.Ua.Server
                         out IReadOnlyList<IAsyncNodeManager>? namespaceOwners) ||
                     namespaceOwners.Count == 0)
                 {
-                    return (new ServiceResult(StatusCodes.BadNodeIdRejected), NodeId.Null);
+                    return (new ServiceResult(StatusCodes.BadNodeIdRejected), null);
                 }
 
                 nodeManagement = FindNodeManagementOwner(targetNamespaceIndex);
                 if (nodeManagement == null)
                 {
-                    return (new ServiceResult(StatusCodes.BadUserAccessDenied), NodeId.Null);
+                    return (new ServiceResult(StatusCodes.BadUserAccessDenied), null);
                 }
             }
 
@@ -692,7 +605,7 @@ namespace Opc.Ua.Server
                 cancellationToken).ConfigureAwait(false);
             if (ServiceResult.IsBad(permissionResult))
             {
-                return (permissionResult, NodeId.Null);
+                return (permissionResult, null);
             }
 
             permissionResult = await ValidatePermissionsAsync(
@@ -705,57 +618,31 @@ namespace Opc.Ua.Server
                 cancellationToken).ConfigureAwait(false);
             if (ServiceResult.IsBad(permissionResult))
             {
-                return (permissionResult, NodeId.Null);
+                return (permissionResult, null);
             }
 
-            try
-            {
-                var permit = new NodeManagerCallbackPermit(GetAdmissionCapabilities(admission),
-                    GetExplicitCallbackPermit(context), m_nodeManagementHostId);
-                using var callbackContext = new OperationContext(context, permit);
-                try
-                {
-                    return await nodeManagement.AddNodeAsync(callbackContext, item, cancellationToken)
-                        .ConfigureAwait(false);
-                }
-                finally
-                {
-                    await permit.DisposeAsync().ConfigureAwait(false);
-                }
-            }
-            catch (ServiceResultException ex)
-            {
-                // the owner may have added part of the node, such as a type, before it threw.
-                NodeState.InvalidateAddressSpaceVersion();
-                if (RequiresServerWideInvalidation(item))
-                {
-                    NodeState.InvalidateRolePermissionsCache();
-                }
-                return (new ServiceResult(ex), NodeId.Null);
-            }
+            return (null, nodeManagement);
         }
 
         /// <summary>
-        /// Deletes one node through its owner.
+        /// Validates and routes one item of a DeleteNodes request.
         /// </summary>
-        /// <returns>
-        /// The result, and whether every cached permission verdict of the server must be retired
-        /// because the deletion can change verdicts that are not kept for the deleted instances.
-        /// </returns>
-        private async ValueTask<(ServiceResult Result, bool InvalidateAll)> DispatchDeleteNodeAsync(
-            OperationContext context,
-            DeleteNodesItem item,
-            INodeManagerBatchAdmission admission,
-            CancellationToken cancellationToken)
+        /// <returns>The error, or the change for the owner of the node.</returns>
+        private async ValueTask<(ServiceResult? Error, NodeManagementChange<DeleteNodesItem>? Change)>
+            ValidateDeleteNodeAsync(
+                OperationContext context,
+                int index,
+                DeleteNodesItem item,
+                CancellationToken cancellationToken)
         {
             if (item == null)
             {
-                return (new ServiceResult(StatusCodes.BadNothingToDo), false);
+                return (new ServiceResult(StatusCodes.BadNothingToDo), null);
             }
 
             if (item.NodeId.IsNull)
             {
-                return (new ServiceResult(StatusCodes.BadNodeIdInvalid), false);
+                return (new ServiceResult(StatusCodes.BadNodeIdInvalid), null);
             }
 
             (NodeHandle? handle, IAsyncNodeManager? owner) =
@@ -763,12 +650,12 @@ namespace Opc.Ua.Server
                     .ConfigureAwait(false);
             if (handle == null || owner == null)
             {
-                return (new ServiceResult(StatusCodes.BadNodeIdUnknown), false);
+                return (new ServiceResult(StatusCodes.BadNodeIdUnknown), null);
             }
 
             if (!owner.AllowNodeManagement)
             {
-                return (new ServiceResult(StatusCodes.BadUserAccessDenied), false);
+                return (new ServiceResult(StatusCodes.BadUserAccessDenied), null);
             }
 
             ServiceResult permissionResult = await ValidatePermissionsAsync(
@@ -781,42 +668,11 @@ namespace Opc.Ua.Server
                 cancellationToken).ConfigureAwait(false);
             if (ServiceResult.IsBad(permissionResult))
             {
-                return (permissionResult, false);
+                return (permissionResult, null);
             }
 
-            NodeState? node = handle.Node;
-            ServiceResult result;
-            try
-            {
-                var permit = new NodeManagerCallbackPermit(GetAdmissionCapabilities(admission),
-                    GetExplicitCallbackPermit(context), m_nodeManagementHostId);
-                using var callbackContext = new OperationContext(context, permit);
-                try
-                {
-                    result = await owner.DeleteNodeAsync(callbackContext, item, cancellationToken)
-                        .ConfigureAwait(false);
-                }
-                finally
-                {
-                    await permit.DisposeAsync().ConfigureAwait(false);
-                }
-            }
-            catch (ServiceResultException ex)
-            {
-                // the owner may have removed part of the subtree before it failed.
-                return (new ServiceResult(ex), true);
-            }
-
-            if (ServiceResult.IsBad(result))
-            {
-                return (result, false);
-            }
-
-            // Verdicts are kept per source instance, so the deletion retires the verdicts of the
-            // deleted instance (marking it deleted does the same for the managers that do so for
-            // every node of the subtree) and leaves the verdicts of all other nodes cached.
-            node?.InvalidatePermissionVerdicts();
-            return (result, RequiresServerWideInvalidation(owner, node));
+            return (null, new NodeManagementChange<DeleteNodesItem>(
+                index, item, owner, handle, StatusCodes.BadNodeIdUnknown));
         }
 
         /// <summary>
@@ -895,37 +751,44 @@ namespace Opc.Ua.Server
                     browseName.Name == BrowseNames.DefaultAccessRestrictions);
         }
 
-        private async ValueTask<ServiceResult> DispatchAddReferenceAsync(
-            OperationContext context,
-            AddReferencesItem item,
-            CancellationToken cancellationToken)
+        /// <summary>
+        /// Validates and routes one item of an AddReferences request. The data-model constraints
+        /// are checked when the reference is added.
+        /// </summary>
+        /// <returns>The error, or the change for the owner of the source node.</returns>
+        private async ValueTask<(ServiceResult? Error, ReferenceChange<AddReferencesItem>? Change)>
+            ValidateAddReferenceAsync(
+                OperationContext context,
+                int index,
+                AddReferencesItem item,
+                CancellationToken cancellationToken)
         {
             if (item == null)
             {
-                return new ServiceResult(StatusCodes.BadNothingToDo);
+                return (new ServiceResult(StatusCodes.BadNothingToDo), null);
             }
 
             if (item.SourceNodeId.IsNull)
             {
-                return new ServiceResult(StatusCodes.BadSourceNodeIdInvalid);
+                return (new ServiceResult(StatusCodes.BadSourceNodeIdInvalid), null);
             }
 
             if (item.TargetNodeId.IsNull)
             {
-                return new ServiceResult(StatusCodes.BadTargetNodeIdInvalid);
+                return (new ServiceResult(StatusCodes.BadTargetNodeIdInvalid), null);
             }
 
             if (item.ReferenceTypeId.IsNull ||
                 !Server.TypeTree.IsKnown(item.ReferenceTypeId) ||
                 !Server.TypeTree.IsTypeOf(item.ReferenceTypeId, ReferenceTypeIds.References))
             {
-                return new ServiceResult(StatusCodes.BadReferenceTypeIdInvalid);
+                return (new ServiceResult(StatusCodes.BadReferenceTypeIdInvalid), null);
             }
 
             if (await IsAbstractReferenceTypeAsync(context, item.ReferenceTypeId, cancellationToken)
                 .ConfigureAwait(false))
             {
-                return new ServiceResult(StatusCodes.BadReferenceTypeIdInvalid);
+                return (new ServiceResult(StatusCodes.BadReferenceTypeIdInvalid), null);
             }
 
             (NodeHandle? sourceHandle, IAsyncNodeManager? sourceOwner) =
@@ -933,12 +796,12 @@ namespace Opc.Ua.Server
                     .ConfigureAwait(false);
             if (sourceHandle == null || sourceOwner == null)
             {
-                return new ServiceResult(StatusCodes.BadSourceNodeIdInvalid);
+                return (new ServiceResult(StatusCodes.BadSourceNodeIdInvalid), null);
             }
 
             if (!sourceOwner.AllowNodeManagement)
             {
-                return new ServiceResult(StatusCodes.BadUserAccessDenied);
+                return (new ServiceResult(StatusCodes.BadUserAccessDenied), null);
             }
 
             (ServiceResult permissionResult, NodeMetadata? sourceMetadata) =
@@ -953,7 +816,7 @@ namespace Opc.Ua.Server
                     cancellationToken).ConfigureAwait(false);
             if (ServiceResult.IsBad(permissionResult))
             {
-                return permissionResult;
+                return (permissionResult, null);
             }
 
             IAsyncNodeManager? targetOwner = null;
@@ -971,13 +834,13 @@ namespace Opc.Ua.Server
                     cancellationToken).ConfigureAwait(false);
                 if (targetHandle == null || targetOwner == null)
                 {
-                    return new ServiceResult(StatusCodes.BadTargetNodeIdInvalid);
+                    return (new ServiceResult(StatusCodes.BadTargetNodeIdInvalid), null);
                 }
 
                 if (!ReferenceEquals(targetOwner, sourceOwner) &&
                     !targetOwner.AllowNodeManagement)
                 {
-                    return new ServiceResult(StatusCodes.BadUserAccessDenied);
+                    return (new ServiceResult(StatusCodes.BadUserAccessDenied), null);
                 }
 
                 (permissionResult, targetMetadata) =
@@ -992,182 +855,68 @@ namespace Opc.Ua.Server
                         cancellationToken).ConfigureAwait(false);
                 if (ServiceResult.IsBad(permissionResult))
                 {
-                    return permissionResult;
+                    return (permissionResult, null);
                 }
             }
 
             bool localTarget = targetOwner != null;
 
-            _ =
-                localTarget &&
-                !ReferenceEquals(targetOwner, sourceOwner);
             if (localTarget &&
                 (sourceMetadata == null || sourceMetadata.NodeClass == NodeClass.Unspecified))
             {
-                return new ServiceResult(StatusCodes.BadSourceNodeIdInvalid);
+                return (new ServiceResult(StatusCodes.BadSourceNodeIdInvalid), null);
             }
             if (localTarget &&
                 (targetMetadata == null || targetMetadata.NodeClass == NodeClass.Unspecified))
             {
-                return new ServiceResult(StatusCodes.BadTargetNodeIdInvalid);
+                return (new ServiceResult(StatusCodes.BadTargetNodeIdInvalid), null);
             }
 
-            // The data-model checks read the References the mutation changes, so concurrent
-            // requests must not both pass a check (e.g. two HasTypeDefinition targets).
-            await m_addReferenceSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try
-            {
-                return await AddCheckedReferenceAsync(
-                    context,
-                    item,
-                    sourceOwner,
-                    sourceHandle,
-                    sourceMetadata,
-                    localTarget ? targetOwner : null,
-                    targetHandle,
-                    targetMetadata,
-                    targetNodeId,
-                    cancellationToken).ConfigureAwait(false);
-            }
-            finally
-            {
-                m_addReferenceSemaphore.Release();
-            }
+            return (null, new ReferenceChange<AddReferencesItem>(
+                index,
+                item,
+                sourceOwner,
+                sourceHandle,
+                sourceMetadata,
+                targetOwner,
+                targetHandle,
+                targetMetadata,
+                localTarget ? targetNodeId : NodeId.Null));
         }
 
         /// <summary>
-        /// Validates the data-model constraints of a reference and adds it with its mirrored
-        /// inverse. Must be called with <c>m_addReferenceSemaphore</c> held.
+        /// Validates and routes one item of a DeleteReferences request.
         /// </summary>
-        private async ValueTask<ServiceResult> AddCheckedReferenceAsync(
-            OperationContext context,
-            AddReferencesItem item,
-            IAsyncNodeManager sourceOwner,
-            NodeHandle sourceHandle,
-            NodeMetadata? sourceMetadata,
-            IAsyncNodeManager? targetOwner,
-            NodeHandle? targetHandle,
-            NodeMetadata? targetMetadata,
-            NodeId targetNodeId,
-            CancellationToken cancellationToken)
-        {
-            bool localTarget = targetOwner != null;
-            ServiceResult constraintResult = ValidateAddReferenceConstraints(
-                item,
-                sourceMetadata?.NodeClass ?? NodeClass.Unspecified,
-                GetNodeState(sourceHandle),
-                localTarget ? targetNodeId : NodeId.Null,
-                localTarget ? targetMetadata!.NodeClass : NodeClass.Unspecified,
-                GetNodeState(targetHandle));
-            if (ServiceResult.IsBad(constraintResult))
-            {
-                return constraintResult;
-            }
-
-            ServiceResult sourceResult;
-            try
-            {
-                sourceResult = await sourceOwner.AddReferenceAsync(context, item, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            catch (ServiceResultException ex)
-            {
-                return new ServiceResult(ex);
-            }
-
-            if (ServiceResult.IsBad(sourceResult))
-            {
-                return sourceResult;
-            }
-
-            // Write the complementary edge into the target's owning manager when the
-            // target is explicitly local. Roll back the source edge if the target mutation fails.
-            if (localTarget)
-            {
-                var inverseItem = new AddReferencesItem
-                {
-                    SourceNodeId = targetNodeId,
-                    ReferenceTypeId = item.ReferenceTypeId,
-                    IsForward = !item.IsForward,
-                    TargetServerUri = string.Empty,
-                    TargetNodeId = item.SourceNodeId,
-                    TargetNodeClass = sourceMetadata!.NodeClass
-                };
-
-                try
-                {
-                    ServiceResult inverseResult = await targetOwner!.AddReferenceAsync(
-                        context, inverseItem, cancellationToken).ConfigureAwait(false);
-                    if (ServiceResult.IsBad(inverseResult) &&
-                        inverseResult.StatusCode != StatusCodes.BadDuplicateReferenceNotAllowed)
-                    {
-                        m_logger.AddReferencesFailedToMirrorInverseEdgeRefType(
-                            item.ReferenceTypeId,
-                            item.SourceNodeId,
-                            item.TargetNodeId,
-                            inverseResult.StatusCode);
-                        await RollbackAddedReferenceAsync(
-                            sourceOwner,
-                            context,
-                            item).ConfigureAwait(false);
-                        return inverseResult;
-                    }
-                }
-                catch (ServiceResultException ex)
-                    when (ex.StatusCode == StatusCodes.BadDuplicateReferenceNotAllowed)
-                {
-                    return sourceResult;
-                }
-                catch (Exception ex)
-                {
-                    m_logger.AddReferencesFailedToMirrorInverseEdgeRefType2(
-                        ex,
-                        item.ReferenceTypeId,
-                        item.SourceNodeId,
-                        item.TargetNodeId);
-                    await RollbackAddedReferenceAsync(
-                        sourceOwner,
-                        context,
-                        item).ConfigureAwait(false);
-                    if (ex is ServiceResultException serviceResultException)
-                    {
-                        return new ServiceResult(serviceResultException);
-                    }
-
-                    throw;
-                }
-            }
-
-            return sourceResult;
-        }
-
-        private async ValueTask<ServiceResult> DispatchDeleteReferenceAsync(
-            OperationContext context,
-            DeleteReferencesItem item,
-            CancellationToken cancellationToken)
+        /// <returns>The error, or the change for the owner of the source node.</returns>
+        private async ValueTask<(ServiceResult? Error, ReferenceChange<DeleteReferencesItem>? Change)>
+            ValidateDeleteReferenceAsync(
+                OperationContext context,
+                int index,
+                DeleteReferencesItem item,
+                CancellationToken cancellationToken)
         {
             if (item == null)
             {
-                return new ServiceResult(StatusCodes.BadNothingToDo);
+                return (new ServiceResult(StatusCodes.BadNothingToDo), null);
             }
 
             if (item.SourceNodeId.IsNull)
             {
-                return new ServiceResult(StatusCodes.BadSourceNodeIdInvalid);
+                return (new ServiceResult(StatusCodes.BadSourceNodeIdInvalid), null);
             }
 
             if (item.ReferenceTypeId.IsNull ||
                 !Server.TypeTree.IsKnown(item.ReferenceTypeId) ||
                 !Server.TypeTree.IsTypeOf(item.ReferenceTypeId, ReferenceTypeIds.References))
             {
-                return new ServiceResult(StatusCodes.BadReferenceTypeIdInvalid);
+                return (new ServiceResult(StatusCodes.BadReferenceTypeIdInvalid), null);
             }
 
             // Part 3 5.3.1: no Reference of an abstract ReferenceType exists to delete.
             if (await IsAbstractReferenceTypeAsync(context, item.ReferenceTypeId, cancellationToken)
                 .ConfigureAwait(false))
             {
-                return new ServiceResult(StatusCodes.BadReferenceTypeIdInvalid);
+                return (new ServiceResult(StatusCodes.BadReferenceTypeIdInvalid), null);
             }
 
             (NodeHandle? sourceHandle, IAsyncNodeManager? sourceOwner) =
@@ -1175,12 +924,12 @@ namespace Opc.Ua.Server
                     .ConfigureAwait(false);
             if (sourceHandle == null || sourceOwner == null)
             {
-                return new ServiceResult(StatusCodes.BadSourceNodeIdInvalid);
+                return (new ServiceResult(StatusCodes.BadSourceNodeIdInvalid), null);
             }
 
             if (!sourceOwner.AllowNodeManagement)
             {
-                return new ServiceResult(StatusCodes.BadUserAccessDenied);
+                return (new ServiceResult(StatusCodes.BadUserAccessDenied), null);
             }
 
             (ServiceResult permissionResult, _) =
@@ -1195,12 +944,13 @@ namespace Opc.Ua.Server
                     cancellationToken).ConfigureAwait(false);
             if (ServiceResult.IsBad(permissionResult))
             {
-                return permissionResult;
+                return (permissionResult, null);
             }
 
             NodeId targetNodeId = NodeId.Null;
             IAsyncNodeManager? targetOwner = null;
             NodeMetadata? targetMetadata = null;
+            NodeHandle? targetHandle = null;
             bool explicitlyLocalTarget =
                 item.DeleteBidirectional &&
                 TryGetExplicitLocalTargetNodeId(
@@ -1209,20 +959,19 @@ namespace Opc.Ua.Server
                     out targetNodeId);
             if (explicitlyLocalTarget)
             {
-                NodeHandle? targetHandle;
                 (targetHandle, targetOwner) = await m_serviceDispatch.GetManagerHandleAsync(
                     context,
                     targetNodeId,
                     cancellationToken).ConfigureAwait(false);
                 if (targetHandle == null || targetOwner == null)
                 {
-                    return new ServiceResult(StatusCodes.BadTargetNodeIdInvalid);
+                    return (new ServiceResult(StatusCodes.BadTargetNodeIdInvalid), null);
                 }
 
                 if (!ReferenceEquals(targetOwner, sourceOwner) &&
                     !targetOwner.AllowNodeManagement)
                 {
-                    return new ServiceResult(StatusCodes.BadUserAccessDenied);
+                    return (new ServiceResult(StatusCodes.BadUserAccessDenied), null);
                 }
 
                 (permissionResult, targetMetadata) =
@@ -1237,7 +986,7 @@ namespace Opc.Ua.Server
                         cancellationToken).ConfigureAwait(false);
                 if (ServiceResult.IsBad(permissionResult))
                 {
-                    return permissionResult;
+                    return (permissionResult, null);
                 }
             }
 
@@ -1247,101 +996,30 @@ namespace Opc.Ua.Server
             if (crossManagerTarget &&
                 (targetMetadata == null || targetMetadata.NodeClass == NodeClass.Unspecified))
             {
-                return new ServiceResult(StatusCodes.BadTargetNodeIdInvalid);
+                return (new ServiceResult(StatusCodes.BadTargetNodeIdInvalid), null);
             }
 
-            DeleteReferencesItem sourceItem = item;
-            if (item.DeleteBidirectional)
-            {
-                sourceItem = new DeleteReferencesItem
+            // the dispatcher deletes the inverse reference with an operation of its own.
+            DeleteReferencesItem sourceItem = item.DeleteBidirectional
+                ? new DeleteReferencesItem
                 {
                     SourceNodeId = item.SourceNodeId,
                     ReferenceTypeId = item.ReferenceTypeId,
                     IsForward = item.IsForward,
                     TargetNodeId = item.TargetNodeId,
                     DeleteBidirectional = false
-                };
-            }
-
-            ServiceResult sourceResult;
-            try
-            {
-                sourceResult = await sourceOwner.DeleteReferenceAsync(
-                    context,
-                    sourceItem,
-                    cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            catch (ServiceResultException ex)
-            {
-                return new ServiceResult(ex);
-            }
-
-            if (ServiceResult.IsBad(sourceResult))
-            {
-                return sourceResult;
-            }
-
-            if (!item.DeleteBidirectional ||
-                !explicitlyLocalTarget)
-            {
-                return sourceResult;
-            }
-
-            var inverseItem = new DeleteReferencesItem
-            {
-                SourceNodeId = targetNodeId,
-                ReferenceTypeId = item.ReferenceTypeId,
-                IsForward = !item.IsForward,
-                TargetNodeId = item.SourceNodeId,
-                DeleteBidirectional = false
-            };
-
-            try
-            {
-                ServiceResult inverseResult = await targetOwner!.DeleteReferenceAsync(
-                    context, inverseItem, cancellationToken).ConfigureAwait(false);
-                if (ServiceResult.IsBad(inverseResult) &&
-                    inverseResult.StatusCode != StatusCodes.BadNoMatch)
-                {
-                    m_logger.DeleteReferencesFailedToMirrorInverseDeleteRefType(
-                        item.ReferenceTypeId,
-                        item.SourceNodeId,
-                        item.TargetNodeId,
-                        inverseResult.StatusCode);
-                    await RollbackDeletedReferenceAsync(
-                        sourceOwner,
-                        context,
-                        item,
-                        targetMetadata!.NodeClass).ConfigureAwait(false);
-                    return inverseResult;
                 }
-            }
-            catch (ServiceResultException ex) when (ex.StatusCode == StatusCodes.BadNoMatch)
-            {
-                return sourceResult;
-            }
-            catch (Exception ex)
-            {
-                m_logger.DeleteReferencesFailedToMirrorInverseDeleteRefType2(
-                    ex,
-                    item.ReferenceTypeId,
-                    item.SourceNodeId,
-                    item.TargetNodeId);
-                await RollbackDeletedReferenceAsync(
-                    sourceOwner,
-                    context,
-                    item,
-                    targetMetadata!.NodeClass).ConfigureAwait(false);
-                if (ex is ServiceResultException serviceResultException)
-                {
-                    return new ServiceResult(serviceResultException);
-                }
-
-                throw;
-            }
-
-            return sourceResult;
+                : item;
+            return (null, new ReferenceChange<DeleteReferencesItem>(
+                index,
+                sourceItem,
+                sourceOwner,
+                sourceHandle,
+                sourceMetadata: null,
+                targetOwner,
+                targetHandle,
+                targetMetadata,
+                explicitlyLocalTarget ? targetNodeId : NodeId.Null));
         }
 
         private bool TryGetExplicitLocalTargetNodeId(
@@ -1358,90 +1036,6 @@ namespace Opc.Ua.Server
 
             localNodeId = ExpandedNodeId.ToNodeId(targetNodeId, Server.NamespaceUris);
             return !localNodeId.IsNull;
-        }
-
-        private async ValueTask RollbackAddedReferenceAsync(
-            IAsyncNodeManager sourceOwner,
-            OperationContext context,
-            AddReferencesItem item)
-        {
-            var rollbackItem = new DeleteReferencesItem
-            {
-                SourceNodeId = item.SourceNodeId,
-                ReferenceTypeId = item.ReferenceTypeId,
-                IsForward = item.IsForward,
-                TargetNodeId = item.TargetNodeId,
-                DeleteBidirectional = false
-            };
-
-            using var cleanupCts = new CancellationTokenSource(
-                s_nodeManagementCompensationTimeout);
-            try
-            {
-                ServiceResult rollbackResult = await sourceOwner.DeleteReferenceAsync(
-                    context,
-                    rollbackItem,
-                    cleanupCts.Token).ConfigureAwait(false);
-                if (ServiceResult.IsBad(rollbackResult))
-                {
-                    m_logger.AddReferencesRollbackFailed(
-                        item.ReferenceTypeId,
-                        item.SourceNodeId,
-                        item.TargetNodeId,
-                        rollbackResult.StatusCode);
-                }
-            }
-            catch (Exception ex)
-            {
-                m_logger.AddReferencesRollbackFailed2(
-                    ex,
-                    item.ReferenceTypeId,
-                    item.SourceNodeId,
-                    item.TargetNodeId);
-            }
-        }
-
-        private async ValueTask RollbackDeletedReferenceAsync(
-            IAsyncNodeManager sourceOwner,
-            OperationContext context,
-            DeleteReferencesItem item,
-            NodeClass targetNodeClass)
-        {
-            var rollbackItem = new AddReferencesItem
-            {
-                SourceNodeId = item.SourceNodeId,
-                ReferenceTypeId = item.ReferenceTypeId,
-                IsForward = item.IsForward,
-                TargetServerUri = string.Empty,
-                TargetNodeId = item.TargetNodeId,
-                TargetNodeClass = targetNodeClass
-            };
-
-            using var cleanupCts = new CancellationTokenSource(
-                s_nodeManagementCompensationTimeout);
-            try
-            {
-                ServiceResult rollbackResult = await sourceOwner.AddReferenceAsync(
-                    context,
-                    rollbackItem,
-                    cleanupCts.Token).ConfigureAwait(false);
-                if (ServiceResult.IsBad(rollbackResult))
-                {
-                    m_logger.DeleteReferencesRollbackFailed(
-                        item.ReferenceTypeId,
-                        item.SourceNodeId,
-                        item.TargetNodeId,
-                        rollbackResult.StatusCode);
-                }
-            }
-            catch (Exception ex)
-            {
-                m_logger.DeleteReferencesRollbackFailed2(
-                    ex,
-                    item.ReferenceTypeId,
-                    item.SourceNodeId,
-                    item.TargetNodeId);
-            }
         }
 
         private async ValueTask<ServiceResult> ValidateAddNodeNamespacePermissionAsync(

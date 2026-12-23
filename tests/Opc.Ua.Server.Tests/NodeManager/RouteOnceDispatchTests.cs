@@ -632,7 +632,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 m_mock.SetupGet(m => m.NamespaceUris).Returns([namespaceUri]);
                 m_mock.Setup(m => m.GetManagerHandleAsync(It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
                     .Returns((NodeId nodeId, CancellationToken _) => new ValueTask<NodeHandle?>(
-                        nodeId.NamespaceIndex == NamespaceIndex && !Name(nodeId).Equals(Harness.Unknown, StringComparison.Ordinal)
+                        nodeId.NamespaceIndex == NamespaceIndex && !Name(nodeId).Equals(Harness.Unknown, StringComparison.Ordinal) &&
+                        !m_missing.ContainsKey(Name(nodeId))
                             ? new NodeHandle { NodeId = nodeId }
                             : null));
                 m_mock.Setup(m => m.GetPermissionMetadataAsync(
@@ -739,7 +740,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Harness.Denied or Harness.DeniedObject => PermissionType.Browse,
                     Harness.NoBrowse => PermissionType.Read,
                     _ => PermissionType.Browse | PermissionType.Read | PermissionType.Write |
-                        PermissionType.ReadHistory | PermissionType.Call | PermissionType.ReceiveEvents
+                        PermissionType.ReadHistory | PermissionType.Call | PermissionType.AddNode | PermissionType.DeleteNode |
+                        PermissionType.AddReference | PermissionType.RemoveReference |
+                        PermissionType.ReceiveEvents
                 };
                 return new NodeMetadata(new NodeHandle { NodeId = nodeId }, nodeId)
                 {
