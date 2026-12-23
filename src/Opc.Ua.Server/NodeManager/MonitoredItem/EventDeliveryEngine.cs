@@ -409,10 +409,37 @@ namespace Opc.Ua.Server
         /// of them has every effective access restriction (namespace defaults included) of the
         /// others: the event is then not delivered rather than checked against the weaker
         /// restrictions. <c>Roots</c> holds the restrictions a registration chosen among
-        /// several roots was chosen by.
+        /// several roots was chosen by. The cancellation token is checked for every item, a
+        /// denied one included, and an item whose resolution fails is denied alone, so the
+        /// other receivers still get the event.
         /// </summary>
         private static async ValueTask<(MonitoredNode2? Notifier, bool Denied, RootRestrictionSnapshot? Roots)>
             ResolveNotifierAsync(
+            IEventMonitoredItem monitoredItem,
+            IAsyncNodeManager? sourceManager,
+            CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                return await ResolveNotifierCoreAsync(monitoredItem, sourceManager, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception error) when (
+                error is not OutOfMemoryException and not StackOverflowException and not AccessViolationException)
+            {
+                // not delivered as unbound either: the item's notifier could not be established.
+                TelemetryExtensions.CreateLogger<EventManager>(null).EventReceiverFailed(error, monitoredItem.Id);
+                return (null, true, null);
+            }
+        }
+
+        private static async ValueTask<(MonitoredNode2? Notifier, bool Denied, RootRestrictionSnapshot? Roots)>
+            ResolveNotifierCoreAsync(
             IEventMonitoredItem monitoredItem,
             IAsyncNodeManager? sourceManager,
             CancellationToken cancellationToken)
