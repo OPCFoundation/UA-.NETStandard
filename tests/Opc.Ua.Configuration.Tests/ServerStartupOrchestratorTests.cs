@@ -113,6 +113,56 @@ namespace Opc.Ua.Configuration.Tests
             Assert.That(host.Sequence, Does.EndWith("stopping stop dispose"));
         }
 
+        [TestCase("configure", "none")]
+        [TestCase("start:False", "none")]
+        [TestCase("started:False", "none")]
+        [TestCase("started:False", "stop")]
+        [TestCase("started:False", "dispose")]
+        [TestCase("started:False", "serverdisposed")]
+        public async Task AFailureIsCleanedUpBeforeItIsReportedAsync(string step, string cleanupFailure)
+        {
+            using var host = new TestHost { FailAt = step, AlsoFailAt = cleanupFailure };
+            var orchestrator = new ServerStartupOrchestrator(host);
+
+            Assert.That(
+                () => orchestrator.RunWithFailureCleanupAsync(DisposeServer, CancellationToken.None),
+                Throws.TypeOf<NotSupportedException>().With.Message.EqualTo(step));
+            Assert.That(host.Sequence, Does.EndWith(cleanupFailure switch
+            {
+                "stop" => step + " stopping stop stopfailed dispose serverdisposed",
+                "dispose" => step + " stopping stop dispose stopfailed serverdisposed",
+                "serverdisposed" => step + " stopping stop dispose serverdisposed stopfailed",
+                _ => step + " stopping stop dispose serverdisposed"
+            }));
+
+            // The host still stops later, which must not repeat the cleanup.
+            int steps = host.Steps.Count;
+            await orchestrator.StopAsync(CancellationToken.None).ConfigureAwait(false);
+            Assert.That(host.Steps, Has.Count.EqualTo(steps));
+
+            void DisposeServer()
+            {
+                host.Steps.Add("serverdisposed");
+                if (cleanupFailure == "serverdisposed")
+                {
+                    throw new InvalidOperationException(cleanupFailure);
+                }
+            }
+        }
+
+        [Test]
+        public void ACancelledStartupIsLeftForTheHostToCleanUp()
+        {
+            using var cts = new CancellationTokenSource();
+            using var host = new TestHost { CancelAt = ("started:False", cts) };
+
+            Assert.That(
+                () => new ServerStartupOrchestrator(host)
+                    .RunWithFailureCleanupAsync(() => host.Steps.Add("serverdisposed"), cts.Token),
+                Throws.InstanceOf<OperationCanceledException>());
+            Assert.That(host.Steps[^1], Is.EqualTo("started:False"));
+        }
+
         [Test]
         public void CancellationAfterStartNeverServesClients()
         {
@@ -201,6 +251,8 @@ namespace Opc.Ua.Configuration.Tests
 
             public string? FailAt { get; init; }
 
+            public string? AlsoFailAt { get; init; }
+
             public (string Step, CancellationTokenSource Source)? CancelAt { get; init; }
 
             public bool HasCertificate { get; init; } = true;
@@ -280,7 +332,7 @@ namespace Opc.Ua.Configuration.Tests
                 {
                     cancel.Source.Cancel();
                 }
-                if (FailAt == step)
+                if (FailAt == step || AlsoFailAt == step)
                 {
                     throw new NotSupportedException(step);
                 }

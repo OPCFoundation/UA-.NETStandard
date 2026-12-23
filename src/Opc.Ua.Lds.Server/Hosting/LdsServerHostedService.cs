@@ -63,7 +63,7 @@ namespace Opc.Ua.Lds.Server.Hosting
         /// <inheritdoc/>
         protected override Task ExecuteAsync(CancellationToken stoppingToken)
         {
-            return m_orchestrator.RunAsync(stoppingToken);
+            return m_orchestrator.RunWithFailureCleanupAsync(DisposeServer, stoppingToken);
         }
 
         /// <inheritdoc/>
@@ -219,8 +219,16 @@ namespace Opc.Ua.Lds.Server.Hosting
 
         public override void Dispose()
         {
-            m_server?.Dispose();
+            DisposeServer();
             base.Dispose();
+        }
+
+        /// <summary>
+        /// Disposes the server once, after a failed startup or with this service.
+        /// </summary>
+        private void DisposeServer()
+        {
+            Interlocked.Exchange(ref m_server, null)?.Dispose();
         }
     }
 

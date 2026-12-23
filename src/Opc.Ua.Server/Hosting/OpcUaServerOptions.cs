@@ -95,7 +95,9 @@ namespace Opc.Ua.Server.Hosting
         /// <see cref="MaxArrayLength"/>: none of those govern a <c>String</c>, so a
         /// Server whose address space legitimately carries a long string - a serialised
         /// document, a URI carrying an inline payload - could not raise the limit through
-        /// the hosting API at all before this option existed.
+        /// the hosting API at all before this option existed. The Server reports it as
+        /// <c>ServerCapabilities.MaxStringLength</c> (OPC 10000-5, 6.3.2). Set it in code:
+        /// it is not bound from <c>IConfiguration</c>.
         /// </remarks>
         public uint MaxStringLength { get; set; } = (uint)DefaultEncodingLimits.MaxStringLength;
 

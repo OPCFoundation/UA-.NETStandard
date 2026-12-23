@@ -895,6 +895,7 @@ properties (bindable from `IConfiguration` or set via the
 | `IncludeEccPolicies` | `AddEccSignAndEncryptPolicies()` | Add ECC sign-and-encrypt security policies. Off by default. |
 | `UserTokenPolicies` | `AddUserTokenPolicy(UserTokenType)` | List of user-token policies advertised on every endpoint. Defaults to `Anonymous` when empty. |
 | `MaxByteStringLength` | `SetMaxByteStringLength(int)` | Transport byte-string quota; defaults to 4 MiB. |
+| `MaxStringLength` | `SetMaxStringLength(int)` | Code-only: transport string quota, reported as `ServerCapabilities.MaxStringLength`; defaults to `DefaultEncodingLimits.MaxStringLength`. Not bound from `IConfiguration`. |
 | `MaxArrayLength` | `SetMaxArrayLength(int)` | Transport array-element quota; defaults to 1 Mi elements. |
 | `MaxMessageSize` | `SetMaxMessageSize(int)` | Transport quota in bytes; `null` keeps the stack default. |
 | `OperationTimeoutMs` | `SetOperationTimeout(int)` | Transport operation timeout in ms; `null` keeps the stack default. |
@@ -1799,7 +1800,9 @@ The three hosted servers run the same startup sequence: build the
 configuration, check the application certificates, start the server, run the
 startup tasks (regular server and GDS), and only then serve clients. A failure or a host shutdown
 during any of these steps ends the startup without serving clients, and the
-application instance is stopped and disposed. Only the regular server can
+application instance is stopped and disposed. After a failure this happens at
+once, also when the host keeps running because of
+`BackgroundServiceExceptionBehavior.Ignore`. Only the regular server can
 load its configuration from an XML file or stream; the GDS and the LDS always
 build it from their options.
 

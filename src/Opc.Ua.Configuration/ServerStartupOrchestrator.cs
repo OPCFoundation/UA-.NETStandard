@@ -84,6 +84,42 @@ namespace Opc.Ua.Configuration
         }
 
         /// <summary>
+        /// Runs <see cref="RunAsync"/> and, when the server fails, stops the application
+        /// and disposes the server before the failure is thrown. After a cancellation
+        /// nothing is cleaned up here: the host does it when it stops.
+        /// </summary>
+        /// <param name="disposeServer">Disposes the server that the host created, if any.</param>
+        /// <param name="stoppingToken">Cancelled when the host stops.</param>
+        public async Task RunWithFailureCleanupAsync(Action disposeServer, CancellationToken stoppingToken)
+        {
+            try
+            {
+                await RunAsync(stoppingToken).ConfigureAwait(false);
+            }
+            catch (Exception) when (!stoppingToken.IsCancellationRequested)
+            {
+                try
+                {
+                    await StopAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    // The startup failure is the one to report.
+                    m_host.LogStopFailed(ex);
+                }
+                try
+                {
+                    disposeServer();
+                }
+                catch (Exception ex)
+                {
+                    m_host.LogStopFailed(ex);
+                }
+                throw;
+            }
+        }
+
+        /// <summary>
         /// Stops the application and disposes it when the host owns it. Does nothing
         /// when no application was created or it was already stopped.
         /// </summary>

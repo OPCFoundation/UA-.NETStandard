@@ -6,6 +6,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
@@ -107,6 +108,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             BackgroundService service = GetService(provider);
 
             Exception? failure = await StartAndGetFailureAsync(service).ConfigureAwait(false);
+            AssertCleanedUp(service, factory.Application!, "certificates stop dispose");
             await StopAsync(service).ConfigureAwait(false);
 
             Assert.That(
@@ -126,6 +128,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             BackgroundService service = GetService(provider);
 
             Exception? failure = await StartAndGetFailureAsync(service).ConfigureAwait(false);
+            AssertCleanedUp(service, factory.Application!, "certificates start stop dispose");
             await StopAsync(service).ConfigureAwait(false);
 
             Assert.That(failure, Is.SameAs(expected));
@@ -171,6 +174,7 @@ namespace Opc.Ua.Server.Tests.Hosting
 
             Exception? failure = await StartAndGetFailureAsync(service).ConfigureAwait(false);
             bool accepting = factory.Application!.StartedServer!.IsAcceptingConnections;
+            AssertCleanedUp(service, factory.Application, "certificates start stop dispose");
             await StopAsync(service).ConfigureAwait(false);
 
             Assert.That(failure, Is.SameAs(expected));
@@ -292,6 +296,21 @@ namespace Opc.Ua.Server.Tests.Hosting
             {
                 return ex;
             }
+        }
+
+        /// <summary>
+        /// Asserts that a failed startup released everything before the host stops.
+        /// </summary>
+        private static void AssertCleanedUp(
+            BackgroundService service,
+            TestApplication application,
+            string sequence)
+        {
+            FieldInfo server = service.GetType().GetField(
+                "m_server",
+                BindingFlags.Instance | BindingFlags.NonPublic)!;
+            Assert.That(server.GetValue(service), Is.Null);
+            Assert.That(application.Sequence, Is.EqualTo(sequence));
         }
 
         private static async Task StopAsync(BackgroundService service)
