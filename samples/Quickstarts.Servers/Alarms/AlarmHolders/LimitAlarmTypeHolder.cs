@@ -4,6 +4,7 @@
 using System;
 using Microsoft.Extensions.Logging;
 using Opc.Ua;
+using Opc.Ua.Server.Alarms;
 
 namespace Alarms
 {
@@ -119,25 +120,14 @@ namespace Alarms
         /// <inheritdoc/>
         protected override ushort GetSeverity()
         {
-            double input = GetLimitInput();
-
-            if (input <= LowLowLimit)
+            return AlarmLimitEvaluator.GetState(GetAlarm(), GetLimitInput()) switch
             {
-                return AlarmDefines.LOWLOW_SEVERITY;
-            }
-            if (input <= LowLimit)
-            {
-                return AlarmDefines.LOW_SEVERITY;
-            }
-            if (input >= HighHighLimit)
-            {
-                return AlarmDefines.HIGHHIGH_SEVERITY;
-            }
-            if (input >= HighLimit)
-            {
-                return AlarmDefines.HIGH_SEVERITY;
-            }
-            return AlarmDefines.INACTIVE_SEVERITY;
+                LimitAlarmStates.HighHigh => AlarmDefines.HIGHHIGH_SEVERITY,
+                LimitAlarmStates.High => AlarmDefines.HIGH_SEVERITY,
+                LimitAlarmStates.Low => AlarmDefines.LOW_SEVERITY,
+                LimitAlarmStates.LowLow => AlarmDefines.LOWLOW_SEVERITY,
+                _ => AlarmDefines.INACTIVE_SEVERITY
+            };
         }
 
         private LimitAlarmState GetAlarm()

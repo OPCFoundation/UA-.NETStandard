@@ -3,8 +3,10 @@
 
 using System;
 using System.Globalization;
+using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Opc.Ua;
+using Opc.Ua.Server.Alarms;
 
 namespace Alarms
 {
@@ -107,40 +109,61 @@ namespace Alarms
             alarm.AudibleEnabled = null;
         }
 
+        /// <summary>
+        /// Moves the alarm to the state of its source and reports the change.
+        /// </summary>
         public override void SetValue(string message = "")
         {
-            bool setValue = false;
-            AlarmConditionState alarm = GetAlarm();
-
-            if (ShouldEvent())
+            ushort severity = GetSeverity();
+            m_reporter ??= new AlarmConditionReporter(SystemContext, GetAlarm(), new AlarmReporterOptions
             {
-                alarm.SetActiveState(SystemContext, IsActive());
-
-                setValue = true;
-            }
-
-            if (UpdateShelving())
+                BranchPolicy = SupportsBranching
+                    ? AlarmBranchPolicy.UnacknowledgedStates
+                    : AlarmBranchPolicy.None,
+                MaxBranches = kMaxBranches
+            });
+            ValueTask transition = m_reporter.ApplyAsync(new AlarmTransition
             {
-                if (message.Length == 0)
-                {
-                    message = "Updating due to Shelving State Update: " +
-                        alarm.ShelvingState!.CurrentState!.Value;
-                }
-                setValue = true;
-            }
-            else if (UpdateSuppression())
-            {
-                if (message.Length == 0)
-                {
-                    message = "Updating due to Suppression Update: " + alarm.SuppressedState!.Value;
-                }
-                setValue = true;
-            }
+                State = GetLimitState(severity),
+                Severity = (EventSeverity)severity,
+                Quality = StatusCodes.Good,
+                Message = new LocalizedText(
+                    "en", message.Length == 0 ? "Alarm Event Value = " + m_trigger.Value : message)
+            });
 
-            if (setValue)
+            // The caller holds the lock of the simulation. The reporter keeps the order of the events.
+            if (transition.IsCompleted)
             {
-                base.SetValue(message);
+                transition.GetAwaiter().GetResult();
             }
+            else
+            {
+                _ = ObserveAsync(transition);
+            }
+        }
+
+        private async Task ObserveAsync(ValueTask transition)
+        {
+            try
+            {
+                await transition.ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                LogError("SetValue", ex.Message);
+            }
+        }
+
+        private static LimitAlarmStates GetLimitState(ushort severity)
+        {
+            return severity switch
+            {
+                AlarmDefines.HIGHHIGH_SEVERITY => LimitAlarmStates.HighHigh,
+                AlarmDefines.HIGH_SEVERITY => LimitAlarmStates.High,
+                AlarmDefines.LOW_SEVERITY => LimitAlarmStates.Low,
+                AlarmDefines.LOWLOW_SEVERITY => LimitAlarmStates.LowLow,
+                _ => LimitAlarmStates.Inactive
+            };
         }
 
         protected override bool GetRetainState()
@@ -176,40 +199,6 @@ namespace Alarms
             }
 
             return retainState;
-        }
-
-        protected override void SetActive(BaseEventState state, bool activeState)
-        {
-            AlarmConditionState alarm = GetAlarm(state);
-            alarm.SetActiveState(SystemContext, activeState);
-        }
-
-        protected override bool UpdateShelving()
-        {
-            // Don't have to worry about changing state to Unshelved, there is an SDK timer to deal with that.
-            return false;
-        }
-
-        protected override bool UpdateSuppression()
-        {
-            bool update = false;
-            if (Optional)
-            {
-                AlarmConditionState alarm = GetAlarm();
-
-                if (m_alarmController.ShouldSuppress())
-                {
-                    alarm.SetSuppressedState(SystemContext, true);
-                    update = true;
-                }
-
-                if (m_alarmController.ShouldUnsuppress())
-                {
-                    alarm.SetSuppressedState(SystemContext, false);
-                    update = true;
-                }
-            }
-            return update;
         }
 
         private AlarmConditionState GetAlarm(BaseEventState? alarm = null)
@@ -264,5 +253,10 @@ namespace Alarms
 
             return ServiceResult.Good;
         }
+
+        private const int kMaxBranches = 100;
+
+        /// <summary>Created with the first value, when the alarm is initialized.</summary>
+        protected AlarmConditionReporter? m_reporter;
     }
 }

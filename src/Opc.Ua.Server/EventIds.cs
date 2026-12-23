@@ -321,6 +321,11 @@ namespace Opc.Ua
         /// Event identifier offset for value monitoring (start/stop notifications of value sources).
         /// </summary>
         public const int ValueMonitoring = 760;
+
+        /// <summary>
+        /// Event identifier offset for the evaluation of fluent alarms.
+        /// </summary>
+        public const int AlarmMonitor = 770;
     }
 
     /// <summary>

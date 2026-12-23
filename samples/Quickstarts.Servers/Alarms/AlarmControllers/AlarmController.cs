@@ -292,16 +292,6 @@ namespace Alarms
             return (int)calculated;
         }
 
-        public virtual bool ShouldSuppress()
-        {
-            return false;
-        }
-
-        public virtual bool ShouldUnsuppress()
-        {
-            return false;
-        }
-
         public virtual void OnAddComment()
         {
         }

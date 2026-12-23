@@ -30,6 +30,7 @@ namespace Opc.Ua.History.Tests
         private const string MaintenanceMode = "Alarms.MaintenanceMode";
 
         private static readonly TimeSpan s_eventTimeout = TimeSpan.FromSeconds(60);
+        private static readonly bool[] s_trunkAndBranch = [false, true];
 
         [OneTimeSetUp]
         public async Task StopSimulationAsync()
@@ -543,6 +544,41 @@ namespace Opc.Ua.History.Tests
                 .ConfigureAwait(false);
             refreshed = await RefreshAsync(probe, alarm).ConfigureAwait(false);
             Assert.That(refreshed, Is.Empty, "An alarm that is not retained is not refreshed.");
+        }
+
+        /// <summary>
+        /// An alarm that returns to normal unacknowledged keeps its active state as a branch, reported right
+        /// after the inactive trunk (Part 9 Table B.2). ConditionRefresh reports each of them once.
+        /// </summary>
+        [Test]
+        public async Task RefreshReportsTheTrunkAndItsBranchOnceAsync()
+        {
+            NodeId alarm = RequireCttAlarm("NonExclusiveLevelAlarmType");
+            await CallAlarmsFolderMethodAsync("Alarms.StartBranch", new Variant(1u)).ConfigureAwait(false);
+            try
+            {
+                await StopSimulationAsync().ConfigureAwait(false);
+                await NormalizeAlarmAsync(alarm).ConfigureAwait(false);
+                await using AlarmsAndConditionsEventProbe probe = await CreateProbeAsync().ConfigureAwait(false);
+
+                await WriteSequenceAsync(95, Normal).ConfigureAwait(false);
+                ArrayOf<Variant>[] events =
+                    await ExpectAlternatingAsync(probe, alarm, 0, true, false, true).ConfigureAwait(false);
+                Assert.That(events.Select(e => Flags(e).Retain), Is.All.True);
+
+                ArrayOf<Variant>[] refreshed = await RefreshAsync(probe, alarm).ConfigureAwait(false);
+
+                Assert.That(refreshed.Select(e => Flags(e).Active), Is.EquivalentTo(s_trunkAndBranch));
+                Assert.That(
+                    refreshed.Select(e => e[1]), Is.EquivalentTo(new[] { events[1][1], events[2][1] }),
+                    "The EventIds of the last events of the trunk and the branch.");
+            }
+            finally
+            {
+                // Start ends the branching, End removes the branches.
+                await CallAlarmsFolderMethodAsync("Alarms.Start", new Variant(1u)).ConfigureAwait(false);
+                await StopSimulationAsync().ConfigureAwait(false);
+            }
         }
 
         // ---------------------------------------------------------------

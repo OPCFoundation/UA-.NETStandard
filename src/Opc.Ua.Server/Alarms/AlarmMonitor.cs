@@ -1,0 +1,325 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+
+namespace Opc.Ua.Server.Alarms
+{
+    /// <summary>
+    /// Evaluates an alarm when its input changes and reports the changes of its state.
+    /// </summary>
+    /// <remarks>
+    /// Each change of a variable is captured where it happens and evaluated in order by one worker, which runs on
+    /// the thread of the first change and ends when no samples are left. So the writer of the input is not
+    /// blocked by another evaluation, and an event sink may write to the input.
+    /// </remarks>
+    internal sealed class AlarmMonitor : IAsyncDisposable
+    {
+        public AlarmMonitor(
+            ISystemContext context,
+            AlarmConditionState alarm,
+            BaseVariableState input,
+            IAlarmRule rule,
+            AlarmEvaluationOptions options,
+            TimeProvider timeProvider,
+            ILogger logger)
+        {
+            m_alarm = alarm;
+            m_input = input;
+            m_rule = rule;
+            m_timeProvider = timeProvider;
+            m_logger = logger;
+            m_onDelay = options.OnDelay;
+            m_offDelay = options.OffDelay;
+            m_severity = options.Severity;
+            m_normalSeverity = options.NormalSeverity;
+            m_message = options.Message;
+            m_reporter = new AlarmConditionReporter(context, alarm, new AlarmReporterOptions
+            {
+                RequireAcknowledgement = options.RequireAcknowledgement,
+                BranchPolicy = options.BranchPolicy,
+                MaxBranches = options.MaxBranches,
+                TimeProvider = timeProvider
+            });
+        }
+
+        /// <summary>
+        /// Evaluates the current values and starts to follow their changes.
+        /// </summary>
+        public void Start()
+        {
+            m_delayTimer = m_timeProvider.CreateTimer(
+                static state => ((AlarmMonitor)state!).Post(SampleKind.Delay),
+                this, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            if (m_rule.SamplingInterval is { } interval)
+            {
+                m_samplingTimer = m_timeProvider.CreateTimer(
+                    static state => ((AlarmMonitor)state!).Post(SampleKind.Input),
+                    this, interval, interval);
+            }
+            else
+            {
+                m_input.StateChanged += OnInputChanged;
+                m_rule.Reference?.StateChanged += OnReferenceChanged;
+            }
+            Post(SampleKind.Input);
+        }
+
+        /// <inheritdoc/>
+        public async ValueTask DisposeAsync()
+        {
+            m_input.StateChanged -= OnInputChanged;
+            m_rule.Reference?.StateChanged -= OnReferenceChanged;
+            Task idle = Task.CompletedTask;
+            lock (m_lock)
+            {
+                m_disposed = true;
+                m_samples.Clear();
+                if (m_working)
+                {
+                    m_idle ??= new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    idle = m_idle.Task;
+                }
+            }
+            m_samplingTimer?.Dispose();
+            m_delayTimer?.Dispose();
+            await idle.ConfigureAwait(false);
+            await m_reporter.DisposeAsync().ConfigureAwait(false);
+        }
+
+        private void OnInputChanged(ISystemContext context, NodeState node, NodeStateChangeMasks changes)
+        {
+            if ((changes & NodeStateChangeMasks.Value) != 0)
+            {
+                Post(SampleKind.Input);
+            }
+        }
+
+        private void OnReferenceChanged(ISystemContext context, NodeState node, NodeStateChangeMasks changes)
+        {
+            if ((changes & NodeStateChangeMasks.Value) != 0)
+            {
+                Post(SampleKind.Reference);
+            }
+        }
+
+        /// <summary>
+        /// Captures a sample and evaluates it unless another thread is already evaluating.
+        /// </summary>
+        private void Post(SampleKind kind)
+        {
+            lock (m_lock)
+            {
+                if (m_disposed)
+                {
+                    return;
+                }
+                m_samples.Enqueue(new Sample(
+                    kind,
+                    Read(m_input),
+                    m_rule.Reference is { } reference ? Read(reference) : default,
+                    m_timeProvider.GetTimestamp()));
+                if (m_working)
+                {
+                    return;
+                }
+                m_working = true;
+            }
+
+            // Handles its own errors. It runs to its end here unless a sink of the alarm is asynchronous.
+            _ = ProcessSamplesAsync();
+        }
+
+        private static DataValue Read(BaseVariableState variable)
+        {
+            return new DataValue(variable.WrappedValue, variable.StatusCode, variable.Timestamp);
+        }
+
+        private async Task ProcessSamplesAsync()
+        {
+            while (true)
+            {
+                Sample sample;
+                lock (m_lock)
+                {
+                    if (m_samples.Count == 0)
+                    {
+                        m_working = false;
+                        m_idle?.TrySetResult(true);
+                        return;
+                    }
+                    sample = m_samples.Dequeue();
+                }
+                try
+                {
+                    await ProcessAsync(sample).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    // The reporter keeps the event and delivers it with the next evaluation.
+                    m_logger.AlarmEvaluationFailed(ex, m_alarm.NodeId);
+                }
+            }
+        }
+
+        private ValueTask ProcessAsync(Sample sample)
+        {
+            if (sample.Kind != SampleKind.Delay)
+            {
+                TimeSpan elapsed = m_lastSample is { } last
+                    ? m_timeProvider.GetElapsedTime(last, sample.Timestamp)
+                    : TimeSpan.Zero;
+                m_lastSample = sample.Timestamp;
+                if (m_rule.Evaluate(sample.Input, sample.Reference, elapsed, m_state) is not { } evaluation)
+                {
+                    return default;
+                }
+                m_evaluation = evaluation;
+                if (sample.Kind == SampleKind.Reference && m_rule.ExpectedTime != null)
+                {
+                    // The input gets the full time to follow the new target.
+                    m_delayStart = null;
+                }
+            }
+            return ApplyAsync(m_evaluation, sample);
+        }
+
+        /// <summary>
+        /// Reports an evaluation, or its quality only while a delay keeps the state.
+        /// </summary>
+        private ValueTask ApplyAsync(AlarmEvaluation evaluation, Sample sample)
+        {
+            bool active = evaluation.State != LimitAlarmStates.Inactive;
+            TimeSpan delay = TimeSpan.Zero;
+            if (active != (m_state != LimitAlarmStates.Inactive))
+            {
+                delay = active ? m_onDelay + (m_rule.ExpectedTime ?? TimeSpan.Zero) : m_offDelay;
+            }
+
+            if (delay > TimeSpan.Zero)
+            {
+                m_delayStart ??= sample.Timestamp;
+                TimeSpan remaining = delay - m_timeProvider.GetElapsedTime(m_delayStart.Value, sample.Timestamp);
+                if (remaining > TimeSpan.Zero)
+                {
+                    // Timers have a resolution of 1 ms; an early one is started again.
+                    double milliseconds = Math.Ceiling(remaining.TotalMilliseconds);
+                    m_delayTimer!.Change(TimeSpan.FromMilliseconds(milliseconds), Timeout.InfiniteTimeSpan);
+                    evaluation = evaluation with { State = m_state };
+                }
+                else
+                {
+                    // The transition happens now, not when the input changed.
+                    evaluation = evaluation with { Time = DateTimeUtc.MinValue };
+                }
+            }
+            if (delay == TimeSpan.Zero || evaluation.State != m_state)
+            {
+                m_delayStart = null;
+                m_delayTimer!.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            }
+
+            m_state = evaluation.State;
+            return m_reporter.ApplyAsync(new AlarmTransition
+            {
+                State = evaluation.State,
+                Quality = evaluation.Quality,
+                Severity = GetSeverity(evaluation.State),
+                Message = m_message?.Invoke(evaluation) ?? CreateMessage(evaluation),
+                Time = evaluation.Time
+            });
+        }
+
+        private EventSeverity GetSeverity(LimitAlarmStates state)
+        {
+            if (state == LimitAlarmStates.Inactive)
+            {
+                return m_normalSeverity;
+            }
+            PropertyState<ushort>? severity = m_alarm is not LimitAlarmState limits ? null : state switch
+            {
+                LimitAlarmStates.HighHigh => limits.SeverityHighHigh,
+                LimitAlarmStates.High => limits.SeverityHigh,
+                LimitAlarmStates.Low => limits.SeverityLow,
+                _ => limits.SeverityLowLow
+            };
+            return severity == null ? m_severity : (EventSeverity)severity.Value;
+        }
+
+        private LocalizedText CreateMessage(in AlarmEvaluation evaluation)
+        {
+            string state = evaluation.State == LimitAlarmStates.Inactive
+                ? "normal"
+                : m_alarm is LimitAlarmState ? evaluation.State.ToString() : "active";
+            return new LocalizedText(StatusCode.IsBad(evaluation.Quality)
+                ? string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0} is {1}, its input is {2}.", m_alarm.BrowseName.Name, state, evaluation.Quality)
+                : string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0} is {1} at {2}.", m_alarm.BrowseName.Name, state, evaluation.Value));
+        }
+
+        /// <summary>
+        /// What caused an evaluation.
+        /// </summary>
+        private enum SampleKind
+        {
+            /// <summary>The input changed or was sampled.</summary>
+            Input,
+
+            /// <summary>The setpoint, normal value or target changed.</summary>
+            Reference,
+
+            /// <summary>A delay ended.</summary>
+            Delay
+        }
+
+        /// <summary>
+        /// The values of the variables at one time.
+        /// </summary>
+        private readonly record struct Sample(
+            SampleKind Kind, DataValue Input, DataValue Reference, long Timestamp);
+
+        private readonly AlarmConditionState m_alarm;
+        private readonly BaseVariableState m_input;
+        private readonly IAlarmRule m_rule;
+        private readonly TimeProvider m_timeProvider;
+        private readonly ILogger m_logger;
+        private readonly AlarmConditionReporter m_reporter;
+        private readonly TimeSpan m_onDelay;
+        private readonly TimeSpan m_offDelay;
+        private readonly EventSeverity m_severity;
+        private readonly EventSeverity m_normalSeverity;
+        private readonly Func<AlarmEvaluation, LocalizedText>? m_message;
+        private ITimer? m_samplingTimer;
+        private ITimer? m_delayTimer;
+
+        private readonly Lock m_lock = new();
+        private readonly Queue<Sample> m_samples = new();
+        private TaskCompletionSource<bool>? m_idle;
+        private bool m_working;
+        private bool m_disposed;
+
+        // Used by the worker only.
+        private LimitAlarmStates m_state;
+        private AlarmEvaluation m_evaluation;
+        private long? m_lastSample;
+        private long? m_delayStart;
+    }
+
+    /// <summary>
+    /// Log messages of <see cref="AlarmMonitor"/>.
+    /// </summary>
+    internal static partial class AlarmMonitorLog
+    {
+        [LoggerMessage(EventId = ServerEventIds.AlarmMonitor + 0, Level = LogLevel.Error,
+            Message = "The evaluation of alarm {NodeId} failed.")]
+        public static partial void AlarmEvaluationFailed(this ILogger logger, Exception exception, NodeId nodeId);
+    }
+}

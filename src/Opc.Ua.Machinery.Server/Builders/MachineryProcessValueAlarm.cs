@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Threading;
+using System.Threading.Tasks;
 using Opc.Ua.Machinery.ProcessValues;
+using Opc.Ua.Server.Alarms;
 
 namespace Opc.Ua.Machinery.Server.Builders
 {
@@ -26,7 +29,9 @@ namespace Opc.Ua.Machinery.Server.Builders
     /// rest of the tree.
     /// </para>
     /// </remarks>
+#pragma warning disable CA1001 // The reporter lives as long as the node manager and holds no native resources.
     internal sealed class MachineryProcessValueAlarm
+#pragma warning restore CA1001
     {
         public MachineryProcessValueAlarm(
             MachineryBuildScope scope,
@@ -41,6 +46,11 @@ namespace Opc.Ua.Machinery.Server.Builders
             m_alarm = alarm;
             m_deviation = deviation;
             Initialize();
+
+            // The model declares no acknowledgement workflow for a process value:
+            // its alarms are retained while they are active.
+            m_reporter = new AlarmConditionReporter(
+                scope.Context, alarm, new AlarmReporterOptions { RequireAcknowledgement = false });
         }
 
         /// <summary>
@@ -99,57 +109,29 @@ namespace Opc.Ua.Machinery.Server.Builders
         /// Re-evaluates the alarm against a new reading and reports an event
         /// when the limit state changed.
         /// </summary>
-        /// <param name="context">The system context.</param>
         /// <param name="observed">
         /// The value to compare — the process value for a limit alarm, the
         /// deviation from the setpoint for a deviation alarm.
         /// </param>
-        /// <returns>
-        /// <see langword="true"/> when the limit state changed and an event
-        /// was reported.
-        /// </returns>
-        public bool Evaluate(ISystemContext context, double observed)
+        /// <param name="cancellationToken">Cancels before the evaluation.</param>
+        public ValueTask EvaluateAsync(double observed, CancellationToken cancellationToken)
         {
-            LimitAlarmStates state = Classify(observed);
-            if (state == m_state)
-            {
-                return false;
-            }
-            m_state = state;
-            m_alarm.SetLimitState(context, state);
-
-            bool active = state != LimitAlarmStates.Inactive;
-            m_alarm.Retain!.Value = active;
-            m_alarm.SetSeverity(context, SeverityOf(state));
-            m_alarm.Message!.Value = new LocalizedText(
-                active
-                    ? FormattableString.Invariant(
-                        $"{m_processValue.BrowseName.Name} {state} at {observed:G6}.")
-                    : FormattableString.Invariant(
-                        $"{m_processValue.BrowseName.Name} back within limits at {observed:G6}."));
-            ReportEvent(context);
-            return true;
-        }
-
-        private LimitAlarmStates Classify(double observed)
-        {
-            if (m_alarm.HighHighLimit != null && observed >= m_alarm.HighHighLimit.Value)
-            {
-                return LimitAlarmStates.HighHigh;
-            }
-            if (m_alarm.LowLowLimit != null && observed <= m_alarm.LowLowLimit.Value)
-            {
-                return LimitAlarmStates.LowLow;
-            }
-            if (m_alarm.HighLimit != null && observed >= m_alarm.HighLimit.Value)
-            {
-                return LimitAlarmStates.High;
-            }
-            if (m_alarm.LowLimit != null && observed <= m_alarm.LowLimit.Value)
-            {
-                return LimitAlarmStates.Low;
-            }
-            return LimitAlarmStates.Inactive;
+            return m_reporter.EvaluateAsync(
+                current =>
+                {
+                    LimitAlarmStates state = AlarmLimitEvaluator.GetState(m_alarm, observed, current);
+                    return new AlarmTransition
+                    {
+                        State = state,
+                        Severity = SeverityOf(state),
+                        Message = new LocalizedText(state != LimitAlarmStates.Inactive
+                            ? FormattableString.Invariant(
+                                $"{m_processValue.BrowseName.Name} {state} at {observed:G6}.")
+                            : FormattableString.Invariant(
+                                $"{m_processValue.BrowseName.Name} back within limits at {observed:G6}."))
+                    };
+                },
+                cancellationToken);
         }
 
         private static EventSeverity SeverityOf(LimitAlarmStates state)
@@ -160,22 +142,6 @@ namespace Opc.Ua.Machinery.Server.Builders
                 LimitAlarmStates.High or LimitAlarmStates.Low => EventSeverity.Medium,
                 _ => EventSeverity.Low
             };
-        }
-
-        private void ReportEvent(ISystemContext context)
-        {
-            if (m_alarm.EnabledState?.Id?.Value != true)
-            {
-                return;
-            }
-            m_alarm.EventId!.Value = Uuid.NewUuid().ToByteString();
-            m_alarm.Time!.Value = DateTimeUtc.Now;
-            m_alarm.ReceiveTime!.Value = m_alarm.Time.Value;
-            m_alarm.ClearChangeMasks(context, true);
-
-            var snapshot = new InstanceStateSnapshot();
-            snapshot.Initialize(context, m_alarm);
-            m_alarm.ReportEvent(context, snapshot);
         }
 
         /// <summary>
@@ -199,6 +165,11 @@ namespace Opc.Ua.Machinery.Server.Builders
             m_alarm.Comment!.Value = new LocalizedText(string.Empty);
 
             m_alarm.SetEnableState(context, enabled: true);
+            m_alarm.SetAcknowledgedState(context, acknowledged: true);
+            if (m_alarm.SupportsConfirm())
+            {
+                m_alarm.SetConfirmedState(context, confirmed: true);
+            }
             m_alarm.SetLimitState(context, LimitAlarmStates.Inactive);
             m_alarm.SetSeverity(context, EventSeverity.Low);
 
@@ -257,6 +228,6 @@ namespace Opc.Ua.Machinery.Server.Builders
         private readonly BaseVariableState m_signal;
         private readonly ExclusiveLimitAlarmState m_alarm;
         private readonly bool m_deviation;
-        private LimitAlarmStates m_state = LimitAlarmStates.Inactive;
+        private readonly AlarmConditionReporter m_reporter;
     }
 }

@@ -1,0 +1,408 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Opc.Ua.Server.Alarms
+{
+    /// <summary>
+    /// Moves an alarm to a new state and reports the change as one event.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// One transition updates the active and limit state, severity, quality, acknowledgement, confirmation,
+    /// Retain and the message, then reports a single event with a new EventId. Nothing is reported when the
+    /// state, quality and severity are unchanged. Shelving, suppression, latching, enabling and the condition
+    /// methods stay with the <see cref="AlarmConditionState"/>.
+    /// </para>
+    /// <para>
+    /// The state of a disabled alarm is updated but not reported. Transitions are serialized and their events
+    /// are delivered in order. If the delivery of an event fails, the exception is passed to the caller and the
+    /// next transition or evaluation delivers the same event again.
+    /// </para>
+    /// <para>
+    /// Event and state-change sinks of the alarm must not wait for another transition or for the disposal of
+    /// its reporter.
+    /// </para>
+    /// </remarks>
+    public sealed class AlarmConditionReporter : IAsyncDisposable
+    {
+        /// <summary>
+        /// Creates a reporter for an initialized alarm. An alarm has at most one reporter.
+        /// </summary>
+        /// <param name="context">The system context of the owning node manager.</param>
+        /// <param name="alarm">The alarm to drive.</param>
+        /// <param name="options">The options, or null for the defaults.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="context"/> or <paramref name="alarm"/> is <c>null</c>.
+        /// </exception>
+        /// <exception cref="ArgumentException">The options contradict each other.</exception>
+        public AlarmConditionReporter(
+            ISystemContext context,
+            AlarmConditionState alarm,
+            AlarmReporterOptions? options = null)
+        {
+            m_context = context ?? throw new ArgumentNullException(nameof(context));
+            Alarm = alarm ?? throw new ArgumentNullException(nameof(alarm));
+            m_options = options ?? new AlarmReporterOptions();
+            if (m_options.BranchPolicy != AlarmBranchPolicy.None && !m_options.RequireAcknowledgement)
+            {
+                throw new ArgumentException("Branches need states that require acknowledgement.", nameof(options));
+            }
+            if (m_options.MaxBranches < 0)
+            {
+                throw new ArgumentException("The number of branches must not be negative.", nameof(options));
+            }
+        }
+
+        /// <summary>
+        /// Gets the alarm.
+        /// </summary>
+        public AlarmConditionState Alarm { get; }
+
+        /// <summary>
+        /// Moves the alarm to a state and reports the change.
+        /// </summary>
+        /// <param name="transition">The new state.</param>
+        /// <param name="cancellationToken">Cancels before the state is changed, or the delivery of the event.</param>
+        /// <exception cref="ObjectDisposedException">The reporter is disposed.</exception>
+        public ValueTask ApplyAsync(AlarmTransition transition, CancellationToken cancellationToken = default)
+        {
+            return EvaluateAsync(_ => transition, cancellationToken);
+        }
+
+        /// <summary>
+        /// Derives the next state of the alarm from its current state and reports the change.
+        /// </summary>
+        /// <param name="evaluate">
+        /// Returns the new state for the current one. It runs while no other transition does, so the last of
+        /// several concurrent evaluations sees the latest input.
+        /// </param>
+        /// <param name="cancellationToken">Cancels before the evaluation, or the delivery of the event.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="evaluate"/> is <c>null</c>.</exception>
+        /// <exception cref="ObjectDisposedException">The reporter is disposed.</exception>
+        public async ValueTask EvaluateAsync(
+            Func<LimitAlarmStates, AlarmTransition> evaluate,
+            CancellationToken cancellationToken = default)
+        {
+            if (evaluate == null)
+            {
+                throw new ArgumentNullException(nameof(evaluate));
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (m_lifetimeLock)
+            {
+                if (m_disposed != null)
+                {
+                    throw new ObjectDisposedException(nameof(AlarmConditionReporter));
+                }
+                m_running++;
+            }
+            try
+            {
+                await EvaluateCoreAsync(evaluate, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                lock (m_lifetimeLock)
+                {
+                    m_running--;
+                    CompleteDisposal();
+                }
+            }
+        }
+
+        /// <summary>
+        /// Rejects new transitions and waits for the running ones, including the delivery of their events.
+        /// </summary>
+        public ValueTask DisposeAsync()
+        {
+            lock (m_lifetimeLock)
+            {
+                if (m_disposed == null)
+                {
+                    m_disposed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    CompleteDisposal();
+                }
+                return new ValueTask(m_disposed.Task);
+            }
+        }
+
+        /// <summary>
+        /// Releases the gate once the reporter is disposed and idle. The caller holds the lifetime lock.
+        /// </summary>
+        private void CompleteDisposal()
+        {
+            if (m_running == 0 && m_disposed != null)
+            {
+                m_gate.Dispose();
+                m_disposed.TrySetResult(true);
+            }
+        }
+
+        private async ValueTask EvaluateCoreAsync(
+            Func<LimitAlarmStates, AlarmTransition> evaluate,
+            CancellationToken cancellationToken)
+        {
+            bool report = false;
+            await m_gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+            try
+            {
+                if (!m_evaluated && !m_updatePending)
+                {
+                    ReadAlarm();
+                }
+                AlarmTransition transition = evaluate(m_state);
+                if (m_updatePending || HasChanged(transition))
+                {
+                    // A failed state-change sink leaves a partly updated alarm: the next evaluation completes it.
+                    m_updatePending = true;
+                    await UpdateAlarmAsync(transition).ConfigureAwait(false);
+                    m_updatePending = false;
+                }
+                m_evaluated = true;
+                if (!m_reporting && m_pendingEvents.Count != 0)
+                {
+                    m_reporting = true;
+                    report = true;
+                }
+            }
+            finally
+            {
+                m_gate.Release();
+            }
+            if (report)
+            {
+                await ReportPendingEventsAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Continues from the state the alarm has at the first evaluation, which is not Inactive if it was
+        /// restored or driven otherwise before.
+        /// </summary>
+        private void ReadAlarm()
+        {
+            m_quality = Alarm.Quality!.Value;
+            m_severity = (EventSeverity)Alarm.Severity!.Value;
+            m_state = LimitAlarmStates.Inactive;
+            if (Alarm.ActiveState?.Id?.Value != true)
+            {
+                return;
+            }
+            m_state = Alarm switch
+            {
+                ExclusiveLimitAlarmState exclusive =>
+                    GetState(exclusive.LimitState?.CurrentState?.Id?.Value ?? default),
+                NonExclusiveLimitAlarmState { HighHighState.Id.Value: true } => LimitAlarmStates.HighHigh,
+                NonExclusiveLimitAlarmState { LowLowState.Id.Value: true } => LimitAlarmStates.LowLow,
+                NonExclusiveLimitAlarmState { LowState.Id.Value: true } => LimitAlarmStates.Low,
+                _ => LimitAlarmStates.High
+            };
+
+            static LimitAlarmStates GetState(NodeId stateId)
+            {
+                if (stateId == ObjectIds.ExclusiveLimitStateMachineType_HighHigh)
+                {
+                    return LimitAlarmStates.HighHigh;
+                }
+                if (stateId == ObjectIds.ExclusiveLimitStateMachineType_LowLow)
+                {
+                    return LimitAlarmStates.LowLow;
+                }
+                return stateId == ObjectIds.ExclusiveLimitStateMachineType_Low
+                    ? LimitAlarmStates.Low
+                    : LimitAlarmStates.High;
+            }
+        }
+
+        private bool HasChanged(in AlarmTransition transition)
+        {
+            return (!m_evaluated && m_options.ReportInitialState) ||
+                transition.State != m_state ||
+                transition.Quality != m_quality ||
+                transition.Severity != m_severity;
+        }
+
+        /// <summary>
+        /// Applies one transition and queues its events. The caller holds the gate.
+        /// </summary>
+        private async ValueTask UpdateAlarmAsync(AlarmTransition transition)
+        {
+            bool stateChanged = transition.State != m_state;
+            bool active = transition.State != LimitAlarmStates.Inactive;
+            if (stateChanged && m_newBranch == null)
+            {
+                m_newBranch = CreateBranch();
+            }
+
+            Alarm.Quality!.Value = transition.Quality;
+            await Alarm.SetSeverityAsync(m_context, transition.Severity, CancellationToken.None).ConfigureAwait(false);
+            if (stateChanged && active && m_options.RequireAcknowledgement)
+            {
+                await SetAcknowledgementAsync(false).ConfigureAwait(false);
+            }
+            else if (m_newBranch != null)
+            {
+                // The branch is what has to be acknowledged now.
+                await SetAcknowledgementAsync(true).ConfigureAwait(false);
+            }
+            await SetStateAsync(transition.State).ConfigureAwait(false);
+            if (!transition.Message.IsNull)
+            {
+                Alarm.Message!.Value = transition.Message;
+            }
+
+            bool initial = !m_evaluated && !stateChanged && !active && !m_options.ReportInitialState;
+            var events = new List<PendingEvent>();
+            if (!initial && Alarm.EnabledState!.Id!.Value)
+            {
+                DateTimeUtc now = m_options.TimeProvider.GetUtcNow();
+                DateTimeUtc time = transition.Time == DateTimeUtc.MinValue ? now : transition.Time;
+                events.Add(CreateEvent(Alarm, time, now));
+                if (m_newBranch != null)
+                {
+                    events.Add(CreateEvent(m_newBranch, time, now));
+                }
+            }
+            await Alarm.ClearChangeMasksAsync(m_context, true, CancellationToken.None).ConfigureAwait(false);
+
+            m_state = transition.State;
+            m_quality = transition.Quality;
+            m_severity = transition.Severity;
+            m_newBranch = null;
+            events.ForEach(m_pendingEvents.Enqueue);
+        }
+
+        /// <summary>
+        /// Keeps the current state as a branch if it is active, not acknowledged and the policy asks for it.
+        /// </summary>
+        private ConditionState? CreateBranch()
+        {
+            if (m_options.BranchPolicy != AlarmBranchPolicy.UnacknowledgedStates ||
+                m_state == LimitAlarmStates.Inactive ||
+                !Alarm.EnabledState!.Id!.Value ||
+                Alarm.AckedState!.Id!.Value ||
+                Alarm.GetBranchCount() >= m_options.MaxBranches)
+            {
+                return null;
+            }
+            return Alarm.CreateUnreportedBranch(
+                m_context,
+                new NodeId(Uuid.NewUuid(), Alarm.NodeId.NamespaceIndex));
+        }
+
+        private async ValueTask SetAcknowledgementAsync(bool acknowledged)
+        {
+            await Alarm.SetAcknowledgedStateAsync(m_context, acknowledged, CancellationToken.None)
+                .ConfigureAwait(false);
+            if (Alarm.SupportsConfirm())
+            {
+                await Alarm.SetConfirmedStateAsync(m_context, acknowledged, CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
+        }
+
+        private ValueTask SetStateAsync(LimitAlarmStates state)
+        {
+            if (Alarm is ExclusiveLimitAlarmState exclusive)
+            {
+                return exclusive.SetLimitStateAsync(m_context, state, CancellationToken.None);
+            }
+            if (Alarm is NonExclusiveLimitAlarmState nonExclusive)
+            {
+                // Sets the four limit states only, ActiveState is set below.
+                nonExclusive.SetLimitState(m_context, state);
+            }
+            return Alarm.SetActiveStateAsync(
+                m_context, state != LimitAlarmStates.Inactive, CancellationToken.None);
+        }
+
+        private PendingEvent CreateEvent(ConditionState condition, DateTimeUtc time, DateTimeUtc receiveTime)
+        {
+            if (ReferenceEquals(condition, Alarm))
+            {
+                // A new branch already has its own EventId.
+                condition.EventId!.Value = Uuid.NewUuid().ToByteString();
+            }
+            condition.Time!.Value = time;
+            condition.ReceiveTime!.Value = receiveTime;
+            var snapshot = new InstanceStateSnapshot();
+            snapshot.Initialize(m_context, condition);
+            return new PendingEvent(condition, snapshot);
+        }
+
+        /// <summary>
+        /// Delivers the queued events in order, outside the gate. An event that fails stays in the queue.
+        /// </summary>
+        private async ValueTask ReportPendingEventsAsync(CancellationToken cancellationToken)
+        {
+            bool delivered = false;
+            try
+            {
+                while (true)
+                {
+                    PendingEvent pending;
+                    await m_gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+                    try
+                    {
+                        if (delivered)
+                        {
+                            m_pendingEvents.Dequeue();
+                        }
+                        if (m_pendingEvents.Count == 0)
+                        {
+                            m_reporting = false;
+                            return;
+                        }
+                        pending = m_pendingEvents.Peek();
+                    }
+                    finally
+                    {
+                        m_gate.Release();
+                    }
+                    await pending.Condition.ReportEventAsync(m_context, pending.Snapshot, cancellationToken)
+                        .ConfigureAwait(false);
+                    delivered = true;
+                }
+            }
+            catch
+            {
+                await m_gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+                m_reporting = false;
+                m_gate.Release();
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// An event waiting for its delivery.
+        /// </summary>
+        /// <param name="Condition">The alarm or the branch that reports the event.</param>
+        /// <param name="Snapshot">The state to report.</param>
+        private readonly record struct PendingEvent(ConditionState Condition, InstanceStateSnapshot Snapshot);
+
+        private readonly ISystemContext m_context;
+        private readonly AlarmReporterOptions m_options;
+
+        /// <summary>Serializes transitions, including their awaited state-change sinks.</summary>
+        private readonly SemaphoreSlim m_gate = new(1, 1);
+        private readonly Queue<PendingEvent> m_pendingEvents = new();
+        private bool m_reporting;
+        private bool m_updatePending;
+        private bool m_evaluated;
+        private LimitAlarmStates m_state;
+        private StatusCode m_quality;
+        private EventSeverity m_severity;
+
+        /// <summary>The branch of the transition in progress; kept while a failed transition is repeated.</summary>
+        private ConditionState? m_newBranch;
+
+        private readonly Lock m_lifetimeLock = new();
+        private TaskCompletionSource<bool>? m_disposed;
+        private int m_running;
+    }
+}

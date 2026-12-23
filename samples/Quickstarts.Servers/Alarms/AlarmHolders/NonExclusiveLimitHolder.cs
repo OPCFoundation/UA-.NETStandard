@@ -62,39 +62,6 @@ namespace Alarms
             alarm.SetLimitState(SystemContext, LimitAlarmStates.Inactive);
         }
 
-        public override void SetValue(string message = "")
-        {
-            NonExclusiveLimitAlarmState alarm = GetAlarm();
-            int newSeverity = GetSeverity();
-            int currentSeverity = alarm.Severity!.Value;
-
-            if (newSeverity != currentSeverity)
-            {
-                LimitAlarmStates state = LimitAlarmStates.Inactive;
-
-                if (newSeverity == AlarmDefines.HIGHHIGH_SEVERITY)
-                {
-                    state = LimitAlarmStates.HighHigh;
-                }
-                else if (newSeverity == AlarmDefines.HIGH_SEVERITY)
-                {
-                    state = LimitAlarmStates.High;
-                }
-                else if (newSeverity == AlarmDefines.LOW_SEVERITY)
-                {
-                    state = LimitAlarmStates.Low;
-                }
-                else if (newSeverity == AlarmDefines.LOWLOW_SEVERITY)
-                {
-                    state = LimitAlarmStates.LowLow;
-                }
-
-                alarm.SetLimitState(SystemContext, state);
-            }
-
-            base.SetValue(message);
-        }
-
         private NonExclusiveLimitAlarmState GetAlarm()
         {
             return (NonExclusiveLimitAlarmState)m_alarm;

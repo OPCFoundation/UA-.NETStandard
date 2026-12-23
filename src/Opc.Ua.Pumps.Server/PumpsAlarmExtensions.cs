@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using Opc.Ua.Di;
 using Opc.Ua.Machinery.Server;
 using Opc.Ua.Pumps.Server.Builders;
+using Opc.Ua.Server.Alarms;
 using Opc.Ua.Server.Fluent;
 
 namespace Opc.Ua.Pumps.Server
@@ -87,10 +88,11 @@ namespace Opc.Ua.Pumps.Server
                 builder = runtime.Manager.CreateFluentBuilder(runtime.InstanceNamespaceIndex);
                 alarm = builder.Node(group.Node.NodeId)
                     .CreateAlarm(new QualifiedName(browseName, runtime.InstanceNamespaceIndex),
-                        parent => WithLifecycle(runtime, factory(parent), options))
-                    .MonitorVariable(input).Alarm;
+                        factory)
+                    .MonitorVariable(input)
+                    .WithLifecycle(options).Alarm;
                 Initialize(runtime, group.Node, input, alarm);
-                ConfigureSeverityAndShelving(runtime, alarm, options);
+                alarm.SetSeverity(runtime.SystemContext, EventSeverity.Min);
             }
             await builder.SealAsync(CancellationToken.None).ConfigureAwait(false);
             return await RegisterBindingAsync(runtime, input, alarm, activeValue, null, options.ActiveSeverity)
@@ -159,11 +161,12 @@ namespace Opc.Ua.Pumps.Server
                 builder = runtime.Manager.CreateFluentBuilder(runtime.InstanceNamespaceIndex);
                 alarm = builder.Node(group.Node.NodeId)
                     .CreateAlarm(new QualifiedName(browseName, runtime.InstanceNamespaceIndex),
-                        parent => WithLifecycle(runtime, new ExclusiveLimitAlarmState(parent), options))
+                        static parent => new ExclusiveLimitAlarmState(parent))
                     .WithLimits(limits.HighHigh, limits.High, limits.Low, limits.LowLow)
-                    .MonitorVariable(input).Alarm;
+                    .MonitorVariable(input)
+                    .WithLifecycle(options).Alarm;
                 Initialize(runtime, group.Node, input, alarm);
-                ConfigureSeverityAndShelving(runtime, alarm, options);
+                alarm.SetSeverity(runtime.SystemContext, EventSeverity.Min);
                 uint[] measurementTypes =
                 [
                     ObjectTypes.MeasurementsType,
@@ -182,7 +185,7 @@ namespace Opc.Ua.Pumps.Server
                 }
             }
             await builder.SealAsync(CancellationToken.None).ConfigureAwait(false);
-            return await RegisterBindingAsync(runtime, input, alarm, true, limits, options.ActiveSeverity)
+            return await RegisterBindingAsync(runtime, input, alarm, true, alarm, options.ActiveSeverity)
                 .ConfigureAwait(false);
         }
 
@@ -194,7 +197,7 @@ namespace Opc.Ua.Pumps.Server
             BaseVariableState input,
             AlarmConditionState alarm,
             bool activeValue,
-            PumpMeasurementLimits? limits,
+            LimitAlarmState? limits,
             EventSeverity activeSeverity)
         {
             var binding = new PumpAlarmBinding(runtime.SystemContext, input, alarm, activeValue, limits, activeSeverity);
@@ -211,49 +214,22 @@ namespace Opc.Ua.Pumps.Server
         }
 
         /// <summary>
-        /// Materializes optional children before the shared builder initializes their standard method handlers.
+        /// Adds the selected optional capabilities to the condition.
         /// </summary>
         /// <typeparam name="TAlarm">The concrete standard alarm condition type.</typeparam>
-        private static TAlarm WithLifecycle<TAlarm>(
-            PumpsRuntime runtime, TAlarm alarm, PumpAlarmOptions options)
+        private static IAlarmBuilder<TAlarm> WithLifecycle<TAlarm>(
+            this IAlarmBuilder<TAlarm> builder, PumpAlarmOptions options)
             where TAlarm : AlarmConditionState
         {
             if (options.Suppression)
             {
-                alarm.AddSuppressedState(runtime.SystemContext);
-                alarm.AddSuppress(runtime.SystemContext);
-                alarm.AddUnsuppress(runtime.SystemContext);
+                builder.WithSuppression();
             }
             if (options.Shelving)
             {
-                alarm.AddShelvingState(runtime.SystemContext);
-                alarm.AddMaxTimeShelved(runtime.SystemContext);
+                builder.WithShelving(options.MaximumShelvingTime);
             }
-            return alarm;
-        }
-
-        /// <summary>
-        /// Applies configured values after type initialization and before address-space registration.
-        /// </summary>
-        private static void ConfigureSeverityAndShelving(
-            PumpsRuntime runtime, AlarmConditionState alarm, PumpAlarmOptions options)
-        {
-            alarm.SetSeverity(runtime.SystemContext, EventSeverity.Min);
-            if (options.Shelving)
-            {
-                alarm.MaxTimeShelved!.Value = options.MaximumShelvingTime.TotalMilliseconds;
-                alarm.OnShelve = static (context, condition, shelving, oneShot, duration) =>
-                {
-                    condition.SetShelvingState(context, shelving, oneShot, duration);
-                    return ServiceResult.Good;
-                };
-                alarm.OnTimedUnshelve = static (context, condition) =>
-                {
-                    condition.SetShelvingState(context, false, false, 0);
-                    return ServiceResult.Good;
-                };
-                alarm.SetShelvingState(runtime.SystemContext, false, false, 0);
-            }
+            return builder;
         }
 
         /// <summary>
@@ -458,10 +434,11 @@ namespace Opc.Ua.Pumps.Server
             BaseVariableState input,
             AlarmConditionState alarm,
             bool activeValue,
-            PumpMeasurementLimits? limits,
+            LimitAlarmState? limits,
             EventSeverity activeSeverity)
         {
-            m_context = context;
+            m_reporter = new AlarmConditionReporter(
+                context, alarm, new AlarmReporterOptions { ReportInitialState = true });
             Input = input;
             Alarm = alarm;
             m_activeValue = activeValue;
@@ -485,271 +462,75 @@ namespace Opc.Ua.Pumps.Server
         /// This method does not overwrite input values or enable a condition disabled by a client.
         /// </summary>
         /// <param name="cancellationToken">Cancels before evaluating.</param>
-        public async ValueTask EvaluateAsync(CancellationToken cancellationToken = default)
+        public ValueTask EvaluateAsync(CancellationToken cancellationToken = default)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            lock (m_lifetimeGate)
-            {
-                if (m_disposeCompletion is not null)
-                {
-                    throw new ObjectDisposedException(nameof(PumpAlarmBinding));
-                }
-                m_evaluations++;
-            }
-            await EvaluateCoreAsync(cancellationToken).ConfigureAwait(false);
+            return m_reporter.EvaluateAsync(Evaluate, cancellationToken);
         }
 
         /// <summary>
-        /// Stops new evaluations and drains admitted evaluations, including event reports, before releasing the gate.
+        /// Stops new evaluations and drains admitted evaluations, including event reports.
         /// The node manager calls this automatically. Notification sinks must not await disposal of their binding.
         /// </summary>
         public ValueTask DisposeAsync()
         {
-            lock (m_lifetimeGate)
-            {
-                if (m_disposeCompletion is null)
-                {
-                    m_disposeCompletion = new TaskCompletionSource<bool>(
-                        TaskCreationOptions.RunContinuationsAsynchronously);
-                    if (m_evaluations == 0)
-                    {
-                        m_gate.Dispose();
-                        m_disposeCompletion.SetResult(true);
-                    }
-                }
-                return new ValueTask(m_disposeCompletion.Task);
-            }
+            return m_reporter.DisposeAsync();
         }
 
         /// <summary>
-        /// Releases the admitted evaluation's lifetime hold after state notifications and event reporting finish.
+        /// Derives the condition state from the input, keeping the current state for an unusable reading.
         /// </summary>
-        private async ValueTask EvaluateCoreAsync(CancellationToken cancellationToken)
+        private AlarmTransition Evaluate(LimitAlarmStates current)
         {
-            try
+            LimitAlarmStates state = current;
+            StatusCode quality = Input.StatusCode;
+            if (StatusCode.IsGood(quality))
             {
-                await EvaluateStateAsync(cancellationToken).ConfigureAwait(false);
-            }
-            finally
-            {
-                lock (m_lifetimeGate)
+                if (m_limits == null)
                 {
-                    m_evaluations--;
-                    if (m_evaluations == 0 && m_disposeCompletion is not null)
-                    {
-                        m_gate.Dispose();
-                        m_disposeCompletion.SetResult(true);
-                    }
-                }
-            }
-        }
-
-        /// <summary>
-        /// Serializes live state notifications and reports the resulting event outside the evaluation gate.
-        /// </summary>
-        private async ValueTask EvaluateStateAsync(CancellationToken cancellationToken)
-        {
-            bool report = false;
-            await m_gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
-            try
-            {
-                LimitAlarmStates state = LimitAlarmStates.Inactive;
-                StatusCode quality = Input.StatusCode;
-                if (StatusCode.IsGood(quality))
-                {
-                    if (m_limits == null)
-                    {
-                        if (!Input.WrappedValue.TryGetValue(out bool value))
-                        {
-                            quality = StatusCodes.BadTypeMismatch;
-                        }
-                        else if (value == m_activeValue)
-                        {
-                            state = LimitAlarmStates.High;
-                        }
-                    }
-                    else if (!Input.WrappedValue.TryGetValue(out double value))
+                    if (!Input.WrappedValue.TryGetValue(out bool value))
                     {
                         quality = StatusCodes.BadTypeMismatch;
                     }
-                    else if (double.IsNaN(value) || double.IsInfinity(value))
-                    {
-                        quality = StatusCodes.BadOutOfRange;
-                    }
                     else
                     {
-                        state = value > m_limits.HighHigh ? LimitAlarmStates.HighHigh
-                            : value > m_limits.High ? LimitAlarmStates.High
-                            : value < m_limits.LowLow ? LimitAlarmStates.LowLow
-                            : value < m_limits.Low ? LimitAlarmStates.Low
-                            : LimitAlarmStates.Inactive;
+                        state = value == m_activeValue ? LimitAlarmStates.High : LimitAlarmStates.Inactive;
                     }
                 }
-                if (!StatusCode.IsGood(quality))
+                else if (!Input.WrappedValue.TryGetValue(out double value))
                 {
-                    state = m_lastState;
+                    quality = StatusCodes.BadTypeMismatch;
                 }
-                if (m_updatePending || !m_evaluated || state != m_lastState || quality != m_lastQuality)
+                else if (double.IsNaN(value) || double.IsInfinity(value))
                 {
-                    m_updatePending = true;
-                    bool newlyActive = state != LimitAlarmStates.Inactive && state != m_lastState;
-                    Alarm.Quality!.Value = quality;
-                    await Alarm.SetSeverityAsync(
-                        m_context,
-                        state == LimitAlarmStates.Inactive ? EventSeverity.Min : m_activeSeverity,
-                        CancellationToken.None).ConfigureAwait(false);
-                    if (newlyActive)
-                    {
-                        await Alarm.SetAcknowledgedStateAsync(
-                            m_context, false, CancellationToken.None).ConfigureAwait(false);
-                        if (Alarm.SupportsConfirm())
-                        {
-                            await Alarm.SetConfirmedStateAsync(
-                                m_context, false, CancellationToken.None).ConfigureAwait(false);
-                        }
-                    }
-                    if (Alarm is ExclusiveLimitAlarmState limitAlarm)
-                    {
-                        await limitAlarm.SetLimitStateAsync(
-                            m_context, state, CancellationToken.None).ConfigureAwait(false);
-                    }
-                    else
-                    {
-                        await Alarm.SetActiveStateAsync(
-                            m_context, state != LimitAlarmStates.Inactive, CancellationToken.None)
-                            .ConfigureAwait(false);
-                    }
-                    Alarm.Message!.Value = new LocalizedText(
-                        state == LimitAlarmStates.Inactive
-                            ? "Input is normal." : "Input is outside its configured normal state.");
-                    InstanceStateSnapshot? snapshot = null;
-                    if (Alarm.EnabledState!.Id!.Value)
-                    {
-                        Alarm.EventId!.Value = Uuid.NewUuid().ToByteString();
-                        Alarm.ReceiveTime!.Value = DateTimeUtc.Now;
-                        Alarm.Time!.Value = Input.Timestamp == DateTimeUtc.MinValue
-                            ? Alarm.ReceiveTime.Value
-                            : Input.Timestamp;
-                        snapshot = new InstanceStateSnapshot();
-                        snapshot.Initialize(m_context, Alarm);
-                    }
-                    await Alarm.ClearChangeMasksAsync(m_context, true, CancellationToken.None).ConfigureAwait(false);
-                    m_lastState = state;
-                    m_lastQuality = quality;
-                    m_evaluated = true;
-                    m_updatePending = false;
-                    if (snapshot is not null)
-                    {
-                        m_pendingReports.Enqueue(snapshot);
-                    }
+                    quality = StatusCodes.BadOutOfRange;
                 }
-                if (!m_reporting && m_pendingReports.Count != 0)
+                else
                 {
-                    m_reporting = true;
-                    report = true;
+                    state = AlarmLimitEvaluator.GetState(m_limits, value, current, activeAtLimit: false);
                 }
             }
-            finally
+            bool active = state != LimitAlarmStates.Inactive;
+            return new AlarmTransition
             {
-                m_gate.Release();
-            }
-            if (report)
-            {
-                await ReportPendingEventsAsync(cancellationToken).ConfigureAwait(false);
-            }
+                State = state,
+                Quality = quality,
+                Severity = active ? m_activeSeverity : EventSeverity.Min,
+                Message = new LocalizedText(
+                    active ? "Input is outside its configured normal state." : "Input is normal."),
+                Time = Input.Timestamp
+            };
         }
 
-        /// <summary>
-        /// Delivers queued snapshots in order, retaining the first failed report for the next evaluation to retry.
-        /// </summary>
-        private async ValueTask ReportPendingEventsAsync(CancellationToken cancellationToken)
-        {
-            try
-            {
-                while (true)
-                {
-                    InstanceStateSnapshot snapshot;
-                    await m_gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
-                    try
-                    {
-                        snapshot = m_pendingReports.Peek();
-                    }
-                    finally
-                    {
-                        m_gate.Release();
-                    }
-                    await Alarm.ReportEventAsync(m_context, snapshot, cancellationToken).ConfigureAwait(false);
-                    await m_gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
-                    try
-                    {
-                        m_pendingReports.Dequeue();
-                        if (m_pendingReports.Count == 0)
-                        {
-                            m_reporting = false;
-                            return;
-                        }
-                    }
-                    finally
-                    {
-                        m_gate.Release();
-                    }
-                }
-            }
-            catch
-            {
-                await m_gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
-                try
-                {
-                    m_reporting = false;
-                }
-                finally
-                {
-                    m_gate.Release();
-                }
-                throw;
-            }
-        }
-
-        /// <summary>The owning server context.</summary>
-        private readonly ISystemContext m_context;
+        /// <summary>Updates the condition and reports its events in order.</summary>
+        private readonly AlarmConditionReporter m_reporter;
 
         /// <summary>The configured abnormal Boolean value.</summary>
         private readonly bool m_activeValue;
 
-        /// <summary>The configured measurement limits, or null for a diagnostic.</summary>
-        private readonly PumpMeasurementLimits? m_limits;
+        /// <summary>The condition with the configured measurement limits, or null for a diagnostic.</summary>
+        private readonly LimitAlarmState? m_limits;
 
         /// <summary>The explicitly selected active severity.</summary>
         private readonly EventSeverity m_activeSeverity;
-
-        /// <summary>Serializes evaluations, including their asynchronous state notifications.</summary>
-        private readonly SemaphoreSlim m_gate = new(1, 1);
-
-        /// <summary>Serializes evaluation admission and disposal without holding across callbacks.</summary>
-        private readonly Lock m_lifetimeGate = new();
-
-        /// <summary>Completes once all admitted evaluations have drained and the gate has been disposed.</summary>
-        private TaskCompletionSource<bool>? m_disposeCompletion;
-
-        /// <summary>The number of admitted evaluations, including queued evaluations and event reports.</summary>
-        private int m_evaluations;
-
-        /// <summary>The last evaluated limit or diagnostic state.</summary>
-        private LimitAlarmStates m_lastState;
-
-        /// <summary>The quality of the last successfully completed condition update.</summary>
-        private StatusCode m_lastQuality;
-
-        /// <summary>Whether a failed update left live state that must be completed on the next evaluation.</summary>
-        private bool m_updatePending;
-
-        /// <summary>Completed condition updates waiting for successful event delivery.</summary>
-        private readonly Queue<InstanceStateSnapshot> m_pendingReports = new();
-
-        /// <summary>Whether an admitted evaluation is currently delivering queued reports.</summary>
-        private bool m_reporting;
-
-        /// <summary>Whether a baseline evaluation has completed.</summary>
-        private bool m_evaluated;
     }
 }

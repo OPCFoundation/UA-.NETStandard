@@ -28,6 +28,15 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Binds the methods of children that were added after the condition was created.
+        /// </summary>
+        /// <param name="context">The system context.</param>
+        internal void BindAddedMethods(ISystemContext context)
+        {
+            OnAfterCreate(context, this);
+        }
+
+        /// <summary>
         /// Installs the built-in binding of a condition method, unless the application has
         /// bound the method: the binding is marked as the default, so an application
         /// binding may replace it and is not replaced when the condition initializes again.
@@ -308,32 +317,86 @@ namespace Opc.Ua
         /// <returns>ConditionState newly created branch</returns>
         public virtual ConditionState? CreateBranch(ISystemContext context, NodeId branchId)
         {
-            ConditionState? state = null;
-
-            ConditionState? branchedAlarm = CreateBranchInstance();
-            if (branchedAlarm != null)
+            ConditionState? branch = InitializeBranch(context, branchId);
+            if (branch != null)
             {
-                branchedAlarm.Initialize(context, this);
-                branchedAlarm.BranchId!.Value = branchId; // ConditionState.Initialize creates BranchId
-                branchedAlarm.AutoReportStateChanges = AutoReportStateChanges;
-                branchedAlarm.RetainStateProvider = RetainStateProvider;
+                branch.ReportStateChange(context, false);
+                AddBranch(branch);
+            }
+            return branch;
+        }
+
+        /// <summary>
+        /// Creates a branch with a new EventId from the current state, without reporting it.
+        /// </summary>
+        /// <remarks>
+        /// The EventIds of the state that was not acknowledged yet identify the branch from now on, so a client
+        /// that received them can still acknowledge that state. The caller gives the trunk a new EventId.
+        /// </remarks>
+        /// <param name="context">The system context.</param>
+        /// <param name="branchId">The desired branch id.</param>
+        /// <returns>The branch, or null if the type does not support branches.</returns>
+        internal ConditionState? CreateUnreportedBranch(ISystemContext context, NodeId branchId)
+        {
+            ConditionState? branch = InitializeBranch(context, branchId);
+            if (branch == null)
+            {
+                return null;
+            }
+
+            RecordEventId(this, EventId!.Value); // ConditionState.Initialize creates EventId
+            branch.EventId!.Value = Uuid.NewUuid().ToByteString();
+            AddBranch(branch);
+
+            var (branchEventId, reported) = branch.CaptureReportedEvent();
+            lock (m_reportedEventIdsLock)
+            {
+                if (m_reportedEventIds != null)
+                {
+                    foreach (ByteString eventId in new List<ByteString>(m_reportedEventIds.Keys))
+                    {
+                        ReportedConditionEvent entry = m_reportedEventIds[eventId];
+                        if (ReferenceEquals(entry.Owner, this) && !entry.AcknowledgedSince)
+                        {
+                            m_reportedEventIds[eventId] = reported;
+                        }
+                    }
+                }
+            }
+            RecordEventId(branchEventId, reported);
+            return branch;
+        }
+
+        /// <summary>
+        /// Creates a branch instance that copies the current state.
+        /// </summary>
+        private ConditionState? InitializeBranch(ISystemContext context, NodeId branchId)
+        {
+            ConditionState? branch = CreateBranchInstance();
+            if (branch != null)
+            {
+                branch.Initialize(context, this);
+                branch.BranchId!.Value = branchId; // ConditionState.Initialize creates BranchId
+                branch.AutoReportStateChanges = AutoReportStateChanges;
+                branch.RetainStateProvider = RetainStateProvider;
                 // SupportsFilteredRetain is not an instance child, so Initialize does not
                 // carry it over with the rest of the condition. Copy it here, otherwise
                 // filtered retain would be silently off for every branch.
-                CopySupportsFilteredRetain(context, branchedAlarm);
-                branchedAlarm.ReportStateChange(context, false);
-
-                string postEventId = branchedAlarm.EventId!.Value.ToHexString(); // ConditionState.Initialize creates EventId
-
-                lock (m_branchesLock)
-                {
-                    (m_branches ??= []).Add(postEventId, branchedAlarm);
-                }
-
-                state = branchedAlarm;
+                CopySupportsFilteredRetain(context, branch);
             }
+            return branch;
+        }
 
-            return state;
+        /// <summary>
+        /// Adds a branch to the branch table under its current EventId.
+        /// </summary>
+        private void AddBranch(ConditionState branch)
+        {
+            string eventId = branch.EventId!.Value.ToHexString(); // ConditionState.Initialize creates EventId
+            lock (m_branchesLock)
+            {
+                (m_branches ??= []).Add(eventId, branch);
+            }
         }
 
         /// <summary>

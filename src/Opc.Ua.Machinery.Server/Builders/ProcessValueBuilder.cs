@@ -459,6 +459,7 @@ namespace Opc.Ua.Machinery.Server.Builders
             m_simulating = simulationState;
             m_scope.RecordFacet(MachineryFacet.ProcessValuesSimulation);
             PublishReading(context);
+            m_scope.PostRegistrationActions.Add(EvaluateAlarmsAsync);
             return this;
         }
 
@@ -830,7 +831,7 @@ namespace Opc.Ua.Machinery.Server.Builders
             }
             m_reading = value;
             PublishReading(m_scope.Context);
-            return default;
+            return EvaluateAlarmsAsync(cancellationToken);
         }
 
         public ValueTask SetSetpointAsync(
@@ -849,8 +850,7 @@ namespace Opc.Ua.Machinery.Server.Builders
             m_setpoint = setpoint;
             State.ProcessValueSetpoint.WrappedValue = Variant.From(setpoint);
             State.ProcessValueSetpoint.ClearChangeMasks(context, includeChildren: false);
-            EvaluateDeviation(context);
-            return default;
+            return EvaluateDeviationAsync(cancellationToken);
         }
 
         public ValueTask SetStatusAsync(
@@ -894,12 +894,12 @@ namespace Opc.Ua.Machinery.Server.Builders
             Signal.SimulationState.Value = simulationState;
             Signal.SimulationState.ClearChangeMasks(context, includeChildren: false);
             PublishReading(context);
-            return default;
+            return EvaluateAlarmsAsync(cancellationToken);
         }
 
         /// <summary>
-        /// Writes the reading a client sees and re-evaluates everything derived
-        /// from it.
+        /// Writes the reading a client sees and the values derived from it. The
+        /// caller evaluates the alarms afterwards.
         /// </summary>
         /// <remarks>
         /// The reported value is the simulated one while OPC 30081 simulation
@@ -921,12 +921,18 @@ namespace Opc.Ua.Machinery.Server.Builders
             Signal.Timestamp = m_simulating ? m_timeProvider.GetUtcNow().UtcDateTime : reading.SourceTimestamp;
             UpdatePercentage();
             Signal.ClearChangeMasks(context, includeChildren: true);
+        }
 
-            if (!Signal.WrappedValue.IsNull && !StatusCode.IsBad(Signal.StatusCode))
+        /// <summary>
+        /// Compares the published reading with the limits of the alarms.
+        /// </summary>
+        private async ValueTask EvaluateAlarmsAsync(CancellationToken cancellationToken)
+        {
+            if (m_limitAlarm != null && !Signal.WrappedValue.IsNull && !StatusCode.IsBad(Signal.StatusCode))
             {
-                m_limitAlarm?.Evaluate(context, Reported);
-                EvaluateDeviation(context);
+                await m_limitAlarm.EvaluateAsync(Reported, cancellationToken).ConfigureAwait(false);
             }
+            await EvaluateDeviationAsync(cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -935,14 +941,14 @@ namespace Opc.Ua.Machinery.Server.Builders
         /// </summary>
         private double Reported => m_simulating ? m_simulationValue : m_value;
 
-        private void EvaluateDeviation(ISystemContext context)
+        private ValueTask EvaluateDeviationAsync(CancellationToken cancellationToken)
         {
             if (m_deviationAlarm == null || !m_setpoint.HasValue ||
                 Signal.WrappedValue.IsNull || StatusCode.IsBad(Signal.StatusCode))
             {
-                return;
+                return default;
             }
-            m_deviationAlarm.Evaluate(context, Reported - m_setpoint.Value);
+            return m_deviationAlarm.EvaluateAsync(Reported - m_setpoint.Value, cancellationToken);
         }
 
         /// <summary>

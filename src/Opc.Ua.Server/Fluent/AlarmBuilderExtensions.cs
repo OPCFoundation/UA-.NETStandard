@@ -460,6 +460,16 @@ namespace Opc.Ua.Server.Fluent
         public TState Alarm { get; }
         public INodeBuilder Builder { get; }
 
+        /// <summary>
+        /// Gets the Variable set with <see cref="MonitorVariable"/>, the input of the alarm.
+        /// </summary>
+        internal BaseVariableState? MonitoredVariable { get; private set; }
+
+        /// <summary>
+        /// Gets or sets whether the evaluation of the alarm is registered.
+        /// </summary>
+        internal bool IsEvaluated { get; set; }
+
         /// <inheritdoc/>
         public IAlarmBuilder<TState> WithLimits(
             double highHigh = double.NaN,
@@ -550,6 +560,7 @@ namespace Opc.Ua.Server.Fluent
                 }
             }
 
+            MonitoredVariable = source as BaseVariableState;
             Alarm.SourceNode!.Value = source.NodeId;
             QualifiedName srcName = source.BrowseName;
             Alarm.SourceName!.Value = srcName.IsNull ? string.Empty : (srcName.Name ?? string.Empty);

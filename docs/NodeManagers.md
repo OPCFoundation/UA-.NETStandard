@@ -4054,6 +4054,10 @@ builder.Node("Pumps/Pump #1/Events")
        .OnConfirm((ctx, condition, eventId, comment) => ServiceResult.Good);
 ```
 
+`.EvaluateLimits()` and its siblings drive the alarm from the monitored
+variable, and `.WithShelving(...)`, `.WithConfirm()` and similar options add its
+optional parts. See [Evaluating alarms](AlarmsAndConditions.md#evaluating-alarms).
+
 For full state access (severity tables, retain flag, branches), use
 the `.ConfigureAlarm(Action<TState>)` escape hatch:
 

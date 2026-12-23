@@ -56,7 +56,13 @@ namespace Alarms
 
         public override void SetBranching(bool value)
         {
-            m_supportsBranching = value;
+            if (m_supportsBranching != value)
+            {
+                m_supportsBranching = value;
+
+                // The next value creates a reporter with the other policy, which continues from the current state.
+                m_reporter = null;
+            }
         }
     }
 

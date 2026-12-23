@@ -1175,69 +1175,6 @@ namespace Alarms
             }
         }
 
-        /// <summary>
-        /// Override ConditionRefresh.
-        /// </summary>
-        public override ValueTask<ServiceResult> ConditionRefreshAsync(
-            OperationContext context,
-            IList<IEventMonitoredItem> monitoredItems,
-            CancellationToken cancellationToken = default)
-        {
-            ServerSystemContext systemContext = SystemContext.Copy(context);
-
-            for (int ii = 0; ii < monitoredItems.Count; ii++)
-            {
-                IEventMonitoredItem monitoredItem = monitoredItems[ii];
-
-                if (monitoredItem == null)
-                {
-                    continue;
-                }
-
-                var events = new List<IFilterTarget>();
-                var nodesToRefresh = new List<NodeState>();
-
-                // check for server subscription.
-                if (monitoredItem.NodeId == ObjectIds.Server)
-                {
-                    if (RootNotifiers != null)
-                    {
-                        nodesToRefresh.AddRange(RootNotifiers.Values);
-                    }
-                }
-                else
-                {
-                    // check if monitored Item is managed by this node manager
-                    if (!MonitoredItems.ContainsKey(monitoredItem.Id) ||
-                        monitoredItem.ManagerHandle is not NodeHandle handle)
-                    {
-                        continue;
-                    }
-
-                    // get the refresh events.
-                    nodesToRefresh.Add(handle.Node);
-                }
-
-                // block and wait for the refresh.
-                for (int jj = 0; jj < nodesToRefresh.Count; jj++)
-                {
-                    nodesToRefresh[jj].ConditionRefresh(systemContext, events, true);
-                }
-
-                // This is where I can add branch events
-                GetBranchesForConditionRefresh(events);
-
-                // queue the events.
-                for (int jj = 0; jj < events.Count; jj++)
-                {
-                    monitoredItem.QueueEvent(events[jj]);
-                }
-            }
-
-            // all done.
-            return new ValueTask<ServiceResult>(ServiceResult.Good);
-        }
-
         public NodeHandle FindBranchNodeHandle(
             ISystemContext systemContext,
             NodeHandle initialHandle,
@@ -1271,15 +1208,6 @@ namespace Alarms
             }
 
             return nodeHandle;
-        }
-
-        public void GetBranchesForConditionRefresh(List<IFilterTarget> events)
-        {
-            // Don't look at Certificates, they won't have branches
-            foreach (AlarmHolder alarmHolder in m_alarms.Values)
-            {
-                alarmHolder.GetBranchesForConditionRefresh(events);
-            }
         }
 
         private static bool IsAckConfirm(NodeId methodId)

@@ -78,19 +78,6 @@ namespace Alarms
             }
         }
 
-        public void GetBranchesForConditionRefresh(List<IFilterTarget> events)
-        {
-            if (m_alarm is ConditionState alarm)
-            {
-                Dictionary<string, ConditionState> branches = alarm.GetBranches();
-                events.AddRange(branches.Values);
-            }
-        }
-
-        protected virtual void CreateBranch()
-        {
-        }
-
         private void InitializeInternal(BaseEventState alarm, NodeId branchId = default)
         {
             string alarmName = AlarmName;
@@ -125,11 +112,6 @@ namespace Alarms
                 isBranch = true;
             }
             return isBranch;
-        }
-
-        public NodeId GetNewBranchId()
-        {
-            return new NodeId(++m_branchCounter, NamespaceIndex);
         }
 
         public virtual void Update(bool updated)
@@ -191,22 +173,6 @@ namespace Alarms
         {
             ClearBranches();
             m_alarmController.Stop();
-        }
-
-        protected virtual bool UpdateShelving()
-        {
-            m_logger.UpdateShelvingShouldNotBeCalled();
-            return false;
-        }
-
-        protected virtual bool UpdateSuppression()
-        {
-            m_logger.UpdateSuppressionShouldNotBeCalled();
-            return false;
-        }
-
-        protected virtual void SetActive(BaseEventState state, bool activeState)
-        {
         }
 
         public ServiceResult OnWriteAlarmTrigger(
@@ -340,7 +306,6 @@ namespace Alarms
         protected string m_mapName = string.Empty;
         protected bool m_optional;
         protected int m_interval;
-        protected uint m_branchCounter;
         protected bool m_supportsBranching;
         protected BaseInstanceState m_parent;
         protected uint m_alarmTypeIdentifier;
@@ -360,16 +325,6 @@ namespace Alarms
             EventId = QuickstartsServersEventIds.AlarmHolder + 1, Level = LogLevel.Error,
             Message = "AlarmHolder.SetValue() - Should not be called")]
         public static partial void SetValueShouldNotBeCalled(this ILogger logger);
-
-        [LoggerMessage(
-            EventId = QuickstartsServersEventIds.AlarmHolder + 2, Level = LogLevel.Error,
-            Message = "AlarmHolder.UpdateShelving() - Should not be called")]
-        public static partial void UpdateShelvingShouldNotBeCalled(this ILogger logger);
-
-        [LoggerMessage(
-            EventId = QuickstartsServersEventIds.AlarmHolder + 3, Level = LogLevel.Error,
-            Message = "AlarmHolder.UpdateSuppression() - Should not be called")]
-        public static partial void UpdateSuppressionShouldNotBeCalled(this ILogger logger);
     }
 
 }

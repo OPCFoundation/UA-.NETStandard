@@ -76,48 +76,12 @@ namespace Alarms
             return null;
         }
 
-        protected override void CreateBranch()
-        {
-            if (SupportsBranching)
-            {
-                ConditionState alarm = GetAlarm();
-
-                int currentSeverity = alarm.Severity!.Value;
-                int newSeverity = GetSeverity();
-                // A branch is created at the end of an active cycle
-                // This could be a transition between alarm states,
-                // or a transition to inactive
-                // So a branch can only be created when the severity changes
-                if (currentSeverity > AlarmDefines.INACTIVE_SEVERITY &&
-                    newSeverity != currentSeverity)
-                {
-                    NodeId branchId = GetNewBranchId();
-                    ConditionState branch = alarm.CreateBranch(SystemContext, branchId)!;
-
-                    string postEventId = branch.EventId!.Value.ToHexString();
-
-                    Log(
-                        "CreateBranch",
-                        " Branch " +
-                        branchId +
-                        " EventId " +
-                        postEventId +
-                        " created, Message " +
-                        alarm.Message!.Value.Text);
-
-                    m_alarmController.SetBranchCount(alarm.GetBranchCount());
-                }
-            }
-        }
-
         public override void SetValue(string message = "")
         {
             ConditionState alarm = GetAlarm();
 
             if (ShouldEvent() || message.Length > 0)
             {
-                CreateBranch();
-
                 int newSeverity = GetSeverity();
 
                 alarm.SetSeverity(SystemContext, (EventSeverity)newSeverity);
