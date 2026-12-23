@@ -215,28 +215,7 @@ namespace Opc.Ua.Server
                 // time and reverse intervals exclude the early time.
                 DateTimeUtc early = forward ? cursor : next;
                 DateTimeUtc late = forward ? next : cursor;
-                bool beforeStartOfData = forward
-                    ? late <= startOfData
-                    : late < startOfData;
-                bool afterEndOfData = forward
-                    ? early > endOfData
-                    : early >= endOfData;
-                if (beforeStartOfData || afterEndOfData)
-                {
-                    values.Add(new DataValue(
-                        Variant.Null,
-                        StatusCodes.BadNoData,
-                        cursor,
-                        cursor));
-                }
-                else
-                {
-                    // same edge rules as AggregateCalculator.TryGetProcessedValue.
-                    bool partial =
-                        (startOfData > early && startOfData < late) ||
-                        (endOfData >= early && endOfData < late);
-                    values.Add(CreateAnnotationCountValue(count, cursor, partial));
-                }
+                values.Add(CreateAnnotationCountValue(count, early, late, startOfData, endOfData, forward));
                 cursor = next;
             }
             return values.ToArrayOf();
@@ -317,33 +296,22 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <remarks>
         /// Part 13 v1.05.07 §5.4.3.20 defines AnnotationCount as the number of <c>Annotation</c>s in
-        /// the interval, which live on a separate annotation stream that this calculator is not fed.
-        /// The authoritative AnnotationCount computation for history reads is performed by
-        /// <c>HistorianDispatcher</c> using <c>IHistorianAnnotationProvider</c>; this method counts
-        /// whatever values it is given and is retained only for direct/standalone calculator use.
+        /// the interval. They live on a separate annotation stream that this calculator is not fed,
+        /// so the data values are not counted: an interval with data has the count 0.
+        /// <c>HistorianDispatcher</c> (history reads) and <c>DataChangeMonitoredItem</c> (aggregate
+        /// filters) take the count from <c>IHistorianAnnotationProvider</c>.
         /// </remarks>
         protected DataValue ComputeAnnotationCount(TimeSlice slice)
         {
-            // get the values in the slice.
-            List<DataValue>? values = GetValues(slice);
-
-            // check for empty slice.
-            if (values == null)
+            // an interval outside the data has no value.
+            if (GetValues(slice) == null)
             {
                 return GetNoDataValue(slice);
             }
 
-            // count the values.
-            int count = 0;
-
-            for (int ii = 0; ii < values.Count; ii++)
-            {
-                count++;
-            }
-
             // set the timestamp and status.
             var value = new DataValue(
-                Variant.From(count),
+                Variant.From(0),
                 StatusCodes.Good,
                 GetTimestamp(slice),
                 GetTimestamp(slice));
@@ -580,11 +548,45 @@ namespace Opc.Ua.Server
             return start - index;
         }
 
-        private static DataValue CreateAnnotationCountValue(
+        /// <summary>
+        /// Creates the result of an interval. An interval outside the data is Bad_NoData, one that
+        /// overlaps an edge of the data is Partial (Part 13 §5.4.3.20). The data are the raw values
+        /// and the annotations.
+        /// </summary>
+        /// <param name="count">The number of annotations in the interval.</param>
+        /// <param name="early">The chronological start of the interval.</param>
+        /// <param name="late">The chronological end of the interval.</param>
+        /// <param name="startOfData">The timestamp of the first raw value or annotation.</param>
+        /// <param name="endOfData">The timestamp of the last raw value or annotation.</param>
+        /// <param name="forward">Whether time flows forward.</param>
+        internal static DataValue CreateAnnotationCountValue(
             int count,
-            DateTimeUtc timestamp,
-            bool partial)
+            DateTimeUtc early,
+            DateTimeUtc late,
+            DateTimeUtc startOfData,
+            DateTimeUtc endOfData,
+            bool forward)
         {
+            DateTimeUtc timestamp = forward ? early : late;
+            bool beforeStartOfData = forward
+                ? late <= startOfData
+                : late < startOfData;
+            bool afterEndOfData = forward
+                ? early > endOfData
+                : early >= endOfData;
+            if (beforeStartOfData || afterEndOfData)
+            {
+                return new DataValue(
+                    Variant.Null,
+                    StatusCodes.BadNoData,
+                    timestamp,
+                    timestamp);
+            }
+
+            // same edge rules as AggregateCalculator.TryGetProcessedValue.
+            bool partial =
+                (startOfData > early && startOfData < late) ||
+                (endOfData >= early && endOfData < late);
             var value = new DataValue(
                 Variant.From(count),
                 StatusCodes.Good,

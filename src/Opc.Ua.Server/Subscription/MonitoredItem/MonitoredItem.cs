@@ -1458,6 +1458,7 @@ namespace Opc.Ua.Server
                     // Published for the lock-free Session/EffectiveIdentity reads.
                     Volatile.Write(ref m_subscription, value);
                     EnsureNotificationAuthorizationLocked();
+                    OnSubscriptionAssigned();
                 }
             }
         }
@@ -2052,6 +2053,14 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <remarks>The caller holds <c>m_lock</c>.</remarks>
         private protected virtual void OnSourceBound()
+        {
+        }
+
+        /// <summary>
+        /// Called when the owning subscription, and with it the subscriber, is assigned.
+        /// </summary>
+        /// <remarks>The caller holds <c>m_lock</c>.</remarks>
+        private protected virtual void OnSubscriptionAssigned()
         {
         }
 
