@@ -4,15 +4,16 @@
 #if NET8_0_OR_GREATER
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 
 namespace Opc.Ua.Bindings
 {
     /// <summary>
-    /// Request item baseline captured before the listener's authentication middleware.
+    /// Immutable request items captured before the listener's authentication middleware.
     /// </summary>
-    /// <param name="Items">The original item entries. Only immutable entries are shared with validation.</param>
+    /// <param name="Items">The item entries safe to share with isolated authentication.</param>
     internal sealed record WssRequestItemsSnapshot(Dictionary<object, object?> Items)
     {
         /// <summary>
@@ -26,15 +27,12 @@ namespace Opc.Ua.Bindings
             }
 
             Dictionary<object, object?> snapshot = context.Features.Get<IItemsFeature>()?.Items is { } items
-                ? new Dictionary<object, object?>(items)
+                ? new Dictionary<object, object?>(items.Where(CanShare))
                 : [];
             context.Features.Set(new WssRequestItemsSnapshot(snapshot));
         }
 
-        /// <summary>
-        /// Checks whether an item can cross the isolation boundary without sharing mutable state.
-        /// </summary>
-        internal static bool CanShare(KeyValuePair<object, object?> item)
+        private static bool CanShare(KeyValuePair<object, object?> item)
         {
             return (item.Key is Type || item.Key.GetType() == typeof(object) || IsImmutable(item.Key)) &&
                 IsImmutable(item.Value);

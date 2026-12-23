@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IdentityModel.Tokens.Jwt;
+using System.Linq;
 using System.Net;
 using System.Net.WebSockets;
 using System.Security.Claims;
@@ -48,6 +49,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
     {
         private const string TestIssuer = "https://test-issuer.example";
         private const string TestAudience = "test-audience";
+        private static readonly string[] s_readerOnlyRoles = ["reader"];
 
         /// <summary>
         /// 64-byte (512-bit) HMAC key — well above the minimum 256-bit
@@ -879,9 +881,9 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             });
             context.Items = originalItems;
             WssRequestItemsSnapshot.Capture(context);
+            mutableMetadata.Add("header-mutation");
             context.Items = new ReadOnlyDictionary<object, object?>(new Dictionary<object, object?>(originalItems)
             {
-                ["mutable"] = new List<string> { "header-replacement" },
                 ["header-added"] = new List<string> { "must not survive" }
             });
 
@@ -894,7 +896,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 Assert.That(context.Items["identity"], Is.EqualTo("validated"));
                 Assert.That(context.Items["correlation"], Is.EqualTo("preserved"));
                 Assert.That(callbackSawMutableMetadata, Is.False);
-                Assert.That(context.Items["mutable"], Is.SameAs(mutableMetadata));
+                Assert.That(context.Items.ContainsKey("mutable"), Is.False);
                 Assert.That(context.Items.ContainsKey("header-added"), Is.False);
                 Assert.That(context.Items.IsReadOnly, Is.True);
                 Assert.That(originalItems.ContainsKey("identity"), Is.False);
@@ -1215,6 +1217,98 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             });
         }
 
+        [Test]
+        public async Task ValidateWssBearerTokenAsyncDoesNotShareMutableItemsWithAnUnverifiedSchemeAsync()
+        {
+            const string rolesKey = "verified-roles";
+            bool supplementSawRoles = false;
+            var events = new JwtBearerEvents
+            {
+                OnTokenValidated = context =>
+                {
+                    context.HttpContext.Items[rolesKey] = new List<string> { "reader" };
+                    return Task.CompletedTask;
+                }
+            };
+            const string supplement = "UnverifiedSupplement";
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
+                events,
+                configureServices: services =>
+                {
+                    services.AddAuthentication().AddScheme<ReportedTokenOptions, ReportingBearerHandler>(
+                        supplement, options =>
+                        {
+                            options.ReportedToken = "unrelated";
+                            options.UpdateItems = context =>
+                            {
+                                if (context.Items.TryGetValue(rolesKey, out object? value) &&
+                                    value is List<string> roles)
+                                {
+                                    supplementSawRoles = true;
+                                    roles.Add("other");
+                                }
+                            };
+                        });
+                    services.AddAuthorizationBuilder().SetDefaultPolicy(
+                        new AuthorizationPolicyBuilder(WebApiAuthSchemes.Bearer, supplement)
+                            .RequireAssertion(context =>
+                                context.Resource is HttpContext request &&
+                                request.Items.TryGetValue(rolesKey, out object? value) &&
+                                value is List<string> roles && roles.SequenceEqual(s_readerOnlyRoles))
+                            .Build());
+                });
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
+            HttpContext context = CreateContext(requestScope.ServiceProvider, token);
+
+            bool ok = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(context, token).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ok, Is.True);
+                Assert.That(supplementSawRoles, Is.False);
+                Assert.That(context.Items[rolesKey], Is.EqualTo(s_readerOnlyRoles));
+            });
+        }
+
+        [Test]
+        public async Task ValidateWssBearerTokenAsyncRetainsVerifiedJwtItemsThroughAForwardingAliasAsync()
+        {
+            const string rolesKey = "verified-roles";
+            int callbacks = 0;
+            var events = new JwtBearerEvents
+            {
+                OnTokenValidated = context =>
+                {
+                    callbacks++;
+                    context.HttpContext.Items[rolesKey] = new List<string> { "reader" };
+                    context.HttpContext.Items.Remove("obsolete");
+                    return Task.CompletedTask;
+                }
+            };
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
+                events,
+                configureServices: services => services.AddAuthorizationBuilder().SetDefaultPolicy(
+                    new AuthorizationPolicyBuilder(WebApiAuthSchemes.Default).RequireAuthenticatedUser().Build()));
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
+            HttpContext context = CreateContext(requestScope.ServiceProvider, token);
+            context.Items["obsolete"] = true;
+            WssRequestItemsSnapshot.Capture(context);
+
+            bool ok = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(context, token).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ok, Is.True);
+                Assert.That(callbacks, Is.EqualTo(1));
+                Assert.That(context.Items[rolesKey], Is.EqualTo(s_readerOnlyRoles));
+                Assert.That(context.Items.ContainsKey("obsolete"), Is.False);
+            });
+        }
+
         [TestCase("member", true)]
         [TestCase("guest", false)]
         public async Task ValidateWssBearerTokenAsyncResolvesDefaultPolicyForTheValidatedPrincipalAsync(
@@ -1280,6 +1374,61 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 Assert.That(context.User.FindFirst(ClaimTypes.NameIdentifier)?.Value, Is.EqualTo(expectedSubject));
                 Assert.That(context.Response.StatusCode, Is.EqualTo(
                     (int)(expectedSubject == null ? HttpStatusCode.Forbidden : HttpStatusCode.OK)));
+            });
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task ValidateWssBearerTokenAsyncReplaysOnlyRetainedSchemeItemsOnPolicyRetryAsync(
+            bool requireMarker)
+        {
+            int retainedCalls = 0;
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
+            using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
+                configureServices: services =>
+                {
+                    services.AddAuthentication()
+                        .AddScheme<ReportedTokenOptions, ReportingBearerHandler>(
+                            ItemsRetryPolicyProvider.Retained, options =>
+                            {
+                                options.ReportedToken = token;
+                                options.Subject = "retained";
+                                options.UpdateItems = context =>
+                                {
+                                    retainedCalls++;
+                                    context.Items["marker"] = true;
+                                    context.Items.Remove("obsolete");
+                                };
+                            })
+                        .AddScheme<ReportedTokenOptions, ReportingBearerHandler>(
+                            ItemsRetryPolicyProvider.Dropped, options =>
+                            {
+                                options.ReportedToken = token;
+                                options.UpdateItems = context => context.Items["dropped"] = true;
+                            })
+                        .AddScheme<ReportedTokenOptions, ReportingBearerHandler>(
+                            ItemsRetryPolicyProvider.Added, options => options.ReportedToken = token);
+                    services.AddSingleton<IAuthorizationPolicyProvider>(provider =>
+                        new ItemsRetryPolicyProvider(
+                            provider.GetRequiredService<IOptions<AuthorizationOptions>>(),
+                            provider.GetRequiredService<IHttpContextAccessor>(),
+                            requireMarker));
+                });
+            using IServiceScope requestScope = rootProvider.CreateScope();
+            HttpContext context = CreateContext(requestScope.ServiceProvider, token);
+            context.Items["obsolete"] = true;
+            WssRequestItemsSnapshot.Capture(context);
+
+            bool ok = await WebApiHttpsStartupContributor
+                .ValidateWssBearerTokenAsync(context, token).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ok, Is.EqualTo(requireMarker));
+                Assert.That(retainedCalls, Is.EqualTo(1));
+                Assert.That(context.Items.ContainsKey("marker"), Is.EqualTo(requireMarker));
+                Assert.That(context.Items.ContainsKey("obsolete"), Is.EqualTo(!requireMarker));
+                Assert.That(context.Items.ContainsKey("dropped"), Is.False);
             });
         }
 
@@ -1897,6 +2046,36 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             }
         }
 
+        private sealed class ItemsRetryPolicyProvider(
+            IOptions<AuthorizationOptions> options,
+            IHttpContextAccessor accessor,
+            bool requireMarker) : DefaultAuthorizationPolicyProvider(options), IAuthorizationPolicyProvider
+        {
+            public const string Retained = "RetainedItems";
+            public const string Dropped = "DroppedItems";
+            public const string Added = "AddedItems";
+
+            Task<AuthorizationPolicy> IAuthorizationPolicyProvider.GetDefaultPolicyAsync()
+            {
+                AuthorizationPolicyBuilder policy;
+                if (accessor.HttpContext?.User.HasClaim(ClaimTypes.NameIdentifier, "retained") == true)
+                {
+                    policy = new AuthorizationPolicyBuilder(Retained, Added).RequireAssertion(context =>
+                        context.Resource is HttpContext request &&
+                        (requireMarker
+                            ? request.Items.ContainsKey("marker") &&
+                                !request.Items.ContainsKey("obsolete") &&
+                                !request.Items.ContainsKey("dropped")
+                            : !request.Items.ContainsKey("marker")));
+                }
+                else
+                {
+                    policy = new AuthorizationPolicyBuilder(Retained, Dropped).RequireAuthenticatedUser();
+                }
+                return Task.FromResult(policy.Build());
+            }
+        }
+
         private sealed class TestIsolatedAccessor : IHttpContextAccessor, IWssRequestContextIsolation
         {
             private readonly WssHttpContextAccessor m_inner = new();
@@ -1937,6 +2116,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             public string? ReportedToken { get; set; }
 
             public string? Subject { get; set; }
+
+            public Action<HttpContext>? UpdateItems { get; set; }
         }
 
         private sealed class ReportingBearerHandler(
@@ -1949,6 +2130,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 Context.Items["identity"] = "custom";
                 Context.Items["validated-authorization"] = Request.Headers.Authorization.ToString();
                 Context.Items.Remove("header-only");
+                Options.UpdateItems?.Invoke(Context);
                 var identity = new ClaimsIdentity([new Claim(ClaimTypes.Name, "custom")], Scheme.Name);
                 if (Options.Subject is { } subject)
                 {

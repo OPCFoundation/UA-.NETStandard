@@ -250,12 +250,15 @@ upgrade request. The listener's injected `IHttpContextAccessor` exposes
 the isolated request during callbacks; only the sub-protocol token's
 identity is used for authorization. Scoped services published through
 `HttpContext.Items` on success remain available until the upgrade request
-completes. Only immutable request metadata captured before header
-authentication is seeded into validation. On success, the listener
-preserves the original request metadata and the verified callback
-updates, but discards entries added only for the header identity,
-including mutable values. The listener enforces the earliest verified
-credential expiry even if the policy principal omits the expiry claim.
+completes. Each authentication scheme starts with only immutable
+request metadata captured before header authentication. On success,
+the listener publishes that baseline and the verified item updates
+and removals from the final policy's schemes. Policy retries reuse
+the contributions of retained schemes without sharing mutable values
+with other authentication attempts. Mutable baseline values and
+header-only items are not published. The listener enforces the earliest
+verified credential expiry even if the policy principal omits the expiry
+claim.
 The built-in accessor keeps its ambient state separate from ASP.NET
 Core's framework accessor and refuses validation if a framework accessor
 still exposes a live request. Hosts with a custom accessor can register
