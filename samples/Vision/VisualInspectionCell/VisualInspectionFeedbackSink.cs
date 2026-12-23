@@ -9,12 +9,13 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Opc.Ua;
 using Opc.Ua.AI.Server;
+using Opc.Ua.Server;
 using Opc.Ua.Vision.Perception;
 using Opc.Ua.Vision.Server;
 
 namespace Vision.VisualInspectionCell
 {
-    internal sealed class VisualInspectionFeedbackSink : IVisionFeedbackSink
+    internal sealed class VisualInspectionFeedbackSink : IVisionInspectionReconciliationSink
     {
         public VisualInspectionFeedbackSink(
             VisualInspectionResultPublisher publisher,
@@ -28,6 +29,39 @@ namespace Vision.VisualInspectionCell
             m_verdictPolicy = verdictPolicy ?? throw new ArgumentNullException(nameof(verdictPolicy));
             m_timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
             m_logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        }
+
+        /// <inheritdoc/>
+        public uint MaxRetainedReconciliations => 16;
+
+        /// <inheritdoc/>
+        public ValueTask<ServiceResult> AuthorizeReconciliationAsync(NodeCallbackContext context, NodeId pipelineId)
+        {
+            context.CancellationToken.ThrowIfCancellationRequested();
+            if (Volatile.Read(ref m_target) is not { } target || target.PipelineNodeId != pipelineId)
+            {
+                return ValueTask.FromResult<ServiceResult>(StatusCodes.BadUserAccessDenied);
+            }
+            ServiceResult channel = RoleAuthorizationGate.CheckEncryptedChannel(context.SystemContext);
+            if (ServiceResult.IsBad(channel))
+            {
+                return ValueTask.FromResult(channel);
+            }
+            if (context.SystemContext is ISessionSystemContext
+                {
+                    SessionId: { IsNull: false },
+                    UserIdentity: { } identity
+                })
+            {
+                foreach (NodeId role in identity.GrantedRoleIds)
+                {
+                    if (role == Opc.Ua.ObjectIds.WellKnownRole_Operator)
+                    {
+                        return ValueTask.FromResult(ServiceResult.Good);
+                    }
+                }
+            }
+            return ValueTask.FromResult<ServiceResult>(StatusCodes.BadUserAccessDenied);
         }
 
         public void Attach(VisualInspectionTarget target)

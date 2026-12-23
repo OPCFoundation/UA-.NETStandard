@@ -22,8 +22,10 @@ the production decision loop. The paired
 [VisualInspectionAgent](../VisualInspectionAgent) connects as an external
 orchestrator and drives the cycle with typed clients.
 
-The off-server inspection cycle is not available on this server until it can
-return a retained reconciliation node from `SubmitInspectionResult`.
+The cell exposes `SubmitInspectionResult` on the inspection pipeline. It
+requires the existing Operator role over an encrypted channel and reconciles
+only results retained by that pipeline. It keeps up to 16 reconciliation
+records in acceptance order.
 
 ```mermaid
 graph TD

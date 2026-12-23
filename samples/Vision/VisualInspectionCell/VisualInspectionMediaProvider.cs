@@ -70,11 +70,13 @@ namespace Vision.VisualInspectionCell
         {
             cancellationToken.ThrowIfCancellationRequested();
             string fixture;
+            VisionImageReferenceDataType? retainedFrame = null;
             if (m_publisher.TryGetPublished(request.ResultId, out PublishedInspectionResult? published) &&
                 published != null &&
                 !string.IsNullOrEmpty(published.FixtureName))
             {
                 fixture = published.FixtureName;
+                retainedFrame = published.FrameReference;
             }
             else if (!m_analysis.TryResolveFixtureName(request.ResultId, out fixture) &&
                 !m_analysis.TryResolveFixtureFromUri(request.ResultId, out fixture))
@@ -88,14 +90,13 @@ namespace Vision.VisualInspectionCell
             }
             string path = Path.Combine(m_analysis.FixtureDirectory, fixture);
             var png = ByteString.From(File.ReadAllBytes(path));
-            byte[] digest = SHA256.HashData(png.Span);
             DateTimeUtc timestamp = request.Timestamp.IsNull
                 ? DateTimeUtc.From(DateTime.UnixEpoch)
                 : request.Timestamp;
-            var image = new VisionImageReferenceDataType
+            VisionImageReferenceDataType image = retainedFrame ?? new VisionImageReferenceDataType
             {
                 Uri = FormattableString.Invariant($"opcua-inline://visual-inspection-cell/fixtures/{fixture}"),
-                Digest = ByteString.From(digest),
+                Digest = ByteString.From(SHA256.HashData(png.Span)),
                 DigestAlgorithm = "SHA-256",
                 Format = VisionClipFormatEnum.Png,
                 PixelFormat = PixelFormat,
