@@ -22,8 +22,11 @@ namespace Opc.Ua.Lds.Server
     /// periodically; entries are pruned when they have not been refreshed
     /// within <see cref="RegistrationLifetime"/>. mDNS-observed records
     /// follow their own TTL via <see cref="MulticastRecordLifetime"/>.
-    /// With a persistence path, registrations that have a semaphore file are
-    /// saved and restored when the store is created again (Part 4 §7.31).
+    /// With a persistence path, the registrations are saved and restored when the
+    /// store is created again. A registration with a semaphore file is restored while
+    /// the file exists (Part 4 §7.31); any other registration keeps the time of its
+    /// last register call, so a restart does not extend its lifetime, and gets network
+    /// records only when the server registers again.
     /// </remarks>
     public sealed class RegisteredServerStore : IRegisteredServerStore
     {
@@ -39,11 +42,17 @@ namespace Opc.Ua.Lds.Server
         /// <summary>File system for validated local semaphore paths.</summary>
         private readonly IFileSystem m_fileSystem;
 
-        /// <summary>File that keeps the registrations with a semaphore file, or null.</summary>
+        /// <summary>File that keeps the registrations, or null.</summary>
         private readonly string? m_persistencePath;
 
         /// <summary>Content of the persistence file, to write only when it changes.</summary>
         private byte[] m_persisted = [];
+
+        /// <summary>
+        /// A refreshed registration is saved when its saved time is a tenth of the
+        /// lifetime old.
+        /// </summary>
+        private const int kRefreshSavesPerLifetime = 10;
 
         private uint m_nextRecordId = 1;
         private DateTime m_lastCounterResetTime;
@@ -78,16 +87,17 @@ namespace Opc.Ua.Lds.Server
         }
 
         /// <summary>
-        /// Creates a store that keeps the registrations with a semaphore file in a
-        /// persistent file (Part 4 §7.31) and restores them from it.
+        /// Creates a store that keeps the registrations in a persistent file and
+        /// restores them from it. Registrations without a semaphore file (Part 4 §7.31)
+        /// that are older than the default <see cref="RegistrationLifetime"/> are dropped.
         /// </summary>
         /// <param name="logger">Optional logger.</param>
         /// <param name="timeProvider">Optional clock and timer provider.</param>
         /// <param name="fileSystem">File system used for the persistence file and for
         /// semaphore checks after path validation.</param>
         /// <param name="persistencePath">Path of the persistence file. It is created with
-        /// the first registration that has a semaphore file. An unreadable file is logged
-        /// and the store starts empty.</param>
+        /// the first registration. An unreadable file is logged and the store starts
+        /// empty.</param>
         /// <exception cref="ArgumentNullException"><paramref name="fileSystem"/> is null.</exception>
         /// <exception cref="ArgumentException"><paramref name="persistencePath"/> is null or empty.</exception>
         public RegisteredServerStore(
@@ -280,6 +290,7 @@ namespace Opc.Ua.Lds.Server
                     UpdateNetworkRecordsCore(entry);
                 }
 
+                SaveRefreshesCore(RegistrationLifetime.Ticks / kRefreshSavesPerLifetime);
                 PersistCore();
                 return Clone(entry);
             }
@@ -526,12 +537,24 @@ namespace Opc.Ua.Lds.Server
             }
             m_disposed = true;
             m_pruneTimer?.Dispose();
+
+            // an orderly stop keeps the exact time of every last register call.
+            m_lock.Wait();
+            try
+            {
+                SaveRefreshesCore(1);
+                PersistCore();
+            }
+            finally
+            {
+                m_lock.Release();
+            }
             m_lock.Dispose();
         }
 
         /// <summary>
-        /// Restores the saved registrations whose semaphore file still exists and
-        /// removes the others from the persistence file.
+        /// Restores the saved registrations that are still valid and removes the
+        /// others from the persistence file.
         /// </summary>
         private void LoadPersistentRegistrations(string path)
         {
@@ -565,10 +588,31 @@ namespace Opc.Ua.Lds.Server
                 // SemaphoreExists rejects an unsafe path before it accesses the file system.
                 if (saved == null ||
                     string.IsNullOrEmpty(saved.ServerUri) ||
-                    string.IsNullOrEmpty(saved.SemaphoreFilePath) ||
                     !SemaphoreExists(saved.SemaphoreFilePath))
                 {
                     continue;
+                }
+
+                bool hasSemaphore = !string.IsNullOrEmpty(saved.SemaphoreFilePath);
+                DateTime lastSeen = now;
+                if (!hasSemaphore)
+                {
+                    // the restart does not extend the lifetime. An entry without a time
+                    // cannot be aged, and a time in the future (the clock was set back)
+                    // must not keep the registration longer than a new one.
+                    if (saved.LastSeenUtc is not { } savedLastSeen)
+                    {
+                        continue;
+                    }
+                    lastSeen = savedLastSeen.UtcDateTime;
+                    if (lastSeen > now)
+                    {
+                        lastSeen = now;
+                    }
+                    if (now - lastSeen > RegistrationLifetime)
+                    {
+                        continue;
+                    }
                 }
 
                 var entry = new RegistrationEntry
@@ -583,13 +627,17 @@ namespace Opc.Ua.Lds.Server
                     DiscoveryUrls = [.. (saved.DiscoveryUrls ?? []).OfType<string>()],
                     SemaphoreFilePath = saved.SemaphoreFilePath,
                     IsOnline = true,
-                    LastSeenUtc = now,
+                    LastSeenUtc = lastSeen,
+                    SavedLastSeenUtc = lastSeen,
                     HasMdnsConfiguration = saved.HasMdnsConfiguration,
                     MdnsServerName = saved.MdnsServerName,
                     ServerCapabilities = [.. (saved.ServerCapabilities ?? []).OfType<string>()]
                 };
                 m_byUri[entry.ServerUri] = entry;
-                if (entry.HasMdnsConfiguration)
+
+                // without a semaphore file it is not known that the server still runs, so
+                // it is announced on the network only when it registers again.
+                if (hasSemaphore && entry.HasMdnsConfiguration)
                 {
                     UpdateNetworkRecordsCore(entry);
                 }
@@ -599,7 +647,28 @@ namespace Opc.Ua.Lds.Server
         }
 
         /// <summary>
-        /// Saves the registrations with a semaphore file when they changed. A failure is
+        /// Takes over the times of the last register calls for saving once one of them is
+        /// <paramref name="minimumTicks"/> newer than the saved one. This limits the
+        /// writes for servers that only refresh their registration; an LDS that is not
+        /// stopped orderly can lose this part of a registration's lifetime.
+        /// </summary>
+        private void SaveRefreshesCore(long minimumTicks)
+        {
+            if (m_persistencePath == null ||
+                !m_byUri.Values.Any(e =>
+                    Math.Abs((e.LastSeenUtc - e.SavedLastSeenUtc).Ticks) >= minimumTicks))
+            {
+                return;
+            }
+
+            foreach (RegistrationEntry entry in m_byUri.Values)
+            {
+                entry.SavedLastSeenUtc = entry.LastSeenUtc;
+            }
+        }
+
+        /// <summary>
+        /// Saves the registrations when they changed. A failure is
         /// logged and retried with the next change or prune, it does not fail the caller.
         /// </summary>
         private void PersistCore()
@@ -638,7 +707,6 @@ namespace Opc.Ua.Lds.Server
             var document = new PersistentRegistrations
             {
                 Registrations = [.. m_byUri.Values
-                    .Where(e => !string.IsNullOrEmpty(e.SemaphoreFilePath))
                     .OrderBy(e => e.ServerUri, StringComparer.Ordinal)
                     .Select(e => new PersistentRegistration
                     {
@@ -650,6 +718,9 @@ namespace Opc.Ua.Lds.Server
                         GatewayServerUri = e.GatewayServerUri,
                         DiscoveryUrls = [.. e.DiscoveryUrls],
                         SemaphoreFilePath = e.SemaphoreFilePath,
+                        LastSeenUtc = string.IsNullOrEmpty(e.SemaphoreFilePath)
+                            ? new DateTimeOffset(DateTime.SpecifyKind(e.SavedLastSeenUtc, DateTimeKind.Utc))
+                            : null,
                         HasMdnsConfiguration = e.HasMdnsConfiguration,
                         MdnsServerName = e.MdnsServerName,
                         ServerCapabilities = [.. e.ServerCapabilities]

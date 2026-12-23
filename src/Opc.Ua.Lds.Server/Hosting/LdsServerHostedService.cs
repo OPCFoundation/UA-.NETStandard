@@ -163,7 +163,7 @@ namespace Opc.Ua.Lds.Server.Hosting
         }
 
         /// <summary>
-        /// The file that keeps the registrations with a semaphore file.
+        /// The file that keeps the registrations.
         /// </summary>
         internal static string GetRegistrationStorePath(LdsServerOptions options)
         {

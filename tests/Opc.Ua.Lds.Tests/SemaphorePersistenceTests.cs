@@ -52,8 +52,7 @@ namespace Opc.Ua.Lds.Tests
                     ServerCapabilities = ["DA", "HD"]
                 }).ConfigureAwait(false);
                 await store.RegisterAsync(NewServer("urn:test:deleted", deleted), null).ConfigureAwait(false);
-                await store.RegisterAsync(NewServer("urn:test:nosemaphore", null), null).ConfigureAwait(false);
-                Assert.That(store.Snapshot(), Has.Count.EqualTo(3));
+                Assert.That(store.Snapshot(), Has.Count.EqualTo(2));
             }
 
             File.Delete(deleted);
@@ -144,10 +143,10 @@ namespace Opc.Ua.Lds.Tests
             }
         }
 
-        [Description("A registration that no longer has an existing semaphore file is removed from the persistent store.")]
+        [Description("A registration whose semaphore file no longer exists is removed from the persistent store; one without a semaphore file replaces it.")]
         [TestCase(true)]
         [TestCase(false)]
-        public async Task ReplacedRegistrationIsRemovedFromPersistentStoreAsync(bool withoutSemaphore)
+        public async Task ReplacedRegistrationIsUpdatedInPersistentStoreAsync(bool withoutSemaphore)
         {
             string semaphore = CreateSemaphore("server.sem");
             using RegisteredServerStore store = CreateStore();
@@ -158,19 +157,10 @@ namespace Opc.Ua.Lds.Tests
             await store.RegisterAsync(
                 NewServer("urn:test:server", withoutSemaphore ? null : semaphore), null).ConfigureAwait(false);
 
-            Assert.That(File.ReadAllText(m_storePath), Does.Not.Contain("urn:test:server"));
+            string saved = File.ReadAllText(m_storePath);
+            Assert.That(saved, Does.Not.Contain("server.sem"));
+            Assert.That(saved.Contains("urn:test:server", StringComparison.Ordinal), Is.EqualTo(withoutSemaphore));
             Assert.That(store.Snapshot(), Has.Count.EqualTo(withoutSemaphore ? 1 : 0));
-        }
-
-        [Description("Registrations without a semaphore file never create the persistent store.")]
-        [Test]
-        public async Task RegistrationWithoutSemaphoreIsNotPersistedAsync()
-        {
-            using RegisteredServerStore store = CreateStore();
-            await store.RegisterAsync(NewServer("urn:test:server", null), null).ConfigureAwait(false);
-            store.Prune(DateTime.UtcNow);
-
-            Assert.That(File.Exists(m_storePath), Is.False);
         }
 
         [Description("An unreadable persistent store does not stop the LDS, new registrations are saved again.")]

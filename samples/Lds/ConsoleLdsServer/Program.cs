@@ -112,7 +112,7 @@ namespace Opc.Ua.Lds.Server.Console
                             .AutoAcceptUntrustedCertificates = true;
                     }
 
-                    // keeps the registrations that have a semaphore file across a restart.
+                    // keeps the registrations across a restart.
                     using var store = new RegisteredServerStore(
                         telemetry.LoggerFactory.CreateLogger<RegisteredServerStore>(),
                         TimeProvider.System,
