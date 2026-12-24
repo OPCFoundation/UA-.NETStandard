@@ -327,6 +327,12 @@ These security and bug fixes can affect existing 2.0 applications:
   `EventIdentityAdmissionOptions.MaxEventIdentities`. They have the separate limit
   `MaxProjectedEventIdentities` (default 65,536), which the event declarations
   share equally.
+- **History page limits.** Modified and processed HistoryReads are paged to the
+  message size limit, as raw reads are. A custom historian provider should
+  honor the new `PageLimit` of `HistorianModifiedReadRequest` and
+  `HistorianProcessedReadRequest`; `MaxValues` keeps its meaning. Without it,
+  pages that exceed the limit are refused, as before. See
+  [Modified history](HistoricalAccess.md#modified-history).
 
 ## Per-version migration index
 
