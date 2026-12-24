@@ -14,9 +14,27 @@ namespace Opc.Ua.Bindings
     /// <summary>
     /// Immutable request items captured before the listener's authentication middleware.
     /// </summary>
-    /// <param name="Items">The item entries safe to share with isolated authentication.</param>
-    internal sealed record WssRequestItemsSnapshot(Dictionary<object, object?> Items)
+    internal sealed class WssRequestItemsSnapshot
     {
+        /// <summary>
+        /// The item entries safe to share with isolated authentication.
+        /// </summary>
+        internal Dictionary<object, object?> Items { get; } = [];
+
+        /// <summary>
+        /// Shares the snapshot between early startup filters and listener middleware.
+        /// </summary>
+        internal static WssRequestItemsSnapshot GetOrCreate(HttpContext context)
+        {
+            WssRequestItemsSnapshot? snapshot = context.Features.Get<WssRequestItemsSnapshot>();
+            if (snapshot == null)
+            {
+                snapshot = new WssRequestItemsSnapshot();
+                context.Features.Set(snapshot);
+            }
+            return snapshot;
+        }
+
         /// <summary>
         /// Marks the start of authentication even when the caller does not publish a result.
         /// </summary>
@@ -33,18 +51,23 @@ namespace Opc.Ua.Bindings
         /// </summary>
         internal static void Capture(HttpContext context)
         {
-            if (context.Features.Get<WssRequestItemsSnapshot>() != null)
+            WssRequestItemsSnapshot snapshot = GetOrCreate(context);
+            if (snapshot.m_captured)
             {
                 return;
             }
+            snapshot.m_captured = true;
 
             // A host startup filter can run authentication before the listener middleware.
-            Dictionary<object, object?> snapshot = !HasAuthenticationState(context) &&
+            if (!HasAuthenticationState(context) &&
                 context.Features.Get<IAuthenticationFeature>() == null &&
-                context.Features.Get<IItemsFeature>()?.Items is { } items
-                ? new Dictionary<object, object?>(items.Where(CanShare))
-                : [];
-            context.Features.Set(new WssRequestItemsSnapshot(snapshot));
+                context.Features.Get<IItemsFeature>()?.Items is { } items)
+            {
+                foreach (KeyValuePair<object, object?> item in items.Where(CanShare))
+                {
+                    snapshot.Items.TryAdd(item.Key, item.Value);
+                }
+            }
         }
 
         /// <summary>
@@ -73,6 +96,8 @@ namespace Opc.Ua.Bindings
                 or long or ulong or float or double or decimal
                 or Guid or DateTime or DateTimeOffset or TimeSpan or Enum;
         }
+
+        private bool m_captured;
 
         private sealed class AuthenticationAttempt
         {

@@ -1989,14 +1989,20 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
         }
 
         [Test]
-        public async Task ValidationCompletionsUseGlobalReverseRegistrationOrderAndTheirOwnResponseAsync()
+        public async Task ValidationCallbacksUseGlobalReverseRegistrationOrderAndTheirOwnResponseAsync()
         {
             var context = new DefaultHttpContext();
             var responses = new WssValidationResponses(context);
             var order = new List<string>();
+            var starts = new List<string>();
 
             void Register(string name)
             {
+                context.Response.OnStarting(() =>
+                {
+                    starts.Add($"{context.Response.Headers["X-Scheme"]}:{name}");
+                    return Task.CompletedTask;
+                });
                 context.Response.OnCompleted(() =>
                 {
                     order.Add($"{context.Response.Headers["X-Scheme"]}:{name}");
@@ -2007,15 +2013,112 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             WssValidationResponses.ScratchResponse outer = responses.Begin();
             context.Response.Headers["X-Scheme"] = "outer";
             Register("before");
-            responses.Begin();
+            WssValidationResponses.ScratchResponse inner = responses.Begin();
             context.Response.Headers["X-Scheme"] = "inner";
             Register("during");
             responses.Select(outer);
             Register("after");
 
+            await responses.PublishHeadersAsync(new DefaultHttpContext().Response, [inner, outer, inner])
+                .ConfigureAwait(false);
             await responses.CompleteAsync().ConfigureAwait(false);
 
             Assert.That(order, Is.EqualTo(new List<string> { "outer:after", "inner:during", "outer:before" }));
+            Assert.That(starts, Is.EqualTo(order));
+        }
+
+        [Test]
+        public async Task AcceptedSchemesPreserveAppendedHeadersFromMiddlewareAndEachOtherAsync()
+        {
+            var context = new DefaultHttpContext();
+            var responses = new WssValidationResponses(context);
+            HttpResponse handshake = new DefaultHttpContext().Response;
+            handshake.Headers.Append("Vary", "Origin");
+            handshake.Headers.Append("X-Trace", "middleware");
+            WssValidationResponses.ScratchResponse first = responses.Begin();
+            context.Response.Headers.Append("Vary", "Accept");
+            context.Response.Headers.Append("X-Trace", "first");
+            context.Response.Headers.ContentType = "text/plain";
+            responses.Begin();
+            context.Response.Headers.Append("Vary", "Ignored");
+            context.Response.OnStarting(() => throw new InvalidOperationException("Rejected callback ran."));
+            WssValidationResponses.ScratchResponse last = responses.Begin();
+            context.Response.Headers.Append("Vary", "Accept-Encoding");
+            context.Response.Headers.Append("X-Trace", "last");
+            context.Response.Headers.ContentType = "application/json";
+            context.Response.Headers["Upgrade"] = "ignored";
+
+            await responses.PublishHeadersAsync(handshake, [first, last, first]).ConfigureAwait(false);
+
+            Assert.That(handshake.Headers.Vary.ToString(), Is.EqualTo("Origin,Accept,Accept-Encoding"));
+            Assert.That(handshake.Headers["X-Trace"].ToString(), Is.EqualTo("middleware,first,last"));
+            Assert.That(handshake.ContentType, Is.EqualTo("application/json"));
+            Assert.That(handshake.Headers.ContainsKey("Upgrade"), Is.False);
+        }
+
+        [Test]
+        public async Task LateChallengeAndValidationCleanupsShareOneRegistrationOrderAsync()
+        {
+            const string late = "LateChallenge";
+            var order = new List<string>();
+            void Register(HttpResponse response, string name)
+            {
+                response.OnCompleted(() =>
+                {
+                    order.Add(name);
+                    return Task.CompletedTask;
+                });
+            }
+            using ServiceProvider root = BuildServiceProviderWithBearerAuth(
+                new JwtBearerEvents
+                {
+                    OnMessageReceived = context =>
+                    {
+                        Register(context.Response, "initial");
+                        context.NoResult();
+                        return Task.CompletedTask;
+                    },
+                    OnChallenge = async context =>
+                    {
+                        Register(context.Response, "before");
+                        await context.HttpContext.ChallengeAsync(late).ConfigureAwait(false);
+                        Register(context.Response, "after");
+                        context.HandleResponse();
+                    }
+                },
+                services =>
+                {
+                    services.PostConfigure<AuthenticationOptions>(
+                        options => options.DefaultChallengeScheme = WebApiAuthSchemes.Bearer);
+                    services.AddAuthentication().AddJwtBearer(late, options =>
+                    {
+                        ConfigureTestJwtValidation(options);
+                        options.Events = new JwtBearerEvents
+                        {
+                            OnTokenValidated = context =>
+                            {
+                                Register(context.Response, "late-auth");
+                                return Task.CompletedTask;
+                            },
+                            OnChallenge = context =>
+                            {
+                                Register(context.Response, "challenge");
+                                return Task.CompletedTask;
+                            }
+                        };
+                    });
+                });
+            using IServiceScope scope = root.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
+            HttpContext request = CreateContext(scope.ServiceProvider, token);
+            var response = new WssValidationResponses(request);
+            response.Begin();
+
+            Assert.That(await WebApiHttpsStartupContributor.ValidateWssBearerTokenAsync(request, token)
+                .ConfigureAwait(false), Is.False);
+            await response.CompleteAsync().ConfigureAwait(false);
+
+            Assert.That(order, Is.EqualTo(new List<string> { "after", "challenge", "late-auth", "before", "initial" }));
         }
 
         [TestCase("member", true, false)]

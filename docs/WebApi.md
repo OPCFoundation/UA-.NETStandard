@@ -278,7 +278,10 @@ completes. Each authentication scheme, including a nested query, starts
 with a fresh set of request features. Changes to the path, query, headers,
 connection addresses or TLS client certificate do not affect the caller,
 another scheme or the authorization policy. The TLS handshake view does
-not expose the underlying connection or stream.
+not expose the underlying connection or stream. Read the negotiated
+algorithms from `ITlsHandshakeFeature.NegotiatedCipherSuite`, not the
+obsolete algorithm and strength properties.
+
 Capture metadata before calling any authentication service, including
 challenge, forbid, sign-in and sign-out. These operations can invoke handlers
 without assigning `HttpContext.User`. The listener keeps metadata captured
@@ -296,7 +299,8 @@ ticket lifetime. An unused bootstrap ticket or a scheme dropped on retry
 cannot shorten the socket's lifetime.
 
 Trusted middleware can explicitly opt an immutable item into this
-baseline before authentication:
+baseline before authentication, even from a startup filter that runs
+before the listener's middleware:
 
 ```csharp
 context.Items["tenant"] = tenantName;
@@ -304,24 +308,30 @@ context.CaptureWssPreAuthenticationItem("tenant");
 ```
 
 For companion upgrades, the listener discards response headers, cookies
-and `OnStarting` callbacks from earlier header authentication, including
-challenges and forbids. Cleanup callbacks still run. During companion
+and `OnStarting` callbacks from preliminary header authentication when
+middleware continues to the listener. Cleanup callbacks still run.
+If an authorization policy stops the request before companion validation,
+its challenge or forbid is sent to the client. During companion
 validation, nested authentication queries are allowed but challenge,
 forbid, sign-in and sign-out calls are rejected. The final policy denial
 uses the real response.
+
 Accepted callback response headers reach the handshake only after
 admission, credential expiry and OPC UA identity checks pass. The listener
-replays surviving `Response.Cookies` operations through the original response's
-cookie policy, including consent checks, in the order left by `Set-Cookie`
-edits and `OnStarting` callbacks. It does not publish protocol-controlled
-headers, response bodies or status changes from scratch requests. On rejection
-or when the socket closes, the listener restores the original principal,
-authorization header, items and authentication features for outer middleware.
-Completion callbacks run in reverse registration order across forwarding
-hops. Each scheme's response callbacks see the originating request and
-service scope. During replay, authentication queries return only the
-final verified tickets. If a challenge targets another scheme, its authentication
-effects are discarded before the challenge writes to the real response.
+preserves list-valued headers such as `Vary` from middleware and accepted
+schemes. It replays surviving `Response.Cookies` operations through the
+original response's cookie policy with the real request as the ambient
+context, in the order left by `Set-Cookie` edits and `OnStarting` callbacks.
+It does not publish protocol-controlled headers, response bodies or status
+changes from scratch requests. On rejection or when the socket closes,
+the listener restores the original principal, authorization header, items
+and authentication features for outer middleware.
+
+`OnStarting` and `OnCompleted` callbacks each run in reverse registration
+order across forwarding hops. Each scheme's callbacks see the originating
+request and service scope. During replay, authentication queries return
+only the final verified tickets. A challenge writes to the real response,
+but any authentication it triggers runs against a discarded response.
 Scoped services stay alive through completion of the accepted request
 or the denial response.
 If isolation cannot be re-established, completion fails without running

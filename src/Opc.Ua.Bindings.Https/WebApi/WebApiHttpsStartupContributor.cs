@@ -133,6 +133,8 @@ namespace Opc.Ua.Bindings.WebApi
                 services, static inner => new WssAuthenticationService(inner));
             DecorateAuthenticationService<IAuthenticationHandlerProvider>(
                 services, static inner => new WssAuthenticationHandlerProvider(inner));
+            DecorateAuthenticationService<IAuthorizationMiddlewareResultHandler>(
+                services, static inner => new WssAuthorizationResultHandler(inner));
             for (int i = 0; i < services.Count; i++)
             {
                 ServiceDescriptor descriptor = services[i];
@@ -519,7 +521,7 @@ namespace Opc.Ua.Bindings.WebApi
                 void PrepareDenial()
                 {
                     RetainValidationScope();
-                    WssValidationResponses.SelectDenialResponse(tokenContext, context, EnterIsolation);
+                    validationResponses.SelectDenialResponse(context, EnterIsolation);
                 }
 
                 AuthorizedWssAuthentication? authorized = await AuthorizeWssBearerTokenAsync(
@@ -536,12 +538,8 @@ namespace Opc.Ua.Bindings.WebApi
                     PublishAuthentication(features, results, CopyTicket(published));
                 var validation = new ValidatedWssBearerToken(authorized.ExpiresAt)
                 {
-                    PublishHeadersAsync = async () =>
-                    {
-                        using IDisposable headerScope = EnterIsolation();
-                        await validationResponses.PublishHeadersAsync(context.Response, authorized.Responses)
-                            .ConfigureAwait(false);
-                    }
+                    PublishHeadersAsync = () => validationResponses.PublishHeadersAsync(
+                        context.Response, authorized.Responses, EnterIsolation)
                 };
                 RetainValidationScope();
                 PublishWssRequest(
@@ -979,9 +977,54 @@ namespace Opc.Ua.Bindings.WebApi
             }
         }
 
+        // A failed middleware policy can terminate the request before the listener is reached.
+        // Its challenge or forbid is the response, not a preliminary header authentication effect.
+        private sealed class WssAuthorizationResultHandler(IAuthorizationMiddlewareResultHandler inner) :
+            IAuthorizationMiddlewareResultHandler
+        {
+            public Task HandleAsync(
+                RequestDelegate next,
+                HttpContext context,
+                AuthorizationPolicy policy,
+                PolicyAuthorizationResult authorizeResult)
+            {
+                if (authorizeResult.Succeeded || !WssValidationResponses.ShouldDiscardHeaderResponse(context))
+                {
+                    return inner.HandleAsync(next, context, policy, authorizeResult);
+                }
+                return HandleDenialAsync(next, context, policy, authorizeResult);
+            }
+
+            private async Task HandleDenialAsync(
+                RequestDelegate next,
+                HttpContext context,
+                AuthorizationPolicy policy,
+                PolicyAuthorizationResult authorizeResult)
+            {
+                WssAuthorizationResultHandler? previous = context.Features.Get<WssAuthorizationResultHandler>();
+                context.Features.Set(this);
+                try
+                {
+                    await inner.HandleAsync(request =>
+                    {
+                        context.Features.Set(previous);
+                        return next(request);
+                    }, context, policy, authorizeResult).ConfigureAwait(false);
+                }
+                finally
+                {
+                    context.Features.Set(previous);
+                }
+            }
+        }
+
         private static IDisposable? BeginAuthenticationOperation(HttpContext context)
         {
             WssRequestItemsSnapshot.MarkAuthenticationAttempt(context);
+            if (context.Features.Get<WssAuthorizationResultHandler>() != null)
+            {
+                return null;
+            }
             return WssValidationResponses.BeginHeaderOperation(
                 context, context.Features.Get<WssBearerValidationTracker>() != null);
         }
@@ -1055,31 +1098,11 @@ namespace Opc.Ua.Bindings.WebApi
                     : inner.AuthenticateAsync(context, scheme);
             }
 
-            public async Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties)
-            {
-                using IDisposable? operation = BeginAuthenticationOperation(context);
-                // A listener with multiple schemes can register Bearer without a default challenge.
-                // The implicit WSS policy still has a concrete scheme to challenge.
-                if (scheme == null && context.Features.Get<WssBearerValidationTracker>() != null &&
-                    await context.RequestServices.GetRequiredService<IAuthenticationSchemeProvider>()
-                        .GetDefaultChallengeSchemeAsync().ConfigureAwait(false) == null)
-                {
-                    scheme = WebApiAuthSchemes.Bearer;
-                }
-                await inner.ChallengeAsync(context, scheme, properties).ConfigureAwait(false);
-            }
+            public Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) =>
+                DenyAsync(context, scheme, properties, challenge: true);
 
-            public async Task ForbidAsync(HttpContext context, string? scheme, AuthenticationProperties? properties)
-            {
-                using IDisposable? operation = BeginAuthenticationOperation(context);
-                if (scheme == null && context.Features.Get<WssBearerValidationTracker>() != null &&
-                    await context.RequestServices.GetRequiredService<IAuthenticationSchemeProvider>()
-                        .GetDefaultForbidSchemeAsync().ConfigureAwait(false) == null)
-                {
-                    scheme = WebApiAuthSchemes.Bearer;
-                }
-                await inner.ForbidAsync(context, scheme, properties).ConfigureAwait(false);
-            }
+            public Task ForbidAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) =>
+                DenyAsync(context, scheme, properties, challenge: false);
 
             public async Task SignInAsync(
                 HttpContext context, string? scheme, ClaimsPrincipal principal, AuthenticationProperties? properties)
@@ -1092,6 +1115,27 @@ namespace Opc.Ua.Bindings.WebApi
             {
                 using IDisposable? operation = BeginAuthenticationOperation(context);
                 await inner.SignOutAsync(context, scheme, properties).ConfigureAwait(false);
+            }
+
+            private async Task DenyAsync(
+                HttpContext context, string? scheme, AuthenticationProperties? properties, bool challenge)
+            {
+                using IDisposable? operation = BeginAuthenticationOperation(context);
+                // The implicit WSS policy still has a concrete scheme when the host has no default.
+                if (scheme == null && context.Features.Get<WssBearerValidationTracker>() != null)
+                {
+                    var schemes = context.RequestServices.GetRequiredService<IAuthenticationSchemeProvider>();
+                    AuthenticationScheme? configured = await (challenge
+                        ? schemes.GetDefaultChallengeSchemeAsync()
+                        : schemes.GetDefaultForbidSchemeAsync()).ConfigureAwait(false);
+                    if (configured == null)
+                    {
+                        scheme = WebApiAuthSchemes.Bearer;
+                    }
+                }
+                await (challenge
+                    ? inner.ChallengeAsync(context, scheme, properties)
+                    : inner.ForbidAsync(context, scheme, properties)).ConfigureAwait(false);
             }
         }
 
@@ -1217,6 +1261,27 @@ namespace Opc.Ua.Bindings.WebApi
             private DateTimeOffset? m_validatedJwtExpiry;
 
             public bool IsAuthenticating { get; private set; }
+
+            public async Task<AuthenticateResult> AuthenticateLocalChallengeAsync(
+                string scheme, Func<Task<AuthenticateResult>> authenticate)
+            {
+                // ForwardAuthenticate does not prime the JWT handler's own cached authentication.
+                // A local challenge can trigger it later. Use that scheme's scratch request, not
+                // the denial response, and retain cleanup in the validation callback stack.
+                IFeatureCollection denial = tokenContext.Features;
+                var attempt = new FeatureCollection(m_handlers[scheme].Features);
+                try
+                {
+                    WssValidationResponses.SelectFeatures(tokenContext, attempt);
+                    attempt.Set(denial.Get<WssAuthenticationResults>());
+                    BeginResponse();
+                    return await authenticate().ConfigureAwait(false);
+                }
+                finally
+                {
+                    WssValidationResponses.SelectFeatures(tokenContext, denial);
+                }
+            }
 
             public async Task<IAuthenticationHandler?> GetAttemptHandlerAsync(
                 IAuthenticationHandlerProvider provider, string scheme)
@@ -1546,6 +1611,11 @@ namespace Opc.Ua.Bindings.WebApi
 
             protected override Task<AuthenticateResult> HandleAuthenticateAsync()
             {
+                if (WssValidationResponses.IsDenialResponse(Context) &&
+                    Context.Features.Get<WssBearerValidationTracker>() is { } tracker)
+                {
+                    return tracker.AuthenticateLocalChallengeAsync(Scheme.Name, base.HandleAuthenticateAsync);
+                }
                 // A direct handler call or challenge can skip IAuthenticationService.AuthenticateAsync.
                 return WssValidationResponses.ShouldDiscardHeaderResponse(Context)
                     ? WssValidationResponses.AuthenticateHeaderAsync(Context, base.HandleAuthenticateAsync)
@@ -1736,22 +1806,25 @@ namespace Opc.Ua.Bindings.WebApi
             public string HostName => handshake.HostName;
 
             [Obsolete("Use NegotiatedCipherSuite instead.")]
-            public CipherAlgorithmType CipherAlgorithm => handshake.CipherAlgorithm;
+            public CipherAlgorithmType CipherAlgorithm => throw LegacyAlgorithmNotSupported();
 
             [Obsolete("Use NegotiatedCipherSuite instead.")]
-            public int CipherStrength => handshake.CipherStrength;
+            public int CipherStrength => throw LegacyAlgorithmNotSupported();
 
             [Obsolete("Use NegotiatedCipherSuite instead.")]
-            public HashAlgorithmType HashAlgorithm => handshake.HashAlgorithm;
+            public HashAlgorithmType HashAlgorithm => throw LegacyAlgorithmNotSupported();
 
             [Obsolete("Use NegotiatedCipherSuite instead.")]
-            public int HashStrength => handshake.HashStrength;
+            public int HashStrength => throw LegacyAlgorithmNotSupported();
 
             [Obsolete("Use NegotiatedCipherSuite instead.")]
-            public ExchangeAlgorithmType KeyExchangeAlgorithm => handshake.KeyExchangeAlgorithm;
+            public ExchangeAlgorithmType KeyExchangeAlgorithm => throw LegacyAlgorithmNotSupported();
 
             [Obsolete("Use NegotiatedCipherSuite instead.")]
-            public int KeyExchangeStrength => handshake.KeyExchangeStrength;
+            public int KeyExchangeStrength => throw LegacyAlgorithmNotSupported();
+
+            private static NotSupportedException LegacyAlgorithmNotSupported() =>
+                new("Use ITlsHandshakeFeature.NegotiatedCipherSuite for the negotiated TLS algorithms.");
         }
 
         /// <summary>

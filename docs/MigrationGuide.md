@@ -471,7 +471,17 @@ uses the replacements:
 - **WSS OpenAPI bearer offers.** Custom authentication handlers must
   implement `IWssBearerTokenHandler` and report the validated token's
   expiry. A saved `access_token` alone no longer qualifies.
-  Built-in JWT bearer handlers need no changes. See [Web API](WebApi.md).
+  Built-in JWT bearer handlers need no changes. If the listener uses a
+  custom `IHttpContextAccessor`, implement or register `IWssRequestContextIsolation`
+  so callbacks can see the isolated request. Otherwise the listener refuses
+  bearer upgrades. In isolated callbacks, use `ITlsHandshakeFeature.NegotiatedCipherSuite`;
+  the obsolete algorithm and strength properties throw `NotSupportedException`.
+  See [Web API](WebApi.md).
+- **WSS OpenAPI protocol selection.** The client now fails with
+  `BadNotConnected` if the server selects no subprotocol or one the client
+  did not offer. Configure the server to select an offered protocol. Use
+  `WebApiClientOptions.OfferWssBearerAsCompanion` only with servers that
+  validate the token when selecting plain `opcua+openapi`.
 - **Classic subscriptions.** `PublishStatusChanged` is also raised for
   publish responses that carry only a keep-alive. Code that copied
   `DefaultSubscription` now sets its own values; the samples use a 1000 ms

@@ -26,7 +26,8 @@ namespace Opc.Ua.Bindings.WebApi
         {
             ArgumentNullException.ThrowIfNull(context);
             ArgumentException.ThrowIfNullOrEmpty(name);
-            if (context.Features.Get<WssRequestItemsSnapshot>() is not { } snapshot)
+            if (context.Features.Get<WssRequestItemsSnapshot>() == null &&
+                !HttpsTransportListener.IsWssBearerUpgrade(context))
             {
                 return;
             }
@@ -40,7 +41,7 @@ namespace Opc.Ua.Bindings.WebApi
                 throw new InvalidOperationException("The WSS metadata item must exist and have an immutable value.");
             }
 
-            snapshot.Items[name] = value;
+            WssRequestItemsSnapshot.GetOrCreate(context).Items[name] = value;
         }
     }
 }
