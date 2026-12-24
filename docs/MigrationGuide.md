@@ -541,6 +541,20 @@ uses the replacements:
 - **Malformed values.** A `Variant` whose payload does not match its
   `TypeInfo`, and an `ExtensionObject` with a body but no type id, can no
   longer be built through the public API.
+- **WoT values with unknown namespaces.** A value, action output or event that a
+  WoT Connectivity server receives from a device no longer adds namespace or
+  server URIs to the tables of the server. A read or observed value that needs an
+  unknown URI is `BadNodeIdInvalid`, an action fails with that status, and a field
+  of a re-emitted event has it. A forwarded event (`TransparentForwarding`) is
+  rejected. The namespaces that the forms of a Thing Description name are known.
+  Declare all others that a device uses in the Thing Description,
+  see [namespaces of device values](WotBindings.md#property-observation-and-contextual-values).
+  `WotBindingValueMapper.Translate` ignores `allowNamespaceGrowth`; the overload
+  that has it is obsolete.
+- **Event identities of projected events.** Projected WoT events no longer use
+  `EventIdentityAdmissionOptions.MaxEventIdentities`. They have the separate limit
+  `MaxProjectedEventIdentities` (default 65,536), which the event declarations
+  share equally.
 
 ### Node manager service contract
 
