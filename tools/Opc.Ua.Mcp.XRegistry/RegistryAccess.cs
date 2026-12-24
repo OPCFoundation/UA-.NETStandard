@@ -123,23 +123,8 @@ namespace Opc.Ua.Mcp
             {
                 throw new ServiceResultException(StatusCodes.BadTypeMismatch, "The node is not a registry entity.");
             }
-            NodeId parent = default;
-            await foreach (ReferenceDescription reference in CollectionReferencesAsync(
-                session, node, BrowseDirection.Inverse, ct)
-                .ConfigureAwait(false))
-            {
-                if (!parent.IsNull)
-                {
-                    throw new ServiceResultException(StatusCodes.BadTypeDefinitionInvalid,
-                        "The resource has ambiguous organizing parents.");
-                }
-                parent = McpModelAccess.ModelNode(session, reference.NodeId);
-            }
-            if (parent.IsNull)
-            {
-                throw new ServiceResultException(StatusCodes.BadTypeDefinitionInvalid,
-                    "The resource's logical or version role cannot be established.");
-            }
+            var budget = new CollectionScanBudget();
+            NodeId parent = await RequireCollectionParentAsync(session, node, budget, ct).ConfigureAwait(false);
             NodeId parentType = await McpModelAccess.TypeDefinitionAsync(session, parent, ct).ConfigureAwait(false);
             if (await IsTypeAsync(session, parentType, RegistryTypes.ResourceVersionsType, ct).ConfigureAwait(false))
             {
@@ -172,8 +157,16 @@ namespace Opc.Ua.Mcp
             }
             if (!await IsTypeAsync(session, parentType, RegistryTypes.GroupType, ct).ConfigureAwait(false))
             {
-                throw new ServiceResultException(StatusCodes.BadTypeDefinitionInvalid,
-                    "The resource is not organized by a group or a typed Versions folder.");
+                if (!await IsTypeAsync(session, parentType, RegistryTypes.ResourceCollectionType, ct)
+                    .ConfigureAwait(false))
+                {
+                    throw new ServiceResultException(StatusCodes.BadTypeDefinitionInvalid,
+                        "The resource is not organized by a group, resource collection, or typed Versions folder.");
+                }
+                NodeId group = await RequireCollectionParentAsync(session, parent, budget, ct)
+                    .ConfigureAwait(false);
+                await McpModelAccess.RequireTypeAsync(session, group, RegistryTypes.GroupType, ct)
+                    .ConfigureAwait(false);
             }
             NodeId versions = await ChildAsync(session, node, "Versions", ct).ConfigureAwait(false);
             if (versions.IsNull)
@@ -240,15 +233,18 @@ namespace Opc.Ua.Mcp
         {
             NodeId parent = node;
             ExpandedNodeId expectedType;
+            ExpandedNodeId containerType = default;
             switch (collection)
             {
                 case RegistryCollection.Groups:
                     await RequireRoleAsync(session, node, RegistryRole.Registry, ct).ConfigureAwait(false);
                     expectedType = RegistryTypes.GroupType;
+                    containerType = RegistryTypes.GroupCollectionType;
                     break;
                 case RegistryCollection.Resources:
                     await RequireRoleAsync(session, node, RegistryRole.Group, ct).ConfigureAwait(false);
                     expectedType = RegistryTypes.ResourceType;
+                    containerType = RegistryTypes.ResourceCollectionType;
                     break;
                 case RegistryCollection.Versions:
                     await RequireRoleAsync(session, node, RegistryRole.Resource, ct).ConfigureAwait(false);
@@ -268,29 +264,17 @@ namespace Opc.Ua.Mcp
             {
                 throw new ServiceResultException(StatusCodes.BadNotSupported, "The requested collection is absent.");
             }
-            int scanned = 0;
+            var budget = new CollectionScanBudget();
             IAsyncEnumerable<ReferenceDescription> references = collection == RegistryCollection.Labels
                 ? session.EnumerateReferencesAsync(parent, ReferenceTypeIds.HasProperty,
                     nodeClassMask: (uint)NodeClass.Variable, ct: ct)
-                : CollectionReferencesAsync(session, parent, BrowseDirection.Forward, ct);
+                : MembershipReferencesAsync(session, parent, expectedType, containerType, budget, ct);
             await foreach (ReferenceDescription reference in references.ConfigureAwait(false))
             {
-                if (++scanned > 10_000)
-                {
-                    throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,
-                        "The registry collection exceeds the 10000-reference scan budget.");
-                }
-                if (!expectedType.IsNull)
-                {
-                    NodeId actual = McpModelAccess.ModelNode(session, reference.TypeDefinition);
-                    if (!await IsTypeAsync(session, actual, expectedType, ct).ConfigureAwait(false))
-                    {
-                        continue;
-                    }
-                }
                 JsonObject entry = McpModelAccess.Reference(session, reference);
                 if (collection == RegistryCollection.Labels)
                 {
+                    budget.CountReference();
                     NodeId child = McpModelAccess.ModelNode(session, reference.NodeId);
                     DataValue value = await McpModelAccess.ReadDataValueAsync(session, child, ct).ConfigureAwait(false);
                     entry["dataValue"] = McpCompanionJson.DataValue(value, session.MessageContext);
@@ -301,22 +285,80 @@ namespace Opc.Ua.Mcp
         }
 
         /// <summary>
+        /// Streams legacy direct membership and native membership one level below a typed collection.
+        /// </summary>
+        private static async IAsyncEnumerable<ReferenceDescription> MembershipReferencesAsync(
+            ISession session,
+            NodeId owner,
+            ExpandedNodeId memberType,
+            ExpandedNodeId containerType,
+            CollectionScanBudget budget,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            var emitted = new HashSet<ExpandedNodeId>();
+            await foreach (ReferenceDescription reference in CollectionReferencesAsync(
+                session, owner, BrowseDirection.Forward, budget, ct).ConfigureAwait(false))
+            {
+                NodeId type = McpModelAccess.ModelNode(session, reference.TypeDefinition);
+                if (await IsTypeAsync(session, type, memberType, ct).ConfigureAwait(false))
+                {
+                    if (emitted.Add(reference.NodeId))
+                    {
+                        yield return reference;
+                    }
+                }
+                else if (!containerType.IsNull &&
+                    await IsTypeAsync(session, type, containerType, ct).ConfigureAwait(false))
+                {
+                    NodeId container = McpModelAccess.ModelNode(session, reference.NodeId);
+                    await foreach (ReferenceDescription member in CollectionReferencesAsync(
+                        session, container, BrowseDirection.Forward, budget, ct).ConfigureAwait(false))
+                    {
+                        NodeId actual = McpModelAccess.ModelNode(session, member.TypeDefinition);
+                        if (await IsTypeAsync(session, actual, memberType, ct).ConfigureAwait(false) &&
+                            emitted.Add(member.NodeId))
+                        {
+                            yield return member;
+                        }
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Requires a unique local parent through a collection membership reference.
+        /// </summary>
+        private static async ValueTask<NodeId> RequireCollectionParentAsync(
+            ISession session, NodeId node, CollectionScanBudget budget, CancellationToken ct)
+        {
+            NodeId parent = default;
+            await foreach (ReferenceDescription reference in CollectionReferencesAsync(
+                session, node, BrowseDirection.Inverse, budget, ct).ConfigureAwait(false))
+            {
+                if (!parent.IsNull)
+                {
+                    throw new ServiceResultException(StatusCodes.BadTypeDefinitionInvalid,
+                        "The registry entity has ambiguous organizing parents.");
+                }
+                parent = McpModelAccess.ModelNode(session, reference.NodeId);
+            }
+            return !parent.IsNull ? parent : throw new ServiceResultException(
+                StatusCodes.BadTypeDefinitionInvalid, "The registry entity has no organizing parent.");
+        }
+
+        /// <summary>
         /// Accepts collection components and organizing links, not the parallel notifier chain.
         /// </summary>
         private static async IAsyncEnumerable<ReferenceDescription> CollectionReferencesAsync(
-            ISession session, NodeId node, BrowseDirection direction, [EnumeratorCancellation] CancellationToken ct)
+            ISession session, NodeId node, BrowseDirection direction, CollectionScanBudget budget,
+            [EnumeratorCancellation] CancellationToken ct)
         {
             var visited = new HashSet<ExpandedNodeId>();
-            int scanned = 0;
             await foreach (ReferenceDescription reference in session.EnumerateReferencesAsync(
                 node, ReferenceTypeIds.HierarchicalReferences, direction,
                 nodeClassMask: (uint)NodeClass.Object, ct: ct).ConfigureAwait(false))
             {
-                if (++scanned > 10_000)
-                {
-                    throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,
-                        "The registry hierarchy exceeds the 10000-reference scan budget.");
-                }
+                budget.CountReference();
                 NodeId type = reference.ReferenceTypeId;
                 if (type != ReferenceTypeIds.Organizes && type != ReferenceTypeIds.HasComponent &&
                     !await session.NodeCache.IsTypeOfAsync(type, ReferenceTypeIds.Organizes, ct)
@@ -326,6 +368,7 @@ namespace Opc.Ua.Mcp
                 {
                     continue;
                 }
+
                 if (visited.Add(reference.NodeId))
                 {
                     yield return reference;
@@ -341,6 +384,23 @@ namespace Opc.Ua.Mcp
         {
             NodeId target = McpModelAccess.ModelNode(session, expected);
             return actual == target || await session.NodeCache.IsTypeOfAsync(actual, target, ct).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Counts every reference, including ignored and duplicate results, across one collection traversal.
+        /// </summary>
+        private sealed class CollectionScanBudget
+        {
+            public void CountReference()
+            {
+                if (++m_scanned > 10_000)
+                {
+                    throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,
+                        "The registry hierarchy exceeds the 10000-reference scan budget.");
+                }
+            }
+
+            private int m_scanned;
         }
     }
 }
