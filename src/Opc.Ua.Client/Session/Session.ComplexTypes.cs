@@ -97,6 +97,7 @@ namespace Opc.Ua.Client
 
                 m_applicationClient ??= CreateRequestContext(owner, applicationClient: true);
                 var client = (Session)m_applicationClient.Session;
+                client.m_applicationOwner = this;
                 client.CopyOperationLimitsFrom(this);
                 client.ActivityTraceFlags = ActivityTraceFlags;
                 client.ReturnDiagnostics = ReturnDiagnostics;
@@ -322,6 +323,7 @@ namespace Opc.Ua.Client
         private ComplexValueOrigin? m_borrowedTypes;
         private ComplexTypeCoordinator? m_complexTypes;
         private SessionRequestContext? m_applicationClient;
+        private Session? m_applicationOwner;
         private Task m_retiredTypes = Task.CompletedTask;
     }
 

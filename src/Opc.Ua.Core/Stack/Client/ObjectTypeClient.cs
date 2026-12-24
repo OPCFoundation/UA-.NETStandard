@@ -203,7 +203,8 @@ namespace Opc.Ua
         /// <summary>
         /// Keeps the checked session for both the declaration call and any instance-method fallback.
         /// </summary>
-        protected async ValueTask<(StatusCode CallStatus, ArrayOf<Variant> OutputArguments)> CallMethodWithStatusAsync(
+        protected internal async ValueTask<(StatusCode CallStatus, ArrayOf<Variant> OutputArguments)>
+            CallMethodWithStatusAsync(
             ISessionClient session,
             NodeId methodId,
             string methodNamespaceUri,

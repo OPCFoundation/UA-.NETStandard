@@ -271,7 +271,9 @@ namespace Opc.Ua.Sessions.Tests
             session.OperationLimits.MaxNodesPerRead = 1;
             session.OperationLimits.MaxNodesPerMethodCall = 2;
             session.OperationLimits.MaxMonitoredItemsPerCall = 3;
+            long beforeRead = session.LastKeepAliveTimestamp;
             await AssertReadServerStatusAsync(session, ct).ConfigureAwait(false);
+            Assert.That(session.LastKeepAliveTimestamp, Is.GreaterThan(beforeRead));
             Assert.That(session.InnerSession.GetApplicationClient(session), Is.SameAs(application));
             Assert.That(application.OperationLimits.MaxNodesPerRead, Is.EqualTo(1));
             Assert.That(application.OperationLimits.MaxNodesPerMethodCall, Is.EqualTo(2));

@@ -73,7 +73,7 @@ namespace Opc.Ua.Client.Tests.FileSystem
                     Results = [new CallMethodResult
                     {
                         StatusCode = StatusCodes.Good,
-                        OutputArguments = [Variant.From(kHandle)]
+                        OutputArguments = [Variant.From(kHandle), Variant.From(42)]
                     }]
                 }, ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadNodeIdUnknown));
             m_beforeCall = (request, _) =>
@@ -90,6 +90,44 @@ namespace Opc.Ua.Client.Tests.FileSystem
             Assert.That(m_calls, Has.Count.EqualTo(2));
             Assert.That(m_calls[1].Request.MethodId, Is.EqualTo(close));
             Assert.That(m_calls[1].Request.InputArguments[0], Is.EqualTo(Variant.From(kHandle)));
+            Assert.That(failure.CleanupResult!.StatusCode, Is.EqualTo(StatusCodes.Good));
+        }
+
+        [Test]
+        public async Task UndeliveredHandleCloseFallsBackOnlyAfterMethodRejectionAsync()
+        {
+            NodeId instanceClose = new(501u);
+            m_closeResult.StatusCode = StatusCodes.BadMethodInvalid;
+            m_session.Setup(s => s.TranslateBrowsePathsToNodeIdsAsync(
+                    null, It.IsAny<ArrayOf<BrowsePath>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new TranslateBrowsePathsToNodeIdsResponse
+                {
+                    Results = [new BrowsePathResult
+                    {
+                        Targets = [new BrowsePathTarget
+                        {
+                            TargetId = instanceClose,
+                            RemainingPathIndex = uint.MaxValue
+                        }]
+                    }]
+                });
+            var failure = new ComplexTypeDeliveryException(
+                new CallResponse { Results = [new CallMethodResult { OutputArguments = [Variant.From(kHandle)] }] },
+                ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError));
+            m_beforeCall = (request, _) =>
+            {
+                if (request.MethodId == MethodIds.FileType_Open)
+                {
+                    throw failure;
+                }
+            };
+            await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                async () => await m_file.OpenOwnedAsync(6, CancellationToken.None).ConfigureAwait(false))
+                .ConfigureAwait(false);
+            Assert.That(m_calls, Has.Count.EqualTo(3));
+            Assert.That(m_calls[1].Request.MethodId, Is.EqualTo(MethodIds.FileType_Close));
+            Assert.That(m_calls[2].Request.MethodId, Is.EqualTo(instanceClose));
+            Assert.That(m_calls[2].Request.InputArguments[0], Is.EqualTo(Variant.From(kHandle)));
             Assert.That(failure.CleanupResult!.StatusCode, Is.EqualTo(StatusCodes.Good));
         }
 

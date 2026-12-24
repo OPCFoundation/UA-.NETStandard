@@ -951,7 +951,7 @@ namespace Opc.Ua.Gds.Client
             uint versionToUpdate = await ReadConfigurationFileVersionAsync(session, file, ct).ConfigureAwait(false);
             int chunkSize = await ReadConfigurationFileTransferLimitAsync(session, file, ct).ConfigureAwait(false);
             byte mode = (byte)(OpenFileMode.Read | OpenFileMode.Write);
-            uint fileHandle = await file.OpenAsync(mode, ct).ConfigureAwait(false);
+            uint fileHandle = await file.OpenOwnedAsync(mode, ct).ConfigureAwait(false);
             bool closeAndUpdateInvoked = false;
             try
             {
@@ -999,6 +999,24 @@ namespace Opc.Ua.Gds.Client
                         revertAfterTime,
                         restartDelayTime,
                         ct).ConfigureAwait(false);
+                }
+                catch (ComplexTypeDeliveryException ex) when (
+                    ex.Response is CallResponse { Results.Count: 1 } received)
+                {
+                    CallMethodResult result = received.Results[0];
+                    m_logger.ConfigurationFileHeaderDeliveryFailed(ex);
+                    if (StatusCode.IsBad(result.StatusCode))
+                    {
+                        return new ConfigurationFileUpdateResult(
+                            ConfigurationFileUpdateOutcome.Rejected, 0, Uuid.Empty, default, result.StatusCode);
+                    }
+                    ArrayOf<Variant> outputs = result.OutputArguments;
+                    if (outputs.Count < 3 || !outputs[0].TryGetValue(out ArrayOf<StatusCode> statuses) ||
+                        !outputs[1].TryGetValue(out uint version) || !outputs[2].TryGetValue(out Uuid id))
+                    {
+                        throw;
+                    }
+                    response = (statuses, version, id);
                 }
                 catch (ServiceResultException ex) when (IsCommunicationFailure(ex.StatusCode))
                 {
@@ -1129,7 +1147,22 @@ namespace Opc.Ua.Gds.Client
                             StatusCodes.BadNotSupported);
                     }
 
-                    await reconnectedFile.ConfirmUpdateAsync(response.updateId, ct).ConfigureAwait(false);
+                    try
+                    {
+                        await reconnectedFile.ConfirmUpdateAsync(response.updateId, ct).ConfigureAwait(false);
+                    }
+                    catch (ComplexTypeDeliveryException ex) when (
+                        ex.Response is CallResponse { Results.Count: 1 } received)
+                    {
+                        m_logger.ConfigurationFileHeaderDeliveryFailed(ex);
+                        StatusCode status = received.Results[0].StatusCode;
+                        if (StatusCode.IsNotGood(status))
+                        {
+                            return new ConfigurationFileUpdateResult(
+                                ConfigurationFileUpdateOutcome.ConfirmationPending, response.newVersion,
+                                response.updateId, response.updateResults, status);
+                        }
+                    }
                     return new ConfigurationFileUpdateResult(
                         ConfigurationFileUpdateOutcome.Confirmed,
                         response.newVersion,
@@ -1932,5 +1965,14 @@ namespace Opc.Ua.Gds.Client
             Level = LogLevel.Debug,
             Message = "Failed to close the ConfigurationFile upload handle.")]
         public static partial void FailedToCloseConfigurationFileHandle(this ILogger logger, Exception exception);
+
+        /// <summary>
+        /// Reports a local header failure separately from the received configuration method result.
+        /// </summary>
+        [LoggerMessage(
+            EventId = GdsClientCommonEventIds.ServerPushConfigurationClient + 6,
+            Level = LogLevel.Warning,
+            Message = "Using the received ConfigurationFile method result after local header delivery failed.")]
+        public static partial void ConfigurationFileHeaderDeliveryFailed(this ILogger logger, Exception exception);
     }
 }

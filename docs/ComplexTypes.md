@@ -508,6 +508,8 @@ publishes discovered types to the shared channel factory. If a generated method 
 proxies reject it before sending in Explicit mode. Use `CallAsync` with `Variant` arguments and resolve only the
 outputs you need. Older generated proxies do not have this preflight check. Typed helpers such as
 `ListUsersAsync` reject a captured structure with `BadNotSupported` instead of reporting an empty list.
+When writing a typed helper, call `ExtensionObjectResolution.RequireTypedValue(value)` before treating a
+failed structure lookup as an absent value.
 Session wrappers should implement `IApplicationValueDelivery` and return the active `TypedOutputSession`
 or `null` for Explicit mode. Generated proxies use that session for the call and any instance-method fallback.
 If a redundant client switches leaders during fallback, the proxy stops rather than sending to a different leader.

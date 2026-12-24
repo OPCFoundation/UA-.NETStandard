@@ -25,6 +25,13 @@ namespace Opc.Ua.AI.Client
 
         public ITelemetryContext Telemetry { get; }
 
+        /// <summary>
+        /// Selects the session that can return typed outputs before either method-id attempt.
+        /// </summary>
+        internal ISessionClient TypedOutputSession => Session is IApplicationValueDelivery delivery
+            ? delivery.TypedOutputSession ?? throw new ServiceResultException(StatusCodes.BadNotSupported)
+            : Session;
+
         public bool TryGetAINamespaceIndex(out ushort namespaceIndex)
         {
             int index = Session.NamespaceUris.GetIndex(Namespaces.AI);
@@ -248,12 +255,17 @@ namespace Opc.Ua.AI.Client
             NodeId objectId,
             string methodBrowseName,
             ArrayOf<Variant> inputArguments,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            ISessionClient? typedSession = null)
         {
+            if (typedSession != null && !ReferenceEquals(typedSession, TypedOutputSession))
+            {
+                throw new ServiceResultException(StatusCodes.BadInvalidState);
+            }
             NodeId methodId = await ResolveChildAsync(
                 objectId, methodBrowseName, cancellationToken).ConfigureAwait(false);
             return await CallResolvedAsync(
-                objectId, methodId, inputArguments, cancellationToken).ConfigureAwait(false);
+                objectId, methodId, inputArguments, cancellationToken, typedSession).ConfigureAwait(false);
         }
 
         public async ValueTask<ArrayOf<Variant>> CallInNamespaceAsync(
@@ -599,7 +611,8 @@ namespace Opc.Ua.AI.Client
             NodeId objectId,
             NodeId methodId,
             ArrayOf<Variant> inputArguments,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            ISessionClient? typedSession = null)
         {
             if (methodId.IsNull)
             {
@@ -611,7 +624,11 @@ namespace Opc.Ua.AI.Client
                 MethodId = methodId,
                 InputArguments = inputArguments
             };
-            CallResponse response = await Session.CallAsync(null, [request], cancellationToken)
+            if (typedSession != null && !ReferenceEquals(typedSession, TypedOutputSession))
+            {
+                throw new ServiceResultException(StatusCodes.BadInvalidState);
+            }
+            CallResponse response = await (typedSession ?? Session).CallAsync(null, [request], cancellationToken)
                 .ConfigureAwait(false);
             CallMethodResult result = response.Results[0];
             if (StatusCode.IsBad(result.StatusCode))

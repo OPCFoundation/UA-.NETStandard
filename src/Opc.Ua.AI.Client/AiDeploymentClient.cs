@@ -87,6 +87,7 @@ namespace Opc.Ua.AI.Client
             string payloadUri = "",
             CancellationToken cancellationToken = default)
         {
+            ISessionClient target = m_operations.TypedOutputSession;
             try
             {
                 return await InvokeProxyAsync(
@@ -110,8 +111,8 @@ namespace Opc.Ua.AI.Client
                         Variant.FromStructure(parameters),
                         Variant.From(timeout)
                     ],
-                    cancellationToken).ConfigureAwait(false);
-                return CreateInvokeResult(outputs);
+                    cancellationToken, target).ConfigureAwait(false);
+                return CreateInvokeResult(outputs, target.MessageContext);
             }
         }
 
@@ -188,6 +189,7 @@ namespace Opc.Ua.AI.Client
         private async ValueTask<ArrayOf<CapabilityDataType>> GetCapabilitiesCoreAsync(
             CancellationToken cancellationToken)
         {
+            ISessionClient target = m_operations.TypedOutputSession;
             try
             {
                 return await m_proxy.GetCapabilitiesAsync(cancellationToken).ConfigureAwait(false);
@@ -198,11 +200,11 @@ namespace Opc.Ua.AI.Client
                     DeploymentNodeId,
                     BrowseNames.GetCapabilities,
                     ArrayOf<Variant>.Empty,
-                    cancellationToken).ConfigureAwait(false);
+                    cancellationToken, target).ConfigureAwait(false);
                 if (outputs.Count > 0 &&
                     outputs[0].TryGetValue(
                         out ArrayOf<CapabilityDataType> capabilities,
-                        m_operations.Session.MessageContext))
+                        target.MessageContext))
                 {
                     return capabilities;
                 }
@@ -280,7 +282,7 @@ namespace Opc.Ua.AI.Client
             }
         }
 
-        private AIInvokeResult CreateInvokeResult(ArrayOf<Variant> outputs)
+        private static AIInvokeResult CreateInvokeResult(ArrayOf<Variant> outputs, IServiceMessageContext context)
         {
             return new AIInvokeResult
             {
@@ -291,11 +293,12 @@ namespace Opc.Ua.AI.Client
                     ? responseContentType
                     : null,
                 ModelUsed = TryGetNodeId(outputs, 2, out NodeId modelUsed) ? modelUsed : NodeId.Null,
-                Usage = TryGetStructure(outputs, 3, out UsageDataType usage) ? usage : null,
+                Usage = TryGetStructure(outputs, 3, context, out UsageDataType usage) ? usage : null,
                 FinishReason = TryGetEnum(outputs, 4, out FinishReasonEnum finishReason)
                     ? finishReason
                     : default,
-                SafetyAssessment = TryGetStructureArray(outputs, 5, out ArrayOf<SafetyAssessmentDataType> safety)
+                SafetyAssessment = TryGetStructureArray(
+                    outputs, 5, context, out ArrayOf<SafetyAssessmentDataType> safety)
                     ? safety
                     : ArrayOf<SafetyAssessmentDataType>.Empty,
                 RetryAfter = TryGetDouble(outputs, 6, out double retryAfter) ? retryAfter : 0,
@@ -304,12 +307,13 @@ namespace Opc.Ua.AI.Client
             };
         }
 
-        private bool TryGetStructure<T>(ArrayOf<Variant> outputs, int index, out T value)
+        private static bool TryGetStructure<T>(
+            ArrayOf<Variant> outputs, int index, IServiceMessageContext context, out T value)
             where T : class, IEncodeable
         {
 #pragma warning disable CS8600 // TryGetValue uses [MaybeNullWhen(false)] on encodeable overloads.
             if (index < outputs.Count &&
-                outputs[index].TryGetValue(out T result, m_operations.Session.MessageContext))
+                outputs[index].TryGetValue(out T result, context))
 #pragma warning restore CS8600
             {
                 value = result;
@@ -319,11 +323,12 @@ namespace Opc.Ua.AI.Client
             return false;
         }
 
-        private bool TryGetStructureArray<T>(ArrayOf<Variant> outputs, int index, out ArrayOf<T> value)
+        private static bool TryGetStructureArray<T>(
+            ArrayOf<Variant> outputs, int index, IServiceMessageContext context, out ArrayOf<T> value)
             where T : class, IEncodeable
         {
             if (index < outputs.Count &&
-                outputs[index].TryGetValue(out ArrayOf<T> result, m_operations.Session.MessageContext))
+                outputs[index].TryGetValue(out ArrayOf<T> result, context))
             {
                 value = result;
                 return true;

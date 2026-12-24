@@ -54,7 +54,7 @@ namespace Opc.Ua.Client
                 {
                     throw new ServiceResultException(result.StatusCode);
                 }
-                if (result.OutputArguments.Count != 1 || !result.OutputArguments[0].TryGetValue(out uint handle))
+                if (result.OutputArguments.Count == 0 || !result.OutputArguments[0].TryGetValue(out uint handle))
                 {
                     throw new ServiceResultException(StatusCodes.BadDecodingError, "Open did not return a handle.");
                 }
@@ -62,7 +62,7 @@ namespace Opc.Ua.Client
             }
             catch (ComplexTypeDeliveryException ex) when (ex.TryGetCallResult(out CallMethodResult? result))
             {
-                if (result.OutputArguments.Count == 1 && result.OutputArguments[0].TryGetValue(out uint handle))
+                if (result.OutputArguments.Count > 0 && result.OutputArguments[0].TryGetValue(out uint handle))
                 {
                     await CloseUndeliveredHandleAsync(file.Session, file.ObjectId, handle, ex, closeId)
                         .ConfigureAwait(false);
@@ -82,10 +82,20 @@ namespace Opc.Ua.Client
             {
                 ISessionClient client = error.Origin?.GetOwner().GetCleanupClient() ?? session;
                 var file = new FileTypeClient(client, fileId, client.MessageContext.Telemetry);
-                ExpandedNodeId method = closeId.IsNull ? MethodIds.FileType_Close : closeId;
-                CallMethodResult result = await file.CallWithResultAsync(
-                    method, [Variant.From(handle)], CancellationToken.None).ConfigureAwait(false);
-                error.CleanupResult = new ServiceResult(result.StatusCode);
+                StatusCode status;
+                if (closeId.IsNull)
+                {
+                    (status, _) = await file.CallMethodWithStatusAsync(
+                        client, MethodIds.FileType_Close, Namespaces.OpcUa, BrowseNames.Close,
+                        CancellationToken.None, Variant.From(handle)).ConfigureAwait(false);
+                }
+                else
+                {
+                    CallMethodResult result = await file.CallWithResultAsync(
+                        closeId, [Variant.From(handle)], CancellationToken.None).ConfigureAwait(false);
+                    status = result.StatusCode;
+                }
+                error.CleanupResult = new ServiceResult(status);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {

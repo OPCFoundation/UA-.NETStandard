@@ -39,7 +39,7 @@ namespace Opc.Ua.Client
         /// <summary>
         /// Prevents typed read helpers from treating captured values as missing data.
         /// </summary>
-        internal static void RequireTypedValue(Variant value)
+        public static void RequireTypedValue(Variant value)
         {
             if ((value.TryGetValue(out ExtensionObject scalar) && scalar.CapturePolicy != null) ||
                 (value.TryGetValue(out ArrayOf<ExtensionObject> items) &&

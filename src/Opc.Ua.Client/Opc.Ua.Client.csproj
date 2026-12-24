@@ -27,6 +27,7 @@
     <InternalsVisibleTo Include="Opc.Ua.Client.Tests" />
     <InternalsVisibleTo Include="Opc.Ua.AI.Client" />
     <InternalsVisibleTo Include="Opc.Ua.Gds.Tests" />
+    <InternalsVisibleTo Include="Opc.Ua.Gds.Client" />
     <InternalsVisibleTo Include="Opc.Ua.OpenUsd.Tests" />
     <InternalsVisibleTo Include="Opc.Ua.Client.ComplexTypes" />
     <InternalsVisibleTo Include="Opc.Ua.Client.ComplexTypes.Tests" />

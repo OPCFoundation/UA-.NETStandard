@@ -5714,6 +5714,30 @@ namespace Opc.Ua.Client
             StatusCode? sr = response?.ResponseHeader?.ServiceResult;
             if (sr != null && StatusCode.IsGood(sr.Value))
             {
+                if (m_applicationOwner is Session owner)
+                {
+                    // Keep request accounting local, but only the current physical session owns the timer.
+                    lock (owner.m_requestContextIdentity)
+                    {
+                        if (ReferenceEquals(owner.m_applicationClient?.Session, this) &&
+                            owner.m_complexTypes?.IsCurrent == true)
+                        {
+                            owner.RecordSuccessfulResponse();
+                        }
+                    }
+                }
+                else
+                {
+                    RecordSuccessfulResponse();
+                }
+            }
+            base.RequestCompleted(request, response!, serviceName);
+        }
+
+        private void RecordSuccessfulResponse()
+        {
+            if (StatusCode.IsGood(m_lastKeepAliveErrorStatusCode))
+            {
                 // Successful responses defer redundant keep-alive reads only while no error is latched.
                 // A latched error still needs an actual keep-alive response to clear it.
                 // The same response must also count as proof for the
@@ -5730,14 +5754,9 @@ namespace Opc.Ua.Client
                 // no error has been reported yet - the keep alive read is in
                 // flight, the worker is skipping while reconnecting, or its tick
                 // is late - which is the very case this refresh exists for.
-                if (StatusCode.IsGood(m_lastKeepAliveErrorStatusCode))
-                {
-                    UpdateLastKeepAliveTime();
-                    DeferKeepAlive();
-                }
+                UpdateLastKeepAliveTime();
+                DeferKeepAlive();
             }
-
-            base.RequestCompleted(request, response!, serviceName);
         }
 
         /// <summary>

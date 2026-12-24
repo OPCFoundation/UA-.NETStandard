@@ -298,16 +298,19 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         /// <summary>
         /// Confirmation follows the returned identifier on a new session without repeating the upload or update.
         /// </summary>
-        [Test]
-        public async Task ManagedServerEndpointReceivesUpdateAndConfirmationOnSeparateSessions()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ManagedServerEndpointReceivesUpdateAndConfirmationOnSeparateSessions(bool failHeaders)
         {
-            await using var fixture = new UpdateFixture();
+            await using var fixture = new UpdateFixture { FailHeaders = failHeaders };
             await fixture.ConnectAsync().ConfigureAwait(false);
 
             ConfigurationFileUpdateResult result = await fixture.UpdateAsync().ConfigureAwait(false);
 
             Assert.That(result.Outcome, Is.EqualTo(ConfigurationFileUpdateOutcome.Confirmed));
             Assert.That(result.UpdateId, Is.EqualTo(fixture.UpdateId));
+            Assert.That(result.NewVersion, Is.EqualTo(8));
+            Assert.That(result.UpdateResults[0], Is.EqualTo(StatusCodes.Good));
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
             fixture.AssertSingleUpdateAndConfirmation();
         }
@@ -600,6 +603,11 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             public StatusCode UpdateStatus { get; set; } = StatusCodes.Good;
 
             /// <summary>
+            /// Fails local header conversion on both terminal calls after the results have arrived.
+            /// </summary>
+            public bool FailHeaders { get; init; }
+
+            /// <summary>
             /// Gets or sets the confirmation service result.
             /// </summary>
             public StatusCode ConfirmationStatus { get; set; } = StatusCodes.Good;
@@ -849,7 +857,14 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 {
                     throw new InvalidOperationException("Unexpected ConfigurationFile method.");
                 }
-                return new CallResponse { Results = [new CallMethodResult { OutputArguments = outputs }] };
+                var response = new CallResponse { Results = [new CallMethodResult { OutputArguments = outputs }] };
+                if (FailHeaders && (method.MethodId == Ua.MethodIds.ConfigurationFileType_CloseAndUpdate ||
+                    method.MethodId == Ua.MethodIds.ConfigurationFileType_ConfirmUpdate))
+                {
+                    throw new ComplexTypeDeliveryException(response, ["ResponseHeader.AdditionalHeader"],
+                        new ServiceResultException(StatusCodes.BadDecodingError));
+                }
+                return response;
             }
 
             /// <summary>The exact serialized configuration supplied to the server.</summary>
