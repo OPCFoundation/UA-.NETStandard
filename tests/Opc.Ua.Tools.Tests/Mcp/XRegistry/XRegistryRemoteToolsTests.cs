@@ -777,6 +777,73 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
             Assert.That(fixture.Calls, Is.Empty);
         }
 
+        [TestCase(RegistryCollection.Groups)]
+        [TestCase(RegistryCollection.Resources)]
+        public async Task ListTraversesTypedCollectionsButDoesNotFollowPlainFoldersAsync(
+            RegistryCollection collection)
+        {
+            await using RemoteModelTestSession fixture =
+                await RemoteModelTestSession.CreateAsync().ConfigureAwait(false);
+            fixture.RegistryHierarchy();
+            bool groups = collection == RegistryCollection.Groups;
+            NodeId owner = fixture.Id(groups ? "registry" : "group");
+            NodeId member = fixture.Id(groups ? "group" : "resource");
+            ExpandedNodeId memberType = groups ? RegistryTypes.GroupType : RegistryTypes.ResourceType;
+            ExpandedNodeId collectionType = groups ? RegistryTypes.GroupCollectionType : RegistryTypes.ResourceCollectionType;
+            NodeId vendorType = fixture.Id("vendor-collection-type");
+            fixture.Subtype(vendorType, collectionType);
+            NodeId declared = fixture.Id("declared");
+            NodeId unrelated = fixture.Id("unrelated");
+            fixture.Browse(owner, ReferenceTypeIds.Organizes,
+                [
+                    fixture.Reference(declared, vendorType),
+                    fixture.Reference(unrelated, ObjectTypeIds.FolderType)
+                ]);
+            fixture.Browse(declared, ReferenceTypeIds.Organizes,
+                [fixture.Reference(member, memberType)]);
+            fixture.Browse(unrelated, ReferenceTypeIds.Organizes,
+                [fixture.Reference(fixture.Id("not-owned"), memberType)]);
+
+            CallToolResult result = await fixture.Registry.ListAsync(owner.ToString(), collection, sessionName: "selected")
+                .ConfigureAwait(false);
+            JsonElement page = RemoteModelTestSession.Payload(result);
+
+            Assert.That(result.IsError, Is.False);
+            Assert.That(page.GetProperty("items").GetArrayLength(), Is.EqualTo(1));
+            Assert.That(page.GetProperty("items")[0].GetProperty("nodeId").GetString(),
+                Is.EqualTo(member.ToString()));
+            Assert.That(fixture.Browses.Select(browse => browse.NodeId), Does.Not.Contain(unrelated));
+        }
+
+        [TestCase(9999, false)]
+        [TestCase(10000, true)]
+        public async Task RegistryScanBudgetCountsParentAndNestedCollectionReferencesAsync(int count, bool overBudget)
+        {
+            await using RemoteModelTestSession fixture =
+                await RemoteModelTestSession.CreateAsync().ConfigureAwait(false);
+            fixture.RegistryHierarchy();
+            NodeId registry = fixture.Id("registry");
+            NodeId collection = fixture.Id("group-collection");
+            ReferenceDescription member = fixture.Reference(fixture.Id("group"), RegistryTypes.GroupType);
+            fixture.Browse(registry, ReferenceTypeIds.Organizes,
+                [fixture.Reference(collection, RegistryTypes.GroupCollectionType)]);
+            fixture.Browse(collection, ReferenceTypeIds.Organizes, Enumerable.Repeat(member, count).ToArrayOf());
+
+            CallToolResult result = await fixture.Registry.ListAsync(
+                registry.ToString(), RegistryCollection.Groups, sessionName: "selected").ConfigureAwait(false);
+
+            if (overBudget)
+            {
+                RemoteModelTestSession.Error(result, StatusCodes.BadEncodingLimitsExceeded);
+            }
+            else
+            {
+                Assert.That(result.IsError, Is.False);
+                Assert.That(RemoteModelTestSession.Payload(result).GetProperty("items").GetArrayLength(),
+                    Is.EqualTo(1));
+            }
+        }
+
         [TestCase(RegistryCollection.Groups, "component")]
         [TestCase(RegistryCollection.Resources, "component")]
         [TestCase(RegistryCollection.Versions, "component")]

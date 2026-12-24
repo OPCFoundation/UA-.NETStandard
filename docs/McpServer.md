@@ -581,7 +581,7 @@ model maturity.
 | Explicit endpoint operations | `wot_discover_endpoints`, `wot_test_connection` |
 | Legacy asset lifecycle and TD files | `wot_create_asset`, `wot_create_asset_for_endpoint`, `wot_delete_asset`, `wot_upload_thing_description`, `wot_download_thing_description` |
 | WoT registry operations | `wot_validate_resource`, `wot_set_enabled`, `wot_set_default_version`, `wot_refresh`, `wot_observe_events` |
-| Generic registry reads | `xregistry_discover`, `xregistry_list`, `xregistry_read`, `xregistry_resolve_content`, `xregistry_observe_events` |
+| Generic registry reads | `xregistry_discover`, `xregistry_list`, `xregistry_read`, `xregistry_resolve_content`, `xregistry_observe_events`. `xregistry_list` includes both direct members and members in typed Group or Resource collections. |
 | Generic registry creation, content and labels | `xregistry_create_group`, `xregistry_create_resource`, `xregistry_upload_document`, `xregistry_download_document`, `xregistry_set_label`, `xregistry_remove_label` |
 | Explicit deletion scopes | `xregistry_delete_group`, `xregistry_delete_resource`, `xregistry_delete_version` |
 | Document processing | `wot_inspect_document`, `wot_validate_document`, `wot_plan_bindings`, `wot_to_nodeset`, `wot_from_nodeset` |
