@@ -706,6 +706,27 @@ namespace Opc.Ua.XRegistry.Server
     }
 
     /// <summary>
+    /// Supplies the declared collection owners for a collection-based projection.
+    /// </summary>
+    public interface IXRegistryCollectionProjection
+    {
+        /// <summary>
+        /// Gets the namespace of dynamic Group, Resource and Version BrowseNames.
+        /// </summary>
+        ushort EntityBrowseNameNamespaceIndex { get; }
+
+        /// <summary>
+        /// Resolves the installed collection that owns the Group or refuses the placement.
+        /// </summary>
+        BaseObjectState GetGroupCollection(BaseObjectState registry, IXRegistryProjectionGroup group);
+
+        /// <summary>
+        /// Resolves the installed collection that owns the Group's logical Resources or refuses the placement.
+        /// </summary>
+        BaseObjectState GetResourceCollection(GroupState group);
+    }
+
+    /// <summary>
     /// Carries the server seams required by <see cref="XRegistryProjectionEngine"/>.
     /// </summary>
     public sealed class XRegistryProjectionContext

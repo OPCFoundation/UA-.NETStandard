@@ -58,6 +58,11 @@ namespace Generators
         {
             try
             {
+#if OPENUSD_STAGED_REGISTRY
+                (m_openUsdRoot, m_powerhouseStage) = await OpenUsdHostedStageBootstrap.PublishAsync(
+                    OpenUsdMounts, "generators", PowerhouseRootLayerIdentifier, LoadServedAssets(),
+                    [(PowerhouseRootLayerIdentifier, ["generator.usda"])], cancellationToken).ConfigureAwait(false);
+#else
                 ushort ns = (ushort)Context.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
 
                 OpenUsdRootState root = SystemContext.CreateInstanceOfOpenUsdRootType(
@@ -108,6 +113,7 @@ namespace Generators
                     .ConfigureAwait(false);
 
                 m_openUsdRoot = root;
+#endif
             }
             catch (Exception ex)
             {
@@ -154,6 +160,12 @@ namespace Generators
             return ms.ToArray();
         }
 
+#if OPENUSD_STAGED_REGISTRY
+        /// <summary>
+        /// Gets the sample's explicitly configured native Registry mount provider.
+        /// </summary>
+        internal IOpenUsdHostedStageProvider? OpenUsdMounts { get; init; }
+#else
         /// <inheritdoc/>
         protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
@@ -185,6 +197,7 @@ namespace Generators
                 m_openUsdRoot.NodeId,
                 cancellationToken).ConfigureAwait(false);
         }
+#endif
 
         /// <summary>
         /// Attaches one set's representation, its signal Variables and its live
@@ -410,7 +423,15 @@ namespace Generators
             {
                 foreach (GeneratorTwin twin in m_twins.Values)
                 {
+#if OPENUSD_STAGED_REGISTRY
+                    if (twin.Representation is { } representation)
+                    {
+                        await AddressSpace.AddReferenceAsync(representation.NodeId, ReferenceTypeIds.Organizes, true,
+                            registry.NodeId, cancellationToken).ConfigureAwait(false);
+                    }
+#else
                     twin.Representation?.RegisterInDiscovery(registry);
+#endif
                 }
             }
 
@@ -483,7 +504,12 @@ namespace Generators
 
             if (m_openUsdRoot?.Representations is FolderState registry)
             {
+#if OPENUSD_STAGED_REGISTRY
+                await AddressSpace.AddReferenceAsync(plant.NodeId, ReferenceTypeIds.Organizes, true, registry.NodeId,
+                    cancellationToken).ConfigureAwait(false);
+#else
                 plant.RegisterInDiscovery(registry);
+#endif
             }
         }
 

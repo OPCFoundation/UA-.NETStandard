@@ -43,7 +43,8 @@ namespace Opc.Ua.XRegistry.Tests
                 .ConfigureAwait(false);
 
             CreateGroupMethodStateResult group = await nm
-                .OnCreateGroupAsync(nm.SystemContext, null!, NodeId.Null, "labelled", CancellationToken.None)
+                .OnCreateGroupAsync(nm.SystemContext, null!, RegistrationTestOwner.RootId(nm),
+                    "labelled", CancellationToken.None)
                 .ConfigureAwait(false);
             CreateResourceMethodStateResult resource = await nm
                 .OnCreateResourceAsync(
@@ -52,16 +53,17 @@ namespace Opc.Ua.XRegistry.Tests
 
             var groupState = (GroupState?)nm.Find(group.GroupNodeId);
             var resourceState = (ResourceState?)nm.Find(resource.ResourceNodeId);
+            ResourceState metadataOwner = MetadataOwner(resourceState!);
             Assert.Multiple(() =>
             {
                 Assert.That(groupState!.Labels!.AddAttribute, Is.Not.Null);
                 Assert.That(groupState.Labels!.RemoveAttribute, Is.Not.Null);
                 Assert.That(resourceState!.Labels!.AddAttribute, Is.Not.Null);
                 Assert.That(resourceState.Labels!.RemoveAttribute, Is.Not.Null);
-                Assert.That(resourceState.MetaLabels!.AddAttribute, Is.Not.Null);
-                Assert.That(resourceState.MetaLabels!.RemoveAttribute, Is.Not.Null);
-                Assert.That(resourceState.MetaCreatedAt, Is.Not.Null);
-                Assert.That(resourceState.MetaModifiedAt, Is.Not.Null);
+                Assert.That(metadataOwner.MetaLabels!.AddAttribute, Is.Not.Null);
+                Assert.That(metadataOwner.MetaLabels!.RemoveAttribute, Is.Not.Null);
+                Assert.That(metadataOwner.MetaCreatedAt, Is.Not.Null);
+                Assert.That(metadataOwner.MetaModifiedAt, Is.Not.Null);
             });
         }
 
@@ -370,9 +372,26 @@ namespace Opc.Ua.XRegistry.Tests
             CreateResourceMethodStateResult created = await group.CreateResource!.OnCall!(
                 new NodeCallbackContext(nm.SystemContext), group.CreateResource, group.NodeId, "document", "v1", false).ConfigureAwait(false);
             var resource = (ResourceState)nm.Find(created.ResourceNodeId)!;
-            return owner == "meta"
-                ? (resource.MetaLabels!, resource.MetaEpoch!)
-                : (resource.Labels!, resource.Epoch!);
+            if (owner == "meta")
+            {
+                ResourceState metadata = MetadataOwner(resource);
+                return (metadata.MetaLabels!, metadata.MetaEpoch!);
+            }
+            return (resource.Labels!, resource.Epoch!);
+        }
+
+        private static ResourceState MetadataOwner(ResourceState version)
+        {
+#if XREGISTRY_CLOUD436_REGISTRATION
+            Assert.That(version.MetaLabels, Is.Null);
+            Assert.That(version.MetaEpoch, Is.Null);
+            Assert.That(version.Parent, Is.TypeOf<ResourceVersionsState>());
+            var versions = (ResourceVersionsState)version.Parent!;
+            Assert.That(versions.Parent, Is.TypeOf<ResourceState>());
+            return (ResourceState)versions.Parent!;
+#else
+            return version;
+#endif
         }
 
         private static ValueTask<RemoveAttributeMethodStateResult> RemoveAsync(
@@ -410,7 +429,7 @@ namespace Opc.Ua.XRegistry.Tests
             var options = new XRegistryServerOptions();
             Mock<IServerInternal> server =
                 XRegistryServerTestHarness.CreateServer(options.RegistryNamespaceUri);
-            var nm = new XRegistryRegistrationNodeManager(server.Object.AsNodeProviderContext(), null!, options);
+            var nm = new RegistrationTestOwner(server.Object.AsNodeProviderContext(), null!, options);
             await nm.CreateAddressSpaceAsync(
                 new Dictionary<NodeId, IList<IReference>>(),
                 CancellationToken.None).ConfigureAwait(false);

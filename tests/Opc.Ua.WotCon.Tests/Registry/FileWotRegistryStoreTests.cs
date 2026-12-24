@@ -119,7 +119,7 @@ namespace Opc.Ua.WotCon.Tests.Registry
                 }
             }
             manifest.Remove("DependencyGraphs");
-            manifest["SchemaVersion"] = 5;
+            SetLegacyManifestSchema(manifest, 5);
             await WriteDependencyManifestAsync(manifest).ConfigureAwait(false);
             using var store = new FileWotRegistryStore(m_root);
             WotRegistrySnapshot loaded = await store.LoadAsync().ConfigureAwait(false);
@@ -130,7 +130,7 @@ namespace Opc.Ua.WotCon.Tests.Registry
             await store.CommitAsync(new WotRegistrySnapshot(
                 loaded.Generation + 1, loaded.Groups, loaded.Labels)).ConfigureAwait(false);
             JsonObject upgraded = await ReadDependencyManifestAsync().ConfigureAwait(false);
-            Assert.That(upgraded["SchemaVersion"]!.GetValue<int>(), Is.EqualTo(6));
+            Assert.That(upgraded["SchemaVersion"]!.GetValue<int>(), Is.EqualTo(7));
             Assert.That(upgraded["DependencyGraphs"]!.AsArray(), Has.Count.EqualTo(1));
         }
 
@@ -674,7 +674,7 @@ namespace Opc.Ua.WotCon.Tests.Registry
                     File.ReadAllBytes(ManifestPath));
                 Assert.That(
                     manifest.RootElement.GetProperty("SchemaVersion").GetInt32(),
-                    Is.EqualTo(6));
+                    Is.EqualTo(WotRegistryXids.QualifyNewAllocations ? 8 : 7));
                 Assert.That(resource.DefaultVersionId, Is.EqualTo("v1"));
                 Assert.That(resource.Versions, Has.Length.EqualTo(1));
                 Assert.That(resource.Versions[0].HasContent, Is.False);
@@ -777,7 +777,7 @@ namespace Opc.Ua.WotCon.Tests.Registry
             }
 
             JsonObject manifest = JsonNode.Parse(File.ReadAllText(ManifestPath))!.AsObject();
-            manifest["SchemaVersion"] = 3;
+            SetLegacyManifestSchema(manifest, 3);
             JsonObject resource = manifest["Groups"]![0]!["Resources"]![0]!.AsObject();
             resource.Remove("MetaCreatedAt");
             resource.Remove("MetaModifiedAt");
@@ -935,6 +935,101 @@ namespace Opc.Ua.WotCon.Tests.Registry
             Assert.That(bad.LoadState, Is.EqualTo(WoTLoadStateEnum.Failed));
             Assert.That(bad.Validation, Is.Not.Null);
             Assert.That(bad.Validation!.FormatOutcome, Is.EqualTo(WoTOutcomeEnum.Failed));
+        }
+
+        /// <summary>
+        /// Schema 6 text-only reasons are read without a locale or a rewrite.
+        /// </summary>
+        [TestCase("legacy reason", "legacy reason")]
+        [TestCase("", null)]
+        [TestCase(null, null)]
+        public async Task SchemaSixValidationReasonsRemainTextOnly(string? persistedReason, string? expectedText)
+        {
+            await PersistResourceAsync("a", "urn:a").ConfigureAwait(false);
+            JsonObject manifest = await ReadDependencyManifestAsync().ConfigureAwait(false);
+            SetLegacyManifestSchema(manifest, 6);
+            GetSingleVersion(manifest)["Validation"] = new JsonObject
+            {
+                ["FormatReason"] = persistedReason,
+                ["CompatibilityReason"] = persistedReason
+            };
+            await WriteDependencyManifestAsync(manifest).ConfigureAwait(false);
+            Dictionary<string, byte[]> expected = CaptureDataFiles();
+
+            using var store = new FileWotRegistryStore(m_root);
+            WoTValidationOutcomeDataType reopened = GetValidation(await store.LoadAsync().ConfigureAwait(false));
+            Assert.That(reopened.FormatReason.Text, Is.EqualTo(expectedText));
+            Assert.That(reopened.FormatReason.Locale, Is.Null);
+            Assert.That(reopened.CompatibilityReason.Text, Is.EqualTo(expectedText));
+            Assert.That(reopened.CompatibilityReason.Locale, Is.Null);
+            AssertDataFilesEqual(expected);
+        }
+
+        /// <summary>
+        /// A genuine commit preserves localized text and locale-only reasons across reopen.
+        /// </summary>
+        [TestCase("Invalid format", "Incompatible", "Incompatible")]
+        [TestCase("Invalid format", "", null)]
+        [TestCase("Invalid format", null, null)]
+        public async Task SchemaSevenValidationReasonsRoundTrip(
+            string formatText, string? compatibilityText, string? expectedCompatibilityText)
+        {
+            await PersistResourceAsync("a", "urn:a").ConfigureAwait(false);
+            JsonObject legacy = await ReadDependencyManifestAsync().ConfigureAwait(false);
+            SetLegacyManifestSchema(legacy, 7);
+            await WriteDependencyManifestAsync(legacy).ConfigureAwait(false);
+            using (var store = new FileWotRegistryStore(m_root))
+            {
+                WotRegistrySnapshot snapshot = await store.LoadAsync().ConfigureAwait(false);
+                WotResourceGroup group = snapshot.FindGroup(WotRegistryGroups.ThingDescriptions)!;
+                WotResource resource = group.Resources["a"];
+                var validation = new WoTValidationOutcomeDataType
+                {
+                    FormatReason = new LocalizedText("en-GB", formatText),
+                    CompatibilityReason = new LocalizedText("fr-CA", compatibilityText)
+                };
+                WotResource updated = resource.With(
+                    versions: [resource.Versions[0].With(validation: validation)], validation: validation);
+                await store.CommitAsync(snapshot.WithGroup(
+                    group.WithResources(group.Resources.SetItem("a", updated), group.Epoch), snapshot.Generation + 1))
+                    .ConfigureAwait(false);
+            }
+
+            JsonObject manifest = await ReadDependencyManifestAsync().ConfigureAwait(false);
+            Assert.That(manifest["SchemaVersion"]!.GetValue<int>(), Is.EqualTo(7));
+            JsonObject persisted = GetSingleVersion(manifest)["Validation"]!.AsObject();
+            Assert.That(persisted["FormatReasonLocale"]!.GetValue<string>(), Is.EqualTo("en-GB"));
+            Assert.That(persisted["CompatibilityReasonLocale"]!.GetValue<string>(), Is.EqualTo("fr-CA"));
+
+            using var reopened = new FileWotRegistryStore(m_root);
+            WoTValidationOutcomeDataType outcome = GetValidation(await reopened.LoadAsync().ConfigureAwait(false));
+            Assert.That(outcome.FormatReason.Text, Is.EqualTo(formatText));
+            Assert.That(outcome.FormatReason.Locale, Is.EqualTo("en-GB"));
+            Assert.That(outcome.CompatibilityReason.Text, Is.EqualTo(expectedCompatibilityText));
+            Assert.That(outcome.CompatibilityReason.Locale, Is.EqualTo("fr-CA"));
+        }
+
+        /// <summary>
+        /// An old schema cannot carry a newer reason locale or establish a write baseline.
+        /// </summary>
+        [Test]
+        public async Task LegacySchemaWithReasonLocaleIsRejectedWithoutMutation()
+        {
+            await PersistResourceAsync("a", "urn:a").ConfigureAwait(false);
+            CreateBackup();
+            JsonObject manifest = await ReadDependencyManifestAsync().ConfigureAwait(false);
+            SetLegacyManifestSchema(manifest, 6);
+            GetSingleVersion(manifest)["Validation"] = new JsonObject { ["FormatReasonLocale"] = "fr-CA" };
+            await WriteDependencyManifestAsync(manifest).ConfigureAwait(false);
+            Dictionary<string, byte[]> expected = CaptureDataFiles();
+
+            using var store = new FileWotRegistryStore(m_root);
+            InvalidDataException error = await Assert.ThrowsAsync<InvalidDataException>(
+                async () => await store.LoadAsync());
+            Assert.That(error.Message, Does.Contain("requires manifest schema 7"));
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                async () => await store.CommitAsync(WotRegistrySnapshot.Empty));
+            AssertDataFilesEqual(expected);
         }
 
         /// <summary>
@@ -1097,14 +1192,79 @@ namespace Opc.Ua.WotCon.Tests.Registry
             await PersistResourceAsync("a", "urn:a").ConfigureAwait(false);
             File.WriteAllBytes(
                 ManifestPath,
-                WithSchemaVersion(File.ReadAllBytes(ManifestPath), schemaVersion: 7));
+                WithSchemaVersion(File.ReadAllBytes(ManifestPath), schemaVersion: 9));
             var store = new FileWotRegistryStore(m_root);
 
             NotSupportedException error = await Assert.ThrowsAsync<NotSupportedException>(
                 async () => await store.LoadAsync());
 
-            Assert.That(error.Message, Does.Contain("schema 7"));
+            Assert.That(error.Message, Does.Contain("schema 9"));
         }
+
+#if XREGISTRY_CLOUD436_REGISTRATION
+        /// <summary>
+        /// Qualified identities survive a real allocation, write and reopen.
+        /// </summary>
+        [Test]
+        public async Task CollectionQualifiedXidsSurviveARegistryReopen()
+        {
+            await PersistResourceAsync("a", "urn:a").ConfigureAwait(false);
+            using var store = new FileWotRegistryStore(m_root);
+            WotRegistrySnapshot snapshot = await store.LoadAsync().ConfigureAwait(false);
+            WotResourceGroup group = snapshot.FindGroup(WotRegistryGroups.ThingDescriptions)!;
+            WotResource resource = group.Resources["a"];
+
+            Assert.That(group.Xid, Is.EqualTo("/thingdescriptiongroups/" + group.GroupId));
+            Assert.That(resource.Xid, Is.EqualTo(group.Xid + "/thingdescriptions/a"));
+            Assert.That(snapshot.FindResourceByXid(resource.Xid), Is.SameAs(resource));
+            Assert.That(snapshot.FindResourceByXid($"/groups/{group.GroupId}/resources/a"), Is.Null);
+        }
+
+        /// <summary>
+        /// A legacy declaration keeps its identity and cannot enter native projection.
+        /// </summary>
+        [Test]
+        public async Task LegacyXidsAreNotRemintedOnNativeProjection()
+        {
+            await PersistResourceAsync("a", "urn:a").ConfigureAwait(false);
+            JsonObject manifest = await ReadDependencyManifestAsync().ConfigureAwait(false);
+            SetLegacyManifestSchema(manifest, 7);
+            await WriteDependencyManifestAsync(manifest).ConfigureAwait(false);
+            Dictionary<string, byte[]> expected = CaptureDataFiles();
+
+            using var store = new FileWotRegistryStore(m_root);
+            WotRegistrySnapshot snapshot = await store.LoadAsync().ConfigureAwait(false);
+            WotResourceGroup group = snapshot.FindGroup(WotRegistryGroups.ThingDescriptions)!;
+            Assert.That(group.Xid, Is.EqualTo("/groups/" + group.GroupId));
+            Assert.That(group.Resources["a"].Xid, Is.EqualTo(group.Xid + "/resources/a"));
+            using var hosted = new WotRegistryService(new FileWotRegistryStore(m_root));
+            ServiceResultException refusal = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await hosted.InitializeForProjectionAsync(CancellationToken.None));
+            Assert.That(refusal.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadConfigurationError));
+            Assert.That(refusal.Message, Does.Contain("explicit identity migration"));
+            AssertDataFilesEqual(expected);
+        }
+
+        /// <summary>
+        /// A qualified store cannot fall back to the legacy format when its identity record is missing.
+        /// </summary>
+        [Test]
+        public async Task MissingResourceXidFormatFailsClosed()
+        {
+            await PersistResourceAsync("a", "urn:a").ConfigureAwait(false);
+            JsonObject manifest = await ReadDependencyManifestAsync().ConfigureAwait(false);
+            Assert.That(manifest["SchemaVersion"]!.GetValue<int>(), Is.EqualTo(8));
+            manifest["Groups"]![0]!["Resources"]![0]!.AsObject().Remove("UsesCollectionQualifiedXid");
+            await WriteDependencyManifestAsync(manifest).ConfigureAwait(false);
+            Dictionary<string, byte[]> expected = CaptureDataFiles();
+
+            using var store = new FileWotRegistryStore(m_root);
+            InvalidDataException refusal = await Assert.ThrowsAsync<InvalidDataException>(
+                async () => await store.LoadAsync());
+            Assert.That(refusal.Message, Does.Contain("missing an admitted Xid format"));
+            AssertDataFilesEqual(expected);
+        }
+#endif
 
         /// <summary>
         /// Verifies that successful commit leaves operator backup untouched.
@@ -2616,7 +2776,10 @@ namespace Opc.Ua.WotCon.Tests.Registry
                 resource.Description,
                 resource.ThingId,
                 resource.Title,
-                resource.Labels);
+                resource.Labels)
+            {
+                UsesCollectionQualifiedXid = resource.UsesCollectionQualifiedXid
+            };
         }
 
         private static FileWotRegistryStore.GroupDto CloneGroup(
@@ -2738,13 +2901,35 @@ namespace Opc.Ua.WotCon.Tests.Registry
 
         private static byte[] WithSchemaVersion(byte[] manifest, int schemaVersion)
         {
-            string json = Encoding.UTF8.GetString(manifest);
-            const string current = "\"SchemaVersion\": 6";
-            Assert.That(json, Does.Contain(current));
-            int index = json.IndexOf(current, StringComparison.Ordinal);
-            return Encoding.UTF8.GetBytes(
-                json.Remove(index, current.Length)
-                    .Insert(index, $"\"SchemaVersion\": {schemaVersion}"));
+            JsonObject json = JsonNode.Parse(manifest)!.AsObject();
+            json["SchemaVersion"] = schemaVersion;
+            return JsonSerializer.SerializeToUtf8Bytes(json);
+        }
+
+        private static void SetLegacyManifestSchema(JsonObject manifest, int schemaVersion)
+        {
+            manifest["SchemaVersion"] = schemaVersion;
+            foreach (JsonNode? item in manifest["Groups"]!.AsArray())
+            {
+                JsonObject group = item!.AsObject();
+                group.Remove("UsesCollectionQualifiedXid");
+                foreach (JsonNode? resource in group["Resources"]!.AsArray())
+                {
+                    resource!.AsObject().Remove("UsesCollectionQualifiedXid");
+                }
+            }
+        }
+
+        private static JsonObject GetSingleVersion(JsonObject manifest)
+        {
+            return manifest["Groups"]!.AsArray()
+                .SelectMany(group => group!["Resources"]!.AsArray())
+                .Single()!["Versions"]![0]!.AsObject();
+        }
+
+        private static WoTValidationOutcomeDataType GetValidation(WotRegistrySnapshot snapshot)
+        {
+            return snapshot.FindResource(WotRegistryGroups.ThingDescriptions, "a")!.Versions[0].Validation!;
         }
 
         private static WotUpsertResourceRequest TdRequest(

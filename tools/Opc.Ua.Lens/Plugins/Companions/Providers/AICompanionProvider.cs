@@ -141,12 +141,12 @@ namespace UaLens.Plugins.Companions.Providers
                     return new CompanionInspection(
                         [
                             new("Job ID", Text(job.JobId)),
-                            new("State", Variant.From(job.State.ToString())),
+                            new("State", Variant.From(job.LearningState)),
                             new("Progress", Variant.From(job.Progress)),
-                            new("Candidate model", Variant.From(job.CandidateModelId)),
-                            new("Target deployment", Variant.From(job.TargetDeploymentId))
+                            new("Candidate model", Variant.From(job.CandidateModelId))
                         ],
-                        await LearningTasksAsync(context, target, job.State, cancellationToken).ConfigureAwait(false),
+                        await LearningTasksAsync(context, target, job.LearningStateId, cancellationToken)
+                            .ConfigureAwait(false),
                         "Learning-job observation does not start training or promote a model. " +
                         "The reference server's LearningSamples job only accounts for samples.");
                 case "Inference job":

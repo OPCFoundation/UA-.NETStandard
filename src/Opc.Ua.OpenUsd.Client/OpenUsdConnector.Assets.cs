@@ -44,6 +44,9 @@ namespace Opc.Ua.OpenUsd.Client
         /// </summary>
         public async Task<List<FetchedAsset>> FetchServedAssetsAsync(string cacheDir, CancellationToken ct)
         {
+#if OPENUSD_STAGED_REGISTRY
+            return await FetchClosureAssetsAsync(cacheDir, ct).ConfigureAwait(false);
+#else
             var result = new List<FetchedAsset>();
             var seenAssets = new HashSet<NodeId>();
             var cached =
@@ -126,6 +129,7 @@ namespace Opc.Ua.OpenUsd.Client
                 }
             }
             return result;
+#endif
         }
 
         /// <summary>
@@ -233,6 +237,9 @@ namespace Opc.Ua.OpenUsd.Client
         internal async Task<byte[]?> TryReadRootLayerBytesAsync(
             RepresentationInfo rep, CancellationToken ct)
         {
+#if OPENUSD_STAGED_REGISTRY
+            return await ReadClosureRootAsync(rep.StageNodeId, ct).ConfigureAwait(false);
+#else
             if (rep.StageNodeId.IsNull)
             {
                 return null;
@@ -274,6 +281,7 @@ namespace Opc.Ua.OpenUsd.Client
             return fallback.IsNull
                 ? null
                 : await ReadServedFileAsync(fallback, ct).ConfigureAwait(false);
+#endif
         }
 
         private static bool VerifyBytesDigest(byte[] bytes, ByteString digest, OpenUsdDigestAlgorithm alg)

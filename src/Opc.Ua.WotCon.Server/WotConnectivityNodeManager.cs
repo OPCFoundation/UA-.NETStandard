@@ -551,9 +551,9 @@ namespace Opc.Ua.WotCon.Server
             }
         }
 
-        private async ValueTask<CreateAssetWoTAssetConnectionManagementTypeMethodStateResult> OnCreateAssetAsync(
+        private async ValueTask<CreateAssetMethodStateResult> OnCreateAssetAsync(
             NodeCallbackContext callContext,
-            CreateAssetWoTAssetConnectionManagementTypeMethodState method,
+            CreateAssetMethodState method,
             NodeId objectId,
             string assetName)
         {
@@ -563,16 +563,16 @@ namespace Opc.Ua.WotCon.Server
             EnforceManagementAccess(context, "CreateAsset");
             (ServiceResult status, NodeId assetId) = await m_registry
                 .CreateAssetAsync(assetName, cancellationToken).ConfigureAwait(false);
-            return new CreateAssetWoTAssetConnectionManagementTypeMethodStateResult
+            return new CreateAssetMethodStateResult
             {
                 ServiceResult = status,
                 AssetId = assetId.IsNull ? NodeId.Null : assetId
             };
         }
 
-        private async ValueTask<DeleteAssetWoTAssetConnectionManagementTypeMethodStateResult> OnDeleteAssetAsync(
+        private async ValueTask<DeleteAssetMethodStateResult> OnDeleteAssetAsync(
             NodeCallbackContext callContext,
-            DeleteAssetWoTAssetConnectionManagementTypeMethodState method,
+            DeleteAssetMethodState method,
             NodeId objectId,
             NodeId assetId)
         {
@@ -582,12 +582,12 @@ namespace Opc.Ua.WotCon.Server
             EnforceManagementAccess(context, "DeleteAsset");
             ServiceResult status = await m_registry
                 .DeleteAssetAsync(assetId, cancellationToken, context.GetOperationContext()).ConfigureAwait(false);
-            return new DeleteAssetWoTAssetConnectionManagementTypeMethodStateResult { ServiceResult = status };
+            return new DeleteAssetMethodStateResult { ServiceResult = status };
         }
 
-        private async ValueTask<DiscoverAssetsWoTAssetConnectionManagementTypeMethodStateResult> OnDiscoverAssetsAsync(
+        private async ValueTask<DiscoverAssetsMethodStateResult> OnDiscoverAssetsAsync(
             NodeCallbackContext callContext,
-            DiscoverAssetsWoTAssetConnectionManagementTypeMethodState method,
+            DiscoverAssetsMethodState method,
             NodeId objectId)
         {
             ISystemContext context = callContext.SystemContext;
@@ -601,16 +601,16 @@ namespace Opc.Ua.WotCon.Server
             {
                 arr[i] = endpoints[i];
             }
-            return new DiscoverAssetsWoTAssetConnectionManagementTypeMethodStateResult
+            return new DiscoverAssetsMethodStateResult
             {
                 ServiceResult = status,
                 AssetEndpoints = new ArrayOf<string>(arr)
             };
         }
 
-        private async ValueTask<CreateAssetForEndpointWoTAssetConnectionManagementTypeMethodStateResult> OnCreateAssetForEndpointAsync(
+        private async ValueTask<CreateAssetForEndpointMethodStateResult> OnCreateAssetForEndpointAsync(
             NodeCallbackContext callContext,
-            CreateAssetForEndpointWoTAssetConnectionManagementTypeMethodState method,
+            CreateAssetForEndpointMethodState method,
             NodeId objectId,
             string assetName,
             string assetEndpoint)
@@ -622,16 +622,16 @@ namespace Opc.Ua.WotCon.Server
             (ServiceResult status, NodeId assetId) = await m_registry
                 .CreateAssetForEndpointAsync(assetName, assetEndpoint, cancellationToken)
                 .ConfigureAwait(false);
-            return new CreateAssetForEndpointWoTAssetConnectionManagementTypeMethodStateResult
+            return new CreateAssetForEndpointMethodStateResult
             {
                 ServiceResult = status,
                 AssetId = assetId.IsNull ? NodeId.Null : assetId
             };
         }
 
-        private async ValueTask<ConnectionTestWoTAssetConnectionManagementTypeMethodStateResult> OnConnectionTestAsync(
+        private async ValueTask<ConnectionTestMethodStateResult> OnConnectionTestAsync(
             NodeCallbackContext callContext,
-            ConnectionTestWoTAssetConnectionManagementTypeMethodState method,
+            ConnectionTestMethodState method,
             NodeId objectId,
             string assetEndpoint)
         {
@@ -641,7 +641,7 @@ namespace Opc.Ua.WotCon.Server
             EnforceManagementAccess(context, "ConnectionTest");
             (ServiceResult status, bool success, string text) = await m_registry
                 .ConnectionTestAsync(assetEndpoint, cancellationToken).ConfigureAwait(false);
-            return new ConnectionTestWoTAssetConnectionManagementTypeMethodStateResult
+            return new ConnectionTestMethodStateResult
             {
                 ServiceResult = status,
                 Success = success,

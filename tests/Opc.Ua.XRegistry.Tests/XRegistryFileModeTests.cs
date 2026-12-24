@@ -605,7 +605,7 @@ namespace Opc.Ua.XRegistry.Tests
             XRegistryRegistrationNodeManager nm)
         {
             CreateGroupMethodStateResult group = await nm.OnCreateGroupAsync(
-                nm.SystemContext, null!, NodeId.Null, "schemas", CancellationToken.None)
+                nm.SystemContext, null!, RegistrationTestOwner.RootId(nm), "schemas", CancellationToken.None)
                 .ConfigureAwait(false);
             CreateResourceMethodStateResult created = await nm.OnCreateResourceAsync(
                 nm.SystemContext, null!, group.GroupNodeId, "urn:doc", "1", false,
@@ -641,7 +641,7 @@ namespace Opc.Ua.XRegistry.Tests
             };
             Mock<IServerInternal> server =
                 XRegistryServerTestHarness.CreateServer(options.RegistryNamespaceUri);
-            var nm = new XRegistryRegistrationNodeManager(server.Object.AsNodeProviderContext(), null!, options);
+            var nm = new RegistrationTestOwner(server.Object.AsNodeProviderContext(), null!, options);
             await nm.CreateAddressSpaceAsync(
                 new Dictionary<NodeId, IList<IReference>>(),
                 CancellationToken.None).ConfigureAwait(false);

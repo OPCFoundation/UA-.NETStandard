@@ -252,7 +252,15 @@ namespace Opc.Ua.XRegistry.Tests
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(harness.Registry.Epoch, Is.Not.Null);
+#if XREGISTRY_CLOUD436_REGISTRATION
+            var children = new List<BaseInstanceState>();
+            harness.Registry.GetChildren(harness.Context, children);
+            Assert.That(children, Does.Contain(harness.Registry.Epoch));
+            Assert.That(harness.Added, Does.Not.Contain(harness.Registry.Epoch),
+                "The host owns the mandatory generated child; reconciliation must not publish it again.");
+#else
             Assert.That(harness.Added, Does.Contain(harness.Registry.Epoch));
+#endif
             Assert.That(harness.Registry.Epoch!.Value, Is.EqualTo(1u));
             harness.Strategy.EventSnapshot = EmptyEventSnapshot(5);
             await harness.Engine.ReconcileProjectionAsync(CancellationToken.None).ConfigureAwait(false);
@@ -1431,7 +1439,12 @@ namespace Opc.Ua.XRegistry.Tests
                         Assert.That(harness.Events.Any(evt => evt.GetType() == specialized), Is.True);
                         ResourceUpdatedEventState updated =
                             harness.Events.OfType<ResourceUpdatedEventState>().Single();
+#if XREGISTRY_CLOUD436_REGISTRATION
+                        Cloud436EventAssertions.HasNoChangedChild(harness.Context, updated);
+                        Assert.That(updated.Subject!.Value, Is.EqualTo("/groups/schemas/resources/pump"));
+#else
                         Assert.That(updated.Changed!.Value.ToArray(), Does.Contain("meta.deprecated"));
+#endif
                     });
             }
         }
@@ -1586,10 +1599,13 @@ namespace Opc.Ua.XRegistry.Tests
                     Assert.That(
                         harness.Events.Select(evt => evt.GetType()),
                         Is.EquivalentTo(new[] { typeof(ResourceUpdatedEventState) }));
-                    Assert.That(
-                        harness.Events.OfType<ResourceUpdatedEventState>()
-                            .Single().Changed!.Value.ToArray(),
-                        Does.Contain("meta.labels"));
+                    ResourceUpdatedEventState updated = harness.Events.OfType<ResourceUpdatedEventState>().Single();
+#if XREGISTRY_CLOUD436_REGISTRATION
+                    Cloud436EventAssertions.HasNoChangedChild(harness.Context, updated);
+                    Assert.That(updated.MetaEpoch!.Value, Is.EqualTo(3u));
+#else
+                    Assert.That(updated.Changed!.Value.ToArray(), Does.Contain("meta.labels"));
+#endif
                 });
 
             harness.Events.Clear();
@@ -1664,7 +1680,12 @@ namespace Opc.Ua.XRegistry.Tests
                 {
                     Assert.That(harness.Events, Has.Count.EqualTo(1));
                     Assert.That(harness.Events[0], Is.SameAs(updated));
+#if XREGISTRY_CLOUD436_REGISTRATION
+                    Cloud436EventAssertions.HasNoChangedChild(harness.Context, updated);
+                    Assert.That(updated.Subject!.Value, Is.EqualTo("/groups/schemas/resources/pump"));
+#else
                     Assert.That(updated.Changed!.Value.ToArray(), Is.EqualTo(s_defaultSwitchChanged));
+#endif
                 });
         }
 
@@ -2708,7 +2729,12 @@ namespace Opc.Ua.XRegistry.Tests
                     Assert.That(harness.Events[0], Is.SameAs(updated));
                     Assert.That(updated.Epoch!.Value, Is.EqualTo(7u));
                     Assert.That(updated.MetaEpoch!.Value, Is.EqualTo(4u));
+#if XREGISTRY_CLOUD436_REGISTRATION
+                    Cloud436EventAssertions.HasNoChangedChild(harness.Context, updated);
+                    Assert.That(updated.Subject!.Value, Is.EqualTo("/groups/schemas/resources/pump"));
+#else
                     Assert.That(updated.Changed!.Value.ToArray(), Is.EqualTo(expectedChanged));
+#endif
                 });
         }
 
@@ -3136,12 +3162,19 @@ namespace Opc.Ua.XRegistry.Tests
                     XRegistryServerTestHarness.CreateServer(XRegistryWellKnown.XRegistryNamespaceUri);
                 ServerSystemContext context = server.Object.DefaultSystemContext.Copy();
                 context.NamespaceUris.GetIndexOrAppend(XRegistryWellKnown.XRegistryNamespaceUri);
+#if XREGISTRY_CLOUD436_REGISTRATION
+                RegistryState registry = context.CreateInstanceOfRegistryType(
+                    parent: null!, new QualifiedName("TestRegistry", 1));
+                registry.NodeId = new NodeId("TestRegistry", 1);
+                registry.DisplayName = new LocalizedText("TestRegistry");
+#else
                 var registry = new RegistryState(null)
                 {
                     NodeId = new NodeId("TestRegistry", 1),
                     BrowseName = new QualifiedName("TestRegistry", 1),
                     DisplayName = new LocalizedText("TestRegistry")
                 };
+#endif
                 registry.AddCreateGroup(context)
                     .AddGetOrCreateGroup(context)
                     .AddLabels(context);
@@ -4101,6 +4134,7 @@ namespace Opc.Ua.XRegistry.Tests
             public bool IsDefaultVersion { get; }
         }
 
+#if !XREGISTRY_CLOUD436_REGISTRATION
         private static readonly string[] s_defaultSwitchChanged =
         [
             "alpha",
@@ -4116,6 +4150,7 @@ namespace Opc.Ua.XRegistry.Tests
             "xid",
             "zeta"
         ];
+#endif
 
         private static readonly string[] s_expectedCreatedResourceSubjects =
         [

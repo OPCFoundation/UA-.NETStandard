@@ -23,12 +23,9 @@ namespace Opc.Ua.AI.Tests
     public sealed partial class AiStructureConformanceTests
     {
         [Test]
-        [Explicit("Requires the frozen normative NodeSet, not the SDK's generated model input.")]
         public void FrozenOracleResolvesAllEightStructuresAndTheirFields()
         {
-            string path = Environment.GetEnvironmentVariable("OPCUA_AI_FROZEN_NODESET")
-                ?? throw new AssertionException("Set OPCUA_AI_FROZEN_NODESET to the frozen AI NodeSet path.");
-            Shape[] structures = LoadFrozen(path);
+            Shape[] structures = LoadFrozen(FrozenNodeSetPath);
 
             Assert.That(structures.Sum(shape => shape.Fields.Length), Is.EqualTo(33));
             Shape safety = structures.Single(shape => shape.Name == "SafetyAssessmentDataType");
@@ -40,6 +37,9 @@ namespace Opc.Ua.AI.Tests
             Assert.That(identity.Fields.Select(field => field.Name), Is.EqualTo(kIdentityFields));
             Assert.That(identity.Fields[4].DataType, Is.EqualTo(new ModelId(kAiUri, new NodeId(29u))));
         }
+
+        internal static string FrozenNodeSetPath =>
+            Path.Combine(AppContext.BaseDirectory, "Models", "Opc.Ua.AI.NodeSet2.xml");
 
         [Test]
         public void StructureComparisonRejectsReorderingAndTypeOrRankDrift()

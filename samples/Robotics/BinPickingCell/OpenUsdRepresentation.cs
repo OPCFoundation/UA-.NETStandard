@@ -24,6 +24,13 @@ namespace Vision.BinPickingCell
         {
             try
             {
+#if OPENUSD_STAGED_REGISTRY
+                (m_openUsdRoot, m_cellStage) = await OpenUsdHostedStageBootstrap.PublishAsync(
+                    m_openUsdMounts, "bin-picking", RootLayerIdentifier, LoadServedAssets(),
+                    [(RootLayerIdentifier, ["palletizer-arm.usda", "palletizer-gripper.usda"]),
+                        ("palletizer-gripper.usda", ["gripper.usda"])], cancellationToken).ConfigureAwait(false);
+                m_logger.MaterialisedOpenUsdFacility(m_openUsdRoot.NodeId, m_cellStage.NodeId);
+#else
                 ushort ns = Manager.Context.NamespaceUris.GetIndexOrAppend(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
                 OpenUsdRootState root = SystemContext.CreateInstanceOfOpenUsdRootType(
                     null!, new QualifiedName("OpenUSD", ns));
@@ -67,6 +74,7 @@ namespace Vision.BinPickingCell
                 m_openUsdRoot = root;
                 await LinkOpenUsdRootToServerAsync(cancellationToken).ConfigureAwait(false);
                 m_logger.MaterialisedOpenUsdFacility(root.NodeId, m_cellStage.NodeId);
+#endif
             }
             catch (Exception ex)
             {
@@ -250,7 +258,9 @@ namespace Vision.BinPickingCell
 
             foreach (OpenUsdRepresentationState representation in representations)
             {
+#if !OPENUSD_STAGED_REGISTRY
                 OrganiseRepresentation(representation);
+#endif
                 if (partRepresentations.Contains(representation))
                 {
                     // Rides into the address space inside the part-state folder below;
@@ -263,6 +273,16 @@ namespace Vision.BinPickingCell
                     cancellationToken).ConfigureAwait(false);
             }
             await AddPartStateAsync(cancellationToken).ConfigureAwait(false);
+#if OPENUSD_STAGED_REGISTRY
+            if (m_openUsdRoot?.Representations is { } registry)
+            {
+                foreach (OpenUsdRepresentationState representation in representations)
+                {
+                    await Manager.AddressSpace.AddReferenceAsync(representation.NodeId, ReferenceTypeIds.Organizes,
+                        true, registry.NodeId, cancellationToken).ConfigureAwait(false);
+                }
+            }
+#endif
             m_logger.MaterialisedRepresentations(representations.Count);
         }
 

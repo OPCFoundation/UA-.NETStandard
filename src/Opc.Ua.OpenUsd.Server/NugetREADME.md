@@ -21,13 +21,43 @@ The `Opc.Ua.OpenUsd.Server` namespace helps a server expose a live external twin
 
 Pair these APIs with **Opc.Ua.OpenUsd.Client** on the connector side.
 
-`UsdAssetDelivery.AttachStageAssets(context, stage, openUsdNs, assets, "pumps")`
-bootstraps shared logical Resources and their first exact Versions in
-`Server/OpenUSD/Artifacts`. Each stage's `Assets` folder only organizes references
-to those Resources. Reusing a container and asset identifier reuses its Resource;
-conflicting immutable definitions are rejected. The four-argument overload uses
-the stage's symbolic name as the container identifier. Call before final NodeId
-assignment and address-space registration.
+With the checked-in Binding/Scene and xRegistry RC, use
+`UsdAssetDelivery.AttachStageAssetAsync(owner, stage, resourceCollection, asset, ct)`.
+Register the facility, its typed `Artifacts` component and the Stage's
+`Assets` folder with the same native owner before calling. The host must configure
+a durable Registry store, an explicit domain provider, and an already admitted
+qualified Group and Resource collection; the delivery API does not bootstrap them.
+The domain can use `BindRegistryAssetFile` to expose committed bytes read-only.
+The returned receipt identifies the logical Resource, exact Version and digest;
+use that receipt to author the dependency closure. Only the logical Resource is
+linked from `Stage.Assets`, without moving it into the Stage.
+
+For an initial closure of hosted relative layers, use
+`UsdAssetDelivery.PublishStageClosureAsync(owner, stage, members, ct)`. Pass every
+member of the evaluated closure and its direct dependency paths relative to that
+layer's directory. The API checks reachability from `RootLayerIdentifier`, admits
+or reauthorizes each exact payload, and verifies all selections in one retained
+Registry checkpoint. It publishes `ClosureManifest` and a nonempty `ClosureId`
+after the complete Assets view is installed. A denied or unresolved
+member does not publish a closure; any already committed registry assets remain
+admitted. This API does not parse USD, evaluate custom resolvers, supply an owner
+authorization policy, handle session layers, or replace a published snapshot.
+
+### Sample hosts
+
+The Pump, Generator, Site Composition, Minimal Robot, Robot Intent and
+Bin Picking servers use `IOpenUsdHostedStageProvider` instead of authoring a
+second Registry. Register a provider in the server's service collection and
+start its native Registry owner before the sample node manager. The owner
+must mount the generated facility, with its `Representations`, Registry
+Files, and a Stage with the sample's `RootLayerIdentifier` and qualified
+`Assets` folder. `FindMount` receives one of the sample scopes `pumps`,
+`generators`, `site`, `robots`, `intent-robots`, or `bin-picking` and returns
+the corresponding owner, Stage, and exact Group admission request. The
+owner's explicit domain policies must authorize that Group and the exact
+embedded asset definitions; the samples do not install a policy or grant.
+A missing scope or refused admission prevents the sample's OpenUSD bootstrap.
+Ordinary stock builds keep their original, self-contained sample behavior.
 
 ## Scene materialization
 

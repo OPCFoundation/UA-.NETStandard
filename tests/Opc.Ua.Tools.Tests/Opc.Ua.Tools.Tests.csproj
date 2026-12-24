@@ -7,7 +7,7 @@
     <IsTestProject>true</IsTestProject>
     <NoWarn>$(NoWarn);CS1591;CA1014</NoWarn>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(XRegistryCloud436Registration)' == 'true'">
+  <PropertyGroup>
     <DefineConstants>$(DefineConstants);XREGISTRY_CLOUD436_REGISTRATION</DefineConstants>
   </PropertyGroup>
   <ItemGroup>

@@ -239,7 +239,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             if (durabilityWarning)
             {
                 Assert.That(result.Summary.Outcome, Is.EqualTo(WoTOutcomeEnum.Warning));
-                Assert.That(result.Results.All(row => row.Message is { } message &&
+                Assert.That(result.Results.All(row => row.Message.Text is { } message &&
                     message.Contains("durability", StringComparison.OrdinalIgnoreCase)), Is.True,
                     "The committed store warning must remain visible, not disappear behind binding warnings.");
             }
@@ -309,7 +309,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Assert.That(committed.Summary.Outcome, Is.EqualTo(WoTOutcomeEnum.Warning));
             Assert.That(committed.Results, Has.Length.EqualTo(2));
             Assert.That(committed.Results.All(row => row.Generation == 1 && row.VersionId == "v1"), Is.True);
-            Assert.That(committed.Results.Any(row => row.Message is { } message &&
+            Assert.That(committed.Results.Any(row => row.Message.Text is { } message &&
                 message.Contains(failureMessage, StringComparison.Ordinal)), Is.True,
                 "A committed notification failure must remain explicit in the returned diagnostics.");
             foreach (WotResource original in new[] { first, second })

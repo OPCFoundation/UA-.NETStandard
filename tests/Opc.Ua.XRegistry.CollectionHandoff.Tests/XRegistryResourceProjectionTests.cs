@@ -69,6 +69,63 @@ namespace Opc.Ua.XRegistry.CollectionHandoff.Tests
         }
 
         /// <summary>
+        /// A staged federation Proxy has the local logical identity, not a local version of the remote Resource.
+        /// </summary>
+        [Test]
+        [Property("CTT structural prerequisites", "XREG-CTT-076, XREG-CTT-082")]
+        public void ProxyUsesTheOwningCollectionAndHasNoLocalVersion()
+        {
+            var f = new Fixture();
+            ResourceState proxy = f.NewLogical(f.Collection);
+            var remote = new ExpandedNodeId("remote-logical", "urn:test:remote");
+            proxy.AddExternalReference(f.Context).ExternalReference!.Value = remote;
+
+            f.Projection.AddProxy(f.ResourceKey, f.Collection, proxy, f.Id(5), f.PortableResourceType);
+
+            var children = new List<BaseInstanceState>();
+            f.Collection.GetChildren(f.Context, children);
+            Assert.That(children, Does.Contain(proxy));
+            Assert.That(f.Collection.Parent, Is.SameAs(f.Group));
+            Assert.That(f.Collection.ReferenceTypeId, Is.EqualTo(ReferenceTypeIds.Organizes));
+            Assert.That(proxy.Parent, Is.SameAs(f.Collection));
+            Assert.That(proxy.ReferenceTypeId, Is.EqualTo(ReferenceTypeIds.Organizes));
+            Assert.That(proxy.NodeId, Is.EqualTo(f.Id(5)));
+            Assert.That(proxy.TypeDefinitionId, Is.EqualTo(f.ResourceType));
+            Assert.That(proxy.BrowseName, Is.EqualTo(new QualifiedName(f.ResourceKey.Identifier, f.Model)));
+            Assert.That(proxy.Xid!.Value, Is.EqualTo("/devices/pump/documents/leaf"));
+            Assert.That(proxy.ExternalReference!.Value, Is.EqualTo(remote));
+            children.Clear();
+            proxy.GetChildren(f.Context, children);
+            Assert.That(children.Exists(child => child is ResourceVersionsState or ResourceState), Is.False);
+            Assert.That(proxy.VersionId, Is.Null);
+        }
+
+        /// <summary>
+        /// A lookalike folder, exact identity or prebuilt local Version layout cannot be attached as a Proxy.
+        /// </summary>
+        [Test]
+        public void ProxyRejectsForeignParentAndLocalVersionFactsBeforeAttachment()
+        {
+            var f = new Fixture();
+            var detached = f.Context.CreateInstanceOfResourceCollectionType(f.Group);
+            detached.CollectionName!.Value = f.Collection.CollectionName!.Value;
+            Assert.That(() => f.Projection.AddProxy(
+                f.ResourceKey, detached, f.NewLogical(detached), f.Id(5), f.PortableResourceType),
+                Throws.ArgumentException);
+
+            ResourceState proxy = f.NewLogical(f.Collection);
+            Assert.That(() => f.Projection.AddProxy(
+                f.ExactKey, f.Collection, proxy, f.Id(5), f.PortableResourceType), Throws.ArgumentException);
+            proxy.AddVersions(f.Context, f.Id(6));
+            Assert.That(() => f.Projection.AddProxy(
+                f.ResourceKey, f.Collection, proxy, f.Id(5), f.PortableResourceType), Throws.ArgumentException);
+
+            var children = new List<BaseInstanceState>();
+            f.Collection.GetChildren(f.Context, children);
+            Assert.That(children.Exists(child => child is ResourceState), Is.False);
+        }
+
+        /// <summary>
         /// Cross-collection placement, foreign exact keys and ambiguous assigned NodeIds cannot attach a subtree.
         /// </summary>
         [Test]
@@ -165,8 +222,8 @@ namespace Opc.Ua.XRegistry.CollectionHandoff.Tests
                 var resources = XRegistryCollectionKey.ForResources(GroupKey, "documents");
                 Collection = Projection.AddCollection(
                     resources, Id(4), new QualifiedName("Published documents", Domain));
-                Placement = XRegistryResourcePlacement.ForPayload(resources,
-                    new ExpandedNodeId(102u, kDomainUri), new ExpandedNodeId(103u, kDomainUri));
+                Placement = XRegistryResourcePlacement.ForPayload(
+                    resources, PortableResourceType, new ExpandedNodeId(103u, kDomainUri));
                 ResourceKey = Placement.CreateResource("leaf");
                 ExactKey = XRegistryEntityKey.CreateVersion(ResourceKey, "leaf");
             }
@@ -176,6 +233,7 @@ namespace Opc.Ua.XRegistry.CollectionHandoff.Tests
             public SystemContext Context { get; }
             public NodeId ConcreteGroup { get; }
             public NodeId ResourceType { get; }
+            public ExpandedNodeId PortableResourceType => new(102u, kDomainUri);
             public NodeId VersionsType { get; }
             public GroupState Group { get; }
             public XRegistryEntityKey GroupKey { get; }

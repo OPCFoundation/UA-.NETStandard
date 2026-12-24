@@ -192,7 +192,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     Assert.That(harness.Target(local), Is.EqualTo(harness.Identity(
                         $"urn:wot:{group}/projection-local", "ProjectionLocal/localOnly")));
                 }
-                Assert.That(load.LoadState, Is.EqualTo(WoTLoadStateEnum.Active), load.Message);
+                Assert.That(load.LoadState, Is.EqualTo(WoTLoadStateEnum.Active), load.Message.Text);
                 Assert.That(load.RootNodeId, Is.EqualTo(viewNode),
                     "Local affordance materialization must not replace the canonical View identity.");
             });
@@ -248,7 +248,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             foreach (string resource in resources)
             {
                 WoTResourceLoadResultDataType row = loaded.Results.Single(value => value.ResourceId == resource);
-                Assert.That(row.Outcome, Is.EqualTo(WoTOutcomeEnum.Success), row.Message);
+                Assert.That(row.Outcome, Is.EqualTo(WoTOutcomeEnum.Success), row.Message.Text);
                 Assert.That(row.MaterializedNodeCount, Is.EqualTo(3u));
                 WotResource persisted = harness.Registry.Current.FindResource(
                     WotRegistryGroups.ThingDescriptions, resource)!;

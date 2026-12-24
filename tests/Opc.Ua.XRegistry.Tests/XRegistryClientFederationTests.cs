@@ -81,14 +81,14 @@ namespace Opc.Ua.XRegistry.Tests
 
         private static XRegistryFederationTarget CreateTarget()
         {
-            var origin = new RegistryOriginDataType
-            {
-                OriginUri = "urn:origin",
-                ServerUri = string.Empty,
-                RegistryNodeId = ExpandedNodeId.Null
-            };
             return new XRegistryFederationTarget(
-                origin, "urn:app", new ExpandedNodeId("resource", "urn:example:nodes"),
+                new()
+                {
+                    OriginUri = "urn:origin",
+                    ServerUri = string.Empty,
+                    RegistryNodeId = ExpandedNodeId.Null
+                },
+                "urn:app", new ExpandedNodeId("resource", "urn:example:nodes"),
                 "/groups/schemas/resources/one");
         }
     }

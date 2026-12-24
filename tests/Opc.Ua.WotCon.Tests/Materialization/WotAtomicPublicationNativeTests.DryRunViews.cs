@@ -49,7 +49,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     "A dry run must diagnose the same invalid candidate View that actual preparation rejects.");
                 WoTResourceLoadResultDataType failed = result.Results.Single(row => row.Xid == child.Xid);
                 Assert.That(failed.Outcome, Is.EqualTo(WoTOutcomeEnum.Failed));
-                Assert.That(failed.Message, Is.Not.Null.And.Not.Empty);
+                Assert.That(failed.Message.Text, Is.Not.Null.And.Not.Empty);
             }
             else
             {
@@ -259,7 +259,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
 
             Assert.That(result.Summary.Failed, Is.EqualTo(2u));
             Assert.That(result.Results.All(row => row.Phase == WoTPhaseEnum.Activation), Is.True);
-            Assert.That(result.Results.All(row => row.Message!.Contains(
+            Assert.That(result.Results.All(row => row.Message.Text!.Contains(
                 "outside its publication unit", StringComparison.Ordinal)), Is.True);
             Assert.That(result.NewGeneration, Is.EqualTo(1u));
             Assert.That(m_registry.Current, Is.SameAs(before));
@@ -498,7 +498,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
 
             Assert.That(result.Summary.Failed, Is.EqualTo(1u));
             Assert.That(result.Results[0].Phase, Is.EqualTo(WoTPhaseEnum.Activation));
-            Assert.That(result.Results[0].Message, Does.Contain("cannot retain read images"));
+            Assert.That(result.Results[0].Message.Text, Does.Contain("cannot retain read images"));
             Assert.That(m_registry.Current, Is.SameAs(before));
             Assert.That(m_server.NodeManagerLifecycle.Registrations, Is.EqualTo(owners));
             Assert.That(probe.DecisionCount, Is.EqualTo(1));
@@ -735,7 +735,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             WoTResourceLoadResultDataType failed = result.Results.Single(row =>
                 row.Xid == (rejectFirstUnitOnly ? first.Xid : second.Xid));
             Assert.That(failed.Outcome, Is.EqualTo(WoTOutcomeEnum.Failed));
-            Assert.That(failed.Message, Does.Contain("cannot retain read images"));
+            Assert.That(failed.Message.Text, Does.Contain("cannot retain read images"));
             Assert.That(result.NewGeneration, Is.EqualTo(1u));
             Assert.That(m_registry.Current, Is.SameAs(before));
             Assert.That((await ReadNodeClassAsync(Root(retired)).ConfigureAwait(false)).StatusCode,
@@ -783,7 +783,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             WoTResourceLoadResultDataType failed = result.Results.Single(row => row.Xid == source.Xid);
             Assert.That(failed.Outcome, Is.EqualTo(WoTOutcomeEnum.Failed));
             Assert.That(failed.Phase, Is.EqualTo(WoTPhaseEnum.Activation));
-            Assert.That(failed.Message, Does.Contain("cannot retain read images"));
+            Assert.That(failed.Message.Text, Does.Contain("cannot retain read images"));
             Assert.That(failed.LoadState, Is.EqualTo(WoTLoadStateEnum.Active));
             Assert.That(failed.Generation, Is.EqualTo(1u));
             Assert.That(failed.RootNodeId, Is.EqualTo(StockNode("Source")));

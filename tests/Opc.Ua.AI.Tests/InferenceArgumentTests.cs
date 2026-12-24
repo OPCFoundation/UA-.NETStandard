@@ -178,7 +178,7 @@ namespace Opc.Ua.AI.Tests
         [Test]
         public async Task RootSpecificationVersionUsesTheGeneratedModelVersionAsync()
         {
-            string expectedVersion = TestContext.Parameters["PhysicalAiC1ExactModel"] == "true" ? "0.7.0" : "0.4.1";
+            const string expectedVersion = "0.7.0";
             using AINodeManager nm = await CreateAsync(new FakeInferenceBackend("primary"))
                 .ConfigureAwait(false);
             AiRootState root = nm.FindPredefinedNode<AiRootState>(nm.RootId);

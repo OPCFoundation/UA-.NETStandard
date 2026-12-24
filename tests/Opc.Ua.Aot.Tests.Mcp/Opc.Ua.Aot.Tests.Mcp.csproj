@@ -9,7 +9,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RestrictForLegacyTfm>true</RestrictForLegacyTfm>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(WotConModelSource)' != ''">
+  <PropertyGroup>
     <DefineConstants>$(DefineConstants);WOT_STAGED_CONNECTIVITY</DefineConstants>
   </PropertyGroup>
   <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('OSX')) AND ('$(TF_BUILD)' == 'true' OR '$(GITHUB_ACTIONS)' == 'true')">

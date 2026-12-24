@@ -229,9 +229,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 "A View that selected a member but organized none must not report plain Success.");
             Assert.That(projection.LoadState, Is.EqualTo(WoTLoadStateEnum.Active),
                 "Omission is not a failure; the resource still reaches Active.");
-            Assert.That(projection.Message, Does.Contain("Affordance 'value'"));
-            Assert.That(projection.Message, Does.Contain("urn:src-4"));
-            Assert.That(projection.Message, Does.Contain("omitted"),
+            Assert.That(projection.Message.Text, Does.Contain("Affordance 'value'"));
+            Assert.That(projection.Message.Text, Does.Contain("urn:src-4"));
+            Assert.That(projection.Message.Text, Does.Contain("omitted"),
                 "The omission must be reported in the load-result Message.");
         }
 
@@ -262,9 +262,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 result.Results.Single(r => r.ResourceId == "view-partial");
             Assert.That(projection.Outcome, Is.EqualTo(WoTOutcomeEnum.Warning));
             Assert.That(projection.LoadState, Is.EqualTo(WoTLoadStateEnum.Active));
-            Assert.That(projection.Message, Does.Contain("Affordance 'valueB'"));
-            Assert.That(projection.Message, Does.Contain("omitted"));
-            Assert.That(projection.Message, Does.Contain("urn:src-partial-b"));
+            Assert.That(projection.Message.Text, Does.Contain("Affordance 'valueB'"));
+            Assert.That(projection.Message.Text, Does.Contain("omitted"));
+            Assert.That(projection.Message.Text, Does.Contain("urn:src-partial-b"));
         }
 
         /// <summary>
@@ -289,10 +289,10 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Assert.That(view.Omissions.Count, Is.Zero);
             WoTResourceLoadResultDataType projection =
                 result.Results.Single(r => r.ResourceId == "view-clean");
-            Assert.That(projection.Outcome, Is.EqualTo(WoTOutcomeEnum.Success), projection.Message);
-            Assert.That(projection.LoadState, Is.EqualTo(WoTLoadStateEnum.Active), projection.Message);
-            Assert.That(projection.Message, Does.Contain("organizing 1 Node(s)"));
-            Assert.That(projection.Message, Does.Not.Contain("omitted"));
+            Assert.That(projection.Outcome, Is.EqualTo(WoTOutcomeEnum.Success), projection.Message.Text);
+            Assert.That(projection.LoadState, Is.EqualTo(WoTLoadStateEnum.Active), projection.Message.Text);
+            Assert.That(projection.Message.Text, Does.Contain("organizing 1 Node(s)"));
+            Assert.That(projection.Message.Text, Does.Not.Contain("omitted"));
         }
 
         /// <summary>

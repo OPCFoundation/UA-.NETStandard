@@ -48,7 +48,8 @@ namespace UaLens.Plugins.Companions.Providers
             uint observations = 1,
             ulong maximumBytes = 0,
             ByteString expectedDigest = default,
-            ulong expectedSize = 0)
+            ulong expectedSize = 0,
+            NodeId learningStateId = default)
         {
             ArgumentNullException.ThrowIfNull(context);
             ArgumentNullException.ThrowIfNull(target);
@@ -75,6 +76,7 @@ namespace UaLens.Plugins.Companions.Providers
             ModelId = modelId;
             DatasetId = datasetId;
             Phase = phase;
+            LearningStateId = learningStateId;
             Observations = observations;
             MaximumBytes = maximumBytes;
             m_expectedDigest = expectedDigest.Copy();
@@ -108,6 +110,11 @@ namespace UaLens.Plugins.Companions.Providers
         public NodeId DatasetId { get; }
 
         public int Phase { get; }
+
+        /// <summary>
+        /// Gets the canonical learning phase observed during preparation.
+        /// </summary>
+        public NodeId LearningStateId { get; }
 
         public uint Observations { get; }
 

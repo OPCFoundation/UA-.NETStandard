@@ -801,8 +801,32 @@ namespace Opc.Ua.WotCon.Tests.Client
             WotRegistryResourceClient opened = await group
                 .OpenResourceAsync("sensor").ConfigureAwait(false);
 
-            Assert.That(opened.ResourceNodeId, Is.EqualTo(created.ResourceNodeId));
+            Assert.That(opened.ResourceNodeId, Is.EqualTo(mock.LogicalResourceId(group.GroupId, created.ResourceId)));
+            Assert.That(opened.ResourceNodeId, Is.Not.EqualTo(created.ResourceNodeId));
             Assert.That(opened.GroupId, Is.EqualTo(WotRegistryClient.ThingDescriptionsGroupId));
+        }
+
+        /// <summary>
+        /// A successful Call result cannot substitute an exact Version from another Group.
+        /// </summary>
+        [Test]
+        public async Task CreateResourceRejectsReturnedVersionFromAnotherGroup()
+        {
+            var mock = new WotRegistrySessionMock();
+            WotRegistryClient client = await WotRegistryClient
+                .ForServerAsync(mock.Session, CreateTelemetry()).ConfigureAwait(false);
+            WotRegistryGroupClient owner = await client.CreateGroupAsync("owner").ConfigureAwait(false);
+            WotRegistryGroupClient other = await client.CreateGroupAsync("other").ConfigureAwait(false);
+            (WotRegistryResourceClient resource, string version) = await other.CreateResourceAsync("sensor")
+                .ConfigureAwait(false);
+            NodeId method = ExpandedNodeId.ToNodeId(
+                XRegistry.MethodIds.GroupType_CreateResource, mock.Session.NamespaceUris);
+            mock.OverrideMethod(method, _ =>
+                [Variant.From(resource.ResourceNodeId), Variant.From(version), Variant.From(0u)]);
+
+            var failure = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await owner.CreateResourceAsync("sensor").ConfigureAwait(false));
+            Assert.That(failure.StatusCode, Is.EqualTo(StatusCodes.BadNoMatch));
         }
 
         [Test]

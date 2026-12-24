@@ -9,26 +9,23 @@ namespace Opc.Ua.WotCon.Server
     /// <summary>
     /// Splits the single combined WoT Connectivity 1.1 model
     /// (<c>http://opcfoundation.org/UA/WoT-Con/</c>) into the two disjoint
-    /// static-node slices its NodeManagers own, so the deprecated 1.02 surface
+    /// static-node slices its NodeManagers own, so the published asset surface
     /// and the additive registry surface are never claimed twice when both the
     /// <see cref="WotConnectivityNodeManager"/> and the
     /// <c>WotRegistryNodeManager</c> operate on the same server.
     /// </summary>
     /// <remarks>
-    /// The combined NodeSet incorporates the published OPC 10100-1 v1.02 model
-    /// at its original NodeIds (<c>1..172</c>, marked deprecated) plus the
-    /// additive registry nodes in the provisional <c>64000+</c> block.
-    /// Ownership is therefore decided by NodeId: the legacy asset manager owns
-    /// the incorporated 1.02 nodes and the registry manager owns the registry
-    /// nodes (together with the xRegistry base nodes it also loads).
+    /// The pinned model places the Registry declarations between the published
+    /// asset declarations and their corrected successors. The asset manager
+    /// owns both asset bands; the Registry manager owns only the intervening
+    /// Registry declarations and the xRegistry base nodes it loads.
     /// </remarks>
     internal static class WotConModelPartition
     {
         /// <summary>
-        /// First NodeId of the additive registry block. NodeIds below this
-        /// value belong to the incorporated OPC 10100-1 v1.02 surface.
+        /// First NodeId of the staged Registry declaration band.
         /// </summary>
-        public const uint FirstRegistryNodeId = 64000;
+        public const uint FirstRegistryNodeId = ObjectTypes.WoTRegistryType;
 
         /// <summary>
         /// Ensures the xRegistry namespace is present so the combined model's
@@ -67,8 +64,7 @@ namespace Opc.Ua.WotCon.Server
         }
 
         /// <summary>
-        /// Removes the additive registry nodes, retaining only the incorporated
-        /// OPC 10100-1 v1.02 surface for the legacy asset manager to own.
+        /// Removes Registry declarations, retaining the published asset declarations and their successors.
         /// </summary>
         public static NodeStateCollection RetainLegacyNodes(
             NodeStateCollection nodes, ISystemContext context)
@@ -85,7 +81,7 @@ namespace Opc.Ua.WotCon.Server
         }
 
         /// <summary>
-        /// Removes the incorporated OPC 10100-1 v1.02 nodes, retaining only the
+        /// Removes the asset declarations, retaining only the
         /// additive registry nodes (and any xRegistry base nodes already in the
         /// collection) for the registry manager to own.
         /// </summary>
@@ -112,14 +108,15 @@ namespace Opc.Ua.WotCon.Server
         {
             return nodeId.NamespaceIndex == modelNs &&
                 nodeId.TryGetValue(out uint id) &&
-                id >= FirstRegistryNodeId;
+                id is >= FirstRegistryNodeId and < kFirstAssetSuccessorNodeId;
         }
 
         internal static bool IsLegacyNode(NodeId nodeId, ushort modelNs)
         {
             return nodeId.NamespaceIndex == modelNs &&
                 nodeId.TryGetValue(out uint id) &&
-                id < FirstRegistryNodeId;
+                id is (> 0 and < FirstRegistryNodeId) or
+                    (>= kFirstAssetSuccessorNodeId and <= kLastAssetSuccessorNodeId);
         }
 
         private static bool IsRegistryNode(NodeState node, ushort modelNs)
@@ -131,5 +128,9 @@ namespace Opc.Ua.WotCon.Server
         {
             return IsLegacyNode(node.NodeId, modelNs);
         }
+
+        private const uint kFirstAssetSuccessorNodeId = ObjectTypes.IWoTAsset2Type;
+        private const uint kLastAssetSuccessorNodeId =
+            Variables.WoTAssetConfiguration2Type_WoTConfigurationParameterName_Placeholder;
     }
 }

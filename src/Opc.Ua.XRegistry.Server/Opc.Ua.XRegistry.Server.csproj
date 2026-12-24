@@ -14,9 +14,10 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Opc.Ua.XRegistry.Tests" />
-    <Compile Remove="ModelHandoff\XRegistryGroupProjection.cs" />
-    <Compile Remove="ModelHandoff\XRegistryResourceProjection.cs" />
   </ItemGroup>
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);XREGISTRY_CLOUD436_REGISTRATION</DefineConstants>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
     <PackageId>$(PackageId).Debug</PackageId>
   </PropertyGroup>

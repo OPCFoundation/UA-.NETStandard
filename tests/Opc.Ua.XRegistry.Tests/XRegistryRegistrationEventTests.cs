@@ -159,7 +159,12 @@ namespace Opc.Ua.XRegistry.Tests
                     typeof(VersionCreatedEventState),
                     typeof(GroupUpdatedEventState)
                 ]));
+#if XREGISTRY_CLOUD436_REGISTRATION
+                Assert.That(logical.MetaEpoch!.Value, Is.EqualTo(1u));
+                Assert.That(v1.MetaEpoch, Is.Null);
+#else
                 Assert.That(v1.MetaEpoch!.Value, Is.EqualTo(1u));
+#endif
                 Assert.That(
                     events.Select(evt => evt.Time!.Value).Distinct().ToArray(),
                     Has.Length.EqualTo(1));
@@ -201,8 +206,14 @@ namespace Opc.Ua.XRegistry.Tests
                     typeof(VersionCreatedEventState),
                     typeof(ResourceUpdatedEventState)
                 ]));
+#if XREGISTRY_CLOUD436_REGISTRATION
+                Assert.That(logical.MetaEpoch!.Value, Is.EqualTo(2u));
+                Assert.That(v1.MetaEpoch, Is.Null);
+                Assert.That(v2.MetaEpoch, Is.Null);
+#else
                 Assert.That(v1.MetaEpoch!.Value, Is.EqualTo(2u));
                 Assert.That(v2.MetaEpoch!.Value, Is.EqualTo(2u));
+#endif
                 Assert.That(events.OfType<ResourceUpdatedEventState>().Single().SourceNode!.Value,
                     Is.EqualTo(logical.NodeId));
                 Assert.That(events.OfType<VersionCreatedEventState>().Single().SourceNode!.Value,
@@ -230,9 +241,15 @@ namespace Opc.Ua.XRegistry.Tests
                 ]));
                 var versionUpdated = (VersionUpdatedEventState)events.Single(
                     evt => evt is VersionUpdatedEventState);
-                Assert.That(versionUpdated.Changed!.Value,
-                    Is.EqualTo(s_versionChanged));
+#if XREGISTRY_CLOUD436_REGISTRATION
+                Cloud436EventAssertions.HasNoChangedChild(manager.SystemContext, versionUpdated);
+                Assert.That(versionUpdated.Epoch!.Value, Is.EqualTo(v2.Epoch!.Value));
+                Assert.That(versionUpdated.Subject!.Value, Is.EqualTo(v2.Xid!.Value));
+                Assert.That(versionUpdated.TxId, Is.Null);
+#else
+                Assert.That(versionUpdated.Changed!.Value, Is.EqualTo(s_versionChanged));
                 Assert.That(versionUpdated.CorrelationId, Is.Null);
+#endif
                 Assert.That(versionUpdated.SourceNode!.Value, Is.EqualTo(v2.NodeId));
                 Assert.That(events.OfType<ResourceUpdatedEventState>().Single().SourceNode!.Value,
                     Is.EqualTo(logical.NodeId));
@@ -272,7 +289,12 @@ namespace Opc.Ua.XRegistry.Tests
                     typeof(VersionDeletedEventState),
                     typeof(ResourceUpdatedEventState)
                 ]));
+#if XREGISTRY_CLOUD436_REGISTRATION
+                Assert.That(logical.MetaEpoch!.Value, Is.EqualTo(3u));
+                Assert.That(v2.MetaEpoch, Is.Null);
+#else
                 Assert.That(v2.MetaEpoch!.Value, Is.EqualTo(3u));
+#endif
                 VersionDeletedEventState deletedVersion =
                     events.OfType<VersionDeletedEventState>().Single();
                 Assert.That(deletedVersion.SourceNode!.Value, Is.EqualTo(v1.NodeId));
@@ -427,8 +449,13 @@ namespace Opc.Ua.XRegistry.Tests
             var v1 = (ResourceState)manager.Find(first.ResourceNodeId)!;
             var v2 = (ResourceState)manager.Find(second.ResourceNodeId)!;
             ResourceState logical = LogicalResourceOf(v1);
-            DateTimeUtc metaCreatedAt = v1.MetaCreatedAt!.Value;
-            uint metaEpoch = v1.MetaEpoch!.Value;
+#if XREGISTRY_CLOUD436_REGISTRATION
+            ResourceState metaOwner = logical;
+#else
+            ResourceState metaOwner = v1;
+#endif
+            DateTimeUtc metaCreatedAt = metaOwner.MetaCreatedAt!.Value;
+            uint metaEpoch = metaOwner.MetaEpoch!.Value;
             events.Clear();
 
             AddAttributeMethodStateResult staleVersion =
@@ -456,26 +483,31 @@ namespace Opc.Ua.XRegistry.Tests
                 Assert.That(ServiceResult.IsGood(versionLabel.ServiceResult), Is.True);
                 Assert.That(v1.Epoch.Value, Is.EqualTo(2u));
                 Assert.That(v2.Epoch!.Value, Is.EqualTo(1u));
-                Assert.That(v1.MetaEpoch.Value, Is.EqualTo(metaEpoch));
+                Assert.That(metaOwner.MetaEpoch.Value, Is.EqualTo(metaEpoch));
+#if XREGISTRY_CLOUD436_REGISTRATION
+                Assert.That(v1.MetaLabels, Is.Null);
+                Assert.That(v2.MetaLabels, Is.Null);
+#else
                 Assert.That(v2.MetaEpoch!.Value, Is.EqualTo(metaEpoch));
+#endif
                 Assert.That(events.Select(evt => evt.GetType()),
                     Is.EquivalentTo([typeof(VersionUpdatedEventState)]));
             });
             events.Clear();
 
             AddAttributeMethodStateResult staleMeta =
-                await v1.MetaLabels!.AddAttribute!.OnCall!(
+                await metaOwner.MetaLabels!.AddAttribute!.OnCall!(
                     new NodeCallbackContext(manager.SystemContext),
-                    v1.MetaLabels.AddAttribute,
-                    v1.NodeId,
+                    metaOwner.MetaLabels.AddAttribute,
+                    metaOwner.NodeId,
                     "owner",
                     "stale",
                     metaEpoch + 1).ConfigureAwait(false);
             AddAttributeMethodStateResult metaLabel =
-                await v1.MetaLabels.AddAttribute.OnCall!(
+                await metaOwner.MetaLabels.AddAttribute.OnCall!(
                     new NodeCallbackContext(manager.SystemContext),
-                    v1.MetaLabels.AddAttribute,
-                    v1.NodeId,
+                    metaOwner.MetaLabels.AddAttribute,
+                    metaOwner.NodeId,
                     "owner",
                     "plant-1",
                     metaEpoch).ConfigureAwait(false);
@@ -486,25 +518,34 @@ namespace Opc.Ua.XRegistry.Tests
                     staleMeta.ServiceResult.StatusCode,
                     Is.EqualTo(StatusCodes.BadInvalidState));
                 Assert.That(ServiceResult.IsGood(metaLabel.ServiceResult), Is.True);
-                Assert.That(v1.MetaEpoch!.Value, Is.EqualTo(metaEpoch + 1));
+                Assert.That(metaOwner.MetaEpoch!.Value, Is.EqualTo(metaEpoch + 1));
+                Assert.That(metaOwner.MetaCreatedAt!.Value, Is.EqualTo(metaCreatedAt));
+                Assert.That(Label(manager.SystemContext, metaOwner.MetaLabels!, "owner"), Is.EqualTo("plant-1"));
+#if XREGISTRY_CLOUD436_REGISTRATION
+                Assert.That(v1.MetaEpoch, Is.Null);
+                Assert.That(v2.MetaEpoch, Is.Null);
+                Assert.That(v1.MetaLabels, Is.Null);
+                Assert.That(v2.MetaLabels, Is.Null);
+#else
                 Assert.That(v2.MetaEpoch!.Value, Is.EqualTo(metaEpoch + 1));
-                Assert.That(v1.MetaCreatedAt!.Value, Is.EqualTo(metaCreatedAt));
                 Assert.That(v2.MetaCreatedAt!.Value, Is.EqualTo(metaCreatedAt));
-                Assert.That(v1.MetaModifiedAt!.Value, Is.EqualTo(v2.MetaModifiedAt!.Value));
-                Assert.That(
-                    Label(manager.SystemContext, v1.MetaLabels!, "owner"),
-                    Is.EqualTo("plant-1"));
+                Assert.That(metaOwner.MetaModifiedAt!.Value, Is.EqualTo(v2.MetaModifiedAt!.Value));
                 Assert.That(
                     Label(manager.SystemContext, v2.MetaLabels!, "owner"),
                     Is.EqualTo("plant-1"));
+#endif
                 Assert.That(v1.Epoch!.Value, Is.EqualTo(2u));
                 Assert.That(v2.Epoch!.Value, Is.EqualTo(1u));
                 ResourceUpdatedEventState resourceUpdated =
                     events.OfType<ResourceUpdatedEventState>().Single();
                 Assert.That(resourceUpdated.SourceNode!.Value, Is.EqualTo(logical.NodeId));
-                Assert.That(
-                    resourceUpdated.Changed!.Value,
-                    Is.EqualTo(s_metaChanged));
+#if XREGISTRY_CLOUD436_REGISTRATION
+                Cloud436EventAssertions.HasNoChangedChild(manager.SystemContext, resourceUpdated);
+                Assert.That(resourceUpdated.MetaEpoch!.Value, Is.EqualTo(logical.MetaEpoch!.Value));
+                Assert.That(resourceUpdated.Subject!.Value, Is.EqualTo(logical.Xid!.Value));
+#else
+                Assert.That(resourceUpdated.Changed!.Value, Is.EqualTo(s_metaChanged));
+#endif
             });
         }
 
@@ -542,6 +583,11 @@ namespace Opc.Ua.XRegistry.Tests
                 CancellationToken.None).ConfigureAwait(false);
             var v1 = (ResourceState)manager.Find(first.ResourceNodeId)!;
             var v2 = (ResourceState)manager.Find(second.ResourceNodeId)!;
+#if XREGISTRY_CLOUD436_REGISTRATION
+            ResourceState metaOwner = LogicalResourceOf(v1);
+#else
+            ResourceState metaOwner = v1;
+#endif
 
             await v1.Labels!.AddAttribute!.OnCall!(
                 new NodeCallbackContext(manager.SystemContext),
@@ -550,13 +596,13 @@ namespace Opc.Ua.XRegistry.Tests
                 "version",
                 "one",
                 v1.Epoch!.Value).ConfigureAwait(false);
-            await v1.MetaLabels!.AddAttribute!.OnCall!(
+            await metaOwner.MetaLabels!.AddAttribute!.OnCall!(
                 new NodeCallbackContext(manager.SystemContext),
-                v1.MetaLabels.AddAttribute,
-                v1.NodeId,
+                metaOwner.MetaLabels.AddAttribute,
+                metaOwner.NodeId,
                 "owner",
                 "plant-1",
-                v1.MetaEpoch!.Value).ConfigureAwait(false);
+                metaOwner.MetaEpoch!.Value).ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -564,11 +610,16 @@ namespace Opc.Ua.XRegistry.Tests
                 Assert.That(group.Epoch!.Value, Is.EqualTo(2u));
                 Assert.That(v1.Epoch.Value, Is.EqualTo(2u));
                 Assert.That(v2.Epoch!.Value, Is.EqualTo(1u));
-                Assert.That(v1.MetaEpoch.Value, Is.EqualTo(3u));
+                Assert.That(metaOwner.MetaEpoch.Value, Is.EqualTo(3u));
+#if XREGISTRY_CLOUD436_REGISTRATION
+                Assert.That(v1.MetaEpoch, Is.Null);
+                Assert.That(v2.MetaEpoch, Is.Null);
+#else
                 Assert.That(v2.MetaEpoch!.Value, Is.EqualTo(3u));
-                Assert.That(v1.MetaCreatedAt, Is.Not.Null);
-                Assert.That(v1.MetaModifiedAt, Is.Not.Null);
-                Assert.That(v1.MetaLabels, Is.Not.Null);
+#endif
+                Assert.That(metaOwner.MetaCreatedAt, Is.Not.Null);
+                Assert.That(metaOwner.MetaModifiedAt, Is.Not.Null);
+                Assert.That(metaOwner.MetaLabels, Is.Not.Null);
             });
         }
 
@@ -586,7 +637,7 @@ namespace Opc.Ua.XRegistry.Tests
             };
             Mock<IServerInternal> server =
                 XRegistryServerTestHarness.CreateServer(options.RegistryNamespaceUri);
-            var manager = new XRegistryRegistrationNodeManager(server.Object.AsNodeProviderContext(), null!, options);
+            var manager = new RegistrationTestOwner(server.Object.AsNodeProviderContext(), null!, options);
             var externalReferences = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(
                 externalReferences,
@@ -611,10 +662,12 @@ namespace Opc.Ua.XRegistry.Tests
                 .Value;
         }
 
+#if !XREGISTRY_CLOUD436_REGISTRATION
         private static readonly string[] s_versionChanged =
             ["epoch", "modifiedat", "resource"];
 
         private static readonly string[] s_metaChanged =
             ["meta.epoch", "meta.labels", "meta.modifiedat"];
+#endif
     }
 }

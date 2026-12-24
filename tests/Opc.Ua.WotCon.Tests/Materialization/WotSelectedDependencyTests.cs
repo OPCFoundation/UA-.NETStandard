@@ -508,7 +508,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             {
                 Assert.That(result.Results.Single().Outcome, Is.EqualTo(WoTOutcomeEnum.Failed));
                 Assert.That(result.Results.Single().Phase, Is.EqualTo(WoTPhaseEnum.DependencyResolution));
-                Assert.That(result.Results.Single().Message, Does.Contain("urn:table-only"));
+                Assert.That(result.Results.Single().Message.Text, Does.Contain("urn:table-only"));
                 Assert.That(fixture.Operations, Is.Empty);
             });
         }

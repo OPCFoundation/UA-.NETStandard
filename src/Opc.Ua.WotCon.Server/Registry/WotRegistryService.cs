@@ -95,12 +95,25 @@ namespace Opc.Ua.WotCon.Server.Registry
         /// </summary>
         /// <inheritdoc/>
         /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
-        public async ValueTask InitializeAsync(CancellationToken cancellationToken = default)
+        public ValueTask InitializeAsync(CancellationToken cancellationToken = default)
+        {
+            return LoadRegistryAsync(forProjection: false, cancellationToken);
+        }
+
+        /// <summary>
+        /// Loads the registry, checking projected identity compatibility before recovery writes when hosting.
+        /// </summary>
+        internal ValueTask InitializeForProjectionAsync(CancellationToken cancellationToken)
+        {
+            return LoadRegistryAsync(forProjection: true, cancellationToken);
+        }
+
+        private async ValueTask LoadRegistryAsync(bool forProjection, CancellationToken cancellationToken)
         {
             await m_mutex.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                await InitializeCoreAsync(cancellationToken).ConfigureAwait(false);
+                await InitializeCoreAsync(cancellationToken, forProjection).ConfigureAwait(false);
             }
             finally
             {
@@ -142,8 +155,10 @@ namespace Opc.Ua.WotCon.Server.Registry
                         $"The registry already holds the maximum of {Bounds.MaxGroups} groups.");
                 }
                 long generation = snapshot.Generation + 1;
-                var group = new WotResourceGroup(
-                    groupId, kind, name: name, epoch: generation);
+                var group = new WotResourceGroup(groupId, kind, name: name, epoch: generation)
+                {
+                    UsesCollectionQualifiedXid = WotRegistryXids.QualifyNewAllocations
+                };
                 WotRegistrySnapshot next = snapshot.WithGroup(group, generation);
                 await CommitAndPublishAsync(
                         snapshot, next, [group.Xid], projectionOnly: false, cancellationToken)
@@ -192,7 +207,10 @@ namespace Opc.Ua.WotCon.Server.Registry
                         $"The registry already holds the maximum of {Bounds.MaxGroups} groups.");
                 }
                 long generation = snapshot.Generation + 1;
-                var group = new WotResourceGroup(groupId, kind, name: name, epoch: generation);
+                var group = new WotResourceGroup(groupId, kind, name: name, epoch: generation)
+                {
+                    UsesCollectionQualifiedXid = WotRegistryXids.QualifyNewAllocations
+                };
                 WotRegistrySnapshot next = snapshot.WithGroup(group, generation);
                 await CommitAndPublishAsync(
                         snapshot, next, [group.Xid], projectionOnly: false, cancellationToken)
@@ -473,7 +491,10 @@ namespace Opc.Ua.WotCon.Server.Registry
                 {
                     throw new ServiceResultException(StatusCodes.BadTooManyOperations, "The group limit is reached.");
                 }
-                group = new WotResourceGroup(groupId, kind, epoch: 0);
+                group = new WotResourceGroup(groupId, kind, epoch: 0)
+                {
+                    UsesCollectionQualifiedXid = WotRegistryXids.QualifyNewAllocations
+                };
             }
             if (existing is null && group.Resources.Count >= Bounds.MaxResourcesPerGroup)
             {
@@ -509,6 +530,7 @@ namespace Opc.Ua.WotCon.Server.Registry
                     desiredVersionId: assignedVersionId,
                     epoch: 1, name: sourceId ?? resourceId, thingId: sourceId)
                 {
+                    UsesCollectionQualifiedXid = group.UsesCollectionQualifiedXid,
                     MetaCreatedAt = now,
                     MetaModifiedAt = now
                 };
@@ -853,7 +875,10 @@ namespace Opc.Ua.WotCon.Server.Registry
                         StatusCodes.BadTooManyOperations,
                         $"The registry already holds the maximum of {Bounds.MaxGroups} groups.");
                 }
-                group = new WotResourceGroup(groupId, kind, epoch: 0);
+                group = new WotResourceGroup(groupId, kind, epoch: 0)
+                {
+                    UsesCollectionQualifiedXid = WotRegistryXids.QualifyNewAllocations
+                };
             }
             if (group.Resources.Count >= Bounds.MaxResourcesPerGroup)
             {
@@ -874,6 +899,7 @@ namespace Opc.Ua.WotCon.Server.Registry
                 epoch: 1,
                 name: resourceId)
             {
+                UsesCollectionQualifiedXid = group.UsesCollectionQualifiedXid,
                 MetaCreatedAt = now,
                 MetaModifiedAt = now
             };
@@ -909,10 +935,11 @@ namespace Opc.Ua.WotCon.Server.Registry
                 {
                     FormatValidated = false,
                     FormatOutcome = WoTOutcomeEnum.Skipped,
-                    FormatReason = "Syntax and document admission were checked; full format validation was not performed.",
+                    FormatReason = new LocalizedText(
+                        "Syntax and document admission were checked; full format validation was not performed."),
                     CompatibilityValidated = false,
                     CompatibilityOutcome = WoTOutcomeEnum.Skipped,
-                    CompatibilityReason = "No compatibility validation was performed.",
+                    CompatibilityReason = new LocalizedText("No compatibility validation was performed."),
                     ValidatedAt = DateTime.UtcNow,
                     VocabularyVersion = WotNodeSetConverter.VocabularyNamespace
                 };
@@ -1065,7 +1092,10 @@ namespace Opc.Ua.WotCon.Server.Registry
                             [$"The registry already holds the maximum of {Bounds.MaxGroups} groups."],
                             "Too many groups.");
                     }
-                    group = new WotResourceGroup(groupId, request.Kind, epoch: 0);
+                    group = new WotResourceGroup(groupId, request.Kind, epoch: 0)
+                    {
+                        UsesCollectionQualifiedXid = WotRegistryXids.QualifyNewAllocations
+                    };
                 }
 
                 if (ambiguousIdentity ||
@@ -1386,6 +1416,7 @@ namespace Opc.Ua.WotCon.Server.Registry
                         thingId: selectedDocumentId,
                         title: selectedTitle)
                     {
+                        UsesCollectionQualifiedXid = group.UsesCollectionQualifiedXid,
                         MetaCreatedAt = now,
                         MetaModifiedAt = now
                     }
@@ -2920,7 +2951,7 @@ namespace Opc.Ua.WotCon.Server.Registry
             }
         }
 
-        private async ValueTask InitializeCoreAsync(CancellationToken cancellationToken)
+        private async ValueTask InitializeCoreAsync(CancellationToken cancellationToken, bool forProjection = false)
         {
             if (m_recoverySynchronizationActive)
             {
@@ -2930,6 +2961,10 @@ namespace Opc.Ua.WotCon.Server.Registry
             Interlocked.Exchange(ref m_validatedStoreGeneration, null)?.Dispose();
             WotRegistrySnapshot loaded = await m_store.LoadAsync(cancellationToken).ConfigureAwait(false);
             WotRegistryIdentity.ValidateSnapshot(loaded);
+            if (forProjection)
+            {
+                WotRegistryXids.EnsureProjectionCompatible(loaded);
+            }
             loaded = RestoreVersionIncarnations(
                 loaded,
                 m_recoverySnapshot?.Generation == loaded.Generation ? m_recoverySnapshot : m_snapshot);
@@ -3343,7 +3378,7 @@ namespace Opc.Ua.WotCon.Server.Registry
             {
                 FormatValidated = true,
                 FormatOutcome = WoTOutcomeEnum.Failed,
-                FormatReason = reason,
+                FormatReason = new LocalizedText(reason),
                 CompatibilityValidated = false,
                 CompatibilityOutcome = WoTOutcomeEnum.Skipped,
                 ValidatedAt = DateTime.UtcNow,

@@ -429,7 +429,7 @@ namespace Opc.Ua.AI.Tests
         [Category("Integration")]
         public Task LocalEvaluationRefusesStockModelAsync()
         {
-            if (TestContext.Parameters["PhysicalAiC1ExactModel"] == "true")
+            if (IsReleaseCandidateModel)
             {
                 Assert.Ignore("Requires the stock NodeSet.");
             }
@@ -552,11 +552,13 @@ namespace Opc.Ua.AI.Tests
 
         private static void RequireStagedEvaluationModel()
         {
-            if (TestContext.Parameters["PhysicalAiC1ExactModel"] != "true")
+            if (!IsReleaseCandidateModel)
             {
                 Assert.Ignore("Requires the exact staged AI NodeSet.");
             }
         }
+
+        private static bool IsReleaseCandidateModel => ModelVersions.Target == "0.7.0";
 
         private static (LocalEvaluationExercise Exercise, string Report, string Digest) CreateVerifiedLocalEvaluation()
         {

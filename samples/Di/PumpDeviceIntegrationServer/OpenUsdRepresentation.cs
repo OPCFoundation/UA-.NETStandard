@@ -185,6 +185,12 @@ namespace Pumps
         {
             try
             {
+#if OPENUSD_STAGED_REGISTRY
+                (m_openUsdRoot, m_plantStage) = await OpenUsdHostedStageBootstrap.PublishAsync(
+                    OpenUsdMounts, "pumps", PlantRootLayerIdentifier, LoadServedAssets(),
+                    [(PlantRootLayerIdentifier, ["pump.usda"])], cancellationToken).ConfigureAwait(false);
+                m_logger.MaterialisedOpenUsdFacility(m_openUsdRoot.NodeId, m_plantStage.NodeId);
+#else
                 ushort ns = (ushort)Context.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
 
                 OpenUsdRootState root = SystemContext.CreateInstanceOfOpenUsdRootType(
@@ -244,6 +250,7 @@ namespace Pumps
 
                 m_openUsdRoot = root;
                 m_logger.MaterialisedOpenUsdFacility(root.NodeId, m_plantStage.NodeId);
+#endif
             }
             catch (Exception ex)
             {
@@ -275,6 +282,7 @@ namespace Pumps
             return ms.ToArray();
         }
 
+#if !OPENUSD_STAGED_REGISTRY
         /// <inheritdoc/>
         protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
@@ -304,6 +312,30 @@ namespace Pumps
             m_logger.LogInformation(
                 "Linked OpenUSD facility under the Server Object (i=2253).");
         }
+#endif
+
+#if OPENUSD_STAGED_REGISTRY
+        /// <summary>
+        /// Gets the sample's explicitly configured native Registry mount provider.
+        /// </summary>
+        internal IOpenUsdHostedStageProvider? OpenUsdMounts { get; init; }
+
+        /// <inheritdoc/>
+        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+        {
+            base.DefineAddressSpace(definition);
+            definition.OnActivated(async (_, ct) =>
+            {
+                if (m_openUsdRoot?.Representations is { } registry && m_stagedPlantRepresentation is { } plant)
+                {
+                    await AddressSpace.AddReferenceAsync(plant.NodeId, ReferenceTypeIds.Organizes, true,
+                        registry.NodeId, ct).ConfigureAwait(false);
+                }
+            });
+        }
+
+        private OpenUsdRepresentationState? m_stagedPlantRepresentation;
+#endif
 
         // Call before AddressSpace.AddNodeAsync(pump), so the binding source
         // NodeIds captured here are the per-instance ones the generated
@@ -660,7 +692,11 @@ namespace Pumps
         /// twins through that registry alone, so a representation that is not
         /// organised there is invisible no matter how completely it is authored.
         /// </summary>
+#if OPENUSD_STAGED_REGISTRY
+        private async ValueTask OrganiseRepresentationsAsync(CancellationToken cancellationToken)
+#else
         private void OrganiseRepresentations()
+#endif
         {
             FolderState? registry = m_openUsdRoot?.Representations;
             if (registry == null)
@@ -674,8 +710,13 @@ namespace Pumps
                 {
                     continue;
                 }
+#if OPENUSD_STAGED_REGISTRY
+                await AddressSpace.AddReferenceAsync(rep.NodeId, ReferenceTypeIds.Organizes, true,
+                    registry.NodeId, cancellationToken).ConfigureAwait(false);
+#else
                 registry.AddReference(ReferenceTypeIds.Organizes, false, rep.NodeId);
                 rep.AddReference(ReferenceTypeIds.Organizes, true, registry.NodeId);
+#endif
             }
         }
 

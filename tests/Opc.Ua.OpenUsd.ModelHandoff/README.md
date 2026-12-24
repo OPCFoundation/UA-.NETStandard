@@ -76,6 +76,47 @@ consumer probes, pass the same `OpenUsdModelInputs`, `C01bTargets`,
 the model qualification. A consumer's ordinary build has no staged inputs.
 Compiler acceptance alone does not establish runtime equivalence.
 
+With those inputs and `-p:XRegistryCloud436Registration=true`, the
+`Opc.Ua.XRegistry.RegistrationHandoff.Tests` project also exercises the
+native owner with the generated `Artifacts` component. It uses fixture-owned
+Registry metadata and groups to browse both Binding-qualified collections
+through one registered owner, checks collection isolation and rollback on a
+wrong qualification, and checks that the mount does not enable mutation.
+The same project exercises opt-in owner admission against a real local journal
+with a fixture-only authority: it checks retained allocation and separate
+generated logical/exact identities after reopen, and no placement after denial
+or a lost durable reply. Those admission-only cases do not qualify wire
+registration or File transfer.
+The hosted delivery case in that project also runs the staged OpenUSD Server
+consumer with a fixture-only authority. An encrypted loopback Session browses
+the Stage's non-owning asset link and reads the exact Version and both existing
+Registry files. A separate hosted case reads the typed ClosureManifest for three
+explicitly configured layers, including two same-named layers in different
+directories and a dependency anchored with `../`. It verifies that unresolved,
+denied and conflicting members leave the Stage without a complete snapshot.
+The staged Connector reads that same signed snapshot with logical File opens
+disabled by the fixture, preserving both same-named files under their distinct
+paths. It also refuses absent, mismatched and changed manifests without caching.
+The signed closure fixture admits its Group through the mounted owner before
+delivery. Additional journal cases verify retained Group identity on reopen,
+preservation of existing payload records, and no placement after revocation or a
+lost durable Group response.
+The Site Composition hosted case starts the actual sample manager with a
+fixture-configured mount and streams its embedded `Site.usda` through the
+staged connector. The staged samples require a host-supplied mount and
+explicit Group and asset admission policies; ordinary builds retain their
+legacy bootstrap. This does not install production grants or qualify sustained
+delivery.
+
+The staged `Opc.Ua.OpenUsd.Tests` asset, viewport, and Generator fixtures use
+certificate-pinned loopback sessions with grants limited to their configured
+Groups and exact assets. Stock assertions for flat file discovery,
+identifier sanitization and optional digests remain on the stock path. The
+corresponding staged cases verify exact-Version reads and refusal before
+caching, not fallback to the flat path. Scene RC2 georeference fixtures
+verify that vendor coordinates are retained without publishing a portable
+anchor when the governing CRS, ellipsoidal height, or tangent plane is absent.
+
 On the recovered SDK base `6b7468d37`, the exact-model Server build still
 reports eleven Binding errors in `UsdAssetDelivery.cs` (generated mandatory
 Registry members and retired `GroupId`/`ResourceId`) and ten Scene errors

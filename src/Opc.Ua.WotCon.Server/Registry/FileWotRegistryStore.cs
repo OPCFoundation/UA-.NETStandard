@@ -492,11 +492,12 @@ namespace Opc.Ua.WotCon.Server.Registry
                     WotRegistryStoreJson.Default.ManifestDto) ??
                 throw new InvalidDataException(
                     "The serialized WoT registry snapshot manifest was null.");
-            if (roundTripped.SchemaVersion != CurrentSchemaVersion)
+            if (roundTripped.SchemaVersion is not (LocalizedReasonSchemaVersion or CollectionXidSchemaVersion))
             {
                 throw new NotSupportedException(
                     "WoT registry snapshot manifest uses schema " +
-                    $"{roundTripped.SchemaVersion}; expected {CurrentSchemaVersion}.");
+                    $"{roundTripped.SchemaVersion}; expected {LocalizedReasonSchemaVersion} or " +
+                    $"{CollectionXidSchemaVersion}.");
             }
 
             var deferredVerifications = new List<string>();
@@ -698,9 +699,34 @@ namespace Opc.Ua.WotCon.Server.Registry
 
         private static ManifestDto MigrateManifest(ManifestDto manifest)
         {
+            if (manifest.SchemaVersion < CollectionXidSchemaVersion)
+            {
+                foreach (GroupDto group in manifest.Groups ?? [])
+                {
+                    if (group.UsesCollectionQualifiedXid.HasValue ||
+                        (group.Resources ?? []).Any(HasXidFormat))
+                    {
+                        throw new InvalidDataException("A legacy WoT manifest cannot declare an Xid format.");
+                    }
+                }
+            }
+            if (manifest.SchemaVersion < LocalizedReasonSchemaVersion)
+            {
+                foreach (GroupDto group in manifest.Groups ?? [])
+                {
+                    foreach (ResourceDto resource in group.Resources ?? [])
+                    {
+                        RejectLegacyReasonLocales(resource.Validation);
+                        RejectLegacyReasonLocales(resource.CommittedVersion?.Validation);
+                        foreach (VersionDto version in resource.Versions ?? [])
+                        {
+                            RejectLegacyReasonLocales(version.Validation);
+                        }
+                    }
+                }
+            }
             if (manifest.SchemaVersion >= 5)
             {
-                manifest.SchemaVersion = CurrentSchemaVersion;
                 return manifest;
             }
 
@@ -714,7 +740,6 @@ namespace Opc.Ua.WotCon.Server.Registry
             }
             if (manifest.SchemaVersion == 4)
             {
-                manifest.SchemaVersion = CurrentSchemaVersion;
                 return manifest;
             }
             foreach (GroupDto group in manifest.Groups ?? [])
@@ -756,8 +781,32 @@ namespace Opc.Ua.WotCon.Server.Registry
                     }
                 }
             }
-            manifest.SchemaVersion = CurrentSchemaVersion;
             return manifest;
+        }
+
+        private static bool HasXidFormat(ResourceDto resource)
+        {
+            return resource.UsesCollectionQualifiedXid.HasValue ||
+                (resource.CommittedInputs ?? []).Any(HasXidFormat);
+        }
+
+        private static bool GetXidFormat(bool? qualified, bool hasExplicitXidFormat)
+        {
+            if (hasExplicitXidFormat && qualified is null)
+            {
+                throw new InvalidDataException("The WoT manifest is missing an admitted Xid format.");
+            }
+            return qualified.GetValueOrDefault();
+        }
+
+        private static void RejectLegacyReasonLocales(ValidationDto? validation)
+        {
+            if (validation is { FormatReasonLocale: not null } or { CompatibilityReasonLocale: not null })
+            {
+                throw new InvalidDataException(
+                    "A WoT registry validation reason locale requires " +
+                    $"manifest schema {LocalizedReasonSchemaVersion}.");
+            }
         }
 
         /// <summary>
@@ -821,7 +870,10 @@ namespace Opc.Ua.WotCon.Server.Registry
                             "WoT registry manifest contains an empty group id.");
                     }
                     ValidateSegment(groupDto.GroupId, "group id");
-                    string groupXid = $"/groups/{groupDto.GroupId}";
+                    bool hasExplicitXidFormat = manifest.SchemaVersion >= CollectionXidSchemaVersion;
+                    bool qualified = GetXidFormat(groupDto.UsesCollectionQualifiedXid, hasExplicitXidFormat);
+                    var kind = (WoTDocumentKindEnum)groupDto.Kind;
+                    string groupXid = WotRegistryXids.Group(groupDto.GroupId, kind, qualified);
                     string groupNodeIdPath =
                         $"{RegistryNodeIdPath}/groups/{groupDto.GroupId}";
                     if (!identities.Add(groupXid) ||
@@ -862,9 +914,8 @@ namespace Opc.Ua.WotCon.Server.Registry
                                     "contains an empty resource id.");
                             }
                             ValidateSegment(resourceDto.ResourceId, "resource id");
-                            string resourceXid =
-                                $"/groups/{resourceDto.GroupId}/resources/" +
-                                resourceDto.ResourceId;
+                            string resourceXid = WotRegistryXids.Resource(
+                                resourceDto.GroupId, resourceDto.ResourceId, kind, qualified);
                             string resourceNodeIdPath =
                                 $"{RegistryNodeIdPath}/groups/{resourceDto.GroupId}/" +
                                 $"resources/{resourceDto.ResourceId}";
@@ -877,6 +928,7 @@ namespace Opc.Ua.WotCon.Server.Registry
                             }
                             WotResource resource = await LoadResourceAsync(
                                     resourceDto,
+                                    hasExplicitXidFormat,
                                     loadedBlobs,
                                     manifestRole,
                                     suppliedBlobs,
@@ -897,7 +949,10 @@ namespace Opc.Ua.WotCon.Server.Registry
                         groupDto.Description,
                         groupDto.Epoch,
                         ToLabels(groupDto.Labels),
-                        groupDto.CatalogUri);
+                        groupDto.CatalogUri)
+                    {
+                        UsesCollectionQualifiedXid = qualified
+                    };
                     groups[group.GroupId] = group;
                     generation = Math.Max(generation, groupDto.Epoch);
                 }
@@ -924,6 +979,7 @@ namespace Opc.Ua.WotCon.Server.Registry
 
         private async ValueTask<WotResource> LoadResourceAsync(
             ResourceDto dto,
+            bool hasExplicitXidFormat,
             Dictionary<string, long> loadedBlobs,
             string manifestRole,
             IReadOnlyDictionary<string, byte[]>? suppliedBlobs,
@@ -1148,6 +1204,7 @@ namespace Opc.Ua.WotCon.Server.Registry
                 title: selectedVersion?.Title ?? dto.Title,
                 labels: ToLabels(dto.Labels))
             {
+                UsesCollectionQualifiedXid = GetXidFormat(dto.UsesCollectionQualifiedXid, hasExplicitXidFormat),
                 MetaCreatedAt = string.IsNullOrEmpty(dto.MetaCreatedAt)
                     ? derivedMetaCreatedAt
                     : ParseDate(dto.MetaCreatedAt),
@@ -1169,7 +1226,7 @@ namespace Opc.Ua.WotCon.Server.Registry
                     ValidateSegment(input.GroupId, "retained input group id");
                     ValidateSegment(input.ResourceId, "retained input resource id");
                     inputs.Add(await LoadResourceAsync(
-                        input, loadedBlobs, manifestRole, suppliedBlobs, deferredVerifications,
+                        input, hasExplicitXidFormat, loadedBlobs, manifestRole, suppliedBlobs, deferredVerifications,
                         dependencyGraphs, cancellationToken)
                         .ConfigureAwait(false));
                 }
@@ -1199,6 +1256,8 @@ namespace Opc.Ua.WotCon.Server.Registry
 
         private static ManifestDto ToManifest(WotRegistrySnapshot snapshot)
         {
+            bool hasExplicitXidFormat = snapshot.Groups.Values.Any(group => group.UsesCollectionQualifiedXid ||
+                group.Resources.Values.Any(HasQualifiedInputs));
             var dependencyGraphs = new DependencyGraphWriter();
             var groups = new List<GroupDto>(snapshot.Groups.Count);
             foreach (WotResourceGroup group in snapshot.Groups.Values)
@@ -1206,11 +1265,12 @@ namespace Opc.Ua.WotCon.Server.Registry
                 var resources = new List<ResourceDto>(group.Resources.Count);
                 foreach (WotResource resource in group.Resources.Values)
                 {
-                    resources.Add(ToDto(resource, dependencyGraphs));
+                    resources.Add(ToDto(resource, dependencyGraphs, hasExplicitXidFormat));
                 }
                 groups.Add(new GroupDto
                 {
                     GroupId = group.GroupId,
+                    UsesCollectionQualifiedXid = hasExplicitXidFormat ? group.UsesCollectionQualifiedXid : null,
                     Kind = (int)group.Kind,
                     CatalogUri = group.CatalogUri,
                     AuthorityEstablished = group.CatalogUri is not null,
@@ -1223,7 +1283,7 @@ namespace Opc.Ua.WotCon.Server.Registry
             }
             return new ManifestDto
             {
-                SchemaVersion = CurrentSchemaVersion,
+                SchemaVersion = hasExplicitXidFormat ? CollectionXidSchemaVersion : LocalizedReasonSchemaVersion,
                 Generation = snapshot.Generation,
                 RefreshGeneration = snapshot.RefreshGeneration,
                 CanonicalViewGraphState = snapshot.CanonicalViewGraphState.IsNull
@@ -1235,7 +1295,20 @@ namespace Opc.Ua.WotCon.Server.Registry
             };
         }
 
-        private static ResourceDto ToDto(WotResource resource, DependencyGraphWriter dependencyGraphs)
+        private static bool HasQualifiedInputs(WotResource resource)
+        {
+            foreach (WotResource input in resource.CommittedInputs)
+            {
+                if (input.UsesCollectionQualifiedXid)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static ResourceDto ToDto(
+            WotResource resource, DependencyGraphWriter dependencyGraphs, bool hasExplicitXidFormat)
         {
             var versions = new VersionDto[resource.Versions.Length];
             for (int i = 0; i < resource.Versions.Length; i++)
@@ -1246,6 +1319,7 @@ namespace Opc.Ua.WotCon.Server.Registry
             {
                 GroupId = resource.GroupId,
                 ResourceId = resource.ResourceId,
+                UsesCollectionQualifiedXid = hasExplicitXidFormat ? resource.UsesCollectionQualifiedXid : null,
                 Kind = (int)resource.Kind,
                 Name = resource.Name,
                 Description = resource.Description,
@@ -1255,7 +1329,8 @@ namespace Opc.Ua.WotCon.Server.Registry
                 CommittedVersion = resource.CommittedVersion is null
                     ? null : ToDto(resource.CommittedVersion, dependencyGraphs),
                 CommittedInputs = resource.CommittedInputs.IsNull
-                    ? null : resource.CommittedInputs.ConvertAll(input => ToDto(input, dependencyGraphs)).ToArray(),
+                    ? null : resource.CommittedInputs.ConvertAll(
+                        input => ToDto(input, dependencyGraphs, hasExplicitXidFormat)).ToArray(),
                 Enabled = resource.Enabled,
                 LoadState = (int)resource.LoadState,
                 Epoch = resource.Epoch,
@@ -1507,10 +1582,12 @@ namespace Opc.Ua.WotCon.Server.Registry
             {
                 FormatValidated = validation.FormatValidated,
                 FormatOutcome = (int)validation.FormatOutcome,
-                FormatReason = validation.FormatReason,
+                FormatReason = validation.FormatReason.Text,
+                FormatReasonLocale = validation.FormatReason.Locale,
                 CompatibilityValidated = validation.CompatibilityValidated,
                 CompatibilityOutcome = (int)validation.CompatibilityOutcome,
-                CompatibilityReason = validation.CompatibilityReason,
+                CompatibilityReason = validation.CompatibilityReason.Text,
+                CompatibilityReasonLocale = validation.CompatibilityReason.Locale,
                 CompatibilityPolicy = validation.CompatibilityPolicy,
                 ValidatedAt = FormatDate(validation.ValidatedAt.ToDateTime()),
                 VocabularyVersion = validation.VocabularyVersion
@@ -1527,10 +1604,10 @@ namespace Opc.Ua.WotCon.Server.Registry
             {
                 FormatValidated = dto.FormatValidated,
                 FormatOutcome = (WoTOutcomeEnum)dto.FormatOutcome,
-                FormatReason = dto.FormatReason,
+                FormatReason = new LocalizedText(dto.FormatReasonLocale, dto.FormatReason),
                 CompatibilityValidated = dto.CompatibilityValidated,
                 CompatibilityOutcome = (WoTOutcomeEnum)dto.CompatibilityOutcome,
-                CompatibilityReason = dto.CompatibilityReason,
+                CompatibilityReason = new LocalizedText(dto.CompatibilityReasonLocale, dto.CompatibilityReason),
                 CompatibilityPolicy = dto.CompatibilityPolicy,
                 ValidatedAt = ParseDate(dto.ValidatedAt),
                 VocabularyVersion = dto.VocabularyVersion
@@ -2925,7 +3002,9 @@ namespace Opc.Ua.WotCon.Server.Registry
         private const string LockFile = ".wot-registry.lock";
         private const string RegistryXid = "/";
         private const string RegistryNodeIdPath = "WoTRegistry";
-        private const int CurrentSchemaVersion = 6;
+        private const int LocalizedReasonSchemaVersion = 7;
+        private const int CollectionXidSchemaVersion = 8;
+        private const int CurrentSchemaVersion = CollectionXidSchemaVersion;
         private const int OldestSupportedSchemaVersion = 3;
         private const int Sha256HexLength = 64;
         private const int BlobVerifyChunkSize = 64 * 1024;
@@ -3001,6 +3080,11 @@ namespace Opc.Ua.WotCon.Server.Registry
         /// </summary>
         internal sealed class GroupDto
         {
+            /// <summary>
+            /// Gets or sets the admitted Xid format when explicitly recorded.
+            /// </summary>
+            public bool? UsesCollectionQualifiedXid { get; set; }
+
             /// <summary>
             /// Gets or sets the xRegistry group identifier.
             /// </summary>
@@ -3385,6 +3469,12 @@ namespace Opc.Ua.WotCon.Server.Registry
             public string? FormatReason { get; set; }
 
             /// <summary>
+            /// Gets or sets the locale associated with the format validation reason.
+            /// </summary>
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public string? FormatReasonLocale { get; set; }
+
+            /// <summary>
             /// Gets or sets whether compatibility validation has run.
             /// </summary>
             public bool CompatibilityValidated { get; set; }
@@ -3398,6 +3488,12 @@ namespace Opc.Ua.WotCon.Server.Registry
             /// Gets or sets the reason associated with the compatibility validation outcome.
             /// </summary>
             public string? CompatibilityReason { get; set; }
+
+            /// <summary>
+            /// Gets or sets the locale associated with the compatibility validation reason.
+            /// </summary>
+            [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+            public string? CompatibilityReasonLocale { get; set; }
 
             /// <summary>
             /// Gets or sets the compatibility policy used for validation.
@@ -3420,6 +3516,11 @@ namespace Opc.Ua.WotCon.Server.Registry
         /// </summary>
         internal sealed class ResourceDto
         {
+            /// <summary>
+            /// Gets or sets the admitted Xid format when explicitly recorded.
+            /// </summary>
+            public bool? UsesCollectionQualifiedXid { get; set; }
+
             /// <summary>
             /// Gets or sets the identifier of the group that owns the resource.
             /// </summary>

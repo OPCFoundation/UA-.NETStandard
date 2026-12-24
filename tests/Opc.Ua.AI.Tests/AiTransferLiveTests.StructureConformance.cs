@@ -20,13 +20,9 @@ namespace Opc.Ua.AI.Tests
         /// </summary>
         [Test]
         [Category("Integration")]
-        [Explicit("Requires the staged exact AI model and the frozen normative NodeSet.")]
         public Task SignedSessionExposesFrozenAiStructureDefinitionsAsync()
         {
-            Assume.That(TestContext.Parameters["PhysicalAiC1ExactModel"], Is.EqualTo("true"),
-                "The staged exact AI model is not active.");
-            string frozen = Environment.GetEnvironmentVariable("OPCUA_AI_FROZEN_NODESET")
-                ?? throw new AssertionException("Set OPCUA_AI_FROZEN_NODESET to the frozen AI NodeSet path.");
+            string frozen = AiStructureConformanceTests.FrozenNodeSetPath;
             return WithReadOnlyAiSessionAsync((session, ct) =>
                 AiStructureConformanceTests.AssertStagedStructuresAsync(session, frozen, ct));
         }
@@ -36,12 +32,9 @@ namespace Opc.Ua.AI.Tests
         /// </summary>
         [Test]
         [Category("Integration")]
-        [Explicit("Requires the staged exact AI model and the frozen normative NodeSet.")]
         public Task SignedSessionExposesFrozenAiBinaryEncodingDeclarationsAsync()
         {
-            Assert.That(TestContext.Parameters["PhysicalAiC1ExactModel"], Is.EqualTo("true"));
-            string frozen = Environment.GetEnvironmentVariable("OPCUA_AI_FROZEN_NODESET")
-                ?? throw new AssertionException("Set OPCUA_AI_FROZEN_NODESET to the frozen AI NodeSet path.");
+            string frozen = AiStructureConformanceTests.FrozenNodeSetPath;
             return RunSignedAiFixtureAsync(async (session, server, _, ct) =>
             {
                 Ua.Server.ISession accepted = ((IServerInternal)server).SessionManager.GetSessions()

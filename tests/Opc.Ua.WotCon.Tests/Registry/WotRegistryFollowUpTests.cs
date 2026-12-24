@@ -1297,7 +1297,7 @@ namespace Opc.Ua.WotCon.Tests.Registry
                 Assert.That(after.FindVersion("v3")!.HasContent, Is.False);
             });
             WoTValidationOutcomeDataType detached = after.Validation!;
-            detached.FormatReason = "Caller-owned mutation";
+            detached.FormatReason = new LocalizedText("Caller-owned mutation");
             Assert.That(after.Validation!.IsEqual(expectedValidation), Is.True);
             Assert.That(after.FindVersion("v2")!.Validation!.IsEqual(expectedValidation), Is.True);
         }
@@ -1369,7 +1369,7 @@ namespace Opc.Ua.WotCon.Tests.Registry
                 Assert.That(after.FindVersion("v4")!.HasContent, Is.False);
             });
             WoTValidationOutcomeDataType detached = after.Validation!;
-            detached.CompatibilityReason = "Caller-owned mutation";
+            detached.CompatibilityReason = new LocalizedText("Caller-owned mutation");
             Assert.That(after.Validation!.IsEqual(expectedSelected.Validation), Is.True);
             Assert.That(after.FindVersion("v2")!.Validation!.IsEqual(expectedSelected.Validation), Is.True);
         }

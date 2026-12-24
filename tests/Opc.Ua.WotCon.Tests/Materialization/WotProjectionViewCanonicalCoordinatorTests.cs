@@ -68,7 +68,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             WotRefreshResult refreshed = await coordinator.RefreshAsync(new WotRefreshRequest()).ConfigureAwait(false);
 
             WoTResourceLoadResultDataType result = refreshed.Results.Single(row => row.ResourceId == "canonical-view");
-            Assert.That(result.LoadState, Is.EqualTo(WoTLoadStateEnum.Active), result.Message);
+            Assert.That(result.LoadState, Is.EqualTo(WoTLoadStateEnum.Active), result.Message.Text);
             var expected = new NodeId("AuthoredView", viewNamespace);
             Assert.That(result.RootNodeId, Is.EqualTo(expected));
             Assert.That(coordinator.CommittedPublication.Views.ToList().Single().ViewNodeId, Is.EqualTo(expected));

@@ -53,11 +53,11 @@ namespace Opc.Ua.WotCon.Server.Registry
         public ExpandedNodeId RegistryNodeId { get; }
 
         /// <summary>
-        /// Creates a caller-owned value using the existing xRegistry model contract.
+        /// Creates a caller-owned value using the staged xRegistry Origin contract.
         /// </summary>
-        public RegistryOriginDataType ToDataType()
+        public OriginDataType ToDataType()
         {
-            return new RegistryOriginDataType
+            return new OriginDataType
             {
                 OriginUri = OriginUri,
                 ServerUri = ServerUri,

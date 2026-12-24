@@ -694,7 +694,7 @@ namespace Opc.Ua.WotCon.Tests
                 uint fileHandle,
                 CancellationToken cancellationToken = default)
             {
-                CloseAndUpdateIWoTAssetTypeWoTFileMethodStateResult result =
+                CloseAndUpdateMethodStateResult result =
                     await File.CloseAndUpdate!.OnCall!.Invoke(
                         new NodeCallbackContext(Context, cancellationToken),
                         File.CloseAndUpdate,

@@ -188,7 +188,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     {
                         row.Outcome = WoTOutcomeEnum.Skipped;
                         row.Phase = WoTPhaseEnum.Activation;
-                        row.Message = "Dry run; the retirement candidate was validated without publication.";
+                        row.Message = new LocalizedText(
+                            "Dry run; the retirement candidate was validated without publication.");
                     }
                     rows.Add(row);
                 }
@@ -651,7 +652,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         published is not null ? published.RootNodeId : NodeId.Null;
                     row.MaterializedNodeCount = (uint)(previous?.MaterializedNodeCount ??
                         published?.MaterializedNodeCount ?? 0);
-                    row.Message = "The private publication candidate could not be prepared: " + failure.Message;
+                    row.Message = new LocalizedText(
+                        "The private publication candidate could not be prepared: " + failure.Message);
                 }
                 staged.Summary.Total = (uint)results.Count;
                 staged = new WotRefreshResult(staged.Summary, results.ToImmutable(), m_generation);
@@ -771,7 +773,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     if (!view.Omissions.IsEmpty)
                     {
                         row.Outcome = WoTOutcomeEnum.Warning;
-                        row.Message = view.Message;
+                        row.Message = new LocalizedText(view.Message);
                     }
                 }
                 else if (row.Xid is { } xid && capture.SourceRoots.TryGetValue(xid, out ExpandedNodeId root))
@@ -935,7 +937,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     DescribeCommittedFailure(warning.PersistenceFailure);
                 foreach (WoTResourceLoadResultDataType row in result.Results)
                 {
-                    row.Message = (row.Message ?? string.Empty) + " " + message;
+                    row.Message = AppendLoadDiagnostic(row.Message, message);
                 }
                 if (result.Summary.Failed == 0)
                 {
@@ -1024,10 +1026,15 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 if (row.Outcome is WoTOutcomeEnum.Success or WoTOutcomeEnum.Warning)
                 {
                     row.Outcome = WoTOutcomeEnum.Warning;
-                    row.Message = (row.Message ?? string.Empty) + " " + message;
+                    row.Message = AppendLoadDiagnostic(row.Message, message);
                 }
             }
             result.Summary.Outcome = WoTOutcomeEnum.Warning;
+        }
+
+        private static LocalizedText AppendLoadDiagnostic(LocalizedText current, string diagnostic)
+        {
+            return new LocalizedText(current.Locale, current.Text + " " + diagnostic);
         }
 
         private void BindPreparedSourceRoots(
@@ -1130,7 +1137,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     if (handle is not null && !handle.Omissions.IsEmpty)
                     {
                         row.Outcome = WoTOutcomeEnum.Warning;
-                        row.Message = handle.Message;
+                        row.Message = new LocalizedText(handle.Message);
                     }
                 }
             }
@@ -1192,7 +1199,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     row.Phase = WoTPhaseEnum.Activation;
                     row.LoadState = previous?.LoadState ?? WoTLoadStateEnum.Unloaded;
                     row.RootNodeId = previous is null ? default : previous.RootNodeId;
-                    row.Message = "The publication unit was not committed because another member failed.";
+                    row.Message = new LocalizedText(
+                        "The publication unit was not committed because another member failed.");
                 }
             }
             staged.Summary.Generation = generation;

@@ -53,11 +53,11 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Assert.That(outcome.FormatValidated, Is.False,
                 "Syntax/admission checks do not establish a complete TD/TM schema-validation success.");
             Assert.That(outcome.FormatOutcome, Is.EqualTo(WoTOutcomeEnum.Skipped));
-            Assert.That(outcome.FormatReason, Is.Not.Null.And.Not.Empty);
+            Assert.That(outcome.FormatReason.Text, Is.Not.Null.And.Not.Empty);
             Assert.That(outcome.CompatibilityValidated, Is.False,
                 "Projection success does not establish that a compatibility policy was executed.");
             Assert.That(outcome.CompatibilityOutcome, Is.EqualTo(WoTOutcomeEnum.Skipped));
-            Assert.That(outcome.CompatibilityReason, Is.Not.Null.And.Not.Empty);
+            Assert.That(outcome.CompatibilityReason.Text, Is.Not.Null.And.Not.Empty);
             Assert.That(m_coordinator.Generation, Is.EqualTo(project ? 1u : 0u));
         }
 
@@ -136,9 +136,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 }
 
                 Assert.That(outcome.FormatOutcome, Is.EqualTo(WoTOutcomeEnum.Failed));
-                string reason = outcome.FormatReason!;
+                LocalizedText reason = outcome.FormatReason;
                 outcome.FormatOutcome = WoTOutcomeEnum.Success;
-                outcome.FormatReason = "Caller changed the returned object.";
+                outcome.FormatReason = new LocalizedText("Caller changed the returned object.");
                 Assert.That(m_registry.Current.Generation, Is.EqualTo(before.Generation + 1));
                 Assert.That(m_registry.Current.RefreshGeneration, Is.EqualTo(1u));
                 WotResource after = m_registry.Current.FindResourceByXid(source.Xid)!;

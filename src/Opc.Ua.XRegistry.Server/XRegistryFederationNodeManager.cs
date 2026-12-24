@@ -15,8 +15,8 @@ namespace Opc.Ua.XRegistry.Server
     /// <see cref="ExpandedNodeId"/> whose <c>ServerIndex</c> names the remote OPC UA server via the
     /// <c>ServerArray</c>, and whose <c>NamespaceUri</c> + <c>Identifier</c> are the remote resource
     /// node's identity), a locator <c>ResourceUrl</c> and an immutable trusted <c>OriginRegistry</c>.
-    /// The proxy retains its own structural identity. Content lookup and its lifetime remain
-    /// independent of the remote logical Resource reference.
+    /// The manager only verifies the remote logical Resource; the configured Registry owner durably admits and
+    /// places the logical Proxy under its Group's Resource collection. Without an owner an enabled proxy is refused.
     /// </summary>
     public class XRegistryFederationNodeManager : AsyncCustomNodeManager
     {
@@ -44,22 +44,18 @@ namespace Opc.Ua.XRegistry.Server
             m_remoteEndpointUrl = opts.RemoteEndpointUrl;
             m_target = opts.FederationTarget;
             m_provider = opts.FederationProvider;
-            m_proxyBrowseName = opts.FederationProxyBrowseName;
-            m_groupsAttributeName = opts.GroupsAttributeName;
-            m_resourcesAttributeName = opts.ResourcesAttributeName;
+            m_owner = opts.FederationProxyOwner;
             m_proxyGroupId = opts.FederationProxyGroupId;
             m_proxyResourceId = opts.FederationProxyResourceId;
-            m_proxyVersionId = opts.FederationProxyVersionId;
         }
 
         /// <summary>
-        /// Materializes the federated resource proxy with its <c>ExternalReference</c>,
-        /// <c>ResourceUrl</c> and trusted origin metadata after provider verification.
+        /// Verifies the configured logical Resource and asks the Registry owner to admit its Proxy.
         /// </summary>
         /// <param name="activation">The activation.</param>
         /// <param name="cancellationToken">Cancels address-space creation.</param>
         /// <exception cref="ServiceResultException">
-        /// The provider cannot verify the configured logical Resource.
+        /// No owner is configured, the provider cannot verify the logical Resource, or the owner refuses it.
         /// </exception>
         private async ValueTask InitializeProxyAsync(
             AddressSpaceActivationContext activation,
@@ -128,15 +124,16 @@ namespace Opc.Ua.XRegistry.Server
             await m_operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                ResourceState proxy = m_proxy ??
+                if (!m_proxyAdmitted || m_owner is null)
+                {
                     throw new ServiceResultException(
                         StatusCodes.BadInvalidState, "The federation proxy is not published.");
+                }
                 await provider.VerifyLogicalResourceAsync(m_target!, endpointUrl, cancellationToken)
                     .ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
-                proxy.ResourceUrl!.Value = endpointUrl;
-                await proxy.ResourceUrl.ClearChangeMasksAsync(SystemContext, false, cancellationToken)
-                    .ConfigureAwait(false);
+                ThrowUnlessAdmitted(await m_owner.RelocateFederationProxyAsync(
+                    CreateRequest(endpointUrl), cancellationToken).ConfigureAwait(false));
             }
             finally
             {
@@ -169,7 +166,7 @@ namespace Opc.Ua.XRegistry.Server
 
         private async ValueTask DeleteProxyAsync(CancellationToken cancellationToken)
         {
-            m_proxy = null;
+            m_proxyAdmitted = false;
             await base.DeleteAddressSpaceAsync(cancellationToken).ConfigureAwait(false);
         }
 
@@ -177,74 +174,45 @@ namespace Opc.Ua.XRegistry.Server
             CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (m_publishProxy)
-            {
-                if (string.IsNullOrEmpty(Context.ServerUris.GetString(0)))
-                {
-                    throw new ServiceResultException(
-                        StatusCodes.BadServerUriInvalid, "The local ServerArray has no application identity.");
-                }
-                await m_provider!.VerifyLogicalResourceAsync(
-                    m_target!, m_remoteEndpointUrl, cancellationToken).ConfigureAwait(false);
-                cancellationToken.ThrowIfCancellationRequested();
-                Context.ServerUris.GetIndexOrAppend(m_target!.ServerUri);
-            }
-
             if (!m_publishProxy)
             {
                 return;
             }
-
-            ushort ns = (ushort)Context.NamespaceUris.GetIndex(m_namespaceUri);
-
-            ResourceState proxy = SystemContext.CreateInstanceOfResourceType(
-                parent: null!, new QualifiedName(m_proxyBrowseName, ns));
-            proxy.NodeId = new NodeId(XRegistryWellKnown.FederationProxyObject, ns);
-            proxy.DisplayName = new LocalizedText(m_proxyBrowseName);
-            proxy.AddExternalReference(SystemContext)
-                .AddOriginRegistry(SystemContext)
-                .AddResourceUrl(SystemContext)
-                .AddXid(SystemContext)
-                .AddFormat(SystemContext)
-                .AddEpoch(SystemContext)
-                .AddVersionId(SystemContext);
-
-            proxy.ExternalReference!.Value = GetExternalReference();
-            proxy.ExternalReference.ValueSource = VariableValueSource.Callback(ReadExternalReference, null);
-            proxy.OriginRegistry!.Value = m_target!.OriginRegistry;
-            proxy.OriginRegistry.AccessLevel = AccessLevels.CurrentRead;
-            proxy.OriginRegistry.UserAccessLevel = AccessLevels.CurrentRead;
-            proxy.ResourceUrl!.Value = m_remoteEndpointUrl;
-            proxy.ResourceId!.Value = m_proxyResourceId;
-            proxy.VersionId!.Value = m_proxyVersionId;
-            proxy.Xid!.Value =
-                $"/{m_groupsAttributeName}/{m_proxyGroupId}/" +
-                $"{m_resourcesAttributeName}/{m_proxyResourceId}/versions/{m_proxyVersionId}";
-            proxy.Format!.Value = m_federatedFormat;
-            proxy.Epoch!.Value = 1;
-
-            await AddressSpace.AddNodeAsync(proxy, cancellationToken)
-                .ConfigureAwait(false);
-            m_proxy = proxy;
-        }
-
-        private ExpandedNodeId GetExternalReference()
-        {
-            int index = Context.ServerUris.GetIndex(m_target!.ServerUri);
-            if (index < 0)
+            IXRegistryFederationProxyOwner owner = m_owner ??
+                throw new ServiceResultException(
+                    StatusCodes.BadNotSupported,
+                    "Federation proxy publication requires a configured Registry owner.");
+            if (string.IsNullOrEmpty(Context.ServerUris.GetString(0)))
             {
                 throw new ServiceResultException(
-                    StatusCodes.BadServerUriInvalid, "The trusted federation application is absent from ServerArray.");
+                    StatusCodes.BadServerUriInvalid, "The local ServerArray has no application identity.");
             }
-            return m_target.ResourceNodeId.WithServerIndex((uint)index);
+            await m_provider!.VerifyLogicalResourceAsync(
+                m_target!, m_remoteEndpointUrl, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            Context.ServerUris.GetIndexOrAppend(m_target!.ServerUri);
+
+            XRegistryProxyAdmissionResult result = await owner.AdmitFederationProxyAsync(
+                CreateRequest(m_remoteEndpointUrl), cancellationToken).ConfigureAwait(false);
+            ThrowUnlessAdmitted(result);
+            m_proxyAdmitted = true;
         }
 
-        private ServiceResult ReadExternalReference(NodeCallbackContext context, BaseVariableState node, ref Variant value)
+        private XRegistryProxyAdmissionRequest CreateRequest(string endpointUrl)
         {
-            value = new Variant(GetExternalReference());
-            return ServiceResult.Good;
+            return new XRegistryProxyAdmissionRequest(
+                m_target!, endpointUrl, m_proxyGroupId, m_proxyResourceId, m_federatedFormat);
         }
 
+        private static void ThrowUnlessAdmitted(XRegistryProxyAdmissionResult result)
+        {
+            if (result.Status != XRegistryProxyAdmissionStatus.Admitted)
+            {
+                throw new ServiceResultException(
+                    StatusCode.IsBad(result.StatusCode) ? result.StatusCode : StatusCodes.BadInvalidState,
+                    $"The Registry owner did not admit the federation proxy ({result.Status}).");
+            }
+        }
         private static string[] GetNamespaceUris(XRegistryServerOptions? options)
         {
             string registryNamespace = options?.RegistryNamespaceUri ?? XRegistryWellKnown.XRegistryNamespaceUri;
@@ -259,13 +227,10 @@ namespace Opc.Ua.XRegistry.Server
         private readonly string m_remoteEndpointUrl;
         private readonly XRegistryFederationTarget? m_target;
         private readonly IXRegistryFederationProvider? m_provider;
+        private readonly IXRegistryFederationProxyOwner? m_owner;
         private readonly SemaphoreSlim m_operationGate = new(1, 1);
-        private ResourceState? m_proxy;
-        private readonly string m_proxyBrowseName;
-        private readonly string m_groupsAttributeName;
-        private readonly string m_resourcesAttributeName;
+        private bool m_proxyAdmitted;
         private readonly string m_proxyGroupId;
         private readonly string m_proxyResourceId;
-        private readonly string m_proxyVersionId;
     }
 }

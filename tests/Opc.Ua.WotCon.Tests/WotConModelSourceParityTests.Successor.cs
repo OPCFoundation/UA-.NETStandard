@@ -22,14 +22,12 @@ namespace Opc.Ua.WotCon.Tests
         /// </summary>
         /// <param name="fileName">The file name used by this test case.</param>
         /// <param name="digest">The expected digest of the input file.</param>
-        [TestCase(RegistryNodeSet, "4440d08f46039108a3c8a67bdd22727f189f7c1a28b7473100c4be28249ee660")]
-        [TestCase(ConnectivityNodeSet, "5013519a6cb0b047459f23aaf95fbf4ca3ac2d2d8e9351ba50c853b94b5ed2cc")]
-        [TestCase(ConnectivityCsv, "66603011dbb48b0be6b160ed423a98a6eeb5aa57ed690a9f6529a34f52cbd2b1")]
+        [TestCase(RegistryNodeSet, "f018ddd40337b9d2ffeaa35adf743d954f2d83c0e615acddac76d22a0194686d")]
+        [TestCase(ConnectivityNodeSet, "3247e55743ed3bdf68cdc84ccdb898d38278feb0246ba6f8fb0a9acb8c184ddc")]
+        [TestCase(ConnectivityCsv, "b469edf2ef58a9a0393c0d4cb77ebe332fb583519b09bf341ba6674ce1f82128")]
         public void TheSuccessorInputsMatchTheReviewedGeneratedArtifacts(string fileName, string digest)
         {
-            string text = System.IO.File.ReadAllText(FindModel(fileName))
-                .Replace("\r\n", "\n", StringComparison.Ordinal);
-            ByteString hash = WotContentDigest.Compute(System.Text.Encoding.UTF8.GetBytes(text));
+            ByteString hash = WotContentDigest.Compute(System.IO.File.ReadAllBytes(FindModel(fileName)));
             Assert.That(WotContentDigest.ToHex(hash), Is.EqualTo(digest));
         }
 
@@ -50,19 +48,19 @@ namespace Opc.Ua.WotCon.Tests
         }
 
         /// <summary>
-        /// Verifies that the successor core dependency matches the pinned legacy input.
+        /// Verifies that the successor core dependency matches the RC input.
         /// </summary>
         /// <param name="fileName">The file name used by this test case.</param>
         /// <param name="modelUri">The model URI used by this test case.</param>
         [TestCase(RegistryNodeSet, RegistryNamespace)]
         [TestCase(ConnectivityNodeSet, ConnectivityNamespace)]
-        public void TheSuccessorCoreDependencyMatchesThePinnedLegacyInput(string fileName, string modelUri)
+        public void TheSuccessorCoreDependencyMatchesThePinnedRc(string fileName, string modelUri)
         {
             XElement core = ReadModel(fileName, modelUri).Elements(UaNodeSet + "RequiredModel")
                 .Single(model => model.Attribute("ModelUri")?.Value == Ua.Namespaces.OpcUa);
 
-            Assert.That(core.Attribute("Version")?.Value, Is.EqualTo("1.05.04"));
-            Assert.That(core.Attribute("PublicationDate")?.Value, Is.EqualTo("2025-01-08T00:00:00Z"));
+            Assert.That(core.Attribute("Version")?.Value, Is.EqualTo("1.05.06"));
+            Assert.That(core.Attribute("PublicationDate")?.Value, Is.EqualTo("2025-11-08T00:00:00Z"));
         }
 
         /// <summary>
@@ -71,13 +69,13 @@ namespace Opc.Ua.WotCon.Tests
         /// <param name="nodeId">The node ID used by this test case.</param>
         /// <param name="browseName">The browse name used by this test case.</param>
         /// <param name="nodeClass">The node class used by this test case.</param>
-        [TestCase("ns=2;i=64609", "1:<Version>", "UAObject")]
-        [TestCase("ns=2;i=64610", "1:Versions", "UAObject")]
-        [TestCase("ns=2;i=64611", "1:<Version>", "UAObject")]
-        [TestCase("ns=2;i=64612", "1:Versions", "UAObject")]
-        [TestCase("ns=2;i=64053", "2:WoTProjectionGroupType", "UAObjectType")]
-        [TestCase("ns=2;i=64661", "2:ProjectionRoot", "UAVariable")]
-        [TestCase("ns=2;i=64662", "2:ProjectionMembershipDigest", "UAVariable")]
+        [TestCase("ns=2;i=320", "1:<Version>", "UAObject")]
+        [TestCase("ns=2;i=321", "1:Versions", "UAObject")]
+        [TestCase("ns=2;i=322", "1:<Version>", "UAObject")]
+        [TestCase("ns=2;i=323", "1:Versions", "UAObject")]
+        [TestCase("ns=2;i=208", "2:WoTProjectionGroupType", "UAObjectType")]
+        [TestCase("ns=2;i=372", "2:ProjectionRoot", "UAVariable")]
+        [TestCase("ns=2;i=373", "2:ProjectionMembershipDigest", "UAVariable")]
         public void SuccessorDeclarationsRetainTheirAssignedIdentityAndQualifiedName(
             string nodeId, string browseName, string nodeClass)
         {
@@ -99,13 +97,13 @@ namespace Opc.Ua.WotCon.Tests
             Assert.That((int)WoTDocumentKindEnum.All, Is.EqualTo(2));
             Assert.That((int)WoTEventIdentityModeEnum.LocalReEmission, Is.Zero);
             Assert.That((int)WoTEventIdentityModeEnum.TransparentForwarding, Is.EqualTo(1));
-            Assert.That(ObjectTypes.WoTEventBindingType, Is.EqualTo(64052u));
-            Assert.That(ObjectTypes.WoTProjectionGroupType, Is.EqualTo(64053u));
-            Assert.That(Methods.WoTRegistryType_CreateDocumentGroup, Is.EqualTo(64613u));
-            Assert.That(Methods.WoTRegistryType_GetOrCreateDocumentGroup, Is.EqualTo(64616u));
-            Assert.That(Methods.WoTEventBindingType_GetEventProvenance, Is.EqualTo(64656u));
-            Assert.That(Variables.WoTProjectionGroupType_ProjectionRoot, Is.EqualTo(64661u));
-            Assert.That(Variables.WoTDocumentType_ProjectionMembershipDigest, Is.EqualTo(64662u));
+            Assert.That(ObjectTypes.WoTEventBindingType, Is.EqualTo(207u));
+            Assert.That(ObjectTypes.WoTProjectionGroupType, Is.EqualTo(208u));
+            Assert.That(Methods.WoTRegistryType_CreateDocumentGroup, Is.EqualTo(324u));
+            Assert.That(Methods.WoTRegistryType_GetOrCreateDocumentGroup, Is.EqualTo(327u));
+            Assert.That(Methods.WoTEventBindingType_GetEventProvenance, Is.EqualTo(367u));
+            Assert.That(Variables.WoTProjectionGroupType_ProjectionRoot, Is.EqualTo(372u));
+            Assert.That(Variables.WoTDocumentType_ProjectionMembershipDigest, Is.EqualTo(373u));
         }
 
         /// <summary>
@@ -114,10 +112,10 @@ namespace Opc.Ua.WotCon.Tests
         [Test]
         public void CanonicalCapabilitiesRetainOptionalPresenceInNativeEncoding()
         {
-            var value = new RegistryCapabilitiesSnapshotDataType
+            var value = new CapabilitiesSnapshotDataType
             {
-                EncodingMask = (uint)(RegistryCapabilitiesSnapshotDataTypeFields.Pagination |
-                    RegistryCapabilitiesSnapshotDataTypeFields.Flags),
+                EncodingMask = (uint)(CapabilitiesSnapshotDataTypeFields.Pagination |
+                    CapabilitiesSnapshotDataTypeFields.Flags),
                 Pagination = false,
                 Flags = ["pagination"]
             };
@@ -129,16 +127,16 @@ namespace Opc.Ua.WotCon.Tests
                 bytes = encoder.CloseAndReturnBuffer()!;
             }
             using var decoder = new BinaryDecoder(bytes, context);
-            var decoded = new RegistryCapabilitiesSnapshotDataType();
+            var decoded = new CapabilitiesSnapshotDataType();
             decoded.Decode(decoder);
 
-            Assert.That(decoded.TypeId, Is.EqualTo(new ExpandedNodeId(63029, RegistryNamespace)));
-            Assert.That(decoded.BinaryEncodingId, Is.EqualTo(new ExpandedNodeId(63598, RegistryNamespace)));
+            Assert.That(decoded.TypeId, Is.EqualTo(new ExpandedNodeId(128, RegistryNamespace)));
+            Assert.That(decoded.BinaryEncodingId, Is.EqualTo(new ExpandedNodeId(129, RegistryNamespace)));
             Assert.That(decoded.XmlEncodingId.IsNull, Is.True);
             Assert.That(decoded.EncodingMask, Is.EqualTo(value.EncodingMask));
             Assert.That(decoded.Pagination, Is.False);
             Assert.That(decoded.Flags, Is.EqualTo(value.Flags));
-            Assert.That(decoded.EncodingMask & (uint)RegistryCapabilitiesSnapshotDataTypeFields.ShortSelf, Is.Zero);
+            Assert.That(decoded.EncodingMask & (uint)CapabilitiesSnapshotDataTypeFields.ShortSelf, Is.Zero);
         }
 
         /// <summary>
@@ -170,8 +168,8 @@ namespace Opc.Ua.WotCon.Tests
             var decoded = new WoTEventOriginDataType();
             decoded.Decode(decoder);
 
-            Assert.That(decoded.TypeId, Is.EqualTo(new ExpandedNodeId(64051, ConnectivityNamespace)));
-            Assert.That(decoded.BinaryEncodingId, Is.EqualTo(new ExpandedNodeId(64648, ConnectivityNamespace)));
+            Assert.That(decoded.TypeId, Is.EqualTo(new ExpandedNodeId(206, ConnectivityNamespace)));
+            Assert.That(decoded.BinaryEncodingId, Is.EqualTo(new ExpandedNodeId(359, ConnectivityNamespace)));
             Assert.That(decoded.XmlEncodingId.IsNull, Is.True);
             Assert.That(decoded.EncodingMask, Is.EqualTo(value.EncodingMask));
             Assert.That(decoded.IdentityMode, Is.EqualTo(WoTEventIdentityModeEnum.TransparentForwarding));
@@ -192,8 +190,8 @@ namespace Opc.Ua.WotCon.Tests
         /// <param name="inputTypes">The input types used by this test case.</param>
         /// <param name="outputNames">The output names used by this test case.</param>
         /// <param name="outputTypes">The output types used by this test case.</param>
-        [TestCase("createGroup", "Kind,CatalogUri", "64020,23751", "GroupNodeId,AssignedGroupId", "17,12")]
-        [TestCase("getGroup", "Kind,CatalogUri", "64020,23751", "GroupNodeId,AssignedGroupId,Created", "17,12,1")]
+        [TestCase("createGroup", "Kind,CatalogUri", "wot:187,23751", "GroupNodeId,AssignedGroupId", "17,12")]
+        [TestCase("getGroup", "Kind,CatalogUri", "wot:187,23751", "GroupNodeId,AssignedGroupId,Created", "17,12,1")]
         [TestCase("createTd", "ThingId,VersionId,RequestFileOpen", "23751,12,1",
             "LogicalResourceNodeId,VersionNodeId,AssignedResourceId,AssignedVersionId,FileHandle", "17,17,12,12,7")]
         [TestCase("createTm", "ModelId,VersionId,RequestFileOpen", "23751,12,1",
@@ -206,7 +204,7 @@ namespace Opc.Ua.WotCon.Tests
             "LogicalResourceNodeId,VersionNodeId,AssignedResourceId,AssignedVersionId,FileHandle," +
             "CreatedResource,CreatedVersion",
             "17,17,12,12,7,1,1")]
-        [TestCase("provenance", "EventId", "15", "Origin", "64051")]
+        [TestCase("provenance", "EventId", "15", "Origin", "wot:206")]
         public void GeneratedSuccessorMethodStatesRetainEveryOrderedNativeArgument(
             string name, string inputNames, string inputTypes, string outputNames, string outputTypes)
         {
@@ -245,21 +243,21 @@ namespace Opc.Ua.WotCon.Tests
             WoTProjectionGroupState group = context.CreateInstanceOfWoTProjectionGroupType();
             WoTEventBindingState binding = context.CreateInstanceOfWoTEventBindingType();
 
-            Assert.That(group.TypeDefinitionId, Is.EqualTo(new NodeId(64053, ns)));
+            Assert.That(group.TypeDefinitionId, Is.EqualTo(new NodeId(208, ns)));
             Assert.That(group.ProjectionRoot, Is.Not.Null);
             Assert.That(group.ProjectionRoot!.DataType, Is.EqualTo(Ua.DataTypeIds.NodeId));
             Assert.That(group.ProjectionRoot.ValueRank, Is.EqualTo(ValueRanks.Scalar));
             Assert.That(group.ProjectionRoot.AccessLevel, Is.EqualTo(AccessLevels.CurrentRead));
             Assert.That(group.ProjectionRoot.ModellingRuleId.IsNull, Is.True,
                 "An instantiated child does not retain the declaration-only modelling rule.");
-            Assert.That(binding.TypeDefinitionId, Is.EqualTo(new NodeId(64052, ns)));
-            Assert.That(binding.IdentityMode!.DataType, Is.EqualTo(new NodeId(64050, ns)));
+            Assert.That(binding.TypeDefinitionId, Is.EqualTo(new NodeId(207, ns)));
+            Assert.That(binding.IdentityMode!.DataType, Is.EqualTo(new NodeId(205, ns)));
             Assert.That(binding.Availability!.DataType, Is.EqualTo(Ua.DataTypeIds.StatusCode));
             Assert.That(binding.SourceServerUri, Is.Null);
             Assert.That(binding.GetEventProvenance, Is.Not.Null);
             AssertSignature(binding.GetEventProvenance!.InputArguments!.Value, "EventId", "15", context.NamespaceUris);
             AssertSignature(
-                binding.GetEventProvenance.OutputArguments!.Value, "Origin", "64051", context.NamespaceUris);
+                binding.GetEventProvenance.OutputArguments!.Value, "Origin", "wot:206", context.NamespaceUris);
         }
 
         private static void AssertSignature(
@@ -270,9 +268,12 @@ namespace Opc.Ua.WotCon.Tests
             Assert.That(arguments.Count, Is.EqualTo(expectedNames.Length));
             for (int index = 0; index < arguments.Count; index++)
             {
-                uint id = uint.Parse(expectedTypes[index], CultureInfo.InvariantCulture);
-                var dataType = new NodeId(
-                    id, id >= 64000 ? namespaces.GetIndexOrAppend(ConnectivityNamespace) : (ushort)0);
+                string expectedType = expectedTypes[index];
+                const string wotPrefix = "wot:";
+                bool isWot = expectedType.StartsWith(wotPrefix, StringComparison.Ordinal);
+                uint id = uint.Parse(
+                    isWot ? expectedType[wotPrefix.Length..] : expectedType, CultureInfo.InvariantCulture);
+                var dataType = new NodeId(id, isWot ? namespaces.GetIndexOrAppend(ConnectivityNamespace) : (ushort)0);
                 Assert.That(arguments[index].Name, Is.EqualTo(expectedNames[index]));
                 Assert.That(arguments[index].DataType, Is.EqualTo(dataType));
                 Assert.That(arguments[index].ValueRank, Is.EqualTo(ValueRanks.Scalar));
