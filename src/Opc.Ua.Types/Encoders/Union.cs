@@ -12,7 +12,7 @@ namespace Opc.Ua.Encoders
     /// <summary>
     /// Implements a union complex type.
     /// </summary>
-    public class Union : Structure
+    public class Union : Structure, IVisitableEncodeable
     {
         /// <summary>
         /// Initializes the object with default values.
@@ -76,6 +76,34 @@ namespace Opc.Ua.Encoders
             // Only the selected field of a value is created: the peer chooses
             // the number of fields, and a value takes a few bytes on the wire.
             return new Union(this, default(TypeInstance));
+        }
+
+        /// <inheritdoc/>
+        void IVisitableEncodeable.VisitFields(IEncodeableVisitor visitor)
+        {
+            if (visitor == null)
+            {
+                throw new ArgumentNullException(nameof(visitor));
+            }
+            if (SwitchField == 0)
+            {
+                return;
+            }
+            if (SwitchField > (uint)FieldCount)
+            {
+                throw new ServiceResultException(StatusCodes.BadEncodingError, "Invalid union selector.");
+            }
+            Field field = GetField((int)SwitchField - 1);
+            Variant value = field.Value;
+            if (value.TypeInfo.BuiltInType is BuiltInType.Variant or BuiltInType.ExtensionObject
+                or BuiltInType.DataValue)
+            {
+                Variant replacement = visitor.VisitVariant(field.Name!, value);
+                if (visitor is not IEncodeableInspection { InspectOnly: true })
+                {
+                    field.Value = replacement;
+                }
+            }
         }
 
         /// <inheritdoc/>

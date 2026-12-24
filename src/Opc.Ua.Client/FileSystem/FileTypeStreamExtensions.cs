@@ -76,6 +76,13 @@ namespace Opc.Ua.Client
                 {
                     throw new ServiceResultException(StatusCodes.BadDecodingError, "Open did not return a handle.");
                 }
+                if (StatusCode.IsNotGood(result.StatusCode) || result.OutputArguments.Count != 1)
+                {
+                    await file.CloseAfterFailureAsync(handle, closeId).ConfigureAwait(false);
+                    throw new ServiceResultException(StatusCode.IsNotGood(result.StatusCode)
+                        ? result.StatusCode : StatusCodes.BadDecodingError,
+                        "Open did not return one confirmed handle.");
+                }
                 return handle;
             }
             catch (ComplexTypeDeliveryException ex) when (ex.TryGetCallResult(out CallMethodResult? result))

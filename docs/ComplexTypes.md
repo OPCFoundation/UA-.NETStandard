@@ -528,10 +528,10 @@ meaning at the destination. Resolve the value at the source and explicitly map t
 the typed value. When a Web API response introduces a URI inside a captured JSON body, resolving it registers
 the URI in the source session's tables, not just in a private type cache.
 
-Compact JSON can omit every field of a structure whose fields have default values. If the type is registered
-in the application factory or the session's published private cache,
-Explicit retains even a JSON object containing only `UaTypeId`, so `ResolveAsync` can construct the default
-instance. An unknown type ID without fields remains a bodyless `ExtensionObject`, as with eager decoding.
+Compact JSON can omit every field of a structure whose fields have default values. An object containing
+only `UaTypeId` is therefore ambiguous. Both lazy modes retain it even on a cold cache. Materialized
+resolves it before delivery; Explicit can forward it unchanged. If no definition is available, resolution
+fails rather than silently discarding a possible default instance. Eager decoding is unchanged.
 
 ### Failure, buffering and limits
 
@@ -614,16 +614,16 @@ reuse a session. CPU is process time; bytes are managed allocations, not retaine
 
 | Delivery | Fresh CPU (ms) | Fresh bytes | Warm CPU (us) | Warm bytes |
 |---|---:|---:|---:|---:|
-| Full on master | 14.68 | 3,972,499 | 66.73 | 1,904 |
-| Full with this change | 14.89 | 3,988,714 | 65.66 | 1,912 |
-| Materialized | 7.63 | 692,005 | 69.84 | 4,670 |
-| Explicit, receive without resolving | 5.34 | 281,684 | 65.44 | 2,192 |
-| Explicit, resolve every read | 7.32 | 692,152 | 70.92 | 4,695 |
+| Full on master | 14.69 | 3,974,243 | 63.84 | 1,904 |
+| Full with this change | 14.84 | 3,975,469 | 58.67 | 1,912 |
+| Materialized | 6.91 | 687,372 | 66.07 | 4,672 |
+| Explicit, receive without resolving | 5.45 | 281,708 | 63.67 | 2,192 |
+| Explicit, resolve every read | 7.06 | 686,895 | 64.29 | 4,696 |
 
 Materialized allocated 83% less on the first cycle, but about 2.5 times as much per warm read as
 full loading. For this one value the allocation advantage disappears after roughly 1,190 more typed
 reads. Receiving the encoded payload without resolving it cut first-cycle allocations by 93% relative
-to full loading. The median warm working set was 87-91 MiB across modes, so the allocation
+to full loading. The median warm working set was 87-90 MiB across modes, so the allocation
 reduction did not translate into a comparable reduction in resident memory. Timing varied between
 rounds. Use the workload and your expected session lifetime to decide which mode to deploy.
 

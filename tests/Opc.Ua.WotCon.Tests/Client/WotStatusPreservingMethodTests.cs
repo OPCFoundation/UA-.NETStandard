@@ -49,6 +49,23 @@ namespace Opc.Ua.WotCon.Tests.Client
             m_document = new ThingDescriptionFileTypeClient(m_session.Object, m_versionId, telemetry);
         }
 
+        [Test]
+        public async Task RefreshRejectsExplicitSessionBeforeDispatchAsync()
+        {
+            var session = new Mock<ISession>();
+            session.As<IApplicationValueDelivery>().SetupGet(s => s.TypedOutputSession).Returns((ISessionClient?)null);
+            session.SetupGet(s => s.MessageContext).Returns(m_context);
+            session.SetupGet(s => s.NamespaceUris).Returns(m_context.NamespaceUris);
+            var registry = new WotRegistryClient(session.Object, m_registryId, m_context.Telemetry);
+            await Assert.ThatAsync(
+                () => registry.RefreshAsync([], new WoTRefreshOptionsDataType()).AsTask(),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported))
+                .ConfigureAwait(false);
+            session.Verify(s => s.CallAsync(It.IsAny<RequestHeader>(), It.IsAny<ArrayOf<CallMethodRequest>>(),
+                It.IsAny<CancellationToken>()), Times.Never);
+        }
+
         [TestCaseSource(nameof(s_nonBadStatuses))]
         public async Task RefreshAsyncPreservesMethodStatusAndPartialOutcomesAsync(StatusCode methodStatus)
         {

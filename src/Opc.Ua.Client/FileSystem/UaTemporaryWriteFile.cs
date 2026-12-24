@@ -3,6 +3,7 @@
 
 using System;
 using System.IO;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -76,6 +77,7 @@ namespace Opc.Ua.Client.FileSystem
         {
             if (m_terminated)
             {
+                m_commitError?.Throw();
                 return m_completionStateMachine;
             }
             await m_lock.WaitAsync(ct).ConfigureAwait(false);
@@ -83,6 +85,7 @@ namespace Opc.Ua.Client.FileSystem
             {
                 if (m_terminated)
                 {
+                    m_commitError?.Throw();
                     return m_completionStateMachine;
                 }
                 // Mark the file terminated only once the server accepted the
@@ -96,9 +99,10 @@ namespace Opc.Ua.Client.FileSystem
                 }
                 catch (ComplexTypeDeliveryException ex) when (ex.TryGetCallResult(out CallMethodResult? result))
                 {
-                    if (result.OutputArguments.Count > 0)
+                    if (result.OutputArguments.Count == 0 ||
+                        !result.OutputArguments[0].TryGetValue(out m_completionStateMachine))
                     {
-                        result.OutputArguments[0].TryGetValue(out m_completionStateMachine);
+                        m_commitError = ExceptionDispatchInfo.Capture(ex);
                     }
                     await TerminateAsync().ConfigureAwait(false);
                     throw;
@@ -220,7 +224,8 @@ namespace Opc.Ua.Client.FileSystem
         private readonly SemaphoreSlim m_lock = new(1, 1);
 #pragma warning restore CA2213
         private NodeId m_completionStateMachine = NodeId.Null;
-        private bool m_terminated;
+        private ExceptionDispatchInfo? m_commitError;
+        private volatile bool m_terminated;
 
         private sealed class NonClosingStreamWrapper : Stream
         {

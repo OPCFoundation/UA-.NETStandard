@@ -59,6 +59,26 @@ namespace Opc.Ua.Client.Tests.FileSystem
         }
 
         [Test]
+        public async Task MissingCompletionIdCannotBecomeASuccessfulSecondCommitAsync()
+        {
+            using var harness = TempTransferHarness.Create();
+            UaTemporaryWriteFile temp = await harness.GenerateForWriteAsync().ConfigureAwait(false);
+            harness.FailDeliveryFor = Methods.TemporaryFileTransferType_CloseAndCommit;
+            harness.MissingCompletion = true;
+            await using (temp.ConfigureAwait(false))
+            {
+                ComplexTypeDeliveryException? first = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                    async () => await temp.CommitAsync().ConfigureAwait(false)).ConfigureAwait(false);
+                ComplexTypeDeliveryException? second = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                    async () => await temp.CommitAsync().ConfigureAwait(false)).ConfigureAwait(false);
+                Assert.That(second, Is.SameAs(first));
+                Assert.That(temp.Stream.CanWrite, Is.False);
+            }
+            Assert.That(harness.CloseAndCommitCount, Is.EqualTo(1));
+            Assert.That(harness.CloseCount, Is.Zero);
+        }
+
+        [Test]
         public async Task GenerationHeaderFailureClosesTheUnreturnedHandleAsync(
             [Values] bool read, [Values] bool uncertain)
         {
@@ -284,6 +304,7 @@ namespace Opc.Ua.Client.Tests.FileSystem
             public uint? FailDeliveryFor { get; set; }
             public StatusCode FailedDeliveryStatus { get; set; } = StatusCodes.Good;
             public StatusCode CloseStatus { get; set; } = StatusCodes.Good;
+            public bool MissingCompletion { get; set; }
 
             public static TempTransferHarness Create()
             {
@@ -391,7 +412,7 @@ namespace Opc.Ua.Client.Tests.FileSystem
                 m_handlers[Methods.TemporaryFileTransferType_CloseAndCommit] = _ =>
                 {
                     CloseAndCommitCount++;
-                    return [new Variant(new NodeId(99)), new Variant(42)];
+                    return MissingCompletion ? [] : [new Variant(new NodeId(99)), new Variant(42)];
                 };
             }
         }

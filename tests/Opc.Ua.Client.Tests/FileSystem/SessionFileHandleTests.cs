@@ -378,13 +378,18 @@ namespace Opc.Ua.Client.Tests.FileSystem
         /// <summary>
         /// A malformed successful commit is known to be committed and is not followed by an unsafe Close.
         /// </summary>
-        [Test]
-        public async Task MalformedCompletedCommitDoesNotCloseConsumedHandle()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task MalformedCompletedCommitDoesNotCloseConsumedHandle(bool extra)
         {
             await using var fixture = new SessionRequestContextTestContext();
             Script(fixture, overrideResult: (method, _) =>
                 method.MethodId == MethodIds.TemporaryFileTransferType_CloseAndCommit
-                    ? new CallMethodResult { StatusCode = StatusCodes.Good, OutputArguments = [] } : null);
+                    ? new CallMethodResult
+                    {
+                        StatusCode = StatusCodes.Good,
+                        OutputArguments = extra ? [Variant.From(new NodeId(42)), Variant.From(1)] : []
+                    } : null);
             await using SessionRequestContext context =
                 await SessionRequestContext.CaptureAsync(fixture.ManagedSession).ConfigureAwait(false);
             var transfer = new TemporaryFileTransferClient(context.Session, s_transfer);

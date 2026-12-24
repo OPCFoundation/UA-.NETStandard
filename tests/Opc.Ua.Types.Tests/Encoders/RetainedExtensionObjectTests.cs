@@ -232,7 +232,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         [TestCase(EncodingType.Binary)]
         [TestCase(EncodingType.Json)]
         [TestCase(EncodingType.Xml)]
-        public void NullAndBodylessValuesDoNotAcquireAResolvableBody(EncodingType encoding)
+        public void NullAndBodylessValuesPreserveTheirWireIdentity(EncodingType encoding)
         {
             ServiceMessageContext context = CreateContext();
             context.ExtensionObjectCapturePolicy = new Policy();
@@ -245,15 +245,21 @@ namespace Opc.Ua.Types.Tests.Encoders
             using IDecoder decoder = Open(encoding, context, wire, false);
             Assert.That(decoder.ReadExtensionObject("Empty").IsNull, Is.True);
             ExtensionObject actual = decoder.ReadExtensionObject("Id");
+            if (encoding == EncodingType.Json)
+            {
+                Assert.That(actual.TypeId, Is.EqualTo(bodyless.TypeId));
+                Assert.That(actual.TryGetAsJson(out _), Is.True);
+                return;
+            }
             Assert.That(actual, Is.EqualTo(bodyless));
             Assert.That(actual.CapturePolicy, Is.Null);
         }
 
         /// <summary>
-        /// The same compact envelope represents a default instance only when its type is registered.
+        /// A cold cache must not discard a compact default instance before its type can be registered.
         /// </summary>
         [Test]
-        public void CompactJsonRetainsDefaultInstanceOnlyForRegisteredType()
+        public void CompactJsonRetainsDefaultInstanceBeforeDiscovery()
         {
             ServiceMessageContext known = CreateContext();
             ServiceMessageContext unknown = ServiceMessageContext.CreateEmpty(known.Telemetry);
@@ -272,13 +278,7 @@ namespace Opc.Ua.Types.Tests.Encoders
             Assert.That(instance.IsEqual(decoded), Is.True);
 
             using var unregistered = new JsonDecoder(wire, unknown);
-            ExtensionObject bodyless = unregistered.ReadExtensionObject("F");
-            Assert.That(bodyless, Is.EqualTo(new ExtensionObject(instance.TypeId)));
-            Assert.That(bodyless.CapturePolicy, Is.Null);
-
-            policy.PrivateType = instance.TypeId;
-            using var cached = new JsonDecoder(wire, unknown);
-            ExtensionObject captured = cached.ReadExtensionObject("F");
+            ExtensionObject captured = unregistered.ReadExtensionObject("F");
             Assert.That(captured.TryGetAsJson(out _), Is.True);
             Assert.That(captured.TryDecodeRetained(known, out IEncodeable? value), Is.True);
             Assert.That(instance.IsEqual(value), Is.True);
@@ -475,7 +475,6 @@ namespace Opc.Ua.Types.Tests.Encoders
 
         private sealed class Policy : IExtensionObjectCapturePolicy
         {
-            public ExpandedNodeId PrivateType { get; set; }
             public bool VariantsOnly { get; init; }
             public Policy? Selected { get; init; }
             public bool RejectWrites { get; set; }
@@ -483,8 +482,6 @@ namespace Opc.Ua.Types.Tests.Encoders
             public string? LastField { get; private set; }
             public ExpandedNodeId WrittenId { get; private set; }
             public ExtensionObjectEncoding WrittenEncoding { get; private set; }
-
-            public bool IsRegistered(ExpandedNodeId typeId) => typeId == PrivateType;
 
             public bool TrySelect(
                 IServiceMessageContext context,

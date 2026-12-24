@@ -95,7 +95,7 @@ namespace Opc.Ua.Client.FileSystem
             NodeId stateMachine = NodeId.Null;
             if (StatusCode.IsGood(result.StatusCode))
             {
-                if (result.OutputArguments.Count == 0 ||
+                if (result.OutputArguments.Count != 1 ||
                     !result.OutputArguments[0].TryGetValue(out stateMachine))
                 {
                     throw new ServiceResultException(

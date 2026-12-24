@@ -2109,13 +2109,8 @@ namespace Opc.Ua
                     return ExtensionObject.FromCapture(new XmlDecoder.ExtensionObjectCapture(
                         typeId, xml, policy, this, NestingLevel, m_namespaceMappings, m_serverMappings));
                 case 0 or 3:
-                    // Compact JSON omits default fields. As in eager decoding, only an
-                    // unknown type can be treated as bodyless without losing an instance.
-                    if (IsBodylessExtensionObject(element) && !Context.Factory.ContainsEncodeableType(typeId) &&
-                        !policy.IsRegistered(typeId))
-                    {
-                        return new ExtensionObject(typeId);
-                    }
+                    // A compact default instance can contain only UaTypeId. A cold cache
+                    // cannot distinguish it from a bodyless envelope before discovery.
                     return ExtensionObject.FromCapture(
                         new ExtensionObjectCapture(typeId, element.GetRawText(), policy, this));
                 default:

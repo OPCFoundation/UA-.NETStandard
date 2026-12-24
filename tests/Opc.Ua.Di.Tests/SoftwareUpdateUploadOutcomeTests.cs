@@ -59,6 +59,20 @@ namespace Opc.Ua.Di.Tests
             Assert.That(stream.CanRead, Is.True);
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task UnconfirmedOrMalformedOpenReleasesTheHandleWithoutWritingAsync(bool uncertain)
+        {
+            var fixture = new UploadResponses { UncertainOpen = uncertain, ExtraOpenOutput = !uncertain };
+            using var stream = new MemoryStream(s_payload, writable: false);
+            await Assert.ThatAsync(
+                () => fixture.Client.UploadPackageWithResultAsync(stream).AsTask(),
+                Throws.TypeOf<ServiceResultException>().With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo(uncertain ? StatusCodes.Uncertain : StatusCodes.BadDecodingError)).ConfigureAwait(false);
+            Assert.That(fixture.Methods, Is.EqualTo(s_rejectedOpenMethods));
+            Assert.That(fixture.Payload, Is.Empty);
+        }
+
         [TestCase("empty")]
         [TestCase("type")]
         [TestCase("extra")]
@@ -125,6 +139,7 @@ namespace Opc.Ua.Di.Tests
         }
 
         private static readonly byte[] s_payload = [1, 3, 5, 7, 9];
+        private static readonly string[] s_rejectedOpenMethods = ["GenerateFileForWrite", "Open", "Close"];
         private static readonly string[] s_canceledMethods = ["GenerateFileForWrite", "Open", "Write", "Close"];
 
         private static readonly string[] s_successfulMethods =
@@ -192,7 +207,8 @@ namespace Opc.Ua.Di.Tests
                                     output = [Variant.From(new NodeId("upload", 1)), Variant.From(0u)];
                                     break;
                                 case "Open":
-                                    output = [Variant.From(17u)];
+                                    output = ExtraOpenOutput
+                                        ? [Variant.From(17u), Variant.From(1)] : [Variant.From(17u)];
                                     break;
                                 case "Write":
                                     if (CancelOnWrite is { } cancellation)
@@ -230,7 +246,8 @@ namespace Opc.Ua.Di.Tests
                                     [
                                         new CallMethodResult
                                         {
-                                            StatusCode = StatusCodes.Good,
+                                            StatusCode = method == "Open" && UncertainOpen
+                                                ? StatusCodes.Uncertain : StatusCodes.Good,
                                             OutputArguments = output
                                         }
                                     ]
@@ -249,6 +266,8 @@ namespace Opc.Ua.Di.Tests
             public NodeId CompletionId { get; init; }
             public string? HeaderFailure { get; init; }
             public string? InvalidCommit { get; init; }
+            public bool UncertainOpen { get; init; }
+            public bool ExtraOpenOutput { get; init; }
             public bool TranslationFailure { get; init; }
             public CancellationTokenSource? CancelOnWrite { get; init; }
             public bool CloseWasCanceled { get; private set; }

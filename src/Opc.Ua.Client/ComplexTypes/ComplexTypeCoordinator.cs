@@ -61,14 +61,6 @@ namespace Opc.Ua.Client
         internal ComplexValueOrigin Origin => m_origin;
 
         /// <summary>
-        /// Checks the existing registration image without scheduling any metadata requests.
-        /// </summary>
-        internal bool IsRegistered(ExpandedNodeId typeId)
-        {
-            return IsCurrent && m_cache.IsRegistered(typeId);
-        }
-
-        /// <summary>
         /// Gets a cleanup client that can dispatch only through the generation that received the handle.
         /// </summary>
         internal ISessionClient GetCleanupClient()
