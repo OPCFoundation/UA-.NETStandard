@@ -24,6 +24,38 @@ namespace Opc.Ua.Client.Tests
     [SetUICulture("en-us")]
     public sealed class BrowserTests
     {
+        [Test]
+        public async Task DeliveryFailureAfterBrowseNextDoesNotReleaseTheConsumedPointAgainAsync()
+        {
+            await using SessionMock session = SessionMock.Create();
+            ByteString point = ByteString.From(1, 2, 3);
+            session.Channel.Setup(c => c.SendRequestAsync(It.IsAny<BrowseRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new BrowseResponse
+                {
+                    Results = [new BrowseResult { ContinuationPoint = point }]
+                });
+            var error = new ComplexTypeDeliveryException(new BrowseNextResponse
+            {
+                Results = [new BrowseResult { ContinuationPoint = point }]
+            }, ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError))
+            {
+                CleanupResult = ServiceResult.Good
+            };
+            session.Channel.Setup(c => c.SendRequestAsync(It.IsAny<BrowseNextRequest>(), It.IsAny<CancellationToken>()))
+                .Throws(error);
+            var browser = new Browser(session);
+            await Assert.ThrowsAsync<ComplexTypeDeliveryException>(async () =>
+            {
+                await foreach (BrowseResult page in browser.BrowseStreamAsync(null, null,
+                    [new BrowseDescription { NodeId = ObjectIds.ObjectsFolder }]).ConfigureAwait(false))
+                {
+                    Assert.That(page.ContinuationPoint, Is.EqualTo(point));
+                }
+            }).ConfigureAwait(false);
+            session.Channel.Verify(c => c.SendRequestAsync(It.IsAny<BrowseNextRequest>(),
+                It.IsAny<CancellationToken>()), Times.Once);
+        }
+
         /// <summary>
         /// Streaming discovery must send the configured page bound rather than requesting an unbounded first page.
         /// </summary>

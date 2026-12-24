@@ -185,7 +185,7 @@ namespace Opc.Ua.Client
                 RequestHeader? requestHeader, ArrayOf<uint> subscriptionIds, CancellationToken ct)
             {
                 // The Publish worker needs only the result of orphan cleanup, not application headers.
-                return m_session.NotificationReceiver.DeleteSubscriptionsAsync(requestHeader, subscriptionIds, ct);
+                return m_session.ControlServices.DeleteSubscriptionsAsync(requestHeader, subscriptionIds, ct);
             }
 
             /// <inheritdoc/>

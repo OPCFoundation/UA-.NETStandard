@@ -124,8 +124,7 @@ namespace Opc.Ua.Client.FileSystem
                 generatedResponse = await SendBoundedReadMethodAsync(
                     transfer, sessionId, generateMethod, [generateOptions], ct).ConfigureAwait(false);
             }
-            catch (ComplexTypeDeliveryException ex) when (ex.Response is CallResponse received &&
-                ex.TryGetCompletedCall(out _))
+            catch (ComplexTypeDeliveryException ex) when (ex.Response is CallResponse received)
             {
                 generatedResponse = received;
                 deliveryError = ex;
@@ -190,6 +189,13 @@ namespace Opc.Ua.Client.FileSystem
             using var cleanup = new CancellationTokenSource(s_boundedReadCleanupTimeout);
             try
             {
+                if (deliveryError?.Origin is ComplexValueOrigin origin)
+                {
+                    // The operation may have completed during a recreate with the same public session ID.
+                    ISessionClient pinned = origin.GetOwner().GetCleanupClient();
+                    file = new FileTypeClient(pinned, fileNodeId, telemetry);
+                    sessionId = pinned.SessionId;
+                }
                 await CloseBoundedReadFileAsync(file, sessionId, handle, cleanup.Token)
                     .AsTask().WaitAsync(cleanup.Token).ConfigureAwait(false);
             }

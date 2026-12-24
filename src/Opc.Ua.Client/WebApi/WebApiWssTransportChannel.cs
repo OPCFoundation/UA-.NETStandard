@@ -481,11 +481,16 @@ namespace Opc.Ua.Client.WebApi
                     () => pending.Completion.TrySetCanceled(requestToken));
                 try
                 {
-                    await connection.SendAsync(requestBytes, requestToken).ConfigureAwait(false);
+                    await connection.SendAsync(requestBytes, responseContextFactory, requestToken)
+                        .ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (requestToken.IsCancellationRequested)
                 {
                     pending.Completion.TrySetCanceled(requestToken);
+                }
+                catch (ServiceResultException ex) when (ex.StatusCode == StatusCodes.BadInvalidState)
+                {
+                    throw;
                 }
                 catch (Exception exception) when (
                     exception is ServiceResultException or WebSocketException or IOException or
@@ -696,7 +701,8 @@ namespace Opc.Ua.Client.WebApi
                 }
             }
 
-            public async Task SendAsync(byte[] bytes, CancellationToken ct)
+            public async Task SendAsync(
+                byte[] bytes, IResponseContextFactory? responseContextFactory, CancellationToken ct)
             {
                 if (!TryBeginOperation())
                 {
@@ -707,8 +713,19 @@ namespace Opc.Ua.Client.WebApi
                 {
                     using var sending = CancellationTokenSource.CreateLinkedTokenSource(ct, ShutdownToken);
                     await m_sendLock.WaitAsync(sending.Token).ConfigureAwait(false);
-                    admitted = true;
-                    _ = SendPayloadAsync(bytes);
+                    try
+                    {
+                        responseContextFactory?.ValidateDispatch();
+                        admitted = true;
+                        _ = SendPayloadAsync(bytes);
+                    }
+                    finally
+                    {
+                        if (!admitted)
+                        {
+                            m_sendLock.Release();
+                        }
+                    }
                 }
                 finally
                 {

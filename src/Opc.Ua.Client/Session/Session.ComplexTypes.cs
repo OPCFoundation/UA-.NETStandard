@@ -29,7 +29,7 @@ namespace Opc.Ua.Client
         internal bool RequiresMaterializedNotifications { get; private set; }
 
         // Ordered dispatch, rather than the public service entry point, owns notification conversion.
-        private ISessionClientMethods NotificationReceiver =>
+        private ISessionClientMethods ControlServices =>
             m_serviceAdapter == null ? this : GetBatchClient(GetComplexTypes());
 
         private static ITransportChannel ValidateSessionChannel(
@@ -190,7 +190,7 @@ namespace Opc.Ua.Client
         internal ValueTask<PublishResponse> ReceivePublishAsync(
             RequestHeader? requestHeader, ArrayOf<SubscriptionAcknowledgement> acks, CancellationToken ct)
         {
-            return NotificationReceiver.PublishAsync(requestHeader, acks, ct);
+            return ControlServices.PublishAsync(requestHeader, acks, ct);
         }
 
         /// <summary>
@@ -199,7 +199,7 @@ namespace Opc.Ua.Client
         internal ValueTask<RepublishResponse> ReceiveRepublishAsync(
             RequestHeader? requestHeader, uint subscriptionId, uint sequenceNumber, CancellationToken ct)
         {
-            return NotificationReceiver.RepublishAsync(requestHeader, subscriptionId, sequenceNumber, ct);
+            return ControlServices.RepublishAsync(requestHeader, subscriptionId, sequenceNumber, ct);
         }
 
         /// <summary>

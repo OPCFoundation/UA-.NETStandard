@@ -525,6 +525,36 @@ namespace Opc.Ua.Client.Tests.WebApi
         }
 
         [Test]
+        public async Task InternalNamespaceReadBypassesHeaderDiscoveryAsync()
+        {
+            var response = new ReadResponse
+            {
+                ResponseHeader = new ResponseHeader
+                {
+                    AdditionalHeader = new ExtensionObject(new ExpandedNodeId(999999u), """{"Payload":42}""")
+                },
+                Results = [new DataValue(Variant.From((ArrayOf<string>)[Namespaces.OpcUa, "urn:test:control"])),
+                    new DataValue(Variant.From((ArrayOf<string>)["urn:test:server"]))]
+            };
+            byte[] bytes = WebApiBodyCodec.EncodeBody(response, ServiceMessageContext.Create(
+                NUnitTelemetryContext.Create()), JsonEncoderOptions.Compact);
+            int calls = 0;
+            using var handler = new StubHandler((_, _) =>
+            {
+                calls++;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(bytes)
+                });
+            });
+            using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
+            await using Session session = CreateSession(channel, ComplexTypeDelivery.Materialized);
+            await session.FetchNamespaceTablesAsync().ConfigureAwait(false);
+            Assert.That(session.NamespaceUris.GetString(1), Is.EqualTo("urn:test:control"));
+            Assert.That(calls, Is.EqualTo(1));
+        }
+
+        [Test]
         public async Task OrphanCleanupDoesNotDiscoverResponseHeaderTypesAsync()
         {
             ISubscriptionEngineContext? context = null;

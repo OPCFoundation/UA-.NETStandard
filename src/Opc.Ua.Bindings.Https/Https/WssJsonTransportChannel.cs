@@ -225,6 +225,7 @@ namespace Opc.Ua.Bindings
             {
                 await m_requestGate.WaitAsync(cts.Token).ConfigureAwait(false);
                 entered = true;
+                responseContextFactory?.ValidateDispatch();
 
                 byte[] payload;
                 using (var memory = new MemoryStream())
@@ -274,6 +275,10 @@ namespace Opc.Ua.Bindings
                     }
                 }
 
+                // No request is in flight if the generation retired while the socket connected.
+                completed = true;
+                responseContextFactory?.ValidateDispatch();
+                completed = false;
 #if NET5_0_OR_GREATER
                 await ws.SendAsync(
                     new ReadOnlyMemory<byte>(payload, 0, payload.Length),

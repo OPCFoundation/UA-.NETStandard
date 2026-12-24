@@ -2748,7 +2748,7 @@ namespace Opc.Ua.Client
                     await subscription.DeleteAsync(false, ct).ConfigureAwait(false);
                 }
                 catch (ComplexTypeDeliveryException ex) when (ex.Response is DeleteSubscriptionsResponse received &&
-                    received.Results.Count == 1 && StatusCode.IsGood(received.Results[0]))
+                    received.Results.Count == 1 && StatusCode.IsNotBad(received.Results[0]))
                 {
                     deliveryError = ex;
                 }
@@ -3180,13 +3180,10 @@ namespace Opc.Ua.Client
             ArrayOf<ReadValueId> nodesToRead = PrepareNamespaceTableNodesToRead();
 
             // read from server.
-            ReadResponse response = await serviceClient.ReadAsync(
-                null,
-                0,
-                TimestampsToReturn.Neither,
-                nodesToRead,
-                ct)
-                .ConfigureAwait(false);
+            ReadResponse response = ReferenceEquals(serviceClient, this) && m_serviceAdapter != null
+                ? await base.ReadAsync(null, 0, TimestampsToReturn.Neither, nodesToRead, ct).ConfigureAwait(false)
+                : await serviceClient.ReadAsync(null, 0, TimestampsToReturn.Neither, nodesToRead, ct)
+                    .ConfigureAwait(false);
 
             ArrayOf<DataValue> values = response.Results;
             ArrayOf<DiagnosticInfo> diagnosticInfos = response.DiagnosticInfos;
@@ -3342,6 +3339,11 @@ namespace Opc.Ua.Client
         private async Task FetchOperationLimitsAsync(SessionClient serviceClient, CancellationToken ct)
         {
             using Activity? activity = CachedActivitySource.StartActivity();
+            if (ReferenceEquals(serviceClient, this) && m_serviceAdapter != null)
+            {
+                // Bootstrap values are protocol metadata. Never start dictionary discovery for their headers.
+                serviceClient = GetBatchClient(GetComplexTypes());
+            }
 
             // Helper extraction
             static uint GetUInt32(ref int index, ArrayOf<DataValue> values, ArrayOf<ServiceResult> errors)
@@ -6207,7 +6209,7 @@ namespace Opc.Ua.Client
                     ReadResponse result;
                     try
                     {
-                        result = await ReadAsync(
+                        result = await ControlServices.ReadAsync(
                             requestHeader,
                             0,
                             TimestampsToReturn.Neither,
@@ -7385,7 +7387,7 @@ namespace Opc.Ua.Client
                 // delete the subscription.
                 ArrayOf<uint> subscriptionIds = [subscriptionId];
 
-                DeleteSubscriptionsResponse response = await NotificationReceiver.DeleteSubscriptionsAsync(
+                DeleteSubscriptionsResponse response = await ControlServices.DeleteSubscriptionsAsync(
                     null,
                     subscriptionIds,
                     ct).ConfigureAwait(false);

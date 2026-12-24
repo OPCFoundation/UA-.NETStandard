@@ -3790,8 +3790,10 @@ namespace Opc.Ua.Client
                             }
                             lock (m_cache)
                             {
+                                // A live transfer changes the session, not the server subscription's claim.
+                                // The source still owns this message's decoder and acknowledgement scope.
                                 if (ct.IsCancellationRequested || m_disposed || entry.Claim != IdClaim ||
-                                    IsIdClaimSuperseded || !ReferenceEquals(Session, session))
+                                    IsIdClaimSuperseded || Id != subscriptionId)
                                 {
                                     continue;
                                 }

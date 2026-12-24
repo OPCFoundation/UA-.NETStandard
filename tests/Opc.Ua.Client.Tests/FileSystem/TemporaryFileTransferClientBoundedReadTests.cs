@@ -22,11 +22,15 @@ namespace Opc.Ua.Client.Tests.FileSystem
     [Parallelizable(ParallelScope.All)]
     public sealed class TemporaryFileTransferClientBoundedReadTests
     {
-        [Test]
-        public async Task DeliveryFailureAfterGenerationClosesWithoutReadingAsync()
+        private static IEnumerable<StatusCode> GenerationStatuses =>
+            [StatusCodes.Good, StatusCodes.Uncertain, StatusCodes.BadUnexpectedError];
+
+        [TestCaseSource(nameof(GenerationStatuses))]
+        public async Task DeliveryFailureAfterGenerationClosesWithoutReadingAsync(StatusCode status)
         {
             await using var fixture = new SessionRequestContextTestContext();
             var script = new TransferScript();
+            script.GenerationResponse.Results[0].StatusCode = status;
             var error = new ComplexTypeDeliveryException(script.GenerationResponse, ["ResponseHeader.AdditionalHeader"],
                 new ServiceResultException(StatusCodes.BadDecodingError));
             script.OnGenerate = _ => throw error;

@@ -315,7 +315,8 @@ namespace Opc.Ua.Client
                         !continuationPoint.IsEmpty);
                 }
             }
-            catch (Exception) when (!continuationPoint.IsEmpty)
+            catch (Exception ex) when (!continuationPoint.IsEmpty &&
+                ex is not ComplexTypeDeliveryException { Response: BrowseNextResponse })
             {
                 // Release the continuation point before propagating: returning
                 // the partial list here would hand the caller a silently
@@ -731,8 +732,18 @@ namespace Opc.Ua.Client
                     }
 
                     ArrayOf<ByteString> requested = continuationPoints.ToArrayOf();
-                    BrowseNextResponse next = await session.BrowseNextAsync(
-                        requestHeader, false, requested, ct).ConfigureAwait(false);
+                    BrowseNextResponse next;
+                    try
+                    {
+                        next = await session.BrowseNextAsync(
+                            requestHeader, false, requested, ct).ConfigureAwait(false);
+                    }
+                    catch (ComplexTypeDeliveryException ex) when (ex.Response is BrowseNextResponse)
+                    {
+                        // The adapter owns the revised points, even if the server reused the token.
+                        continuationPoints.Clear();
+                        throw;
+                    }
 
                     // The server consumed the points it answered; the revised
                     // ones are in the results.
