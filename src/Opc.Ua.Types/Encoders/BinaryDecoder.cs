@@ -1766,7 +1766,7 @@ namespace Opc.Ua
                 try
                 {
                     // decode body.
-                    encodeable.Decode(this);
+                    ExtensionObjectCaptureBase.DecodeFields(this, ref encodeable);
 
                     // verify the decoder did not exceed the length of the encodeable object
                     int used = Position - start;
@@ -1906,7 +1906,7 @@ namespace Opc.Ua
             CheckAndIncrementNestingLevel();
             try
             {
-                encodeable.Decode(this);
+                ExtensionObjectCaptureBase.DecodeFields(this, ref encodeable);
             }
             finally
             {
@@ -1923,7 +1923,7 @@ namespace Opc.Ua
             var encodeable = new T();
             try
             {
-                encodeable.Decode(this);
+                ExtensionObjectCaptureBase.DecodeFields(this, ref encodeable);
             }
             finally
             {
@@ -1954,7 +1954,7 @@ namespace Opc.Ua
             CheckAndIncrementNestingLevel();
             try
             {
-                existing.Decode(this);
+                ExtensionObjectCaptureBase.DecodeFields(this, ref existing);
             }
             finally
             {

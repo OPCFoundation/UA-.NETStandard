@@ -315,6 +315,26 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             fixture.AssertSingleUpdateAndConfirmation();
         }
 
+        [Test]
+        public async Task UncertainUpdateCannotBecomeAppliedWhenHeaderDeliveryFailsAsync()
+        {
+            await using var fixture = new UpdateFixture
+            {
+                FailHeaders = true,
+                RequiresConfirmation = false,
+                UpdateStatus = StatusCodes.Uncertain
+            };
+            await fixture.ConnectAsync().ConfigureAwait(false);
+            ConfigurationFileUpdateResult result = await fixture.UpdateAsync().ConfigureAwait(false);
+            Assert.That(result.Outcome, Is.EqualTo(ConfigurationFileUpdateOutcome.OutcomeUnknown));
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Uncertain));
+            Assert.That(result.NewVersion, Is.EqualTo(8));
+            Assert.That(result.UpdateResults[0], Is.EqualTo(StatusCodes.Good));
+            Assert.That(fixture.FirstCalls.Count(call =>
+                call.MethodId == Ua.MethodIds.ConfigurationFileType_CloseAndUpdate), Is.EqualTo(1));
+            Assert.That(fixture.SecondCalls, Is.Empty);
+        }
+
         /// <summary>
         /// A managed application's file is resolved on both sessions without using the host's configuration node.
         /// </summary>
@@ -861,6 +881,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 if (FailHeaders && (method.MethodId == Ua.MethodIds.ConfigurationFileType_CloseAndUpdate ||
                     method.MethodId == Ua.MethodIds.ConfigurationFileType_ConfirmUpdate))
                 {
+                    response.Results[0].StatusCode = reconnected ? ConfirmationStatus : UpdateStatus;
                     throw new ComplexTypeDeliveryException(response, ["ResponseHeader.AdditionalHeader"],
                         new ServiceResultException(StatusCodes.BadDecodingError));
                 }

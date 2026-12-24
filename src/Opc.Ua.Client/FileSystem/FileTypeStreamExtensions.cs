@@ -82,10 +82,50 @@ namespace Opc.Ua.Client
         private static async ValueTask<uint> OpenInstanceAsync(
             FileTypeClient file, byte mode, NodeId openId, NodeId closeId, CancellationToken ct)
         {
-            using ISessionClient? binding = file.Session is ISessionBindingProvider provider
-                and not ISessionBinding and not Session { IsGenerationBound: true }
+            ISessionClient source = file.Session is IActiveSessionSource facade
+                ? facade.Current ?? throw new ServiceResultException(StatusCodes.BadInvalidState)
+                : file.Session;
+            // Request contexts support every stack transport and preserve responses received
+            // just before cancellation. Reuse an existing context rather than nesting one.
+            if (source is Session { IsGenerationBound: false } session)
+            {
+                SessionRequestContext context = session.CreateRequestContext(owner: null);
+                try
+                {
+                    return await SendAsync(context.Session).ConfigureAwait(false);
+                }
+                finally
+                {
+                    await context.DisposeAsync().ConfigureAwait(false);
+                }
+            }
+            if (source is ManagedSession managed)
+            {
+                SessionRequestContext context = await SessionRequestContext.CaptureAsync(managed, ct)
+                    .ConfigureAwait(false);
+                await using (context.ConfigureAwait(false))
+                {
+                    return await SendAsync(context.Session).ConfigureAwait(false);
+                }
+            }
+            using ISessionClient? binding = source is ISessionBindingProvider provider
+                and not ISessionBinding and not Session
                 ? await provider.CreateBindingAsync(ct).ConfigureAwait(false) : null;
-            ISessionClient client = binding ?? file.Session;
+            return await SendAsync(binding ?? source).ConfigureAwait(false);
+
+            ValueTask<uint> SendAsync(ISessionClient owner)
+            {
+                if (file.Session is IActiveSessionSource active && !ReferenceEquals(source, active.Current))
+                {
+                    throw new ServiceResultException(StatusCodes.BadInvalidState);
+                }
+                return OpenOnOwnerAsync(owner, file, mode, openId, closeId, ct);
+            }
+        }
+
+        private static async ValueTask<uint> OpenOnOwnerAsync(
+            ISessionClient client, FileTypeClient file, byte mode, NodeId openId, NodeId closeId, CancellationToken ct)
+        {
             ArrayOf<CallMethodRequest> requests = [new CallMethodRequest
             {
                 ObjectId = file.ObjectId,

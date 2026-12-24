@@ -284,6 +284,50 @@ namespace Opc.Ua.Types.Tests.Encoders
             Assert.That(instance.IsEqual(value), Is.True);
         }
 
+        [TestCase(EncodingType.Binary)]
+        [TestCase(EncodingType.Json)]
+        public void RetainedTypedMatrixDecodesKnownElementsOrRejectsMismatch(EncodingType encoding)
+        {
+            ServiceMessageContext context = CreateContext();
+            MatrixOf<ExtensionObject> items = new ExtensionObject[,]
+            {
+                { new ExtensionObject(CreateArgument()), new ExtensionObject(CreateArgument()) }
+            };
+            byte[] wire = Encode(encoding, context, e =>
+                e.WriteInlineMatrixValue("M", Variant.From(items)));
+            var replay = new ServiceMessageContext(context, context.Telemetry)
+            {
+                IsRetainedDecode = true,
+                ExtensionObjectCapturePolicy = new Policy()
+            };
+            using IDecoder decoder = Open(encoding, replay, wire, false);
+            Variant raw = decoder.ReadVariantValue("M", TypeInfo.Create(BuiltInType.ExtensionObject, 2));
+            Assert.That(raw.GetExtensionObjectMatrix().Span[0].CapturePolicy, Is.Not.Null);
+            Assert.That(raw.GetStructureMatrix<Argument>().IsNull, Is.True);
+            MatrixOf<Argument> typed = raw.GetStructureMatrix<Argument>(context: decoder.Context);
+            Assert.That(typed.Dimensions, Is.EqualTo(items.Dimensions));
+            Assert.That(typed.Span[1].Name, Is.EqualTo(CreateArgument().Name));
+            Assert.That(() => raw.GetStructureMatrix<JsonAuditRegressionTests.Sample>(context: decoder.Context),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadDecodingError));
+        }
+
+        [Test]
+        public void InlineUnvisitableCodecCannotHideItsOwnNestedCapture()
+        {
+            ServiceMessageContext source = CreateContext();
+            var context = new ServiceMessageContext(source, source.Telemetry)
+            {
+                IsRetainedDecode = true,
+                ExtensionObjectCapturePolicy = new Policy()
+            };
+            using var decoder = new JsonDecoder(
+                """{"Outer":{"Child":{"UaTypeId":"i=99001"}}}""", context);
+            Assert.That(() => decoder.ReadEncodeable<JsonAuditRegressionTests.Wrapper>("Outer"),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported));
+        }
+
         [Test]
         public void UnvisitableParentCannotHideANestedCapture()
         {

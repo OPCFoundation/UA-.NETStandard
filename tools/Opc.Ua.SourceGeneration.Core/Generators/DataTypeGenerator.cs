@@ -1541,7 +1541,7 @@ namespace Opc.Ua.SourceGeneration
                     m_context.ModelDesign.Namespaces,
                     nullable: NullableAnnotation.NonNullable);
                 return CoreUtils.Format(
-                    "GetStructureMatrix<{0}>()", elementName);
+                    "GetStructureMatrix<{0}>(context: decoder.Context)", elementName);
             }
 
             // User-defined typed enum.

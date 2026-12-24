@@ -355,6 +355,49 @@ namespace Opc.Ua.Client.Tests
         }
 
         [Test]
+        public async Task ClassicTriggeringPreservesOnlyAcceptedLinksAfterHeaderFailureAsync()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var failure = new ComplexTypeDeliveryException(new SetTriggeringResponse
+            {
+                AddResults = [StatusCodes.Good, StatusCodes.BadMonitoredItemIdInvalid],
+                RemoveResults = [StatusCodes.BadMonitoredItemIdInvalid, StatusCodes.Good]
+            }, ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError));
+            ISession session = BuildSessionMock(setup: mock =>
+                mock.Setup(s => s.SetTriggeringAsync(It.IsAny<RequestHeader>(), It.IsAny<uint>(), It.IsAny<uint>(),
+                    It.IsAny<ArrayOf<uint>>(), It.IsAny<ArrayOf<uint>>(), It.IsAny<CancellationToken>()))
+                    .Throws(failure));
+            using var subscription = new Subscription(telemetry) { Session = session };
+            await subscription.CreateAsync().ConfigureAwait(false);
+            MonitoredItem trigger = Add(11);
+            MonitoredItem accepted = Add(12);
+            MonitoredItem refused = Add(13);
+            MonitoredItem retained = Add(14);
+            MonitoredItem removed = Add(15);
+            trigger.TriggeredItems = [retained.ClientHandle, removed.ClientHandle];
+            retained.TriggeringItemId = removed.TriggeringItemId = trigger.Status.Id;
+            ComplexTypeDeliveryException? error = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                () => subscription.SetTriggeringAsync(trigger, [accepted, refused], [retained, removed]))
+                .ConfigureAwait(false);
+            Assert.That(error, Is.SameAs(failure));
+            Assert.That(trigger.TriggeredItems.ToArray(), Is.EquivalentTo(new[]
+            {
+                accepted.ClientHandle, retained.ClientHandle
+            }));
+            Assert.That(accepted.TriggeringItemId, Is.EqualTo(trigger.Status.Id));
+            Assert.That(refused.TriggeringItemId, Is.Zero);
+            Assert.That(retained.TriggeringItemId, Is.EqualTo(trigger.Status.Id));
+            Assert.That(removed.TriggeringItemId, Is.Zero);
+
+            MonitoredItem Add(uint id)
+            {
+                var item = new MonitoredItem(telemetry) { StartNodeId = new NodeId(id, 2), ServerId = id };
+                subscription.AddItem(item);
+                return item;
+            }
+        }
+
+        [Test]
         public async Task ClassicDeletePreservesResultBeforeReportingHeaderFailureAsync()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();

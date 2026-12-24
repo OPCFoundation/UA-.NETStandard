@@ -14,7 +14,7 @@ namespace Opc.Ua.Redundancy.Client
     /// <summary>
     /// Transparent redundant-client session facade that exposes one stable <see cref="ISession"/> handle.
     /// </summary>
-    public sealed class RedundantClientSession : ISession, IApplicationValueDelivery, ISessionBindingProvider
+    public sealed class RedundantClientSession : ISession, IApplicationValueDelivery, IActiveSessionSource
     {
         /// <summary>
         /// Initializes a new redundant client session facade.
@@ -1180,23 +1180,6 @@ namespace Opc.Ua.Redundancy.Client
         internal void RefreshActiveSessionForTesting()
         {
             UpdateActiveSession();
-        }
-
-        /// <inheritdoc/>
-        async ValueTask<ISessionClient> ISessionBindingProvider.CreateBindingAsync(CancellationToken ct)
-        {
-            ISession leader = await GetActiveAsync(ct).ConfigureAwait(false);
-            if (leader is not ISessionBindingProvider provider)
-            {
-                throw new ServiceResultException(StatusCodes.BadNotSupported);
-            }
-            ISessionClient binding = await provider.CreateBindingAsync(ct).ConfigureAwait(false);
-            if (!ReferenceEquals(leader, Current))
-            {
-                binding.Dispose();
-                throw new ServiceResultException(StatusCodes.BadInvalidState);
-            }
-            return binding;
         }
 
         private async ValueTask<ISession> GetActiveAsync(CancellationToken ct)

@@ -925,11 +925,7 @@ namespace Opc.Ua
             {
                 return null;
             }
-            if (bounded.CapturedNestedBody && value is not IVisitableEncodeable and not IStructure)
-            {
-                throw new ServiceResultException(StatusCodes.BadNotSupported,
-                    "A codec with nested captured values must implement IVisitableEncodeable or IStructure.");
-            }
+            ValidateNestedCaptures(bounded, 0, value);
             // JSON identifies the DataType even for binary or XML UaBody payloads.
             bool matches = EnvelopeEncoding switch
             {
@@ -1016,9 +1012,35 @@ namespace Opc.Ua
             }
             if (context.IsRetainedDecode)
             {
-                context.CapturedNestedBody = true;
+                context.CapturedNestedBodies++;
             }
             return true;
+        }
+
+        /// <summary>
+        /// Checks each inline codec independently. A visitable parent cannot expose hidden fields of a child.
+        /// </summary>
+        /// <typeparam name="T">The concrete value or reference being decoded.</typeparam>
+        internal static void DecodeFields<T>(IDecoder decoder, ref T value) where T : IEncodeable
+        {
+            if (decoder.Context is not ServiceMessageContext { IsRetainedDecode: true } context)
+            {
+                value.Decode(decoder);
+                return;
+            }
+            int before = context.CapturedNestedBodies;
+            value.Decode(decoder);
+            ValidateNestedCaptures(context, before, value);
+        }
+
+        private static void ValidateNestedCaptures<T>(ServiceMessageContext context, int before, T value)
+            where T : IEncodeable
+        {
+            if (context.CapturedNestedBodies != before && value is not IVisitableEncodeable and not IStructure)
+            {
+                throw new ServiceResultException(StatusCodes.BadNotSupported,
+                    "A codec with nested captured values must implement IVisitableEncodeable or IStructure.");
+            }
         }
 
         private void CheckSize(IServiceMessageContext context)

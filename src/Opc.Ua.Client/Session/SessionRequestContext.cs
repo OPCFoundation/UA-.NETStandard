@@ -8,6 +8,17 @@ using System.Threading.Tasks;
 namespace Opc.Ua.Client
 {
     /// <summary>
+    /// Identifies the physical owner to capture before a multi-call operation through a movable facade.
+    /// </summary>
+    internal interface IActiveSessionSource
+    {
+        /// <summary>
+        /// Gets the current session, or null while no replica owns the service.
+        /// </summary>
+        ISession? Current { get; }
+    }
+
+    /// <summary>
     /// Borrows one real server-session generation for requests that retain remote handles or policy decisions.
     /// </summary>
     /// <remarks>

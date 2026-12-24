@@ -2033,7 +2033,7 @@ namespace Opc.Ua
                                             {
                                                 m_stack.Push(uaBody);
                                             }
-                                            encodeable.Decode(this);
+                                            ExtensionObjectCaptureBase.DecodeFields(this, ref encodeable);
                                             value = new ExtensionObject(typeId, encodeable);
                                             return true;
                                         }
@@ -3142,7 +3142,7 @@ namespace Opc.Ua
                                                     m_stack.Push(uaBody);
                                                     try
                                                     {
-                                                        value.Decode(this);
+                                                        ExtensionObjectCaptureBase.DecodeFields(this, ref value);
                                                     }
                                                     finally
                                                     {
@@ -3154,7 +3154,7 @@ namespace Opc.Ua
                                             }
                                         }
 
-                                        value.Decode(this);
+                                        ExtensionObjectCaptureBase.DecodeFields(this, ref value);
                                         return true;
                                     }
                                     break;
@@ -3293,7 +3293,7 @@ namespace Opc.Ua
                     m_stack.Push(element);
                     try
                     {
-                        encodeable.Decode(this);
+                        ExtensionObjectCaptureBase.DecodeFields(this, ref encodeable);
                         return true;
                     }
                     finally

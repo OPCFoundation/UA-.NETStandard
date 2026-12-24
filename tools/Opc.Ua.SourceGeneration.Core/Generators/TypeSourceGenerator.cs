@@ -578,7 +578,7 @@ namespace Opc.Ua.SourceGeneration
                     decodeLine = CoreUtils.Format(
                         "{0} = decoder.ReadVariantValue(\"{1}\", global::Opc.Ua.TypeInfo.Create(" +
                         "global::Opc.Ua.BuiltInType.ExtensionObject, global::Opc.Ua.ValueRanks.TwoDimensions))" +
-                        ".GetStructureMatrix<{2}>();",
+                        ".GetStructureMatrix<{2}>(context: decoder.Context);",
                         target,
                         field.FieldName.Escape(),
                         field.ElementTypeName);

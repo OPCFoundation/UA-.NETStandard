@@ -139,7 +139,7 @@ namespace Opc.Ua
         /// <summary>
         /// Records nested opaque fields on the private context of one retained-body decode.
         /// </summary>
-        internal bool CapturedNestedBody { get; set; }
+        internal int CapturedNestedBodies { get; set; }
 
         /// <inheritdoc/>
         /// <remarks>

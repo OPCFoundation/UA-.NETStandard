@@ -1012,10 +1012,12 @@ namespace Opc.Ua.Gds.Client
                         restartDelayTime,
                         ct).ConfigureAwait(false);
                 }
-                catch (ComplexTypeDeliveryException ex) when (
-                    ex.Response is CallResponse { Results.Count: 1 } received)
+                catch (ComplexTypeDeliveryException ex) when (ex.Response is CallResponse received)
                 {
-                    CallMethodResult result = received.Results[0];
+                    if (GetConfigurationMethodResult(received) is not CallMethodResult result)
+                    {
+                        throw;
+                    }
                     m_logger.ConfigurationFileHeaderDeliveryFailed(ex);
                     if (StatusCode.IsBad(result.StatusCode))
                     {
@@ -1027,6 +1029,11 @@ namespace Opc.Ua.Gds.Client
                         !outputs[1].TryGetValue(out uint version) || !outputs[2].TryGetValue(out Uuid id))
                     {
                         throw;
+                    }
+                    if (StatusCode.IsUncertain(result.StatusCode))
+                    {
+                        return new ConfigurationFileUpdateResult(
+                            ConfigurationFileUpdateOutcome.OutcomeUnknown, version, id, statuses, result.StatusCode);
                     }
                     response = (statuses, version, id);
                 }
@@ -1163,11 +1170,14 @@ namespace Opc.Ua.Gds.Client
                     {
                         await reconnectedFile.ConfirmUpdateAsync(response.updateId, ct).ConfigureAwait(false);
                     }
-                    catch (ComplexTypeDeliveryException ex) when (
-                        ex.Response is CallResponse { Results.Count: 1 } received)
+                    catch (ComplexTypeDeliveryException ex) when (ex.Response is CallResponse received)
                     {
+                        if (GetConfigurationMethodResult(received) is not CallMethodResult result)
+                        {
+                            throw;
+                        }
                         m_logger.ConfigurationFileHeaderDeliveryFailed(ex);
-                        StatusCode status = received.Results[0].StatusCode;
+                        StatusCode status = result.StatusCode;
                         if (StatusCode.IsNotGood(status))
                         {
                             return new ConfigurationFileUpdateResult(
@@ -1442,6 +1452,13 @@ namespace Opc.Ua.Gds.Client
             }
 
             return oldUser;
+        }
+
+        private static CallMethodResult? GetConfigurationMethodResult(CallResponse response)
+        {
+            return response.ResponseHeader != null && StatusCode.IsGood(response.ResponseHeader.ServiceResult) &&
+                response.Results.Count == 1 && response.DiagnosticInfos.Count <= 1
+                ? response.Results[0] : null;
         }
 
         /// <summary>

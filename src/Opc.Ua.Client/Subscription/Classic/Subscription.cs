@@ -1790,39 +1790,40 @@ namespace Opc.Ua.Client
                 await SubscriptionServiceDelivery.ReceiveAsync(() => Session.SetTriggeringAsync(
                     null, Id, triggeringItem.Status.Id, serverIdsToAdd, serverIdsToRemove, ct)).ConfigureAwait(false);
 
+            ClientBase.ValidateResponse(response.AddResults, serverIdsToAdd.ToArrayOf());
+            ClientBase.ValidateResponse(response.RemoveResults, serverIdsToRemove.ToArrayOf());
             // Update the triggering relationships for automatic restoration
             lock (m_cache)
             {
-                // Add new links
-                if (clientHandlesToAdd.Count > 0)
+                for (int i = 0; i < clientHandlesToAdd.Count; i++)
                 {
-                    foreach (uint clientHandle in clientHandlesToAdd)
+                    if (StatusCode.IsNotGood(response.AddResults[i]))
                     {
-                        if (!triggeringItem.TriggeredItems.Contains(clientHandle))
-                        {
-                            triggeringItem.TriggeredItems = triggeringItem.TriggeredItems.AddItem(clientHandle);
-                        }
-
-                        // Update the triggered item to remember its triggering item
-                        if (m_monitoredItems.TryGetValue(clientHandle, out MonitoredItem? triggeredItem))
-                        {
-                            triggeredItem.TriggeringItemId = triggeringItem.Status.Id;
-                        }
+                        continue;
+                    }
+                    uint clientHandle = clientHandlesToAdd[i];
+                    if (!triggeringItem.TriggeredItems.Contains(clientHandle))
+                    {
+                        triggeringItem.TriggeredItems = triggeringItem.TriggeredItems.AddItem(clientHandle);
+                    }
+                    if (m_monitoredItems.TryGetValue(clientHandle, out MonitoredItem? triggeredItem))
+                    {
+                        triggeredItem.TriggeringItemId = triggeringItem.Status.Id;
                     }
                 }
 
-                // Remove links
-                if (clientHandlesToRemove.Count > 0)
+                for (int i = 0; i < clientHandlesToRemove.Count; i++)
                 {
-                    foreach (uint clientHandle in clientHandlesToRemove)
+                    if (StatusCode.IsNotGood(response.RemoveResults[i]))
                     {
-                        triggeringItem.TriggeredItems = triggeringItem.TriggeredItems.RemoveItem(clientHandle);
-
-                        // Clear the triggering item reference
-                        if (m_monitoredItems.TryGetValue(clientHandle, out MonitoredItem? triggeredItem))
-                        {
-                            triggeredItem.TriggeringItemId = 0;
-                        }
+                        continue;
+                    }
+                    uint clientHandle = clientHandlesToRemove[i];
+                    triggeringItem.TriggeredItems = triggeringItem.TriggeredItems.RemoveItem(clientHandle);
+                    if (m_monitoredItems.TryGetValue(clientHandle, out MonitoredItem? triggeredItem) &&
+                        triggeredItem.TriggeringItemId == triggeringItem.Status.Id)
+                    {
+                        triggeredItem.TriggeringItemId = 0;
                     }
                 }
             }

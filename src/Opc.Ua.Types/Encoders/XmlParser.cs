@@ -2690,7 +2690,7 @@ namespace Opc.Ua
                     XmlQualifiedName? xmlName = TypeInfo.GetXmlName(value, Context);
 
                     PushNamespace(xmlName!.Namespace);
-                    value.Decode(this);
+                    ExtensionObjectCaptureBase.DecodeFields(this, ref value);
                     PopNamespace();
 
                     EndField(fieldName);
