@@ -285,6 +285,11 @@ jobs:
         shell: pwsh
         run: dotnet restore 'preview-pack.slnx' --disable-parallel
 
+      # preview-pack.slnx contains the Aspire AppHost, which needs the Aspire CLI bundle.
+      - name: Install the Aspire CLI bundle
+        shell: pwsh
+        run: ./.github/scripts/install-aspire-bundle.ps1
+
       - name: Build with strong-name signing
         shell: pwsh
         run: |
