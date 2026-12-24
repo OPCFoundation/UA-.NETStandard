@@ -278,8 +278,8 @@ namespace Opc.Ua.RobotIntent.Server
             {
                 return false;
             }
-            IntentExecution? execution = null;
-            IntentEntry? activeEntry = null;
+            IntentExecution? execution;
+            IntentEntry activeEntry;
             lock (m_lock)
             {
                 if (m_options.RequireControlAuthority && !HasAuthority(sessionId))
@@ -295,11 +295,12 @@ namespace Opc.Ua.RobotIntent.Server
                 {
                     return false;
                 }
-                if (m_active.Contains(entry))
+                if (!m_active.Contains(entry))
                 {
-                    execution = entry.Execution;
-                    activeEntry = entry;
+                    return CancelLocked(context, entry, IntentFailureEnum.None, stopMode);
                 }
+                execution = entry.Execution;
+                activeEntry = entry;
             }
             if (execution != null && !m_executor.CanCancel(execution))
             {
@@ -314,7 +315,7 @@ namespace Opc.Ua.RobotIntent.Server
                 if (!m_intents.TryGetValue(intentId ?? string.Empty, out IntentEntry? entry) ||
                     IntentOutcome.IsTerminal(entry.State) ||
                     !CapabilityPermitsCancelLocked(entry.Intent) ||
-                    (m_active.Contains(entry) && !ReferenceEquals(entry, activeEntry)))
+                    !ReferenceEquals(entry, activeEntry))
                 {
                     return false;
                 }
@@ -339,18 +340,13 @@ namespace Opc.Ua.RobotIntent.Server
             {
                 return 0;
             }
-            IntentEntry[] active;
             lock (m_lock)
             {
                 if (m_options.RequireControlAuthority && !HasAuthority(sessionId))
                 {
                     return 0;
                 }
-                active = GetCancellableActiveLocked(missionId: null);
-            }
-            HashSet<IntentEntry> confirmed = ConfirmCancellation(active);
-            lock (m_lock)
-            {
+                HashSet<IntentEntry> confirmed = ConfirmCancellationLocked(missionId: null);
                 if (m_options.RequireControlAuthority && !HasAuthority(sessionId))
                 {
                     return 0;
@@ -1192,7 +1188,6 @@ namespace Opc.Ua.RobotIntent.Server
             {
                 return false;
             }
-            IntentEntry[] active;
             lock (m_lock)
             {
                 if (m_options.RequireControlAuthority && !HasAuthority(sessionId))
@@ -1204,16 +1199,13 @@ namespace Opc.Ua.RobotIntent.Server
                 {
                     return false;
                 }
-                active = GetCancellableActiveLocked(entry.MissionId);
-            }
-            HashSet<IntentEntry> confirmed = ConfirmCancellation(active);
-            lock (m_lock)
-            {
+                HashSet<IntentEntry> confirmed = ConfirmCancellationLocked(entry.MissionId);
                 if (m_options.RequireControlAuthority && !HasAuthority(sessionId))
                 {
                     return false;
                 }
-                if (!m_missions.TryGetValue(missionId ?? string.Empty, out MissionEntry? entry) ||
+                if (!m_missions.TryGetValue(entry.MissionId, out MissionEntry? current) ||
+                    !ReferenceEquals(entry, current) ||
                     IntentOutcome.IsTerminal(entry.State))
                 {
                     return false;
@@ -1719,15 +1711,29 @@ namespace Opc.Ua.RobotIntent.Server
                 CapabilityPermitsCancelLocked(intent.Intent)).ToArray();
         }
 
-        private HashSet<IntentEntry> ConfirmCancellation(IntentEntry[] active)
+        private HashSet<IntentEntry> ConfirmCancellationLocked(string? missionId)
         {
+            IntentEntry[] active = GetCancellableActiveLocked(missionId);
             var confirmed = new HashSet<IntentEntry>();
-            foreach (IntentEntry intent in active)
+            if (active.Length == 0)
             {
-                if (intent.Execution is { } execution && m_executor.CanCancel(execution))
+                // Decide queued cancellation before the pump can start those operations.
+                return confirmed;
+            }
+            m_lock.Exit();
+            try
+            {
+                foreach (IntentEntry intent in active)
                 {
-                    confirmed.Add(intent);
+                    if (intent.Execution is { } execution && m_executor.CanCancel(execution))
+                    {
+                        confirmed.Add(intent);
+                    }
                 }
+            }
+            finally
+            {
+                m_lock.Enter();
             }
             return confirmed;
         }
