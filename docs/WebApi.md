@@ -240,9 +240,13 @@ when it does not name any schemes. When it names schemes, only tickets
 that prove authentication of the same token are available to the policy
 evaluator and authorization handlers. After an accepted upgrade, unnamed
 authentication queries return the authorized principal. Explicit scheme
-queries return only that scheme's verified ticket, including forwarding
-targets on the accepted path. A successful named policy scheme does not
-make a rejected Bearer scheme succeed.
+queries, including direct `IAuthenticationHandlerProvider` lookups, return
+only that scheme's verified ticket, including forwarding targets on the
+accepted path. A successful named policy scheme does not make a rejected
+Bearer scheme succeed. Each query gets independent ticket parameters.
+Use immutable scalar values, `List<string>`, `string[]`, `byte[]` or
+`StringValues` for parameters. The listener rejects other parameter
+types rather than sharing mutable objects across authentication paths.
 The listener resolves the policy for the resulting principal and refuses
 the upgrade if scheme selection cannot stabilize. A different credential
 cannot satisfy the policy. Built-in JWT

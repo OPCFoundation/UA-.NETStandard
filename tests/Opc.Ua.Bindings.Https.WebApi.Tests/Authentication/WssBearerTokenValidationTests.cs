@@ -1372,11 +1372,13 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             const string named = "NamedJwt";
             string target = cached ? WebApiAuthSchemes.Bearer : named;
             bool changedNestedIdentity = false;
+            var permissions = new List<string> { "reader" };
             var verifiedEvents = new JwtBearerEvents
             {
                 OnTokenValidated = context =>
                 {
                     context.HttpContext.Items["roles"] = new List<string> { "reader" };
+                    context.Properties.Parameters["permissions"] = permissions;
                     return Task.CompletedTask;
                 }
             };
@@ -1401,6 +1403,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                                         .ConfigureAwait(false);
                                     var identity = (ClaimsIdentity)nested.Principal!.Identity!;
                                     identity.AddClaim(new Claim("source", "supplementary"));
+                                    nested.Properties!.GetParameter<List<string>>("permissions")!.Add("writer");
                                     if (context.HttpContext.Items.TryGetValue("roles", out object? value) &&
                                         value is List<string> roles)
                                     {
@@ -1429,10 +1432,71 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             Assert.That(request.Items["roles"], Is.EqualTo(s_readerOnlyRoles));
             Assert.That(request.User.HasClaim("source", "supplementary"), Is.False);
             AuthenticateResult first = await request.AuthenticateAsync(target).ConfigureAwait(false);
+            Assert.That(first.Properties!.Parameters["permissions"], Is.EqualTo(s_readerOnlyRoles));
+            first.Properties.GetParameter<List<string>>("permissions")!.Add("writer");
             ((ClaimsIdentity)first.Principal!.Identity!).AddClaim(new Claim("source", "first-query"));
             AuthenticateResult second = await request.AuthenticateAsync(target).ConfigureAwait(false);
+            Assert.That(second.Properties!.Parameters["permissions"], Is.EqualTo(s_readerOnlyRoles));
+            Assert.That(permissions, Is.EqualTo(s_readerOnlyRoles));
             Assert.That(second.Principal!.HasClaim("source", "first-query"), Is.False);
             Assert.That(request.User.HasClaim("source", "first-query"), Is.False);
+        }
+
+        [Test]
+        public async Task UncopyableTicketParametersAreNotPublishedAsync()
+        {
+            var events = new JwtBearerEvents
+            {
+                OnTokenValidated = context =>
+                {
+                    context.Properties.Parameters["state"] = new Queue<string>();
+                    return Task.CompletedTask;
+                }
+            };
+            using ServiceProvider root = BuildServiceProviderWithBearerAuth(events);
+            using IServiceScope scope = root.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
+            HttpContext request = CreateContext(scope.ServiceProvider, token);
+
+            await Assert.ThatAsync(
+                () => WebApiHttpsStartupContributor.ValidateWssBearerTokenAsync(request, token),
+                Throws.TypeOf<InvalidOperationException>().With.Message.Contains("cannot be safely copied"))
+                .ConfigureAwait(false);
+            Assert.That(request.Features.Get<ValidatedWssBearerToken>(), Is.Null);
+        }
+
+        [Test]
+        public async Task PublishedHandlerProviderOnlyReturnsCompanionTicketsUntilRestorationAsync()
+        {
+            const string unselected = "Unselected";
+            using ServiceProvider root = BuildServiceProviderWithBearerAuth(
+                configureServices: services => services.AddAuthentication()
+                    .AddJwtBearer(unselected, ConfigureTestJwtValidation));
+            using IServiceScope scope = root.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "companion");
+            HttpContext request = CreateContext(scope.ServiceProvider, token);
+            string header = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "header");
+            request.Request.Headers.Authorization = $"Bearer {header}";
+            var handlers = request.RequestServices.GetRequiredService<IAuthenticationHandlerProvider>();
+            async Task<AuthenticateResult> QueryAsync(string scheme)
+            {
+                IAuthenticationHandler? handler = await handlers.GetHandlerAsync(request, scheme).ConfigureAwait(false);
+                return handler == null ? AuthenticateResult.NoResult() :
+                    await handler.AuthenticateAsync().ConfigureAwait(false);
+            }
+
+            AuthenticateResult before = await QueryAsync(WebApiAuthSchemes.Bearer).ConfigureAwait(false);
+            Assert.That(before.Principal!.HasClaim(ClaimTypes.NameIdentifier, "header"), Is.True);
+            Assert.That((await QueryAsync(unselected).ConfigureAwait(false)).Succeeded, Is.True);
+            Assert.That(await WebApiHttpsStartupContributor.ValidateWssBearerTokenAsync(request, token)
+                .ConfigureAwait(false), Is.True);
+
+            AuthenticateResult selected = await QueryAsync(WebApiAuthSchemes.Bearer).ConfigureAwait(false);
+            Assert.That(selected.Principal!.HasClaim(ClaimTypes.NameIdentifier, "companion"), Is.True);
+            Assert.That((await QueryAsync(unselected).ConfigureAwait(false)).None, Is.True);
+            request.Features.Get<ValidatedWssBearerToken>()!.RestoreRequest!();
+            AuthenticateResult restored = await QueryAsync(WebApiAuthSchemes.Bearer).ConfigureAwait(false);
+            Assert.That(restored.Principal!.HasClaim(ClaimTypes.NameIdentifier, "header"), Is.True);
         }
 
         [Test]

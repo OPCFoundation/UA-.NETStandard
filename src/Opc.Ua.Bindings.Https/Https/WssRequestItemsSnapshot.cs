@@ -64,7 +64,10 @@ namespace Opc.Ua.Bindings
                 IsImmutable(item.Value);
         }
 
-        private static bool IsImmutable(object? value)
+        /// <summary>
+        /// Identifies scalar values safe to share between isolated requests and tickets.
+        /// </summary>
+        internal static bool IsImmutable(object? value)
         {
             return value is null or string or bool or char or byte or sbyte or short or ushort or int or uint
                 or long or ulong or float or double or decimal

@@ -125,7 +125,10 @@ namespace Opc.Ua.Bindings.WebApi
         internal static void ConfigureIsolatedWssAuthentication(IServiceCollection services)
         {
             WssHttpContextAccessor.Configure(services);
-            ConfigureWssAuthenticationService(services);
+            DecorateAuthenticationService<IAuthenticationService>(
+                services, static inner => new WssAuthenticationService(inner));
+            DecorateAuthenticationService<IAuthenticationHandlerProvider>(
+                services, static inner => new WssAuthenticationHandlerProvider(inner));
             for (int i = 0; i < services.Count; i++)
             {
                 ServiceDescriptor descriptor = services[i];
@@ -141,30 +144,31 @@ namespace Opc.Ua.Bindings.WebApi
             }
         }
 
-        private static void ConfigureWssAuthenticationService(IServiceCollection services)
+        private static void DecorateAuthenticationService<TService>(
+            IServiceCollection services,
+            Func<TService, TService> decorate) where TService : class
         {
             for (int i = 0, count = services.Count; i < count; i++)
             {
                 ServiceDescriptor descriptor = services[i];
-                if (descriptor.IsKeyedService || descriptor.ServiceType != typeof(IAuthenticationService))
+                if (descriptor.IsKeyedService || descriptor.ServiceType != typeof(TService))
                 {
                     continue;
                 }
 
                 object key = new();
-                services.Add(descriptor.ImplementationInstance is IAuthenticationService instance
-                    ? ServiceDescriptor.KeyedSingleton(typeof(IAuthenticationService), key, instance)
+                services.Add(descriptor.ImplementationInstance is TService instance
+                    ? ServiceDescriptor.KeyedSingleton(typeof(TService), key, instance)
                     : descriptor.ImplementationFactory is { } factory
                         ? ServiceDescriptor.DescribeKeyed(
-                            typeof(IAuthenticationService), key, (provider, _) => factory(provider),
+                            typeof(TService), key, (provider, _) => factory(provider),
                             descriptor.Lifetime)
                         : ServiceDescriptor.DescribeKeyed(
-                            typeof(IAuthenticationService), key, descriptor.ImplementationType!,
+                            typeof(TService), key, descriptor.ImplementationType!,
                             descriptor.Lifetime));
                 services[i] = ServiceDescriptor.Describe(
-                    typeof(IAuthenticationService),
-                    provider => new WssAuthenticationService(
-                        provider.GetRequiredKeyedService<IAuthenticationService>(key)),
+                    typeof(TService),
+                    provider => decorate(provider.GetRequiredKeyedService<TService>(key)),
                     descriptor.Lifetime);
             }
         }
@@ -563,7 +567,7 @@ namespace Opc.Ua.Bindings.WebApi
 
         private static AuthenticationTicket CreatePublishedTicket(AuthorizedWssAuthentication authorized, string token)
         {
-            AuthenticationProperties properties = authorized.Ticket.Properties.Clone();
+            AuthenticationProperties properties = CopyProperties(authorized.Ticket.Properties);
             if (authorized.Tickets.Values.Any(ticket =>
                 string.Equals(ticket.Properties.GetTokenValue("access_token"), token, StringComparison.Ordinal)))
             {
@@ -576,6 +580,33 @@ namespace Opc.Ua.Bindings.WebApi
             return new AuthenticationTicket(
                 authorized.Ticket.Principal, properties, authorized.Ticket.AuthenticationScheme);
         }
+
+        private static AuthenticationProperties CopyProperties(AuthenticationProperties original)
+        {
+            // AuthenticationProperties.Clone copies the dictionary, not its parameter values.
+            AuthenticationProperties copy = original.Clone();
+            foreach (KeyValuePair<string, object?> entry in original.Parameters)
+            {
+                copy.Parameters[entry.Key] = entry.Value switch
+                {
+                    JwtProof proof => proof,
+                    List<string> values => new List<string>(values),
+                    string[] values => (string[])values.Clone(),
+                    byte[] bytes => (byte[])bytes.Clone(),
+                    StringValues values => new StringValues([.. values]),
+                    _ when WssRequestItemsSnapshot.IsImmutable(entry.Value) => entry.Value,
+                    _ => throw new InvalidOperationException(
+                        "A WSS authentication ticket contains a parameter that cannot be safely copied.")
+                };
+            }
+            return copy;
+        }
+
+        private static AuthenticationTicket CopyTicket(AuthenticationTicket ticket) =>
+            new(new ClaimsPrincipal(ticket.Principal.Identities.Select(CloneIdentity)),
+                CopyProperties(ticket.Properties), ticket.AuthenticationScheme);
+
+        private sealed record JwtProof(string? Scheme);
 
         private sealed record AuthorizedWssAuthentication(
             AuthenticationTicket Ticket,
@@ -698,7 +729,8 @@ namespace Opc.Ua.Bindings.WebApi
             tokenContext.User = verifiedPrincipal;
             if (policy.AuthenticationSchemes.Count == 0 && bearerTicket != null)
             {
-                tokenContext.Features.Set<IAuthenticateResultFeature>(new WssAuthenticationResultFeature
+                tokenContext.Features.Set<IAuthenticateResultFeature>(new WssAuthenticationResultFeature(
+                    preservePolicyIdentities: true)
                 {
                     AuthenticateResult = AuthenticateResult.Success(bearerTicket)
                 });
@@ -762,9 +794,27 @@ namespace Opc.Ua.Bindings.WebApi
             return verified;
         }
 
-        private sealed class WssAuthenticationResultFeature : IAuthenticateResultFeature
+        private sealed class WssAuthenticationResultFeature(bool preservePolicyIdentities = false) :
+            IAuthenticateResultFeature
         {
-            public AuthenticateResult? AuthenticateResult { get; set; }
+            public AuthenticateResult? AuthenticateResult
+            {
+                get
+                {
+                    if (field?.Ticket is not { } ticket)
+                    {
+                        return field;
+                    }
+                    // The implicit policy evaluator may enrich the verified identities in place.
+                    return AuthenticateResult.Success(preservePolicyIdentities
+                        ? new AuthenticationTicket(
+                            new ClaimsPrincipal(ticket.Principal.Identities),
+                            CopyProperties(ticket.Properties),
+                            ticket.AuthenticationScheme)
+                        : CopyTicket(ticket));
+                }
+                set;
+            }
         }
 
         /// <summary>
@@ -785,7 +835,7 @@ namespace Opc.Ua.Bindings.WebApi
                 AuthenticationTicket? ticket = published && scheme == null
                     ? defaultTicket
                     : tickets.GetValueOrDefault(scheme ?? WebApiAuthSchemes.Bearer);
-                return ticket == null ? AuthenticateResult.NoResult() : AuthenticateResult.Success(ticket.Clone());
+                return ticket == null ? AuthenticateResult.NoResult() : AuthenticateResult.Success(CopyTicket(ticket));
             }
 
             public bool ContainsOnlyVerifiedIdentities(ClaimsPrincipal principal)
@@ -843,6 +893,49 @@ namespace Opc.Ua.Bindings.WebApi
                         string.Equals(property.Value, value, StringComparison.Ordinal));
             }
 
+        }
+
+        private sealed class WssAuthenticationHandlerProvider(IAuthenticationHandlerProvider inner) :
+            IAuthenticationHandlerProvider
+        {
+            public Task<IAuthenticationHandler?> GetHandlerAsync(HttpContext context, string authenticationScheme)
+            {
+                // The original scoped provider may still hold the header-authenticated handler.
+                // Do not consult or replace that cache while verified tickets are published.
+                if (context.Features.Get<WssAuthenticationResults>() is { } results)
+                {
+                    return Task.FromResult<IAuthenticationHandler?>(
+                        new VerifiedHandler(results, authenticationScheme, context, inner));
+                }
+                return inner.GetHandlerAsync(context, authenticationScheme);
+            }
+        }
+
+        private sealed class VerifiedHandler(
+            WssAuthenticationResults results,
+            string scheme,
+            HttpContext request,
+            IAuthenticationHandlerProvider inner) : IAuthenticationHandler
+        {
+            public Task InitializeAsync(AuthenticationScheme scheme, HttpContext context) => Task.CompletedTask;
+
+            public Task<AuthenticateResult> AuthenticateAsync() => Task.FromResult(results.Authenticate(scheme));
+
+            public async Task ChallengeAsync(AuthenticationProperties? properties)
+            {
+                IAuthenticationHandler handler = await GetHandlerAsync().ConfigureAwait(false);
+                await handler.ChallengeAsync(properties).ConfigureAwait(false);
+            }
+
+            public async Task ForbidAsync(AuthenticationProperties? properties)
+            {
+                IAuthenticationHandler handler = await GetHandlerAsync().ConfigureAwait(false);
+                await handler.ForbidAsync(properties).ConfigureAwait(false);
+            }
+
+            private async Task<IAuthenticationHandler> GetHandlerAsync() =>
+                await inner.GetHandlerAsync(request, scheme).ConfigureAwait(false) ??
+                    throw new InvalidOperationException("The WSS authentication handler is not registered.");
         }
 
         private sealed class WssAuthenticationService(IAuthenticationService inner) : IAuthenticationService
@@ -1108,7 +1201,7 @@ namespace Opc.Ua.Bindings.WebApi
                 {
                     return cached == null
                         ? AuthenticateResult.NoResult()
-                        : AuthenticateResult.Success(cached.TrackedTicket.Clone());
+                        : AuthenticateResult.Success(CopyTicket(cached.TrackedTicket));
                 }
                 if (!m_activePaths.Add(scheme))
                 {
@@ -1172,13 +1265,13 @@ namespace Opc.Ua.Bindings.WebApi
                         }.Min();
                         WssItemChanges changes = GetVerifiedItemChanges(context.Items, forwarded);
                         WssValidationResponses.ScratchResponse[] acceptedResponses = GetResponses(context, forwarded);
-                        AuthenticationProperties clean = properties.Clone();
+                        AuthenticationProperties clean = CopyProperties(properties);
                         clean.Parameters.Remove(m_proofKey);
                         var visibleTicket = new AuthenticationTicket(
                             new ClaimsPrincipal(ticket.Principal.Identities.Select(CloneIdentity)),
                             clean,
                             ticket.AuthenticationScheme);
-                        AuthenticationProperties tracked = clean.Clone();
+                        AuthenticationProperties tracked = CopyProperties(clean);
                         tracked.Parameters[m_proofKey] = new JwtProof(scheme);
                         var trackedTicket = new AuthenticationTicket(
                             new ClaimsPrincipal(ticket.Principal.Identities.Select(CloneIdentity)),
@@ -1186,7 +1279,7 @@ namespace Opc.Ua.Bindings.WebApi
                             ticket.AuthenticationScheme);
                         verified = new VerifiedWssAuthentication(
                             visibleTicket, trackedTicket, proof?.Scheme, expiresAt, changes, acceptedResponses);
-                        result = AuthenticateResult.Success(trackedTicket.Clone());
+                        result = AuthenticateResult.Success(CopyTicket(trackedTicket));
                     }
                     else
                     {
@@ -1225,7 +1318,6 @@ namespace Opc.Ua.Bindings.WebApi
                 return forwarded == null ? [current] : [.. forwarded.Responses, current];
             }
 
-            private sealed record JwtProof(string? Scheme);
         }
 
         /// <summary>
@@ -1346,7 +1438,7 @@ namespace Opc.Ua.Bindings.WebApi
                 {
                     // A callback can supply shared or read-only properties, including on early Success().
                     AuthenticateResult? earlyResult = context.Result;
-                    context.Properties = (earlyResult?.Properties ?? context.Properties).Clone();
+                    context.Properties = CopyProperties(earlyResult?.Properties ?? context.Properties);
                     m_tracker.RecordValidatedToken(m_selectedToken, context.Properties, jwtExpiry);
                     if (earlyResult != null)
                     {
