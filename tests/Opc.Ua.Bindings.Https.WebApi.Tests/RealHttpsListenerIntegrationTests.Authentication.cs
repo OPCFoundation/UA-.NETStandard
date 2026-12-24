@@ -678,6 +678,70 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             Assert.That(socket.HttpStatusCode, Is.EqualTo(HttpStatusCode.SwitchingProtocols));
         }
 
+        [TestCase("accepted", HttpStatusCode.SwitchingProtocols)]
+        [TestCase("rejected", HttpStatusCode.Unauthorized)]
+        [TestCase("plain", HttpStatusCode.SwitchingProtocols)]
+        public async Task OnlySelectedCredentialPublishesAuthenticationResponseAsync(
+            string mode, HttpStatusCode expected)
+        {
+            var completed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            await using AuthListener listener = await OpenAuthListenerAsync(
+                "bearer",
+                configureBeforeWebApi: app => app.Use((request, next) =>
+                {
+                    request.Response.Headers["X-Host"] = "preserved";
+                    return next(request);
+                }),
+                configureBearer: options => options.Events = new JwtBearerEvents
+                {
+                    OnTokenValidated = context =>
+                    {
+                        string name = context.Principal!.FindFirst(ClaimTypes.NameIdentifier)!.Value;
+                        HttpResponse response = context.Response;
+                        response.Headers.Append("X-User", name);
+                        response.Cookies.Append("user", name);
+                        response.OnStarting(() =>
+                        {
+                            response.Headers.Append("X-Starting", name);
+                            return Task.CompletedTask;
+                        });
+                        if (name == "header")
+                        {
+                            response.OnCompleted(() =>
+                            {
+                                completed.TrySetResult(true);
+                                return Task.CompletedTask;
+                            });
+                        }
+                        return Task.CompletedTask;
+                    }
+                }).ConfigureAwait(false);
+            string companion = mode == "rejected" ? "invalid" : CreateJwt(s_jwtSigningKey, subject: "companion");
+            string protocol = mode == "plain" ? Profiles.OpcUaWsSubProtocolOpenApi :
+                Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + companion;
+            using ClientWebSocket socket = await listener.ConnectWebSocketAsync(
+                protocol, new AuthenticationHeaderValue("Bearer", CreateJwt(s_jwtSigningKey, subject: "header")))
+                .ConfigureAwait(false);
+            Assert.That(socket.HttpStatusCode, Is.EqualTo(expected));
+            Assert.That(socket.HttpResponseHeaders!["X-Host"], Does.Contain("preserved"));
+            if (mode == "rejected")
+            {
+                Assert.That(socket.HttpResponseHeaders.ContainsKey("X-User"), Is.False);
+                Assert.That(socket.HttpResponseHeaders.ContainsKey("X-Starting"), Is.False);
+                Assert.That(socket.HttpResponseHeaders.ContainsKey("Set-Cookie"), Is.False);
+            }
+            else
+            {
+                string selected = mode == "plain" ? "header" : "companion";
+                Assert.That(socket.HttpResponseHeaders["X-User"].Single(), Is.EqualTo(selected));
+                Assert.That(socket.HttpResponseHeaders["X-Starting"].Single(), Is.EqualTo(selected));
+                Assert.That(socket.HttpResponseHeaders["Set-Cookie"].Single(), Does.StartWith($"user={selected};"));
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, null, timeout.Token).ConfigureAwait(false);
+            }
+            Assert.That(await completed.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false), Is.True);
+        }
+
         [TestCase("middleware")]
         [TestCase("direct")]
         [TestCase("challenge")]

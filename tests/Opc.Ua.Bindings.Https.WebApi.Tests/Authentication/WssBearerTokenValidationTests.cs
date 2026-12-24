@@ -1291,13 +1291,18 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             const string nested = "NestedQuery";
             bool nestedInvoked = false;
             bool sawOuterState = false;
+            bool principalRestored = false;
             var events = new JwtBearerEvents
             {
                 OnTokenValidated = async context =>
                 {
                     context.HttpContext.Items["outer"] = true;
+                    ClaimsPrincipal caller = context.HttpContext.User;
+                    caller.AddIdentity(new ClaimsIdentity([new Claim("source", "outer")], "caller"));
                     AuthenticateResult result = await context.HttpContext
                         .AuthenticateAsync(useDefault ? null : nested).ConfigureAwait(false);
+                    principalRestored = ReferenceEquals(context.HttpContext.User, caller) &&
+                        caller.HasClaim("source", "outer") && !caller.HasClaim("source", "nested");
                     if (result.Succeeded != succeeds)
                     {
                         context.Fail("Unexpected result from the nested authentication query.");
@@ -1316,7 +1321,11 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                             OnMessageReceived = context =>
                             {
                                 nestedInvoked = true;
-                                sawOuterState = context.HttpContext.Items.ContainsKey("outer");
+                                sawOuterState = context.HttpContext.Items.ContainsKey("outer") ||
+                                    context.HttpContext.User.HasClaim("source", "outer");
+                                context.HttpContext.User.AddIdentity(
+                                    new ClaimsIdentity([new Claim("source", "nested")], "nested"));
+                                context.HttpContext.User = new ClaimsPrincipal();
                                 context.HttpContext.Items.Remove("original");
                                 context.HttpContext.Items["nested"] = true;
                                 if (!succeeds)
@@ -1347,6 +1356,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             {
                 Assert.That(nestedInvoked, Is.True);
                 Assert.That(sawOuterState, Is.False);
+                Assert.That(principalRestored, Is.True);
                 Assert.That(accepted, Is.True);
                 Assert.That(request.Items.ContainsKey("nested"), Is.False);
                 Assert.That(request.Items["original"], Is.True);

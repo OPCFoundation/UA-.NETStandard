@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Primitives;
@@ -19,6 +20,43 @@ namespace Opc.Ua.Bindings.WebApi
     {
         private readonly Stack<(ScratchResponse Response, Func<object, Task> Callback, object State)> m_completions =
             new();
+
+        /// <summary>
+        /// Identifies header authentication on a companion upgrade, including startup filters
+        /// that run before WebSocket middleware. Nested calls already share the discarded response.
+        /// </summary>
+        internal static bool ShouldDiscardHeaderResponse(HttpContext context) =>
+            context.Features.Get<IHttpResponseFeature>() is not (ScratchResponse or DenialResponse) &&
+            (context.Features.Get<WssRequestItemsSnapshot>() != null ||
+                HttpsTransportListener.IsWssBearerUpgrade(context));
+
+        /// <summary>
+        /// Keeps the header authentication result for selectors but never publishes its response.
+        /// Cleanup remains tied to completion of the original request.
+        /// </summary>
+        internal static async Task<AuthenticateResult> AuthenticateHeaderAsync(
+            HttpContext context,
+            Func<Task<AuthenticateResult>> authenticate)
+        {
+            var discarded = new WssValidationResponses(context);
+            try
+            {
+                using var restore = new ResponseScope(context);
+                discarded.Begin();
+                return await authenticate().ConfigureAwait(false);
+            }
+            finally
+            {
+                if (discarded.m_completions.Count != 0)
+                {
+                    context.Response.OnCompleted(async () =>
+                    {
+                        using var restore = new ResponseScope(context);
+                        await discarded.CompleteAsync().ConfigureAwait(false);
+                    });
+                }
+            }
+        }
 
         /// <summary>
         /// Starts a fresh scratch response without losing cleanup from earlier attempts.
@@ -154,6 +192,15 @@ namespace Opc.Ua.Bindings.WebApi
                 string.Equals(name, "Content-Length", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(name, "Transfer-Encoding", StringComparison.OrdinalIgnoreCase) ||
                 name.StartsWith("Sec-WebSocket-", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private readonly struct ResponseScope(HttpContext context) : IDisposable
+        {
+            private readonly IHttpResponseFeature? m_response = context.Features.Get<IHttpResponseFeature>();
+            private readonly IHttpResponseBodyFeature? m_body = context.Features.Get<IHttpResponseBodyFeature>();
+            private readonly IResponseCookiesFeature? m_cookies = context.Features.Get<IResponseCookiesFeature>();
+
+            public void Dispose() => SelectResponse(context, m_response, m_body, m_cookies);
         }
 
         private sealed class DenialResponse(IHttpResponseFeature response, Func<IDisposable> enterIsolation) :

@@ -253,8 +253,9 @@ handler that does not participate in built-in tracking must report the validated
 explicitly named schemes use the configured policy evaluator and
 challenge or forbid handlers (401 or 403 by default).
 
-JWT callbacks can inspect a copy of the principal that authenticated the
-upgrade request. The listener's injected `IHttpContextAccessor` exposes
+Each authentication path, including nested calls, can inspect its own
+copy of the principal that authenticated the upgrade request. The
+listener's injected `IHttpContextAccessor` exposes
 the isolated request during callbacks; only the sub-protocol token's
 identity is used for authorization. Scoped services published through
 `HttpContext.Items` on success remain available until the upgrade request
@@ -284,6 +285,9 @@ context.Items["tenant"] = tenantName;
 context.CaptureWssPreAuthenticationItem("tenant");
 ```
 
+When a companion token is offered, the listener discards response headers,
+cookies and `OnStarting` callbacks from earlier header authentication on
+both acceptance and rejection. Its cleanup callbacks still run.
 Accepted callback response headers reach the handshake only after
 admission, credential expiry and OPC UA identity checks pass. The listener
 replays surviving `Response.Cookies` operations through the original response's

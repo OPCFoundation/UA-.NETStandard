@@ -586,7 +586,6 @@ namespace Opc.Ua.Bindings.WebApi
             Action prepareDenial)
         {
             IServiceProvider services = tokenContext.RequestServices;
-            var previousPrincipal = new ClaimsPrincipal(tokenContext.User.Identities.Select(CloneIdentity));
             bool hasBearer = await schemes.GetSchemeAsync(WebApiAuthSchemes.Bearer).ConfigureAwait(false) != null;
             VerifiedWssAuthentication? bearer = hasBearer
                 ? await tracker.AuthenticateAsync(tokenContext, WebApiAuthSchemes.Bearer).ConfigureAwait(false)
@@ -613,7 +612,7 @@ namespace Opc.Ua.Bindings.WebApi
                 tokenContext.Features.Set<WssAuthenticationResults>(null);
                 tokenContext.Features.Set<IAuthenticateResultFeature>(null);
                 Dictionary<string, AuthenticationTicket> verified = await AuthenticateWssPolicySchemesAsync(
-                    tokenContext, policy, bearerAuthorization, tracker, bearer, previousPrincipal)
+                    tokenContext, policy, tracker, bearer)
                     .ConfigureAwait(false);
                 if (!hasBearer && policy.AuthenticationSchemes.Count == 0)
                 {
@@ -714,10 +713,8 @@ namespace Opc.Ua.Bindings.WebApi
         private static async Task<Dictionary<string, AuthenticationTicket>> AuthenticateWssPolicySchemesAsync(
             HttpContext tokenContext,
             AuthorizationPolicy policy,
-            string bearerAuthorization,
             WssBearerValidationTracker tracker,
-            VerifiedWssAuthentication? bearer,
-            ClaimsPrincipal previousPrincipal)
+            VerifiedWssAuthentication? bearer)
         {
             var verified = new Dictionary<string, AuthenticationTicket>(StringComparer.Ordinal);
             Dictionary<object, object?> items = tracker.CreateIsolatedItems();
@@ -747,8 +744,6 @@ namespace Opc.Ua.Bindings.WebApi
                     {
                         continue;
                     }
-                    tokenContext.Request.Headers.Authorization = bearerAuthorization;
-                    tokenContext.User = new ClaimsPrincipal(previousPrincipal.Identities.Select(CloneIdentity));
                     candidate = await tracker.AuthenticateAsync(tokenContext, scheme).ConfigureAwait(false);
                 }
 
@@ -857,7 +852,10 @@ namespace Opc.Ua.Bindings.WebApi
                     return tracker.AuthenticatePathAsync(inner, context, scheme);
                 }
                 WssRequestItemsSnapshot.MarkAuthenticationAttempt(context);
-                return inner.AuthenticateAsync(context, scheme);
+                return WssValidationResponses.ShouldDiscardHeaderResponse(context)
+                    ? WssValidationResponses.AuthenticateHeaderAsync(
+                        context, () => inner.AuthenticateAsync(context, scheme))
+                    : inner.AuthenticateAsync(context, scheme);
             }
 
             public async Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties)
@@ -1004,6 +1002,7 @@ namespace Opc.Ua.Bindings.WebApi
         {
             private readonly Dictionary<object, object?> m_initialItems = new(tokenContext.Items);
             private readonly IHeaderDictionary m_initialHeaders = CopyHeaders(tokenContext.Request.Headers);
+            private readonly ClaimsPrincipal m_initialUser = tokenContext.User;
             private readonly string m_proofKey = Guid.NewGuid().ToString("N");
             private readonly HashSet<string> m_activeSchemes = new(StringComparer.Ordinal);
             private readonly HashSet<string> m_activePaths = new(StringComparer.Ordinal);
@@ -1115,6 +1114,8 @@ namespace Opc.Ua.Bindings.WebApi
                 var previousResponse = context.Features.Get<IHttpResponseFeature>()
                     as WssValidationResponses.ScratchResponse;
                 IDictionary<object, object?> previousItems = context.Items;
+                IHttpAuthenticationFeature? previousUser = context.Features.Get<IHttpAuthenticationFeature>();
+                IAuthenticateResultFeature? previousResult = context.Features.Get<IAuthenticateResultFeature>();
                 IHttpRequestFeature request = context.Features.GetRequiredFeature<IHttpRequestFeature>();
                 IHeaderDictionary previousHeaders = request.Headers;
                 IRequestCookiesFeature? previousCookies = context.Features.Get<IRequestCookiesFeature>();
@@ -1123,6 +1124,11 @@ namespace Opc.Ua.Bindings.WebApi
                 {
                     m_observedJwtHandler = false;
                     context.Items = CreateIsolatedItems();
+                    context.Features.Set<IHttpAuthenticationFeature>(new HttpAuthenticationFeature
+                    {
+                        User = new ClaimsPrincipal(m_initialUser.Identities.Select(CloneIdentity))
+                    });
+                    context.Features.Set<IAuthenticateResultFeature>(null);
                     request.Headers = CopyHeaders(m_initialHeaders);
                     context.Features.Set<IRequestCookiesFeature>(null);
                     BeginResponse();
@@ -1131,6 +1137,8 @@ namespace Opc.Ua.Bindings.WebApi
                 finally
                 {
                     m_observedJwtHandler = previousJwtHandler;
+                    context.Features.Set(previousUser);
+                    context.Features.Set(previousResult);
                     request.Headers = previousHeaders;
                     context.Features.Set(previousCookies);
                     context.Items = previousItems;
@@ -1274,6 +1282,14 @@ namespace Opc.Ua.Bindings.WebApi
                     Context.Features.Get<WssBearerValidationTracker>()?.ObserveJwtHandler();
                 }
                 return target;
+            }
+
+            protected override Task<AuthenticateResult> HandleAuthenticateAsync()
+            {
+                // A direct handler call or challenge can skip IAuthenticationService.AuthenticateAsync.
+                return WssValidationResponses.ShouldDiscardHeaderResponse(Context)
+                    ? WssValidationResponses.AuthenticateHeaderAsync(Context, base.HandleAuthenticateAsync)
+                    : base.HandleAuthenticateAsync();
             }
 
             protected override async Task InitializeEventsAsync()
