@@ -11,6 +11,7 @@ using Microsoft.Extensions.Logging;
 using NUnit.Framework;
 using Opc.Ua.Client;
 using Opc.Ua.OpenUsd.Client;
+using Opc.Ua.OpenUsd.Tests;
 
 namespace Opc.Ua.Di.Tests
 {
@@ -32,6 +33,7 @@ namespace Opc.Ua.Di.Tests
     {
         private ITelemetryContext m_telemetry = null!;
         private IHost? m_host;
+        private StagedOpenUsdHost? m_mount;
         /// <summary>
         /// Pumps the fixture's server materialises, which is the
         /// PumpDeviceIntegrationOptions default.
@@ -102,6 +104,7 @@ namespace Opc.Ua.Di.Tests
             HostApplicationBuilder hostBuilder = Host.CreateApplicationBuilder();
             hostBuilder.Logging.ClearProviders();
             hostBuilder.Logging.SetMinimumLevel(LogLevel.Warning);
+            m_mount = await DiOpenUsdMounts.CreatePumpAsync().ConfigureAwait(false);
             hostBuilder.Services
                 .AddOpcUa()
                 .AddServer(o =>
@@ -110,6 +113,7 @@ namespace Opc.Ua.Di.Tests
                     o.ApplicationUri = "urn:localhost:OPCFoundation:PumpOpenUsdE2eServer";
                     o.PkiRoot = System.IO.Path.Combine(pkiRoot, "server");
                     o.AutoAcceptUntrustedCertificates = true;
+                    o.IncludeUnsecurePolicyNone = false;
                     o.AnonymousAccess = Opc.Ua.Server.Hosting.AnonymousAccess.Unrestricted;
                     o.EndpointUrls.Add(serverUrl);
                     o.UserTokenPolicies.Add(new Opc.Ua.Server.Hosting.OpcUaUserTokenPolicy
@@ -121,6 +125,7 @@ namespace Opc.Ua.Di.Tests
                         TokenType = UserTokenType.UserName
                     });
                 })
+                .AddDiOpenUsdMount(m_mount)
                 .AddIdentityAuthenticator<TestUserAuthenticator>()
                 .AddNodeManager<global::Pumps.PumpNodeManagerFactory>();
             m_host = hostBuilder.Build();
@@ -176,7 +181,7 @@ namespace Opc.Ua.Di.Tests
                 try
                 {
                     endpointDescription = await CoreClientUtils.SelectEndpointAsync(
-                        m_clientConfig, serverUrl, useSecurity: false, m_telemetry, CancellationToken.None)
+                        m_clientConfig, serverUrl, useSecurity: true, m_telemetry, CancellationToken.None)
                         .ConfigureAwait(false);
                     if (endpointDescription != null)
                     {
@@ -190,6 +195,7 @@ namespace Opc.Ua.Di.Tests
                 await Task.Delay(500).ConfigureAwait(false);
             }
             Assert.That(endpointDescription, Is.Not.Null, "Server endpoint did not become available.");
+            Assert.That(endpointDescription!.SecurityMode, Is.EqualTo(MessageSecurityMode.SignAndEncrypt));
 
             var endpoint = new ConfiguredEndpoint(
                 null, endpointDescription!, EndpointConfiguration.Create(m_clientConfig));
@@ -232,6 +238,10 @@ namespace Opc.Ua.Di.Tests
                 await m_host.StopAsync().ConfigureAwait(false);
                 m_host.Dispose();
                 m_host = null;
+            }
+            if (m_mount != null)
+            {
+                await m_mount.DisposeAsync().ConfigureAwait(false);
             }
         }
 
@@ -340,14 +350,33 @@ namespace Opc.Ua.Di.Tests
                 ExpandedNodeId.ToNodeId(artifacts.TypeDefinition, m_session.NamespaceUris),
                 Is.EqualTo(ExpandedNodeId.ToNodeId(
                     Opc.Ua.OpenUsd.ObjectTypeIds.OpenUsdArtifactRegistryType, m_session.NamespaceUris)));
-            ArrayOf<ReferenceDescription> groups = await BrowseObjectsAsync(
+            ArrayOf<ReferenceDescription> collections = await BrowseObjectsAsync(
                 ExpandedNodeId.ToNodeId(artifacts.NodeId, m_session.NamespaceUris),
+                Opc.Ua.ReferenceTypeIds.Organizes).ConfigureAwait(false);
+            Assert.That(collections.ToList().Select(reference => reference.BrowseName),
+                Is.EquivalentTo(new QualifiedName[]
+                {
+                    new("usdassetgroups", (ushort)ns),
+                    new("usdschemaplugingroups", (ushort)ns)
+                }));
+            ReferenceDescription assetGroups = collections.ToList().Single(
+                reference => reference.BrowseName == new QualifiedName("usdassetgroups", (ushort)ns));
+            ArrayOf<ReferenceDescription> groups = await BrowseObjectsAsync(
+                ExpandedNodeId.ToNodeId(assetGroups.NodeId, m_session.NamespaceUris),
                 Opc.Ua.ReferenceTypeIds.Organizes).ConfigureAwait(false);
             Assert.That(groups, Has.Count.EqualTo(1));
             Assert.That(groups[0].BrowseName.Name, Is.EqualTo("pumps"));
+            Assert.That(ExpandedNodeId.ToNodeId(groups[0].TypeDefinition, m_session.NamespaceUris),
+                Is.EqualTo(ExpandedNodeId.ToNodeId(
+                    Opc.Ua.OpenUsd.ObjectTypeIds.OpenUsdAssetGroupType, m_session.NamespaceUris)));
             NodeId groupId = ExpandedNodeId.ToNodeId(groups[0].NodeId, m_session.NamespaceUris);
-            ArrayOf<ReferenceDescription> resources = await BrowseObjectsAsync(
+            ArrayOf<ReferenceDescription> assetCollections = await BrowseObjectsAsync(
                 groupId, Opc.Ua.ReferenceTypeIds.Organizes).ConfigureAwait(false);
+            Assert.That(assetCollections, Has.Count.EqualTo(1));
+            Assert.That(assetCollections[0].BrowseName, Is.EqualTo(new QualifiedName("usdassets", (ushort)ns)));
+            ArrayOf<ReferenceDescription> resources = await BrowseObjectsAsync(
+                ExpandedNodeId.ToNodeId(assetCollections[0].NodeId, m_session.NamespaceUris),
+                Opc.Ua.ReferenceTypeIds.Organizes).ConfigureAwait(false);
             Assert.That(resources, Has.Count.EqualTo(2));
 
             ArrayOf<ReferenceDescription> stageObjects = await BrowseObjectsAsync(

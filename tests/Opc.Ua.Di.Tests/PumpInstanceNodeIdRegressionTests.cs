@@ -9,6 +9,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using NUnit.Framework;
+using Opc.Ua.OpenUsd.Tests;
 using Opc.Ua.Pumps;
 using Opc.Ua.Server;
 using Opc.Ua.Server.TestFramework;
@@ -369,13 +370,21 @@ namespace Opc.Ua.Di.Tests
         [OneTimeSetUp]
         public async Task OneTimeSetUpAsync()
         {
-            m_fixture = new ServerFixture<StandardServer>(t => new StandardServer(t))
+            m_mount = await DiOpenUsdMounts.CreatePumpAsync().ConfigureAwait(false);
+            m_fixture = new ServerFixture<StandardServer>(telemetry =>
+            {
+                var server = new StandardServer(telemetry);
+                server.AddNodeManager(m_mount);
+                return server;
+            })
             {
                 AutoAccept = true,
                 SecurityNone = true
             };
             StandardServer server = await m_fixture.StartAsync().ConfigureAwait(false);
-            m_manager = new PumpNodeManager(server.CurrentInstance.AsNodeProviderContext(), m_fixture.Config);
+            var factory = new PumpNodeManagerFactory(runner: null, openUsdMounts: m_mount);
+            m_manager = (PumpNodeManager)await factory.CreateAsync(
+                server.CurrentInstance.AsNodeProviderContext(), m_fixture.Config).ConfigureAwait(false);
             var externalReferences = new Dictionary<NodeId, IList<IReference>>();
             await m_manager.CreateAddressSpaceAsync(externalReferences).ConfigureAwait(false);
             await m_manager.OnServerReadyAsync().ConfigureAwait(false);
@@ -397,6 +406,10 @@ namespace Opc.Ua.Di.Tests
             if (m_fixture != null)
             {
                 await m_fixture.StopAsync().ConfigureAwait(false);
+            }
+            if (m_mount != null)
+            {
+                await m_mount.DisposeAsync().ConfigureAwait(false);
             }
         }
 
@@ -724,6 +737,7 @@ namespace Opc.Ua.Di.Tests
         private sealed record PumpNode(string Path, BaseInstanceState State, NodeState Parent);
 
         private ServerFixture<StandardServer>? m_fixture;
+        private StagedOpenUsdHost? m_mount;
         private PumpNodeManager? m_manager;
         private PumpState? m_configuredPump;
         private PumpState? m_secondPump;

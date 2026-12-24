@@ -15,6 +15,7 @@ using Opc.Ua.Client.Subscriptions;
 using Opc.Ua.Client.Subscriptions.Streaming;
 using Opc.Ua.Gpos;
 using Opc.Ua.OpenUsd.Client;
+using Opc.Ua.OpenUsd.Tests;
 using Opc.Ua.Positioning;
 using Opc.Ua.Positioning.Client;
 using Opc.Ua.Positioning.Server.Hosting;
@@ -46,7 +47,9 @@ namespace Opc.Ua.Di.Tests
     {
         private ITelemetryContext m_telemetry = null!;
         private IHost? m_host;
+        private StagedOpenUsdHost? m_mount;
         private ISession? m_session;
+        private ISession? m_viewerSession;
         private string? m_pkiRoot;
         private ApplicationConfiguration m_clientConfig = null!;
 
@@ -82,6 +85,7 @@ namespace Opc.Ua.Di.Tests
             hostBuilder.Services.AddOptions<global::Robotics.MobileRobotPositionOptions>();
             hostBuilder.Services.AddSingleton<global::Robotics.RobotPositioningScenario>();
             hostBuilder.Services.AddSingleton<global::Robotics.CellChoreographer>();
+            m_mount = await DiOpenUsdMounts.CreateRobotAsync().ConfigureAwait(false);
             IPositioningServerBuilder positioning = hostBuilder.Services
                 .AddOpcUa()
                 .AddServer(o =>
@@ -90,8 +94,19 @@ namespace Opc.Ua.Di.Tests
                     o.ApplicationUri = "urn:localhost:OPCFoundation:RobotOpenUsdE2eServer";
                     o.PkiRoot = System.IO.Path.Combine(pkiRoot, "server");
                     o.AutoAcceptUntrustedCertificates = true;
+                    o.IncludeUnsecurePolicyNone = false;
                     o.EndpointUrls.Add(serverUrl);
+                    o.UserTokenPolicies.Add(new Opc.Ua.Server.Hosting.OpcUaUserTokenPolicy
+                    {
+                        TokenType = UserTokenType.Anonymous
+                    });
+                    o.UserTokenPolicies.Add(new Opc.Ua.Server.Hosting.OpcUaUserTokenPolicy
+                    {
+                        TokenType = UserTokenType.UserName
+                    });
                 })
+                .AddDiOpenUsdMount(m_mount)
+                .AddIdentityAuthenticator<PumpOpenUsdE2eTests.TestUserAuthenticator>()
                 .AddRobotics()
                 .AddRoboticsModel<global::Robotics.OpenUsdModelProvider>()
                 .AddRoboticsModel<global::Robotics.RslModelProvider>()
@@ -159,6 +174,12 @@ namespace Opc.Ua.Di.Tests
             m_session = await sessionFactory.CreateAsync(
                 m_clientConfig, endpoint, updateBeforeConnect: false,
                 sessionName: "RobotOpenUsdE2e", sessionTimeout: 60000,
+                identity: new UserIdentity(PumpOpenUsdE2eTests.TestUserAuthenticator.UserName,
+                    System.Text.Encoding.UTF8.GetBytes(PumpOpenUsdE2eTests.TestUserAuthenticator.Password)),
+                preferredLocales: default, ct: CancellationToken.None).ConfigureAwait(false);
+            m_viewerSession = await sessionFactory.CreateAsync(
+                m_clientConfig, endpoint, updateBeforeConnect: false,
+                sessionName: "RobotOpenUsdE2eViewer", sessionTimeout: 60000,
                 identity: new UserIdentity(new AnonymousIdentityToken()),
                 preferredLocales: default, ct: CancellationToken.None).ConfigureAwait(false);
             Assert.That(m_session.ConfiguredEndpoint.Description.SecurityMode,
@@ -199,6 +220,12 @@ namespace Opc.Ua.Di.Tests
                 await m_session.DisposeAsync().ConfigureAwait(false);
                 m_session = null;
             }
+            if (m_viewerSession != null)
+            {
+                await m_viewerSession.CloseAsync(CancellationToken.None).ConfigureAwait(false);
+                await m_viewerSession.DisposeAsync().ConfigureAwait(false);
+                m_viewerSession = null;
+            }
             if (m_clientConfig?.CertificateManager is IDisposable manager)
             {
                 manager.Dispose();
@@ -208,6 +235,10 @@ namespace Opc.Ua.Di.Tests
                 await m_host.StopAsync().ConfigureAwait(false);
                 m_host.Dispose();
                 m_host = null;
+            }
+            if (m_mount != null)
+            {
+                await m_mount.DisposeAsync().ConfigureAwait(false);
             }
             if (m_pkiRoot != null && System.IO.Directory.Exists(m_pkiRoot))
             {
@@ -1565,7 +1596,7 @@ namespace Opc.Ua.Di.Tests
         [Test]
         public async Task SpeedOverrideDeclarationTargetsReadOnlyVariableForViewerAsync()
         {
-            ISession session = m_session!;
+            ISession session = m_viewerSession!;
             await using var connector = new OpenUsdConnector(session, new MockUsdSink());
             List<OpenUsdConnector.RepresentationInfo> reps = await AllRepsAsync(connector).ConfigureAwait(false);
             OpenUsdConnector.RepresentationInfo? cell = reps.Find(rep => rep.PrimPath == CellPrim);

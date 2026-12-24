@@ -7,9 +7,11 @@ using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.OpenUsd.Tests;
 using Opc.Ua.Robotics.Server;
 using Opc.Ua.Server;
 using Opc.Ua.Tests;
+using Opc.Ua.XRegistry.Server;
 
 namespace Opc.Ua.Di.Tests
 {
@@ -113,33 +115,44 @@ namespace Opc.Ua.Di.Tests
             /// </summary>
             private Harness()
             {
-                ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+                m_telemetry = NUnitTelemetryContext.Create();
                 var server = new Mock<IServerInternal>();
                 var master = new Mock<IMasterNodeManager>();
                 var namespaces = new NamespaceTable();
                 namespaces.Append("urn:security:f22:server");
-                m_queues = new MonitoredItemQueueFactory(telemetry);
+                m_queues = new MonitoredItemQueueFactory(m_telemetry);
                 server.SetupGet(value => value.NamespaceUris).Returns(namespaces);
                 server.SetupGet(value => value.ServerUris).Returns(new StringTable());
                 server.SetupGet(value => value.TypeTree).Returns(new TypeTable(namespaces));
                 server.SetupGet(value => value.Factory).Returns(EncodeableFactory.Create());
-                server.SetupGet(value => value.Telemetry).Returns(telemetry);
+                server.SetupGet(value => value.Telemetry).Returns(m_telemetry);
                 server.SetupGet(value => value.NodeManager).Returns(master.Object);
                 server.SetupGet(value => value.SessionManager).Returns(Mock.Of<ISessionManager>());
                 server.SetupGet(value => value.MonitoredItemQueueFactory).Returns(m_queues);
                 server.SetupGet(value => value.NamespaceMetadata)
                     .Returns(Mock.Of<INamespaceMetadataService>());
                 server.SetupGet(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
+                master.Setup(value => value.GetManagerHandleAsync(
+                        It.IsAny<NodeId>(), It.IsAny<CancellationToken>()))
+                    .Returns((NodeId id, CancellationToken ct) => ResolveRegistryNodeAsync(id, ct));
+                master.Setup(value => value.AddReferencesAsync(
+                        It.IsAny<NodeId>(), It.IsAny<IList<IReference>>(), It.IsAny<CancellationToken>()))
+                    .Returns((NodeId id, IList<IReference> references, CancellationToken ct) =>
+                        m_registry!.AddReferencesAsync(new Dictionary<NodeId, IList<IReference>>
+                        {
+                            [id] = references
+                        }, ct));
 
-                var configuration = new ApplicationConfiguration(telemetry)
+                m_configuration = new ApplicationConfiguration(m_telemetry)
                 {
                     ApplicationUri = "urn:security:f22:server",
                     ServerConfiguration = new ServerConfiguration()
                 };
-                m_core = new BaseModelNodeManager(server.Object, configuration);
+                m_server = server.Object.AsNodeProviderContext();
+                m_core = new BaseModelNodeManager(server.Object, m_configuration);
                 m_manager = new RoboticsNodeManager(
-                    server.Object.AsNodeProviderContext(),
-                    configuration,
+                    m_server,
+                    m_configuration,
                     [
                         new RoboticsModelProvider(),
                         new global::Robotics.OpenUsdModelProvider(),
@@ -150,10 +163,6 @@ namespace Opc.Ua.Di.Tests
                     {
                         InstanceNamespaceUri = "urn:security:f22:instances"
                     });
-                m_cell = new global::Robotics.RobotCell(
-                    telemetry.CreateLogger<global::Robotics.RobotCell>(),
-                    new global::Robotics.CellChoreographer(faultProbability: 0));
-
                 Anonymous = m_manager.SystemContext.Copy();
                 Anonymous.SessionId = new NodeId("anonymous", 1);
                 Anonymous.UserIdentity = new UserIdentity();
@@ -196,6 +205,15 @@ namespace Opc.Ua.Di.Tests
                 try
                 {
                     await harness.m_core.ImportBaseModelAsync().ConfigureAwait(false);
+                    harness.m_mount = await DiOpenUsdMounts.CreateRobotAsync().ConfigureAwait(false);
+                    harness.m_registry = (XRegistryRegistrationNodeManager)await harness.m_mount.CreateAsync(
+                        harness.m_server, harness.m_configuration, CancellationToken.None).ConfigureAwait(false);
+                    await harness.m_registry.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>())
+                        .ConfigureAwait(false);
+                    harness.m_cell = new global::Robotics.RobotCell(
+                        harness.m_telemetry.CreateLogger<global::Robotics.RobotCell>(),
+                        new global::Robotics.CellChoreographer(faultProbability: 0),
+                        harness.m_mount);
                     await harness.m_manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>())
                         .ConfigureAwait(false);
                     IRoboticsBuildContext context = harness.m_manager.CreateRoboticsBuildContext();
@@ -218,10 +236,14 @@ namespace Opc.Ua.Di.Tests
             /// <inheritdoc/>
             public async ValueTask DisposeAsync()
             {
-                m_cell.Dispose();
+                m_cell?.Dispose();
                 try
                 {
                     await m_manager.DisposeAsync().ConfigureAwait(false);
+                    if (m_registry is not null)
+                    {
+                        await m_registry.DisposeAsync().ConfigureAwait(false);
+                    }
                 }
                 finally
                 {
@@ -232,8 +254,26 @@ namespace Opc.Ua.Di.Tests
                     finally
                     {
                         m_queues.Dispose();
+                        if (m_mount is not null)
+                        {
+                            await m_mount.DisposeAsync().ConfigureAwait(false);
+                        }
                     }
                 }
+            }
+
+            /// <summary>
+            /// Routes references to their actual mounted owner in the in-memory fixture.
+            /// </summary>
+            private async ValueTask<(NodeHandle? Handle, IAsyncNodeManager? Owner)> ResolveRegistryNodeAsync(
+                NodeId id, CancellationToken ct)
+            {
+                if (m_registry is { } registry && await registry.GetManagerHandleAsync(id, ct)
+                    .ConfigureAwait(false) is { } handle)
+                {
+                    return (handle, registry);
+                }
+                return (null, null);
             }
 
             /// <summary>
@@ -271,7 +311,13 @@ namespace Opc.Ua.Di.Tests
             private readonly BaseModelNodeManager m_core;
 
             /// <summary>The real sample configurator.</summary>
-            private readonly global::Robotics.RobotCell m_cell;
+            private global::Robotics.RobotCell? m_cell;
+
+            private readonly ITelemetryContext m_telemetry;
+            private readonly INodeProviderContext m_server;
+            private readonly ApplicationConfiguration m_configuration;
+            private StagedOpenUsdHost? m_mount;
+            private XRegistryRegistrationNodeManager? m_registry;
 
             /// <summary>The test-owned monitored-item queue factory.</summary>
             private readonly MonitoredItemQueueFactory m_queues;

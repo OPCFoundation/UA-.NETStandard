@@ -17,6 +17,7 @@ using Opc.Ua.Client;
 using Opc.Ua.OpenUsd;
 using Opc.Ua.OpenUsd.Client;
 using Opc.Ua.OpenUsd.Server;
+using Opc.Ua.OpenUsd.Tests;
 using Opc.Ua.Security.Certificates;
 using Opc.Ua.Server;
 using Opc.Ua.Server.Fluent;
@@ -52,6 +53,7 @@ namespace Opc.Ua.Di.Tests
 
         private ITelemetryContext m_telemetry = null!;
         private IHost? m_site;
+        private StagedOpenUsdHost? m_mount;
         private ISession? m_siteSession;
         private ApplicationConfiguration m_client = null!;
         private string m_remoteEndpoint = null!;
@@ -65,7 +67,8 @@ namespace Opc.Ua.Di.Tests
             Directory.CreateDirectory(m_work);
             m_remoteEndpoint = $"opc.tcp://localhost:{FreePort()}/federation-device";
             string siteEndpoint = $"opc.tcp://localhost:{FreePort()}/federation-site";
-            m_site = BuildHost("FedSite", siteEndpoint, secureOnly: false, (services, builder) =>
+            m_mount = await DiOpenUsdMounts.CreateSiteAsync().ConfigureAwait(false);
+            m_site = BuildHost("FedSite", siteEndpoint, secureOnly: true, (services, builder) =>
             {
                 services.Configure<SiteCompositionOptions>(options =>
                 {
@@ -73,11 +76,17 @@ namespace Opc.Ua.Di.Tests
                     options.PumpServerUri = ApplicationUri(MatchingApplication);
                     options.PumpComponentId = s_selected;
                 });
-                builder.AddNodeManager<SiteNodeManagerFactory>();
+                services.PostConfigure<OpcUaServerOptions>(options =>
+                    options.UserTokenPolicies.Add(new OpcUaUserTokenPolicy { TokenType = UserTokenType.UserName }));
+                builder.AddDiOpenUsdMount(m_mount)
+                    .AddIdentityAuthenticator<PumpOpenUsdE2eTests.TestUserAuthenticator>()
+                    .AddNodeManager<SiteNodeManagerFactory>();
             });
             await StartListeningAsync(m_site).ConfigureAwait(false);
             m_client = await CreateClientAsync().ConfigureAwait(false);
-            m_siteSession = await OpenAsync(siteEndpoint, secured: false, CancellationToken.None).ConfigureAwait(false);
+            await TrustLoopbackEndpointAsync(siteEndpoint).ConfigureAwait(false);
+            m_siteSession = await OpenAsync(siteEndpoint, secured: true, CancellationToken.None, siteReader: true)
+                .ConfigureAwait(false);
         }
 
         [OneTimeTearDown]
@@ -95,6 +104,10 @@ namespace Opc.Ua.Di.Tests
             {
                 await m_site.StopAsync().ConfigureAwait(false);
                 m_site.Dispose();
+            }
+            if (m_mount != null)
+            {
+                await m_mount.DisposeAsync().ConfigureAwait(false);
             }
             if (Directory.Exists(m_work))
             {
@@ -580,14 +593,23 @@ namespace Opc.Ua.Di.Tests
             return OpenAsync(endpoint, secured: true, ct);
         }
 
-        private async Task<ISession> OpenAsync(string endpoint, bool secured, CancellationToken ct)
+        private async Task<ISession> OpenAsync(
+            string endpoint, bool secured, CancellationToken ct, bool siteReader = false)
         {
             EndpointDescription description = await DiscoverAsync(endpoint, secured, ct).ConfigureAwait(false);
+            if (siteReader && description.SecurityMode != MessageSecurityMode.SignAndEncrypt)
+            {
+                throw new ServiceResultException(StatusCodes.BadSecurityChecksFailed);
+            }
             var configured = new ConfiguredEndpoint(null, description, EndpointConfiguration.Create(m_client));
+            var identity = siteReader
+                ? new UserIdentity(PumpOpenUsdE2eTests.TestUserAuthenticator.UserName,
+                    System.Text.Encoding.UTF8.GetBytes(PumpOpenUsdE2eTests.TestUserAuthenticator.Password))
+                : new UserIdentity(new AnonymousIdentityToken());
             return await new DefaultSessionFactory(m_telemetry).CreateAsync(
                 m_client, configured, updateBeforeConnect: false, checkDomain: secured,
                 sessionName: "FederationFixture", sessionTimeout: 30000,
-                identity: new UserIdentity(new AnonymousIdentityToken()), preferredLocales: default, ct: ct)
+                identity: identity, preferredLocales: default, ct: ct)
                 .ConfigureAwait(false);
         }
 
@@ -681,7 +703,7 @@ namespace Opc.Ua.Di.Tests
             public ArrayOf<string> NamespacesUris => NamespacesFor(observations);
 
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server, ApplicationConfiguration configuration,
+                INodeProviderContext server, ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
                 return new ValueTask<IAsyncNodeManager>(new RemoteDeviceManager(server, configuration, observations));
@@ -689,35 +711,69 @@ namespace Opc.Ua.Di.Tests
         }
 
         private sealed class RemoteDeviceManager(
-            IServerInternal server, ApplicationConfiguration configuration, DeviceObservations observations) :
+            INodeProviderContext server, ApplicationConfiguration configuration, DeviceObservations observations) :
             FluentNodeManagerBase(server, configuration, NamespacesFor(observations))
         {
-            protected override ValueTask<NodeStateCollection> LoadPredefinedNodesAsync(
-                ISystemContext context, CancellationToken cancellationToken = default)
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+            {
+                base.DefineAddressSpace(definition);
+                definition.AddNodes(CreatePredefinedNodes);
+                definition.Configure(ConfigureRemoteDeviceAsync);
+            }
+
+            private static NodeStateCollection CreatePredefinedNodes(ISystemContext context)
             {
                 var nodes = new NodeStateCollection();
                 nodes.AddOpcUaXRegistry(context);
                 nodes.AddOpcUaOpenUsd(context);
-                return new ValueTask<NodeStateCollection>(nodes);
+                var types = nodes.OfType<BaseTypeState>().ToDictionary(type => type.NodeId);
+                var ordered = new NodeStateCollection();
+                var indexing = new HashSet<NodeId>();
+                foreach (NodeState node in nodes)
+                {
+                    if (node is BaseTypeState type)
+                    {
+                        IndexType(type);
+                    }
+                }
+                foreach (NodeState node in nodes)
+                {
+                    if (node is not BaseTypeState)
+                    {
+                        ordered.Add(node);
+                    }
+                }
+                return ordered;
+
+                void IndexType(BaseTypeState type)
+                {
+                    if (!types.Remove(type.NodeId))
+                    {
+                        return;
+                    }
+                    indexing.Add(type.NodeId);
+                    if (indexing.Contains(type.SuperTypeId))
+                    {
+                        throw new InvalidOperationException($"Cyclic inheritance for {type.BrowseName}.");
+                    }
+                    if (types.TryGetValue(type.SuperTypeId, out BaseTypeState? parent))
+                    {
+                        IndexType(parent);
+                    }
+                    indexing.Remove(type.NodeId);
+                    ordered.Add(type);
+                }
             }
 
-            public override async ValueTask CreateAddressSpaceAsync(
-                IDictionary<NodeId, IList<IReference>> externalReferences,
-                CancellationToken cancellationToken = default)
+            private async ValueTask ConfigureRemoteDeviceAsync(
+                AddressSpaceActivationContext activation,
+                CancellationToken cancellationToken)
             {
-                await LoadPredefinedNodesAsync(SystemContext, externalReferences, cancellationToken)
-                    .ConfigureAwait(false);
-                ushort ns = (ushort)Server.NamespaceUris.GetIndex(OpenUsd.Namespaces.OpenUSD);
+                ushort ns = (ushort)Context.NamespaceUris.GetIndex(OpenUsd.Namespaces.OpenUSD);
                 OpenUsdRootState root = SystemContext.CreateInstanceOfOpenUsdRootType(
                     null!, new QualifiedName("OpenUSD", ns));
                 root.NodeId = new NodeId("FederationRoot", ns);
                 root.AddReference(Ua.ReferenceTypeIds.HasComponent, true, Ua.ObjectIds.Server);
-                if (!externalReferences.TryGetValue(Ua.ObjectIds.Server, out IList<IReference>? references))
-                {
-                    references = new List<IReference>();
-                    externalReferences.Add(Ua.ObjectIds.Server, references);
-                }
-                references.Add(new NodeStateReference(Ua.ReferenceTypeIds.HasComponent, false, root.NodeId));
                 FolderState registry = root.Representations ??
                     root.CreateOrReplaceRepresentations(SystemContext, null!);
                 FolderState stages = root.Stages ?? root.CreateOrReplaceStages(SystemContext, null!);
@@ -746,7 +802,7 @@ namespace Opc.Ua.Di.Tests
                     await AddOwnerAsync("Other", stage, registry, ns, selected: false, cancellationToken)
                         .ConfigureAwait(false);
                 }
-                await AddPredefinedNodeAsync(root, cancellationToken).ConfigureAwait(false);
+                await activation.Editor.AddNodeAsync(root, cancellationToken).ConfigureAwait(false);
             }
 
             public override async ValueTask ReadAsync(
@@ -771,7 +827,7 @@ namespace Opc.Ua.Di.Tests
             }
 
             private NodeId InNamespace(string name, string uri) =>
-                new(name, (ushort)Server.NamespaceUris.GetIndex(uri));
+                new(name, (ushort)Context.NamespaceUris.GetIndex(uri));
 
             private async Task AddTypeAsync(string uri, string name, NodeId parent, CancellationToken ct)
             {
@@ -791,7 +847,7 @@ namespace Opc.Ua.Di.Tests
                         return ServiceResult.Good;
                     };
                 }
-                await AddPredefinedNodeAsync(type, ct).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(type, ct).ConfigureAwait(false);
             }
 
             private async Task AddDescriptorAsync(
@@ -909,14 +965,14 @@ namespace Opc.Ua.Di.Tests
                     }
                 }
                 rep.RegisterInDiscovery(registry);
-                await AddPredefinedNodeAsync(site, ct).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(site, ct).ConfigureAwait(false);
             }
 
             private async Task AddOwnerAsync(
                 string name, OpenUsdStageState stage, FolderState registry, ushort ns, bool selected,
                 CancellationToken ct)
             {
-                ushort instances = (ushort)Server.NamespaceUris.GetIndex(ComponentNamespace);
+                ushort instances = (ushort)Context.NamespaceUris.GetIndex(ComponentNamespace);
                 var owner = new BaseObjectState(null)
                 {
                     NodeId = new NodeId(name, instances),
@@ -954,7 +1010,7 @@ namespace Opc.Ua.Di.Tests
                 owner.AddChild(signal);
                 if (selected && observations.Scenario == "missing representation")
                 {
-                    await AddPredefinedNodeAsync(owner, ct).ConfigureAwait(false);
+                    await AddressSpace.AddNodeAsync(owner, ct).ConfigureAwait(false);
                     return;
                 }
                 string prim = "/" + name;
@@ -1005,7 +1061,7 @@ namespace Opc.Ua.Di.Tests
                     }
                     alternative.RegisterInDiscovery(registry);
                 }
-                await AddPredefinedNodeAsync(owner, ct).ConfigureAwait(false);
+                await AddressSpace.AddNodeAsync(owner, ct).ConfigureAwait(false);
             }
         }
     }
