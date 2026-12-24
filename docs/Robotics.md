@@ -1886,9 +1886,9 @@ steps before advancing the revision. A refused update leaves the original horizo
 intact, so a client can correct the update and retry the same revision.
 
 `ActiveStepIds` reports executing or cancelling steps, not queued steps. `CurrentStepId` identifies
-the sole active step, or is empty when there is none. The serial host reports at most one active step.
-The hosted and in-process mission tests cover this serial case of `CTT-RI-Mission-Branching-13`;
-they do not exercise a parallel active-step set.
+the sole active step, or is empty when there are no active steps or several. The default host
+supports parallel missions with a capable executor. `HostedParallelMissionRespectsResourceClaimsAndJoinsSelectedBranches`
+checks both the concurrent active set and the serial outcome when resource claims overlap.
 
 `HostedMissionJoinWaitsOnlyForTheSelectedPath` exercises `CTT-RI-Mission-Branching-19`
 over a local Commanding Session with a test-only facet attestation. When the entry step
@@ -1927,8 +1927,11 @@ specification's own filter grammar — and `DivergenceKind` says whether exactly
 empty `Transitions` array leaves the mission as a flat sequence. The server refuses a mission or
 horizon update that assigns `Retry` to a step whose intent type does not advertise `RetrySupported`.
 For an admitted step, only a `Retriable` outcome starts a new attempt. The server fixes the retry
-limit before the first attempt; a `Failed` outcome ends the mission without retrying. The serial host
-rejects `Parallel` divergence.
+limit before the first attempt; a `Failed` outcome does not start a retry. Parallel missions use
+`Buffered` steps and require an `IParallelIntentExecutor` with capacity for concurrent work.
+The host runs eligible selected branches together only when their resource claims are disjoint
+and their blocking modes permit it. An exclusive or conflicting claim waits; a join starts once
+the incoming paths are resolved and every selected predecessor has completed.
 
 The host validates the complete mission-condition profile at admission, including unused filter
 elements. Only the model-qualified completion fields, supported scalar literals, and forward

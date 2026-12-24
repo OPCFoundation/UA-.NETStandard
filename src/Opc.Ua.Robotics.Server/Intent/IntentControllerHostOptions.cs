@@ -1133,11 +1133,9 @@ namespace Opc.Ua.RobotIntent.Server
                 {
                     return Check.Fail($"A normal transition cannot target recovery step '{edge.ToStepId}'.");
                 }
-                if (edge.DivergenceKind == DivergenceKindEnum.Parallel)
+                if (edge.DivergenceKind is not (DivergenceKindEnum.Alternative or DivergenceKindEnum.Parallel))
                 {
-                    return Check.Fail(
-                        "Parallel mission divergence requires concurrent branch execution, which this " +
-                        "serial host does not support.");
+                    return Check.Fail($"Transitions[{ii}] has an unsupported divergence kind.");
                 }
                 if (divergence.TryGetValue(from, out DivergenceKindEnum seen))
                 {
@@ -1277,14 +1275,13 @@ namespace Opc.Ua.RobotIntent.Server
         }
 
         /// <summary>
-        /// The first transition out of a step whose condition holds.
+        /// Selects the transitions whose conditions hold for the completed step.
         /// </summary>
         /// <remarks>
-        /// Evaluated in array order so that two clients reading one mission predict the
-        /// same branch. An empty ContentFilter is always true, which is what makes a
-        /// default branch expressible without a special case.
+        /// Alternative divergence stops at the first match; parallel divergence evaluates every
+        /// outgoing condition before committing the selection. Both preserve declaration order.
         /// </remarks>
-        public static MissionTransitionSelection SelectTransition(
+        public static MissionTransitionSelection SelectTransitions(
             ArrayOf<MissionTransitionDataType> transitions,
             string fromStepId,
             Func<ContentFilter?, (bool Matches, string? Error)> evaluate)
@@ -1294,6 +1291,7 @@ namespace Opc.Ua.RobotIntent.Server
                 return MissionTransitionSelection.Terminus;
             }
             bool hasOutgoingTransitions = false;
+            List<MissionTransitionDataType>? parallelSelections = null;
             for (int ii = 0; ii < transitions.Count; ii++)
             {
                 MissionTransitionDataType edge = transitions[ii];
@@ -1305,12 +1303,20 @@ namespace Opc.Ua.RobotIntent.Server
                 (bool matches, string? error) = evaluate(edge.Condition);
                 if (error != null)
                 {
-                    return new MissionTransitionSelection(null, true, error);
+                    return new MissionTransitionSelection([], true, error);
                 }
                 if (matches)
                 {
-                    return MissionTransitionSelection.Selected(edge);
+                    if (edge.DivergenceKind != DivergenceKindEnum.Parallel)
+                    {
+                        return new MissionTransitionSelection([edge], true);
+                    }
+                    (parallelSelections ??= []).Add(edge);
                 }
+            }
+            if (parallelSelections is not null)
+            {
+                return new MissionTransitionSelection([.. parallelSelections], true);
             }
             return hasOutgoingTransitions
                 ? MissionTransitionSelection.NoConditionMatched
@@ -1392,19 +1398,23 @@ namespace Opc.Ua.RobotIntent.Server
         }
     }
 
+    /// <summary>
+    /// The ordered result of a mission graph decision.
+    /// </summary>
     internal sealed record MissionTransitionSelection(
-        MissionTransitionDataType? Transition,
+        ArrayOf<MissionTransitionDataType> Transitions,
         bool HasOutgoingTransitions,
         string? EvaluationError = null)
     {
-        public static MissionTransitionSelection Terminus { get; } = new(null, false);
+        /// <summary>
+        /// The step has no outgoing transitions.
+        /// </summary>
+        public static MissionTransitionSelection Terminus { get; } = new([], false);
 
-        public static MissionTransitionSelection NoConditionMatched { get; } = new(null, true);
-
-        public static MissionTransitionSelection Selected(MissionTransitionDataType transition)
-        {
-            return new MissionTransitionSelection(transition, true);
-        }
+        /// <summary>
+        /// The step has outgoing transitions, but none of their conditions matched.
+        /// </summary>
+        public static MissionTransitionSelection NoConditionMatched { get; } = new([], true);
     }
 }
 

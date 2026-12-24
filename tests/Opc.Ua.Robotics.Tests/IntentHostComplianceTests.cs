@@ -149,6 +149,43 @@ namespace Opc.Ua.Robotics.Tests
         }
 
         [Test]
+        public void ParallelMissionSelectsEveryMatchingEdgeInDeclarationOrder()
+        {
+            ContentFilter skipped = NonEmptyFilter();
+            MissionTransitionSelection selected = MissionRules.SelectTransitions(
+                [
+                    Transition("entry", "right", DivergenceKindEnum.Parallel, new ContentFilter()),
+                    Transition("entry", "skipped", DivergenceKindEnum.Parallel, skipped),
+                    Transition("other", "unrelated", DivergenceKindEnum.Parallel, new ContentFilter()),
+                    Transition("entry", "left", DivergenceKindEnum.Parallel, new ContentFilter())
+                ],
+                "entry",
+                condition => (!ReferenceEquals(condition, skipped), null));
+
+            Assert.That(selected.Transitions.Count, Is.EqualTo(2));
+            Assert.That(selected.Transitions[0].ToStepId, Is.EqualTo("right"));
+            Assert.That(selected.Transitions[1].ToStepId, Is.EqualTo("left"));
+            Assert.That(selected.EvaluationError, Is.Null);
+        }
+
+        [Test]
+        public void ParallelMissionConditionErrorDiscardsPreviouslySelectedEdges()
+        {
+            ContentFilter invalid = NonEmptyFilter();
+            MissionTransitionSelection selected = MissionRules.SelectTransitions(
+                [
+                    Transition("entry", "first", DivergenceKindEnum.Parallel, new ContentFilter()),
+                    Transition("entry", "invalid", DivergenceKindEnum.Parallel, invalid)
+                ],
+                "entry",
+                condition => ReferenceEquals(condition, invalid) ? (false, "Invalid condition.") : (true, null));
+
+            Assert.That(selected.Transitions.IsEmpty, Is.True);
+            Assert.That(selected.HasOutgoingTransitions, Is.True);
+            Assert.That(selected.EvaluationError, Is.EqualTo("Invalid condition."));
+        }
+
+        [Test]
         public async Task UnresolvedMissionBranchTerminatesMissionFailed()
         {
             HostHarness harness = CreateHost(DefaultOptions());

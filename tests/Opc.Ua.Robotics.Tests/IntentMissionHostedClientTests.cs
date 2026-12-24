@@ -350,6 +350,213 @@ namespace Opc.Ua.Robotics.Tests
             Assert.That(completed.ExecutionState, Is.EqualTo(ExecutionStateEnum.Succeeded));
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task HostedParallelMissionRespectsResourceClaimsAndJoinsSelectedBranches(bool sharedResource)
+        {
+            var left = new StepGate(IntentOutcome.Success);
+            var right = new StepGate(IntentOutcome.Success);
+            var join = new StepGate(IntentOutcome.Success);
+            await using var fixture = new HostedMissionFixture(enableBranching: true,
+                execute: (execution, ct) => execution.IntentId switch
+                {
+                    "left" => left.ExecuteAsync(ct),
+                    "right" => right.ExecuteAsync(ct),
+                    "join" => join.ExecuteAsync(ct),
+                    _ => ValueTask.FromResult(IntentOutcome.Success)
+                },
+                claims: intent => [sharedResource ? "shared" : intent.IntentId!]);
+            await fixture.StartAsync().ConfigureAwait(false);
+            await using HostedMissionClient client = await fixture.ConnectAsync().ConfigureAwait(false);
+            Assert.That(client.Session.Endpoint.SecurityMode, Is.EqualTo(MessageSecurityMode.SignAndEncrypt));
+            var discovery = new RobotIntentClient(client.Session, fixture.Telemetry, client.Streaming);
+            ArrayOf<RobotIntentNodeLookupEntry> controllers =
+                await discovery.DiscoverControllersAsync().ConfigureAwait(false);
+            RobotIntentControllerClient controller = discovery.Controller(controllers[0].NodeId);
+            await using CommandAuthorityLease authority = await controller.RequireAuthorityAsync()
+                .ConfigureAwait(false);
+
+            MissionDataType mission = ParallelMission("parallel-join");
+            MissionSubmissionResult admission = await controller.SubmitMissionAsync(mission).ConfigureAwait(false);
+            Assert.That(admission.Accepted, Is.True, admission.Message.Text);
+            await AwaitWithTimeoutAsync(left.Started, TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            if (!sharedResource)
+            {
+                await AwaitWithTimeoutAsync(right.Started, TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            }
+            MissionSnapshot running = await controller.Transport.ReadMissionSnapshotAsync(admission.Operation)
+                .ConfigureAwait(false);
+            Assert.That(running.ActiveStepIds.Count, Is.EqualTo(sharedResource ? 1 : 2));
+            Assert.That(running.ActiveStepIds.Contains("left"), Is.True);
+            Assert.That(running.ActiveStepIds.Contains("right"), Is.EqualTo(!sharedResource));
+            Assert.That(running.CurrentStepId, Is.EqualTo(sharedResource ? "left" : string.Empty));
+            Assert.That(right.Started.IsCompleted, Is.EqualTo(!sharedResource));
+            Assert.That(join.Started.IsCompleted, Is.False);
+            left.Release();
+            await AwaitWithTimeoutAsync(right.Started, TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            await WaitUntilAsync(async () =>
+            {
+                MissionSnapshot observed = await controller.Transport.ReadMissionSnapshotAsync(admission.Operation)
+                    .ConfigureAwait(false);
+                return observed.Mission.Steps[1].Status == ExecutionStateEnum.Succeeded &&
+                    observed.ActiveStepIds.Count == 1 && observed.CurrentStepId == "right";
+            }, "only the right predecessor running").ConfigureAwait(false);
+            Assert.That(join.Started.IsCompleted, Is.False);
+            right.Release();
+            await AwaitWithTimeoutAsync(join.Started, TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            join.Release();
+            await WaitUntilAsync(async () =>
+            {
+                MissionSnapshot completed = await controller.Transport.ReadMissionSnapshotAsync(admission.Operation)
+                    .ConfigureAwait(false);
+                return completed.ExecutionState == ExecutionStateEnum.Succeeded &&
+                    completed.ActiveStepIds.IsEmpty;
+            }, "joined mission completing").ConfigureAwait(false);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task HostedParallelMissionStopsBothBranchesWithoutStartingTheJoin(bool cancelMission)
+        {
+            var left = new StepGate(IntentOutcome.Fail(IntentFailureEnum.Other, "scripted branch failure"));
+            var right = new StepGate(IntentOutcome.Success);
+            var join = new StepGate(IntentOutcome.Success);
+            await using var fixture = new HostedMissionFixture(enableBranching: true,
+                execute: (execution, ct) => execution.IntentId switch
+                {
+                    "left" => left.ExecuteAsync(ct),
+                    "right" => right.ExecuteAsync(ct),
+                    "join" => join.ExecuteAsync(ct),
+                    _ => ValueTask.FromResult(IntentOutcome.Success)
+                },
+                claims: intent => [intent.IntentId!]);
+            await fixture.StartAsync().ConfigureAwait(false);
+            await using HostedMissionClient client = await fixture.ConnectAsync().ConfigureAwait(false);
+            var discovery = new RobotIntentClient(client.Session, fixture.Telemetry, client.Streaming);
+            ArrayOf<RobotIntentNodeLookupEntry> controllers =
+                await discovery.DiscoverControllersAsync().ConfigureAwait(false);
+            RobotIntentControllerClient controller = discovery.Controller(controllers[0].NodeId);
+            await using CommandAuthorityLease authority = await controller.RequireAuthorityAsync()
+                .ConfigureAwait(false);
+
+            MissionDataType mission = ParallelMission("parallel-stop");
+            MissionSubmissionResult admission = await controller.SubmitMissionAsync(mission).ConfigureAwait(false);
+            Assert.That(admission.Accepted, Is.True, admission.Message.Text);
+            await AwaitWithTimeoutAsync(Task.WhenAll(left.Started, right.Started), TimeSpan.FromSeconds(10))
+                .ConfigureAwait(false);
+            if (cancelMission)
+            {
+                IntentCommandOutcome accepted = await controller.CancelMissionAsync(
+                    admission.MissionId, StopModeEnum.OnPath)
+                    .ConfigureAwait(false);
+                Assert.That(accepted.Accepted, Is.True);
+            }
+            else
+            {
+                left.Release();
+            }
+            await WaitUntilAsync(async () => RobotIntentRules.IsTerminal(
+                (await controller.Transport.ReadMissionSnapshotAsync(admission.Operation).ConfigureAwait(false))
+                .ExecutionState), "both branches reaching terminal states").ConfigureAwait(false);
+
+            MissionSnapshot stopped = await controller.Transport.ReadMissionSnapshotAsync(admission.Operation)
+                .ConfigureAwait(false);
+            Assert.That(stopped.ExecutionState,
+                Is.EqualTo(cancelMission ? ExecutionStateEnum.Cancelled : ExecutionStateEnum.Failed));
+            Assert.That(stopped.Mission.Steps[1].Status,
+                Is.EqualTo(cancelMission ? ExecutionStateEnum.Cancelled : ExecutionStateEnum.Failed));
+            Assert.That(stopped.Mission.Steps[2].Status, Is.EqualTo(ExecutionStateEnum.Cancelled));
+            Assert.That(stopped.ActiveStepIds.IsEmpty, Is.True);
+            Assert.That(stopped.Mission.Steps[3].Operation.IsNull, Is.True);
+            Assert.That(join.Started.IsCompleted, Is.False);
+        }
+
+        [Test]
+        public async Task HostedParallelMissionRetainsRetryResultAndWaitsForHorizonRelease()
+        {
+            var firstAttempt = new StepGate(IntentOutcome.Retriable(IntentFailureEnum.Other, "retry the branch"));
+            var retry = new StepGate(IntentOutcome.Success);
+            var held = new StepGate(IntentOutcome.Success);
+            await using var fixture = new HostedMissionFixture(enableBranching: true,
+                execute: (execution, ct) => execution.IntentId switch
+                {
+                    "left" => firstAttempt.ExecuteAsync(ct),
+                    "left#attempt-2" => retry.ExecuteAsync(ct),
+                    "right" => held.ExecuteAsync(ct),
+                    _ => ValueTask.FromResult(IntentOutcome.Success)
+                },
+                claims: intent => [intent.IntentId!]);
+            await fixture.StartAsync().ConfigureAwait(false);
+            await using HostedMissionClient client = await fixture.ConnectAsync().ConfigureAwait(false);
+            var discovery = new RobotIntentClient(client.Session, fixture.Telemetry, client.Streaming);
+            ArrayOf<RobotIntentNodeLookupEntry> controllers =
+                await discovery.DiscoverControllersAsync().ConfigureAwait(false);
+            RobotIntentControllerClient controller = discovery.Controller(controllers[0].NodeId);
+            await using CommandAuthorityLease authority = await controller.RequireAuthorityAsync()
+                .ConfigureAwait(false);
+
+            MissionDataType mission = ParallelMission("parallel-horizon");
+            mission.Steps[1].ErrorPolicy = ErrorPolicyEnum.Retry;
+            mission.Steps[2].Released = false;
+            mission.Steps[3].Released = false;
+            MissionSubmissionResult admission = await controller.SubmitMissionAsync(mission).ConfigureAwait(false);
+            Assert.That(admission.Accepted, Is.True, admission.Message.Text);
+            await AwaitWithTimeoutAsync(firstAttempt.Started, TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            MissionSnapshot first = await controller.Transport.ReadMissionSnapshotAsync(admission.Operation)
+                .ConfigureAwait(false);
+            firstAttempt.Release();
+            await AwaitWithTimeoutAsync(retry.Started, TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            MissionSnapshot second = await controller.Transport.ReadMissionSnapshotAsync(admission.Operation)
+                .ConfigureAwait(false);
+            Assert.That(second.Mission.Steps[1].Operation, Is.Not.EqualTo(first.Mission.Steps[1].Operation));
+            Assert.That(second.Mission.Steps[2].Operation.IsNull, Is.True);
+            Assert.That(second.Mission.Steps[3].Operation.IsNull, Is.True);
+            Assert.That(held.Started.IsCompleted, Is.False);
+            retry.Release();
+            await WaitUntilAsync(async () =>
+                (await controller.Transport.ReadMissionSnapshotAsync(admission.Operation).ConfigureAwait(false))
+                    .ExecutionState == ExecutionStateEnum.WaitingForRelease,
+                "parallel mission waiting for the unreleased step").ConfigureAwait(false);
+
+            mission.Steps[2].Released = true;
+            mission.Steps[3].Released = true;
+            var proxy = new IntentControllerTypeClient(client.Session, controllers[0].NodeId, fixture.Telemetry);
+            (MissionUpdateResultEnum result, LocalizedText message) = await proxy.UpdateMissionAsync(
+                admission.MissionId, 1, mission.Steps, mission.Transitions).ConfigureAwait(false);
+            Assert.That(result, Is.EqualTo(MissionUpdateResultEnum.Accepted), message.Text);
+            await AwaitWithTimeoutAsync(held.Started, TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            held.Release();
+            await WaitUntilAsync(async () =>
+            {
+                MissionSnapshot completed = await controller.Transport.ReadMissionSnapshotAsync(admission.Operation)
+                    .ConfigureAwait(false);
+                return completed.ExecutionState == ExecutionStateEnum.Succeeded &&
+                    !completed.Mission.Steps[3].Operation.IsNull;
+            }, "parallel mission joining after horizon release").ConfigureAwait(false);
+        }
+
+        private static MissionDataType ParallelMission(string id)
+        {
+            var mission = new MissionDataType
+            {
+                MissionId = id,
+                Steps = [Step("entry", 1), Step("left", 2), Step("right", 3), Step("join", 4)],
+                Transitions =
+                [
+                    Transition("entry", "left", DivergenceKindEnum.Parallel),
+                    Transition("entry", "right", DivergenceKindEnum.Parallel),
+                    Transition("left", "join"),
+                    Transition("right", "join")
+                ]
+            };
+            foreach (MissionStepDataType step in mission.Steps)
+            {
+                step.Intent.BufferMode = BufferModeEnum.Buffered;
+                step.Intent.BlockingMode = BlockingModeEnum.None;
+            }
+            return mission;
+        }
+
         private static MissionStepDataType Step(string id, uint sequence)
         {
             return new MissionStepDataType
@@ -362,13 +569,14 @@ namespace Opc.Ua.Robotics.Tests
             };
         }
 
-        private static MissionTransitionDataType Transition(string from, string to)
+        private static MissionTransitionDataType Transition(
+            string from, string to, DivergenceKindEnum divergence = DivergenceKindEnum.Alternative)
         {
             return new MissionTransitionDataType
             {
                 FromStepId = from,
                 ToStepId = to,
-                DivergenceKind = DivergenceKindEnum.Alternative
+                DivergenceKind = divergence
             };
         }
 
@@ -443,14 +651,15 @@ namespace Opc.Ua.Robotics.Tests
 
         private sealed class HostedMissionFixture(
             bool enableBranching = false,
-            Func<IntentExecution, CancellationToken, ValueTask<IntentOutcome>>? execute = null) : IAsyncDisposable
+            Func<IntentExecution, CancellationToken, ValueTask<IntentOutcome>>? execute = null,
+            Func<IntentDataType, ArrayOf<string>>? claims = null) : IAsyncDisposable
         {
             public string ServerUrl { get; private set; } = string.Empty;
 
             public ITelemetryContext Telemetry { get; } = DefaultTelemetry.Create(
                 builder => builder.SetMinimumLevel(LogLevel.Warning));
 
-            private GatedExecutor Executor { get; } = new(enableBranching, execute);
+            private GatedExecutor Executor { get; } = new(enableBranching, execute, claims);
 
             public Task<bool> WaitForExecutionStartAsync()
             {
@@ -493,7 +702,7 @@ namespace Opc.Ua.Robotics.Tests
                 EndpointDescription? endpointDescription = await CoreClientUtils.SelectEndpointAsync(
                     m_clientConfiguration,
                     ServerUrl,
-                    useSecurity: false,
+                    useSecurity: claims is not null,
                     Telemetry,
                     CancellationToken.None).ConfigureAwait(false);
                 Assert.That(endpointDescription, Is.Not.Null, "The hosted server endpoint must be discoverable.");
@@ -544,6 +753,10 @@ namespace Opc.Ua.Robotics.Tests
                         options.ApplicationUri = "urn:localhost:OPCFoundation:MissionHostedServer";
                         options.ProductUri = "uri:opcfoundation.org:MissionHostedServer";
                         options.AutoAcceptUntrustedCertificates = true;
+                        if (claims is not null)
+                        {
+                            options.IncludeUnsecurePolicyNone = false;
+                        }
                         // The tests drive the server through anonymous sessions.
                         options.AnonymousAccess = AnonymousAccess.Unrestricted;
                         options.EndpointUrls.Add(ServerUrl);
@@ -658,7 +871,7 @@ namespace Opc.Ua.Robotics.Tests
                         EndpointDescription? endpoint = await CoreClientUtils.SelectEndpointAsync(
                             m_clientConfiguration,
                             ServerUrl,
-                            useSecurity: false,
+                            useSecurity: claims is not null,
                             Telemetry,
                             CancellationToken.None).ConfigureAwait(false);
                         if (endpoint != null)
@@ -701,8 +914,9 @@ namespace Opc.Ua.Robotics.Tests
 
             private sealed class GatedExecutor(
                 bool enableBranching,
-                Func<IntentExecution, CancellationToken, ValueTask<IntentOutcome>>? execute) :
-                IIntentExecutor, IRobotIntentCapabilityProvider
+                Func<IntentExecution, CancellationToken, ValueTask<IntentOutcome>>? execute,
+                Func<IntentDataType, ArrayOf<string>>? claims) :
+                IParallelIntentExecutor, IRobotIntentCapabilityProvider
             {
                 public async ValueTask<RobotIntentProviderCapabilities> GetCapabilitiesAsync(
                     string controllerName, CancellationToken cancellationToken)
@@ -722,6 +936,8 @@ namespace Opc.Ua.Robotics.Tests
 
                 public IntentOutcome Outcome { get; set; } = IntentOutcome.Success;
 
+                public uint MaxConcurrentIntents => claims is null ? 1u : 2u;
+
                 public ValueTask<IntentOutcome> ExecuteAsync(
                     IntentExecution execution,
                     CancellationToken cancellationToken)
@@ -737,6 +953,11 @@ namespace Opc.Ua.Robotics.Tests
                 public bool CanCancel(IntentExecution execution)
                 {
                     return true;
+                }
+
+                public ArrayOf<string> GetParallelResourceClaims(IntentDataType intent)
+                {
+                    return claims?.Invoke(intent) ?? [];
                 }
 
                 public void Release()
