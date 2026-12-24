@@ -222,10 +222,8 @@ namespace Opc.Ua.WotCon.Tests
         }
 
         /// <summary>
-        /// The generated NodeId table is the CSV beside the NodeSet, so the two
-        /// have to assign the same identifiers: a CSV that has drifted
-        /// generates public members for Nodes the model does not declare, or
-        /// leaves declared Nodes with no generated identifier at all.
+        /// The CSV must cover every NodeSet identifier. Only the pinned legacy
+        /// allocations may appear in the generated table without a corresponding Node.
         /// </summary>
         [Test]
         public void TheGeneratedIdentifierTableCoversTheConnectivityModel()
@@ -261,12 +259,16 @@ namespace Opc.Ua.WotCon.Tests
                 }
             }
 
+            // The RC allocation table preserves these 1.02 MethodType templates
+            // even though the RC NodeSet does not materialize them.
+            string[] retainedMethodAllocations =
+                ["90", "91", "92", "93", "94", "95", "96", "97", "98", "102", "103", "104", "123", "143", "172"];
             Assert.Multiple(() =>
             {
                 Assert.That(
                     assigned.Except(modelled, StringComparer.Ordinal),
-                    Is.Empty,
-                    "The identifier table assigns identifiers the model does not declare.");
+                    Is.EquivalentTo(retainedMethodAllocations),
+                    "Only the retained 1.02 MethodType allocations may lack a model declaration.");
                 Assert.That(
                     modelled.Except(declared, StringComparer.Ordinal),
                     Is.Empty,
