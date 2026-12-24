@@ -6,6 +6,8 @@
 #pragma warning disable CA2007
 
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
@@ -120,6 +122,89 @@ namespace Opc.Ua.Server.Tests.Historian
             Assert.That(outcome.OldValues, Has.Count.EqualTo(2));
             Assert.That(outcome.OldValues[0].SourceTimestamp, Is.EqualTo((DateTimeUtc)t1));
             Assert.That(outcome.OldValues[1].SourceTimestamp, Is.EqualTo((DateTimeUtc)t1));
+        }
+
+        /// <summary>
+        /// Verifies that modified reads page in timestamp order, newest modification first,
+        /// after writes out of order, evictions and a range deletion.
+        /// </summary>
+        [TestCase(true, 1u)]
+        [TestCase(true, 7u)]
+        [TestCase(false, 1u)]
+        [TestCase(false, 7u)]
+        public async Task ModifiedReadPagesInOrderAfterEvictionAndDeletionAsync(
+            bool isForward,
+            uint pageLimit)
+        {
+            const int count = 500;
+            const int retained = 700;
+            using var provider = new InMemoryHistorianProvider(
+                new InMemoryHistorianOptions { MaxModifiedEntriesPerNode = retained },
+                new FakeTimeProvider(BaseTime));
+            var nodeId = new NodeId($"mod-order-{Guid.NewGuid():N}", Ns);
+            provider.Register(nodeId);
+            HistorianOperationContext ctx = CreateContext();
+
+            // 211 has no common factor with 500: every offset once, out of order
+            var log = new List<(int Offset, int Sequence, HistoryUpdateType Type)>();
+            for (int ii = 0; ii < count; ii++)
+            {
+                int offset = ii * 211 % count;
+                await provider.InsertAsync(ctx, nodeId,
+                    [MakeValue(BaseTime.AddSeconds(offset), offset)], CancellationToken.None);
+                log.Add((offset, log.Count, HistoryUpdateType.Insert));
+            }
+            for (int ii = 0; ii < count; ii++)
+            {
+                int offset = ii * 307 % count;
+                await provider.ReplaceAsync(ctx, nodeId,
+                    [MakeValue(BaseTime.AddSeconds(offset), -offset)], CancellationToken.None);
+                log.Add((offset, log.Count, HistoryUpdateType.Replace));
+            }
+            await provider.DeleteRawAsync(ctx, nodeId,
+                (DateTimeUtc)BaseTime.AddSeconds(100), (DateTimeUtc)BaseTime.AddSeconds(250),
+                isDeleteModified: true, CancellationToken.None);
+
+            // the start of the range is inclusive and the end exclusive
+            var expected = log
+                .Skip(log.Count - retained)
+                .Where(e => e.Offset is < 100 or >= 250 &&
+                    (isForward ? e.Offset is >= 20 and < 480 : e.Offset is > 20 and <= 480))
+                .OrderBy(e => e.Offset)
+                .ThenByDescending(e => e.Sequence)
+                .Select(e => (e.Offset, e.Type))
+                .ToList();
+            if (!isForward)
+            {
+                expected.Reverse();
+            }
+
+            var request = new HistorianModifiedReadRequest
+            {
+                NodeId = nodeId,
+                StartTime = (DateTimeUtc)BaseTime.AddSeconds(isForward ? 20 : 480),
+                EndTime = (DateTimeUtc)BaseTime.AddSeconds(isForward ? 480 : 20),
+                IsForward = isForward,
+                PageLimit = pageLimit
+            };
+            var actual = new List<(int Offset, HistoryUpdateType Type)>();
+            HistorianResumeToken token = default;
+            do
+            {
+                HistorianPage<ModifiedDataValue> page = await provider.ReadModifiedAsync(
+                    ctx, request, token, CancellationToken.None);
+                Assert.That(page.Values.Count, Is.InRange(1, (int)pageLimit));
+                foreach (ModifiedDataValue value in page.Values)
+                {
+                    actual.Add((
+                        (int)(value.Value.SourceTimestamp.ToDateTime() - BaseTime).TotalSeconds,
+                        value.Info.UpdateType));
+                }
+                token = page.NextToken;
+            }
+            while (!token.IsEmpty);
+
+            Assert.That(actual, Is.EqualTo(expected));
         }
 
         /// <summary>

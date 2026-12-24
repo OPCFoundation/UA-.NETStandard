@@ -507,6 +507,12 @@ uses the replacements:
   `IAsyncNodeManager` that wraps another manager no longer shares that
   manager's generation, cleanup or monitored-item ownership through
   `SyncNodeManager`; it is a separate manager.
+- **History page limits.** Modified and processed HistoryReads are paged to the
+  message size limit, as raw reads are. A custom historian provider should
+  honor the new `PageLimit` of `HistorianModifiedReadRequest` and
+  `HistorianProcessedReadRequest`; `MaxValues` keeps its meaning. Without it,
+  pages that exceed the limit are refused, as before. See
+  [Modified history](HistoricalAccess.md#modified-history).
 - **Event delivery.** `EventManager.ReportEventAsync` and
   `AsyncCustomNodeManager.ConditionRefreshAsync` deliver through the same
   engine as an event reported on a notifier, so they apply the same checks.

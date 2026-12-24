@@ -846,22 +846,30 @@ namespace Opc.Ua.Server.Historian
             if (provider is IHistorianProcessedProvider native)
             {
                 HistorianResumeToken token = cont?.ResumeToken ?? default;
-                HistorianPage<DataValue> page = await native.ReadProcessedAsync(
-                    opContext,
-                    processedRequest,
-                    token,
-                    cancellationToken).ConfigureAwait(false);
-
-                FillHistoryData(
-                    systemContext,
-                    result,
-                    page.Values,
-                    nodeToRead,
-                    timestampsToReturn);
+                (HistorianPage<DataValue> page, _, bool resumeAtStart) =
+                    await ReadPageWithinResponseBudgetAsync(
+                        systemContext,
+                        token,
+                        processedRequest.PageLimit,
+                        kMinHistoryDataValueSize,
+                        limit => native.ReadProcessedAsync(
+                            opContext,
+                            limit is { } pageLimit
+                                ? processedRequest with { PageLimit = pageLimit }
+                                : processedRequest,
+                            token,
+                            cancellationToken),
+                        page => new FilledPage(FillHistoryData(
+                            systemContext,
+                            result,
+                            page.Values,
+                            nodeToRead,
+                            timestampsToReturn))).ConfigureAwait(false);
+                bool hasMore = resumeAtStart || !page.NextToken.IsEmpty;
                 HistorianContinuationState? initialState = null;
                 try
                 {
-                    if (claim == null && !page.NextToken.IsEmpty)
+                    if (claim == null && hasMore)
                     {
                         initialState = new HistorianContinuationState
                         {
@@ -882,7 +890,7 @@ namespace Opc.Ua.Server.Historian
                         systemContext,
                         result,
                         claim,
-                        hasMore: !page.NextToken.IsEmpty,
+                        hasMore,
                         page.NextToken,
                         initialState,
                         bufferedProcessedOffset: null,
@@ -1169,18 +1177,36 @@ namespace Opc.Ua.Server.Historian
                 : kProcessedPageSize;
             int pageSize = Math.Min(remaining, configuredPageSize);
 
-            var page = new List<DataValue>(pageSize);
-            for (int i = 0; i < pageSize; i++)
+            int offset = state.BufferedProcessedOffset;
+            HistorianPage<DataValue> ReadBufferedPage(uint? limit)
             {
-                page.Add(buffered[state.BufferedProcessedOffset + i]);
+                int count = (int)Math.Min(limit ?? (uint)pageSize, (uint)pageSize);
+                var values = new DataValue[count];
+                for (int i = 0; i < count; i++)
+                {
+                    values[i] = buffered[offset + i];
+                }
+                // only whether the token is empty is used: the state keeps the position.
+                return new HistorianPage<DataValue>(
+                    values,
+                    offset + count < buffered.Count
+                        ? new HistorianResumeToken(ByteString.From([1]))
+                        : default);
             }
-            int nextOffset = state.BufferedProcessedOffset + pageSize;
-            FillHistoryData(
+
+            (_, int valueCount, _) = await ReadPageWithinResponseBudgetAsync(
                 systemContext,
-                result,
-                page,
-                nodeToRead,
-                timestampsToReturn);
+                default,
+                (uint)pageSize,
+                kMinHistoryDataValueSize,
+                limit => new ValueTask<HistorianPage<DataValue>>(ReadBufferedPage(limit)),
+                page => new FilledPage(FillHistoryData(
+                    systemContext,
+                    result,
+                    page.Values,
+                    nodeToRead,
+                    timestampsToReturn))).ConfigureAwait(false);
+            int nextOffset = offset + valueCount;
 
             if (nextOffset >= buffered.Count)
             {
@@ -3051,93 +3077,21 @@ namespace Opc.Ua.Server.Historian
                 token = default;
             }
 
-            // the values kept for the response are charged against the response byte
-            // budget of the service: a page holds at most the values that fit it.
-            OperationContext? operationContext = systemContext.OperationContext;
-            long responseBytes = operationContext?.Execution.ResponseBytesRemaining ?? -1;
-            HistorianRawReadRequest pageRequest = responseBytes < 0
-                ? request
-                : LimitPageByResponseBudget(request, request.PageLimit, responseBytes);
-
-            HistorianPage<HistoricalDataValue> page = await data.ReadRawAsync(
-                opContext, pageRequest, token, cancellationToken).ConfigureAwait(false);
-
-            ArrayOf<DataValue> filled = FillRawPage(systemContext, result, page, nodeToRead, timestampsToReturn);
-
-            bool resumeAtStart = false;
-            if (responseBytes >= 0)
-            {
-                // the values are measured with the binary encoder: a page that is sent must
-                // fit, a lower bound of its size does not show that.
-                using var meter = new EncodedSizeMeter(systemContext);
-                bool fits = false;
-                bool someFit = false;
-                for (int reads = 1; ; reads++)
-                {
-                    // every page read is checked, the last re-read as well. The last page
-                    // of the read is sent without a continuation point, so it may use the
-                    // continuation point bytes the budget reserves for its result.
-                    // Not when the reserved framing alone exceeds the limit: then the
-                    // reserve covers part of the deficit.
-                    long reserve = page.NextToken.IsEmpty && !operationContext!.Execution.ResponseBudgetExhausted
-                        ? ResponseSizeEstimator.HistoryContinuationPointSize
-                        : 0;
-                    (int count, long bytes) = meter.CountValuesThatFit(
-                        filled,
-                        operationContext!.Execution.ResponseBytesRemaining + reserve);
-                    someFit |= count > 0;
-                    if (count == filled.Count)
-                    {
-                        // the continuation point bytes the values do not use stay in the
-                        // budget for the other results of the request.
-                        if (bytes >= reserve)
-                        {
-                            fits = operationContext.Execution.TryChargeResponse(bytes - reserve);
-                        }
-                        else
-                        {
-                            operationContext.Execution.CreditResponse(reserve - bytes);
-                            fits = true;
-                        }
-                        break;
-                    }
-                    if (count == 0 || reads > kMaxResponseBudgetPageRereads)
-                    {
-                        break;
-                    }
-
-                    // read the page again with the values that fit, so the provider hands
-                    // back the position after the last of them.
-                    page = await data.ReadRawAsync(
+            (HistorianPage<HistoricalDataValue> page, int valueCount, bool resumeAtStart) =
+                await ReadPageWithinResponseBudgetAsync(
+                    systemContext,
+                    token,
+                    request.PageLimit,
+                    kMinHistoryDataValueSize,
+                    limit => data.ReadRawAsync(
                         opContext,
-                        LimitPageByResponseBudget(request, (uint)count, long.MaxValue),
+                        limit is not { } pageLimit || pageLimit == request.PageLimit
+                            ? request
+                            : request with { PageLimit = pageLimit },
                         token,
-                        cancellationToken).ConfigureAwait(false);
-                    filled = FillRawPage(systemContext, result, page, nodeToRead, timestampsToReturn);
-                }
-
-                if (!fits)
-                {
-                    // no page that fits was read. When nothing else was charged, no later
-                    // request can hold this page either.
-                    if (operationContext!.Execution.ResponseBudgetUnused)
-                    {
-                        operationContext.Execution.TryChargeResponse(long.MaxValue);
-                        throw new ServiceResultException(
-                            StatusCodes.BadResponseTooLarge,
-                            someFit
-                                ? "The history provider returned more values than the response size limit holds."
-                                : "A value of the HistoryRead exceeds the response size limit.");
-                    }
-                    // Part 11 6.3: fewer values than requested, here none, with a
-                    // continuation point that resumes where this page started.
-                    page = new HistorianPage<HistoricalDataValue>([], token);
-                    filled = FillRawPage(systemContext, result, page, nodeToRead, timestampsToReturn);
-                    resumeAtStart = true;
-                }
-            }
-
-            ArrayOf<DataValue> values = filled;
+                        cancellationToken),
+                    page => new FilledPage(
+                        FillRawPage(systemContext, result, page, nodeToRead, timestampsToReturn))).ConfigureAwait(false);
             bool hasMore = resumeAtStart || !page.NextToken.IsEmpty;
 
             HistorianContinuationState? initialState = null;
@@ -3170,7 +3124,7 @@ namespace Opc.Ua.Server.Historian
 
             // Per OPC UA Part 11 6.5.3.2, an interval in which no data exists (and no
             // Bounding Values were requested/returned) is reported with Good_NoData.
-            if (values.Count == 0 && !hasMore)
+            if (valueCount == 0 && !hasMore)
             {
                 result.StatusCode = StatusCodes.GoodNoData;
             }
@@ -3180,35 +3134,144 @@ namespace Opc.Ua.Server.Historian
 #pragma warning restore CA2000
 
         /// <summary>
-        /// The smallest encoded size of a raw history value that a page is limited by: its
+        /// The smallest encoded size of a history value that a page is limited by: its
         /// encoding mask and one timestamp, which a raw value is returned with. The limit
         /// only shortens a page, the values of the page are charged with their own size.
         /// </summary>
         private const int kMinHistoryDataValueSize = 1 + 8;
 
         /// <summary>
-        /// How often a raw page is read again with fewer values before it is returned
-        /// without values: a provider that does not honor the page limit, or whose values
-        /// grow between the reads, does not hold the read in a loop.
+        /// The smallest encoded size of a modified history value that a page is limited by:
+        /// the value and its modification info (ModificationTime, UpdateType and the length
+        /// of the UserName).
+        /// </summary>
+        private const int kMinModifiedDataValueSize = kMinHistoryDataValueSize + 8 + 4 + 4;
+
+        /// <summary>
+        /// How often a page is read again with fewer values before it is returned without
+        /// values: a provider that does not honor the page limit, or whose values grow
+        /// between the reads, does not hold the read in a loop.
         /// </summary>
         private const int kMaxResponseBudgetPageRereads = 3;
 
         /// <summary>
-        /// Limits the values of a raw page to <paramref name="pageLimit"/> and to the
-        /// values the rest of the response byte budget can hold at the smallest size.
+        /// The values of a history page as the response carries them, with the modification
+        /// info of each value when modified history is read.
         /// </summary>
-        private static HistorianRawReadRequest LimitPageByResponseBudget(
-            HistorianRawReadRequest request,
+        private readonly record struct FilledPage(
+            ArrayOf<DataValue> Values,
+            ArrayOf<ModificationInfo> Infos = default);
+
+        /// <summary>
+        /// Reads one page of history values, fills the result with it and charges its values
+        /// against the response byte budget of the service: the page holds at most the
+        /// values that fit the budget. A call without a budget returns the page as read.
+        /// </summary>
+        /// <typeparam name="T">The type of the values the provider returns.</typeparam>
+        /// <param name="systemContext">The context of the read.</param>
+        /// <param name="token">The position the page starts at.</param>
+        /// <param name="pageLimit">
+        /// The most values the page may hold, 0 for no limit. The budget lowers it, also when
+        /// it is 0: the provider applies its own page size on top.
+        /// </param>
+        /// <param name="minValueSize">The smallest encoded size of a value of the page.</param>
+        /// <param name="readPage">
+        /// Reads the page that starts at <paramref name="token"/> with at most the given
+        /// number of values, or as requested when it is <c>null</c>.
+        /// </param>
+        /// <param name="fillPage">Fills the result with a page.</param>
+        /// <returns>
+        /// The page the result was filled with, its number of values, and whether it is empty
+        /// because no value fits what other operations left of the budget: the read then
+        /// resumes at <paramref name="token"/>.
+        /// </returns>
+        /// <exception cref="ServiceResultException">
+        /// No response of the call can hold the first value of the page.
+        /// </exception>
+        private static async ValueTask<(HistorianPage<T> Page, int Count, bool ResumeAtStart)>
+            ReadPageWithinResponseBudgetAsync<T>(
+            ServerSystemContext systemContext,
+            HistorianResumeToken token,
             uint pageLimit,
-            long responseBytes)
+            int minValueSize,
+            Func<uint?, ValueTask<HistorianPage<T>>> readPage,
+            Func<HistorianPage<T>, FilledPage> fillPage)
         {
-            uint limit = pageLimit == 0 ? uint.MaxValue : pageLimit;
-            long byBudget = Math.Max(1, responseBytes / kMinHistoryDataValueSize);
-            if (byBudget < limit)
+            OperationContext? operationContext = systemContext.OperationContext;
+            long responseBytes = operationContext?.Execution.ResponseBytesRemaining ?? -1;
+            uint? limit = responseBytes < 0
+                ? null
+                : (uint)Math.Min(
+                    pageLimit == 0 ? uint.MaxValue : pageLimit,
+                    Math.Max(1, responseBytes / minValueSize));
+
+            HistorianPage<T> page = await readPage(limit).ConfigureAwait(false);
+            FilledPage filled = fillPage(page);
+            if (responseBytes < 0)
             {
-                limit = (uint)byBudget;
+                return (page, filled.Values.Count, false);
             }
-            return limit == request.PageLimit ? request : request with { PageLimit = limit };
+
+            // the values are measured with the binary encoder: a page that is sent must
+            // fit, a lower bound of its size does not show that.
+            using var meter = new EncodedSizeMeter(systemContext);
+            bool someFit = false;
+            for (int reads = 1; ; reads++)
+            {
+                // every page read is checked, the last re-read as well. The last page
+                // of the read is sent without a continuation point, so it may use the
+                // continuation point bytes the budget reserves for its result.
+                // Not when the reserved framing alone exceeds the limit: then the
+                // reserve covers part of the deficit.
+                long reserve = page.NextToken.IsEmpty && !operationContext!.Execution.ResponseBudgetExhausted
+                    ? ResponseSizeEstimator.HistoryContinuationPointSize
+                    : 0;
+                (int count, long bytes) = meter.CountValuesThatFit(
+                    filled,
+                    operationContext!.Execution.ResponseBytesRemaining + reserve);
+                someFit |= count > 0;
+                if (count == filled.Values.Count)
+                {
+                    // the continuation point bytes the values do not use stay in the
+                    // budget for the other results of the request.
+                    if (bytes < reserve)
+                    {
+                        operationContext.Execution.CreditResponse(reserve - bytes);
+                        return (page, count, false);
+                    }
+                    if (operationContext.Execution.TryChargeResponse(bytes - reserve))
+                    {
+                        return (page, count, false);
+                    }
+                    break;
+                }
+                if (count == 0 || reads > kMaxResponseBudgetPageRereads)
+                {
+                    break;
+                }
+
+                // read the page again with the values that fit, so the provider hands
+                // back the position after the last of them.
+                page = await readPage((uint)count).ConfigureAwait(false);
+                filled = fillPage(page);
+            }
+
+            // no page that fits was read. When nothing else was charged, no later
+            // request can hold this page either.
+            if (operationContext.Execution.ResponseBudgetUnused)
+            {
+                operationContext.Execution.TryChargeResponse(long.MaxValue);
+                throw new ServiceResultException(
+                    StatusCodes.BadResponseTooLarge,
+                    someFit
+                        ? "The history provider returned more values than the response size limit holds."
+                        : "A value of the HistoryRead exceeds the response size limit.");
+            }
+            // Part 11 6.3: fewer values than requested, here none, with a
+            // continuation point that resumes where this page started.
+            page = new HistorianPage<T>([], token);
+            fillPage(page);
+            return (page, 0, true);
         }
 
         /// <summary>
@@ -3240,11 +3303,13 @@ namespace Opc.Ua.Server.Historian
             }
 
             /// <summary>
-            /// Counts the leading values whose encoded size fits
-            /// <paramref name="responseBytes"/> and returns their size.
+            /// Counts the leading values whose encoded size, with their modification infos,
+            /// fits <paramref name="responseBytes"/> and returns their size.
             /// </summary>
-            public (int Count, long Bytes) CountValuesThatFit(ArrayOf<DataValue> values, long responseBytes)
+            public (int Count, long Bytes) CountValuesThatFit(in FilledPage page, long responseBytes)
             {
+                ArrayOf<DataValue> values = page.Values;
+                bool hasInfos = !page.Infos.IsEmpty;
                 long bytes = 0;
                 for (int ii = 0; ii < values.Count; ii++)
                 {
@@ -3254,7 +3319,11 @@ namespace Opc.Ua.Server.Historian
                     {
                         return (ii, bytes);
                     }
-                    long size = Measure(values[ii], responseBytes - bytes);
+                    long size = Measure(
+                        values[ii],
+                        hasInfos,
+                        hasInfos ? page.Infos[ii] : null,
+                        responseBytes - bytes);
                     if (size > responseBytes - bytes)
                     {
                         return (ii, bytes);
@@ -3282,7 +3351,7 @@ namespace Opc.Ua.Server.Historian
             /// variants), or any write past the limit, stops the encoding, so a value that
             /// does not fit is not buffered or encoded in full.
             /// </summary>
-            private long Measure(in DataValue value, long limit)
+            private long Measure(in DataValue value, bool hasInfo, ModificationInfo? info, long limit)
             {
                 // each element of an array and each byte of a string is at least one byte.
                 int lengthLimit = (int)Math.Min(Math.Max(limit, 1), int.MaxValue);
@@ -3295,6 +3364,11 @@ namespace Opc.Ua.Server.Historian
                 try
                 {
                     m_encoder.WriteDataValue(null, value);
+                    if (hasInfo)
+                    {
+                        // encoded as in the array of the response: a missing info as a default one.
+                        m_encoder.WriteEncodeable(null, info!);
+                    }
                     return m_stream.Position;
                 }
                 catch (ServiceResultException)
@@ -3361,26 +3435,23 @@ namespace Opc.Ua.Server.Historian
                 token = default;
             }
 
-            HistorianPage<ModifiedDataValue> page = await modified.ReadModifiedAsync(
-                opContext, request, token, cancellationToken).ConfigureAwait(false);
-
-            var values = new List<DataValue>(page.Values.Count);
-            var infos = new List<ModificationInfo>(page.Values.Count);
-            foreach (ModifiedDataValue v in page.Values)
-            {
-                values.Add(v.Value);
-                infos.Add(v.Info);
-            }
-            FillHistoryModifiedData(
-                systemContext,
-                result,
-                values,
-                infos,
-                nodeToRead,
-                timestampsToReturn);
+            (HistorianPage<ModifiedDataValue> page, int valueCount, bool resumeAtStart) =
+                await ReadPageWithinResponseBudgetAsync(
+                    systemContext,
+                    token,
+                    request.PageLimit,
+                    kMinModifiedDataValueSize,
+                    limit => modified.ReadModifiedAsync(
+                        opContext,
+                        limit is { } pageLimit ? request with { PageLimit = pageLimit } : request,
+                        token,
+                        cancellationToken),
+                    page => FillModifiedPage(
+                        systemContext, result, page, nodeToRead, timestampsToReturn)).ConfigureAwait(false);
+            bool hasMore = resumeAtStart || !page.NextToken.IsEmpty;
 
             HistorianContinuationState? initialState = null;
-            if (claim == null && !page.NextToken.IsEmpty)
+            if (claim == null && hasMore)
             {
                 initialState = new HistorianContinuationState
                 {
@@ -3401,7 +3472,7 @@ namespace Opc.Ua.Server.Historian
                 systemContext,
                 result,
                 claim,
-                hasMore: !page.NextToken.IsEmpty,
+                hasMore,
                 page.NextToken,
                 initialState,
                 bufferedProcessedOffset: null,
@@ -3409,7 +3480,7 @@ namespace Opc.Ua.Server.Historian
 
             // Per OPC UA Part 11 6.5.3.2, an interval in which no data exists is reported
             // with Good_NoData.
-            if (values.Count == 0 && page.NextToken.IsEmpty)
+            if (valueCount == 0 && !hasMore)
             {
                 result.StatusCode = StatusCodes.GoodNoData;
             }
@@ -3742,7 +3813,7 @@ namespace Opc.Ua.Server.Historian
             };
         }
 
-        private static void FillHistoryData(
+        private static ArrayOf<DataValue> FillHistoryData(
             ISystemContext systemContext,
             HistoryReadResult result,
             ArrayOf<DataValue> values,
@@ -3757,6 +3828,7 @@ namespace Opc.Ua.Server.Historian
                     systemContext, source[i], nodeToRead, timestampsToReturn);
             }
             SetHistoryData(result, filtered);
+            return filtered;
         }
 
         /// <summary>
@@ -3801,36 +3873,32 @@ namespace Opc.Ua.Server.Historian
             result.HistoryData = new ExtensionObject(data);
         }
 
-        private static void FillHistoryModifiedData(
-            ISystemContext systemContext,
+        /// <summary>
+        /// Fills the result with the values and the modification infos of a modified page.
+        /// </summary>
+        private static FilledPage FillModifiedPage(
+            ServerSystemContext systemContext,
             HistoryReadResult result,
-            List<DataValue> values,
-            List<ModificationInfo> infos,
+            HistorianPage<ModifiedDataValue> page,
             HistoryReadValueId nodeToRead,
             TimestampsToReturn timestampsToReturn)
         {
-            var filtered = new List<DataValue>(values.Count);
-            foreach (DataValue v in values)
+            ReadOnlySpan<ModifiedDataValue> source = page.Values.Span;
+            var filtered = new DataValue[source.Length];
+            var infos = new ModificationInfo[source.Length];
+            for (int i = 0; i < source.Length; i++)
             {
-                DataValue clone = ApplyTimestampFilter(v, timestampsToReturn);
-                clone = ApplyIndexRange(clone, nodeToRead.ParsedIndexRange);
-                clone = ApplyEncoding(
-                    systemContext,
-                    clone,
-                    nodeToRead.DataEncoding);
-                filtered.Add(clone);
-            }
-            var modInfos = new ModificationInfo[infos.Count];
-            for (int i = 0; i < infos.Count; i++)
-            {
-                modInfos[i] = infos[i];
+                filtered[i] = FilterHistoryValue(
+                    systemContext, source[i].Value, nodeToRead, timestampsToReturn);
+                infos[i] = source[i].Info;
             }
             var data = new HistoryModifiedData
             {
                 DataValues = filtered,
-                ModificationInfos = modInfos
+                ModificationInfos = infos
             };
             result.HistoryData = new ExtensionObject(data);
+            return new FilledPage(filtered, infos);
         }
 
         private static DataValue ApplyTimestampFilter(DataValue source, TimestampsToReturn timestampsToReturn)

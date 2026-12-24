@@ -255,7 +255,7 @@ namespace Opc.Ua.Redundancy.Server
                 resumeToken,
                 ReadKind.Raw,
                 ct).ConfigureAwait(false);
-            List<HistoricalDataValue> values = BuildRawValues(
+            IEnumerable<HistoricalDataValue> values = BuildRawValues(
                 snapshot.State,
                 request);
             HistorianPage<HistoricalDataValue> page = CreatePage(
@@ -263,7 +263,8 @@ namespace Opc.Ua.Redundancy.Server
                 snapshot.Manifest.Generation,
                 ReadKind.Raw,
                 resumeToken,
-                request.MaxValues);
+                request.MaxValues,
+                request.PageLimit);
             await PinPageGenerationAsync(
                 page,
                 snapshot.Manifest.Generation,
@@ -509,7 +510,7 @@ namespace Opc.Ua.Redundancy.Server
                 resumeToken,
                 ReadKind.Modified,
                 ct).ConfigureAwait(false);
-            List<ModifiedDataValue> values = BuildModifiedValues(
+            IEnumerable<ModifiedDataValue> values = BuildModifiedValues(
                 snapshot.State,
                 request);
             HistorianPage<ModifiedDataValue> page = CreatePage(
@@ -517,7 +518,8 @@ namespace Opc.Ua.Redundancy.Server
                 snapshot.Manifest.Generation,
                 ReadKind.Modified,
                 resumeToken,
-                request.MaxValues);
+                request.MaxValues,
+                request.PageLimit);
             await PinPageGenerationAsync(
                 page,
                 snapshot.Manifest.Generation,
@@ -588,7 +590,8 @@ namespace Opc.Ua.Redundancy.Server
                 snapshot.Manifest.Generation,
                 ReadKind.Processed,
                 resumeToken,
-                request.MaxValues);
+                request.MaxValues,
+                request.PageLimit);
             await PinPageGenerationAsync(
                 page,
                 snapshot.Manifest.Generation,
@@ -2165,14 +2168,17 @@ namespace Opc.Ua.Redundancy.Server
             return state;
         }
 
-        private List<HistoricalDataValue> BuildRawValues(
+        /// <summary>
+        /// The raw values of the read, created as they are enumerated: a page stops at its end.
+        /// </summary>
+        private IEnumerable<HistoricalDataValue> BuildRawValues(
             ArchiveState state,
             HistorianRawReadRequest request)
         {
             NodeArchive? archive = state.TryGetArchive(request.NodeId);
             if (archive == null)
             {
-                return [];
+                yield break;
             }
             DateTimeUtc lower = request.StartTime <= request.EndTime
                 ? request.StartTime
@@ -2180,19 +2186,17 @@ namespace Opc.Ua.Redundancy.Server
             DateTimeUtc upper = request.StartTime <= request.EndTime
                 ? request.EndTime
                 : request.StartTime;
-            var entries = archive.Raw
+            IEnumerable<KeyValuePair<HistoricalValueKey, DataValue>> entries = archive.Raw
                 .Where(entry =>
                     entry.Key.SourceTimestamp >= lower &&
                     (lower == upper
                         ? entry.Key.SourceTimestamp == lower
-                        : entry.Key.SourceTimestamp < upper))
-                .ToList();
+                        : entry.Key.SourceTimestamp < upper));
             if (!request.IsForward)
             {
-                entries.Reverse();
+                entries = entries.Reverse();
             }
 
-            var result = new List<HistoricalDataValue>();
             if (request.ReturnBounds)
             {
                 KeyValuePair<HistoricalValueKey, DataValue>? leading =
@@ -2204,21 +2208,21 @@ namespace Opc.Ua.Redundancy.Server
                 if (leading.HasValue &&
                     !leading.Value.Value.IsNull)
                 {
-                    result.Add(new HistoricalDataValue(
+                    yield return new HistoricalDataValue(
                         leading.Value.Value,
-                        IsBound: true));
+                        IsBound: true);
                 }
                 else if (lower != DateTimeUtc.MinValue &&
                     upper != DateTimeUtc.MaxValue)
                 {
-                    result.Add(MissingBound(
-                        request.IsForward ? lower : upper));
+                    yield return MissingBound(
+                        request.IsForward ? lower : upper);
                 }
             }
             foreach (KeyValuePair<HistoricalValueKey, DataValue> entry in
                 entries)
             {
-                result.Add(new HistoricalDataValue(entry.Value));
+                yield return new HistoricalDataValue(entry.Value);
             }
             if (request.ReturnBounds && lower != upper)
             {
@@ -2231,21 +2235,24 @@ namespace Opc.Ua.Redundancy.Server
                 if (trailing.HasValue &&
                     !trailing.Value.Value.IsNull)
                 {
-                    result.Add(new HistoricalDataValue(
+                    yield return new HistoricalDataValue(
                         trailing.Value.Value,
-                        IsBound: true));
+                        IsBound: true);
                 }
                 else if (lower != DateTimeUtc.MinValue &&
                     upper != DateTimeUtc.MaxValue)
                 {
-                    result.Add(MissingBound(
-                        request.IsForward ? upper : lower));
+                    yield return MissingBound(
+                        request.IsForward ? upper : lower);
                 }
             }
-            return result;
         }
 
-        private static List<ModifiedDataValue> BuildModifiedValues(
+        /// <summary>
+        /// The modified values of the read, copied as they are enumerated: a page stops at
+        /// its end.
+        /// </summary>
+        private static IEnumerable<ModifiedDataValue> BuildModifiedValues(
             ArchiveState state,
             HistorianModifiedReadRequest request)
         {
@@ -2275,8 +2282,8 @@ namespace Opc.Ua.Redundancy.Server
                     .OrderByDescending(entry => entry.Value.SourceTimestamp)
                     .ThenBy(entry => entry.Info.ModificationTime)
                     .ThenBy(entry => entry.Sequence);
-            return [.. source.Select(entry =>
-                new ModifiedDataValue(entry.Value, CloneInfo(entry.Info)))];
+            return source.Select(entry =>
+                new ModifiedDataValue(entry.Value, CloneInfo(entry.Info)));
         }
 
         private static List<Annotation> BuildAnnotationValues(
@@ -2428,16 +2435,17 @@ namespace Opc.Ua.Redundancy.Server
         }
 
         private HistorianPage<T> CreatePage<T>(
-            List<T> values,
+            IEnumerable<T> values,
             Guid generation,
             ReadKind kind,
             HistorianResumeToken token,
-            uint requestedMax)
+            uint requestedMax,
+            uint pageLimit = 0)
         {
             int offset = token.IsEmpty
                 ? 0
                 : DecodePageCursor(token, kind).Offset;
-            if (offset < 0 || offset > values.Count)
+            if (offset < 0)
             {
                 throw new ServiceResultException(
                     StatusCodes.BadContinuationPointInvalid);
@@ -2448,18 +2456,25 @@ namespace Opc.Ua.Redundancy.Server
             uint configuredLimit = Math.Min(
                 requestLimit,
                 m_options.MaxValuesPerPage);
-            int count = Math.Min(
-                values.Count - offset,
-                (int)configuredLimit);
-            var page = new List<T>(count);
-            for (int i = 0; i < count; i++)
+            if (pageLimit != 0)
             {
-                page.Add(values[offset + i]);
+                configuredLimit = Math.Min(configuredLimit, pageLimit);
             }
-            int nextOffset = offset + count;
-            HistorianResumeToken next = nextOffset < values.Count
-                ? EncodePageCursor(new PageCursor(generation, kind, nextOffset))
-                : default;
+            // one value more than the page holds shows that the read continues
+            int count = (int)Math.Min(configuredLimit, int.MaxValue - 1);
+            List<T> page = [.. values.Skip(offset).Take(count + 1)];
+            if (page.Count == 0 && offset > 0)
+            {
+                // a cursor is only handed out when values follow it
+                throw new ServiceResultException(
+                    StatusCodes.BadContinuationPointInvalid);
+            }
+            HistorianResumeToken next = default;
+            if (page.Count > count)
+            {
+                page.RemoveAt(count);
+                next = EncodePageCursor(new PageCursor(generation, kind, offset + count));
+            }
             return new HistorianPage<T>(page, next);
         }
 

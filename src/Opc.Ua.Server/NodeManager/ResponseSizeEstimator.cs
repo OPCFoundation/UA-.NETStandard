@@ -71,6 +71,12 @@ namespace Opc.Ua.Server
             4 + (4 + HistoryContinuationPointSize) + (4 + 1 + 4) + 4;
 
         /// <summary>
+        /// The bytes a modified history page adds to the framing of its result: the length
+        /// of the modification infos array.
+        /// </summary>
+        public const int HistoryModifiedDataFramingSize = 4;
+
+        /// <summary>
         /// The response byte budget of a HistoryRead: the message size limit less the
         /// framing of the response and of each of its results, so that history pages that
         /// fit the budget are sent with their continuation points. Zero (no budget) when
@@ -84,13 +90,16 @@ namespace Opc.Ua.Server
         public static int GetHistoryReadResponseBudget(
             int maxMessageSize,
             int resultCount,
-            bool returnsOperationDiagnostics = false)
+            bool returnsOperationDiagnostics = false,
+            bool returnsModifiedValues = false)
         {
             if (maxMessageSize <= 0)
             {
                 return 0;
             }
-            int resultFraming = HistoryReadResultFramingSize + (returnsOperationDiagnostics ? 1 : 0);
+            int resultFraming = HistoryReadResultFramingSize +
+                (returnsOperationDiagnostics ? 1 : 0) +
+                (returnsModifiedValues ? HistoryModifiedDataFramingSize : 0);
             long budget = maxMessageSize - HistoryReadResponseFramingSize -
                 ((long)resultCount * resultFraming);
             // the deficit is not clamped away: the continuation point bytes that complete

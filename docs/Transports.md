@@ -492,16 +492,17 @@ smallest reference size, also when the client asks for no limit
 (`requestedMaxReferencesPerNode` 0). A Read stops reading further nodes once
 its values pass the limit; node managers derived from `AsyncCustomNodeManager`
 charge each value as they read it, other node managers are charged by the
-dispatcher after they return. A raw HistoryRead returns at most the values that
-fit the rest of the budget and a continuation point for the others, also when
-the client asks for no limit (`NumValuesPerNode` 0 or a huge value). If none of
+dispatcher after they return. A HistoryRead of raw, modified or processed
+values returns at most the values that fit the rest of the budget and a
+continuation point for the others, also when the client asks for no limit (`NumValuesPerNode` 0 or a huge value). If none of
 its values fits what other operations of the request left, it returns no values
 and a continuation point that resumes at the first one; only a value that
 alone exceeds the limit fails the request with `BadResponseTooLarge`. Because a
 history page must be sent, not refused, its values are measured with the binary
 encoder rather than bounded from below, and the HistoryRead budget leaves room
 for the response header and for each result's status, continuation point and
-history data header. The last page of a read has no continuation point and may
+history data header. A modified value is measured with its `ModificationInfo`.
+At-time, annotation and event reads are not limited by the budget. The last page of a read has no continuation point and may
 use that room. When the client asks for operation diagnostics, an empty
 diagnostic info is reserved per result; their content is not. When the reserved
 framing alone exceeds the limit (very many results for a small limit), the
