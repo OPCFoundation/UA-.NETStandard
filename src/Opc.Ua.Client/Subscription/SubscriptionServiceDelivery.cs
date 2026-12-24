@@ -12,6 +12,14 @@ namespace Opc.Ua.Client
     internal static class SubscriptionServiceDelivery
     {
         /// <summary>
+        /// Uses the physical session's protocol path for calls that consume only standard control fields.
+        /// </summary>
+        internal static ISessionClient Control(ISession session)
+        {
+            return session is Session physical ? physical.ControlServices : session;
+        }
+
+        /// <summary>
         /// Separates a received result from its delivery error so the caller can apply the server's
         /// decision before reporting the failure. Transport errors and service faults still propagate.
         /// </summary>

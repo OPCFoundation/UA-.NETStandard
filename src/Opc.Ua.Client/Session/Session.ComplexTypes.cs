@@ -28,8 +28,11 @@ namespace Opc.Ua.Client
         /// </summary>
         internal bool RequiresMaterializedNotifications { get; private set; }
 
-        // Ordered dispatch, rather than the public service entry point, owns notification conversion.
-        private ISessionClientMethods ControlServices =>
+        /// <summary>
+        /// Sends protocol operations without awaiting application discovery under the managed
+        /// service gate. Ordered dispatch owns any notification conversion.
+        /// </summary>
+        internal ISessionClient ControlServices =>
             m_serviceAdapter == null ? this : GetBatchClient(GetComplexTypes());
 
         private static ITransportChannel ValidateSessionChannel(

@@ -235,7 +235,7 @@ namespace Opc.Ua.Client.Programs
                     continuationPoint = result.ContinuationPoint;
                 }
             }
-            catch (ComplexTypeDeliveryException ex) when (ex.Response is BrowseNextResponse)
+            catch (ComplexTypeDeliveryException ex) when (ex.AnsweredBrowsePoints > 0)
             {
                 continuationPoint = default;
                 throw;

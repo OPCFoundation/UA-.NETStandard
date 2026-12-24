@@ -761,9 +761,10 @@ namespace Opc.Ua.Client.Tests.WebApi
             Assert.That(error!.CleanupResult!.StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task FailedBrowseHeaderReleasesPointsFromEveryBatchAsync(bool failedRelease)
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public async Task FailedBrowseHeaderReleasesPointsFromEveryBatchAsync(bool failedRelease, bool emptyResults)
         {
             var points = new List<byte>();
             int browses = 0;
@@ -789,7 +790,9 @@ namespace Opc.Ua.Client.Tests.WebApi
                                 WebApiBodyCodec.EncodeBody(rejected, context, JsonEncoderOptions.Compact))
                         };
                     }
-                    return JsonResponse("""{"ResponseHeader":{},"Results":[{}]}""");
+                    return emptyResults
+                        ? JsonResponse("""{"ResponseHeader":{},"Results":[]}""")
+                        : JsonResponse("""{"ResponseHeader":{},"Results":[{}]}""");
                 }
                 return ++browses == 1
                     ? JsonResponse("""{"ResponseHeader":{},"Results":[{"ContinuationPoint":"AQ=="}]}""")

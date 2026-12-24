@@ -200,6 +200,12 @@ namespace Opc.Ua
                         ArrayOf<BrowseResult> batchResults = response.Results;
                         ArrayOf<DiagnosticInfo> batchDiagnosticInfos = response.DiagnosticInfos;
 
+                        // Part 4 5.9.3.2 specifies empty results for a release. Some servers
+                        // instead return a status per point, which callers still need to see.
+                        if (releaseContinuationPoints && batchResults.Count == 0 && batchDiagnosticInfos.Count == 0)
+                        {
+                            continue;
+                        }
                         ValidateResponse(batchResults, continuationPointsBatch);
                         ValidateDiagnosticInfos(batchDiagnosticInfos, continuationPointsBatch);
 

@@ -439,6 +439,7 @@ namespace Opc.Ua.Client.FileSystem
             }
 
             await m_lock.WaitAsync(ct).ConfigureAwait(false);
+            int pendingWrite = 0;
             try
             {
                 ThrowIfDisposed();
@@ -447,24 +448,21 @@ namespace Opc.Ua.Client.FileSystem
                 int written = 0;
                 while (written < count)
                 {
-                    int chunkLen = Math.Min(m_chunkSize, count - written);
+                    pendingWrite = Math.Min(m_chunkSize, count - written);
                     // Wrap the caller's slice directly — the encoder
                     // copies it onto the wire during WriteAsync, and we
                     // await before reusing the underlying buffer.
                     var chunk = new ByteString(
-                        buffer.AsMemory(offset + written, chunkLen));
-                    await m_proxy.WriteAsync(
-                        Handle,
-                        chunk,
-                        ct).ConfigureAwait(false);
-                    written += chunkLen;
-                    m_position += chunkLen;
-                    m_serverPosition = m_position;
-                    if (m_position > m_length)
-                    {
-                        m_length = m_position;
-                    }
+                        buffer.AsMemory(offset + written, pendingWrite));
+                    await m_proxy.WriteAsync(Handle, chunk, ct).ConfigureAwait(false);
+                    AdvanceAfterWrite(pendingWrite);
+                    written += pendingWrite;
                 }
+            }
+            catch (ComplexTypeDeliveryException ex) when (pendingWrite != 0 && ex.TryGetCompletedCall(out _))
+            {
+                AdvanceAfterWrite(pendingWrite);
+                throw;
             }
             catch
             {
@@ -476,6 +474,13 @@ namespace Opc.Ua.Client.FileSystem
             {
                 m_lock.Release();
             }
+        }
+
+        private void AdvanceAfterWrite(int count)
+        {
+            m_position += count;
+            m_serverPosition = m_position;
+            m_length = Math.Max(m_length, m_position);
         }
 
 #if NET

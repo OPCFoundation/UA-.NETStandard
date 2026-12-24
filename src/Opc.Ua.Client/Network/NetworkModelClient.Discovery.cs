@@ -435,7 +435,7 @@ namespace Opc.Ua.Client.Network
             }
             catch (ComplexTypeDeliveryException ex) when (ex.Response is BrowseNextResponse)
             {
-                continuationPoints.Clear();
+                continuationPoints.RemoveRange(0, Math.Min(ex.AnsweredBrowsePoints, continuationPoints.Count));
                 throw;
             }
             finally

@@ -142,7 +142,7 @@ namespace Opc.Ua.Client.Roles
                 }
             }
             catch (Exception ex) when (!continuationPoint.IsEmpty &&
-                ex is not ComplexTypeDeliveryException { Response: BrowseNextResponse })
+                ex is not ComplexTypeDeliveryException { AnsweredBrowsePoints: > 0 })
             {
                 // Part 4 §5.9.3.2: release the point we stop following on any
                 // failure (cancellation, transport fault, no progress), best

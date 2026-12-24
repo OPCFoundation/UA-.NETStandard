@@ -538,8 +538,10 @@ instance. An unknown type ID without fields remains a bodyless `ExtensionObject`
   A server may already have discarded an acknowledged message when conversion fails. An error callback does not
   request a retransmission. With confirmed acknowledgements, retain the handle until the application has decided
   how to handle the failure. The library does not confirm it on the application's behalf.
-- A local `ComplexTypeDeliveryException` after a service response is not a server rejection. Inspect `Response`,
-  `Paths` and `CleanupResult`; never automatically repeat a mutation. A local notification failure is reported
+- A local `ComplexTypeDeliveryException` after a service response is not a server rejection. It derives from
+  `Exception`, not `ServiceResultException`, so a handler for a rejected service cannot mistake a local error
+  for permission to retry. `StatusCode` describes the local failure. Inspect `Response`, `Paths` and
+  `CleanupResult`; never automatically repeat a mutation. A local notification failure is reported
   via `ComplexTypeDeliveryFailed` rather than a successful raw callback. Inspect the original message when
   available. Acknowledgements are for whole messages, not individual values. See [subscriptions](Subscriptions.md).
 - Operation limits can split a service into several wire requests. The client converts the combined response.

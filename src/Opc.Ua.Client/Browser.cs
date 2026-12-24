@@ -316,7 +316,7 @@ namespace Opc.Ua.Client
                 }
             }
             catch (Exception ex) when (!continuationPoint.IsEmpty &&
-                ex is not ComplexTypeDeliveryException { Response: BrowseNextResponse })
+                ex is not ComplexTypeDeliveryException { AnsweredBrowsePoints: > 0 })
             {
                 // Release the continuation point before propagating: returning
                 // the partial list here would hand the caller a silently
@@ -741,7 +741,7 @@ namespace Opc.Ua.Client
                     catch (ComplexTypeDeliveryException ex) when (ex.Response is BrowseNextResponse)
                     {
                         // The adapter owns the revised points, even if the server reused the token.
-                        continuationPoints.Clear();
+                        continuationPoints.RemoveRange(0, Math.Min(ex.AnsweredBrowsePoints, continuationPoints.Count));
                         throw;
                     }
 
@@ -984,6 +984,10 @@ namespace Opc.Ua.Client
             ResponseHeader responseHeader = browseResponse.ResponseHeader;
 
             // ensure that the server returned valid results.
+            if (cancel && results.Count == 0 && diagnosticInfos.Count == 0)
+            {
+                return (default, default);
+            }
             ClientBase.ValidateResponse(results, continuationPoints);
             ClientBase.ValidateDiagnosticInfos(diagnosticInfos, continuationPoints);
 

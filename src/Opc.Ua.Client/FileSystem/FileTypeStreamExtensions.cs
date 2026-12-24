@@ -64,8 +64,9 @@ namespace Opc.Ua.Client
             {
                 ISessionClient client = error.Origin?.GetOwner().GetCleanupClient() ?? session;
                 var file = new FileTypeClient(client, fileId, client.MessageContext.Telemetry);
-                await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
-                error.CleanupResult = ServiceResult.Good;
+                CallMethodResult result = await file.CallWithResultAsync(
+                    MethodIds.FileType_Close, [Variant.From(handle)], CancellationToken.None).ConfigureAwait(false);
+                error.CleanupResult = new ServiceResult(result.StatusCode);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {

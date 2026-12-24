@@ -184,6 +184,23 @@ namespace Opc.Ua.Client.Tests.AliasNames
         }
 
         [Test]
+        public async Task AddAliasesPreservesCompletedResultOnLocalFailureAsync()
+        {
+            var harness = AliasNameSessionHarness.Create();
+            var failure = new ComplexTypeDeliveryException(
+                new CallResponse { Results = [new CallMethodResult { StatusCode = StatusCodes.Good }] },
+                ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadUserAccessDenied));
+            harness.CallHandler = _ => throw failure;
+            var client = AliasNameClient.OpenStandardAliases(harness.Session);
+            ComplexTypeDeliveryException? thrown = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                async () => await client.AddAliasesToCategoryAsync(
+                    [new AliasNameAddRequest("A", new ExpandedNodeId("T", 2), null, ReferenceTypeIds.AliasFor)])
+                    .ConfigureAwait(false)).ConfigureAwait(false);
+            Assert.That(thrown, Is.SameAs(failure));
+            Assert.That(harness.CallRequests, Has.Count.EqualTo(1));
+        }
+
+        [Test]
         public void AddAliasesMapsBadUserAccessDeniedToUnauthorizedAccessException()
         {
             var harness = AliasNameSessionHarness.Create();

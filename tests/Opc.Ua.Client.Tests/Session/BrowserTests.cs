@@ -66,6 +66,48 @@ namespace Opc.Ua.Client.Tests
                 It.IsAny<CancellationToken>()), Times.Once);
         }
 
+        [Test]
+        public async Task TruncatedBrowseNextReleasesOnlyUnansweredPointsAsync()
+        {
+            await using SessionMock session = SessionMock.Create();
+            ByteString first = ByteString.From(1);
+            ByteString second = ByteString.From(2);
+            session.Channel.Setup(c => c.SendRequestAsync(It.IsAny<BrowseRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new BrowseResponse
+                {
+                    Results = [new BrowseResult { ContinuationPoint = first },
+                        new BrowseResult { ContinuationPoint = second }]
+                });
+            var failure = new ComplexTypeDeliveryException(
+                new BrowseNextResponse { Results = [new BrowseResult { ContinuationPoint = first }] },
+                ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError));
+            session.Channel.Setup(c => c.SendRequestAsync(
+                It.Is<BrowseNextRequest>(r => !r.ReleaseContinuationPoints), It.IsAny<CancellationToken>()))
+                .Throws(failure);
+            var released = new List<ByteString>();
+            session.Channel.Setup(c => c.SendRequestAsync(
+                It.Is<BrowseNextRequest>(r => r.ReleaseContinuationPoints), It.IsAny<CancellationToken>()))
+                .Returns<IServiceRequest, CancellationToken>((request, _) =>
+                {
+                    foreach (ByteString point in ((BrowseNextRequest)request).ContinuationPoints)
+                    {
+                        released.Add(point);
+                    }
+                    return new ValueTask<IServiceResponse>(new BrowseNextResponse());
+                });
+            var browser = new Browser(session);
+            ComplexTypeDeliveryException? thrown = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(async () =>
+            {
+                await foreach (BrowseResult page in browser.BrowseStreamAsync(
+                    null, null, [new BrowseDescription(), new BrowseDescription()]).ConfigureAwait(false))
+                {
+                    Assert.That(page.ContinuationPoint.IsEmpty, Is.False);
+                }
+            }).ConfigureAwait(false);
+            Assert.That(thrown, Is.SameAs(failure));
+            Assert.That(released, Is.EqualTo(new[] { second }));
+        }
+
         /// <summary>
         /// Streaming discovery must send the configured page bound rather than requesting an unbounded first page.
         /// </summary>

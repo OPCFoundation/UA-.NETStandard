@@ -1197,7 +1197,8 @@ namespace Opc.Ua.Client
 
                 (DeleteSubscriptionsResponse response, deliveryError) =
                     await SubscriptionServiceDelivery.ReceiveAsync(() =>
-                        Session.DeleteSubscriptionsAsync(null, subscriptionIds, ct)).ConfigureAwait(false);
+                        SubscriptionServiceDelivery.Control(Session).DeleteSubscriptionsAsync(
+                            null, subscriptionIds, ct)).ConfigureAwait(false);
 
                 // validate response.
                 ClientBase.ValidateResponse(response.Results, subscriptionIds);
@@ -2207,7 +2208,8 @@ namespace Opc.Ua.Client
             {
                 (DeleteSubscriptionsResponse response, ComplexTypeDeliveryException? error) =
                     await SubscriptionServiceDelivery.ReceiveAsync(() =>
-                        session.DeleteSubscriptionsAsync(null, [id], ct)).ConfigureAwait(false);
+                        SubscriptionServiceDelivery.Control(session).DeleteSubscriptionsAsync(null, [id], ct))
+                    .ConfigureAwait(false);
                 if (error != null)
                 {
                     Subscriptions.SubscriptionLog.SubscriptionServiceDeliveryFailed(m_logger, error, id,
@@ -2952,7 +2954,8 @@ namespace Opc.Ua.Client
             ArrayOf<CallMethodRequest> requests =
                 [new CallMethodRequest { ObjectId = objectId, MethodId = methodId, InputArguments = args }];
             (CallResponse response, ComplexTypeDeliveryException? error) = await SubscriptionServiceDelivery
-                .ReceiveAsync(() => session.CallAsync(null, requests, ct)).ConfigureAwait(false);
+                .ReceiveAsync(() => SubscriptionServiceDelivery.Control(session).CallAsync(null, requests, ct))
+                .ConfigureAwait(false);
             if (error != null)
             {
                 Subscriptions.SubscriptionLog.SubscriptionServiceDeliveryFailed(m_logger, error, TransferId,

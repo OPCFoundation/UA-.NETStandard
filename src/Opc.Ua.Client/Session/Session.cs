@@ -2841,7 +2841,7 @@ namespace Opc.Ua.Client
                     {
                         try
                         {
-                            ArrayOf<ServiceResult> resendResults = await this.ResendDataAsync(
+                            ArrayOf<ServiceResult> resendResults = await ControlServices.ResendDataAsync(
                                 subscriptions.Select(s => s.Id).ToArrayOf(),
                                 operationCt).ConfigureAwait(false);
                             for (int ii = 0; ii < resendResults.Count; ii++)
@@ -3030,7 +3030,7 @@ namespace Opc.Ua.Client
                     }
 
                     (TransferSubscriptionsResponse response, ComplexTypeDeliveryException? error) =
-                        await SubscriptionServiceDelivery.ReceiveAsync(() => TransferSubscriptionsAsync(
+                        await SubscriptionServiceDelivery.ReceiveAsync(() => ControlServices.TransferSubscriptionsAsync(
                             null, subscriptionIds, sendInitialValues, operationCt)).ConfigureAwait(false);
                     if (error != null)
                     {

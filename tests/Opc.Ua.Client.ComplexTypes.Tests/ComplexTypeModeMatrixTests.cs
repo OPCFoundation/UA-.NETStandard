@@ -271,7 +271,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                 await Assert.ThatAsync(
                     () => session.ReadValueAsync(node, ct),
                     Throws.TypeOf<ComplexTypeDeliveryException>()
-                        .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(expected))
+                        .With.Property(nameof(ComplexTypeDeliveryException.StatusCode)).EqualTo(expected))
                     .ConfigureAwait(false);
                 Assert.That(bridge.DictionaryBrowses, Is.EqualTo(maxTypes == 1 ? 1 : 0));
                 AssertFactory(session, registered: false);

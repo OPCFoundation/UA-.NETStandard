@@ -110,6 +110,37 @@ namespace Opc.Ua.Client.Tests.FileSystem
             }
         }
 
+        [Test]
+        public async Task ConfirmedWriteAdvancesCursorDespiteHeaderFailureAsync()
+        {
+            var failure = new ComplexTypeDeliveryException(
+                new CallResponse { Results = [new CallMethodResult { StatusCode = StatusCodes.Good }] },
+                ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadNodeIdUnknown));
+            byte[] stored = new byte[6];
+            int cursor = 0;
+            m_session.OnSetPosition((_, value) => cursor = checked((int)value));
+            m_session.OnWrite((_, bytes) =>
+            {
+                bytes.CopyTo(stored, cursor);
+                cursor += bytes.Length;
+                if (cursor == 4)
+                {
+                    throw failure;
+                }
+            });
+            UaFileStream stream = NewStream(UaFileMode.Write, length: 0);
+            await using (stream.ConfigureAwait(false))
+            {
+                ComplexTypeDeliveryException? thrown = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                    () => stream.WriteAsync([1, 2, 3, 4, 5], 0, 5, CancellationToken.None)).ConfigureAwait(false);
+                Assert.That(thrown, Is.SameAs(failure));
+                Assert.That(stream.Position, Is.EqualTo(4));
+                Assert.That(stream.Length, Is.EqualTo(4));
+                await stream.WriteAsync([5, 6], 0, 2, CancellationToken.None).ConfigureAwait(false);
+                Assert.That(stored, Is.EqualTo(new byte[] { 1, 2, 3, 4, 5, 6 }));
+            }
+        }
+
         [TestCase(1)]
         [TestCase(2)]
         public async Task WriteRetryRestoresServerPositionAfterLostReplyAsync(int failedChunk)

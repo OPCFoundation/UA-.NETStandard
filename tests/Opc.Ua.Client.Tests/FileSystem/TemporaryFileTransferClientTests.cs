@@ -62,10 +62,11 @@ namespace Opc.Ua.Client.Tests.FileSystem
         {
             using var harness = TempTransferHarness.Create();
             harness.FailedDeliveryStatus = uncertain ? StatusCodes.Uncertain : StatusCodes.Good;
+            harness.CloseStatus = uncertain ? StatusCodes.Uncertain : StatusCodes.Good;
             harness.FailDeliveryFor = read
                 ? Methods.TemporaryFileTransferType_GenerateFileForRead
                 : Methods.TemporaryFileTransferType_GenerateFileForWrite;
-            await Assert.ThrowsAsync<ComplexTypeDeliveryException>(async () =>
+            ComplexTypeDeliveryException? failure = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(async () =>
             {
                 if (read)
                 {
@@ -78,6 +79,7 @@ namespace Opc.Ua.Client.Tests.FileSystem
                 }
             }).ConfigureAwait(false);
             Assert.That(harness.CloseCount, Is.EqualTo(1));
+            Assert.That(failure!.CleanupResult!.StatusCode, Is.EqualTo(harness.CloseStatus));
             Assert.That(harness.CloseAndCommitCount, Is.Zero);
         }
 
@@ -264,6 +266,7 @@ namespace Opc.Ua.Client.Tests.FileSystem
             public int CloseCount { get; private set; }
             public uint? FailDeliveryFor { get; set; }
             public StatusCode FailedDeliveryStatus { get; set; } = StatusCodes.Good;
+            public StatusCode CloseStatus { get; set; } = StatusCodes.Good;
 
             public static TempTransferHarness Create()
             {
@@ -286,7 +289,8 @@ namespace Opc.Ua.Client.Tests.FileSystem
                             Variant[] outputs = harness!.m_handlers[methodId](req);
                             var result = new CallMethodResult
                             {
-                                StatusCode = StatusCodes.Good,
+                                StatusCode = methodId == Methods.FileType_Close
+                                    ? harness.CloseStatus : StatusCodes.Good,
                                 OutputArguments = outputs.ToArrayOf()
                             };
                             var response = new CallResponse

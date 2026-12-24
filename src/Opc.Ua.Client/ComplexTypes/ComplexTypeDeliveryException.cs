@@ -10,7 +10,7 @@ namespace Opc.Ua.Client
     /// A service response was received, but its application values could not be delivered.
     /// This does not mean that a server-side change failed or that it is safe to retry.
     /// </summary>
-    public sealed class ComplexTypeDeliveryException : ServiceResultException
+    public sealed class ComplexTypeDeliveryException : Exception
     {
         /// <summary>
         /// Records the unmodified service outcome and the failing value paths.
@@ -20,15 +20,20 @@ namespace Opc.Ua.Client
             ArrayOf<string> paths,
             Exception cause,
             ComplexValueOrigin? origin = null)
-            : base(cause is ServiceResultException error ? error.StatusCode :
-                cause is OperationCanceledException ? StatusCodes.BadRequestCancelledByClient :
-                StatusCodes.BadDecodingError,
-                $"Received {response.GetType().Name}, but local complex value delivery failed.", cause)
+            : base($"Received {response.GetType().Name}, but local complex value delivery failed.", cause)
         {
+            StatusCode = cause is ServiceResultException error ? error.StatusCode :
+                cause is OperationCanceledException ? StatusCodes.BadRequestCancelledByClient :
+                StatusCodes.BadDecodingError;
             Response = response;
             Paths = paths;
             Origin = origin;
         }
+
+        /// <summary>
+        /// Gets the local failure code, not a service rejection that could trigger a retry.
+        /// </summary>
+        public StatusCode StatusCode { get; }
 
         /// <summary>
         /// Gets the original response, including operation results and any server-assigned identifiers.
@@ -49,6 +54,11 @@ namespace Opc.Ua.Client
         /// Gets the non-owning origin to which cleanup of any returned resources must be pinned.
         /// </summary>
         internal ComplexValueOrigin? Origin { get; }
+
+        /// <summary>
+        /// Gets the number of input points consumed before the adapter took over the revised points.
+        /// </summary>
+        internal int AnsweredBrowsePoints => Response is BrowseNextResponse next ? next.Results.Count : 0;
 
         /// <summary>
         /// Retrieves the successful operation from a single-method Call whose local delivery failed.

@@ -107,7 +107,7 @@ namespace Opc.Ua.Client
             {
                 return await session.BrowseNextAsync(null, false, point, ct).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is not ComplexTypeDeliveryException { Response: BrowseNextResponse })
+            catch (Exception ex) when (ex is not ComplexTypeDeliveryException { AnsweredBrowsePoints: > 0 })
             {
                 await session.ReleaseContinuationPointAsync(point, logger).ConfigureAwait(false);
                 throw;
