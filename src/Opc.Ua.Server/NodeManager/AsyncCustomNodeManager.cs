@@ -1946,8 +1946,8 @@ namespace Opc.Ua.Server
             {
                 return false;
             }
-            NodeState? displaced = Server.TryGetNodeManager() is MasterNodeManager master
-                ? master.ReplaceManagedNode(this, PredefinedNodes, nodeId, node)
+            NodeState? displaced = Server.TryGetManagedNodeHost() is { } managedNodes
+                ? managedNodes.ReplaceManagedNode(this, PredefinedNodes, nodeId, node)
                 : PredefinedNodes.AddOrReplace(nodeId, node);
             // event verdicts keep no instance of the event type, so they see the new node only
             // through the address space version. Items bound to this or an earlier replaced
