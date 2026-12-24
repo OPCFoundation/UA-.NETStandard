@@ -15,9 +15,11 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Client;
+using Opc.Ua.Configuration;
 using Opc.Ua.Server;
 using Opc.Ua.Server.Hosting;
 using Opc.Ua.Vision.Client;
@@ -347,7 +349,9 @@ namespace Opc.Ua.Vision.Tests
                 Assert.That(versionNode.IsNull, Is.False);
                 string declared = await session.ReadValueAsync<string>(versionNode, ct).ConfigureAwait(false);
                 ByteString invalidToken = ByteString.From([4, 5, 6]);
-                DateTimeUtc expiry = DateTimeUtc.From(TimeProvider.System.GetUtcNow().AddMinutes(5));
+                var clock = new FakeTimeProvider(TimeProvider.System.GetUtcNow());
+                TimeSpan lifetime = TimeSpan.FromMinutes(5);
+                DateTimeUtc expiry = DateTimeUtc.From(clock.GetUtcNow().Add(lifetime));
                 provider.SetupSequence(p =>
                         p.GetStreamAsync(It.IsAny<VisionStreamRequest>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync(new VisionStreamLease(ServiceResult.Good, new VisionStreamSessionDataType
@@ -370,8 +374,6 @@ namespace Opc.Ua.Vision.Tests
                         expectedStreamEndpoint, string.Empty, VisionStreamProtocolEnum.Rtsp, ct).ConfigureAwait(false));
                 Assert.That(invalidLease!.StatusCode, Is.EqualTo(StatusCodes.BadInternalError));
                 provider.Verify(p => p.ReleaseStreamAsync(invalidToken, It.IsAny<CancellationToken>()), Times.Once);
-                provider.Setup(p => p.ReleaseStreamAsync(token, It.IsAny<CancellationToken>()))
-                    .ReturnsAsync(ServiceResult.Good);
                 VisionStreamLeaseResult result = await media.GetStreamLeaseAsync(
                     useNamedDi ? NodeId.Null : expectedStreamEndpoint, string.Empty, VisionStreamProtocolEnum.Rtsp, ct)
                     .ConfigureAwait(false);
@@ -381,11 +383,30 @@ namespace Opc.Ua.Vision.Tests
                 Assert.That(lease.Uri, Is.EqualTo(streamUri.AbsoluteUri));
                 Assert.That(lease.SessionToken, Is.EqualTo(token));
                 Assert.That(lease.ExpiresAt, Is.EqualTo(expiry));
-                string observedVersion = await ExchangeRtspOptionsAsync(streamListener, new Uri(lease.Uri), ct)
-                    .ConfigureAwait(false);
+                string observedVersion = await ExchangeRtspStreamAsync(
+                    streamListener, new Uri(lease.Uri), clock, lifetime, async (close, stop) =>
+                    {
+                        provider.Setup(p => p.ReleaseStreamAsync(token, It.IsAny<CancellationToken>()))
+                            .ReturnsAsync(() =>
+                            {
+                                close();
+                                return ServiceResult.Good;
+                            });
+                        if (useNamedDi)
+                        {
+                            await media.ReleaseStreamEndpointAsync(token, stop).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            clock.Advance(TimeSpan.FromTicks(1));
+                        }
+                    }, ct).ConfigureAwait(false);
                 Assert.That(observedVersion, Is.EqualTo(string.IsNullOrEmpty(declared) ? "1.0" : declared));
+                provider.Verify(p => p.ReleaseStreamAsync(token, It.IsAny<CancellationToken>()),
+                    useNamedDi ? Times.Once() : Times.Never());
                 await media.ReleaseStreamEndpointAsync(lease.SessionToken, ct).ConfigureAwait(false);
-                provider.Verify(p => p.ReleaseStreamAsync(token, It.IsAny<CancellationToken>()), Times.Once);
+                provider.Verify(p => p.ReleaseStreamAsync(token, It.IsAny<CancellationToken>()),
+                    useNamedDi ? Times.Exactly(2) : Times.Once());
             }
             finally
             {
@@ -399,8 +420,264 @@ namespace Opc.Ua.Vision.Tests
             }
         }
 
-        private static async Task<string> ExchangeRtspOptionsAsync(
-            TcpListener listener, Uri uri, CancellationToken cancellationToken)
+        [TestCase(true)]
+        [TestCase(false)]
+        [Category("Integration")]
+        [NonParallelizable]
+        public async Task HostedVisionUsesTheNegotiatedBudgetForCallReadAndPublish(bool validSecondReference)
+        {
+            const int clientLimit = 64 * 1024;
+            const int clipSize = 36 * 1024;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            CancellationToken ct = timeout.Token;
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            listener.Stop();
+            string url = FormattableString.Invariant($"opc.tcp://localhost:{port}/VisionClipBudget");
+            string pki = Path.Combine(Path.GetTempPath(), "VisionClipBudget", Guid.NewGuid().ToString("N"));
+            string clientPki = Path.Combine(pki, "client");
+            byte[] data = new byte[clipSize];
+            var image = new VisionImageReferenceDataType
+            {
+                Uri = k_clipUri,
+                DigestAlgorithm = "SHA-256",
+                Digest = Digest(data),
+                Format = VisionClipFormatEnum.Jpeg,
+                SizeBytes = clipSize
+            };
+            var provider = new Mock<IVisionMediaProvider>(MockBehavior.Strict);
+            provider.Setup(p => p.GetClipAsync(It.IsAny<VisionClipRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((VisionClipRequest request, CancellationToken _) =>
+                {
+                    var reference = (VisionImageReferenceDataType)image.Clone();
+                    if (request.ResultId == "second" && !validSecondReference)
+                    {
+                        reference.Uri = string.Empty;
+                    }
+                    return new Server.VisionClipResult(
+                        ServiceResult.Good, reference, request.Endpoint, ByteString.From(data));
+                });
+            HostApplicationBuilder hostBuilder = Host.CreateApplicationBuilder();
+            hostBuilder.Logging.ClearProviders();
+            hostBuilder.Services.AddOpcUa().AddServer(options =>
+            {
+                options.ApplicationName = "VisionClipBudgetServer";
+                options.ApplicationUri = "urn:opcfoundation:tests:vision-clip-budget:server";
+                options.PkiRoot = Path.Combine(pki, "server");
+                options.IncludeUnsecurePolicyNone = true;
+                options.AnonymousAccess = AnonymousAccess.Unrestricted;
+                options.MaxMessageSize = 256 * 1024;
+                options.EndpointUrls.Add(url);
+            }).AddVision().ConfigureVision(context => AddCamera(
+                context, "Camera", "A", provider.Object, maxInlineClipSize: clipSize));
+            using IHost host = hostBuilder.Build();
+            try
+            {
+                await host.StartAsync(ct).ConfigureAwait(false);
+                ITelemetryContext telemetry = DefaultTelemetry.Create(builder => builder.SetMinimumLevel(LogLevel.Warning));
+                await using var application = new ApplicationInstance(telemetry) { ApplicationName = "ClipBudgetClient" };
+                ApplicationConfiguration configuration = await application.Build(
+                        "urn:opcfoundation:tests:vision-clip-budget:client", "urn:opcfoundation:tests:vision-clip-budget")
+                    .SetMaxMessageSize(clientLimit)
+                    .SetMaxByteStringLength(clientLimit)
+                    .AsClient()
+                    .AddSecurityConfiguration(
+                        ApplicationConfigurationBuilder.CreateDefaultApplicationCertificates(
+                            "CN=ClipBudgetClient", CertificateStoreType.Directory, clientPki), clientPki)
+                    .CreateAsync().ConfigureAwait(false);
+                var services = new ServiceCollection();
+                services.AddOpcUa().AddClient(options =>
+                {
+                    options.Configuration = configuration;
+                    options.Session = new ManagedSessionOptions
+                    {
+                        SessionName = "ClipBudgetClient",
+                        Endpoint = new ConfiguredEndpoint(null, new EndpointDescription
+                        {
+                            EndpointUrl = url,
+                            SecurityMode = MessageSecurityMode.None,
+                            SecurityPolicyUri = SecurityPolicies.None
+                        }, EndpointConfiguration.Create(configuration))
+                    };
+                }).AddVisionClient();
+                await using ServiceProvider clientServices = services.BuildServiceProvider();
+                VisionClient client = await clientServices.GetRequiredService<Func<CancellationToken, Task<VisionClient>>>()
+                    (ct).ConfigureAwait(false);
+                await using var session = (ManagedSession)client.Session;
+                Assert.That(session.MessageContext.MaxMessageSize, Is.EqualTo(clientLimit));
+                VisionNodeEntry camera = await FirstAsync(client.EnumerateSensorsAsync(cancellationToken: ct))
+                    .ConfigureAwait(false);
+                VisionMediaClient? media = await client.Sensor(camera.NodeId).OpenMediaAsync(ct).ConfigureAwait(false);
+                Assert.That(media, Is.Not.Null);
+                VisionNodeEntry endpoint = await FirstAsync(media!.EnumerateClipEndpointsAsync(ct)).ConfigureAwait(false);
+                ushort visionNamespace = (ushort)session.NamespaceUris.GetIndex(Perception.Namespaces.Vision);
+                NodeId method = await client.Operations.ResolveChildAsync(
+                    media.MediaNodeId, "GetClip", visionNamespace, ct).ConfigureAwait(false);
+                Assert.That(method.IsNull, Is.False);
+                ArrayOf<CallMethodRequest> calls = [CreateCall("first"), CreateCall("second")];
+                if (!validSecondReference)
+                {
+                    ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                        await session.CallAsync(null, calls, ct).ConfigureAwait(false));
+                    Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadResponseTooLarge));
+                }
+                else
+                {
+                    CallResponse response = await session.CallAsync(null, calls, ct).ConfigureAwait(false);
+                    Assert.That(response.Results, Has.Count.EqualTo(2));
+                    Assert.That(response.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                    Assert.That(response.Results[1].StatusCode, Is.EqualTo(StatusCodes.Good));
+                    Assert.That(response.Results[0].OutputArguments[2].TryGetValue(out ByteString full), Is.True);
+                    Assert.That(full.Span.SequenceEqual(data), Is.True);
+                    CallMethodResult compact = response.Results[1];
+                    Assert.That(compact.OutputArguments, Has.Count.EqualTo(3));
+                    Assert.That(compact.OutputArguments[0].TryGetStructure<VisionImageReferenceDataType>(
+                        session.MessageContext, out VisionImageReferenceDataType? reference), Is.True);
+                    Assert.That(reference!.Uri, Is.EqualTo(image.Uri));
+                    Assert.That(reference.Digest, Is.EqualTo(image.Digest));
+                    Assert.That(compact.OutputArguments[1].TryGetValue(out NodeId selected), Is.True);
+                    Assert.That(selected, Is.EqualTo(endpoint.NodeId));
+                    Assert.That(compact.OutputArguments[2].TryGetValue(out ByteString inline), Is.True);
+                    Assert.That(inline.IsNull, Is.True);
+                    await VerifyInlineReadAndPublishAsync(client, endpoint.NodeId, visionNamespace, image, data, ct)
+                        .ConfigureAwait(false);
+                }
+                provider.Verify(p => p.GetClipAsync(
+                    It.Is<VisionClipRequest>(request => request.ResultId == "first"), It.IsAny<CancellationToken>()),
+                    Times.Once);
+                provider.Verify(p => p.GetClipAsync(
+                    It.Is<VisionClipRequest>(request => request.ResultId == "second"), It.IsAny<CancellationToken>()),
+                    Times.Once);
+
+                CallMethodRequest CreateCall(string id) => new()
+                {
+                    ObjectId = media.MediaNodeId,
+                    MethodId = method,
+                    InputArguments =
+                    [
+                        Variant.From(endpoint.NodeId), Variant.From(id), Variant.From(DateTimeUtc.MinValue),
+                        Variant.From((int)VisionClipFormatEnum.Jpeg), Variant.From(true)
+                    ]
+                };
+            }
+            finally
+            {
+                await host.StopAsync(CancellationToken.None).ConfigureAwait(false);
+                if (Directory.Exists(pki))
+                {
+                    Directory.Delete(pki, true);
+                }
+            }
+
+            static async Task<VisionNodeEntry> FirstAsync(IAsyncEnumerable<VisionNodeEntry> entries)
+            {
+                await foreach (VisionNodeEntry entry in entries.ConfigureAwait(false))
+                {
+                    return entry;
+                }
+                throw new AssertionException("The hosted fixture did not publish the expected Vision node.");
+            }
+        }
+
+        private static async Task VerifyInlineReadAndPublishAsync(
+            VisionClient client,
+            NodeId endpoint,
+            ushort visionNamespace,
+            VisionImageReferenceDataType image,
+            byte[] expectedBytes,
+            CancellationToken ct)
+        {
+            Opc.Ua.Client.ISession session = client.Session;
+            NodeId inline = await client.Operations.ResolveChildAsync(endpoint, "LatestClip", visionNamespace, ct)
+                .ConfigureAwait(false);
+            NodeId metadata = await client.Operations.ResolveChildAsync(
+                endpoint, "LatestClipMetadata", visionNamespace, ct).ConfigureAwait(false);
+            Assert.That(inline.IsNull || metadata.IsNull, Is.False);
+            var readInline = new ReadValueId { NodeId = inline, AttributeId = Attributes.Value };
+            var readMetadata = new ReadValueId { NodeId = metadata, AttributeId = Attributes.Value };
+            ReadResponse read = await session.ReadAsync(null, 0, TimestampsToReturn.Both,
+                [readInline, readInline, readMetadata], ct).ConfigureAwait(false);
+            Assert.That(read.Results, Has.Count.EqualTo(3));
+            AssertOmitted(read.Results[0]);
+            AssertOmitted(read.Results[1]);
+            AssertMetadata(read.Results[2]);
+
+            CreateSubscriptionResponse subscription = await session.CreateSubscriptionAsync(
+                null, 250, 30, 5, 0, true, 0, ct).ConfigureAwait(false);
+            try
+            {
+                CreateMonitoredItemsResponse created = await session.CreateMonitoredItemsAsync(
+                    null, subscription.SubscriptionId, TimestampsToReturn.Both,
+                    [Monitor(readInline, 1), Monitor(readInline, 2), Monitor(readMetadata, 3)], ct)
+                    .ConfigureAwait(false);
+                Assert.That(created.Results.Count, Is.EqualTo(3));
+                Assert.That(created.Results.ToList().All(result => StatusCode.IsGood(result.StatusCode)), Is.True);
+                PublishResponse published;
+                do
+                {
+                    published = await session.PublishAsync(null, [], ct).ConfigureAwait(false);
+                }
+                while (published.NotificationMessage.NotificationData.IsEmpty);
+                Assert.That(published.SubscriptionId, Is.EqualTo(subscription.SubscriptionId));
+                Assert.That(published.NotificationMessage.NotificationData.Count, Is.EqualTo(1));
+                Assert.That(published.NotificationMessage.NotificationData[0].TryGetValue<DataChangeNotification>(
+                    out DataChangeNotification? notification, session.MessageContext), Is.True);
+                Assert.That(notification!.MonitoredItems.Count, Is.EqualTo(3));
+                var delivered = notification.MonitoredItems.ToList().ToDictionary(item => item.ClientHandle);
+                AssertOmitted(delivered[1].Value);
+                AssertOmitted(delivered[2].Value);
+                AssertMetadata(delivered[3].Value);
+            }
+            finally
+            {
+                await session.DeleteSubscriptionsAsync(null, [subscription.SubscriptionId], ct).ConfigureAwait(false);
+            }
+
+            DataValue untouched = await session.ReadValueAsync(inline, ct).ConfigureAwait(false);
+            Assert.That(untouched.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(untouched.WrappedValue.TryGetValue(out ByteString bytes), Is.True);
+            Assert.That(bytes.Span.SequenceEqual(expectedBytes), Is.True);
+
+            static MonitoredItemCreateRequest Monitor(ReadValueId node, uint handle)
+            {
+                return new MonitoredItemCreateRequest
+                {
+                    ItemToMonitor = node,
+                    MonitoringMode = MonitoringMode.Reporting,
+                    RequestedParameters = new MonitoringParameters
+                    {
+                        ClientHandle = handle,
+                        SamplingInterval = 0,
+                        QueueSize = 1,
+                        DiscardOldest = true
+                    }
+                };
+            }
+
+            static void AssertOmitted(DataValue value)
+            {
+                Assert.That(value.StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+                Assert.That(value.WrappedValue.IsNull, Is.True);
+            }
+
+            void AssertMetadata(DataValue value)
+            {
+                Assert.That(value.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(value.WrappedValue.TryGetStructure<VisionImageReferenceDataType>(
+                    session.MessageContext, out VisionImageReferenceDataType? reference), Is.True);
+                Assert.That(reference!.Uri, Is.EqualTo(image.Uri));
+                Assert.That(reference.Digest, Is.EqualTo(image.Digest));
+            }
+        }
+
+        private static async Task<string> ExchangeRtspStreamAsync(
+            TcpListener listener,
+            Uri uri,
+            FakeTimeProvider clock,
+            TimeSpan lifetime,
+            Func<Action, CancellationToken, Task> endLease,
+            CancellationToken cancellationToken)
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(10));
@@ -417,20 +694,73 @@ namespace Opc.Ua.Vision.Tests
             using NetworkStream response = peer.GetStream();
             using var reader = new StreamReader(response, Encoding.ASCII, false, 1024, true);
             using var reply = new StreamReader(request, Encoding.ASCII, false, 1024, true);
-            await WriteLoopbackAsync(request,
-                Encoding.ASCII.GetBytes($"OPTIONS {uri.AbsoluteUri} RTSP/1.0\r\nCSeq: 1\r\n\r\n"), ct)
+            int closed = 0;
+            using ITimer expiry = clock.CreateTimer(static state => ((Action)state!).Invoke(),
+                (Action)CloseTransport, lifetime, Timeout.InfiniteTimeSpan);
+            string version = await ExchangeAsync("OPTIONS", 1, null, "Public: OPTIONS, SETUP, PLAY")
                 .ConfigureAwait(false);
-            Assert.That(await ReadHeaderLineAsync(reader, ct).ConfigureAwait(false),
-                Is.EqualTo($"OPTIONS {uri.AbsoluteUri} RTSP/1.0"));
-            Assert.That(await ReadHeaderLineAsync(reader, ct).ConfigureAwait(false), Is.EqualTo("CSeq: 1"));
-            Assert.That(await ReadHeaderLineAsync(reader, ct).ConfigureAwait(false), Is.Empty);
-            await WriteLoopbackAsync(response, Encoding.ASCII.GetBytes(
-                "RTSP/1.0 200 OK\r\nCSeq: 1\r\nPublic: OPTIONS\r\n\r\n"), ct).ConfigureAwait(false);
-            string? status = await ReadHeaderLineAsync(reply, ct).ConfigureAwait(false);
-            Assert.That(status, Is.Not.Null.And.StartsWith("RTSP/").And.EndsWith(" 200 OK"));
-            Assert.That(await ReadHeaderLineAsync(reply, ct).ConfigureAwait(false), Is.EqualTo("CSeq: 1"));
-            int statusCodeOffset = status.AsSpan().IndexOf(' ');
-            return status!.Substring("RTSP/".Length, statusCodeOffset - "RTSP/".Length);
+            const string transport = "Transport: RTP/AVP/TCP;unicast;interleaved=0-1";
+            await ExchangeAsync("SETUP", 2, transport, transport + "\r\nSession: fixture-lease")
+                .ConfigureAwait(false);
+            await ExchangeAsync("PLAY", 3, "Session: fixture-lease", "Session: fixture-lease").ConfigureAwait(false);
+
+            // One RTP packet interleaved on the negotiated RTSP data channel.
+            clock.Advance(lifetime - TimeSpan.FromTicks(1));
+            byte[] packet = [0x24, 0x00, 0x00, 0x0d, 0x80, 0x60, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0x2a];
+            await WriteLoopbackAsync(response, packet, ct).ConfigureAwait(false);
+            var received = new byte[packet.Length];
+            int offset = 0;
+            while (offset < received.Length)
+            {
+                int count = await ReadLoopbackAsync(request, received, offset, received.Length - offset, ct)
+                    .ConfigureAwait(false);
+                Assert.That(count, Is.Positive, "The active lease must still deliver media.");
+                offset += count;
+            }
+            Assert.That(received, Is.EqualTo(packet));
+            await endLease(CloseTransport, ct).ConfigureAwait(false);
+            Assert.That(await ReadLoopbackAsync(request, received, 0, 1, ct).ConfigureAwait(false), Is.Zero,
+                "The provider must close the playing connection when the lease ends.");
+            return version;
+
+            void CloseTransport()
+            {
+                if (Interlocked.Exchange(ref closed, 1) == 0)
+                {
+                    listener.Stop();
+                    peer.Client.Shutdown(SocketShutdown.Both);
+                    peer.Dispose();
+                }
+            }
+
+            async Task<string> ExchangeAsync(string method, int sequence, string? header, string replyHeaders)
+            {
+                string line = FormattableString.Invariant($"{method} {uri.AbsoluteUri} RTSP/1.0");
+                string sequenceHeader = FormattableString.Invariant($"CSeq: {sequence}");
+                string extra = header is null ? string.Empty : header + "\r\n";
+                await WriteLoopbackAsync(request, Encoding.ASCII.GetBytes(line + "\r\n" + sequenceHeader +
+                    "\r\n" + extra + "\r\n"), ct).ConfigureAwait(false);
+                Assert.That(await ReadHeaderLineAsync(reader, ct).ConfigureAwait(false), Is.EqualTo(line));
+                Assert.That(await ReadHeaderLineAsync(reader, ct).ConfigureAwait(false), Is.EqualTo(sequenceHeader));
+                if (header is not null)
+                {
+                    Assert.That(await ReadHeaderLineAsync(reader, ct).ConfigureAwait(false), Is.EqualTo(header));
+                }
+                Assert.That(await ReadHeaderLineAsync(reader, ct).ConfigureAwait(false), Is.Empty);
+                await WriteLoopbackAsync(response, Encoding.ASCII.GetBytes(
+                    "RTSP/1.0 200 OK\r\n" + sequenceHeader + "\r\n" + replyHeaders + "\r\n\r\n"), ct)
+                    .ConfigureAwait(false);
+                string? status = await ReadHeaderLineAsync(reply, ct).ConfigureAwait(false);
+                Assert.That(status, Is.Not.Null.And.StartsWith("RTSP/").And.EndsWith(" 200 OK"));
+                Assert.That(await ReadHeaderLineAsync(reply, ct).ConfigureAwait(false), Is.EqualTo(sequenceHeader));
+                using var expectedHeaders = new StringReader(replyHeaders);
+                while (expectedHeaders.ReadLine() is { } expected)
+                {
+                    Assert.That(await ReadHeaderLineAsync(reply, ct).ConfigureAwait(false), Is.EqualTo(expected));
+                }
+                Assert.That(await ReadHeaderLineAsync(reply, ct).ConfigureAwait(false), Is.Empty);
+                return status!.Substring("RTSP/".Length, status.AsSpan().IndexOf(' ') - "RTSP/".Length);
+            }
         }
 
         private static async Task<byte[]> FetchLoopbackClipAsync(
@@ -489,6 +819,16 @@ namespace Opc.Ua.Vision.Tests
             await stream.WriteAsync(bytes, ct).ConfigureAwait(false);
 #else
             await stream.WriteAsync(bytes, 0, bytes.Length, ct).ConfigureAwait(false);
+#endif
+        }
+
+        private static async ValueTask<int> ReadLoopbackAsync(
+            NetworkStream stream, byte[] bytes, int offset, int count, CancellationToken ct)
+        {
+#if NET8_0_OR_GREATER
+            return await stream.ReadAsync(bytes.AsMemory(offset, count), ct).ConfigureAwait(false);
+#else
+            return await stream.ReadAsync(bytes, offset, count, ct).ConfigureAwait(false);
 #endif
         }
 
