@@ -1910,7 +1910,8 @@ namespace Opc.Ua.Server
 
                         // the values kept for the response are charged against the response
                         // byte budget of the service once, after every owner has read them.
-                        ChargeReadResponse(context, partition, values, errors, count);
+                        ChargeReadResponse(
+                            context, partition, nodesToRead, handles, nodes, values, errors, count, timestampsToReturn);
                     }
                 }
                 finally
@@ -2049,22 +2050,53 @@ namespace Opc.Ua.Server
         /// once <see cref="RequestExecutionState.ResponseBytesRemaining"/> is spent.
         /// </summary>
         /// <exception cref="ServiceResultException">The values exceed the budget.</exception>
-        private static void ChargeReadResponse(
+        private void ChargeReadResponse(
             OperationContext context,
             OwnerPartition partition,
+            ArrayOf<ReadValueId> requests,
+            NodeHandle?[] handles,
+            NodeState?[] nodes,
             DataValue[] values,
             ServiceResult[] errors,
-            int count)
+            int count,
+            TimestampsToReturn timestampsToReturn)
         {
             long remaining = context.Execution.ResponseBytesRemaining;
             if (remaining >= 0)
             {
-                long responseBytes = 0;
-                for (int ii = 0; ii < count && responseBytes <= remaining; ii++)
+                List<int>? inline = null;
+                for (int i = 0; i < count; i++)
                 {
-                    if (partition.IsRouted(ii) && !ReferenceEquals(errors[ii], s_nodeIdUnknown))
+                    if (partition.IsRouted(i) && requests[i].AttributeId == Attributes.Value &&
+                        ServiceResult.IsGood(errors[i]) && StatusCode.IsGood(values[i].StatusCode) &&
+                        (nodes[i] ?? handles[i]?.Node) is BaseVariableState { OmitValueOnResponseOverflow: true } &&
+                        !values[i].WrappedValue.IsNull)
                     {
-                        responseBytes += ResponseSizeEstimator.EstimateValue(values[ii]);
+                        (inline ??= []).Add(i);
+                    }
+                }
+
+                long responseBytes = 0;
+                if (inline is not null)
+                {
+                    responseBytes = MeasureReadResponse(values, count, remaining, timestampsToReturn);
+                    if (responseBytes > remaining)
+                    {
+                        foreach (int i in inline)
+                        {
+                            values[i] = ResponseSizeEstimator.OmitInlineValue(values[i]);
+                        }
+                        responseBytes = MeasureReadResponse(values, count, remaining, timestampsToReturn);
+                    }
+                }
+                else
+                {
+                    for (int ii = 0; ii < count && responseBytes <= remaining; ii++)
+                    {
+                        if (partition.IsRouted(ii) && !ReferenceEquals(errors[ii], s_nodeIdUnknown))
+                        {
+                            responseBytes += ResponseSizeEstimator.EstimateValue(values[ii]);
+                        }
                     }
                 }
                 context.Execution.TryChargeResponse(responseBytes);
@@ -2075,6 +2107,38 @@ namespace Opc.Ua.Server
                 throw new ServiceResultException(
                     StatusCodes.BadResponseTooLarge,
                     "The values of the Read exceed the response size limit.");
+            }
+        }
+
+        private long MeasureReadResponse(
+            DataValue[] values, int count, long limit, TimestampsToReturn timestampsToReturn)
+        {
+            if (limit < ResponseSizeEstimator.ResponseFramingSize)
+            {
+                return long.MaxValue;
+            }
+            using var stream = new ResponseByteCountingStream { Limit = limit - ResponseSizeEstimator.ResponseFramingSize };
+            using var encoder = new BinaryEncoder(stream, Server.MessageContext, leaveOpen: true);
+            try
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    DataValue value = values[i];
+                    if (timestampsToReturn is not TimestampsToReturn.Server and not TimestampsToReturn.Both)
+                    {
+                        value = value.WithServerTimestamp(DateTimeUtc.MinValue);
+                    }
+                    if (timestampsToReturn is not TimestampsToReturn.Source and not TimestampsToReturn.Both)
+                    {
+                        value = value.WithSourceTimestamp(DateTimeUtc.MinValue);
+                    }
+                    encoder.WriteDataValue(null, value);
+                }
+                return stream.Length + ResponseSizeEstimator.ResponseFramingSize;
+            }
+            catch (ServiceResultException ex) when (ex.StatusCode == StatusCodes.BadEncodingLimitsExceeded)
+            {
+                return long.MaxValue;
             }
         }
 

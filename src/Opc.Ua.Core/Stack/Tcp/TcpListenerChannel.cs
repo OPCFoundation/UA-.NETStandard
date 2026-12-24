@@ -573,6 +573,7 @@ namespace Opc.Ua.Bindings
             byte[]? serverCertificate = ServerCertificateRawData;
             byte[]? thumbprint = ChannelThumbprint;
             IUaSCByteTransport? transport = Transport;
+            int maxResponseMessageSize = MaxResponseMessageSize;
 
             RequestContext? cached = Volatile.Read(ref m_requestContext);
             if (cached != null &&
@@ -581,7 +582,8 @@ namespace Opc.Ua.Bindings
                 ReferenceEquals(cached.ClientCertificate, clientCertificate) &&
                 ReferenceEquals(cached.ServerCertificate, serverCertificate) &&
                 ReferenceEquals(cached.Thumbprint, thumbprint) &&
-                ReferenceEquals(cached.Transport, transport))
+                ReferenceEquals(cached.Transport, transport) &&
+                cached.Context.MaxResponseMessageSize == maxResponseMessageSize)
             {
                 return cached.Context;
             }
@@ -593,7 +595,10 @@ namespace Opc.Ua.Bindings
                 clientCertificate,
                 serverCertificate,
                 thumbprint,
-                (transport?.RemoteEndpoint as IPEndPoint)?.Address);
+                (transport?.RemoteEndpoint as IPEndPoint)?.Address)
+            {
+                MaxResponseMessageSize = maxResponseMessageSize
+            };
             Volatile.Write(ref m_requestContext, new RequestContext(
                 context, channelId, endpoint, clientCertificate, serverCertificate, thumbprint, transport));
             return context;

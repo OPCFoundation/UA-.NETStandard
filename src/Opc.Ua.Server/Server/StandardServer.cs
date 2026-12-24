@@ -946,15 +946,23 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// The response byte budget of Browse, BrowseNext, Call, Read and HistoryRead: the
-        /// message size limit
+        /// smaller of the server and negotiated channel message size limits
         /// for a binary encoded request, whose results it bounds from below. Other encodings
         /// can be smaller than that bound (JSON numbers), so they have no budget.
         /// </summary>
         private int GetResponseByteBudget(SecureChannelContext secureChannelContext)
         {
-            return secureChannelContext?.MessageEncoding == RequestEncoding.Binary
-                ? MessageContext.MaxMessageSize
-                : 0;
+            if (secureChannelContext?.MessageEncoding != RequestEncoding.Binary)
+            {
+                return 0;
+            }
+            int serverLimit = MessageContext.MaxMessageSize;
+            int channelLimit = secureChannelContext.MaxResponseMessageSize;
+            if (channelLimit <= 0)
+            {
+                return serverLimit;
+            }
+            return serverLimit > 0 ? Math.Min(serverLimit, channelLimit) : channelLimit;
         }
 
         /// <inheritdoc/>
@@ -1728,9 +1736,11 @@ namespace Opc.Ua.Server
                 requestHeader,
                 RequestType.Publish,
                 requestLifetime,
-                subscriptionAcknowledgements,
-                static async (server, context, header, lifetime, subscriptionAcknowledgements) =>
+                (secureChannelContext, subscriptionAcknowledgements),
+                static async (server, context, header, lifetime, request) =>
                 {
+                    context.Execution.StartResponseBudget(
+                        server.GetResponseByteBudget(request.secureChannelContext));
                     server.m_logger.PUBLISHRequestHandleRECEIVEDTIMETimestampHhMm(
                         context.SessionId,
                         header.RequestHandle,
@@ -1739,7 +1749,7 @@ namespace Opc.Ua.Server
 #pragma warning disable CA2025 // awaited below, before the context is disposed
                     Task<PublishResponse> publish = server.SubscriptionServices.PublishAsync(
                         context,
-                        subscriptionAcknowledgements,
+                        request.subscriptionAcknowledgements,
                         lifetime.ParkSink,
                         lifetime.CancellationToken);
 #pragma warning restore CA2025
@@ -1747,7 +1757,7 @@ namespace Opc.Ua.Server
                     // The acknowledgements are applied before the request waits: neither
                     // this state machine nor the envelope keeps them for the whole wait
                     // of a held Publish.
-                    subscriptionAcknowledgements = default;
+                    request.subscriptionAcknowledgements = default;
                     PublishResponse response = await publish.ConfigureAwait(false);
 
                     response.ResponseHeader = server.CreateResponse(header, context);
@@ -2087,8 +2097,16 @@ namespace Opc.Ua.Server
                     server.ValidateOperationLimits(
                         request.methodsToCall,
                         server.OperationLimits.MaxNodesPerMethodCall);
-                    context.Execution.StartResponseBudget(
-                        server.GetResponseByteBudget(request.secureChannelContext));
+                    int responseLimit = server.GetResponseByteBudget(request.secureChannelContext);
+                    if (responseLimit > 0 && responseLimit <= ResponseSizeEstimator.ResponseFramingSize)
+                    {
+                        context.Execution.StartExhaustedResponseBudget();
+                    }
+                    else if (responseLimit > 0)
+                    {
+                        context.Execution.StartResponseBudget(
+                            responseLimit - ResponseSizeEstimator.ResponseFramingSize);
+                    }
 
                     (ArrayOf<CallMethodResult> results, ArrayOf<DiagnosticInfo> diagnosticInfos) =
                         await server.ServerInternal.NodeManager.CallAsync(

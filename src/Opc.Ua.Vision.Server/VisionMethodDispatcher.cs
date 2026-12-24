@@ -31,7 +31,11 @@ namespace Opc.Ua.Vision.Server
             media.ReleaseStreamEndpoint?.OnCall = CreateReleaseStreamEndpointHandler(sensorNodeId);
             media.ConfigureStreamEndpoint?.OnCall = CreateConfigureStreamEndpointHandler(sensorNodeId);
             media.SelectEndpoint?.OnCall = CreateSelectEndpointHandler(sensorNodeId);
-            media.GetClip?.OnCall = CreateGetClipHandler(sensorNodeId);
+            if (media.GetClip is { } getClip)
+            {
+                getClip.OnCall = CreateGetClipHandler(sensorNodeId);
+                getClip.OnResponseBudgetFallback = WithoutInlineClip;
+            }
         }
 
         public void AttachPipelineMethods(NodeId pipelineNodeId, InferencePipelineState pipeline)
@@ -307,6 +311,7 @@ namespace Opc.Ua.Vision.Server
                             StatusCodes.BadInvalidArgument, "Specify exactly one of ResultId and Timestamp.")
                     };
                 }
+
                 CancellationToken ct = context.CancellationToken;
                 if (!m_registry.TryGetSensor(sensorNodeId, out SensorRegistration? sensor) ||
                     sensor?.MediaProvider is not { } provider)
@@ -387,6 +392,19 @@ namespace Opc.Ua.Vision.Server
                     };
                 }
             };
+        }
+
+        private static ArrayOf<Variant> WithoutInlineClip(ArrayOf<Variant> outputs)
+        {
+            if (outputs.Count == 3 &&
+                outputs[0].TryGetStructure<VisionImageReferenceDataType>(out VisionImageReferenceDataType? image) &&
+                Uri.TryCreate(image?.Uri, UriKind.Absolute, out _) &&
+                outputs[2].TryGetValue(out ByteString inline) &&
+                !inline.IsEmpty)
+            {
+                return [outputs[0], outputs[1], Variant.From(default(ByteString))];
+            }
+            return default;
         }
 
         private RunInferenceMethodStateMethodCallHandler CreateRunInferenceHandler(NodeId pipelineNodeId)
@@ -916,6 +934,7 @@ namespace Opc.Ua.Vision.Server
                 }
                 if (clip.LatestClip != null)
                 {
+                    clip.LatestClip.OmitValueOnResponseOverflow = true;
                     clip.LatestClip.Value = enabled ? inline : default;
                     clip.LatestClip.StatusCode = inlineStatus;
                     clip.LatestClip.Timestamp = image.Timestamp;
@@ -928,6 +947,7 @@ namespace Opc.Ua.Vision.Server
                 }
                 if (clip.LatestClipEnvelope != null)
                 {
+                    clip.LatestClipEnvelope.OmitValueOnResponseOverflow = true;
                     clip.LatestClipEnvelope.WrappedValue = envelope == null
                         ? Variant.Null
                         : Variant.FromStructure(envelope);

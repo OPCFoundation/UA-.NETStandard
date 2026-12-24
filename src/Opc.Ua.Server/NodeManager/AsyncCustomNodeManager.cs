@@ -5771,6 +5771,7 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
+                    node = source;
                     // the value of a validated node is read without stamping its timestamps.
                     (error, value) = await ReadNodeAttributeAsync(
                         systemContext, middleware, source, nodeToRead, indexRange, value, cancellationToken)
@@ -5857,7 +5858,11 @@ namespace Opc.Ua.Server
 
                 if (responseBytesLeft >= 0)
                 {
-                    responseBytes += ResponseSizeEstimator.EstimateValue(value);
+                    responseBytes += ResponseSizeEstimator.EstimateValue(
+                        nodeToRead.AttributeId == Attributes.Value &&
+                        node is BaseVariableState { OmitValueOnResponseOverflow: true }
+                            ? ResponseSizeEstimator.OmitInlineValue(value)
+                            : value);
                     if (responseBytes > responseBytesLeft)
                     {
                         return;
@@ -6085,7 +6090,8 @@ namespace Opc.Ua.Server
 
                 if (responseBytesLeft >= 0)
                 {
-                    responseBytes += ResponseSizeEstimator.EstimateValue(value);
+                    responseBytes += ResponseSizeEstimator.EstimateValue(
+                        variable.OmitValueOnResponseOverflow ? ResponseSizeEstimator.OmitInlineValue(value) : value);
                     if (responseBytes > responseBytesLeft)
                     {
                         return;
@@ -9043,7 +9049,8 @@ namespace Opc.Ua.Server
             ).ConfigureAwait(false);
 
             return MethodCallResultBuilder.Apply(
-                callResult, argumentErrors, outputArguments, result, systemContext?.OperationContext, m_logger);
+                callResult, argumentErrors, outputArguments, result, systemContext?.OperationContext, m_logger,
+                method.OnResponseBudgetFallback, Server.MessageContext);
         }
 
         /// <summary>

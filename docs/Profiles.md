@@ -348,8 +348,8 @@ matrix. Generated declarations do not establish runtime conformance.
 
 | Extension | Implemented behavior and limits |
 | --- | --- |
-| [Perception](Vision.md#perception-model) | OPC 12001-3 draft 0.5.0; provider-backed media, inference and feedback |
-| [Robot Intent](Robotics.md#robot-intent) | OPC 12001-2 draft 0.4.0; provider-backed task intent with provisional IDs |
+| [Perception](Vision.md#perception-model) | OPC 12001-3 draft 0.5.0; provider-backed media, inference and feedback. Binary Call, Read and new Publish responses honor negotiated inline media limits; RTSP lease expiry is verified in a loopback fixture, not a production deployment. |
+| [Robot Intent](Robotics.md#robot-intent) | OPC 12001-2 draft 0.4.0; provider-backed task intent with provisional IDs. The default host executes supported buffered parallel missions with bounded, compatible executor resource claims. Verified in signed simulation, not on a physical controller. |
 | [AI](AI.md), [xRegistry](XRegistry.md), [OpenUSD](OpenUsd.md) | AI 0.7.0, xRegistry 1.0.0 RC, and OpenUSD Binding/Scene RC2 in the normal build; provider-backed inference, durable registry admission and exact stage closure delivery. Live training and deployment require separately authorized providers. |
 | [WoT Connectivity registry extensions](WotCon.md) | The checked-in 1.1 model retains the published 1.02 API. Collection-qualified registry and federation behavior is draft; it does not extend the published conformance claim. |
 

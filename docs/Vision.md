@@ -1045,9 +1045,12 @@ into a `VisionInlineClipState` enum so a caller can branch cleanly:
 
 `GetClip` returns the by-reference descriptor and includes bytes only when requested and the still
 fits the effective cap. The builder bounds its advertised `MaxInlineClipSize` by the server's
-ByteString limits, and the dispatcher reapplies those limits at delivery. When the bytes do not fit,
-the successful method returns the descriptor without bytes; the enabled inline variable reports
-`Bad_EncodingLimitsExceeded`.
+ByteString limits, and the dispatcher reapplies those limits at delivery. The Binary TCP response
+also has to fit the negotiated channel limit, including the other results in the same response.
+`GetClip` keeps the descriptor without bytes when the reference fits and retains the size error
+when no usable reference fits. A Read or a new Publish can omit oversized inline values with
+`Bad_EncodingLimitsExceeded`, without modifying the stored clip or dropping its separately
+requested metadata. An envelope is never returned with bytes that do not match its digest.
 Disabling inline publication does not prevent an otherwise eligible method response from
 including bytes, and does not suppress metadata. `LatestClip` and
 `LatestClipMetadata` are the "read the latest" variant of the same
@@ -1278,6 +1281,9 @@ or the provider's default otherwise. An explicit profile is passed through uncha
 The provider must supply a future `ExpiresAt` and enforce that deadline on the
 out-of-band session even if the client never releases the lease. The server rejects
 a missing or elapsed expiry and asks the provider to release the invalid lease token.
+The hosted loopback fixture exercises RTSP SETUP, PLAY and interleaved media, checking that
+the provider closes the active transport on expiry without a release request. It also checks
+explicit release and repeated cleanup. This does not qualify a deployed stream provider.
 
 ```csharp
 VisionStreamLeaseResult lease = await media.GetStreamLeaseAsync(
