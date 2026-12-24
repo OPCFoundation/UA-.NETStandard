@@ -24,8 +24,9 @@ namespace Opc.Ua.Client.Tests
     [SetUICulture("en-us")]
     public sealed class BrowserTests
     {
-        [Test]
-        public async Task DeliveryFailureAfterBrowseNextDoesNotReleaseTheConsumedPointAgainAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task DeliveryFailureAfterBrowseNextDoesNotReleaseTheConsumedPointAgainAsync(bool useIterator)
         {
             await using SessionMock session = SessionMock.Create();
             ByteString point = ByteString.From(1, 2, 3);
@@ -46,6 +47,15 @@ namespace Opc.Ua.Client.Tests
             var browser = new Browser(session);
             await Assert.ThrowsAsync<ComplexTypeDeliveryException>(async () =>
             {
+                if (useIterator)
+                {
+                    await foreach (ReferenceDescription reference in session.EnumerateReferencesAsync(
+                        ObjectIds.ObjectsFolder, ReferenceTypeIds.References).ConfigureAwait(false))
+                    {
+                        Assert.Fail($"Unexpected reference: {reference.BrowseName}");
+                    }
+                    return;
+                }
                 await foreach (BrowseResult page in browser.BrowseStreamAsync(null, null,
                     [new BrowseDescription { NodeId = ObjectIds.ObjectsFolder }]).ConfigureAwait(false))
                 {

@@ -96,11 +96,13 @@ namespace Opc.Ua.Client
                     }
                     if (points.Count != 0)
                     {
+                        ArrayOf<HistoryReadValueId> nodes = [.. points];
                         HistoryReadResponse released = await client.HistoryReadAsync(null, history.HistoryReadDetails,
-                            history.TimestampsToReturn, true, [.. points], cleanup.Token).ConfigureAwait(false);
+                            history.TimestampsToReturn, true, nodes, cleanup.Token).ConfigureAwait(false);
+                        ClientBase.ValidateResponse(released.Results, nodes);
                         foreach (HistoryReadResult result in released.Results)
                         {
-                            if (StatusCode.IsBad(result.StatusCode))
+                            if (StatusCode.IsNotGood(result.StatusCode))
                             {
                                 return new ServiceResult(result.StatusCode);
                             }
@@ -134,7 +136,7 @@ namespace Opc.Ua.Client
                             .ConfigureAwait(false);
                         foreach (BrowseResult result in released.Results)
                         {
-                            if (StatusCode.IsBad(result.StatusCode))
+                            if (StatusCode.IsNotGood(result.StatusCode))
                             {
                                 return new ServiceResult(result.StatusCode);
                             }

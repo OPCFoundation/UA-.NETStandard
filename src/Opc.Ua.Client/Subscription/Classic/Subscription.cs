@@ -1189,14 +1189,15 @@ namespace Opc.Ua.Client
 
             await ResetPublishTimerAndWorkerStateAsync().ConfigureAwait(false);
 
+            ComplexTypeDeliveryException? deliveryError = null;
             try
             {
                 // delete the subscription.
                 ArrayOf<uint> subscriptionIds = [Id];
 
-                DeleteSubscriptionsResponse response = await Session
-                    .DeleteSubscriptionsAsync(null, subscriptionIds, ct)
-                    .ConfigureAwait(false);
+                (DeleteSubscriptionsResponse response, deliveryError) =
+                    await SubscriptionServiceDelivery.ReceiveAsync(() =>
+                        Session.DeleteSubscriptionsAsync(null, subscriptionIds, ct)).ConfigureAwait(false);
 
                 // validate response.
                 ClientBase.ValidateResponse(response.Results, subscriptionIds);
@@ -1231,6 +1232,10 @@ namespace Opc.Ua.Client
             }
 
             ChangesCompleted();
+            if (!silent && deliveryError != null)
+            {
+                ExceptionDispatchInfo.Capture(deliveryError).Throw();
+            }
         }
 
         /// <summary>

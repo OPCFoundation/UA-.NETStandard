@@ -445,12 +445,10 @@ namespace Opc.Ua.Client.AliasNames
 
                 while (!continuationPoint.IsEmpty)
                 {
+                    ByteString current = continuationPoint;
+                    continuationPoint = default;
                     (_, continuationPoint, ArrayOf<ReferenceDescription> nextReferences) =
-                        await Session.BrowseNextAsync(
-                            requestHeader: null,
-                            releaseContinuationPoint: false,
-                            continuationPoint,
-                            ct).ConfigureAwait(false);
+                        await Session.AdvanceBrowseAsync(current, m_logger, ct).ConfigureAwait(false);
 
                     foreach (ReferenceDescription r in SnapshotReferences(nextReferences))
                     {

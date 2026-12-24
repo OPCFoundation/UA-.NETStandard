@@ -55,8 +55,16 @@ namespace Opc.Ua.Client
         /// </summary>
         internal bool TryGetCompletedCall([NotNullWhen(true)] out CallMethodResult? result)
         {
+            return TryGetCallResult(out result) && StatusCode.IsGood(result.StatusCode);
+        }
+
+        /// <summary>
+        /// A method with an Uncertain result can still return outputs, including an owned file handle.
+        /// </summary>
+        internal bool TryGetCallResult([NotNullWhen(true)] out CallMethodResult? result)
+        {
             result = Response is CallResponse call && call.Results.Count == 1 ? call.Results[0] : null;
-            return result != null && StatusCode.IsGood(result.StatusCode);
+            return result != null && StatusCode.IsNotBad(result.StatusCode);
         }
     }
 

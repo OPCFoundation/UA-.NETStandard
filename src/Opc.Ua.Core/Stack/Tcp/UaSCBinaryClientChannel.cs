@@ -441,6 +441,7 @@ namespace Opc.Ua.Bindings
             {
                 using (await Gate.EnterAsync(ct).ConfigureAwait(false))
                 {
+                    responseContextFactory?.ValidateDispatch();
                     // Queue the operation while connecting and it will be played once connected.
                     if (State == TcpChannelState.Connecting)
                     {
@@ -2176,6 +2177,11 @@ namespace Opc.Ua.Bindings
                 for (int ii = 0; ii < m_queuedOperations.Count; ii++)
                 {
                     QueuedOperation request = m_queuedOperations[ii];
+                    if (!TryFindPendingOperation(request.Operation.RequestId, out PendingOperation pending) ||
+                        !ReferenceEquals(pending.Operation, request.Operation))
+                    {
+                        continue;
+                    }
 
                     if (CurrentToken == null)
                     {
@@ -2187,10 +2193,15 @@ namespace Opc.Ua.Bindings
 
                     try
                     {
+                        pending.ResponseContextFactory?.ValidateDispatch();
                         if (SendRequest(request.Operation, request.Request))
                         {
                             ScheduleWriter();
                         }
+                    }
+                    catch (ServiceResultException ex)
+                    {
+                        request.Operation.Fault(ex.StatusCode, ex.Message);
                     }
                     catch (Exception e)
                     {

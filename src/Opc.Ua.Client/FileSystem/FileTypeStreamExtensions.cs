@@ -44,7 +44,7 @@ namespace Opc.Ua.Client
             {
                 return await file.OpenAsync(mode, ct).ConfigureAwait(false);
             }
-            catch (ComplexTypeDeliveryException ex) when (ex.TryGetCompletedCall(out CallMethodResult? result))
+            catch (ComplexTypeDeliveryException ex) when (ex.TryGetCallResult(out CallMethodResult? result))
             {
                 if (result.OutputArguments.Count == 1 && result.OutputArguments[0].TryGetValue(out uint handle))
                 {

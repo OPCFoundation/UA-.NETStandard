@@ -232,13 +232,12 @@ namespace Opc.Ua.Client
         private static IEnumerable<SessionDiagnosticsDataType> ReadSessionDiagnostics(
             DataValue value)
         {
-            ExtensionObjectResolution.RequireTypedValue(value.WrappedValue);
             if (value.WrappedValue.TryGetValue(out ArrayOf<ExtensionObject> extensionObjects))
             {
                 for (int ii = 0; ii < extensionObjects.Count; ii++)
                 {
                     ExtensionObject extensionObject = extensionObjects[ii];
-                    if (extensionObject.TryGetValue(out SessionDiagnosticsDataType? diagnostics))
+                    if (extensionObject.TryGetControlValue(out SessionDiagnosticsDataType? diagnostics))
                     {
                         yield return diagnostics;
                     }
@@ -249,13 +248,12 @@ namespace Opc.Ua.Client
         private static IEnumerable<SubscriptionDiagnosticsDataType> ReadSubscriptionDiagnostics(
             DataValue value)
         {
-            ExtensionObjectResolution.RequireTypedValue(value.WrappedValue);
             if (value.WrappedValue.TryGetValue(out ArrayOf<ExtensionObject> extensionObjects))
             {
                 for (int ii = 0; ii < extensionObjects.Count; ii++)
                 {
                     ExtensionObject extensionObject = extensionObjects[ii];
-                    if (extensionObject.TryGetValue(out SubscriptionDiagnosticsDataType? diagnostics))
+                    if (extensionObject.TryGetControlValue(out SubscriptionDiagnosticsDataType? diagnostics))
                     {
                         yield return diagnostics;
                     }

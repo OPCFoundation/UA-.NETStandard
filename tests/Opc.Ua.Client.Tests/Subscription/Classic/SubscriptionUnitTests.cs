@@ -332,6 +332,28 @@ namespace Opc.Ua.Client.Tests
             Assert.That((await subscription.CreateItemsAsync(ct).ConfigureAwait(false)).Count, Is.Zero);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ClassicDeleteNotifiesObserversBeforeReportingHeaderFailureAsync(bool uncertain)
+        {
+            StatusCode status = uncertain ? StatusCodes.Uncertain : StatusCodes.Good;
+            var failure = new ComplexTypeDeliveryException(
+                new DeleteSubscriptionsResponse { Results = [status] },
+                ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError));
+            ISession session = BuildSessionMock(setup: mock =>
+                mock.Setup(s => s.DeleteSubscriptionsAsync(It.IsAny<RequestHeader>(), It.IsAny<ArrayOf<uint>>(),
+                    It.IsAny<CancellationToken>())).Throws(failure));
+            using var subscription = new Subscription(NUnitTelemetryContext.Create()) { Session = session };
+            await subscription.CreateAsync().ConfigureAwait(false);
+            var changes = new List<SubscriptionChangeMask>();
+            subscription.StateChanged += (_, args) => changes.Add(args.Status);
+            ComplexTypeDeliveryException? thrown = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                () => subscription.DeleteAsync(false)).ConfigureAwait(false);
+            Assert.That(thrown, Is.SameAs(failure));
+            Assert.That(subscription.Created, Is.False);
+            Assert.That(changes, Is.EqualTo(new[] { SubscriptionChangeMask.Deleted }));
+        }
+
         [Test]
         public async Task ClassicDeletePreservesResultBeforeReportingHeaderFailureAsync()
         {

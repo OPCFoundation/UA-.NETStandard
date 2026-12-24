@@ -433,6 +433,11 @@ namespace Opc.Ua.Client.Network
                     result = next.Results[0];
                 }
             }
+            catch (ComplexTypeDeliveryException ex) when (ex.Response is BrowseNextResponse)
+            {
+                continuationPoints.Clear();
+                throw;
+            }
             finally
             {
                 if (continuationPoints.Count > 0)

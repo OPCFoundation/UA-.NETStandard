@@ -727,6 +727,40 @@ namespace Opc.Ua.Client.Tests.WebApi
             Assert.That(error.Paths[0], Does.Contain("AdditionalHeader"));
         }
 
+        [Test]
+        public async Task TruncatedHistoryCleanupDoesNotReportSuccessAsync()
+        {
+            int releases = 0;
+            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            using var handler = new StubHandler(async (request, ct) =>
+            {
+                if (!request.RequestUri!.AbsolutePath.EndsWith("/historyread", StringComparison.Ordinal))
+                {
+                    return new HttpResponseMessage(HttpStatusCode.NotFound);
+                }
+                HistoryReadRequest read = await DecodeRequestAsync<HistoryReadRequest>(request, context, ct)
+                    .ConfigureAwait(false);
+                if (read.ReleaseContinuationPoints)
+                {
+                    Assert.That(read.NodesToRead[0].ContinuationPoint, Is.EqualTo(ByteString.From(1)));
+                    releases++;
+                    return JsonResponse("""{"ResponseHeader":{},"Results":[]}""");
+                }
+                return JsonResponse("""
+                    {"ResponseHeader":{"AdditionalHeader":{"UaTypeId":"i=999999","Payload":42}},
+                     "Results":[{"ContinuationPoint":"AQ=="}]}
+                    """);
+            });
+            using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
+            await using Session session = CreateSession(channel, ComplexTypeDelivery.Materialized);
+            ComplexTypeDeliveryException? error = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                async () => await session.HistoryReadAsync(null, new ExtensionObject(new ReadRawModifiedDetails()),
+                    TimestampsToReturn.Both, false, [new HistoryReadValueId { NodeId = new NodeId(41) }],
+                    CancellationToken.None).ConfigureAwait(false)).ConfigureAwait(false);
+            Assert.That(releases, Is.EqualTo(1));
+            Assert.That(error!.CleanupResult!.StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public async Task FailedBrowseHeaderReleasesPointsFromEveryBatchAsync(bool failedRelease)

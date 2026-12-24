@@ -251,7 +251,7 @@ namespace Opc.Ua.Client.FileSystem
                 (NodeId file, uint handle) = await Proxy.GenerateFileForWriteAsync(options, ct).ConfigureAwait(false);
                 return (file, handle, default);
             }
-            catch (ComplexTypeDeliveryException ex) when (ex.TryGetCompletedCall(out CallMethodResult? result))
+            catch (ComplexTypeDeliveryException ex) when (ex.TryGetCallResult(out CallMethodResult? result))
             {
                 if (result.OutputArguments.Count >= 2 &&
                     result.OutputArguments[0].TryGetValue(out NodeId id) && !id.IsNull &&

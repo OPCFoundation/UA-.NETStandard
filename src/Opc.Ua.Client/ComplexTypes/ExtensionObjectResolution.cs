@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -11,6 +12,30 @@ namespace Opc.Ua.Client
     /// </summary>
     public static class ExtensionObjectResolution
     {
+        /// <summary>
+        /// Reads a registered protocol structure carried in a Variant without starting discovery or
+        /// changing how the original envelope is exposed to an Explicit caller.
+        /// </summary>
+        /// <typeparam name="T">The protocol structure expected by the control operation.</typeparam>
+        internal static bool TryGetControlValue<T>(this ExtensionObject body, [NotNullWhen(true)] out T? value)
+            where T : class, IEncodeable
+        {
+            if (body.CapturePolicy is not ComplexValueOrigin origin)
+            {
+                return body.TryGetValue(out value);
+            }
+            ComplexTypeCoordinator owner = origin.GetOwner();
+            IServiceMessageContext context = body.Encoding == ExtensionObjectEncoding.Json
+                ? origin.Create(owner.Source) : owner.Source;
+            if (!body.TryDecodeRetained(context, out IEncodeable? decoded) || decoded is not T typed)
+            {
+                throw new ServiceResultException(StatusCodes.BadDecodingError,
+                    $"Expected a registered {typeof(T).Name} control value.");
+            }
+            value = typed;
+            return true;
+        }
+
         /// <summary>
         /// Prevents typed read helpers from treating captured values as missing data.
         /// </summary>

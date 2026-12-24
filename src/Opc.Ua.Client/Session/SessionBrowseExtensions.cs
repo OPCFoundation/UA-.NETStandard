@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 
 namespace Opc.Ua.Client
@@ -83,13 +84,33 @@ namespace Opc.Ua.Client
                             "The server repeatedly returned empty browse pages with a continuation point.");
                     }
                     ct.ThrowIfCancellationRequested();
-                    (_, continuation, references) = await session.BrowseNextAsync(null, false, continuation, ct)
+                    ByteString current = continuation;
+                    continuation = default;
+                    (_, continuation, references) = await session.AdvanceBrowseAsync(current, logger, ct)
                         .ConfigureAwait(false);
                 }
             }
             finally
             {
                 await session.ReleaseContinuationPointAsync(continuation, logger).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Takes ownership of a point until BrowseNext succeeds. After a received response the
+        /// delivery adapter already owns any revised point, even if the server reused the token.
+        /// </summary>
+        internal static async ValueTask<(ResponseHeader, ByteString, ArrayOf<ReferenceDescription>)>
+            AdvanceBrowseAsync(this ISessionClient session, ByteString point, ILogger logger, CancellationToken ct)
+        {
+            try
+            {
+                return await session.BrowseNextAsync(null, false, point, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not ComplexTypeDeliveryException { Response: BrowseNextResponse })
+            {
+                await session.ReleaseContinuationPointAsync(point, logger).ConfigureAwait(false);
+                throw;
             }
         }
     }

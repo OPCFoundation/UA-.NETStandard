@@ -870,6 +870,25 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             Assert.That(pool.DuplicateReturns, Is.Zero);
         }
 
+        [Test]
+        public async Task RetiredGenerationCannotSubmitAWriteAsync()
+        {
+            var transport = new RecordingByteTransport();
+            using var channel = new TestClientChannel(
+                m_buffers, new RecordingByteTransportFactory(transport), m_quotas, null,
+                BuildEndpoint(MessageSecurityMode.None, SecurityPolicies.None), m_telemetry, new FakeTimeProvider());
+            channel.OpenForAbortTest(transport, chunkLimit: false);
+            var factory = new TestResponseContextFactory
+            {
+                OnDispatch = () => throw new ServiceResultException(StatusCodes.BadInvalidState)
+            };
+            ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await channel.SendRequestAsync(new WriteRequest(), 30000, factory, CancellationToken.None)
+                    .AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false)).ConfigureAwait(false);
+            Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+            Assert.That(transport.FirstSendTask.IsCompleted, Is.False);
+        }
+
         /// <summary>
         /// A retired wire id and a later request reusing its operation cannot change
         /// the decoder selected for another outstanding request.

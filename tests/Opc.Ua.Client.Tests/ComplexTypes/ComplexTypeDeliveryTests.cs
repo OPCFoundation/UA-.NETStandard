@@ -44,6 +44,27 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             }
         }
 
+        [Test]
+        public async Task ExplicitControlReadPreservesTransparentRedundancyMembersAsync()
+        {
+            await using SessionMock session = SessionMock.Create();
+            session.SetConnected();
+            await using var owner = new ComplexTypeCoordinator(session, s_explicit, TimeProvider.System);
+            ExtensionObject raw = Capture(owner, new RedundantServerDataType
+            {
+                ServerId = "urn:peer",
+                ServiceLevel = 220,
+                ServerState = ServerState.Running
+            });
+            var value = new DataValue(Variant.From(new[] { raw }.ToArrayOf()));
+            ArrayOf<RedundantServer> servers = DefaultServerRedundancyHandler.ReadRedundantServers(
+                RedundancySupport.Transparent, value, ServiceResult.Good, default, ServiceResult.Good, 2);
+            Assert.That(servers.Count, Is.EqualTo(1));
+            Assert.That(servers[0].ServerUri, Is.EqualTo("urn:peer"));
+            Assert.That(servers[0].ServiceLevel, Is.EqualTo(220));
+            Assert.That(raw.TryGetAsBinary(out _), Is.True);
+        }
+
         /// <summary>
         /// Compact JSON omits both zero-valued fields of a Range, leaving only its DataType id.
         /// </summary>

@@ -324,11 +324,10 @@ namespace Opc.Ua.Client.Tests.ManagedSession
             SetupRead(session, VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray,
                 new DataValue(decoder.ReadVariant(null)));
             var failover = new ClientFailoverCoordinator();
-            await Assert.ThatAsync(async () => await failover.DiscoverActiveSubscriptionIdsAsync(
-                session.Object, new ClientRedundancyTransferOptions { ActiveSessionId = id }).ConfigureAwait(false),
-                Throws.TypeOf<ServiceResultException>()
-                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported))
-                .ConfigureAwait(false);
+            ArrayOf<uint> ids = await failover.DiscoverActiveSubscriptionIdsAsync(
+                session.Object, new ClientRedundancyTransferOptions { ActiveSessionId = id }).ConfigureAwait(false);
+            Assert.That(ids.Count, Is.EqualTo(1));
+            Assert.That(ids[0], Is.EqualTo(12));
         }
 
         [Test]

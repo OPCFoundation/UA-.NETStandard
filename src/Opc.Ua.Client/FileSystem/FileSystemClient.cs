@@ -610,11 +610,10 @@ namespace Opc.Ua.Client.FileSystem
                     {
                         yield break;
                     }
-                    (_, continuation, references) = await Session.BrowseNextAsync(
-                        requestHeader: null,
-                        releaseContinuationPoint: false,
-                        continuation,
-                        ct).ConfigureAwait(false);
+                    ByteString current = continuation;
+                    continuation = default;
+                    (_, continuation, references) = await Session.AdvanceBrowseAsync(current, m_logger, ct)
+                        .ConfigureAwait(false);
                 }
             }
             finally
@@ -675,11 +674,10 @@ namespace Opc.Ua.Client.FileSystem
                     {
                         return false;
                     }
-                    (_, continuation, references) = await Session.BrowseNextAsync(
-                        requestHeader: null,
-                        releaseContinuationPoint: false,
-                        continuation,
-                        ct).ConfigureAwait(false);
+                    ByteString current = continuation;
+                    continuation = default;
+                    (_, continuation, references) = await Session.AdvanceBrowseAsync(current, m_logger, ct)
+                        .ConfigureAwait(false);
                 }
             }
             finally
@@ -701,12 +699,17 @@ namespace Opc.Ua.Client.FileSystem
             {
                 newId = await parent.Proxy.CreateDirectoryAsync(name, ct).ConfigureAwait(false);
             }
+            catch (ComplexTypeDeliveryException)
+            {
+                m_pathCache.InvalidateChildrenOf(parent.NodeId);
+                throw;
+            }
             catch (ServiceResultException ex)
             {
                 throw FileSystemErrors.Translate(ex, parent.FullPath + "/" + name, targetIsDirectory: true);
             }
-            QualifiedName actualName = await ReadBrowseNameAsync(newId, ct).ConfigureAwait(false);
             m_pathCache.InvalidateChildrenOf(parent.NodeId);
+            QualifiedName actualName = await ReadBrowseNameAsync(newId, ct).ConfigureAwait(false);
             m_pathCache.Put(parent.NodeId, actualName, newId);
             return new UaDirectoryInfo(
                 this,
@@ -729,12 +732,17 @@ namespace Opc.Ua.Client.FileSystem
                     .CreateFileAsync(name, requestFileOpen: false, ct)
                     .ConfigureAwait(false);
             }
+            catch (ComplexTypeDeliveryException)
+            {
+                m_pathCache.InvalidateChildrenOf(parent.NodeId);
+                throw;
+            }
             catch (ServiceResultException ex)
             {
                 throw FileSystemErrors.Translate(ex, parent.FullPath + "/" + name, targetIsDirectory: false);
             }
-            QualifiedName actualName = await ReadBrowseNameAsync(newId, ct).ConfigureAwait(false);
             m_pathCache.InvalidateChildrenOf(parent.NodeId);
+            QualifiedName actualName = await ReadBrowseNameAsync(newId, ct).ConfigureAwait(false);
             m_pathCache.Put(parent.NodeId, actualName, newId);
             return new UaFileInfo(
                 this,
@@ -773,15 +781,25 @@ namespace Opc.Ua.Client.FileSystem
                     .DeleteFileSystemObjectAsync(target.NodeId, ct)
                     .ConfigureAwait(false);
             }
+            catch (ComplexTypeDeliveryException)
+            {
+                InvalidateDeletedPath();
+                throw;
+            }
             catch (ServiceResultException ex)
             {
                 throw FileSystemErrors.Translate(ex, target.FullPath, target.IsDirectory);
             }
 
-            m_pathCache.InvalidateChildrenOf(target.Parent.NodeId);
-            if (target is UaDirectoryInfo)
+            InvalidateDeletedPath();
+
+            void InvalidateDeletedPath()
             {
-                m_pathCache.InvalidateChildrenOf(target.NodeId);
+                m_pathCache.InvalidateChildrenOf(target.Parent.NodeId);
+                if (target is UaDirectoryInfo)
+                {
+                    m_pathCache.InvalidateChildrenOf(target.NodeId);
+                }
             }
         }
 
@@ -844,14 +862,17 @@ namespace Opc.Ua.Client.FileSystem
                     newName,
                     ct).ConfigureAwait(false);
             }
+            catch (ComplexTypeDeliveryException)
+            {
+                InvalidateMovePaths();
+                throw;
+            }
             catch (ServiceResultException ex)
             {
                 throw FileSystemErrors.Translate(ex, source.FullPath, source.IsDirectory);
             }
 
-            // Invalidate caches for both ends.
-            m_pathCache.InvalidateChildrenOf(source.Parent.NodeId);
-            m_pathCache.InvalidateChildrenOf(destinationDirectory.NodeId);
+            InvalidateMovePaths();
 
             QualifiedName actualName = await ReadBrowseNameAsync(newId, ct).ConfigureAwait(false);
             IReadOnlyList<QualifiedName> destSegments = AppendSegment(
@@ -864,6 +885,12 @@ namespace Opc.Ua.Client.FileSystem
             }
             return new UaFileInfo(
                 this, destinationDirectory, newId, actualName, destSegments);
+
+            void InvalidateMovePaths()
+            {
+                m_pathCache.InvalidateChildrenOf(source.Parent.NodeId);
+                m_pathCache.InvalidateChildrenOf(destinationDirectory.NodeId);
+            }
         }
 
         internal async ValueTask<FileMetadata> ReadFileMetadataAsync(

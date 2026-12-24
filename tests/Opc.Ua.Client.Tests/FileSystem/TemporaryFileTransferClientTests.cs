@@ -56,11 +56,12 @@ namespace Opc.Ua.Client.Tests.FileSystem
             Assert.That(harness.CloseCount, Is.Zero);
         }
 
-        [TestCase(true)]
-        [TestCase(false)]
-        public async Task GenerationHeaderFailureClosesTheUnreturnedHandleAsync(bool read)
+        [Test]
+        public async Task GenerationHeaderFailureClosesTheUnreturnedHandleAsync(
+            [Values] bool read, [Values] bool uncertain)
         {
             using var harness = TempTransferHarness.Create();
+            harness.FailedDeliveryStatus = uncertain ? StatusCodes.Uncertain : StatusCodes.Good;
             harness.FailDeliveryFor = read
                 ? Methods.TemporaryFileTransferType_GenerateFileForRead
                 : Methods.TemporaryFileTransferType_GenerateFileForWrite;
@@ -262,6 +263,7 @@ namespace Opc.Ua.Client.Tests.FileSystem
             public int CloseAndCommitCount { get; private set; }
             public int CloseCount { get; private set; }
             public uint? FailDeliveryFor { get; set; }
+            public StatusCode FailedDeliveryStatus { get; set; } = StatusCodes.Good;
 
             public static TempTransferHarness Create()
             {
@@ -295,6 +297,7 @@ namespace Opc.Ua.Client.Tests.FileSystem
                             };
                             if (harness.FailDeliveryFor == methodId)
                             {
+                                result.StatusCode = harness.FailedDeliveryStatus;
                                 throw new ComplexTypeDeliveryException(response, ["ResponseHeader.AdditionalHeader"],
                                     new ServiceResultException(StatusCodes.BadDecodingError));
                             }
