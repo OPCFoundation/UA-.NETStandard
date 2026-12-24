@@ -30,6 +30,9 @@ namespace Opc.Ua.Client
                 Profiles.HttpsOpenApiTransport or Profiles.WssOpenApiTransport
                 ? EncodingType.Json
                 : EncodingType.Binary;
+            JsonProfile = m_format == EncodingType.Json
+                ? (Source as ServiceMessageContext)?.JsonEncodingProfile ?? JsonEncoderOptions.Compact
+                : null;
             m_origin = new ComplexValueOrigin(this, Source);
             m_cache = new LazyTypeCache(CaptureMetadataAsync, Source, options, clock);
         }
@@ -38,6 +41,11 @@ namespace Opc.Ua.Client
         /// Gets the source of the generation's factory and mapping tables.
         /// </summary>
         internal IServiceMessageContext Source { get; }
+
+        /// <summary>
+        /// Gets the profile used for the session's JSON envelopes, if applicable.
+        /// </summary>
+        internal JsonEncoderOptions? JsonProfile { get; }
 
         /// <summary>
         /// Gets the immutable delivery settings.
@@ -80,6 +88,7 @@ namespace Opc.Ua.Client
             if (value.CapturePolicy is ComplexValueOrigin origin)
             {
                 origin.ValidateDestination(value.TypeId, value.Encoding, m_format, Source);
+                origin.ValidateJsonProfile(JsonProfile);
             }
             if ((value.RetainedEnvelopeEncoding is EncodingType envelope && envelope != m_format) ||
                 (value.Encoding == ExtensionObjectEncoding.Json && m_format != EncodingType.Json) ||

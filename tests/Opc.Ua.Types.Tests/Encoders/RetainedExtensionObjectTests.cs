@@ -4,6 +4,7 @@
 using System;
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
+using System.Threading.Tasks;
 using System.Xml;
 using Moq;
 using NUnit.Framework;
@@ -346,7 +347,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         }
 
         [Test]
-        public void BinaryReplayDoesNotChargeTheResponseForTheSameBodyTwice()
+        public async Task BinaryReplayDoesNotChargeTheResponseForTheSameBodyTwiceAsync()
         {
             ServiceMessageContext context = CreateContext();
             Argument argument = CreateArgument();
@@ -356,11 +357,24 @@ namespace Opc.Ua.Types.Tests.Encoders
             Assert.That(budget.TryCountEncodeables(limit - 1, limit), Is.True);
             ExtensionObject body = ExtensionObject.FromCapture(new BinaryEncoder.ExtensionObjectCapture(
                 argument.BinaryEncodingId, ByteString.From(bytes), new Policy(), recoveries: budget));
-            Assert.That(body.TryDecodeRetained(context, out IEncodeable? first), Is.True);
+            var start = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task<IEncodeable?> first = ResolveAsync();
+            Task<IEncodeable?> second = ResolveAsync();
+            start.SetResult(true);
+            IEncodeable?[] decoded = await Task.WhenAll(first, second).ConfigureAwait(false);
             Assert.That(budget.TryCountEncodeables(1, limit), Is.False);
-            Assert.That(body.TryDecodeRetained(context, out IEncodeable? second), Is.True);
-            Assert.That(second, Is.Not.SameAs(first));
-            Assert.That(argument.IsEqual(second), Is.True);
+            Assert.That(decoded[1], Is.Not.SameAs(decoded[0]));
+            Assert.That(argument.IsEqual(decoded[0]), Is.True);
+            Assert.That(argument.IsEqual(decoded[1]), Is.True);
+            Assert.That(body.TryDecodeRetained(context, out IEncodeable? replay), Is.True);
+            Assert.That(argument.IsEqual(replay), Is.True);
+
+            async Task<IEncodeable?> ResolveAsync()
+            {
+                await start.Task.ConfigureAwait(false);
+                Assert.That(body.TryDecodeRetained(context, out IEncodeable? result), Is.True);
+                return result;
+            }
         }
 
         [Test]

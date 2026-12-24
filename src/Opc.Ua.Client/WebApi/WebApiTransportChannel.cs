@@ -159,6 +159,7 @@ namespace Opc.Ua.Client.WebApi
 
             m_quotas = new ChannelQuotas(new ServiceMessageContext(m_telemetry, settings.Factory!)
             {
+                JsonEncodingProfile = WebApiMediaType.ToEncoderOptions(m_userOptions.Encoding),
                 MaxArrayLength = settings.Configuration!.MaxArrayLength,
                 MaxByteStringLength = settings.Configuration.MaxByteStringLength,
                 MaxMessageSize = settings.Configuration.MaxMessageSize,
@@ -523,7 +524,9 @@ namespace Opc.Ua.Client.WebApi
 
             return new WebApiClientOptions
             {
-                Encoding = m_userOptions.Encoding,
+                Encoding = m_quotas?.MessageContext is ServiceMessageContext { JsonEncodingProfile: { } profile }
+                    ? profile == JsonEncoderOptions.Verbose ? WebApiEncoding.Verbose : WebApiEncoding.Compact
+                    : m_userOptions.Encoding,
                 MessageContext = m_quotas?.MessageContext ?? m_userOptions.MessageContext,
                 HttpMessageHandler = handler,
                 DisposeHandler = disposeHandler,

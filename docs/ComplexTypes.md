@@ -503,12 +503,14 @@ raw body has no session from which to discover its definition. A stale body cann
 Register application codecs before opening the session. The lazy cache starts from those registrations; it never
 publishes discovered types to the shared channel factory. If a generated method has a typed structure output, new
 proxies reject it before sending in Explicit mode. Use `CallAsync` with `Variant` arguments and resolve only the
-outputs you need. Older generated proxies do not have this preflight check.
+outputs you need. Older generated proxies do not have this preflight check. Typed helpers such as
+`ListUsersAsync` reject a captured structure with `BadNotSupported` instead of reporting an empty list.
 
 Avoid awaiting discovery in a subscription handler: copy the notification data you need, then process it outside
 the ordered callback. The application owns any queue it creates.
 
-Raw forwarding requires matching body encoding, profile and namespace/server mappings. Even when the outer ID
+Raw forwarding requires matching body encoding, profile and namespace/server mappings. For example, an Explicit
+relay cannot copy Compact JSON into a Verbose Web API request without resolution. Even when the outer ID
 matches, an embedded `NodeId` can mean something different after an index change. Resolve and map the value before
 changing representation. A binary byte string embedded in JSON is not field-wise JSON. JSON and XML writers still
 validate syntax; forwarding does not promise identical whitespace or zero copies.
@@ -540,7 +542,8 @@ instance. An unknown type ID without fields remains a bodyless `ExtensionObject`
   If the session generation changes between batches, the client stops rather than sending the rest under a
   different identity. Earlier batches may already have changed the server.
 - When creating or modifying monitored items, inspect `RawFilterResult` and `FilterResultError` on the classic
-  item status or the V2 `IMonitoredItemFilterResult` interface. A failed filter-result conversion does not mean
+  item status or the V2 `IMonitoredItemFilterResult` interface. A rejected filter can still carry diagnostics.
+  A failed filter-result conversion does not mean
   the server rejected the item. The error contains the original results and server-assigned identifiers.
   During initial creation, the classic client keeps the issued IDs and finishes enabling publishing before it
   reports a filter conversion error. The V2 client reports `SubscriptionState.Error` for a local failure in a

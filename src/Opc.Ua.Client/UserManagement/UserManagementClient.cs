@@ -82,6 +82,7 @@ namespace Opc.Ua.Client.UserManagement
                     $"Read of UserManagement.Users failed: {dv.StatusCode}");
             }
 
+            ExtensionObjectResolution.RequireTypedValue(dv.WrappedValue);
             if (dv.WrappedValue.TryGetStructure(out ArrayOf<UserManagementDataType> typed))
             {
                 var users = new UserManagementUser[typed.Count];
@@ -220,6 +221,7 @@ namespace Opc.Ua.Client.UserManagement
         {
             Variant value = await ReadPropertyAsync(
                 BrowseNames.PasswordLength, cancellationToken).ConfigureAwait(false);
+            ExtensionObjectResolution.RequireTypedValue(value);
             if (value.TryGetStructure<Range>(out Range? range) && range is not null)
             {
                 return range;

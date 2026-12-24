@@ -1157,8 +1157,13 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                     }
                 });
 
-                CallResponse response = await m_context.MethodServiceSet.CallAsync(null, requests,
-                    ct).ConfigureAwait(false);
+                (CallResponse response, ComplexTypeDeliveryException? error) =
+                    await SubscriptionServiceDelivery.ReceiveAsync(() =>
+                        m_context.MethodServiceSet.CallAsync(null, requests, ct)).ConfigureAwait(false);
+                if (error != null)
+                {
+                    m_context.ReportServiceDeliveryFailure(error);
+                }
                 ArrayOf<CallMethodResult> results = response.Results;
                 ArrayOf<DiagnosticInfo> diagnosticInfos = response.DiagnosticInfos;
                 ClientBase.ValidateResponse(results, requests);

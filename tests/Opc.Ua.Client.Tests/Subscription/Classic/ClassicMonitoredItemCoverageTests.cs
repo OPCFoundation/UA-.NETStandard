@@ -365,6 +365,28 @@ namespace Opc.Ua.Client.Tests
         }
 
         [Test]
+        public void RejectedFilterKeepsCreateAndModifyDiagnostics()
+        {
+            MonitoredItem item = CreateItem();
+            var first = new ExtensionObject(DataTypeIds.EventFilterResult, ByteString.From(1, 2));
+            var second = new ExtensionObject(DataTypeIds.EventFilterResult, ByteString.From(3, 4));
+            item.SetCreateResult(BuildCreateRequest(), new MonitoredItemCreateResult
+            {
+                StatusCode = StatusCodes.BadMonitoredItemFilterInvalid,
+                FilterResult = first
+            }, 0, [], new ResponseHeader());
+            Assert.That(item.Status.RawFilterResult, Is.EqualTo(first));
+            Assert.That(item.Created, Is.False);
+            item.SetModifyResult(new MonitoredItemModifyRequest(), new MonitoredItemModifyResult
+            {
+                StatusCode = StatusCodes.BadMonitoredItemFilterInvalid,
+                FilterResult = second
+            }, 0, [], new ResponseHeader());
+            Assert.That(item.Status.RawFilterResult, Is.EqualTo(second));
+            Assert.That(item.Status.Error!.Code, Is.EqualTo(StatusCodes.BadMonitoredItemFilterInvalid));
+        }
+
+        [Test]
         public void SetCreateResultBadStoresError()
         {
             MonitoredItem item = CreateItem();

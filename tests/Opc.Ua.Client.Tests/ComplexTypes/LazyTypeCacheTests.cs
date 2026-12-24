@@ -45,8 +45,28 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             Assert.That(image.Factory.TryGetEncodeableType(model.Expand(201), out IEncodeableType? alias), Is.True);
             Assert.That(alias, Is.SameAs(structure));
             Assert.That(model.Builds, Is.EqualTo(1));
-            Assert.That(() => model.LoadAsync(101, EncodingType.Json).AsTask(),
-                Throws.TypeOf<ServiceResultException>());
+            await Assert.ThatAsync(() => model.LoadAsync(101, EncodingType.Json).AsTask(),
+                Throws.TypeOf<ServiceResultException>()).ConfigureAwait(false);
+        }
+
+        [Test]
+        public async Task MetadataBorrowSurvivesAnAppendDuringDiscoveryAsync()
+        {
+            await using var model = new Model(s_options, pause: true);
+            await using var coordinator = new ComplexTypeCoordinator(model.Owner, s_options, model.Clock);
+            model.MetadataOwner = coordinator;
+            Task<IServiceMessageContext> load = model.LoadAsync(1).AsTask();
+            await model.Started.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            SessionRequestContext first = model.Borrowed!;
+            model.Owner.NamespaceUris.GetIndexOrAppend("urn:late:response");
+            model.Release.TrySetResult(true);
+            IServiceMessageContext image = await load.ConfigureAwait(false);
+            Assert.That(image.Factory.ContainsEncodeableType(model.Id(1)), Is.True);
+            Assert.That(first.Invalidated.IsCompleted, Is.False);
+            await model.LoadAsync(4).ConfigureAwait(false);
+            Assert.That(model.Borrowed, Is.Not.SameAs(first));
+            Assert.That(first.Invalidated.IsCompleted, Is.True);
+            Assert.That((await model.LoadAsync(1).ConfigureAwait(false)).Factory.ContainsType(model.Id(4)), Is.True);
         }
 
         /// <summary>
@@ -127,7 +147,8 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             Assert.That(model.Borrowed, Is.Null);
             Assert.That(registered.Factory.TryGetEncodeableType(model.Expand(101), out IEncodeableType? codec),
                 Is.True);
-            Assert.That(() => model.LoadAsync(1).AsTask(), Throws.TypeOf<ServiceResultException>());
+            await Assert.ThatAsync(() => model.LoadAsync(1).AsTask(), Throws.TypeOf<ServiceResultException>())
+                .ConfigureAwait(false);
             IServiceMessageContext after = await model.SnapshotAsync().ConfigureAwait(false);
             Assert.That(after.Factory.TryGetEncodeableType(model.Id(101), out IEncodeableType? retained), Is.True);
             Assert.That(retained, Is.SameAs(codec));
@@ -143,9 +164,9 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         {
             await using var model = new Model(s_options with { MaxTypesPerLoad = 1 });
             await model.LoadAsync(3).ConfigureAwait(false);
-            Assert.That(() => model.LoadAsync(1).AsTask(), Throws.TypeOf<ServiceResultException>()
+            await Assert.ThatAsync(() => model.LoadAsync(1).AsTask(), Throws.TypeOf<ServiceResultException>()
                 .With.Property(nameof(ServiceResultException.StatusCode))
-                .EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+                .EqualTo(StatusCodes.BadEncodingLimitsExceeded)).ConfigureAwait(false);
             IServiceMessageContext after = await model.SnapshotAsync().ConfigureAwait(false);
             Assert.That(after.Factory.ContainsType(model.Id(1)), Is.False);
             Assert.That(after.Factory.ContainsType(model.Id(3)), Is.True);
@@ -214,10 +235,11 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             await model.Started.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
             Task<IServiceMessageContext> alias = model.LoadAsync(101, EncodingType.Binary).AsTask();
             Task<IServiceMessageContext> joined = model.LoadAsync(1).AsTask();
-            Assert.That(() => model.LoadAsync(4).AsTask(), Throws.TypeOf<ServiceResultException>()
-                .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadTooManyOperations));
+            await Assert.ThatAsync(() => model.LoadAsync(4).AsTask(), Throws.TypeOf<ServiceResultException>()
+                .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadTooManyOperations))
+                .ConfigureAwait(false);
             await cancellation.CancelAsync().ConfigureAwait(false);
-            Assert.That(() => first, Throws.InstanceOf<OperationCanceledException>());
+            await Assert.ThatAsync(() => first, Throws.InstanceOf<OperationCanceledException>()).ConfigureAwait(false);
             Assert.That(joined.IsCompleted, Is.False);
             model.Release.TrySetResult(true);
             IServiceMessageContext json = await joined.ConfigureAwait(false);
@@ -256,16 +278,16 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         public async Task InvalidForwardAliasIsBrieflyNegativelyCachedAsync()
         {
             await using var model = new Model(s_options);
-            Assert.That(() => model.LoadAsync(199, EncodingType.Binary).AsTask(),
-                Throws.TypeOf<ServiceResultException>());
-            Assert.That(() => model.LoadAsync(199, EncodingType.Binary).AsTask(),
-                Throws.TypeOf<ServiceResultException>());
+            await Assert.ThatAsync(() => model.LoadAsync(199, EncodingType.Binary).AsTask(),
+                Throws.TypeOf<ServiceResultException>()).ConfigureAwait(false);
+            await Assert.ThatAsync(() => model.LoadAsync(199, EncodingType.Binary).AsTask(),
+                Throws.TypeOf<ServiceResultException>()).ConfigureAwait(false);
             Assert.That(model.InverseBrowses, Is.EqualTo(1));
             IServiceMessageContext failed = await model.SnapshotAsync().ConfigureAwait(false);
             Assert.That(failed.Factory.ContainsType(model.Id(1)), Is.False);
             model.Clock.Advance(TimeSpan.FromSeconds(1));
-            Assert.That(() => model.LoadAsync(199, EncodingType.Binary).AsTask(),
-                Throws.TypeOf<ServiceResultException>());
+            await Assert.ThatAsync(() => model.LoadAsync(199, EncodingType.Binary).AsTask(),
+                Throws.TypeOf<ServiceResultException>()).ConfigureAwait(false);
             Assert.That(model.InverseBrowses, Is.EqualTo(2));
             IServiceMessageContext image = await model.LoadAsync(101, EncodingType.Binary).ConfigureAwait(false);
             Assert.That(image.Factory.ContainsType(model.Id(1)), Is.True);
@@ -284,8 +306,9 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             model.Clock.Advance(TimeSpan.FromSeconds(1));
             Task<IServiceMessageContext> joined = model.LoadAsync(1).AsTask();
             model.Clock.Advance(s_options.ResolutionTimeout - TimeSpan.FromSeconds(1));
-            Assert.That(() => load, Throws.TypeOf<ServiceResultException>()
-                .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadTimeout));
+            await Assert.ThatAsync(() => load, Throws.TypeOf<ServiceResultException>()
+                .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadTimeout))
+                .ConfigureAwait(false);
             model.Release.TrySetResult(true);
             await Assert.ThatAsync(
                 () => joined.WaitAsync(TimeSpan.FromSeconds(10)),
@@ -311,8 +334,9 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             model.Cache.Retire();
             Task shutdown = model.Cache.DisposeAsync().AsTask();
             Assert.That(shutdown.IsCompleted, Is.False);
-            Assert.That(() => load, Throws.TypeOf<ServiceResultException>()
-                .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadSessionIdInvalid));
+            await Assert.ThatAsync(() => load, Throws.TypeOf<ServiceResultException>()
+                .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadSessionIdInvalid))
+                .ConfigureAwait(false);
             await Assert.ThatAsync(
                 () => joined.WaitAsync(TimeSpan.FromSeconds(10)),
                 Throws.TypeOf<ServiceResultException>()
@@ -374,6 +398,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             public SessionMock Owner { get; } = SessionMock.Create();
             public FakeTimeProvider Clock { get; } = new();
             public LazyTypeCache Cache { get; }
+            public ComplexTypeCoordinator? MetadataOwner { get; set; }
             public SessionRequestContext? Borrowed { get; private set; }
             public List<NodeId> VariableReads { get; } = [];
             public int ReadBatches { get; private set; }
@@ -409,7 +434,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             private async ValueTask<SessionRequestContext> CaptureAsync(CancellationToken ct)
             {
                 ct.ThrowIfCancellationRequested();
-                Borrowed = Owner.CreateRequestContext(owner: null);
+                Borrowed = Owner.CreateRequestContext(owner: null, metadataOwner: MetadataOwner);
                 Started.TrySetResult(true);
                 await Release.Task.ConfigureAwait(false);
                 return Borrowed;

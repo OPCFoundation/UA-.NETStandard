@@ -71,6 +71,30 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
         }
 
         [Test]
+        public async Task TransferUsesReceivedHandlesAfterLocalCallFailureAsync()
+        {
+            var services = new Mock<IMethodServiceSetClientMethods>(MockBehavior.Strict);
+            m_context.MethodServiceSet = services.Object;
+            await using var manager = new MonitoredItemManager(m_context, m_telemetry);
+            Assert.That(manager.TryAdd("Item", OptionsFactory.Create<MonitoredItemOptions>(),
+                out IMonitoredItem? item), Is.True);
+            var response = new CallResponse
+            {
+                Results = [new CallMethodResult
+                {
+                    OutputArguments = [Variant.From(new uint[] { 123 }), Variant.From(new[] { item!.ClientHandle })]
+                }]
+            };
+            var failure = new ComplexTypeDeliveryException(
+                response, ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadTimeout));
+            services.Setup(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(),
+                It.IsAny<CancellationToken>())).Throws(failure);
+            Assert.That(await manager.TrySynchronizeHandlesAsync(false, default), Is.True);
+            Assert.That(item.ServerId, Is.EqualTo(123));
+            Assert.That(m_context.DeliveryFailure, Is.SameAs(failure));
+        }
+
+        [Test]
         public async Task CompletedMonitoringModeChangeIsNotReplayedAfterDeliveryFailureAsync()
         {
             var services = new Mock<IMonitoredItemServiceSetClientMethods>(MockBehavior.Strict);

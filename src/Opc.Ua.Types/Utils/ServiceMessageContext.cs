@@ -18,7 +18,17 @@ namespace Opc.Ua
         /// observability instruments.</param>
         /// <param name="factory">The private encodeable factory to use.</param>
         public ServiceMessageContext(ITelemetryContext telemetry, IEncodeableFactory factory)
+            : this(telemetry, factory, new NamespaceTable(), new StringTable())
         {
+        }
+
+        /// <summary>
+        /// Creates a per-message context over existing mappings without first allocating empty tables.
+        /// </summary>
+        internal ServiceMessageContext(ITelemetryContext telemetry, IEncodeableFactory factory,
+            NamespaceTable namespaceUris, StringTable serverUris)
+        {
+            m_mapping = new MappingSnapshot(namespaceUris, serverUris, 0);
             Telemetry = telemetry;
             Factory = factory;
             MaxStringLength = DefaultEncodingLimits.MaxStringLength;
@@ -36,9 +46,9 @@ namespace Opc.Ua
         /// <param name="telemetry">The telemetry context to use to create
         /// obvservability instruments</param>
         public ServiceMessageContext(IServiceMessageContext context, ITelemetryContext telemetry)
+            : this(context.Telemetry ?? telemetry, context.Factory,
+                new NamespaceTable(context.NamespaceUris), new StringTable(context.ServerUris))
         {
-            Telemetry = context.Telemetry ?? telemetry;
-            Factory = context.Factory;
             MaxStringLength = context.MaxStringLength;
             MaxByteStringLength = context.MaxByteStringLength;
             MaxArrayLength = context.MaxArrayLength;
@@ -48,8 +58,7 @@ namespace Opc.Ua
             DeferNotificationBodies = context is ServiceMessageContext { DeferNotificationBodies: true };
             RecycleNotificationBodies = context is ServiceMessageContext { RecycleNotificationBodies: true };
             ExtensionObjectCapturePolicy = (context as ServiceMessageContext)?.ExtensionObjectCapturePolicy;
-            NamespaceUris = new NamespaceTable(context.NamespaceUris);
-            ServerUris = new StringTable(context.ServerUris);
+            JsonEncodingProfile = (context as ServiceMessageContext)?.JsonEncodingProfile;
         }
 
         /// <summary>
@@ -107,6 +116,11 @@ namespace Opc.Ua
         /// The policy for application bodies of this message, never a session or an ambient default.
         /// </summary>
         internal IExtensionObjectCapturePolicy? ExtensionObjectCapturePolicy { get; set; }
+
+        /// <summary>
+        /// Gets the negotiated JSON wire shape for channels supporting multiple profiles.
+        /// </summary>
+        internal JsonEncoderOptions? JsonEncodingProfile { get; init; }
 
         /// <summary>
         /// Whether typed-only fields are being read as part of an explicit conversion.
@@ -205,6 +219,6 @@ namespace Opc.Ua
         }
 
         private readonly Lock m_mappingGate = new();
-        private MappingSnapshot m_mapping = new(new NamespaceTable(), new StringTable(), 0);
+        private MappingSnapshot m_mapping;
     }
 }

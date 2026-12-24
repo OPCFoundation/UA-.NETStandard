@@ -1,10 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Client.TestFramework;
 using Opc.Ua.Client.UserManagement;
 using Opc.Ua.Tests;
 
@@ -80,6 +82,25 @@ namespace Opc.Ua.Client.Tests.UserManagement
 
             Assert.That(users.IsNull, Is.False);
             Assert.That(users.Count, Is.Zero);
+        }
+
+        [Test]
+        public async Task ExplicitUsersCannotBeMistakenForAnEmptyListAsync()
+        {
+            using SessionMock owner = SessionMock.Create();
+            owner.SetConnected();
+            await using var coordinator = new ComplexTypeCoordinator(owner,
+                new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit }, TimeProvider.System);
+            using var encoder = new BinaryEncoder(owner.MessageContext);
+            ArrayOf<UserManagementDataType> users = [new UserManagementDataType { UserName = "operator" }];
+            encoder.WriteVariant(null, Variant.FromStructure(users));
+            using var decoder = new BinaryDecoder(encoder.CloseAndReturnBuffer()!,
+                coordinator.Origin.Create(owner.MessageContext));
+            var client = new UserManagementClient(CreateSession(new DataValue(decoder.ReadVariant(null))).Object);
+            await Assert.ThatAsync(async () => await client.ListUsersAsync().ConfigureAwait(false),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported))
+                .ConfigureAwait(false);
         }
 
         [Test]

@@ -12,6 +12,20 @@ namespace Opc.Ua.Client
     public static class ExtensionObjectResolution
     {
         /// <summary>
+        /// Prevents typed read helpers from treating captured values as missing data.
+        /// </summary>
+        internal static void RequireTypedValue(Variant value)
+        {
+            if ((value.TryGetValue(out ExtensionObject scalar) && scalar.CapturePolicy != null) ||
+                (value.TryGetValue(out ArrayOf<ExtensionObject> items) &&
+                items.Contains(static item => item.CapturePolicy != null)))
+            {
+                throw new ServiceResultException(StatusCodes.BadNotSupported,
+                    "Read the ExtensionObject and call ResolveAsync to request a typed value in Explicit mode.");
+            }
+        }
+
+        /// <summary>
         /// Returns a typed copy, leaving the original envelope unchanged. Already decoded and
         /// bodyless values pass through. No service operation is repeated to retrieve the value.
         /// </summary>

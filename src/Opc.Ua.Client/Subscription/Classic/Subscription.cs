@@ -2924,11 +2924,19 @@ namespace Opc.Ua.Client
             VerifySession();
             try
             {
-                ArrayOf<Variant> outputArguments = await Session.CallAsync(
-                    ObjectIds.Server,
-                    MethodIds.Server_GetMonitoredItems,
-                    ct,
-                    TransferId).ConfigureAwait(false);
+                ArrayOf<Variant> outputArguments;
+                try
+                {
+                    outputArguments = await Session.CallAsync(
+                        ObjectIds.Server, MethodIds.Server_GetMonitoredItems, ct, TransferId).ConfigureAwait(false);
+                }
+                catch (ComplexTypeDeliveryException ex) when (ex.Response is CallResponse received &&
+                    received.Results.Count == 1 && StatusCode.IsGood(received.Results[0].StatusCode))
+                {
+                    Subscriptions.SubscriptionLog.SubscriptionServiceDeliveryFailed(m_logger, ex, TransferId,
+                        ex.StatusCode);
+                    outputArguments = received.Results[0].OutputArguments;
+                }
                 if (outputArguments.Count == 2 &&
                     outputArguments[0].TryGetValue(out ArrayOf<uint> serverHandles) &&
                     outputArguments[1].TryGetValue(out ArrayOf<uint> clientHandles) &&

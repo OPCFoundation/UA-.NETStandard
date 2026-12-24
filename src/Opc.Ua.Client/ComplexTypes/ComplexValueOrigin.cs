@@ -3,6 +3,7 @@
 
 using System;
 using System.Diagnostics.CodeAnalysis;
+using System.Threading;
 
 namespace Opc.Ua.Client
 {
@@ -20,6 +21,7 @@ namespace Opc.Ua.Client
         {
             m_owner = new WeakReference<ComplexTypeCoordinator>(owner);
             m_explicit = owner.Options.Delivery == ComplexTypeDelivery.Explicit;
+            m_jsonProfile = owner.JsonProfile;
             m_namespaceTable = new WeakReference<StringTable>(context.NamespaceUris);
             m_serverTable = new WeakReference<StringTable>(context.ServerUris);
             m_namespaces = context.NamespaceUris.GetSnapshot(out m_namespaceVersion);
@@ -39,10 +41,9 @@ namespace Opc.Ua.Client
         {
             // Keep the transport's live tables for JSON namespace additions. Only
             // the decoder settings and policy belong to this individual response.
-            return new ServiceMessageContext(source.Telemetry, factory)
+            return new ServiceMessageContext(source.Telemetry, factory, source.NamespaceUris, source.ServerUris)
             {
-                NamespaceUris = source.NamespaceUris,
-                ServerUris = source.ServerUris,
+                JsonEncodingProfile = m_jsonProfile,
                 MaxArrayLength = source.MaxArrayLength,
                 MaxStringLength = source.MaxStringLength,
                 MaxByteStringLength = source.MaxByteStringLength,
@@ -80,17 +81,20 @@ namespace Opc.Ua.Client
             }
             // JSON can append a namespace while reading the identifier itself.
             // Older envelopes must keep exactly the prefix they were decoded with.
-            if (m_namespaces.Count == context.NamespaceUris.Count && m_servers.Count == context.ServerUris.Count &&
-                Matches(context))
+            ComplexValueOrigin latest = Volatile.Read(ref m_latest) ?? this;
+            if (latest.m_namespaces.Count == context.NamespaceUris.Count &&
+                latest.m_servers.Count == context.ServerUris.Count && latest.Matches(context))
             {
-                selected = this;
+                selected = latest;
                 return true;
             }
             if (!Matches(context) || !m_owner.TryGetTarget(out ComplexTypeCoordinator? owner))
             {
                 throw new ServiceResultException(StatusCodes.BadInvalidState, "The response mapping changed.");
             }
-            selected = new ComplexValueOrigin(owner, context);
+            var snapshot = new ComplexValueOrigin(owner, context);
+            Volatile.Write(ref m_latest, snapshot);
+            selected = snapshot;
             return true;
         }
 
@@ -101,6 +105,22 @@ namespace Opc.Ua.Client
             IEncoder encoder)
         {
             ValidateDestination(typeId, bodyEncoding, encoder.EncodingType, encoder.Context);
+            if (encoder is JsonEncoder json)
+            {
+                ValidateJsonProfile(json.Options);
+            }
+        }
+
+        /// <summary>
+        /// Checks the wire shape, including enum, optional-field and union discriminators.
+        /// </summary>
+        internal void ValidateJsonProfile(JsonEncoderOptions? target)
+        {
+            if (m_jsonProfile != null && target != null && m_jsonProfile != target)
+            {
+                throw new ServiceResultException(StatusCodes.BadEncodingError,
+                    "Resolve the captured value before changing its JSON encoding profile.");
+            }
         }
 
         /// <summary>
@@ -164,7 +184,10 @@ namespace Opc.Ua.Client
             return Matches(table, captured);
         }
 
-        private static bool Matches(StringTable table, ArrayOf<string> captured)
+        /// <summary>
+        /// Checks that every captured index still identifies the same URI.
+        /// </summary>
+        internal static bool Matches(StringTable table, ArrayOf<string> captured)
         {
             if (table.Count < captured.Count)
             {
@@ -181,6 +204,8 @@ namespace Opc.Ua.Client
         }
 
         private readonly WeakReference<ComplexTypeCoordinator> m_owner;
+        private readonly JsonEncoderOptions? m_jsonProfile;
+        private ComplexValueOrigin? m_latest;
         private readonly bool m_explicit;
         private readonly WeakReference<StringTable> m_namespaceTable;
         private readonly WeakReference<StringTable> m_serverTable;

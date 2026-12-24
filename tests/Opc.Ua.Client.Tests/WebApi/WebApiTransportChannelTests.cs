@@ -441,6 +441,42 @@ namespace Opc.Ua.Client.Tests.WebApi
             Assert.That(original.TryGetAsJson(out _), Is.EqualTo(delivery == ComplexTypeDelivery.Explicit));
         }
 
+        [TestCase(WebApiEncoding.Compact, WebApiEncoding.Verbose)]
+        [TestCase(WebApiEncoding.Verbose, WebApiEncoding.Compact)]
+        public async Task ExplicitRelayRejectsDifferentJsonProfilesBeforeFirstBatchAsync(
+            WebApiEncoding sourceProfile, WebApiEncoding destinationProfile)
+        {
+            byte[] payload = WebApiBodyCodec.EncodeBody(new CallResponse
+            {
+                Results = [new CallMethodResult { OutputArguments = [Variant.FromStructure(new Range(2, 0))] }]
+            }, ServiceMessageContext.Create(NUnitTelemetryContext.Create()),
+                WebApiMediaType.ToEncoderOptions(sourceProfile));
+            using var sourceHandler = new StubHandler((_, _) => Task.FromResult(
+                new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(payload) }));
+            int sent = 0;
+            using var targetHandler = new StubHandler((_, _) =>
+            {
+                sent++;
+                return Task.FromResult(JsonResponse("""{"ResponseHeader":{},"Results":[{}]}"""));
+            });
+            using WebApiTransportChannel from = await OpenChannelAsync(sourceHandler, sourceProfile)
+                .ConfigureAwait(false);
+            using WebApiTransportChannel to = await OpenChannelAsync(targetHandler, destinationProfile)
+                .ConfigureAwait(false);
+            await using Session source = CreateSession(from, ComplexTypeDelivery.Explicit);
+            await using Session target = CreateSession(to, ComplexTypeDelivery.Explicit);
+            target.OperationLimits.MaxNodesPerWrite = 1;
+            CallResponse response = await source.CallAsync(null, [new CallMethodRequest()], CancellationToken.None)
+                .ConfigureAwait(false);
+            ExtensionObject raw = response.Results[0].OutputArguments[0].GetExtensionObject();
+            Assert.That(raw.TryGetAsJson(out _), Is.True);
+            await Assert.ThatAsync(async () => await target.WriteAsync(null,
+                [new WriteValue(), new WriteValue { Value = new DataValue(raw) }], CancellationToken.None)
+                .ConfigureAwait(false), Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadEncodingError));
+            Assert.That(sent, Is.Zero);
+        }
+
         /// <summary>
         /// The read fast path skips the request clone, but each wire batch still needs its own handle.
         /// </summary>
@@ -731,11 +767,12 @@ namespace Opc.Ua.Client.Tests.WebApi
             };
         }
 
-        private static async Task<WebApiTransportChannel> OpenChannelAsync(HttpMessageHandler handler)
+        private static async Task<WebApiTransportChannel> OpenChannelAsync(
+            HttpMessageHandler handler, WebApiEncoding encoding = WebApiEncoding.Compact)
         {
             var channel = new WebApiTransportChannel(
                 NUnitTelemetryContext.Create(),
-                new WebApiClientOptions { HttpMessageHandler = handler });
+                new WebApiClientOptions { HttpMessageHandler = handler, Encoding = encoding });
             await channel.OpenAsync(
                 new Uri("https://localhost:4843/"),
                 CreateSettings(),

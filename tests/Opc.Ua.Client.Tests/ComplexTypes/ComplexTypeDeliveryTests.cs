@@ -68,6 +68,22 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         }
 
         [Test]
+        public async Task AppendedUrisShareOneCapturePolicyUntilTheNextAppendAsync()
+        {
+            using SessionMock session = SessionMock.Create();
+            session.SetConnected();
+            await using var owner = new ComplexTypeCoordinator(session, s_explicit, TimeProvider.System);
+            IServiceMessageContext context = owner.Origin.Create(owner.Source);
+            context.NamespaceUris.GetIndexOrAppend("urn:late:first");
+            Assert.That(owner.Origin.TrySelect(context, DataTypeIds.Range, null, true, out var first), Is.True);
+            Assert.That(owner.Origin.TrySelect(context, DataTypeIds.Range, null, true, out var second), Is.True);
+            Assert.That(ReferenceEquals(first, second), Is.True);
+            context.NamespaceUris.GetIndexOrAppend("urn:late:second");
+            Assert.That(owner.Origin.TrySelect(context, DataTypeIds.Range, null, true, out var third), Is.True);
+            Assert.That(ReferenceEquals(first, third), Is.False);
+        }
+
+        [Test]
         public async Task LateJsonNamespaceIsVisibleToTheSessionAsync()
         {
             using SessionMock session = SessionMock.Create();

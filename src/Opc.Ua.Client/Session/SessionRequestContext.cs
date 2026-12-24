@@ -415,20 +415,15 @@ namespace Opc.Ua.Client
         /// <summary>
         /// Tests table identity without allocating another copy for every dispatch.
         /// </summary>
-        private static bool Matches(StringTable table, ArrayOf<string> captured)
+        private bool Matches(StringTable table, ArrayOf<string> captured)
         {
-            if (table.Count != captured.Count)
+            // A metadata lookup uses only indexes already present at capture. An append during
+            // discovery is safe; public borrows still require exactly the captured tables.
+            if (m_metadataOwner != null)
             {
-                return false;
+                return ComplexValueOrigin.Matches(table, captured);
             }
-            for (int i = 0; i < captured.Count; i++)
-            {
-                if (!string.Equals(table.GetString((uint)i), captured[i], StringComparison.Ordinal))
-                {
-                    return false;
-                }
-            }
-            return true;
+            return table.Count == captured.Count && ComplexValueOrigin.Matches(table, captured);
         }
 
         /// <summary>

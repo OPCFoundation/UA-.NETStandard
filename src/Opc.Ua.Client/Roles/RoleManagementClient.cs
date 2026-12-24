@@ -581,6 +581,7 @@ namespace Opc.Ua.Client.Roles
             if (dv.WrappedValue.TryGetValue(out ArrayOf<ExtensionObject> incoming))
             {
                 ValidateMappingCount(incoming.Count, maxEntries);
+                ExtensionObjectResolution.RequireTypedValue(dv.WrappedValue);
             }
             if (dv.WrappedValue.TryGetStructure(out ArrayOf<T> typed))
             {

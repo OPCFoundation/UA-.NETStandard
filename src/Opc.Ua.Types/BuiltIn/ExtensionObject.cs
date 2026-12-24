@@ -889,10 +889,23 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public IEncodeable? Decode(IServiceMessageContext context)
         {
-            var bounded = new ServiceMessageContext(context.Telemetry, context.Factory)
+            if (IsReplay)
             {
-                NamespaceUris = context.NamespaceUris,
-                ServerUris = context.ServerUris,
+                return DecodeCore(context);
+            }
+            // Concurrent callers receive separate instances, but only one first decode may
+            // consume the response budget. Failed attempts still count against that budget.
+            lock (LazyInitializer.EnsureInitialized(ref m_firstDecode, static () => new Lock()))
+            {
+                return DecodeCore(context);
+            }
+        }
+
+        private IEncodeable? DecodeCore(IServiceMessageContext context)
+        {
+            var bounded = new ServiceMessageContext(
+                context.Telemetry, context.Factory, context.NamespaceUris, context.ServerUris)
+            {
                 MaxStringLength = SmallerLimit(m_maxStringLength, context.MaxStringLength),
                 MaxArrayLength = SmallerLimit(m_maxArrayLength, context.MaxArrayLength),
                 MaxByteStringLength = SmallerLimit(m_maxByteStringLength, context.MaxByteStringLength),
@@ -1041,6 +1054,7 @@ namespace Opc.Ua
         private readonly int m_maxMessageSize;
         private readonly int m_maxNesting = int.MaxValue;
         private readonly int m_maxRecoveries = int.MaxValue;
+        private Lock? m_firstDecode;
         private bool m_decoded;
     }
 

@@ -326,7 +326,7 @@ namespace Opc.Ua
             }
         }
 
-        private static async ValueTask<IServiceResponse> SendTransportRequestAsync(
+        private static ValueTask<IServiceResponse> SendTransportRequestAsync(
             ITransportChannel transport,
             IServiceRequest request,
             IResponseContextFactory? responseContextFactory,
@@ -336,15 +336,16 @@ namespace Opc.Ua
             ValueTask<IServiceResponse> pending = responseContextFactory == null
                 ? transport.SendRequestAsync(request, ct)
                 : ResponsePolicyChannel.SendAsync(transport, request, responseContextFactory, ct);
-            if (!ct.CanBeCanceled)
+            return ct.CanBeCanceled ? AwaitCancellableAsync(pending.AsTask(), ct) : pending;
+
+            static async ValueTask<IServiceResponse> AwaitCancellableAsync(
+                Task<IServiceResponse> work, CancellationToken ct)
             {
-                return await pending.ConfigureAwait(false);
+                ChannelEntry.ObserveRecoveryTask(work);
+                IServiceResponse response = await work.WaitAsync(ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                return response;
             }
-            Task<IServiceResponse> work = pending.AsTask();
-            ChannelEntry.ObserveRecoveryTask(work);
-            IServiceResponse response = await work.WaitAsync(ct).ConfigureAwait(false);
-            ct.ThrowIfCancellationRequested();
-            return response;
         }
 
         private static bool IsIdempotentRequest(IServiceRequest request)

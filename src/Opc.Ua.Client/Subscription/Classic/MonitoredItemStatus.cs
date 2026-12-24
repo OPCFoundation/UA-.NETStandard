@@ -146,9 +146,7 @@ namespace Opc.Ua.Client
             QueueSize = request.RequestedParameters.QueueSize;
             DiscardOldest = request.RequestedParameters.DiscardOldest;
             Filter = null;
-            FilterResult = null;
-            RawFilterResult = default;
-            FilterResultError = null;
+            SetFilterResult(result.FilterResult);
             Error = error;
 
             if (request.RequestedParameters.Filter.TryGetValue(out MonitoringFilter? filter))
@@ -161,15 +159,6 @@ namespace Opc.Ua.Client
                 Id = result.MonitoredItemId;
                 SamplingInterval = result.RevisedSamplingInterval;
                 QueueSize = result.RevisedQueueSize;
-
-                if (result.FilterResult.TryGetValue(out MonitoringFilterResult? filterResult))
-                {
-                    FilterResult = CoreUtils.Clone(filterResult);
-                }
-                else
-                {
-                    RawFilterResult = result.FilterResult;
-                }
             }
 
             // Clear the Creating flag now that the create operation is complete
@@ -228,6 +217,7 @@ namespace Opc.Ua.Client
 
             Error = error;
 
+            SetFilterResult(result.FilterResult);
             if (ServiceResult.IsGood(error))
             {
                 ClientHandle = request.RequestedParameters.ClientHandle;
@@ -235,10 +225,6 @@ namespace Opc.Ua.Client
                 QueueSize = request.RequestedParameters.QueueSize;
                 DiscardOldest = request.RequestedParameters.DiscardOldest;
                 Filter = null;
-                FilterResult = null;
-                RawFilterResult = default;
-                FilterResultError = null;
-
                 if (request.RequestedParameters.Filter.TryGetValue(out MonitoringFilter? filter))
                 {
                     Filter = CoreUtils.Clone(filter);
@@ -246,16 +232,15 @@ namespace Opc.Ua.Client
 
                 SamplingInterval = result.RevisedSamplingInterval;
                 QueueSize = result.RevisedQueueSize;
-
-                if (result.FilterResult.TryGetValue(out MonitoringFilterResult? filterResult))
-                {
-                    FilterResult = CoreUtils.Clone(filterResult);
-                }
-                else
-                {
-                    RawFilterResult = result.FilterResult;
-                }
             }
+        }
+
+        private void SetFilterResult(ExtensionObject result)
+        {
+            FilterResultError = null;
+            FilterResult = result.TryGetValue(out MonitoringFilterResult? filterResult)
+                ? CoreUtils.Clone(filterResult) : null;
+            RawFilterResult = FilterResult == null ? result : default;
         }
 
         /// <summary>
