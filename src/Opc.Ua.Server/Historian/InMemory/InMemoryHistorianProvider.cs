@@ -2064,72 +2064,52 @@ namespace Opc.Ua.Server.Historian.InMemory
             bool hasResume,
             ModifiedResumePosition resumePosition)
         {
-            var start = request.StartTime.ToDateTime();
-            var end = request.EndTime.ToDateTime();
-            DateTime lo = start <= end ? start : end;
-            DateTime hi = start <= end ? end : start;
+            bool isForward = request.IsForward;
+            DateTimeUtc lo = request.StartTime <= request.EndTime ? request.StartTime : request.EndTime;
+            DateTimeUtc hi = request.StartTime <= request.EndTime ? request.EndTime : request.StartTime;
 
             uint cap = request.MaxValues > 0 ? request.MaxValues : kMaxValuesPerPage;
+            if (request.PageLimit > 0)
+            {
+                cap = Math.Min(cap, request.PageLimit);
+            }
             var output = new List<ModifiedDataValue>((int)Math.Min(cap, kMaxValuesPerPage));
 
-            var source = archive.ModifiedLog
-                .Where(entry =>
-                    lo == hi
-                        ? entry.Value.SourceTimestamp == lo
-                        : request.IsForward
-                        ? entry.Value.SourceTimestamp >= lo &&
-                            entry.Value.SourceTimestamp < hi
-                        : entry.Value.SourceTimestamp > lo &&
-                            entry.Value.SourceTimestamp <= hi)
-                .ToList();
-            source.Sort(CompareModifiedEntries);
-            if (!request.IsForward)
-            {
-                source.Reverse();
-            }
+            // seek to the start of the page, so a page costs its own values and not the
+            // whole log. A legacy cursor has no modification time: it seeks to its
+            // timestamp and the entries before its sequence are skipped below.
+            ModifiedResumePosition position = hasResume && !resumePosition.UseLegacySequenceOnly
+                ? resumePosition
+                : EdgeOfTimestamp(hasResume ? resumePosition.SourceTimestamp : isForward ? lo : hi, isForward);
             ModificationEntry? lastEmitted = null;
-            bool capReached = false;
 
-            foreach (ModificationEntry entry in source)
+            foreach (ModificationEntry entry in isForward
+                ? archive.ModifiedIndex.After(position)
+                : archive.ModifiedIndex.Before(position))
             {
-                if (hasResume)
+                DateTimeUtc timestamp = entry.Value.SourceTimestamp;
+                if (isForward ? timestamp < lo : timestamp > hi)
                 {
-                    if (resumePosition.UseLegacySequenceOnly)
-                    {
-                        int timestampComparison =
-                            entry.Value.SourceTimestamp.CompareTo(
-                                resumePosition.SourceTimestamp);
-                        if (request.IsForward &&
-                            (timestampComparison < 0 ||
-                                (timestampComparison == 0 &&
-                                    entry.Sequence >=
-                                        resumePosition.Sequence)))
-                        {
-                            continue;
-                        }
-                        if (!request.IsForward &&
-                            (timestampComparison > 0 ||
-                                (timestampComparison == 0 &&
-                                    entry.Sequence <=
-                                        resumePosition.Sequence)))
-                        {
-                            continue;
-                        }
-                    }
-                    else
-                    {
-                        int comparison = CompareModifiedPosition(
-                            entry,
-                            resumePosition);
-                        if ((request.IsForward && comparison <= 0) ||
-                            (!request.IsForward && comparison >= 0))
-                        {
-                            continue;
-                        }
-                    }
+                    continue;
+                }
+                // the end of the range is exclusive, unless the range is a single timestamp
+                if (lo == hi
+                    ? timestamp != lo
+                    : isForward ? timestamp >= hi : timestamp <= lo)
+                {
+                    break;
+                }
+                if (hasResume &&
+                    resumePosition.UseLegacySequenceOnly &&
+                    timestamp == resumePosition.SourceTimestamp &&
+                    (isForward
+                        ? entry.Sequence >= resumePosition.Sequence
+                        : entry.Sequence <= resumePosition.Sequence))
+                {
+                    continue;
                 }
 
-                if (capReached)
+                if (output.Count >= cap)
                 {
                     return new HistorianPage<ModifiedDataValue>(
                         output,
@@ -2137,27 +2117,22 @@ namespace Opc.Ua.Server.Historian.InMemory
                 }
                 output.Add(new ModifiedDataValue(CloneValue(entry.Value), CloneInfo(entry.Info)));
                 lastEmitted = entry;
-                capReached = output.Count >= cap;
             }
 
             return new HistorianPage<ModifiedDataValue>(output);
         }
 
-        private static int CompareModifiedEntries(
-            ModificationEntry left,
-            ModificationEntry right)
+        /// <summary>
+        /// The position before the first (or after the last) modification of a timestamp.
+        /// </summary>
+        private static ModifiedResumePosition EdgeOfTimestamp(DateTimeUtc timestamp, bool first)
         {
-            int comparison = left.Value.SourceTimestamp.CompareTo(
-                right.Value.SourceTimestamp);
-            if (comparison != 0)
-            {
-                return comparison;
-            }
-            comparison = right.Info.ModificationTime.CompareTo(
-                left.Info.ModificationTime);
-            return comparison != 0
-                ? comparison
-                : right.Sequence.CompareTo(left.Sequence);
+            // the modifications of a timestamp are ordered newest first
+            return first
+                ? new ModifiedResumePosition(
+                    timestamp, DateTimeUtc.MaxValue, long.MaxValue, UseLegacySequenceOnly: false)
+                : new ModifiedResumePosition(
+                    timestamp, DateTimeUtc.MinValue, long.MinValue, UseLegacySequenceOnly: false);
         }
 
         private static int CompareModifiedPosition(
@@ -2571,7 +2546,9 @@ namespace Opc.Ua.Server.Historian.InMemory
                 UpdateType = updateType,
                 UserName = defaultInfo.UserName
             };
-            archive.ModifiedLog.AddLast(new ModificationEntry(key, CloneValue(prior), info, ++archive.SequenceCounter));
+            var entry = new ModificationEntry(key, CloneValue(prior), info, ++archive.SequenceCounter);
+            archive.ModifiedLog.AddLast(entry);
+            archive.ModifiedIndex.Add(entry);
             if (updateType != HistoryUpdateType.Insert)
             {
                 archive.PriorValueCounts.TryGetValue(key, out int count);
@@ -2601,6 +2578,7 @@ namespace Opc.Ua.Server.Historian.InMemory
                 }
             }
             archive.ModifiedLog.Remove(node);
+            archive.ModifiedIndex.Remove(entry);
         }
 
         /// <inheritdoc/>
@@ -3449,6 +3427,171 @@ namespace Opc.Ua.Server.Historian.InMemory
         }
 
         /// <summary>
+        /// The modifications of one node ordered by source timestamp and, within a timestamp,
+        /// newest first. Kept in sorted chunks, so a read seeks to its position by binary
+        /// search and an insert or a removal moves the entries of one chunk only.
+        /// </summary>
+        private sealed class ModificationIndex
+        {
+            private const int kChunkSize = 128;
+
+            public void Add(ModificationEntry entry)
+            {
+                if (m_chunks.Count == 0)
+                {
+                    m_chunks.Add([entry]);
+                    return;
+                }
+                FindFirst(PositionOf(entry), inclusive: true, out int chunkIndex, out int index);
+                if (chunkIndex == m_chunks.Count)
+                {
+                    // after the last entry: append
+                    chunkIndex--;
+                    index = m_chunks[chunkIndex].Count;
+                }
+                List<ModificationEntry> chunk = m_chunks[chunkIndex];
+                if (chunk.Count == kChunkSize)
+                {
+                    if (chunkIndex == m_chunks.Count - 1 && index == kChunkSize)
+                    {
+                        // appending in order: start a new chunk and keep the full ones full
+                        m_chunks.Add([entry]);
+                        return;
+                    }
+                    const int half = kChunkSize / 2;
+                    List<ModificationEntry> upper = chunk.GetRange(half, half);
+                    chunk.RemoveRange(half, half);
+                    m_chunks.Insert(chunkIndex + 1, upper);
+                    if (index > half)
+                    {
+                        chunk = upper;
+                        index -= half;
+                    }
+                }
+                chunk.Insert(index, entry);
+            }
+
+            public void Remove(ModificationEntry entry)
+            {
+                FindFirst(PositionOf(entry), inclusive: true, out int chunkIndex, out int index);
+                if (chunkIndex == m_chunks.Count ||
+                    m_chunks[chunkIndex][index].Sequence != entry.Sequence)
+                {
+                    return;
+                }
+                m_chunks[chunkIndex].RemoveAt(index);
+                if (m_chunks[chunkIndex].Count == 0)
+                {
+                    m_chunks.RemoveAt(chunkIndex);
+                }
+            }
+
+            /// <summary>
+            /// The entries after <paramref name="position"/>, in order.
+            /// </summary>
+            public IEnumerable<ModificationEntry> After(ModifiedResumePosition position)
+            {
+                FindFirst(position, inclusive: false, out int chunkIndex, out int index);
+                for (; chunkIndex < m_chunks.Count; chunkIndex++, index = 0)
+                {
+                    List<ModificationEntry> chunk = m_chunks[chunkIndex];
+                    for (; index < chunk.Count; index++)
+                    {
+                        yield return chunk[index];
+                    }
+                }
+            }
+
+            /// <summary>
+            /// The entries before <paramref name="position"/>, in reverse order.
+            /// </summary>
+            public IEnumerable<ModificationEntry> Before(ModifiedResumePosition position)
+            {
+                FindFirst(position, inclusive: true, out int chunkIndex, out int index);
+                while (true)
+                {
+                    while (--index >= 0)
+                    {
+                        yield return m_chunks[chunkIndex][index];
+                    }
+                    if (--chunkIndex < 0)
+                    {
+                        yield break;
+                    }
+                    index = m_chunks[chunkIndex].Count;
+                }
+            }
+
+            private static ModifiedResumePosition PositionOf(ModificationEntry entry)
+            {
+                return new ModifiedResumePosition(
+                    entry.Value.SourceTimestamp,
+                    entry.Info.ModificationTime,
+                    entry.Sequence,
+                    UseLegacySequenceOnly: false);
+            }
+
+            /// <summary>
+            /// Finds the first entry after <paramref name="position"/>, or at it when
+            /// <paramref name="inclusive"/>. The result is (count of the chunks, 0) when
+            /// there is none.
+            /// </summary>
+            private void FindFirst(
+                in ModifiedResumePosition position,
+                bool inclusive,
+                out int chunkIndex,
+                out int index)
+            {
+                int lo = 0;
+                int hi = m_chunks.Count;
+                while (lo < hi)
+                {
+                    int mid = (lo + hi) >>> 1;
+                    List<ModificationEntry> candidate = m_chunks[mid];
+                    if (IsBefore(candidate[^1], position, inclusive))
+                    {
+                        lo = mid + 1;
+                    }
+                    else
+                    {
+                        hi = mid;
+                    }
+                }
+                chunkIndex = lo;
+                index = 0;
+                if (chunkIndex == m_chunks.Count)
+                {
+                    return;
+                }
+                List<ModificationEntry> chunk = m_chunks[chunkIndex];
+                hi = chunk.Count - 1;
+                while (index < hi)
+                {
+                    int mid = (index + hi) >>> 1;
+                    if (IsBefore(chunk[mid], position, inclusive))
+                    {
+                        index = mid + 1;
+                    }
+                    else
+                    {
+                        hi = mid;
+                    }
+                }
+            }
+
+            private static bool IsBefore(
+                ModificationEntry entry,
+                in ModifiedResumePosition position,
+                bool inclusive)
+            {
+                int comparison = CompareModifiedPosition(entry, position);
+                return inclusive ? comparison < 0 : comparison <= 0;
+            }
+
+            private readonly List<List<ModificationEntry>> m_chunks = [];
+        }
+
+        /// <summary>
         /// The history of one node. Every access to its contents holds <see cref="Sync"/>,
         /// so operations on different nodes do not wait on each other.
         /// </summary>
@@ -3481,7 +3624,15 @@ namespace Opc.Ua.Server.Historian.InMemory
 
             public RawArchive Raw { get; } = new();
 
+            /// <summary>
+            /// The modifications in the order they were made; the oldest is evicted first.
+            /// </summary>
             public LinkedList<ModificationEntry> ModifiedLog { get; } = [];
+
+            /// <summary>
+            /// The entries of <see cref="ModifiedLog"/> in the order they are read.
+            /// </summary>
+            public ModificationIndex ModifiedIndex { get; } = new();
 
             public Dictionary<HistoricalValueKey, int> PriorValueCounts { get; } =
                 new(HistoricalValueKeyComparer.Instance);
