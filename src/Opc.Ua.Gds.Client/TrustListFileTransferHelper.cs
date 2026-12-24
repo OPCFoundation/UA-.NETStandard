@@ -229,7 +229,8 @@ namespace Opc.Ua.Gds.Client
                 return await trustListClient.CloseAndUpdateAsync(fileHandle, ct)
                     .ConfigureAwait(false);
             }
-            catch (Exception transferError) when (FileTypeStreamExtensions.NeedsClose(committing, transferError))
+            catch (Exception transferError) when (
+                FileTypeStreamExtensions.ShouldCloseAfterFailure(committing, transferError))
             {
                 await CloseAfterFailureAsync(trustListClient, fileHandle, transferError).ConfigureAwait(false);
                 throw;

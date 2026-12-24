@@ -4,6 +4,7 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.Client.TestFramework;
 
@@ -57,6 +58,28 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
                 Throws.TypeOf<ServiceResultException>()
                     .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported));
             Assert.That(value.GetExtensionObjectMatrix().Span[1].TryGetAsBinary(out _), Is.True);
+            session.Channel.Setup(c => c.SendRequestAsync(It.IsAny<ReadRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ReadResponse { Results = [new DataValue(value)] });
+            MatrixOf<ExtensionObject> received = await session.ReadValueAsync<MatrixOf<ExtensionObject>>(
+                new NodeId(1234)).ConfigureAwait(false);
+            Assert.That(received.Dimensions, Is.EqualTo(matrix.Dimensions));
+            Assert.That(received.Span[1].TryGetAsBinary(out _), Is.True);
+        }
+
+        [Test]
+        public async Task InspectionKeepsCallerOwnedStructureReferencesAsync()
+        {
+            await using SessionMock session = SessionMock.Create();
+            session.SetConnected();
+            await using var owner = new ComplexTypeCoordinator(session, s_explicit, TimeProvider.System);
+            ArrayOf<ExtensionObject> fields = [new ExtensionObject(new BuildInfo { ProductName = "original" })];
+            var node = new VariableNode { Value = Variant.From(fields) };
+            ArrayOf<ExtensionObject> original = node.Value.GetExtensionObjectArray();
+            Assert.That(original[0].TryGetValue(out BuildInfo? before), Is.True);
+            var walker = new ComplexValueWalker(owner, relay: true);
+            walker.Walk(node);
+            Assert.That(node.Value.GetExtensionObjectArray()[0].TryGetValue(out BuildInfo? after), Is.True);
+            Assert.That(after, Is.SameAs(before));
         }
 
         [Test]

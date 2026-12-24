@@ -40,6 +40,7 @@ namespace Opc.Ua.Di.Tests
         }
 
         [TestCase("GenerateFileForWrite")]
+        [TestCase("Open")]
         [TestCase("Write")]
         [TestCase("Close")]
         [TestCase("CloseAndCommit")]
@@ -136,6 +137,8 @@ namespace Opc.Ua.Di.Tests
                 var namespaces = new NamespaceTable();
                 namespaces.GetIndexOrAppend(Namespaces.OpcUaDi);
                 Session.SetupGet(value => value.NamespaceUris).Returns(namespaces);
+                Session.SetupGet(value => value.MessageContext)
+                    .Returns(ServiceMessageContext.Create(DefaultTelemetry.Create(static _ => { })));
                 Session.Setup(
                     value => value.TranslateBrowsePathsToNodeIdsAsync(
                         It.IsAny<RequestHeader?>(),

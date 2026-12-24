@@ -6,6 +6,7 @@ using System.Buffers;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using Opc.Ua.Client;
 
 namespace Opc.Ua.WotCon.Client
 {
@@ -60,7 +61,7 @@ namespace Opc.Ua.WotCon.Client
             {
                 throw new ArgumentOutOfRangeException(nameof(chunkSize), "Chunk size must be positive.");
             }
-            uint handle = await file.OpenAsync(mode, ct).ConfigureAwait(false);
+            uint handle = await file.OpenOwnedAsync(mode, ct).ConfigureAwait(false);
             try
             {
                 int offset = 0;
@@ -72,10 +73,12 @@ namespace Opc.Ua.WotCon.Client
                     offset += take;
                 }
             }
-            finally
+            catch
             {
-                await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
+                await file.CloseAfterFailureAsync(handle).ConfigureAwait(false);
+                throw;
             }
+            await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -125,7 +128,7 @@ namespace Opc.Ua.WotCon.Client
             {
                 throw new ArgumentOutOfRangeException(nameof(chunkSize), "Chunk size must be positive.");
             }
-            uint handle = await file.OpenAsync(mode, ct).ConfigureAwait(false);
+            uint handle = await file.OpenOwnedAsync(mode, ct).ConfigureAwait(false);
             try
             {
                 await CopyStreamInChunksAsync(
@@ -134,10 +137,12 @@ namespace Opc.Ua.WotCon.Client
                     (chunk, token) => file.WriteAsync(handle, ByteString.From(chunk), token),
                     ct).ConfigureAwait(false);
             }
-            finally
+            catch
             {
-                await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
+                await file.CloseAfterFailureAsync(handle).ConfigureAwait(false);
+                throw;
             }
+            await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -165,10 +170,10 @@ namespace Opc.Ua.WotCon.Client
                 throw new ArgumentOutOfRangeException(nameof(chunkSize), "Chunk size must be positive.");
             }
             const byte readMode = 1;
-            uint handle = await file.OpenAsync(readMode, ct).ConfigureAwait(false);
+            uint handle = await file.OpenOwnedAsync(readMode, ct).ConfigureAwait(false);
+            using MemoryStream buffer = new();
             try
             {
-                using MemoryStream buffer = new();
                 while (true)
                 {
                     ByteString chunk = await file.ReadAsync(handle, chunkSize, ct).ConfigureAwait(false);
@@ -179,12 +184,14 @@ namespace Opc.Ua.WotCon.Client
                     byte[] copy = chunk.Span.ToArray();
                     buffer.Write(copy, 0, copy.Length);
                 }
-                return buffer.ToArray();
             }
-            finally
+            catch
             {
-                await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
+                await file.CloseAfterFailureAsync(handle).ConfigureAwait(false);
+                throw;
             }
+            await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
+            return buffer.ToArray();
         }
 
         /// <summary>
@@ -229,7 +236,7 @@ namespace Opc.Ua.WotCon.Client
                 throw new ArgumentOutOfRangeException(nameof(chunkSize), "Chunk size must be positive.");
             }
             const byte readMode = 1;
-            uint handle = await file.OpenAsync(readMode, ct).ConfigureAwait(false);
+            uint handle = await file.OpenOwnedAsync(readMode, ct).ConfigureAwait(false);
             try
             {
                 await CopyChunksToStreamAsync(
@@ -246,10 +253,12 @@ namespace Opc.Ua.WotCon.Client
                     },
                     ct).ConfigureAwait(false);
             }
-            finally
+            catch
             {
-                await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
+                await file.CloseAfterFailureAsync(handle).ConfigureAwait(false);
+                throw;
             }
+            await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
         }
 
         /// <summary>

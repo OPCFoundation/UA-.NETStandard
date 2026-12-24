@@ -56,10 +56,12 @@ namespace Opc.Ua.WotCon.Client
             {
                 throw new IOException("The source exceeds the configured transfer limit.");
             }
-            uint handle = await file.OpenAsync(WriteEraseMode, ct).ConfigureAwait(false);
+            uint handle = await file.OpenOwnedAsync(WriteEraseMode, ct).ConfigureAwait(false);
+            bool committing = false;
             try
             {
                 long total = await file.WriteStreamAsync(handle, source, maxBytes, chunkSize, ct).ConfigureAwait(false);
+                committing = true;
                 CallMethodResult commit = await file.CallWithResultAsync(
                     MethodIds.WoTAssetFileType_CloseAndUpdate, [Variant.From(handle)], ct).ConfigureAwait(false);
                 if (StatusCode.IsBad(commit.StatusCode))
@@ -68,7 +70,7 @@ namespace Opc.Ua.WotCon.Client
                 }
                 return (total, commit.StatusCode);
             }
-            catch (Exception)
+            catch (Exception ex) when (FileTypeStreamExtensions.ShouldCloseAfterFailure(committing, ex))
             {
                 await file.CloseAfterFailureAsync(handle).ConfigureAwait(false);
                 throw;
@@ -105,7 +107,8 @@ namespace Opc.Ua.WotCon.Client
             {
                 throw new ArgumentOutOfRangeException(nameof(chunkSize), "Chunk size must be positive.");
             }
-            uint handle = await file.OpenAsync(WriteEraseMode, ct).ConfigureAwait(false);
+            uint handle = await file.OpenOwnedAsync(WriteEraseMode, ct).ConfigureAwait(false);
+            bool committing = false;
             try
             {
                 int offset = 0;
@@ -117,18 +120,12 @@ namespace Opc.Ua.WotCon.Client
                     await file.WriteAsync(handle, chunk, ct).ConfigureAwait(false);
                     offset += take;
                 }
+                committing = true;
                 await file.CloseAndUpdateAsync(handle, ct).ConfigureAwait(false);
             }
-            catch
+            catch (Exception ex) when (FileTypeStreamExtensions.ShouldCloseAfterFailure(committing, ex))
             {
-                try
-                {
-                    await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
-                }
-                catch
-                {
-                    // Best-effort cleanup.
-                }
+                await file.CloseAfterFailureAsync(handle).ConfigureAwait(false);
                 throw;
             }
         }
@@ -177,25 +174,20 @@ namespace Opc.Ua.WotCon.Client
             {
                 throw new ArgumentOutOfRangeException(nameof(chunkSize), "Chunk size must be positive.");
             }
-            uint handle = await file.OpenAsync(WriteEraseMode, ct).ConfigureAwait(false);
+            uint handle = await file.OpenOwnedAsync(WriteEraseMode, ct).ConfigureAwait(false);
+            bool committing = false;
             try
             {
                 await thingDescriptionJson.CopyStreamInChunksAsync(
                     chunkSize,
                     (chunk, token) => file.WriteAsync(handle, ByteString.From(chunk), token),
                     ct).ConfigureAwait(false);
+                committing = true;
                 await file.CloseAndUpdateAsync(handle, ct).ConfigureAwait(false);
             }
-            catch
+            catch (Exception ex) when (FileTypeStreamExtensions.ShouldCloseAfterFailure(committing, ex))
             {
-                try
-                {
-                    await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
-                }
-                catch
-                {
-                    // Best-effort cleanup.
-                }
+                await file.CloseAfterFailureAsync(handle).ConfigureAwait(false);
                 throw;
             }
         }

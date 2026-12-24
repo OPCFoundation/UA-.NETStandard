@@ -36,12 +36,30 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
-        /// Closes an issued handle that the caller cannot receive after a local conversion failure.
+        /// Opens a handle and closes it on the issuing session if local delivery fails before it can be returned.
         /// </summary>
-        internal static async ValueTask<uint> OpenOwnedAsync(
-            this FileTypeClient file, byte mode, CancellationToken ct,
-            NodeId openId = default, NodeId closeId = default)
+        public static ValueTask<uint> OpenOwnedAsync(
+            this FileTypeClient file, byte mode, CancellationToken ct = default)
         {
+            return file.OpenOwnedAsync(mode, default, default, ct);
+        }
+
+        /// <summary>
+        /// Uses the specified Open and Close instance methods, or the generated proxy for null identifiers.
+        /// A successfully returned handle belongs to the caller.
+        /// </summary>
+        public static async ValueTask<uint> OpenOwnedAsync(
+            this FileTypeClient file, byte mode, NodeId openId, NodeId closeId, CancellationToken ct = default)
+        {
+            if (file is null)
+            {
+                throw new ArgumentNullException(nameof(file));
+            }
+            if (openId.IsNull != closeId.IsNull)
+            {
+                throw new ArgumentException("Specify both Open and Close method identifiers or neither.",
+                    nameof(closeId));
+            }
             try
             {
                 if (openId.IsNull)
@@ -222,7 +240,7 @@ namespace Opc.Ua.Client
                 }
                 return (total, result);
             }
-            catch (Exception ex) when (NeedsClose(closing, ex))
+            catch (Exception ex) when (ShouldCloseAfterFailure(closing, ex))
             {
                 await file.CloseAfterFailureAsync(handle).ConfigureAwait(false);
                 throw;
@@ -287,7 +305,7 @@ namespace Opc.Ua.Client
                 await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
                 return total;
             }
-            catch (Exception ex) when (NeedsClose(closing, ex))
+            catch (Exception ex) when (ShouldCloseAfterFailure(closing, ex))
             {
                 await file.CloseAfterFailureAsync(handle).ConfigureAwait(false);
                 throw;
@@ -297,8 +315,12 @@ namespace Opc.Ua.Client
         /// <summary>
         /// A received non-Bad terminal result is not a reason to issue a second Close.
         /// </summary>
-        internal static bool NeedsClose(bool closing, Exception error)
+        public static bool ShouldCloseAfterFailure(bool closing, Exception error)
         {
+            if (error is null)
+            {
+                throw new ArgumentNullException(nameof(error));
+            }
             return !closing || error is not ComplexTypeDeliveryException delivery || !delivery.TryGetCallResult(out _);
         }
 

@@ -339,7 +339,7 @@ namespace Opc.Ua.AI.Client
                 throw new ServiceResultException(StatusCodes.BadMethodInvalid);
             }
             var proxy = new FileTypeClient(Session, file, Telemetry);
-            uint handle = await proxy.OpenOwnedAsync(mode, ct, open, close).ConfigureAwait(false);
+            uint handle = await proxy.OpenOwnedAsync(mode, open, close, ct).ConfigureAwait(false);
             return (proxy, handle, close);
         }
 

@@ -614,16 +614,16 @@ reuse a session. CPU is process time; bytes are managed allocations, not retaine
 
 | Delivery | Fresh CPU (ms) | Fresh bytes | Warm CPU (us) | Warm bytes |
 |---|---:|---:|---:|---:|
-| Full on master | 16.08 | 3,976,806 | 63.29 | 1,904 |
-| Full with this change | 15.69 | 3,974,005 | 62.64 | 1,912 |
-| Materialized | 7.57 | 691,779 | 73.17 | 4,783 |
-| Explicit, receive without resolving | 5.67 | 281,886 | 67.75 | 2,192 |
-| Explicit, resolve every read | 7.19 | 686,524 | 69.36 | 4,807 |
+| Full on master | 14.68 | 3,972,499 | 66.73 | 1,904 |
+| Full with this change | 14.89 | 3,988,714 | 65.66 | 1,912 |
+| Materialized | 7.63 | 692,005 | 69.84 | 4,670 |
+| Explicit, receive without resolving | 5.34 | 281,684 | 65.44 | 2,192 |
+| Explicit, resolve every read | 7.32 | 692,152 | 70.92 | 4,695 |
 
 Materialized allocated 83% less on the first cycle, but about 2.5 times as much per warm read as
-full loading. For this one value the allocation advantage disappears after roughly 1,140 more typed
+full loading. For this one value the allocation advantage disappears after roughly 1,190 more typed
 reads. Receiving the encoded payload without resolving it cut first-cycle allocations by 93% relative
-to full loading. The median warm working set was 86-90 MiB across modes, so the allocation
+to full loading. The median warm working set was 87-91 MiB across modes, so the allocation
 reduction did not translate into a comparable reduction in resident memory. Timing varied between
 rounds. Use the workload and your expected session lifetime to decide which mode to deploy.
 

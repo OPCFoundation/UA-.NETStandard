@@ -369,6 +369,13 @@ most 64 generation-state reads.
 
 ## Generation-bound transfers
 
+For low-level companion clients, `file.OpenOwnedAsync(mode, ct)` closes an issued handle if
+[local value delivery](ComplexTypes.md#lazy-complex-types-in-the-client) fails before the caller
+receives it. When the server requires instance method identifiers, pass the matching Open and
+Close identifiers together. The caller owns any successfully returned handle. If a transfer
+fails, `FileTypeStreamExtensions.ShouldCloseAfterFailure(closing, error)` distinguishes a failed
+transfer from a received non-Bad terminal result. Do not retry Close or commit after that result.
+
 Use [`SessionRequestContext`](Sessions.md#generation-bound-client-requests) when
 retaining a remote file handle across calls. If the owning managed session
 recovers, the transfer fails rather than sending the old handle to its

@@ -133,6 +133,20 @@ namespace Opc.Ua.Core.Tests.Stack.Client
         }
 
         [Test]
+        public async Task TypedMethodCallPreservesArgumentCardinalityAsync()
+        {
+            Mock<ISessionClient> session = CreateSession();
+            session.Setup(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(CreateCallResponse(StatusCodes.Good, []));
+            var client = new TestObjectTypeClient(session.Object, new NodeId(1000), NUnitTelemetryContext.Create());
+            ArrayOf<Variant> arguments = [Variant.From(4), Variant.From("next")];
+            await client.CallTypedAsync(arguments).ConfigureAwait(false);
+            session.Verify(s => s.CallAsync(null,
+                It.Is<ArrayOf<CallMethodRequest>>(r => r[0].InputArguments.Equals(arguments)),
+                It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [Test]
         public async Task CallMethodAsyncReturnsOutputArguments()
         {
             Mock<ISessionClient> session = CreateSession();
@@ -372,6 +386,12 @@ namespace Opc.Ua.Core.Tests.Stack.Client
                 params Variant[] args)
             {
                 return CallMethodAsync(methodId, ct, args);
+            }
+
+            public ValueTask<ArrayOf<Variant>> CallTypedAsync(ArrayOf<Variant> args)
+            {
+                return CallMethodAsync(EnsureTypedOutputsSupported(), new NodeId(2000), "urn:test", "Method",
+                    CancellationToken.None, args);
             }
 
             public ValueTask<(StatusCode CallStatus, ArrayOf<Variant> OutputArguments)> CallWithStatusAsync(

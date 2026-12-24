@@ -84,8 +84,8 @@ namespace Opc.Ua.Client.Tests.FileSystem
                 }
             };
             ComplexTypeDeliveryException? thrown = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
-                async () => await m_file.OpenOwnedAsync(6, CancellationToken.None,
-                    instance ? open : default, instance ? close : default).ConfigureAwait(false)).ConfigureAwait(false);
+                async () => await m_file.OpenOwnedAsync(6, instance ? open : default, instance ? close : default,
+                    CancellationToken.None).ConfigureAwait(false)).ConfigureAwait(false);
             Assert.That(thrown, Is.SameAs(failure));
             Assert.That(m_calls, Has.Count.EqualTo(2));
             Assert.That(m_calls[1].Request.MethodId, Is.EqualTo(close));

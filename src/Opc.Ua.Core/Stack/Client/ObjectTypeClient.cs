@@ -110,7 +110,7 @@ namespace Opc.Ua
             CancellationToken ct,
             params Variant[] args)
         {
-            CallResponse response = await CallOnceAsync(Session, methodId, ct, args)
+            CallResponse response = await CallOnceAsync(Session, methodId, args, ct)
                 .ConfigureAwait(false);
             return ThrowOrGetOutputArguments(response);
         }
@@ -167,7 +167,7 @@ namespace Opc.Ua
             string methodNamespaceUri,
             string methodBrowseName,
             CancellationToken ct,
-            params Variant[] args)
+            params ArrayOf<Variant> args)
         {
             (_, ArrayOf<Variant> outputArguments) = await CallMethodWithStatusAsync(
                 session, methodId, methodNamespaceUri, methodBrowseName, ct, args).ConfigureAwait(false);
@@ -210,7 +210,7 @@ namespace Opc.Ua
             string methodNamespaceUri,
             string methodBrowseName,
             CancellationToken ct,
-            params Variant[] args)
+            params ArrayOf<Variant> args)
         {
             if (session == null)
             {
@@ -227,7 +227,7 @@ namespace Opc.Ua
                 callMethodId = methodId;
             }
 
-            CallResponse response = await CallOnceAsync(session, callMethodId, ct, args)
+            CallResponse response = await CallOnceAsync(session, callMethodId, args, ct)
                 .ConfigureAwait(false);
 
             // Interoperability fallback: a conformant server accepts the
@@ -249,7 +249,7 @@ namespace Opc.Ua
                     {
                         m_instanceMethodIdCache[methodId] = instanceMethodId;
                     }
-                    response = await CallOnceAsync(session, instanceMethodId, ct, args)
+                    response = await CallOnceAsync(session, instanceMethodId, args, ct)
                         .ConfigureAwait(false);
                 }
             }
@@ -353,8 +353,8 @@ namespace Opc.Ua
         private async ValueTask<CallResponse> CallOnceAsync(
             ISessionClient session,
             NodeId methodId,
-            CancellationToken ct,
-            params Variant[] args)
+            ArrayOf<Variant> args,
+            CancellationToken ct)
         {
             var request = new CallMethodRequest
             {

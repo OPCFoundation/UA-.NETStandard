@@ -110,10 +110,10 @@ namespace Opc.Ua.XRegistry.Client
                 throw new ArgumentOutOfRangeException(nameof(chunkSize));
             }
 
-            uint fileHandle = await resource.OpenAsync(kReadMode, ct).ConfigureAwait(false);
+            using var document = new MemoryStream();
+            uint fileHandle = await resource.OpenOwnedAsync(kReadMode, ct).ConfigureAwait(false);
             try
             {
-                using var document = new MemoryStream();
                 while (true)
                 {
                     ByteString chunk = await resource.ReadAsync(fileHandle, chunkSize, ct)
@@ -129,12 +129,14 @@ namespace Opc.Ua.XRegistry.Client
                     document.Write(chunk.Span);
 #endif
                 }
-                return ByteString.From(document.ToArray());
             }
-            finally
+            catch
             {
-                await resource.CloseAsync(fileHandle, CancellationToken.None).ConfigureAwait(false);
+                await resource.CloseAfterFailureAsync(fileHandle).ConfigureAwait(false);
+                throw;
             }
+            await resource.CloseAsync(fileHandle, CancellationToken.None).ConfigureAwait(false);
+            return ByteString.From(document.ToArray());
         }
 
         /// <summary>

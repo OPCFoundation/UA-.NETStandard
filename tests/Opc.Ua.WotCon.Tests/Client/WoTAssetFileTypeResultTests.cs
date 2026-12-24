@@ -9,6 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Client;
 using Opc.Ua.Tests;
 using Opc.Ua.WotCon.Client;
 
@@ -58,6 +59,32 @@ namespace Opc.Ua.WotCon.Tests.Client
                     });
                 });
             m_file = new WoTAssetFileTypeClient(m_session.Object, new NodeId("td-file", 1), telemetry);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task LocalHeaderFailureReleasesOnlyAnUnreturnedOpenAsync(bool opening)
+        {
+            var failure = new ComplexTypeDeliveryException(
+                new CallResponse { Results = [new CallMethodResult
+                {
+                    OutputArguments = opening ? [Variant.From(kHandle)] : []
+                }] },
+                ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError));
+            m_beforeCall = (request, _) =>
+            {
+                if (request.MethodId == (opening ? Ua.MethodIds.FileType_Open : m_commitId))
+                {
+                    throw failure;
+                }
+            };
+            using var source = new MemoryStream();
+            ComplexTypeDeliveryException? thrown = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                async () => await m_file.UploadAndUpdateWithResultAsync(source, 5).ConfigureAwait(false))
+                .ConfigureAwait(false);
+            Assert.That(thrown, Is.SameAs(failure));
+            Assert.That(m_calls.Select(c => c.Request.MethodId),
+                Is.EqualTo(new[] { Ua.MethodIds.FileType_Open, opening ? Ua.MethodIds.FileType_Close : m_commitId }));
         }
 
         [TestCaseSource(nameof(s_goodStatuses))]

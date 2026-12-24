@@ -162,41 +162,49 @@ namespace Opc.Ua.Client
             {
                 if (value.TryGetValue(out ExtensionObject scalar))
                 {
-                    return Variant.From(VisitExtensionObject("Body", scalar));
+                    ExtensionObject visited = VisitExtensionObject("Body", scalar);
+                    return InspectOnly ? value : Variant.From(visited);
                 }
                 if (value.TryGetValue(out ArrayOf<ExtensionObject> bodies) && !bodies.IsNull)
                 {
-                    return Variant.From(EncodeableTraversal.VisitArray(this, "Body", bodies,
-                        static (visitor, name, item) => visitor.VisitExtensionObject(name, item)));
+                    ArrayOf<ExtensionObject> visited = EncodeableTraversal.VisitArray(this, "Body", bodies,
+                        static (visitor, name, item) => visitor.VisitExtensionObject(name, item));
+                    return InspectOnly ? value : Variant.From(visited);
                 }
                 if (value.TryGetValue(out MatrixOf<ExtensionObject> matrix) && !matrix.IsNull)
                 {
-                    return Variant.From(EncodeableTraversal.VisitMatrix(this, "Body", matrix,
-                        static (visitor, name, item) => visitor.VisitExtensionObject(name, item)));
+                    MatrixOf<ExtensionObject> visited = EncodeableTraversal.VisitMatrix(this, "Body", matrix,
+                        static (visitor, name, item) => visitor.VisitExtensionObject(name, item));
+                    return InspectOnly ? value : Variant.From(visited);
                 }
                 if (value.TryGetValue(out DataValue data))
                 {
-                    return Variant.From(VisitDataValue("Value", data));
+                    DataValue visited = VisitDataValue("Value", data);
+                    return InspectOnly ? value : Variant.From(visited);
                 }
                 if (value.TryGetValue(out ArrayOf<DataValue> values) && !values.IsNull)
                 {
-                    return Variant.From(EncodeableTraversal.VisitArray(this, "Value", values,
-                        static (visitor, name, item) => visitor.VisitDataValue(name, item)));
+                    ArrayOf<DataValue> visited = EncodeableTraversal.VisitArray(this, "Value", values,
+                        static (visitor, name, item) => visitor.VisitDataValue(name, item));
+                    return InspectOnly ? value : Variant.From(visited);
                 }
                 if (value.TryGetValue(out MatrixOf<DataValue> dataMatrix) && !dataMatrix.IsNull)
                 {
-                    return Variant.From(EncodeableTraversal.VisitMatrix(this, "Value", dataMatrix,
-                        static (visitor, name, item) => visitor.VisitDataValue(name, item)));
+                    MatrixOf<DataValue> visited = EncodeableTraversal.VisitMatrix(this, "Value", dataMatrix,
+                        static (visitor, name, item) => visitor.VisitDataValue(name, item));
+                    return InspectOnly ? value : Variant.From(visited);
                 }
                 if (value.TryGetValue(out ArrayOf<Variant> variants) && !variants.IsNull)
                 {
-                    return Variant.From(EncodeableTraversal.VisitArray(this, "Value", variants,
-                        static (visitor, name, item) => visitor.VisitVariant(name, item)));
+                    ArrayOf<Variant> visited = EncodeableTraversal.VisitArray(this, "Value", variants,
+                        static (visitor, name, item) => visitor.VisitVariant(name, item));
+                    return InspectOnly ? value : Variant.From(visited);
                 }
                 if (value.TryGetValue(out MatrixOf<Variant> variantMatrix) && !variantMatrix.IsNull)
                 {
-                    return Variant.From(EncodeableTraversal.VisitMatrix(this, "Value", variantMatrix,
-                        static (visitor, name, item) => visitor.VisitVariant(name, item)));
+                    MatrixOf<Variant> visited = EncodeableTraversal.VisitMatrix(this, "Value", variantMatrix,
+                        static (visitor, name, item) => visitor.VisitVariant(name, item));
+                    return InspectOnly ? value : Variant.From(visited);
                 }
                 return value;
             }
