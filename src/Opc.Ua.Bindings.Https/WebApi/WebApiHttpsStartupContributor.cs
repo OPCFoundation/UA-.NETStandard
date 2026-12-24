@@ -9,6 +9,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Security;
 using System.Net.WebSockets;
+using System.Runtime.ExceptionServices;
 using System.Security.Authentication;
 using System.Security.Claims;
 using System.Security.Cryptography.X509Certificates;
@@ -449,13 +450,20 @@ namespace Opc.Ua.Bindings.WebApi
             // Authenticate in a fresh DI scope and HttpContext so a result cached
             // earlier by UseAuthentication() on the request's scoped
             // IAuthenticationHandlerProvider cannot mask or override accessToken.
-            AsyncServiceScope scope = context.RequestServices.CreateAsyncScope();
+            var scopes = new Stack<AsyncServiceScope>();
+            IServiceProvider CreateScope()
+            {
+                AsyncServiceScope scope = context.RequestServices.CreateAsyncScope();
+                scopes.Push(scope);
+                return scope.ServiceProvider;
+            }
+
             bool requestOwnsScope = false;
             WssValidationResponses? responses = null;
             IDisposable? ambient = null;
             try
             {
-                IServiceProvider services = scope.ServiceProvider;
+                IServiceProvider services = CreateScope();
                 DefaultHttpContext baseline = CreateIsolatedTokenContext(context, services);
                 baseline.Request.Headers.Authorization = bearerAuthorization;
                 if (context.Features.Get<WssRequestItemsSnapshot>() is { } snapshot)
@@ -463,8 +471,8 @@ namespace Opc.Ua.Bindings.WebApi
                     baseline.Items = new Dictionary<object, object?>(snapshot.Items);
                 }
                 DefaultHttpContext CreateAttempt() =>
-                    CreateIsolatedTokenContext(baseline, services, context.Response);
-                DefaultHttpContext tokenContext = CreateAttempt();
+                    CreateIsolatedTokenContext(baseline, CreateScope(), context.Response);
+                DefaultHttpContext tokenContext = CreateIsolatedTokenContext(baseline, services, context.Response);
                 tokenContext.Items = new Dictionary<object, object?>(baseline.Items);
                 var validationResponses = new WssValidationResponses(tokenContext);
                 responses = validationResponses;
@@ -496,7 +504,7 @@ namespace Opc.Ua.Bindings.WebApi
                 {
                     // Register before any real denial callbacks so their scoped services are still alive.
                     context.Response.OnCompleted(() =>
-                        CompleteWssValidationAsync(validationResponses, scope, EnterIsolation));
+                        CompleteWssValidationAsync(validationResponses, scopes, EnterIsolation));
                     requestOwnsScope = true;
                 }
 
@@ -534,7 +542,7 @@ namespace Opc.Ua.Bindings.WebApi
                 {
                     if (!requestOwnsScope)
                     {
-                        await CompleteWssValidationAsync(responses, scope).ConfigureAwait(false);
+                        await CompleteWssValidationAsync(responses, scopes).ConfigureAwait(false);
                     }
                 }
                 finally
@@ -546,7 +554,7 @@ namespace Opc.Ua.Bindings.WebApi
 
         private static async Task CompleteWssValidationAsync(
             WssValidationResponses? responses,
-            AsyncServiceScope scope,
+            Stack<AsyncServiceScope> scopes,
             Func<IDisposable>? enterIsolation = null)
         {
             IDisposable? ambient = null;
@@ -562,7 +570,26 @@ namespace Opc.Ua.Bindings.WebApi
             {
                 using (ambient)
                 {
-                    await scope.DisposeAsync().ConfigureAwait(false);
+                    List<Exception>? errors = null;
+                    while (scopes.TryPop(out AsyncServiceScope scope))
+                    {
+                        try
+                        {
+                            await scope.DisposeAsync().ConfigureAwait(false);
+                        }
+                        catch (Exception ex)
+                        {
+                            (errors ??= []).Add(ex);
+                        }
+                    }
+                    if (errors is { Count: 1 })
+                    {
+                        ExceptionDispatchInfo.Throw(errors[0]);
+                    }
+                    if (errors != null)
+                    {
+                        throw new AggregateException("WSS validation scope disposal failed.", errors);
+                    }
                 }
             }
         }
@@ -918,8 +945,12 @@ namespace Opc.Ua.Bindings.WebApi
                 // Only the active service dispatch needs the underlying handler. Direct callers
                 // must use the same verified results or isolated authentication path as the service.
                 WssBearerValidationTracker? tracker = context.Features.Get<WssBearerValidationTracker>();
+                if (tracker is { IsAuthenticating: true } && tracker.TakeHandlerDispatch(authenticationScheme))
+                {
+                    return tracker.GetAttemptHandlerAsync(inner, authenticationScheme);
+                }
                 if (context.Features.Get<WssAuthenticationResults>() != null ||
-                    (tracker is { IsAuthenticating: true } && !tracker.TakeHandlerDispatch(authenticationScheme)) ||
+                    tracker is { IsAuthenticating: true } ||
                     (tracker == null && WssValidationResponses.ShouldDiscardHeaderResponse(context)))
                 {
                     return GetBoundHandlerAsync(context, authenticationScheme);
@@ -966,13 +997,21 @@ namespace Opc.Ua.Bindings.WebApi
                 await handler.ForbidAsync(properties).ConfigureAwait(false);
             }
 
-            private async Task<IAuthenticationHandler> GetHandlerAsync() =>
-                await inner.GetHandlerAsync(request, scheme).ConfigureAwait(false) ??
+            private async Task<IAuthenticationHandler> GetHandlerAsync()
+            {
+                // Challenge the attempted handler, not a fresh one that could re-authenticate
+                // and run credential callbacks against the real denial response.
+                return request.Features.Get<WssBearerValidationTracker>()?.GetAttemptHandler(scheme) ??
+                    await inner.GetHandlerAsync(request, scheme).ConfigureAwait(false) ??
                     throw new InvalidOperationException("The WSS authentication handler is not registered.");
+            }
         }
 
         private sealed class WssAuthenticationService(IAuthenticationService inner) : IAuthenticationService
         {
+            public Task<AuthenticateResult> AuthenticateAttemptAsync(HttpContext context, string scheme) =>
+                inner.AuthenticateAsync(context, scheme);
+
             public Task<AuthenticateResult> AuthenticateAsync(HttpContext context, string? scheme)
             {
                 if (context.Features.Get<WssAuthenticationResults>() is { } results)
@@ -981,7 +1020,7 @@ namespace Opc.Ua.Bindings.WebApi
                 }
                 if (context.Features.Get<WssBearerValidationTracker>() is { IsAuthenticating: true } tracker)
                 {
-                    return tracker.AuthenticatePathAsync(inner, scheme);
+                    return tracker.AuthenticatePathAsync(scheme);
                 }
                 WssRequestItemsSnapshot.MarkAuthenticationAttempt(context);
                 return WssValidationResponses.ShouldDiscardHeaderResponse(context)
@@ -1137,11 +1176,26 @@ namespace Opc.Ua.Bindings.WebApi
             private readonly HashSet<string> m_activeSchemes = new(StringComparer.Ordinal);
             private readonly HashSet<string> m_activePaths = new(StringComparer.Ordinal);
             private readonly Dictionary<string, VerifiedWssAuthentication?> m_attempts = new(StringComparer.Ordinal);
+            private readonly Dictionary<string, IAuthenticationHandler> m_handlers = new(StringComparer.Ordinal);
             private string? m_pendingHandler;
             private bool m_observedJwtHandler;
             private DateTimeOffset? m_validatedJwtExpiry;
 
             public bool IsAuthenticating { get; private set; }
+
+            public async Task<IAuthenticationHandler?> GetAttemptHandlerAsync(
+                IAuthenticationHandlerProvider provider, string scheme)
+            {
+                IAuthenticationHandler? handler = await provider.GetHandlerAsync(tokenContext, scheme)
+                    .ConfigureAwait(false);
+                if (handler != null)
+                {
+                    m_handlers[scheme] = handler;
+                }
+                return handler;
+            }
+
+            public IAuthenticationHandler? GetAttemptHandler(string scheme) => m_handlers.GetValueOrDefault(scheme);
 
             public bool TakeHandlerDispatch(string scheme)
             {
@@ -1227,9 +1281,7 @@ namespace Opc.Ua.Bindings.WebApi
                 }
             }
 
-            public async Task<AuthenticateResult> AuthenticatePathAsync(
-                IAuthenticationService authentication,
-                string? scheme)
+            public async Task<AuthenticateResult> AuthenticatePathAsync(string? scheme)
             {
                 if (scheme == null)
                 {
@@ -1263,8 +1315,7 @@ namespace Opc.Ua.Bindings.WebApi
                     attempt.Features.Set(this);
                     SelectFeatures(attempt.Features);
                     BeginResponse();
-                    return await CompleteAuthenticationPathAsync(authentication, tokenContext, scheme)
-                        .ConfigureAwait(false);
+                    return await CompleteAuthenticationPathAsync(tokenContext, scheme).ConfigureAwait(false);
                 }
                 finally
                 {
@@ -1284,21 +1335,29 @@ namespace Opc.Ua.Bindings.WebApi
             }
 
             private async Task<AuthenticateResult> CompleteAuthenticationPathAsync(
-                IAuthenticationService authentication,
                 HttpContext context,
                 string scheme)
             {
-                AuthenticateResult result = await authentication.AuthenticateAsync(context, scheme)
+                // Resolve handlers and transformations from this attempt, never the caller's
+                // or the authorization scope. Only verified ticket and item changes cross back.
+                if (context.RequestServices.GetRequiredService<IAuthenticationService>()
+                    is not WssAuthenticationService authentication)
+                {
+                    throw new InvalidOperationException("The WSS authentication service is not configured.");
+                }
+                AuthenticateResult result = await authentication.AuthenticateAttemptAsync(context, scheme)
                     .ConfigureAwait(false);
                 VerifiedWssAuthentication? verified = null;
                 if (result.Succeeded && result.Ticket is { } ticket)
                 {
                     AuthenticationProperties properties = ticket.Properties;
                     JwtProof? proof = properties.GetParameter<JwtProof>(m_proofKey);
-                    // Require proof for JWT paths, including cached results. Other handlers attest with access_token.
+                    // Cookies and other tickets can carry saved tokens that were not validated on this request.
                     if (proof != null || (!m_observedJwtHandler &&
+                        GetAttemptHandler(scheme) is IWssBearerTokenHandler handler &&
                         string.Equals(
-                            properties.GetTokenValue("access_token"), expectedToken, StringComparison.Ordinal)))
+                            properties.GetTokenValue("access_token"), expectedToken, StringComparison.Ordinal) &&
+                        handler.HasValidatedToken(expectedToken)))
                     {
                         VerifiedWssAuthentication? forwarded = proof?.Scheme is { } target
                             ? m_attempts.GetValueOrDefault(target)

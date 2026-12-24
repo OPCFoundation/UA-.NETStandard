@@ -252,19 +252,26 @@ Use immutable scalar values, `List<string>`, `string[]`, `byte[]` or
 types rather than sharing mutable objects across authentication paths.
 The listener resolves the policy for the resulting principal and refuses
 the upgrade if scheme selection cannot stabilize. A different credential
-cannot satisfy the policy. Built-in JWT
-handlers verify the exact token even when Bearer forwards to another
-built-in JWT scheme or `JwtBearerOptions.SaveToken` is disabled. A custom
-handler that does not participate in built-in tracking must report the validated token as
-`access_token` in its authentication ticket. Both implicit Bearer and
+cannot satisfy the policy. Built-in JWT handlers verify the exact token
+even when Bearer forwards to another built-in JWT scheme or
+`JwtBearerOptions.SaveToken` is disabled. Both implicit Bearer and
 explicitly named schemes use the configured policy evaluator and
 challenge or forbid handlers (401 or 403 by default).
+
+**Custom bearer handlers** must implement `IWssBearerTokenHandler` and
+report the validated token as `access_token` in the ticket. Register the
+handler on the authentication scheme as usual. `HasValidatedToken` must
+confirm validation of this exact token, including its lifetime, during
+this attempt. A saved access token in a cookie ticket is not evidence of
+validation. Built-in JWT handlers need no changes.
 
 Each authentication path, including nested calls, can inspect its own
 copy of the principal that authenticated the upgrade request. The
 listener's injected `IHttpContextAccessor` exposes
 the isolated request during callbacks; only the sub-protocol token's
-identity is used for authorization. Scoped services published through
+identity is used for authorization. Each attempt has its own DI scope,
+separate from authorization. Pass verified contributions through claims
+or `HttpContext.Items`, not shared scoped state. Scoped services published through
 `HttpContext.Items` on success remain available until the upgrade request
 completes. Each authentication scheme, including a nested query, starts
 with a fresh set of request features. Changes to the path, query, headers,

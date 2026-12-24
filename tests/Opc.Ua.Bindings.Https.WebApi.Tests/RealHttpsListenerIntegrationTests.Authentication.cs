@@ -2225,8 +2225,12 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
         private sealed class SameTokenPolicyHandler(
             IOptionsMonitor<SameTokenPolicyOptions> options,
             ILoggerFactory logger,
-            UrlEncoder encoder) : AuthenticationHandler<SameTokenPolicyOptions>(options, logger, encoder)
+            UrlEncoder encoder) : AuthenticationHandler<SameTokenPolicyOptions>(options, logger, encoder),
+            IWssBearerTokenHandler
         {
+            public bool HasValidatedToken(string accessToken) =>
+                string.Equals(Options.Token, accessToken, StringComparison.Ordinal);
+
             protected override Task<AuthenticateResult> HandleAuthenticateAsync()
             {
                 if (Options.Token is not { } token ||

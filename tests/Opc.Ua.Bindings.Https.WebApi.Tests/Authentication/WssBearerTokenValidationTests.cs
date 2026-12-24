@@ -15,6 +15,7 @@ using System.Text.Encodings.Web;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Policy;
@@ -1507,6 +1508,115 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             Assert.That(request.Items.ContainsKey("grant"), Is.False);
             await request.Features.Get<ValidatedWssBearerToken>()!.PublishHeadersAsync!().ConfigureAwait(false);
             Assert.That(request.Response.Headers.ContainsKey("X-Grant"), Is.False);
+        }
+
+        [Test]
+        public async Task RejectedAuthenticationCannotSeedScopedAuthorizationStateAsync()
+        {
+            const string rejected = "OtherCredential";
+            ScopedPermission? attempted = null;
+            ScopedPermission? verified = null;
+            ScopedPermission? authorized = null;
+            ScopedPermission? completed = null;
+            using ServiceProvider root = BuildServiceProviderWithBearerAuth(
+                new JwtBearerEvents
+                {
+                    OnTokenValidated = context =>
+                    {
+                        verified = context.HttpContext.RequestServices.GetRequiredService<ScopedPermission>();
+                        return Task.CompletedTask;
+                    }
+                },
+                services =>
+                {
+                    services.AddScoped<ScopedPermission>();
+                    services.AddAuthentication().AddScheme<ReportedTokenOptions, ReportingBearerHandler>(
+                        rejected, options =>
+                        {
+                            options.ReportedToken = "unrelated";
+                            options.UpdateItems = request =>
+                            {
+                                attempted = request.RequestServices.GetRequiredService<ScopedPermission>();
+                                attempted.Granted = true;
+                                request.Response.OnCompleted(() =>
+                                {
+                                    completed = request.RequestServices.GetRequiredService<ScopedPermission>();
+                                    return Task.CompletedTask;
+                                });
+                            };
+                        });
+                    services.AddAuthorizationBuilder().SetDefaultPolicy(
+                        new AuthorizationPolicyBuilder(rejected, WebApiAuthSchemes.Bearer)
+                            .RequireAssertion(auth =>
+                            {
+                                var context = (HttpContext)auth.Resource!;
+                                authorized = context.RequestServices.GetRequiredService<ScopedPermission>();
+                                return authorized.Granted;
+                            }).Build());
+                });
+            using IServiceScope scope = root.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
+            HttpContext request = CreateContext(scope.ServiceProvider, token);
+            var response = new WssValidationResponses(request);
+            response.Begin();
+
+            bool accepted = await WebApiHttpsStartupContributor.ValidateWssBearerTokenAsync(request, token)
+                .ConfigureAwait(false);
+
+            await response.CompleteAsync().ConfigureAwait(false);
+            Assert.That(accepted, Is.False);
+            Assert.That(attempted!.Granted, Is.True);
+            Assert.That(completed, Is.SameAs(attempted));
+            Assert.That(verified, Is.Not.Null.And.Not.SameAs(attempted));
+            Assert.That(authorized, Is.Not.Null.And.Not.SameAs(attempted).And.Not.SameAs(verified));
+            Assert.That(authorized!.Granted, Is.False);
+        }
+
+        private sealed class ScopedPermission
+        {
+            public bool Granted { get; set; }
+        }
+
+        [Test]
+        public async Task CookieTicketWithSavedExpiredAccessTokenCannotAuthenticateWssAsync()
+        {
+            const string cookies = "Cookies";
+            const string cookieName = "session";
+            using ServiceProvider root = BuildServiceProviderWithBearerAuth(
+                configureServices: services =>
+                {
+                    services.AddAuthentication().AddCookie(cookies, options =>
+                    {
+                        options.Cookie.Name = cookieName;
+                        options.Events.OnRedirectToLogin = context =>
+                        {
+                            context.Response.StatusCode = (int)HttpStatusCode.Unauthorized;
+                            return Task.CompletedTask;
+                        };
+                    });
+                    services.AddAuthorizationBuilder().SetDefaultPolicy(
+                        new AuthorizationPolicyBuilder(cookies).RequireAuthenticatedUser().Build());
+                });
+            using IServiceScope scope = root.CreateScope();
+            string expired = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member",
+                DateTime.UtcNow.AddMinutes(-1));
+            HttpContext request = CreateContext(scope.ServiceProvider, expired);
+            request.Request.Scheme = "https";
+            request.Request.Host = new HostString("localhost");
+            var properties = new AuthenticationProperties { ExpiresUtc = DateTimeOffset.UtcNow.AddHours(1) };
+            properties.StoreTokens([new AuthenticationToken { Name = "access_token", Value = expired }]);
+            var cookieTicket = new AuthenticationTicket(
+                new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, "cookie-user")], cookies)),
+                properties, cookies);
+            CookieAuthenticationOptions options = scope.ServiceProvider
+                .GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(cookies);
+            request.Request.Headers.Cookie = $"{cookieName}={options.TicketDataFormat.Protect(cookieTicket)}";
+            Assert.That((await request.AuthenticateAsync(cookies).ConfigureAwait(false)).Succeeded, Is.True);
+
+            bool accepted = await WebApiHttpsStartupContributor.ValidateWssBearerTokenAsync(request, expired)
+                .ConfigureAwait(false);
+            Assert.That(accepted, Is.False);
+            Assert.That(request.Features.Get<ValidatedWssBearerToken>(), Is.Null);
         }
 
         [Test]
@@ -3009,8 +3119,12 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
         private sealed class ReportingBearerHandler(
             IOptionsMonitor<ReportedTokenOptions> options,
             ILoggerFactory logger,
-            UrlEncoder encoder) : AuthenticationHandler<ReportedTokenOptions>(options, logger, encoder)
+            UrlEncoder encoder) : AuthenticationHandler<ReportedTokenOptions>(options, logger, encoder),
+            IWssBearerTokenHandler
         {
+            public bool HasValidatedToken(string accessToken) =>
+                string.Equals(Options.ReportedToken, accessToken, StringComparison.Ordinal);
+
             protected override Task<AuthenticateResult> HandleAuthenticateAsync()
             {
                 Context.Items["identity"] = "custom";

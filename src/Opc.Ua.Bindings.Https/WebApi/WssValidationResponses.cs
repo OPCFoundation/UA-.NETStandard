@@ -64,7 +64,7 @@ namespace Opc.Ua.Bindings.WebApi
         /// </summary>
         internal ScratchResponse Begin()
         {
-            var response = new ScratchResponse(this);
+            var response = new ScratchResponse(this, tokenContext.Features.Get<IServiceProvidersFeature>());
             Select(response);
             return response;
         }
@@ -74,6 +74,7 @@ namespace Opc.Ua.Bindings.WebApi
         /// </summary>
         internal void Select(ScratchResponse response)
         {
+            tokenContext.Features.Set(response.Services);
             SelectResponse(tokenContext, response, new StreamResponseBodyFeature(Stream.Null), response);
         }
 
@@ -109,6 +110,7 @@ namespace Opc.Ua.Bindings.WebApi
         /// </summary>
         internal async Task PublishHeadersAsync(HttpResponse response, IEnumerable<ScratchResponse> accepted)
         {
+            using var restore = new ResponseScope(tokenContext);
             var seen = new HashSet<ScratchResponse>();
             var headers = new HeaderDictionary();
             var cookies = new List<Action<HttpResponse>>();
@@ -166,6 +168,7 @@ namespace Opc.Ua.Bindings.WebApi
         /// </summary>
         internal async Task CompleteAsync()
         {
+            using var restore = new ResponseScope(tokenContext);
             List<Exception>? errors = null;
             // Forwarding can return to an earlier response and register more callbacks.
             while (m_completions.TryPop(out var entry))
@@ -210,11 +213,7 @@ namespace Opc.Ua.Bindings.WebApi
                 m_original.Dispose();
                 if (m_discarded.m_completions.Count != 0)
                 {
-                    m_context.Response.OnCompleted(async () =>
-                    {
-                        using var restore = new ResponseScope(m_context);
-                        await m_discarded.CompleteAsync().ConfigureAwait(false);
-                    });
+                    m_context.Response.OnCompleted(m_discarded.CompleteAsync);
                 }
             }
 
@@ -228,8 +227,13 @@ namespace Opc.Ua.Bindings.WebApi
             private readonly IHttpResponseFeature? m_response = context.Features.Get<IHttpResponseFeature>();
             private readonly IHttpResponseBodyFeature? m_body = context.Features.Get<IHttpResponseBodyFeature>();
             private readonly IResponseCookiesFeature? m_cookies = context.Features.Get<IResponseCookiesFeature>();
+            private readonly IServiceProvidersFeature? m_services = context.Features.Get<IServiceProvidersFeature>();
 
-            public void Dispose() => SelectResponse(context, m_response, m_body, m_cookies);
+            public void Dispose()
+            {
+                context.Features.Set(m_services);
+                SelectResponse(context, m_response, m_body, m_cookies);
+            }
         }
 
         private sealed class DenialResponse(IHttpResponseFeature response, Func<IDisposable> enterIsolation) :
@@ -277,9 +281,14 @@ namespace Opc.Ua.Bindings.WebApi
         /// <summary>
         /// A scratch response with real callback registration and isolated headers.
         /// </summary>
-        internal sealed class ScratchResponse(WssValidationResponses owner) :
+        internal sealed class ScratchResponse(WssValidationResponses owner, IServiceProvidersFeature? services) :
             HttpResponseFeature, IResponseCookiesFeature, IResponseCookies
         {
+            /// <summary>
+            /// The services of the attempt that registered the response callbacks.
+            /// </summary>
+            internal IServiceProvidersFeature? Services { get; } = services;
+
             private readonly Stack<(Func<object, Task> Callback, object State)> m_starting = new();
             private Dictionary<string, Action<IResponseCookies>>? m_cookies;
             private IResponseCookies? m_writer;
