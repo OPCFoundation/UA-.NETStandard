@@ -91,7 +91,7 @@ namespace Opc.Ua.Client.FileSystem
             SessionRequestContext requestContext, Variant generateOptions = default, CancellationToken ct = default)
         {
             ValidateRequestContext(requestContext);
-            (NodeId fileId, uint handle, NodeId completion) = await Proxy.GenerateFileForReadAsync(generateOptions, ct)
+            (NodeId fileId, uint handle, NodeId completion) = await GenerateAsync(generateOptions, true, ct)
                 .ConfigureAwait(false);
             var file = new FileTypeClient(Session, fileId, Session.MessageContext.Telemetry);
             try
@@ -116,7 +116,7 @@ namespace Opc.Ua.Client.FileSystem
             SessionRequestContext requestContext, Variant generateOptions = default, CancellationToken ct = default)
         {
             ValidateRequestContext(requestContext);
-            (NodeId fileId, uint handle) = await Proxy.GenerateFileForWriteAsync(generateOptions, ct)
+            (NodeId fileId, uint handle, _) = await GenerateAsync(generateOptions, false, ct)
                 .ConfigureAwait(false);
             var file = new FileTypeClient(Session, fileId, Session.MessageContext.Telemetry);
             return new SessionFileHandle(requestContext, file, handle, Proxy);
@@ -193,9 +193,8 @@ namespace Opc.Ua.Client.FileSystem
             Variant generateOptions = default,
             CancellationToken ct = default)
         {
-            (NodeId fileNodeId, uint handle, NodeId completionStateMachine) = await Proxy
-                .GenerateFileForReadAsync(generateOptions, ct)
-                .ConfigureAwait(false);
+            (NodeId fileNodeId, uint handle, NodeId completionStateMachine) =
+                await GenerateAsync(generateOptions, true, ct).ConfigureAwait(false);
 
             var fileProxy = new FileTypeClient(
                 Session,
@@ -235,10 +234,34 @@ namespace Opc.Ua.Client.FileSystem
         public async ValueTask<UaTemporaryWriteFile> GenerateFileForWriteAsync(
             Variant generateOptions = default, CancellationToken ct = default)
         {
-            (NodeId fileNodeId, uint handle) = await Proxy
-                .GenerateFileForWriteAsync(generateOptions, ct).ConfigureAwait(false);
+            (NodeId fileNodeId, uint handle, _) = await GenerateAsync(generateOptions, false, ct).ConfigureAwait(false);
             var fileProxy = new FileTypeClient(Session, fileNodeId, Session.MessageContext.Telemetry);
             return new UaTemporaryWriteFile(Proxy, fileProxy, fileNodeId, handle, Options.ChunkSize);
+        }
+
+        private async ValueTask<(NodeId, uint, NodeId)> GenerateAsync(
+            Variant options, bool read, CancellationToken ct)
+        {
+            try
+            {
+                if (read)
+                {
+                    return await Proxy.GenerateFileForReadAsync(options, ct).ConfigureAwait(false);
+                }
+                (NodeId file, uint handle) = await Proxy.GenerateFileForWriteAsync(options, ct).ConfigureAwait(false);
+                return (file, handle, default);
+            }
+            catch (ComplexTypeDeliveryException ex) when (ex.TryGetCompletedCall(out CallMethodResult? result))
+            {
+                if (result.OutputArguments.Count >= 2 &&
+                    result.OutputArguments[0].TryGetValue(out NodeId id) && !id.IsNull &&
+                    result.OutputArguments[1].TryGetValue(out uint handle))
+                {
+                    await FileTypeStreamExtensions.CloseUndeliveredHandleAsync(Session, id, handle, ex)
+                        .ConfigureAwait(false);
+                }
+                throw;
+            }
         }
 
         /// <summary>

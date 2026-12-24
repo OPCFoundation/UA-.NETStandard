@@ -117,12 +117,19 @@ namespace Opc.Ua.Client.FileSystem
             var transfer = new TemporaryFileTransferTypeClient(session, ObjectId, telemetry);
             NodeId generateMethod = await ResolveBoundedReadMethodAsync(
                 transfer, sessionId, BrowseNames.GenerateFileForRead, ct).ConfigureAwait(false);
-            CallResponse generatedResponse = await SendBoundedReadMethodAsync(
-                transfer,
-                sessionId,
-                generateMethod,
-                [generateOptions],
-                ct).ConfigureAwait(false);
+            CallResponse generatedResponse;
+            ComplexTypeDeliveryException? deliveryError = null;
+            try
+            {
+                generatedResponse = await SendBoundedReadMethodAsync(
+                    transfer, sessionId, generateMethod, [generateOptions], ct).ConfigureAwait(false);
+            }
+            catch (ComplexTypeDeliveryException ex) when (ex.Response is CallResponse received &&
+                ex.TryGetCompletedCall(out _))
+            {
+                generatedResponse = received;
+                deliveryError = ex;
+            }
             ArrayOf<Variant> generated =
                 generatedResponse.Results.Count > 0 && generatedResponse.Results[0] is { } generationResult
                     ? generationResult.OutputArguments
@@ -133,6 +140,10 @@ namespace Opc.Ua.Client.FileSystem
                 fileNodeId.IsNull ||
                 !generated[1].TryGetValue(out uint handle))
             {
+                if (deliveryError != null)
+                {
+                    ExceptionDispatchInfo.Capture(deliveryError).Throw();
+                }
                 _ = GetBoundedReadOutputs(generatedResponse, 1);
                 throw new ServiceResultException(
                     StatusCodes.BadUnexpectedError,
@@ -144,6 +155,10 @@ namespace Opc.Ua.Client.FileSystem
             long copied = 0;
             try
             {
+                if (deliveryError != null)
+                {
+                    ExceptionDispatchInfo.Capture(deliveryError).Throw();
+                }
                 ct.ThrowIfCancellationRequested();
                 _ = GetBoundedReadOutputs(generatedResponse, 1);
                 if (generated.Count != 3 ||

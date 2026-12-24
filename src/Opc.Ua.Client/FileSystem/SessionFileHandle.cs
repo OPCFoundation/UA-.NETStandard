@@ -115,8 +115,7 @@ namespace Opc.Ua.Client.FileSystem
             {
                 result = await proxy.CallWithResultAsync(method, [Variant.From(m_handle)], ct).ConfigureAwait(false);
             }
-            catch (ComplexTypeDeliveryException ex) when (ex.Response is CallResponse response &&
-                response.Results.Count == 1 && StatusCode.IsGood(response.Results[0].StatusCode))
+            catch (ComplexTypeDeliveryException ex) when (ex.TryGetCompletedCall(out _))
             {
                 // The handle has been consumed even though the response could not be delivered.
                 m_closed = true;

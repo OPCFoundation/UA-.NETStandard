@@ -562,7 +562,8 @@ instance. An unknown type ID without fields remains a bodyless `ExtensionObject`
 - `TypeIdleTimeout` expires unused roots. `MaxCachedTypes` bounds distinct discovered types, including dependencies,
   not bytes or aliases. Set either to `null` to disable that policy. Eviction never unregisters a generated codec
   or invalidates a delivered instance. A cold resolution can fetch metadata again. `MaxPendingTypes` and
-  `MaxTypesPerLoad` bound discovery independently of cache capacity.
+  `MaxTypesPerLoad` bound discovery independently of cache capacity. Lazy discovery supports up to 16 encoding
+  targets per DataType, including vendor encodings. Full and manual loading do not impose this limit.
 - The session owns the cache. Retained data does not hold a live connection open. Only internal bounded-lifetime
   buffers are pooled. The policy is local to each wire request; it is not serialized, ambient or shared between
   sessions on the same channel. A custom channel without the required capability cannot opt in.

@@ -89,18 +89,33 @@ namespace Opc.Ua.Client.FileSystem
                 // commit. Doing it up front turns a failed commit into a file
                 // that can neither be committed again nor closed, because both
                 // paths short-circuit on the flag.
-                NodeId completionStateMachine = await m_transferProxy
-                    .CloseAndCommitAsync(m_handle, ct)
-                    .ConfigureAwait(false);
-                m_completionStateMachine = completionStateMachine;
-                m_terminated = true;
-                m_inner.MarkDisposedWithoutClosing();
-                return completionStateMachine;
+                try
+                {
+                    m_completionStateMachine = await m_transferProxy.CloseAndCommitAsync(m_handle, ct)
+                        .ConfigureAwait(false);
+                }
+                catch (ComplexTypeDeliveryException ex) when (ex.TryGetCompletedCall(out CallMethodResult? result))
+                {
+                    if (result.OutputArguments.Count == 1)
+                    {
+                        result.OutputArguments[0].TryGetValue(out m_completionStateMachine);
+                    }
+                    Terminate();
+                    throw;
+                }
+                Terminate();
+                return m_completionStateMachine;
             }
             finally
             {
                 m_lock.Release();
             }
+        }
+
+        private void Terminate()
+        {
+            m_terminated = true;
+            m_inner.MarkDisposedWithoutClosing();
         }
 
         /// <inheritdoc/>

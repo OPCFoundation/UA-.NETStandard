@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Diagnostics.CodeAnalysis;
 
 namespace Opc.Ua.Client
 {
@@ -17,7 +18,8 @@ namespace Opc.Ua.Client
         internal ComplexTypeDeliveryException(
             IServiceResponse response,
             ArrayOf<string> paths,
-            Exception cause)
+            Exception cause,
+            ComplexValueOrigin? origin = null)
             : base(cause is ServiceResultException error ? error.StatusCode :
                 cause is OperationCanceledException ? StatusCodes.BadRequestCancelledByClient :
                 StatusCodes.BadDecodingError,
@@ -25,6 +27,7 @@ namespace Opc.Ua.Client
         {
             Response = response;
             Paths = paths;
+            Origin = origin;
         }
 
         /// <summary>
@@ -41,6 +44,20 @@ namespace Opc.Ua.Client
         /// Gets the cleanup outcome when a response contained undisclosed continuation points.
         /// </summary>
         public ServiceResult? CleanupResult { get; internal set; }
+
+        /// <summary>
+        /// Gets the non-owning origin to which cleanup of any returned resources must be pinned.
+        /// </summary>
+        internal ComplexValueOrigin? Origin { get; }
+
+        /// <summary>
+        /// Retrieves the successful operation from a single-method Call whose local delivery failed.
+        /// </summary>
+        internal bool TryGetCompletedCall([NotNullWhen(true)] out CallMethodResult? result)
+        {
+            result = Response is CallResponse call && call.Results.Count == 1 ? call.Results[0] : null;
+            return result != null && StatusCode.IsGood(result.StatusCode);
+        }
     }
 
     /// <summary>

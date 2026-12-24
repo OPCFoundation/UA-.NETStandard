@@ -41,6 +41,46 @@ namespace Opc.Ua.Client.Tests.FileSystem
         }
 
         [Test]
+        public async Task CommitHeaderFailureDoesNotCloseOrRepeatSuccessfulCommitAsync()
+        {
+            using var harness = TempTransferHarness.Create();
+            UaTemporaryWriteFile temp = await harness.GenerateForWriteAsync().ConfigureAwait(false);
+            harness.FailDeliveryFor = Methods.TemporaryFileTransferType_CloseAndCommit;
+            await using (temp.ConfigureAwait(false))
+            {
+                await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                    async () => await temp.CommitAsync().ConfigureAwait(false)).ConfigureAwait(false);
+                Assert.That(await temp.CommitAsync().ConfigureAwait(false), Is.EqualTo(new NodeId(99)));
+            }
+            Assert.That(harness.CloseAndCommitCount, Is.EqualTo(1));
+            Assert.That(harness.CloseCount, Is.Zero);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task GenerationHeaderFailureClosesTheUnreturnedHandleAsync(bool read)
+        {
+            using var harness = TempTransferHarness.Create();
+            harness.FailDeliveryFor = read
+                ? Methods.TemporaryFileTransferType_GenerateFileForRead
+                : Methods.TemporaryFileTransferType_GenerateFileForWrite;
+            await Assert.ThrowsAsync<ComplexTypeDeliveryException>(async () =>
+            {
+                if (read)
+                {
+                    await harness.Client.GenerateFileForReadAsync(default, CancellationToken.None)
+                        .ConfigureAwait(false);
+                }
+                else
+                {
+                    await harness.GenerateForWriteAsync().ConfigureAwait(false);
+                }
+            }).ConfigureAwait(false);
+            Assert.That(harness.CloseCount, Is.EqualTo(1));
+            Assert.That(harness.CloseAndCommitCount, Is.Zero);
+        }
+
+        [Test]
         public async Task DisposeWithoutCommitSendsCloseAsync()
         {
             using var harness = TempTransferHarness.Create();
@@ -221,6 +261,7 @@ namespace Opc.Ua.Client.Tests.FileSystem
 
             public int CloseAndCommitCount { get; private set; }
             public int CloseCount { get; private set; }
+            public uint? FailDeliveryFor { get; set; }
 
             public static TempTransferHarness Create()
             {
@@ -252,6 +293,11 @@ namespace Opc.Ua.Client.Tests.FileSystem
                                 Results = new[] { result }.ToArrayOf(),
                                 DiagnosticInfos = default
                             };
+                            if (harness.FailDeliveryFor == methodId)
+                            {
+                                throw new ComplexTypeDeliveryException(response, ["ResponseHeader.AdditionalHeader"],
+                                    new ServiceResultException(StatusCodes.BadDecodingError));
+                            }
                             return new ValueTask<CallResponse>(response);
                         });
 

@@ -22,6 +22,26 @@ namespace Opc.Ua.Client.Tests.FileSystem
     [Parallelizable(ParallelScope.All)]
     public sealed class TemporaryFileTransferClientBoundedReadTests
     {
+        [Test]
+        public async Task DeliveryFailureAfterGenerationClosesWithoutReadingAsync()
+        {
+            await using var fixture = new SessionRequestContextTestContext();
+            var script = new TransferScript();
+            var error = new ComplexTypeDeliveryException(script.GenerationResponse, ["ResponseHeader.AdditionalHeader"],
+                new ServiceResultException(StatusCodes.BadDecodingError));
+            script.OnGenerate = _ => throw error;
+            fixture.Handler = script.DispatchAsync;
+            var client = new TemporaryFileTransferClient(fixture.ManagedSession, s_transfer);
+            using var destination = new MemoryStream();
+            ComplexTypeDeliveryException? failure = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                async () => await client.CopyToAsync(default, destination, 3).ConfigureAwait(false))
+                .ConfigureAwait(false);
+            Assert.That(failure, Is.SameAs(error));
+            Assert.That(script.Methods, Is.EqualTo(new[] { s_generateMethod, MethodIds.FileType_Close }));
+            Assert.That(script.CloseToken.CanBeCanceled, Is.True);
+            Assert.That(destination.Length, Is.Zero);
+        }
+
         /// <summary>
         /// A recreated session cannot receive an old handle even when it reuses the public session identifier.
         /// </summary>

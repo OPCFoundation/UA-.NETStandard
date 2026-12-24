@@ -373,6 +373,7 @@ namespace Opc.Ua.Client.ComplexTypes
             var ids = new List<NodeId>();
             ExpandedNodeId binary = default;
             ExpandedNodeId xml = default;
+            int encodingCount = 0;
 
             // A complete HasEncoding description saves a Read and Browse of the encoding object.
             if (m_nodeCache is NodeCache cache &&
@@ -409,6 +410,10 @@ namespace Opc.Ua.Client.ComplexTypes
 
             void AddEncoding(ExpandedNodeId id, string name)
             {
+                if (MaxDictionaryTypes.HasValue && ++encodingCount > kMaxEncodingsPerType)
+                {
+                    throw DictionaryLimitExceeded();
+                }
                 if (binary.IsNull && name == BrowseNames.DefaultBinary)
                 {
                     binary = id;
@@ -1034,10 +1039,15 @@ namespace Opc.Ua.Client.ComplexTypes
                 {
                     continue;
                 }
+                int encodingCount = 0;
                 foreach (ReferenceDescription reference in references)
                 {
                     if (IsEncoding(reference))
                     {
+                        if (MaxDictionaryTypes.HasValue && ++encodingCount > kMaxEncodingsPerType)
+                        {
+                            throw DictionaryLimitExceeded();
+                        }
                         (targets ??= []).Add(ExpandedNodeId.ToNodeId(reference.NodeId, cache.NamespaceUris));
                     }
                 }
@@ -1128,11 +1138,19 @@ namespace Opc.Ua.Client.ComplexTypes
         {
             if (MaxDictionaryTypes is int maximum && m_nodeCache is NodeCache cache && !isInverse &&
                 (referenceTypeId == ReferenceTypeIds.HasComponent || referenceTypeId == ReferenceTypeIds.HasSubtype ||
-                    referenceTypeId == ReferenceTypeIds.HasProperty))
+                    referenceTypeId == ReferenceTypeIds.HasProperty ||
+                    referenceTypeId == ReferenceTypeIds.HasEncoding ||
+                    referenceTypeId == ReferenceTypeIds.HasDescription))
             {
                 ArrayOf<NodeId> sources = nodeIds.ConvertAll(id => ExpandedNodeId.ToNodeId(id, NamespaceUris));
                 Func<ReferenceDescription, bool>? include = null;
-                if (referenceTypeId == ReferenceTypeIds.HasProperty)
+                if (referenceTypeId == ReferenceTypeIds.HasEncoding ||
+                    referenceTypeId == ReferenceTypeIds.HasDescription)
+                {
+                    maximum = sources.Count > int.MaxValue / kMaxEncodingsPerType
+                        ? int.MaxValue : sources.Count * kMaxEncodingsPerType;
+                }
+                else if (referenceTypeId == ReferenceTypeIds.HasProperty)
                 {
                     // Metadata properties are not DataTypes. Only hydrate the fields the resolver reads.
                     include = static r => r.BrowseName.IsNull || r.BrowseName.Name == BrowseNames.NamespaceUri ||
@@ -1155,6 +1173,8 @@ namespace Opc.Ua.Client.ComplexTypes
                 ct);
         }
 
+        // Allow the standard binary, XML and JSON encodings plus vendor alternatives.
+        private const int kMaxEncodingsPerType = 16;
         private static readonly string[] s_enumDefinitionPropertyNames =
         [
             "EnumValues",

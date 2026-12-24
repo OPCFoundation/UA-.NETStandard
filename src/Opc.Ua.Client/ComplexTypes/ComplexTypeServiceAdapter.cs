@@ -130,7 +130,15 @@ namespace Opc.Ua.Client
                     ArrayOf<ByteString> points = results.ConvertAll(r => r.ContinuationPoint).Filter(p => !p.IsEmpty);
                     if (points.Count != 0)
                     {
-                        await client.BrowseNextAsync(null, true, points, cleanup.Token).ConfigureAwait(false);
+                        BrowseNextResponse released = await client.BrowseNextAsync(null, true, points, cleanup.Token)
+                            .ConfigureAwait(false);
+                        foreach (BrowseResult result in released.Results)
+                        {
+                            if (StatusCode.IsBad(result.StatusCode))
+                            {
+                                return new ServiceResult(result.StatusCode);
+                            }
+                        }
                         return ServiceResult.Good;
                     }
                 }

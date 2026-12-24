@@ -69,6 +69,14 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
+        /// Gets a cleanup client that can dispatch only through the generation that received the handle.
+        /// </summary>
+        internal ISessionClient GetCleanupClient()
+        {
+            return m_session.GetBatchClient(this);
+        }
+
+        /// <summary>
         /// Counts one metadata wire request on this generation.
         /// </summary>
         internal void RecordMetadataRequest()
@@ -173,7 +181,7 @@ namespace Opc.Ua.Client
             {
                 ArrayOf<string> paths = ex is ServiceResultException { Result: NotificationConversionError error }
                     ? error.Paths : walker == null ? [] : [.. walker.Paths];
-                throw new ComplexTypeDeliveryException((IServiceResponse)original, paths, ex);
+                throw new ComplexTypeDeliveryException((IServiceResponse)original, paths, ex, Origin);
             }
             catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException) &&
                 original is NotificationMessage)

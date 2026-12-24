@@ -72,13 +72,10 @@ namespace Opc.Ua.Client
         /// <summary>
         /// Shares a captured generation, not ownership of the worker or its connection.
         /// </summary>
-        internal void BorrowComplexTypes(Session owner)
+        internal void BorrowComplexTypes(LazyComplexTypeOptions options, ComplexValueOrigin origin)
         {
-            if (owner.LazyComplexTypes != null)
-            {
-                ConfigureComplexTypes(owner.LazyComplexTypes);
-                m_borrowedTypes = owner.GetComplexTypes().Origin;
-            }
+            ConfigureComplexTypes(options);
+            m_borrowedTypes = origin;
         }
 
         /// <summary>

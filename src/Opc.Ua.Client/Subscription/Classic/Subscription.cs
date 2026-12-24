@@ -397,7 +397,7 @@ namespace Opc.Ua.Client
                     // re-issued by CreateItemsAsync.
                     DeleteSubscription();
 
-                    await CreateAsync(CancellationToken.None)
+                    await CreateForRecoveryAsync(CancellationToken.None)
                         .ConfigureAwait(false);
 
                     m_logger.SubscriptionRecreatedSameSessionAfterUnsolicited(
@@ -1077,12 +1077,23 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
-        /// During recovery, finish binding items to a received subscription ID even when the
-        /// application header failed. A direct caller can instead inspect the failure and decide.
+        /// Finishes binding items and publishing before reporting local errors during recovery.
         /// </summary>
-        /// <param name="recovering">Whether the session is restoring an existing subscription.</param>
         /// <param name="ct">Cancels service operations.</param>
-        internal async Task CreateCoreAsync(bool recovering, CancellationToken ct)
+        internal async Task CreateForRecoveryAsync(CancellationToken ct)
+        {
+            try
+            {
+                await CreateCoreAsync(recovering: true, ct).ConfigureAwait(false);
+            }
+            catch (ComplexTypeDeliveryException ex) when (Created &&
+                ex.Response is CreateSubscriptionResponse or CreateMonitoredItemsResponse or SetPublishingModeResponse)
+            {
+                Subscriptions.SubscriptionLog.SubscriptionServiceDeliveryFailed(m_logger, ex, Id, ex.StatusCode);
+            }
+        }
+
+        private async Task CreateCoreAsync(bool recovering, CancellationToken ct)
         {
             using Activity? activity = CachedActivitySource.StartActivity();
             VerifySessionAndSubscriptionState(false);
@@ -1142,7 +1153,7 @@ namespace Opc.Ua.Client
                     await SetPublishingModeAsync(PublishingEnabled, ct).ConfigureAwait(false);
                 }
             }
-            catch (Exception ex) when (ex is not ComplexTypeDeliveryException)
+            catch (Exception ex) when (ex is not ComplexTypeDeliveryException { Response: SetPublishingModeResponse })
             {
                 if (Created)
                 {
@@ -2141,7 +2152,7 @@ namespace Opc.Ua.Client
             try
             {
                 // Also restores the triggering relationships on the new items.
-                await CreateAsync(ct).ConfigureAwait(false);
+                await CreateForRecoveryAsync(ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -2945,7 +2956,8 @@ namespace Opc.Ua.Client
             ClientBase.ValidateResponse(response.Results, requests);
             ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, requests);
             CallMethodResult result = response.Results[0];
-            if (StatusCode.IsNotGood(result.StatusCode))
+            if (StatusCode.IsBad(result.StatusCode) ||
+                (objectId == ObjectTypeIds.ConditionType && StatusCode.IsUncertain(result.StatusCode)))
             {
                 throw new ServiceResultException(ClientBase.GetResult(
                     result.StatusCode, 0, response.DiagnosticInfos, response.ResponseHeader));

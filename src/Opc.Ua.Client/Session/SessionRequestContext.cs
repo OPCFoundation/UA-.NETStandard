@@ -67,13 +67,15 @@ namespace Opc.Ua.Client
             m_endpoint = SnapshotEndpoint(endpoint ?? session.ConfiguredEndpoint.Description);
             m_endpointConfiguration = SnapshotEndpointConfiguration(session.ConfiguredEndpoint.Configuration)
                 ?? EndpointConfiguration.Create();
+            ComplexValueOrigin? origin = metadataOwner == null && session.LazyComplexTypes != null
+                ? session.GetComplexTypes().Origin : null;
             m_requestTransport = new RequestContextTransport(this);
             try
             {
                 m_session = session.CreateRequestContextSession(m_requestTransport, configuration);
-                if (metadataOwner == null)
+                if (origin != null)
                 {
-                    m_session.BorrowComplexTypes(session);
+                    m_session.BorrowComplexTypes(session.LazyComplexTypes!, origin);
                 }
             }
             catch

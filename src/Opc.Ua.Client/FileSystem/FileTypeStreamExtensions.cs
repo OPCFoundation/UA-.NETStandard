@@ -31,8 +31,46 @@ namespace Opc.Ua.Client
                 throw new ArgumentNullException(nameof(fileId));
             }
             var file = new FileTypeClient(context.Session, fileId, context.Session.MessageContext.Telemetry);
-            uint handle = await file.OpenAsync(mode, ct).ConfigureAwait(false);
+            uint handle = await file.OpenOwnedAsync(mode, ct).ConfigureAwait(false);
             return new SessionFileHandle(context, file, handle);
+        }
+
+        /// <summary>
+        /// Closes an issued handle that the caller cannot receive after a local conversion failure.
+        /// </summary>
+        internal static async ValueTask<uint> OpenOwnedAsync(this FileTypeClient file, byte mode, CancellationToken ct)
+        {
+            try
+            {
+                return await file.OpenAsync(mode, ct).ConfigureAwait(false);
+            }
+            catch (ComplexTypeDeliveryException ex) when (ex.TryGetCompletedCall(out CallMethodResult? result))
+            {
+                if (result.OutputArguments.Count == 1 && result.OutputArguments[0].TryGetValue(out uint handle))
+                {
+                    await CloseUndeliveredHandleAsync(file.Session, file.ObjectId, handle, ex).ConfigureAwait(false);
+                }
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Attempts one Close on the original generation only, without masking the delivery exception.
+        /// </summary>
+        internal static async ValueTask CloseUndeliveredHandleAsync(
+            ISessionClient session, NodeId fileId, uint handle, ComplexTypeDeliveryException error)
+        {
+            try
+            {
+                ISessionClient client = error.Origin?.GetOwner().GetCleanupClient() ?? session;
+                var file = new FileTypeClient(client, fileId, client.MessageContext.Telemetry);
+                await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
+                error.CleanupResult = ServiceResult.Good;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                error.CleanupResult = new ServiceResult(ex);
+            }
         }
 
         /// <summary>
@@ -105,7 +143,7 @@ namespace Opc.Ua.Client
             {
                 throw new IOException("The source exceeds the configured transfer limit.");
             }
-            uint handle = await file.OpenAsync(6, ct).ConfigureAwait(false);
+            uint handle = await file.OpenOwnedAsync(6, ct).ConfigureAwait(false);
             return await file.WriteStreamAndCloseWithResultAsync(handle, source, maxBytes, chunkSize, ct)
                 .ConfigureAwait(false);
         }
@@ -141,9 +179,11 @@ namespace Opc.Ua.Client
             CancellationToken ct = default)
         {
             Validate(file, source, maxBytes, chunkSize, readingSource: true);
+            bool closing = false;
             try
             {
                 long total = await file.WriteStreamAsync(handle, source, maxBytes, chunkSize, ct).ConfigureAwait(false);
+                closing = true;
                 CallMethodResult result = await file.CallWithResultAsync(
                     MethodIds.FileType_Close, [Variant.From(handle)], ct).ConfigureAwait(false);
                 if (StatusCode.IsBad(result.StatusCode))
@@ -152,7 +192,8 @@ namespace Opc.Ua.Client
                 }
                 return (total, result);
             }
-            catch (Exception)
+            catch (Exception ex) when (!closing || ex is not ComplexTypeDeliveryException delivery ||
+                !delivery.TryGetCompletedCall(out _))
             {
                 await file.CloseAfterFailureAsync(handle).ConfigureAwait(false);
                 throw;
@@ -207,15 +248,18 @@ namespace Opc.Ua.Client
             CancellationToken ct = default)
         {
             Validate(file, destination, maxBytes, chunkSize, readingSource: false);
-            uint handle = await file.OpenAsync(1, ct).ConfigureAwait(false);
+            uint handle = await file.OpenOwnedAsync(1, ct).ConfigureAwait(false);
+            bool closing = false;
             try
             {
                 long total = await file.ReadStreamAsync(handle, destination, maxBytes, chunkSize, ct)
                     .ConfigureAwait(false);
+                closing = true;
                 await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
                 return total;
             }
-            catch (Exception)
+            catch (Exception ex) when (!closing || ex is not ComplexTypeDeliveryException delivery ||
+                !delivery.TryGetCompletedCall(out _))
             {
                 await file.CloseAfterFailureAsync(handle).ConfigureAwait(false);
                 throw;

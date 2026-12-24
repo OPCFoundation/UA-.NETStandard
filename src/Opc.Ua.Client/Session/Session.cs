@@ -5452,17 +5452,7 @@ namespace Opc.Ua.Client
                             .ConfigureAwait(false);
                     }
 
-                    try
-                    {
-                        await subscription.CreateCoreAsync(recovering: true, ct).ConfigureAwait(false);
-                    }
-                    catch (ComplexTypeDeliveryException ex) when (subscription.Created &&
-                        ex.Response is CreateSubscriptionResponse or CreateMonitoredItemsResponse or
-                            SetPublishingModeResponse)
-                    {
-                        SubscriptionDeliveryLog.SubscriptionServiceDeliveryFailed(
-                            m_logger, ex, subscription.Id, ex.StatusCode);
-                    }
+                    await subscription.CreateForRecoveryAsync(ct).ConfigureAwait(false);
                 }
             }
         }

@@ -697,8 +697,9 @@ namespace Opc.Ua.Client.Tests.WebApi
             Assert.That(error.Paths[0], Does.Contain("AdditionalHeader"));
         }
 
-        [Test]
-        public async Task FailedBrowseHeaderReleasesPointsFromEveryBatchAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task FailedBrowseHeaderReleasesPointsFromEveryBatchAsync(bool failedRelease)
         {
             var points = new List<byte>();
             int browses = 0;
@@ -712,6 +713,18 @@ namespace Opc.Ua.Client.Tests.WebApi
                     Assert.That(release.ReleaseContinuationPoints, Is.True);
                     Assert.That(release.ContinuationPoints.Count, Is.EqualTo(1));
                     points.Add(release.ContinuationPoints[0][0]);
+                    if (failedRelease)
+                    {
+                        var rejected = new BrowseNextResponse
+                        {
+                            Results = [new BrowseResult { StatusCode = StatusCodes.BadContinuationPointInvalid }]
+                        };
+                        return new HttpResponseMessage(HttpStatusCode.OK)
+                        {
+                            Content = new ByteArrayContent(
+                                WebApiBodyCodec.EncodeBody(rejected, context, JsonEncoderOptions.Compact))
+                        };
+                    }
                     return JsonResponse("""{"ResponseHeader":{},"Results":[{}]}""");
                 }
                 return ++browses == 1
@@ -730,7 +743,8 @@ namespace Opc.Ua.Client.Tests.WebApi
                     [new BrowseDescription(), new BrowseDescription()], CancellationToken.None).ConfigureAwait(false))
                 .ConfigureAwait(false);
             Assert.That(((BrowseResponse)error!.Response).Results.Count, Is.EqualTo(2));
-            Assert.That(error.CleanupResult, Is.EqualTo(ServiceResult.Good));
+            Assert.That(error.CleanupResult!.StatusCode,
+                Is.EqualTo(failedRelease ? StatusCodes.BadContinuationPointInvalid : StatusCodes.Good));
             Assert.That(points, Is.EqualTo(new byte[] { 1, 2 }));
             Assert.That(header.RequestHandle, Is.Zero);
         }

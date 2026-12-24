@@ -185,9 +185,9 @@ namespace Opc.Ua.Client.FileSystem
             uint handle;
             try
             {
-                handle = await Proxy.OpenAsync((byte)mode, ct).ConfigureAwait(false);
+                handle = await Proxy.OpenOwnedAsync((byte)mode, ct).ConfigureAwait(false);
             }
-            catch (ServiceResultException ex)
+            catch (ServiceResultException ex) when (ex is not ComplexTypeDeliveryException)
             {
                 throw FileSystemErrors.Translate(ex, FullPath, targetIsDirectory: false);
             }
