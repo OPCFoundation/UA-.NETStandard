@@ -680,10 +680,14 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
 
         [TestCase("middleware")]
         [TestCase("direct")]
+        [TestCase("challenge")]
+        [TestCase("forbid")]
+        [TestCase("handler")]
         [TestCase("default")]
         public async Task EarlierHeaderAuthenticationCannotSupplyWssPolicyItemsAsync(string mode)
         {
             bool captureRefused = false;
+            bool explicitCapture = mode is "direct" or "challenge" or "forbid" or "handler";
             await using AuthListener listener = await OpenAuthListenerAsync(
                 "bearer",
                 configureListenerServices: services =>
@@ -698,7 +702,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 },
                 configureBeforeWebApi: app => app.Use((request, next) =>
                 {
-                    if (mode == "direct" && request.Items.ContainsKey("header-grant"))
+                    if (explicitCapture && request.Items.ContainsKey("header-grant"))
                     {
                         try
                         {
@@ -713,6 +717,16 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 }),
                 configureBearer: options => options.Events = new JwtBearerEvents
                 {
+                    OnChallenge = context =>
+                    {
+                        context.HandleResponse();
+                        return Task.CompletedTask;
+                    },
+                    OnForbidden = context =>
+                    {
+                        context.HttpContext.Items["header-grant"] = true;
+                        return Task.CompletedTask;
+                    },
                     OnTokenValidated = context =>
                     {
                         if (context.Principal!.HasClaim(ClaimTypes.NameIdentifier, "header"))
@@ -728,24 +742,42 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 new AuthenticationHeaderValue("Bearer", CreateJwt(s_jwtSigningKey, subject: "header")))
                 .ConfigureAwait(false);
             Assert.That(socket.HttpStatusCode, Is.EqualTo(HttpStatusCode.SwitchingProtocols));
-            Assert.That(captureRefused, Is.EqualTo(mode == "direct"));
+            Assert.That(captureRefused, Is.EqualTo(explicitCapture));
         }
 
         private sealed class AuthenticateHeaderFirst(string mode) : IStartupFilter
         {
             public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
             {
-                if (mode == "direct")
+                if (mode == "middleware")
                 {
-                    app.Use(async (request, invoke) =>
-                    {
-                        await request.AuthenticateAsync().ConfigureAwait(false);
-                        await invoke(request).ConfigureAwait(false);
-                    });
+                    app.UseAuthentication();
                 }
                 else
                 {
-                    app.UseAuthentication();
+                    app.Use(async (request, invoke) =>
+                    {
+                        switch (mode)
+                        {
+                            case "challenge":
+                                await request.ChallengeAsync(WebApiAuthSchemes.Bearer).ConfigureAwait(false);
+                                break;
+                            case "forbid":
+                                await request.ForbidAsync(WebApiAuthSchemes.Bearer).ConfigureAwait(false);
+                                request.Response.StatusCode = (int)HttpStatusCode.OK;
+                                break;
+                            case "handler":
+                                IAuthenticationHandler? handler = await request.RequestServices
+                                    .GetRequiredService<IAuthenticationHandlerProvider>()
+                                    .GetHandlerAsync(request, WebApiAuthSchemes.Bearer).ConfigureAwait(false);
+                                await handler!.AuthenticateAsync().ConfigureAwait(false);
+                                break;
+                            default:
+                                await request.AuthenticateAsync().ConfigureAwait(false);
+                                break;
+                        }
+                        await invoke(request).ConfigureAwait(false);
+                    });
                 }
                 next(app);
             };

@@ -22,7 +22,10 @@ namespace Opc.Ua.Bindings
         /// </summary>
         internal static void MarkAuthenticationAttempt(HttpContext context)
         {
-            context.Features.Set(AuthenticationAttempt.Instance);
+            if (context.Features.Get<AuthenticationAttempt>() == null)
+            {
+                context.Features.Set(AuthenticationAttempt.Instance);
+            }
         }
 
         /// <summary>

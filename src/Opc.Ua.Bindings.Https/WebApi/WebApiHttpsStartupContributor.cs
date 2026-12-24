@@ -862,6 +862,8 @@ namespace Opc.Ua.Bindings.WebApi
 
             public async Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties)
             {
+                // A challenge can authenticate internally without calling the service's AuthenticateAsync.
+                WssRequestItemsSnapshot.MarkAuthenticationAttempt(context);
                 // A listener with multiple schemes can register Bearer without a default challenge.
                 // The implicit WSS policy still has a concrete scheme to challenge.
                 if (scheme == null && context.Features.Get<WssBearerValidationTracker>() != null &&
@@ -875,6 +877,7 @@ namespace Opc.Ua.Bindings.WebApi
 
             public async Task ForbidAsync(HttpContext context, string? scheme, AuthenticationProperties? properties)
             {
+                WssRequestItemsSnapshot.MarkAuthenticationAttempt(context);
                 if (scheme == null && context.Features.Get<WssBearerValidationTracker>() != null &&
                     await context.RequestServices.GetRequiredService<IAuthenticationSchemeProvider>()
                         .GetDefaultForbidSchemeAsync().ConfigureAwait(false) == null)
@@ -885,11 +888,17 @@ namespace Opc.Ua.Bindings.WebApi
             }
 
             public Task SignInAsync(
-                HttpContext context, string? scheme, ClaimsPrincipal principal, AuthenticationProperties? properties) =>
-                inner.SignInAsync(context, scheme, principal, properties);
+                HttpContext context, string? scheme, ClaimsPrincipal principal, AuthenticationProperties? properties)
+            {
+                WssRequestItemsSnapshot.MarkAuthenticationAttempt(context);
+                return inner.SignInAsync(context, scheme, principal, properties);
+            }
 
-            public Task SignOutAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) =>
-                inner.SignOutAsync(context, scheme, properties);
+            public Task SignOutAsync(HttpContext context, string? scheme, AuthenticationProperties? properties)
+            {
+                WssRequestItemsSnapshot.MarkAuthenticationAttempt(context);
+                return inner.SignOutAsync(context, scheme, properties);
+            }
         }
 
         private static void PublishWssRequest(
@@ -1253,6 +1262,12 @@ namespace Opc.Ua.Bindings.WebApi
 
             protected override string? ResolveTarget(string? scheme)
             {
+                // A startup filter can invoke the handler directly. Mark the request before
+                // even the forwarding selector has a chance to publish credential-specific items.
+                if (Context.Features.Get<WssBearerValidationTracker>() == null)
+                {
+                    WssRequestItemsSnapshot.MarkAuthenticationAttempt(Context);
+                }
                 string? target = base.ResolveTarget(scheme);
                 if (m_authenticating && target == null)
                 {

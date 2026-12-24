@@ -260,10 +260,10 @@ identity is used for authorization. Scoped services published through
 `HttpContext.Items` on success remain available until the upgrade request
 completes. Each authentication scheme, including a nested query, starts
 with its own copy of the upgrade headers and immutable request metadata.
-Once host middleware attempts authentication, the listener stops accepting
-items into the validation baseline, even if the caller never assigns the
-result to `HttpContext.User`. Metadata captured before the attempt remains
-available.
+Capture metadata before calling any authentication service, including
+challenge, forbid, sign-in and sign-out. These operations can invoke handlers
+without assigning `HttpContext.User`. The listener keeps metadata captured
+before the first call but does not accept items added by those handlers.
 Only a verified forwarding result contributes nested items. On success,
 the listener publishes that baseline and the verified item updates
 and removals from the final policy's schemes. Policy retries reuse
