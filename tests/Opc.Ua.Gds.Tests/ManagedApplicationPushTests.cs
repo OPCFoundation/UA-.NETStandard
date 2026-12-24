@@ -689,7 +689,7 @@ namespace Opc.Ua.Gds.Tests
                     new(second, Mock.Of<IPushConfigurationAuthorization>(), pendingKeys)
                 ]));
             await using var manager = new DefaultManagedApplicationsNodeManager(
-                ReferenceServer.CurrentInstance, ServerFixture.Config, provider.Object);
+                ReferenceServer.CurrentInstance.AsNodeProviderContext(), ServerFixture.Config, provider.Object);
 
             await Assert.ThrowsAsync<ArgumentException>(async () =>
                 await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>())
@@ -711,7 +711,7 @@ namespace Opc.Ua.Gds.Tests
             provider.Setup(p => p.GetApplicationsAsync(It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ArrayOf<ManagedApplicationPushRegistration>>([new(target, policy.Object)]));
             await using var manager = new DefaultManagedApplicationsNodeManager(
-                ReferenceServer.CurrentInstance, ServerFixture.Config, provider.Object);
+                ReferenceServer.CurrentInstance.AsNodeProviderContext(), ServerFixture.Config, provider.Object);
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             ApplicationConfigurationState node = manager.ApplicationNodes[target.Configuration.ApplicationUri!];
             var identity = new Mock<IUserIdentity>();
@@ -745,7 +745,7 @@ namespace Opc.Ua.Gds.Tests
         {
             using var target = await TestTarget.CreateAsync("urn:managed:device:application").ConfigureAwait(false);
             await using var manager = new DefaultManagedApplicationsNodeManager(
-                ReferenceServer.CurrentInstance, ServerFixture.Config, new InMemoryConfigurationDataStore());
+                ReferenceServer.CurrentInstance.AsNodeProviderContext(), ServerFixture.Config, new InMemoryConfigurationDataStore());
             var references = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(references).ConfigureAwait(false);
             var device = new ProvisionableDeviceState(null);
@@ -812,7 +812,7 @@ namespace Opc.Ua.Gds.Tests
                 .Returns(new ValueTask<ArrayOf<ManagedApplicationPushRegistration>>(
                     [new(target, policy.Object)]));
             await using var manager = new DefaultManagedApplicationsNodeManager(
-                ReferenceServer.CurrentInstance, ServerFixture.Config, provider.Object);
+                ReferenceServer.CurrentInstance.AsNodeProviderContext(), ServerFixture.Config, provider.Object);
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             ApplicationConfigurationState node = manager.ApplicationNodes[target.Configuration.ApplicationUri!];
             TrustListState trust = node.CertificateGroups!.DefaultApplicationGroup!.TrustList!;
@@ -855,7 +855,7 @@ namespace Opc.Ua.Gds.Tests
                 .Returns(new ValueTask<ArrayOf<ManagedApplicationPushRegistration>>(
                     [new(target, policy.Object)]));
             var manager = new DefaultManagedApplicationsNodeManager(
-                ReferenceServer.CurrentInstance, ServerFixture.Config, provider.Object);
+                ReferenceServer.CurrentInstance.AsNodeProviderContext(), ServerFixture.Config, provider.Object);
             await using (manager.ConfigureAwait(false))
             {
                 await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>())
@@ -910,7 +910,7 @@ namespace Opc.Ua.Gds.Tests
                 .Returns(new ValueTask<ArrayOf<ManagedApplicationPushRegistration>>(
                     [new(target, authorization.Object)]));
             var manager = new DefaultManagedApplicationsNodeManager(
-                ReferenceServer.CurrentInstance, ServerFixture.Config, provider.Object);
+                ReferenceServer.CurrentInstance.AsNodeProviderContext(), ServerFixture.Config, provider.Object);
             await using (manager.ConfigureAwait(false))
             {
                 await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>())
@@ -1503,7 +1503,7 @@ namespace Opc.Ua.Gds.Tests
             var runtime = new Mock<IProvisionableDeviceRuntime>();
             runtime.SetupGet(value => value.IsSingleton).Returns(isSingleton);
             var factory = new ProvisionableDeviceNodeManagerFactory(runtime.Object, applications, security);
-            return factory.CreateAsync(ReferenceServer.CurrentInstance, ServerFixture.Config).AsTask();
+            return factory.CreateAsync(ReferenceServer.CurrentInstance.AsNodeProviderContext(), ServerFixture.Config).AsTask();
         }
 
         /// <summary>
@@ -1566,7 +1566,7 @@ namespace Opc.Ua.Gds.Tests
             provider.Setup(p => p.GetApplicationsAsync(It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ArrayOf<ManagedApplicationPushRegistration>>(ArrayOf.Wrapped(registrations)));
             return new DefaultManagedApplicationsNodeManager(
-                ReferenceServer.CurrentInstance, ServerFixture.Config, provider.Object);
+                ReferenceServer.CurrentInstance.AsNodeProviderContext(), ServerFixture.Config, provider.Object);
         }
 
         /// <summary>

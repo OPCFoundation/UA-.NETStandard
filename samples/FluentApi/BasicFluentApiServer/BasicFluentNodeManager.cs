@@ -18,7 +18,7 @@ namespace BasicFluentApiServer
         private BaseVariableState? lastResult;
 
         public BasicFluentNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration)
             : base(server, configuration, NamespaceUri)
         {

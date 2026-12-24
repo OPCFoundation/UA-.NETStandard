@@ -24,7 +24,7 @@ namespace Opc.Ua.ISA95.Server
     public sealed class Isa95NodeManager : FluentNodeManagerBase, INodeIdFactory
     {
         public Isa95NodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             Isa95ServerOptions options,
             Isa95ServerProviders providers,
@@ -48,7 +48,7 @@ namespace Opc.Ua.ISA95.Server
         public FolderState? Root { get; private set; }
 
         public ushort InstanceNamespaceIndex =>
-            (ushort)Server.NamespaceUris.GetIndex(m_options.InstanceNamespaceUri);
+            (ushort)Context.NamespaceUris.GetIndex(m_options.InstanceNamespaceUri);
 
         /// <summary>
         /// The shared Job Control V2 endpoint binder. The same binder wires the
@@ -94,7 +94,7 @@ namespace Opc.Ua.ISA95.Server
         {
             m_v2Binder = new Isa95JobControlV2Binder(
                 SystemContext,
-                Server.NamespaceUris,
+                Context.NamespaceUris,
                 RefreshJobOrderListsAsync);
 
             await CreateV2StatusEventTypeAsync(cancellationToken).ConfigureAwait(false);
@@ -698,7 +698,7 @@ namespace Opc.Ua.ISA95.Server
         {
             return new QualifiedName(
                 name,
-                (ushort)Server.NamespaceUris.GetIndex(namespaceUri));
+                (ushort)Context.NamespaceUris.GetIndex(namespaceUri));
         }
 
         private NodeId ModelNodeId(ExpandedNodeId nodeId)

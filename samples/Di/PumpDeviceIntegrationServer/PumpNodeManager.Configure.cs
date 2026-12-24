@@ -29,7 +29,7 @@ namespace Pumps
     {
         partial void Configure(INodeManagerBuilder builder)
         {
-            Server.Telemetry.CreateLogger<PumpNodeManager>()
+            Context.Telemetry.CreateLogger<PumpNodeManager>()
                 .ConfiguringPumpNodeManagerFluentWiring();
 
             builder.UseHistorian()
@@ -55,7 +55,7 @@ namespace Pumps
             PumpState pump,
             CancellationToken cancellationToken)
         {
-            ushort pumpsNs = (ushort)Server.NamespaceUris.GetIndex(
+            ushort pumpsNs = (ushort)Context.NamespaceUris.GetIndex(
                 Opc.Ua.Pumps.Namespaces.Pumps);
             NodeManagerBuilder builder = CreateFluentBuilder(pumpsNs);
             RegisterPumpSimulation(builder, pump);
@@ -190,10 +190,10 @@ namespace Pumps
             var functionalGroupType = NodeId.Create(
                 Opc.Ua.Di.ObjectTypes.FunctionalGroupType,
                 Opc.Ua.Di.Namespaces.OpcUaDi,
-                Server.NamespaceUris);
+                Context.NamespaceUris);
             var generalMaintenance = new QualifiedName(
                 "GeneralMaintenance",
-                (ushort)Server.NamespaceUris.GetIndex(Opc.Ua.Pumps.Namespaces.Pumps));
+                (ushort)Context.NamespaceUris.GetIndex(Opc.Ua.Pumps.Namespaces.Pumps));
 
             builder.Node(pump.Maintenance!.NodeId)
                 .AddObject(generalMaintenance, functionalGroupType)
@@ -263,7 +263,7 @@ namespace Pumps
                 .Bind(out IValueUpdater<uint> numberOfStarts)
                 .Historize(historyAccessLevel: AccessLevels.HistoryRead);
 
-            ushort pumpsNs = (ushort)Server.NamespaceUris.GetIndex(
+            ushort pumpsNs = (ushort)Context.NamespaceUris.GetIndex(
                 Opc.Ua.Pumps.Namespaces.Pumps);
             INodeBuilder<PumpState> pumpBuilder = builder.Node<PumpState>(pump.NodeId);
             INodeBuilder<SupervisionState> events = pumpBuilder.Components().Events();

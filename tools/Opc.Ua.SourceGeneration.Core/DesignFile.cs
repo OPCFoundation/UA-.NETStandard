@@ -82,7 +82,7 @@ namespace Opc.Ua.SourceGeneration
 
         /// <summary>
         /// Whether to emit the public
-        /// <c>(IServerInternal, ApplicationConfiguration)</c> constructor
+        /// <c>(INodeProviderContext, ApplicationConfiguration)</c> constructor
         /// on the generated <c>NodeManager</c>. Defaults to <c>true</c>.
         /// Set to <c>false</c> for managers that need collaborators
         /// beyond those two arguments; the <c>protected</c> constructor

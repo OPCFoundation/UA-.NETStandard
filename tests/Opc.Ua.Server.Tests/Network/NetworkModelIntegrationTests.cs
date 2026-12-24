@@ -4227,11 +4227,11 @@ namespace Opc.Ua.Server.Tests.Network
 
             /// <inheritdoc/>
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
-                return new ValueTask<IAsyncNodeManager>(new StartupProbeNodeManager(server, configuration, inspect));
+                return new ValueTask<IAsyncNodeManager>(new StartupProbeNodeManager(server.GetServer(), configuration, inspect));
             }
         }
 
@@ -4242,7 +4242,7 @@ namespace Opc.Ua.Server.Tests.Network
             IServerInternal server,
             ApplicationConfiguration configuration,
             Action<IDictionary<NodeId, IList<IReference>>> inspect)
-            : AsyncCustomNodeManager(server, configuration, "urn:network:startup-probe")
+            : AsyncCustomNodeManager(server.AsNodeProviderContext(), configuration, "urn:network:startup-probe")
         {
             /// <inheritdoc/>
             protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)

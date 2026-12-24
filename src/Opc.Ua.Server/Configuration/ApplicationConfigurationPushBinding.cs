@@ -135,7 +135,7 @@ namespace Opc.Ua.Server
                 if (permissionOwner == null)
                 {
 #pragma warning disable CA2000 // Owned by the shared reservation and disposed with the engine.
-                    grantOwner = new PushPermissionOwner(server, configuration);
+                    grantOwner = new PushPermissionOwner(server.AsNodeProviderContext(), configuration);
 #pragma warning restore CA2000
                 }
                 m_shared = new SharedReservation(reservation, grantOwner);

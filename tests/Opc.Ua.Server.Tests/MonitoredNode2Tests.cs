@@ -1322,8 +1322,8 @@ namespace Opc.Ua.Server.Tests
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.SetupGet(value => value.NamespacesUris).Returns([namespaceUri]);
             factory.Setup(value => value.CreateAsync(
-                    It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
-                .Returns((IServerInternal instance, ApplicationConfiguration _, CancellationToken _) =>
+                    It.IsAny<INodeProviderContext>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
+                .Returns((INodeProviderContext instance, ApplicationConfiguration _, CancellationToken _) =>
                 {
                     notifier.NodeId = new NodeId(
                         "NativeEventPermissionSource", instance.NamespaceUris.GetIndexOrAppend(namespaceUri));

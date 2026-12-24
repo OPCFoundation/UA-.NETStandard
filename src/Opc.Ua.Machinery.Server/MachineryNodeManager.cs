@@ -54,7 +54,7 @@ namespace Opc.Ua.Machinery.Server
         /// provider.
         /// </summary>
         public MachineryNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration)
             : this(server, configuration, new MachineryServerOptions())
         {
@@ -65,7 +65,7 @@ namespace Opc.Ua.Machinery.Server
         /// provider for the configured parts.
         /// </summary>
         public MachineryNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             MachineryServerOptions options)
             : this(
@@ -85,7 +85,7 @@ namespace Opc.Ua.Machinery.Server
         /// options.
         /// </summary>
         public MachineryNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             ArrayOf<IMachineryModelProvider> providers,
             MachineryServerOptions options,
@@ -158,7 +158,7 @@ namespace Opc.Ua.Machinery.Server
         {
             get
             {
-                int namespaceIndex = Server.NamespaceUris.GetIndex(
+                int namespaceIndex = Context.NamespaceUris.GetIndex(
                     m_options.InstanceNamespaceUri);
                 if (namespaceIndex < 0)
                 {
@@ -307,7 +307,7 @@ namespace Opc.Ua.Machinery.Server
             var machinesId = NodeId.Create(
                 Opc.Ua.Machinery.Objects.Machines,
                 Opc.Ua.Machinery.Namespaces.Machinery,
-                Server.NamespaceUris);
+                Context.NamespaceUris);
             return FindPredefinedNode(machinesId) != null;
         }
 

@@ -41,8 +41,8 @@ namespace Opc.Ua.Pumps.Tests
             StandardServer server = await m_fixture.StartAsync().ConfigureAwait(false);
             Server = server.CurrentInstance;
             Manager = options == null
-                ? new PumpsNodeManager(server.CurrentInstance, m_fixture.Config)
-                : new PumpsNodeManager(server.CurrentInstance, m_fixture.Config, options);
+                ? new PumpsNodeManager(server.CurrentInstance.AsNodeProviderContext(), m_fixture.Config)
+                : new PumpsNodeManager(server.CurrentInstance.AsNodeProviderContext(), m_fixture.Config, options);
             await Manager.CreateAddressSpaceAsync(
                 new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
         }

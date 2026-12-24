@@ -34,6 +34,7 @@ namespace Opc.Ua.Gds.Tests
     {
         private const string Cu = "GDS Certificate Manager Pull Model | ";
         private const string HttpsGroupId = "DefaultHttpsGroup";
+        private static readonly string[] s_exampleSubjectFields = ["CN=CTT", "O=Example"];
 
         private GlobalDiscoveryTestServer m_server;
         private GlobalDiscoveryTestClient m_admin;
@@ -391,11 +392,31 @@ namespace Opc.Ua.Gds.Tests
         [TestCase("=CTT")]
         [TestCase("XX=CTT")]
         [TestCase("CN=CTT,O=Example,CN")]
-        [TestCase("CN=CTT,,O")]
+        [TestCase("CN=,CTT")]
+        [TestCase("CN=;CTT")]
+        [TestCase("CN=CTT,,")]
         [TestCase("/CN=CTT/O=Example/CN")]
         [TestCase("CN=\"CTT")]
         [TestCase("CN=\"CTT\"garbage")]
         [TestCase("CN=C\"TT\"")]
+        [TestCase("CN=CTT,O=")]
+        [TestCase("CN=,O=Example")]
+        [TestCase("CN=\"\",O=Example")]
+        [TestCase("CN=CT O=Example")]
+        [TestCase("CN=CTT!O=Example")]
+        [TestCase("CN=CT OU=Unit,O=Example")]
+        [TestCase("CN=CTT;OU=Unit,O=Example")]
+        [TestCase("CN=CTT,O=Example,")]
+        [TestCase("CN=CTT,")]
+        [TestCase("CN=CTT/")]
+        [TestCase("CN=CTT;")]
+        [TestCase("CN=CTT/OU")]
+        [TestCase("CN=Acme, Inc./")]
+        [TestCase("CN=Acme, Inc./OU")]
+        [TestCase("CN=CTT,,O=Example")]
+        [TestCase(",CN=CTT,O=Example")]
+        [TestCase("CN=\"CTT,O=Example")]
+        [TestCase(" ")]
         [Property("Compliance", Cu + "SNKPR-005")]
         public async Task StartNewKeyPairRequestWithInvalidSubjectIsRejectedAsync(string subject)
         {
@@ -403,6 +424,72 @@ namespace Opc.Ua.Gds.Tests
                 Admin, m_serverAppId, NodeId.Null, NodeId.Null, subject, ["localhost"], "PEM", null)
                 .ConfigureAwait(false);
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument), subject);
+        }
+
+        [Test]
+        [Property("Compliance", Cu + "SNKPR-005")]
+        public async Task StartNewKeyPairRequestWithNullCharacterInSubjectIsRejectedAsync()
+        {
+            string[] subjects =
+            [
+                "CN=CTT\0Evil",
+                "CN=CTT\0Evil,O=Example",
+                "CN=CTT,O=Example\0Evil",
+                "CN=\"CTT\0Evil\",O=Example"
+            ];
+            for (int ii = 0; ii < subjects.Length; ii++)
+            {
+                CallMethodResult result = await CallNewKeyPairAsync(
+                    Admin, m_serverAppId, NodeId.Null, NodeId.Null, subjects[ii], ["localhost"], "PEM", null)
+                    .ConfigureAwait(false);
+                Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument), "subject " + ii);
+            }
+        }
+
+        [TestCase("CN=CTT,O=Example")]
+        [TestCase("CN=CTT;O=Example")]
+        [TestCase("CN=CTT/O=Example")]
+        [TestCase("CN=CTT+O=Example")]
+        [TestCase("CN = \"CTT\" , O = Example")]
+        public async Task StartNewKeyPairRequestAcceptsEveryDelimiterAsync(string subject)
+        {
+            (ByteString certificate, _, _) = await NewKeyPairAsync(
+                m_serverAppId, NodeId.Null, NodeId.Null, subject, ["localhost"], "PEM", null)
+                .ConfigureAwait(false);
+            using Certificate issued = Certificate.FromRawData(certificate.ToArray());
+            Assert.That(
+                X509Utils.ParseDistinguishedName(issued.Subject),
+                Is.EquivalentTo(s_exampleSubjectFields),
+                subject);
+        }
+
+        // a name without an organization gets the one from the GDS configuration
+        [TestCase("CN=Acme, Inc.", "CN=\"Acme, Inc.\"", "O=OPC Foundation")]
+        [TestCase("CN = Acme, Inc.", "CN=\"Acme, Inc.\"", "O=OPC Foundation")]
+        [TestCase("CN=CTT,O", "CN=\"CTT,O\"", "O=OPC Foundation")]
+        [TestCase("CN=CTT,,O", "CN=\"CTT,,O\"", "O=OPC Foundation")]
+        [TestCase("CN=Acme,, Inc.", "CN=\"Acme,, Inc.\"", "O=OPC Foundation")]
+        [TestCase("CN=East;; West", "CN=East;; West", "O=OPC Foundation")]
+        [TestCase("CN=\"Acme/Inc.\"", "CN=\"Acme/Inc.\"", "O=OPC Foundation")]
+        [TestCase("CN=CTT, O=Example A/S", "CN=CTT", "O=\"Example A/S\"")]
+        [TestCase("CN=Acme, Inc./O=Example", "CN=\"Acme, Inc.\"", "O=Example")]
+        [TestCase("CN=C++ Controller", "CN=C++ Controller", "O=OPC Foundation")]
+        [TestCase("CN=\"CTT+\"", "CN=CTT+", "O=OPC Foundation")]
+        [TestCase("CN=C++ Controller/O=Example", "CN=C++ Controller", "O=Example")]
+        [TestCase("CN=Acme; West", "CN=Acme; West", "O=OPC Foundation")]
+        [TestCase("CN=\"Acme; West\",O=Example", "CN=Acme; West", "O=Example")]
+        [TestCase("CN=Acme, Inc.; West/O=Example", "CN=\"Acme, Inc.; West\"", "O=Example")]
+        public async Task StartNewKeyPairRequestKeepsSeparatorsInTheCommonNameAsync(
+            string subject, string commonName, string organization)
+        {
+            (ByteString certificate, _, _) = await NewKeyPairAsync(
+                m_serverAppId, NodeId.Null, NodeId.Null, subject, ["localhost"], "PEM", null)
+                .ConfigureAwait(false);
+            using Certificate issued = Certificate.FromRawData(certificate.ToArray());
+            Assert.That(
+                X509Utils.ParseDistinguishedName(issued.Subject),
+                Is.EquivalentTo(new[] { commonName, organization }),
+                subject);
         }
 
         [Test]
@@ -536,9 +623,10 @@ namespace Opc.Ua.Gds.Tests
         [Property("Compliance", Cu + "SNKPR-020")]
         public async Task StartSigningRequestWithTooSmallKeyIsRejectedAsync()
         {
-            // A 128-bit RSA key cannot be generated; 512 bits is the smallest
-            // key the platform creates and is below every RSA certificate type.
-            using var rsa = RSA.Create(512);
+            // A 128-bit RSA key cannot be generated; 1024 bits is the smallest
+            // key every platform creates (macOS has no smaller one) and is below
+            // the 2048 bits the default RsaSha256 certificate type requires.
+            using var rsa = RSA.Create(1024);
             var request = new CertificateRequest(
                 "CN=Pull Compliance Weak Key", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
             var san = new SubjectAlternativeNameBuilder();

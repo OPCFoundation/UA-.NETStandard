@@ -95,13 +95,13 @@ namespace Opc.Ua.Machinery.Tests
 
             // A vendor model derives its own process value type (OPC 40001-2
             // allows it); the instance carries that subtype as its type.
-            ushort processValueNamespace = (ushort)m_fixture.Manager.Server.NamespaceUris.GetIndex(
+            ushort processValueNamespace = (ushort)m_fixture.Manager.Context.NamespaceUris.GetIndex(
                 Opc.Ua.Machinery.ProcessValues.Namespaces.MachineryProcessValues);
             var processValueType = new NodeId(
                 Opc.Ua.Machinery.ProcessValues.ObjectTypes.ProcessValueType,
                 processValueNamespace);
             var vendorType = new NodeId("AcmeTemperatureValueType", vendor!.NodeId.NamespaceIndex);
-            m_fixture.Manager.Server.TypeTree.AddSubtype(vendorType, processValueType);
+            m_fixture.Manager.Context.TypeTree.AddSubtype(vendorType, processValueType);
             vendor.State.TypeDefinitionId = vendorType;
 
             var found = new List<MachineEntry>();
@@ -136,7 +136,7 @@ namespace Opc.Ua.Machinery.Tests
 
             // OPC 40001-2 lets a server hang a process value below Monitoring
             // instead of on the machine; move one there.
-            ushort machineryNamespace = (ushort)m_fixture.Manager.Server.NamespaceUris.GetIndex(
+            ushort machineryNamespace = (ushort)m_fixture.Manager.Context.NamespaceUris.GetIndex(
                 Opc.Ua.Machinery.Namespaces.Machinery);
             BaseInstanceState monitoringState = machine.State.FindChild(
                 m_fixture.Manager.SystemContext,
@@ -297,7 +297,7 @@ namespace Opc.Ua.Machinery.Tests
             Mock<ISession> session = MachineryInProcessSessionBridge.Build(fixture);
             var client = new MachineryClient(session.Object, NUnitTelemetryContext.Create());
 
-            NamespaceTable namespaceUris = fixture.Manager.Server.NamespaceUris;
+            NamespaceTable namespaceUris = fixture.Manager.Context.NamespaceUris;
             Assert.That(
                 namespaceUris.GetIndex(Opc.Ua.Machinery.Jobs.Namespaces.MachineryJobs),
                 Is.LessThan(0),

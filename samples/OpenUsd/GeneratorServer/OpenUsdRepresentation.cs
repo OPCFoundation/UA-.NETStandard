@@ -58,7 +58,7 @@ namespace Generators
         {
             try
             {
-                ushort ns = (ushort)Server.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
+                ushort ns = (ushort)Context.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
 
                 OpenUsdRootState root = SystemContext.CreateInstanceOfOpenUsdRootType(
                     null!,
@@ -199,7 +199,7 @@ namespace Generators
                 return;
             }
 
-            ushort ns = (ushort)Server.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
+            ushort ns = (ushort)Context.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
             string primPath = PrimPathFor(set);
             var twin = new GeneratorTwin(primPath, setNumber);
 
@@ -438,13 +438,13 @@ namespace Generators
                 NodeId.Create(
                     Opc.Ua.Di.Objects.DeviceSet,
                     DiNamespaceUri,
-                    Server.NamespaceUris));
+                    Context.NamespaceUris));
             if (deviceSet == null)
             {
                 return;
             }
 
-            ushort ns = (ushort)Server.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
+            ushort ns = (ushort)Context.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
             OpenUsdRepresentationState plant = SystemContext.CreateRepresentation(
                 deviceSet,
                 m_powerhouseStage.NodeId,
@@ -468,7 +468,7 @@ namespace Generators
                 componentTypeDefinition: NodeId.Create(
                     Opc.Ua.Generators.ObjectTypes.GeneratorSetType,
                     Opc.Ua.Generators.Namespaces.Generators,
-                    Server.NamespaceUris));
+                    Context.NamespaceUris));
 
             // DeviceSet was registered long before this runs, so the representation
             // has to be registered on its own. Without this it exists only as a C#

@@ -22,7 +22,7 @@ namespace Alarms
     {
         /// <inheritdoc/>
         public ValueTask<IAsyncNodeManager> CreateAsync(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken = default)
         {
@@ -61,7 +61,7 @@ namespace Alarms
         /// Initializes the node manager.
         /// </summary>
         public AlarmNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             string[] namespaceUris)
             : this(server, configuration, namespaceUris, DefaultSimulationInterval)
@@ -72,7 +72,7 @@ namespace Alarms
         /// Initializes the node manager with the period of the alarm simulation in milliseconds.
         /// </summary>
         internal AlarmNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             string[] namespaceUris,
             int simulationInterval)
@@ -200,7 +200,7 @@ namespace Alarms
                         analogTrigger,
                         interval,
                         false,
-                        Server.Telemetry)!;
+                        Context.Telemetry)!;
                 var analogSourceController = new SourceController(
                     analogTrigger,
                     analogAlarmController);
@@ -221,7 +221,7 @@ namespace Alarms
                         booleanTrigger,
                         interval,
                         true,
-                        Server.Telemetry)!;
+                        Context.Telemetry)!;
                 var booleanSourceController = new SourceController(
                     booleanTrigger,
                     booleanAlarmController);
@@ -241,7 +241,7 @@ namespace Alarms
                 rateTrigger.OnWrite(OnWriteRateSourceAsync);
                 var rateSourceController = new SourceController(
                     rateTrigger,
-                    new RateOfChangeAlarmController(rateTrigger, interval, false, Server.Telemetry));
+                    new RateOfChangeAlarmController(rateTrigger, interval, false, Context.Telemetry));
                 m_triggerMap.Add("Rate", rateSourceController);
 
                 const string setpointSourceName = "SetpointSource";
@@ -1297,8 +1297,7 @@ namespace Alarms
         {
             m_logger.StartingSimulation();
 
-            TimeProvider timeProvider = (Server as ITimeProviderProvider)?.TimeProvider
-                ?? TimeProvider.System;
+            TimeProvider timeProvider = Context.TimeProvider;
             m_simulationTimer?.Dispose();
             m_simulationTimer = timeProvider.CreateTimer(
                 DoSimulation,

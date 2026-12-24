@@ -719,7 +719,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
             {
                 ServerConfiguration = new ServerConfiguration()
             };
-            var manager = new ServerNodeManager(server.Object, configuration, NullLogger.Instance);
+            var manager = new ServerNodeManager(server.Object.AsNodeProviderContext(), configuration, NullLogger.Instance);
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             ServerObjectState serverObject = manager.FindPredefinedNode<ServerObjectState>(ObjectIds.Server);
             server.Setup(s => s.ServerObject).Returns(serverObject);

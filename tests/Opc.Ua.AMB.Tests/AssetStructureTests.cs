@@ -271,7 +271,7 @@ namespace Opc.Ua.AMB.Tests
             ServiceResultException refused = (await Assert.ThrowsAsync<ServiceResultException>(
                 async () => await bare!.IncrementRevisionCounterAsync().ConfigureAwait(false)))!;
             int next = await software!.IncrementRevisionCounterAsync().ConfigureAwait(false);
-            ushort di = (ushort)server.Server.NamespaceUris.GetIndex(Opc.Ua.Di.Namespaces.OpcUaDi);
+            ushort di = (ushort)server.Context.NamespaceUris.GetIndex(Opc.Ua.Di.Namespaces.OpcUaDi);
             BaseObjectState firmware = softwareNode!.Node;
 
             Assert.Multiple(() =>
@@ -464,7 +464,7 @@ namespace Opc.Ua.AMB.Tests
             {
                 Assert.That(entry.IdType, Is.EqualTo(IdType.String));
                 Assert.That(
-                    server.Server.NamespaceUris.GetString(entry.NamespaceIndex),
+                    server.Context.NamespaceUris.GetString(entry.NamespaceIndex),
                     Is.EqualTo(AmbServerOptions.IrdiNamespaceUri));
                 Assert.That(listed, Is.Not.Null, "the entry is a component of Server/Dictionaries");
                 Assert.That(
@@ -753,7 +753,7 @@ namespace Opc.Ua.AMB.Tests
             string name,
             string productInstanceUri)
         {
-            ushort di = (ushort)context.Manager.Server.NamespaceUris.GetIndex(Opc.Ua.Di.Namespaces.OpcUaDi);
+            ushort di = (ushort)context.Manager.Context.NamespaceUris.GetIndex(Opc.Ua.Di.Namespaces.OpcUaDi);
             if (machine == null)
             {
                 INodeBuilder<BaseObjectState> standalone = context.Builder.AddObject(
@@ -795,7 +795,7 @@ namespace Opc.Ua.AMB.Tests
         /// </summary>
         private static void AddOperationCounter(IAssetManagementSetupContext context, BaseObjectState machine)
         {
-            ushort di = (ushort)context.Manager.Server.NamespaceUris.GetIndex(Opc.Ua.Di.Namespaces.OpcUaDi);
+            ushort di = (ushort)context.Manager.Context.NamespaceUris.GetIndex(Opc.Ua.Di.Namespaces.OpcUaDi);
             var counters = new BaseObjectState(machine)
             {
                 BrowseName = new QualifiedName("OperationCounters", di),
@@ -899,7 +899,7 @@ namespace Opc.Ua.AMB.Tests
         {
             return ExpandedNodeId.ToNodeId(
                 Opc.Ua.Di.ObjectTypeIds.FunctionalGroupType,
-                context.Manager.Server.NamespaceUris);
+                context.Manager.Context.NamespaceUris);
         }
 
         private static TimeZoneDataType? TimeZoneOf(DataValue value)

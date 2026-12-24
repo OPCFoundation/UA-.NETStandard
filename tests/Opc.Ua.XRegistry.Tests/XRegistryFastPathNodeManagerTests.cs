@@ -126,7 +126,7 @@ namespace Opc.Ua.XRegistry.Tests
         {
             Mock<IServerInternal> server =
                 XRegistryServerTestHarness.CreateServer(options.RegistryNamespaceUri);
-            return new XRegistryFastPathNodeManager(server.Object, null!, options);
+            return new XRegistryFastPathNodeManager(server.Object.AsNodeProviderContext(), null!, options);
         }
 
         private static readonly byte[] s_seedDocument = [0x11, 0x22, 0x33];

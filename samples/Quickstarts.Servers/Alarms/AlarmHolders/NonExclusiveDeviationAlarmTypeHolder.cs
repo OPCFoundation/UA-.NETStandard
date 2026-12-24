@@ -21,7 +21,7 @@ namespace Alarms
             double maxShelveTime = AlarmDefines.NORMAL_MAX_TIME_SHELVED,
             bool create = true)
             : base(
-                alarmNodeManager.Server.Telemetry.CreateLogger<NonExclusiveDeviationAlarmTypeHolder>(),
+                alarmNodeManager.Context.Telemetry.CreateLogger<NonExclusiveDeviationAlarmTypeHolder>(),
                 alarmNodeManager,
                 parent,
                 trigger,

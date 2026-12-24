@@ -172,7 +172,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 .Returns(new ValueTask(Task.FromException(cleanupFailure)));
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(value => value.CreateAsync(
-                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
+                It.IsAny<INodeProviderContext>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<IAsyncNodeManager>(manager.Object));
             var lifecycle = (NodeManagerLifecycle)m_server.NodeManagerLifecycle;
             long revision = lifecycle.Revision;
@@ -268,7 +268,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Throws.TypeOf<ArgumentNullException>()).ConfigureAwait(false);
 
             factory.Verify(value => value.CreateAsync(
-                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()),
+                It.IsAny<INodeProviderContext>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()),
                 Times.Never);
             Assert.That(GetBranchRegistrations(lifecycle).IsEmpty, Is.True);
         }

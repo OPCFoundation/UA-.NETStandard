@@ -28,7 +28,7 @@ namespace Opc.Ua.Positioning.Tests
             StandardServer server = await m_fixture.StartAsync()
                 .ConfigureAwait(false);
             Manager = new PositioningNodeManager(
-                server.CurrentInstance,
+                server.CurrentInstance.AsNodeProviderContext(),
                 m_fixture.Config);
             await Manager.CreateAddressSpaceAsync(
                 new Dictionary<NodeId, IList<IReference>>())

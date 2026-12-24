@@ -25,6 +25,7 @@ a server yet, start with [Getting started](GettingStarted.md).
   - [Managers supplied by server features](#managers-supplied-by-server-features)
   - [Runtime lifecycle provider](#runtime-lifecycle-provider)
     - [Why the lifecycle provider exists](#why-the-lifecycle-provider-exists)
+- [Provider context](#provider-context)
 - [Server vs custom node managers](#server-vs-custom-node-managers)
   - [Storage and data structures](#storage-and-data-structures)
   - [Extensibility](#extensibility)
@@ -451,6 +452,54 @@ invalidated. A saved Browse continuation cannot resume after its recorded genera
 closes; the client must start a new Browse to continue. See [Reload modes](#reload-modes) and
 [Continuation points](#continuation-points). If you do not need runtime changes, register the
 manager as a normal startup factory and ignore the provider.
+
+## Provider context
+
+A node manager receives an `INodeProviderContext`, not the server. The host
+creates one per node manager instance (`NodeProviderContext.Create(IServerInternal)`,
+or `server.AsNodeProviderContext()` in hosts and tests) and passes it to
+`IAsyncNodeManagerFactory.CreateAsync`; the replacement a reload stages gets the
+context of its staging server. The context has:
+
+| Member | Content |
+| :--- | :--- |
+| `NamespaceUris`, `ServerUris`, `TypeTree`, `Factory`, `MessageContext` | the server tables |
+| `Telemetry`, `TimeProvider` | logging, metrics and the server clock |
+| `DefaultSystemContext` | copy it (`Copy(operationContext)`) for callbacks |
+| `ServerObject`, `IsRunning`, `CurrentState` | the Server object and the server state |
+| `ReportEvent(Async)`, `ReportAuditEvent`, `Auditing` | event and audit reporting (the context is an `IAuditEventServer`) |
+| `AddressSpace` (`IAddressSpaceDirectory`) | the other node managers: `ResolveAsync`, `FindNodeAsync`, `Providers`, `FindProviders<T>`, internal `Browse`/`Read`/`Write`/`Call`, namespace registration, and adding and removing references on their nodes |
+| `Services` (`IServerServices`) | `ServerNodeManager`, `Diagnostics`, `Capabilities`, `ServerConfiguration`, `NamespaceMetadata`, `RoleManager`, `IdentityRegistry`, `UserManagement`, `AggregateManager`, `ResourceManager`, `SessionManager`, and `GetService<T>()` for capability interfaces of the server (historian and alias-name registries, ...) |
+
+The members that also exist on `IServerInternal` keep their names. The context
+does not lead back to the server: `GetService<T>()` returns null for the server
+interfaces. Do not cast the context to a capability interface; such a cast
+compiles but fails at run time. Ask `Services.GetService<T>()` instead.
+
+`AsyncCustomNodeManager.Context` exposes the context of a manager:
+
+```csharp
+public sealed class MyNodeManager : AsyncCustomNodeManager
+{
+    public MyNodeManager(INodeProviderContext server, ApplicationConfiguration configuration)
+        : base(server, configuration, "urn:example:machine")
+    {
+    }
+
+    public ValueTask LinkAsync(NodeId source, NodeId target, CancellationToken ct)
+    {
+        // a reference on a node of another node manager
+        return Context.AddressSpace.AddReferencesAsync(
+            source,
+            [new ReferenceNode { ReferenceTypeId = ReferenceTypeIds.Organizes, TargetId = target }],
+            ct);
+    }
+}
+```
+
+A reference added at run time whose source no node manager owns is ignored. Add
+it once the owner is registered, or declare it at activation in the
+`ExternalReferences` set of the manager.
 
 ## Server vs custom node managers
 
@@ -2944,7 +2993,7 @@ namespace (legacy MSBuild mode) or the user class's namespace
 - `public partial class {Ns}NodeManager : FluentNodeManagerBase` (legacy)
   or `public partial class {UserClass} : FluentNodeManagerBase` (attribute);
   `FluentNodeManagerBase` derives from `AsyncCustomNodeManager`
-  - Constructor `(IServerInternal, ApplicationConfiguration)`.
+  - Constructor `(INodeProviderContext, ApplicationConfiguration)`.
   - Pre-registers the model namespace URI.
   - `DefineAddressSpace(AddressSpaceDefinitionBuilder)` (see
     [Declaring the address space](#declaring-the-address-space)) calls the
@@ -2983,7 +3032,7 @@ namespace (legacy MSBuild mode) or the user class's namespace
     a concrete constructor for an empty state.
 - `public class {Ns}NodeManagerFactory : IAsyncNodeManagerFactory`
   - Returns the namespace URI in `NamespacesUris`.
-  - `CreateAsync(IServerInternal, ApplicationConfiguration, CancellationToken)`
+  - `CreateAsync(INodeProviderContext, ApplicationConfiguration, CancellationToken)`
     returns a `ValueTask<IAsyncNodeManager>` containing a new manager
     instance.
   - Both members are `virtual` so consumers can subclass to add a second
@@ -3127,11 +3176,11 @@ silently dropping the namespace from the generated manager and factory.
 The generator emits two constructors:
 
 ```csharp
-public MyDeviceNodeManager(IServerInternal server, ApplicationConfiguration configuration)
+public MyDeviceNodeManager(INodeProviderContext server, ApplicationConfiguration configuration)
     : this(server, configuration, null) { }
 
 protected MyDeviceNodeManager(
-    IServerInternal server,
+    INodeProviderContext server,
     ApplicationConfiguration configuration,
     string[]? namespaceUris)
     : base(server, configuration, namespaceUris ?? DefaultNamespaceUris()) { … }
@@ -3163,7 +3212,7 @@ public partial class MyDeviceNodeManager
     private readonly IMyDatabase m_database;
 
     public MyDeviceNodeManager(
-        IServerInternal server,
+        INodeProviderContext server,
         ApplicationConfiguration configuration,
         IMyDatabase database)
         // null adopts DefaultNamespaceUris(): the model namespace first
@@ -3270,13 +3319,13 @@ public partial class MyModelNodeManager
         // HistoryServerCapabilities or a single BoilerType instance.
         builder
             .NodeFromTypeId(ExpandedNodeId.ToNodeId(
-                MyModel.ObjectTypeIds.BoilerType, Server.NamespaceUris))
+                MyModel.ObjectTypeIds.BoilerType, Context.NamespaceUris))
             .OnNodeAdded((ctx, node) => /* ... */);
 
         // For multi-instance types, disambiguate with a BrowseName:
         builder
             .NodeFromTypeId(
-                ExpandedNodeId.ToNodeId(MyModel.ObjectTypeIds.BoilerType, Server.NamespaceUris),
+                ExpandedNodeId.ToNodeId(MyModel.ObjectTypeIds.BoilerType, Context.NamespaceUris),
                 new QualifiedName("Boiler #2", nsIndex))
             .OnRead(MyReadHandler);
     }
@@ -3655,7 +3704,7 @@ builder. The manager only overrides `ConfigureAsync`:
 ```csharp
 public sealed class MyNodeManager : FluentNodeManagerBase
 {
-    public MyNodeManager(IServerInternal server, ApplicationConfiguration configuration)
+    public MyNodeManager(INodeProviderContext server, ApplicationConfiguration configuration)
         : base(server, configuration, "urn:my:namespace")
     {
     }
@@ -4123,7 +4172,7 @@ public sealed class MyExtendedFactory : MyModel.MyModelNodeManagerFactory
     }
 
     public override ValueTask<IAsyncNodeManager> CreateAsync(
-        IServerInternal server,
+        INodeProviderContext server,
         ApplicationConfiguration cfg,
         CancellationToken cancellationToken = default)
         => new(new MyExtendedNodeManager(server, cfg));

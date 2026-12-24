@@ -191,12 +191,12 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
             /// <param name="configuration">The application configuration.</param>
             /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                return new ValueTask<IAsyncNodeManager>(CreateManager(server, configuration));
+                return new ValueTask<IAsyncNodeManager>(CreateManager(server.GetServer(), configuration));
             }
 
             /// <summary>
@@ -227,7 +227,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
             IServerInternal server,
             ApplicationConfiguration configuration,
             StartupMembershipProbe probe,
-            int value) : AsyncCustomNodeManager(server, configuration, probe.NamespaceUri),
+            int value) : AsyncCustomNodeManager(server.AsNodeProviderContext(), configuration, probe.NamespaceUri),
             INodeManagerReadinessNotification
         {
             /// <summary>

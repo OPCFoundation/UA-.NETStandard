@@ -1082,7 +1082,7 @@ namespace Opc.Ua.Redundancy.Server.Tests
             /// Binds the application namespace to an isolated server.
             /// </summary>
             public AuthorizationNodeManager(IServerInternal server)
-                : base(server, "urn:test:crdt")
+                : base(server.AsNodeProviderContext(), "urn:test:crdt")
             {
             }
         }

@@ -17,7 +17,7 @@ namespace Alarms
             Type controllerType,
             int interval)
             : base(
-                alarmNodeManager.Server.Telemetry.CreateLogger<AcknowledgeableConditionHolder>(),
+                alarmNodeManager.Context.Telemetry.CreateLogger<AcknowledgeableConditionHolder>(),
                 alarmNodeManager,
                 parent,
                 trigger,

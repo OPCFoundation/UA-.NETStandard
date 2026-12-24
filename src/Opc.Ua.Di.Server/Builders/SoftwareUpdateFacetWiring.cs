@@ -56,7 +56,7 @@ namespace Opc.Ua.Di.Server.Builders
         {
             ServerSystemContext context = manager.SystemContext;
             ushort diNs = manager.DiNamespaceIndex;
-            ILogger logger = manager.Server.Telemetry.CreateLogger(
+            ILogger logger = manager.Context.Telemetry.CreateLogger(
                 typeof(SoftwareUpdateFacetWiring));
 
             // Per-device software folder (auto-registered MemorySoftwareFolder

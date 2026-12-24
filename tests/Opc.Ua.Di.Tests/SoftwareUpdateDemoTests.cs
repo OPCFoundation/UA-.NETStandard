@@ -37,7 +37,7 @@ namespace Opc.Ua.Di.Tests
                 var client = new SoftwareUpdateClient(
                     DiInProcessSessionBridge.Build(fixture).Object,
                     update.NodeId,
-                    fixture.Manager.Server.Telemetry);
+                    fixture.Manager.Context.Telemetry);
                 byte[] content = [2, 4, 6, 8, 10];
                 ByteString hash = new(SHA256.HashData(content));
                 ArrayOf<Variant> input =

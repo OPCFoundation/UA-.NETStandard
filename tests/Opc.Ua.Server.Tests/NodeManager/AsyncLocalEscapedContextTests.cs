@@ -589,7 +589,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// Creates the probe manager.
             /// </summary>
             public ProbeNodeManager(IServerInternal server, MonitoredItemQueueFactory queues)
-                : base(server, new ApplicationConfiguration
+                : base(server.AsNodeProviderContext(), new ApplicationConfiguration
                 {
                     ServerConfiguration = new ServerConfiguration()
                 }, new Mock<ILogger>().Object, "urn:opcfoundation.org:Tests:F12")

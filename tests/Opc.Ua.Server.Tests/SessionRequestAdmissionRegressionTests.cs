@@ -416,7 +416,7 @@ namespace Opc.Ua.Server.Tests
                 var factory = new Mock<IAsyncNodeManagerFactory>();
                 factory.SetupGet(value => value.NamespacesUris).Returns([namespaceUri]);
                 factory.Setup(value => value.CreateAsync(
-                    It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
+                    It.IsAny<INodeProviderContext>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync(manager.Object);
                 NodeManagerRegistration registration;
                 await using (IPreparedChanges addition = await server.NodeManagerLifecycle.PrepareAsync(

@@ -547,7 +547,7 @@ namespace Opc.Ua.Gds.Tests
                 LinqApplicationsDatabase database,
                 ICertificateGroup certificateGroup)
                 : base(
-                    server,
+                    server.AsNodeProviderContext(),
                     configuration,
                     database,
                     database,
