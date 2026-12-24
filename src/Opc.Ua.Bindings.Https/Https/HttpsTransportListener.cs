@@ -1723,16 +1723,12 @@ namespace Opc.Ua.Bindings
             {
                 WssRequestItemsSnapshot.Capture(context);
             }
-            else
-            {
-                WebApi.WssHttpContextAccessor.MirrorOrdinaryRequest(context);
-            }
 #endif
             CompleteHttpHandshake(context);
             HttpConnectionActivity? activity = context.Features.Get<IHttpsTransportAdmissionFeature>()?.Activity;
             if (activity == null)
             {
-                return next();
+                return RunRequestPipelineAsync(context, next);
             }
             if (!activity.TryBeginRequest())
             {
@@ -1741,6 +1737,17 @@ namespace Opc.Ua.Bindings
                 return Task.CompletedTask;
             }
             return RunTrackedHttpRequestAsync(context, activity, next);
+        }
+
+        private static Task RunRequestPipelineAsync(HttpContext context, Func<Task> next)
+        {
+#if NET8_0_OR_GREATER
+            if (context.Features.Get<WssRequestItemsSnapshot>() == null)
+            {
+                return WebApi.WssHttpContextAccessor.RunOrdinaryRequestAsync(context, next);
+            }
+#endif
+            return next();
         }
 
         /// <summary>
@@ -1763,7 +1770,7 @@ namespace Opc.Ua.Bindings
             response?.OnCompleted(TrackedHttpRequest.EndAsync, request);
             try
             {
-                await next().ConfigureAwait(false);
+                await RunRequestPipelineAsync(context, next).ConfigureAwait(false);
             }
             finally
             {
@@ -3459,7 +3466,7 @@ namespace Opc.Ua.Bindings
         /// </summary>
         internal static DateTimeOffset? GetCredentialExpiry(ClaimsPrincipal? user)
         {
-            if (user?.Identity?.IsAuthenticated != true)
+            if (user == null || !user.Identities.Any(static identity => identity.IsAuthenticated))
             {
                 return null;
             }

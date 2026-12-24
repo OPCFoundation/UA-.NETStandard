@@ -2142,6 +2142,13 @@ namespace Opc.Ua.Server
                         StatusCodes.BadIdentityTokenRejected,
                         "Session-less access tokens are not enabled on this Server.");
                 }
+                long expiry = Session.GetCredentialsExpiryUtcTicks(bearerIdentity);
+                if (expiry != long.MaxValue && m_timeProvider.GetUtcNow().UtcDateTime.Ticks >= expiry)
+                {
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadIdentityTokenInvalid,
+                        "The WebSocket user identity has expired.");
+                }
                 return bearerIdentity;
             }
 

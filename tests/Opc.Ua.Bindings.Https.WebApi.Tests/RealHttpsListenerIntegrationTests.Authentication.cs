@@ -26,6 +26,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.CookiePolicy;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -679,6 +680,47 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
 
         [TestCase(true)]
         [TestCase(false)]
+        public async Task EarlierHeaderAuthenticationCannotSupplyWssPolicyItemsAsync(bool authenticateFirst)
+        {
+            await using AuthListener listener = await OpenAuthListenerAsync(
+                "bearer",
+                configureListenerServices: services =>
+                {
+                    if (authenticateFirst)
+                    {
+                        services.AddSingleton<IStartupFilter, AuthenticateHeaderFirst>();
+                    }
+                    services.AddAuthorizationBuilder().SetDefaultPolicy(new AuthorizationPolicyBuilder()
+                        .RequireAssertion(auth => auth.Resource is HttpContext request &&
+                            !request.Items.ContainsKey("header-grant")).Build());
+                },
+                configureBearer: options => options.Events = new JwtBearerEvents
+                {
+                    OnTokenValidated = context =>
+                    {
+                        if (context.Principal!.HasClaim(ClaimTypes.NameIdentifier, "header"))
+                        {
+                            context.HttpContext.Items["header-grant"] = true;
+                        }
+                        return Task.CompletedTask;
+                    }
+                }).ConfigureAwait(false);
+
+            using ClientWebSocket socket = await listener.ConnectWebSocketAsync(
+                Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + CreateJwt(s_jwtSigningKey, subject: "member"),
+                new AuthenticationHeaderValue("Bearer", CreateJwt(s_jwtSigningKey, subject: "header")))
+                .ConfigureAwait(false);
+            Assert.That(socket.HttpStatusCode, Is.EqualTo(HttpStatusCode.SwitchingProtocols));
+        }
+
+        private sealed class AuthenticateHeaderFirst : IStartupFilter
+        {
+            public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) =>
+                app => next(app.UseAuthentication());
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
         public async Task TokenOpenApiWebSocketUpgradeRoutesCookiesToTheSelectedResponseAsync(bool accepted)
         {
             const string scheme = "CookiePolicy";
@@ -746,6 +788,67 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             Assert.That(cookies[0], Does.Contain("; secure").IgnoreCase);
             Assert.That(cookies[0], Does.Contain("; httponly").IgnoreCase);
             Assert.That(cookies[0], Does.Contain("; samesite=strict").IgnoreCase);
+        }
+
+        [TestCase("remove")]
+        [TestCase("replace")]
+        [TestCase("append")]
+        [TestCase("delete")]
+        public async Task AcceptedCookieOperationsFollowOnStartingHeaderEditsAsync(string edit)
+        {
+            await using AuthListener listener = await OpenAuthListenerAsync(
+                "bearer",
+                configureBeforeWebApi: app => app.UseCookiePolicy(new CookiePolicyOptions
+                {
+                    HttpOnly = HttpOnlyPolicy.Always
+                }),
+                configureBearer: options => options.Events = new JwtBearerEvents
+                {
+                    OnTokenValidated = context =>
+                    {
+                        HttpResponse response = context.Response;
+                        response.Cookies.Append("state", "first");
+                        response.OnStarting(() =>
+                        {
+                            switch (edit)
+                            {
+                                case "remove":
+                                    response.Headers.Remove("Set-Cookie");
+                                    break;
+                                case "replace":
+                                    response.Headers.SetCookie = "state=last; path=/";
+                                    break;
+                                case "append":
+                                    response.Headers.Append("Set-Cookie", "state=last; path=/");
+                                    break;
+                                case "delete":
+                                    response.Cookies.Delete("state");
+                                    response.Headers.Append("Set-Cookie", "state=last; path=/");
+                                    break;
+                            }
+                            return Task.CompletedTask;
+                        });
+                        return Task.CompletedTask;
+                    }
+                }).ConfigureAwait(false);
+            using ClientWebSocket socket = await listener.ConnectWebSocketAsync(
+                Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + CreateJwt(s_jwtSigningKey), authorization: null)
+                .ConfigureAwait(false);
+
+            Assert.That(socket.HttpStatusCode, Is.EqualTo(HttpStatusCode.SwitchingProtocols));
+            if (edit == "remove")
+            {
+                Assert.That(socket.HttpResponseHeaders!.ContainsKey("Set-Cookie"), Is.False);
+                return;
+            }
+            string[] cookies = [.. socket.HttpResponseHeaders!["Set-Cookie"]];
+            Assert.That(cookies, Has.Length.EqualTo(edit == "replace" ? 1 : 2));
+            Assert.That(cookies[^1], Does.StartWith("state=last"));
+            if (edit is "append" or "delete")
+            {
+                Assert.That(cookies[0], Does.Contain("httponly").IgnoreCase);
+                Assert.That(cookies[0], Does.Contain(edit == "append" ? "state=first" : "expires=").IgnoreCase);
+            }
         }
 
         [TestCase("accepted", HttpStatusCode.SwitchingProtocols)]
@@ -959,17 +1062,19 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             HttpStatusCode expected)
         {
             const string scheme = "NamedPolicy";
-            var completed = new TaskCompletionSource<(ValidationScopeProbe Probe, bool Disposed)>(
+            var completed = new TaskCompletionSource<(ValidationScopeProbe Probe, bool Disposed, bool Isolated)>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
 
             void RegisterCompletion(HttpContext request, string action)
             {
                 var probe = request.RequestServices.GetRequiredService<ValidationScopeProbe>();
+                var accessor = request.RequestServices.GetRequiredService<IHttpContextAccessor>();
                 request.Response.Headers["X-Test-Denial"] = action;
-                request.Response.OnCompleted(() =>
+                request.Response.OnCompleted(async () =>
                 {
-                    completed.TrySetResult((probe, probe.Disposal.IsCompleted));
-                    return Task.CompletedTask;
+                    await Task.Yield();
+                    completed.TrySetResult((probe, probe.Disposal.IsCompleted,
+                        ReferenceEquals(accessor.HttpContext, request)));
                 });
             }
 
@@ -1013,10 +1118,48 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             Assert.That(socket.HttpResponseHeaders?["X-Test-Denial"],
                 Does.Contain(rejectAuthentication ? "challenge" : "forbid"));
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            (ValidationScopeProbe probe, bool disposed) = await completed.Task.WaitAsync(timeout.Token)
+            (ValidationScopeProbe probe, bool disposed, bool isolated) = await completed.Task.WaitAsync(timeout.Token)
                 .ConfigureAwait(false);
             Assert.That(disposed, Is.False);
+            Assert.That(isolated, Is.True);
             await probe.Disposal.WaitAsync(timeout.Token).ConfigureAwait(false);
+        }
+
+        [Test]
+        public async Task ImplicitPolicyUsesBearerForbidWhenNoDefaultIsConfiguredAsync()
+        {
+            await using AuthListener listener = await OpenAuthListenerAsync(
+                "listener-bearer",
+                configureListenerServices: services =>
+                {
+                    services.AddAuthentication()
+                        .AddJwtBearer("Other", _ => { })
+                        .AddJwtBearer(WebApiAuthSchemes.Bearer, options =>
+                        {
+                            options.TokenValidationParameters = new TokenValidationParameters
+                            {
+                                ValidIssuer = kJwtIssuer,
+                                ValidAudience = kJwtAudience,
+                                IssuerSigningKey = new SymmetricSecurityKey(s_jwtSigningKey)
+                            };
+                            options.Events = new JwtBearerEvents
+                            {
+                                OnForbidden = context =>
+                                {
+                                    context.Response.Headers["X-Forbid"] = context.Scheme.Name;
+                                    return Task.CompletedTask;
+                                }
+                            };
+                        });
+                    services.AddAuthorizationBuilder().SetDefaultPolicy(
+                        new AuthorizationPolicyBuilder().RequireClaim("permission").Build());
+                }).ConfigureAwait(false);
+
+            using ClientWebSocket socket = await listener.ConnectWebSocketAsync(
+                Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + CreateJwt(s_jwtSigningKey), authorization: null)
+                .ConfigureAwait(false);
+            Assert.That(socket.HttpStatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+            Assert.That(socket.HttpResponseHeaders!["X-Forbid"], Does.Contain(WebApiAuthSchemes.Bearer));
         }
 
         [TestCase(null, "opcua+openapi+ignored")]

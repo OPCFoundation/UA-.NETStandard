@@ -10,6 +10,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
 using NUnit.Framework;
 #if NET8_0_OR_GREATER
@@ -212,6 +213,29 @@ namespace Opc.Ua.Server.Tests
             Assert.That(JwtClaimSessionlessIdentityProvider.GetRoles(user), Is.EqualTo(new[] { role }));
         }
 #endif
+
+        [Test]
+        public async Task SessionlessReadRechecksWrappedWssIdentityExpiryAsync()
+        {
+            var clock = new FakeTimeProvider();
+            var mapped = new Mock<IUserIdentity>();
+            mapped.As<IIdentityExpiration>().SetupGet(i => i.ExpiresAt)
+                .Returns(clock.GetUtcNow().UtcDateTime.AddMinutes(1));
+            mapped.SetupGet(i => i.TokenType).Returns(UserTokenType.IssuedToken);
+            var identity = new RoleBasedIdentity(mapped.Object, [Role.Operator], new NamespaceTable());
+            using var manager = new SessionManager(m_serverMock.Object, m_config, clock)
+            {
+                SessionlessInvocation = new SessionlessInvocationOptions { AllowAnonymous = true }
+            };
+            SecureChannelContext channel = CreateWssChannel(identity);
+            OperationContext first = await ValidateAsync(manager, channel, NodeId.Null).ConfigureAwait(false);
+            Assert.That(first.UserIdentity, Is.SameAs(identity));
+
+            clock.Advance(TimeSpan.FromMinutes(1));
+            ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await ValidateAsync(manager, channel, NodeId.Null).ConfigureAwait(false));
+            Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadIdentityTokenInvalid));
+        }
 
         [Test]
         public async Task ExplicitRequestTokenOverridesTheWssDefaultAndMustValidateAsync()

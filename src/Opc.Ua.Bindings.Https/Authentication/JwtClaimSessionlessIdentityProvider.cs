@@ -137,22 +137,27 @@ namespace Opc.Ua.Bindings.WebApi
         {
             ArgumentNullException.ThrowIfNull(context);
 
-            ClaimsPrincipal principal = context.User;
-            if (principal?.Identity is not { IsAuthenticated: true })
-            {
-                return m_options.ReturnAnonymousForUnauthenticated ? new UserIdentity() : null;
-            }
-
             ValidatedWssBearerToken? bearer = context.Features.Get<ValidatedWssBearerToken>();
+            ClaimsPrincipal principal = context.User;
             ClaimsPrincipal source = bearer == null
                 ? principal
                 : new ClaimsPrincipal(principal.Identities.Where(static identity => identity.IsAuthenticated));
+            if (source.Identity is not { IsAuthenticated: true } authenticated)
+            {
+                return m_options.ReturnAnonymousForUnauthenticated ? new UserIdentity() : null;
+            }
+            if (bearer != null && !HasConsistentIssuer(source))
+            {
+                // IIdentityClaims has a single issuer. Never attribute a different identity's
+                // role to that issuer when evaluating an issuer-qualified mapping.
+                return null;
+            }
             string subject = source.FindFirst(m_options.SubjectClaim)?.Value
                 ?? (bearer != null &&
                     string.Equals(m_options.SubjectClaim, "sub", StringComparison.Ordinal)
                     ? source.FindFirst(ClaimTypes.NameIdentifier)?.Value
                     : null)
-                ?? principal.Identity.Name
+                ?? authenticated.Name
                 ?? string.Empty;
 
             // Recover the raw JWT from the Authorization: Bearer header.
@@ -185,7 +190,7 @@ namespace Opc.Ua.Bindings.WebApi
 
             if (m_options.TransformIdentity is { } transform)
             {
-                identity = transform(context, principal, identity)
+                identity = transform(context, source, identity)
                     ?? throw new InvalidOperationException(
                         "JwtClaimSessionlessIdentityProviderOptions.TransformIdentity returned null.");
             }
@@ -226,6 +231,36 @@ namespace Opc.Ua.Bindings.WebApi
         public static IReadOnlyList<string> GetRoles(IUserIdentity? identity)
         {
             return ProjectionContext.GetRoles(identity);
+        }
+
+        private bool HasConsistentIssuer(ClaimsPrincipal principal)
+        {
+            string? issuer = principal.FindFirst("iss")?.Value;
+            foreach (ClaimsIdentity identity in principal.Identities)
+            {
+                string? identityIssuer = identity.FindFirst("iss")?.Value;
+                foreach (Claim claim in identity.Claims)
+                {
+                    if (string.Equals(claim.Type, "iss", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(claim.Value, issuer, StringComparison.Ordinal))
+                    {
+                        return false;
+                    }
+                    if (string.Equals(claim.Type, m_options.RolesClaim, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(claim.Type, ClaimTypes.Role, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(claim.Type, "groups", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string? assertingIssuer = claim.Issuer == ClaimsIdentity.DefaultIssuer
+                            ? identityIssuer
+                            : claim.Issuer;
+                        if (issuer != null && !string.Equals(assertingIssuer, issuer, StringComparison.Ordinal))
+                        {
+                            return false;
+                        }
+                    }
+                }
+            }
+            return true;
         }
 
         private static byte[] ExtractRawBearerTokenBytes(HttpRequest request)

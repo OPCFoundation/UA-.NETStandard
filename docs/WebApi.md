@@ -259,7 +259,9 @@ the isolated request during callbacks; only the sub-protocol token's
 identity is used for authorization. Scoped services published through
 `HttpContext.Items` on success remain available until the upgrade request
 completes. Each authentication scheme, including a nested query, starts
-with only immutable request metadata captured before header authentication.
+with its own copy of the upgrade headers and immutable request metadata.
+If host middleware has already authenticated the request, the listener
+does not automatically copy its items into validation.
 Only a verified forwarding result contributes nested items. On success,
 the listener publishes that baseline and the verified item updates
 and removals from the final policy's schemes. Policy retries reuse
@@ -281,14 +283,16 @@ context.CaptureWssPreAuthenticationItem("tenant");
 
 Accepted callback response headers reach the handshake only after
 admission, credential expiry and OPC UA identity checks pass. The listener
-replays `Response.Cookies` operations through the original response's
-cookie policy, including consent checks. It does not publish protocol-controlled
+replays surviving `Response.Cookies` operations through the original response's
+cookie policy, including consent checks, in the order left by `Set-Cookie`
+edits and `OnStarting` callbacks. It does not publish protocol-controlled
 headers, response bodies or status changes from scratch requests. On rejection
 or when the socket closes, the listener restores the original principal,
 authorization header, items and authentication features for outer middleware.
 Completion callbacks run in reverse registration order across forwarding
-hops. Scoped services stay alive through completion of the accepted
-request or the denial response.
+hops. Challenge and forbid completion callbacks see the isolated request.
+Scoped services stay alive through completion of the accepted request
+or the denial response.
 If isolation cannot be re-established, completion fails without running
 callbacks against the wrong request, and the validation scope is disposed.
 
@@ -308,7 +312,9 @@ With [session-less invocation](SessionlessInvocation.md) enabled and
 `AcceptAccessTokens` set, the server uses that identity for eligible
 requests without their own authentication token. The default mapper exposes
 the authenticated issuer, roles and groups through `IIdentityClaims` for
-the server's `Role` and `GroupId` mapping rules. The subject, scopes and
+the server's `Role` and `GroupId` mapping rules. The mapper ignores
+unauthenticated identities and rejects conflicting issuers rather than
+assigning one issuer's roles to another. The subject, scopes and
 roles remain available through the JWT projection helpers on
 `OperationContext.UserIdentity` after role mapping. Only validated WSS
 bearer offers use `ClaimTypes.NameIdentifier` as the fallback for a

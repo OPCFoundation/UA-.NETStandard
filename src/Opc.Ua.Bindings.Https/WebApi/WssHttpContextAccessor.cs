@@ -5,6 +5,7 @@
 using System;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -36,10 +37,6 @@ namespace Opc.Ua.Bindings.WebApi
                 {
                     if (s_requestContext.Value is { } request)
                     {
-                        if (request.Mirrored && ReferenceEquals(s_frameworkAccessor.HttpContext, request.Context))
-                        {
-                            s_frameworkAccessor.HttpContext = null;
-                        }
                         request.Context = null;
                     }
                     s_requestContext.Value = value == null ? null : new ContextHolder(value, preserveFrameworkContext);
@@ -48,15 +45,31 @@ namespace Opc.Ua.Bindings.WebApi
         }
 
         /// <summary>
-        /// Mirrors an ordinary request once WebSocket middleware has determined the upgrade protocol.
+        /// Runs ordinary middleware with a framework mirror owned by the same asynchronous flow.
         /// </summary>
-        internal static void MirrorOrdinaryRequest(HttpContext context)
+        internal static Task RunOrdinaryRequestAsync(HttpContext context, Func<Task> next)
         {
             if (s_requestContext.Value is { PreserveFrameworkContext: true } request &&
                 ReferenceEquals(context, request.Context) && s_frameworkAccessor.HttpContext == null)
             {
-                s_frameworkAccessor.HttpContext = context;
-                request.Mirrored = true;
+                return RunMirroredAsync(context, next);
+            }
+            return next();
+        }
+
+        private static async Task RunMirroredAsync(HttpContext context, Func<Task> next)
+        {
+            s_frameworkAccessor.HttpContext = context;
+            try
+            {
+                await next().ConfigureAwait(false);
+            }
+            finally
+            {
+                if (ReferenceEquals(s_frameworkAccessor.HttpContext, context))
+                {
+                    s_frameworkAccessor.HttpContext = null;
+                }
             }
         }
 
@@ -131,7 +144,6 @@ namespace Opc.Ua.Bindings.WebApi
         {
             public HttpContext? Context { get; set; } = context;
             public bool PreserveFrameworkContext { get; } = preserve;
-            public bool Mirrored { get; set; }
         }
     }
 }

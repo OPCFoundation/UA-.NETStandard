@@ -77,6 +77,10 @@ of that token fails, the request does not fall back to the default identity.
 Disabling `AcceptAccessTokens` also refuses a bearer-authenticated WSS
 default, even when anonymous calls are allowed. Neither a plain WebSocket
 upgrade nor an arbitrary `UpstreamIdentity` supplies this default.
+The server checks the mapped WebSocket identity's `IIdentityExpiration`
+on each use, including through role wrappers. Once that identity expires,
+requests relying on it fail with `BadIdentityTokenInvalid` even if the
+WebSocket's bearer token is still valid.
 
 - The roles of the identity are mapped as ActivateSession maps those of a
   Session: the roles granted by the `IRoleManager` identity-mapping rules,

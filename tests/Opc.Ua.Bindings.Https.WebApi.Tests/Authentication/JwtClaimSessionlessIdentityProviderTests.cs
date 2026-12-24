@@ -7,6 +7,7 @@ using System.Text;
 using Microsoft.AspNetCore.Http;
 using NUnit.Framework;
 using Opc.Ua.Bindings.WebApi;
+using Opc.Ua.Identity;
 
 namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
 {
@@ -53,6 +54,52 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             IUserIdentity? identity = provider.Resolve(context);
 
             Assert.That(identity, Is.Null);
+        }
+
+        [Test]
+        public void WssUsesAuthenticatedIdentitiesForNameAndClaims()
+        {
+            DefaultHttpContext context = BuildContext(SampleJwt);
+            context.Features.Set(new ValidatedWssBearerToken(null));
+            context.User = new ClaimsPrincipal(
+            [
+                new ClaimsIdentity([new Claim(ClaimTypes.Name, "ignored"), new Claim("roles", "ignored")]),
+                new ClaimsIdentity([new Claim(ClaimTypes.Name, "member"), new Claim("roles", "reader")], "Bearer")
+            ]);
+
+            IUserIdentity? identity = DefaultSessionlessIdentityProvider.Instance.Resolve(context);
+
+            Assert.That(JwtClaimSessionlessIdentityProvider.GetSubject(identity), Is.EqualTo("member"));
+            Assert.That(JwtClaimSessionlessIdentityProvider.GetRoles(identity),
+                Is.EqualTo(new List<string> { "reader" }));
+        }
+
+        [TestCase("issuer-b", false)]
+        [TestCase(null, false)]
+        [TestCase("issuer-a", true)]
+        public void WssDoesNotAssignRolesToAnotherIssuer(string? roleIssuer, bool accepted)
+        {
+            DefaultHttpContext context = BuildContext(SampleJwt, claims: new Claim("iss", "issuer-a"));
+            context.Features.Set(new ValidatedWssBearerToken(null));
+            var second = new ClaimsIdentity([new Claim("roles", "operator")], "second");
+            if (roleIssuer != null)
+            {
+                second.AddClaim(new Claim("iss", roleIssuer));
+            }
+            context.User.AddIdentity(second);
+
+            IUserIdentity? identity = DefaultSessionlessIdentityProvider.Instance.Resolve(context);
+
+            if (accepted)
+            {
+                Assert.That(identity, Is.InstanceOf<IIdentityClaims>());
+                Assert.That(((IIdentityClaims)identity!).Issuer, Is.EqualTo("issuer-a"));
+                Assert.That(JwtClaimSessionlessIdentityProvider.GetRoles(identity), Does.Contain("operator"));
+            }
+            else
+            {
+                Assert.That(identity, Is.Null);
+            }
         }
 
         [Test]

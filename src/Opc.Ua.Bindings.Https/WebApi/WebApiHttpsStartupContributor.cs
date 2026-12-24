@@ -457,7 +457,7 @@ namespace Opc.Ua.Bindings.WebApi
                 var validationResponses = new WssValidationResponses(tokenContext);
                 responses = validationResponses;
                 var tracker = new WssBearerValidationTracker(
-                    accessToken, new Dictionary<object, object?>(tokenContext.Items), validationResponses);
+                    accessToken, tokenContext, validationResponses);
                 tokenContext.Features.Set(tracker);
                 IWssRequestContextIsolation? isolation = services.GetService<IWssRequestContextIsolation>() ??
                     services.GetService<IHttpContextAccessor>() as IWssRequestContextIsolation;
@@ -488,8 +488,14 @@ namespace Opc.Ua.Bindings.WebApi
                     requestOwnsScope = true;
                 }
 
+                void PrepareDenial()
+                {
+                    RetainValidationScope();
+                    WssValidationResponses.SelectDenialResponse(tokenContext, context, EnterIsolation);
+                }
+
                 AuthorizedWssAuthentication? authorized = await AuthorizeWssBearerTokenAsync(
-                    context, tokenContext, bearerAuthorization, tracker, schemes, RetainValidationScope)
+                    context, tokenContext, bearerAuthorization, tracker, schemes, PrepareDenial)
                     .ConfigureAwait(false);
                 if (authorized == null)
                 {
@@ -577,7 +583,7 @@ namespace Opc.Ua.Bindings.WebApi
             string bearerAuthorization,
             WssBearerValidationTracker tracker,
             IAuthenticationSchemeProvider schemes,
-            Action retainValidationScope)
+            Action prepareDenial)
         {
             IServiceProvider services = tokenContext.RequestServices;
             var previousPrincipal = new ClaimsPrincipal(tokenContext.User.Identities.Select(CloneIdentity));
@@ -662,8 +668,7 @@ namespace Opc.Ua.Bindings.WebApi
             }
 
             // Write the denial to the real response without changing the real request's identity.
-            retainValidationScope();
-            WssValidationResponses.SelectDenialResponse(tokenContext, context);
+            prepareDenial();
             tokenContext.Response.StatusCode = (int)(authorization.Challenged
                 ? HttpStatusCode.Unauthorized
                 : HttpStatusCode.Forbidden);
@@ -867,8 +872,16 @@ namespace Opc.Ua.Bindings.WebApi
                 await inner.ChallengeAsync(context, scheme, properties).ConfigureAwait(false);
             }
 
-            public Task ForbidAsync(HttpContext context, string? scheme, AuthenticationProperties? properties) =>
-                inner.ForbidAsync(context, scheme, properties);
+            public async Task ForbidAsync(HttpContext context, string? scheme, AuthenticationProperties? properties)
+            {
+                if (scheme == null && context.Features.Get<WssBearerValidationTracker>() != null &&
+                    await context.RequestServices.GetRequiredService<IAuthenticationSchemeProvider>()
+                        .GetDefaultForbidSchemeAsync().ConfigureAwait(false) == null)
+                {
+                    scheme = WebApiAuthSchemes.Bearer;
+                }
+                await inner.ForbidAsync(context, scheme, properties).ConfigureAwait(false);
+            }
 
             public Task SignInAsync(
                 HttpContext context, string? scheme, ClaimsPrincipal principal, AuthenticationProperties? properties) =>
@@ -976,9 +989,11 @@ namespace Opc.Ua.Bindings.WebApi
 
         private sealed class WssBearerValidationTracker(
             string expectedToken,
-            Dictionary<object, object?> initialItems,
+            HttpContext tokenContext,
             WssValidationResponses responses)
         {
+            private readonly Dictionary<object, object?> m_initialItems = new(tokenContext.Items);
+            private readonly IHeaderDictionary m_initialHeaders = CopyHeaders(tokenContext.Request.Headers);
             private readonly string m_proofKey = Guid.NewGuid().ToString("N");
             private readonly HashSet<string> m_activeSchemes = new(StringComparer.Ordinal);
             private readonly HashSet<string> m_activePaths = new(StringComparer.Ordinal);
@@ -988,7 +1003,7 @@ namespace Opc.Ua.Bindings.WebApi
 
             public bool IsAuthenticating { get; private set; }
 
-            public Dictionary<object, object?> CreateIsolatedItems() => new(initialItems);
+            public Dictionary<object, object?> CreateIsolatedItems() => new(m_initialItems);
 
             public WssValidationResponses.ScratchResponse BeginResponse() => responses.Begin();
 
@@ -1090,17 +1105,24 @@ namespace Opc.Ua.Bindings.WebApi
                 var previousResponse = context.Features.Get<IHttpResponseFeature>()
                     as WssValidationResponses.ScratchResponse;
                 IDictionary<object, object?> previousItems = context.Items;
+                IHttpRequestFeature request = context.Features.GetRequiredFeature<IHttpRequestFeature>();
+                IHeaderDictionary previousHeaders = request.Headers;
+                IRequestCookiesFeature? previousCookies = context.Features.Get<IRequestCookiesFeature>();
                 bool previousJwtHandler = m_observedJwtHandler;
                 try
                 {
                     m_observedJwtHandler = false;
                     context.Items = CreateIsolatedItems();
+                    request.Headers = CopyHeaders(m_initialHeaders);
+                    context.Features.Set<IRequestCookiesFeature>(null);
                     BeginResponse();
                     return await CompleteAuthenticationPathAsync(authentication, context, scheme).ConfigureAwait(false);
                 }
                 finally
                 {
                     m_observedJwtHandler = previousJwtHandler;
+                    request.Headers = previousHeaders;
+                    context.Features.Set(previousCookies);
                     context.Items = previousItems;
                     m_activePaths.Remove(scheme);
                     if (previousResponse != null)
@@ -1167,7 +1189,7 @@ namespace Opc.Ua.Bindings.WebApi
                 IDictionary<object, object?> after,
                 VerifiedWssAuthentication? forwarded)
             {
-                var changes = new WssItemChanges(initialItems, after);
+                var changes = new WssItemChanges(m_initialItems, after);
                 if (forwarded == null)
                 {
                     return changes;
@@ -1177,7 +1199,7 @@ namespace Opc.Ua.Bindings.WebApi
                 Dictionary<object, object?> items = CreateIsolatedItems();
                 forwarded.Items.Apply(items);
                 changes.Apply(items);
-                return new WssItemChanges(initialItems, items);
+                return new WssItemChanges(m_initialItems, items);
             }
 
             private static WssValidationResponses.ScratchResponse[] GetResponses(
@@ -1327,18 +1349,8 @@ namespace Opc.Ua.Bindings.WebApi
             tokenContext.Request.Path = context.Request.Path;
             tokenContext.Request.QueryString = context.Request.QueryString;
 
-            foreach (KeyValuePair<string, StringValues> header in context.Request.Headers)
-            {
-                if (!string.Equals(header.Key, HeaderNames.Authorization, StringComparison.OrdinalIgnoreCase))
-                {
-                    tokenContext.Request.Headers[header.Key] = header.Value.Count switch
-                    {
-                        0 => StringValues.Empty,
-                        1 => new StringValues(header.Value[0]),
-                        _ => new StringValues([.. header.Value])
-                    };
-                }
-            }
+            tokenContext.Features.GetRequiredFeature<IHttpRequestFeature>().Headers =
+                CopyHeaders(context.Request.Headers);
             tokenContext.Request.Headers.Authorization = bearerAuthorization;
 
             IHttpRequestIdentifierFeature? requestIdentifierFeature =
@@ -1384,6 +1396,21 @@ namespace Opc.Ua.Bindings.WebApi
             }
 
             return tokenContext;
+        }
+
+        private static HeaderDictionary CopyHeaders(IHeaderDictionary source)
+        {
+            var copy = new HeaderDictionary();
+            foreach (KeyValuePair<string, StringValues> header in source)
+            {
+                copy[header.Key] = header.Value.Count switch
+                {
+                    0 => StringValues.Empty,
+                    1 => new StringValues(header.Value[0]),
+                    _ => new StringValues([.. header.Value])
+                };
+            }
+            return copy;
         }
 
         private static ClaimsIdentity CloneIdentity(ClaimsIdentity originalIdentity)

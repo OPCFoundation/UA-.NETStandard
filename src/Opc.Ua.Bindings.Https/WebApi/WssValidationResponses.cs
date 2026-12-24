@@ -41,11 +41,14 @@ namespace Opc.Ua.Bindings.WebApi
         /// <summary>
         /// Routes a denial through the real response, including any configured cookie middleware.
         /// </summary>
-        internal static void SelectDenialResponse(HttpContext tokenContext, HttpContext request)
+        internal static void SelectDenialResponse(
+            HttpContext tokenContext,
+            HttpContext request,
+            Func<IDisposable> enterIsolation)
         {
             SelectResponse(
                 tokenContext,
-                request.Features.Get<IHttpResponseFeature>(),
+                new DenialResponse(request.Features.GetRequiredFeature<IHttpResponseFeature>(), enterIsolation),
                 request.Features.Get<IHttpResponseBodyFeature>(),
                 request.Features.Get<IResponseCookiesFeature>());
         }
@@ -69,7 +72,7 @@ namespace Opc.Ua.Bindings.WebApi
         {
             var seen = new HashSet<ScratchResponse>();
             var headers = new HeaderDictionary();
-            var cookies = new List<Action<IResponseCookies>>();
+            var cookies = new List<Action<HttpResponse>>();
             foreach (ScratchResponse scratch in accepted)
             {
                 if (!seen.Add(scratch))
@@ -78,21 +81,15 @@ namespace Opc.Ua.Bindings.WebApi
                 }
                 Select(scratch);
                 await scratch.StartAsync().ConfigureAwait(false);
-                scratch.CopyCookiesTo(cookies);
+                scratch.CollectCookies(cookies);
                 foreach (KeyValuePair<string, StringValues> header in scratch.Headers)
                 {
-                    if (IsUpgradeHeader(header.Key))
+                    if (IsUpgradeHeader(header.Key) ||
+                        string.Equals(header.Key, "Set-Cookie", StringComparison.OrdinalIgnoreCase))
                     {
                         continue;
                     }
-                    if (string.Equals(header.Key, "Set-Cookie", StringComparison.OrdinalIgnoreCase))
-                    {
-                        headers.Append(header.Key, header.Value);
-                    }
-                    else
-                    {
-                        headers[header.Key] = header.Value;
-                    }
+                    headers[header.Key] = header.Value;
                 }
             }
             if (headers.Count == 0 && cookies.Count == 0)
@@ -105,19 +102,12 @@ namespace Opc.Ua.Bindings.WebApi
             {
                 foreach (KeyValuePair<string, StringValues> header in headers)
                 {
-                    if (string.Equals(header.Key, "Set-Cookie", StringComparison.OrdinalIgnoreCase))
-                    {
-                        response.Headers.Append(header.Key, header.Value);
-                    }
-                    else
-                    {
-                        response.Headers[header.Key] = header.Value;
-                    }
+                    response.Headers[header.Key] = header.Value;
                 }
                 // Only the original response has the listener's cookie policy and consent state.
-                foreach (Action<IResponseCookies> write in cookies)
+                foreach (Action<HttpResponse> write in cookies)
                 {
-                    write(response.Cookies);
+                    write(response);
                 }
             }
             catch (Exception) when (!response.HasStarted && !response.Headers.IsReadOnly)
@@ -166,6 +156,48 @@ namespace Opc.Ua.Bindings.WebApi
                 name.StartsWith("Sec-WebSocket-", StringComparison.OrdinalIgnoreCase);
         }
 
+        private sealed class DenialResponse(IHttpResponseFeature response, Func<IDisposable> enterIsolation) :
+            IHttpResponseFeature
+        {
+            public int StatusCode
+            {
+                get => response.StatusCode;
+                set => response.StatusCode = value;
+            }
+
+            public string? ReasonPhrase
+            {
+                get => response.ReasonPhrase;
+                set => response.ReasonPhrase = value;
+            }
+
+            public IHeaderDictionary Headers
+            {
+                get => response.Headers;
+                set => response.Headers = value;
+            }
+
+            public bool HasStarted => response.HasStarted;
+
+            [Obsolete("Use IHttpResponseBodyFeature.Stream instead.")]
+            public Stream Body
+            {
+                get => response.Body;
+                set => response.Body = value;
+            }
+
+            public void OnStarting(Func<object, Task> callback, object state) => response.OnStarting(callback, state);
+
+            public void OnCompleted(Func<object, Task> callback, object state)
+            {
+                response.OnCompleted(async value =>
+                {
+                    using IDisposable isolation = enterIsolation();
+                    await callback(value).ConfigureAwait(false);
+                }, state);
+            }
+        }
+
         /// <summary>
         /// A scratch response with real callback registration and isolated headers.
         /// </summary>
@@ -173,31 +205,61 @@ namespace Opc.Ua.Bindings.WebApi
             HttpResponseFeature, IResponseCookiesFeature, IResponseCookies
         {
             private readonly Stack<(Func<object, Task> Callback, object State)> m_starting = new();
-            private readonly List<Action<IResponseCookies>> m_cookies = [];
+            private Dictionary<string, Action<IResponseCookies>>? m_cookies;
+            private IResponseCookies? m_writer;
 
             IResponseCookies IResponseCookiesFeature.Cookies => this;
 
             void IResponseCookies.Append(string key, string value) =>
-                m_cookies.Add(writer => writer.Append(key, value));
+                RecordCookie(writer => writer.Append(key, value));
 
             void IResponseCookies.Append(string key, string value, CookieOptions options)
             {
                 var snapshot = new CookieOptions(options);
-                m_cookies.Add(writer => writer.Append(key, value, snapshot));
+                RecordCookie(writer => writer.Append(key, value, snapshot));
             }
 
-            void IResponseCookies.Delete(string key) => m_cookies.Add(writer => writer.Delete(key));
+            void IResponseCookies.Delete(string key) => RecordCookie(writer => writer.Delete(key));
 
             void IResponseCookies.Delete(string key, CookieOptions options)
             {
                 var snapshot = new CookieOptions(options);
-                m_cookies.Add(writer => writer.Delete(key, snapshot));
+                RecordCookie(writer => writer.Delete(key, snapshot));
             }
 
             /// <summary>
-            /// Collects cookie operations for replay once all accepted responses have started.
+            /// Replays surviving cookie operations in the final header order after OnStarting edits.
             /// </summary>
-            internal void CopyCookiesTo(List<Action<IResponseCookies>> operations) => operations.AddRange(m_cookies);
+            internal void CollectCookies(List<Action<HttpResponse>> operations)
+            {
+                foreach (string? value in Headers.SetCookie)
+                {
+                    if (value != null && m_cookies != null &&
+                        m_cookies.TryGetValue(value, out Action<IResponseCookies>? write))
+                    {
+                        operations.Add(response => write(response.Cookies));
+                    }
+                    else
+                    {
+                        operations.Add(response => response.Headers.Append("Set-Cookie", value));
+                    }
+                }
+            }
+
+            private void RecordCookie(Action<IResponseCookies> write)
+            {
+                // Render into the same headers callbacks edit. The framework appends one string
+                // for both Append and Delete. Track that instance, not an equal raw header.
+                if (m_writer == null)
+                {
+                    var features = new FeatureCollection();
+                    features.Set<IHttpResponseFeature>(this);
+                    m_writer = new ResponseCookiesFeature(features).Cookies;
+                }
+                write(m_writer);
+                m_cookies ??= new(System.Collections.Generic.ReferenceEqualityComparer.Instance);
+                m_cookies.Add(Headers.SetCookie[^1]!, write);
+            }
 
             /// <inheritdoc/>
             public override void OnStarting(Func<object, Task> callback, object state) =>

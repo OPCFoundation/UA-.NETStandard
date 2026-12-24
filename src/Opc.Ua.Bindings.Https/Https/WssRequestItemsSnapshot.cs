@@ -5,6 +5,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 
@@ -26,11 +27,21 @@ namespace Opc.Ua.Bindings
                 return;
             }
 
-            Dictionary<object, object?> snapshot = context.Features.Get<IItemsFeature>()?.Items is { } items
+            // A host startup filter can run authentication before the listener middleware.
+            Dictionary<object, object?> snapshot = !HasAuthenticationState(context) &&
+                context.Features.Get<IAuthenticationFeature>() == null &&
+                context.Features.Get<IItemsFeature>()?.Items is { } items
                 ? new Dictionary<object, object?>(items.Where(CanShare))
                 : [];
             context.Features.Set(new WssRequestItemsSnapshot(snapshot));
         }
+
+        /// <summary>
+        /// Checks both middleware results and principals assigned directly by the host.
+        /// </summary>
+        internal static bool HasAuthenticationState(HttpContext context) =>
+            context.Features.Get<IAuthenticateResultFeature>() != null ||
+            context.User.Identities.Any(static identity => identity.IsAuthenticated);
 
         /// <summary>
         /// Checks whether an item can be shared without leaking mutable state.

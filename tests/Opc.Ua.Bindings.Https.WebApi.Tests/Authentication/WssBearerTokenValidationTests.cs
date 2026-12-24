@@ -1426,6 +1426,105 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
         }
 
         [Test]
+        public async Task AuthenticationPathsRestoreCallerHeadersAndStartFromOriginalMetadataAsync()
+        {
+            const string rejected = "Rejected";
+            const string verified = "Verified";
+            string? nestedTenant = null;
+            string? callerTenant = null;
+            string? verifiedTenant = null;
+            var events = new JwtBearerEvents
+            {
+                OnTokenValidated = async context =>
+                {
+                    context.Request.Headers["X-Tenant"] = "outer";
+                    await context.HttpContext.AuthenticateAsync(rejected).ConfigureAwait(false);
+                    callerTenant = context.Request.Headers["X-Tenant"];
+                    context.Fail("Only the named scheme applies.");
+                }
+            };
+            using ServiceProvider root = BuildServiceProviderWithBearerAuth(events, services =>
+            {
+                services.AddAuthentication()
+                    .AddScheme<ReportedTokenOptions, ReportingBearerHandler>(rejected, options =>
+                    {
+                        options.ReportedToken = "unrelated";
+                        options.UpdateItems = context =>
+                        {
+                            nestedTenant = context.Request.Headers["X-Tenant"];
+                            context.Request.Headers["X-Tenant"] = "rejected";
+                            context.Request.Headers["X-Region"].ToArray()[0] = "changed";
+                        };
+                    })
+                    .AddJwtBearer(verified, options =>
+                    {
+                        ConfigureTestJwtValidation(options);
+                        options.Events = new JwtBearerEvents
+                        {
+                            OnTokenValidated = context =>
+                            {
+                                verifiedTenant = context.Request.Headers["X-Tenant"];
+                                context.Request.Headers["X-Tenant"] = "local";
+                                return Task.CompletedTask;
+                            }
+                        };
+                    });
+                services.AddAuthorizationBuilder().SetDefaultPolicy(new AuthorizationPolicyBuilder(verified)
+                    .RequireAssertion(auth => auth.Resource is HttpContext request &&
+                        request.Request.Headers["X-Tenant"] == "original" &&
+                        request.Request.Headers["X-Region"][0] == "west").Build());
+            });
+            using IServiceScope scope = root.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
+            HttpContext request = CreateContext(scope.ServiceProvider, token);
+            request.Request.Headers["X-Tenant"] = "original";
+            request.Request.Headers["X-Region"] = new[] { "west", "east" };
+
+            bool accepted = await WebApiHttpsStartupContributor.ValidateWssBearerTokenAsync(request, token)
+                .ConfigureAwait(false);
+
+            Assert.That(nestedTenant, Is.EqualTo("original"));
+            Assert.That(callerTenant, Is.EqualTo("outer"));
+            Assert.That(verifiedTenant, Is.EqualTo("original"));
+            Assert.That(accepted, Is.True);
+        }
+
+        [Test]
+        public void SnapshotDoesNotTrustItemsAfterAuthentication()
+        {
+            var request = new DefaultHttpContext();
+            request.User.AddIdentity(new ClaimsIdentity("header"));
+            request.Items["grant"] = true;
+            WssRequestItemsSnapshot.Capture(request);
+            Assert.That(request.Features.Get<WssRequestItemsSnapshot>()!.Items.ContainsKey("grant"), Is.False);
+            Assert.Throws<InvalidOperationException>(() => request.CaptureWssPreAuthenticationItem("grant"));
+        }
+
+        [Test]
+        public async Task OrdinaryRequestClearsFrameworkMirrorInTheCreatingFlowAsync()
+        {
+            var listener = new WssHttpContextAccessor(preserveFrameworkContext: true);
+            var framework = new HttpContextAccessor();
+            var request = new DefaultHttpContext();
+            listener.HttpContext = request;
+            ExecutionContext? captured = null;
+            try
+            {
+                await Task.Run(() => HttpsTransportListener.RunHttpRequestAsync(request, async () =>
+                {
+                    await Task.Yield();
+                    Assert.That(framework.HttpContext, Is.SameAs(request));
+                    captured = ExecutionContext.Capture();
+                })).ConfigureAwait(false);
+            }
+            finally
+            {
+                listener.HttpContext = null;
+            }
+            ExecutionContext.Run(captured!, _ => Assert.That(framework.HttpContext, Is.Null), null);
+        }
+
+        [Test]
         public async Task NestedAuthenticationHidesUnverifiedSuccessOnFirstAndCachedQueriesAsync()
         {
             const string other = "OtherCredential";
@@ -2047,14 +2146,14 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             using ServiceProvider rootProvider = services.BuildServiceProvider();
             using IServiceScope requestScope = rootProvider.CreateScope();
             HttpContext context = CreateContext(requestScope.ServiceProvider, token);
+            context.Items["unrelated"] = "preserve";
+            WssRequestItemsSnapshot.Capture(context);
             context.User = new ClaimsPrincipal(
                 new ClaimsIdentity([new Claim(ClaimTypes.Name, "original")], "Original"));
             ClaimsPrincipal originalUser = context.User;
             context.Request.Headers.Authorization = "Bearer original";
             context.Items["identity"] = "original";
             context.Items["header-only"] = "original";
-            context.Items["unrelated"] = "preserve";
-            WssRequestItemsSnapshot.Capture(context);
 
             bool ok = await WebApiHttpsStartupContributor
                 .ValidateWssBearerTokenAsync(context, token).ConfigureAwait(false);
