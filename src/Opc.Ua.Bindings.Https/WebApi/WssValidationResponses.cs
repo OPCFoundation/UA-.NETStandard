@@ -22,6 +22,11 @@ namespace Opc.Ua.Bindings.WebApi
             new();
 
         /// <summary>
+        /// Installs the final credential on each originating callback context.
+        /// </summary>
+        internal Action<IFeatureCollection>? PrepareReplay { get; set; }
+
+        /// <summary>
         /// Identifies header authentication on a companion upgrade, including startup filters
         /// that run before WebSocket middleware. Nested calls already share the discarded response.
         /// </summary>
@@ -136,6 +141,7 @@ namespace Opc.Ua.Bindings.WebApi
                     continue;
                 }
                 Select(scratch);
+                PrepareReplay?.Invoke(tokenContext.Features);
                 await scratch.StartAsync().ConfigureAwait(false);
                 scratch.CollectCookies(cookies);
                 foreach (KeyValuePair<string, StringValues> header in scratch.Headers)
@@ -191,6 +197,7 @@ namespace Opc.Ua.Bindings.WebApi
                 Select(entry.Response);
                 try
                 {
+                    PrepareReplay?.Invoke(tokenContext.Features);
                     await entry.Callback(entry.State).ConfigureAwait(false);
                 }
                 catch (Exception ex)

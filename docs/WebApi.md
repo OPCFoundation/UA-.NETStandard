@@ -260,10 +260,11 @@ challenge or forbid handlers (401 or 403 by default).
 
 **Custom bearer handlers** must implement `IWssBearerTokenHandler` and
 report the validated token as `access_token` in the ticket. Register the
-handler on the authentication scheme as usual. `HasValidatedToken` must
-confirm validation of this exact token, including its lifetime, during
-this attempt. A saved access token in a cookie ticket is not evidence of
-validation. Built-in JWT handlers need no changes.
+handler on the authentication scheme as usual. `TryGetValidatedTokenExpiry`
+must confirm validation of this exact token during this attempt and return
+its actual expiration time. The listener enforces that deadline even if
+the ticket and principal omit it. A saved access token in a cookie ticket
+is not evidence of validation. Built-in JWT handlers need no changes.
 
 Each authentication path, including nested calls, can inspect its own
 copy of the principal that authenticated the upgrade request. The
@@ -318,7 +319,8 @@ or when the socket closes, the listener restores the original principal,
 authorization header, items and authentication features for outer middleware.
 Completion callbacks run in reverse registration order across forwarding
 hops. Each scheme's response callbacks see the originating request and
-service scope. If a challenge targets another scheme, its authentication
+service scope. During replay, authentication queries return only the
+final verified tickets. If a challenge targets another scheme, its authentication
 effects are discarded before the challenge writes to the real response.
 Scoped services stay alive through completion of the accepted request
 or the denial response.

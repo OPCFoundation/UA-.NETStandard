@@ -1631,26 +1631,30 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
         }
 
         // 40 days exceeds a single timer wait, so the expiry wait re-arms.
-        [TestCase(5.0, false)]
-        [TestCase(40 * 24 * 60.0, false)]
-        [TestCase(5.0, true)]
+        [TestCase(5.0, false, false)]
+        [TestCase(40 * 24 * 60.0, false, false)]
+        [TestCase(5.0, true, false)]
+        [TestCase(5.0, true, true)]
         public async Task OpenApiWebSocketIsClosedWhenTheTokenExpiresAsync(
             double lifetimeMinutes,
-            bool useSameTokenPolicy)
+            bool useSameTokenPolicy,
+            bool customOnly)
         {
             TimeSpan lifetime = TimeSpan.FromMinutes(lifetimeMinutes);
             // The listener enforces the expiry on its own clock, so the
             // handshake is not raced against a short real-time token.
             var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
             DateTime now = clock.GetUtcNow().UtcDateTime;
-            string token = CreateJwt(s_jwtSigningKey, notBefore: now.AddMinutes(-1), expires: now + lifetime);
+            string token = customOnly
+                ? Guid.NewGuid().ToString("N")
+                : CreateJwt(s_jwtSigningKey, notBefore: now.AddMinutes(-1), expires: now + lifetime);
             // Advance the credential clock independently of the connection's idle deadline.
             await using AuthListener listener = await OpenAuthListenerAsync(
                 "bearer",
                 timeProvider: clock,
                 configureSettings: settings => settings.Configuration!.ChannelLifetime = 0,
                 configureListenerServices: useSameTokenPolicy
-                    ? services => ConfigureSameTokenPolicy(services, token)
+                    ? services => ConfigureSameTokenPolicy(services, token, customOnly ? now + lifetime : null)
                     : null)
                 .ConfigureAwait(false);
 
@@ -1705,11 +1709,16 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             };
         }
 
-        private static void ConfigureSameTokenPolicy(IServiceCollection services, string token)
+        private static void ConfigureSameTokenPolicy(
+            IServiceCollection services, string token, DateTimeOffset? validatedExpiry = null)
         {
             const string scheme = "SameTokenPolicy";
             services.AddAuthentication().AddScheme<SameTokenPolicyOptions, SameTokenPolicyHandler>(
-                scheme, options => options.Token = token);
+                scheme, options =>
+                {
+                    options.Token = token;
+                    options.ValidatedExpiry = validatedExpiry;
+                });
             services.AddAuthorizationBuilder().SetDefaultPolicy(
                 new AuthorizationPolicyBuilder(scheme).RequireAuthenticatedUser().Build());
         }
@@ -2292,6 +2301,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
         private sealed class SameTokenPolicyOptions : AuthenticationSchemeOptions
         {
             public string? Token { get; set; }
+            public DateTimeOffset? ValidatedExpiry { get; set; }
         }
 
         private sealed class SameTokenPolicyHandler(
@@ -2300,8 +2310,11 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             UrlEncoder encoder) : AuthenticationHandler<SameTokenPolicyOptions>(options, logger, encoder),
             IWssBearerTokenHandler
         {
-            public bool HasValidatedToken(string accessToken) =>
-                string.Equals(Options.Token, accessToken, StringComparison.Ordinal);
+            public bool TryGetValidatedTokenExpiry(string accessToken, out DateTimeOffset expiresAt)
+            {
+                expiresAt = Options.ValidatedExpiry ?? DateTimeOffset.UtcNow.AddDays(1);
+                return string.Equals(Options.Token, accessToken, StringComparison.Ordinal);
+            }
 
             protected override Task<AuthenticateResult> HandleAuthenticateAsync()
             {
@@ -2319,7 +2332,10 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 }
                 var principal = new ClaimsPrincipal(
                     new ClaimsIdentity([new Claim(ClaimTypes.Name, "policy-user")], Scheme.Name));
-                var properties = new AuthenticationProperties { ExpiresUtc = DateTimeOffset.UtcNow.AddDays(1) };
+                var properties = new AuthenticationProperties
+                {
+                    ExpiresUtc = Options.ValidatedExpiry == null ? DateTimeOffset.UtcNow.AddDays(1) : null
+                };
                 properties.StoreTokens([new AuthenticationToken { Name = "access_token", Value = token }]);
                 return Task.FromResult(AuthenticateResult.Success(
                     new AuthenticationTicket(principal, properties, Scheme.Name)));

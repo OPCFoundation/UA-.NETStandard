@@ -1511,6 +1511,98 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
         }
 
         [Test]
+        public async Task ReplayAuthenticationOnlyReturnsTheFinalVerifiedTicketsAsync()
+        {
+            const string unrelated = "OtherCredential";
+            var checks = new List<bool>();
+            var events = new JwtBearerEvents
+            {
+                OnTokenValidated = context =>
+                {
+                    async Task QueryAsync()
+                    {
+                        HttpContext request = context.HttpContext;
+                        AuthenticateResult selected = await request.AuthenticateAsync().ConfigureAwait(false);
+                        AuthenticateResult other = await request.AuthenticateAsync(unrelated).ConfigureAwait(false);
+                        IAuthenticationHandler? handler = await request.RequestServices
+                            .GetRequiredService<IAuthenticationHandlerProvider>()
+                            .GetHandlerAsync(request, unrelated).ConfigureAwait(false);
+                        AuthenticateResult direct = await handler!.AuthenticateAsync().ConfigureAwait(false);
+                        checks.Add(selected.Principal?.HasClaim(ClaimTypes.NameIdentifier, "member") == true &&
+                            request.User.HasClaim(ClaimTypes.NameIdentifier, "member") && other.None && direct.None);
+                    }
+                    context.Response.OnStarting(QueryAsync);
+                    context.Response.OnCompleted(QueryAsync);
+                    return Task.CompletedTask;
+                }
+            };
+            using ServiceProvider root = BuildServiceProviderWithBearerAuth(events, services =>
+                services.AddAuthentication().AddScheme<ReportedTokenOptions, ReportingBearerHandler>(
+                    unrelated, options =>
+                    {
+                        options.ReportedToken = "unrelated";
+                        options.UpdateItems = context => context.Response.Headers["X-Other"] = "discard";
+                    }));
+            using IServiceScope scope = root.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
+            HttpContext request = CreateContext(scope.ServiceProvider, token);
+            var response = new WssValidationResponses(request);
+            response.Begin();
+            Assert.That(await WebApiHttpsStartupContributor.ValidateWssBearerTokenAsync(request, token)
+                .ConfigureAwait(false), Is.True);
+            await request.Features.Get<ValidatedWssBearerToken>()!.PublishHeadersAsync!().ConfigureAwait(false);
+            await response.CompleteAsync().ConfigureAwait(false);
+            Assert.That(checks, Has.Count.EqualTo(2).And.All.True);
+            Assert.That(request.Response.Headers.ContainsKey("X-Other"), Is.False);
+        }
+
+        [Test]
+        public async Task LateDenialTlsCopyLivesUntilBufferedCallbacksFinishAsync()
+        {
+            const string challenge = "ChallengeOnly";
+            using X509Certificate2 certificate = CreateSelfSignedClientCertificate();
+            X509Certificate2? copy = null;
+            bool alive = false;
+            using ServiceProvider root = BuildServiceProviderWithBearerAuth(
+                configureOptions: options => options.TokenValidationParameters.ValidAudience = "other",
+                configureServices: services =>
+                {
+                    services.PostConfigure<AuthenticationOptions>(
+                        options => options.DefaultChallengeScheme = challenge);
+                    services.AddAuthentication().AddJwtBearer(challenge, options =>
+                    {
+                        ConfigureTestJwtValidation(options);
+                        options.Events = new JwtBearerEvents
+                        {
+                            OnTokenValidated = context =>
+                            {
+                                copy = context.HttpContext.Connection.ClientCertificate;
+                                context.Response.OnCompleted(() =>
+                                {
+                                    alive = copy != null && copy.Handle != IntPtr.Zero;
+                                    return Task.CompletedTask;
+                                });
+                                return Task.CompletedTask;
+                            }
+                        };
+                    });
+                });
+            using IServiceScope scope = root.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
+            HttpContext request = CreateContext(scope.ServiceProvider, token);
+            request.Connection.ClientCertificate = certificate;
+            var response = new WssValidationResponses(request);
+            response.Begin();
+            Assert.That(await WebApiHttpsStartupContributor.ValidateWssBearerTokenAsync(request, token)
+                .ConfigureAwait(false), Is.False);
+            Assert.That(copy, Is.Not.Null.And.Not.SameAs(certificate));
+            await response.CompleteAsync().ConfigureAwait(false);
+            Assert.That(alive, Is.True);
+            Assert.That(copy!.Handle, Is.EqualTo(IntPtr.Zero));
+            Assert.That(certificate.Handle, Is.Not.EqualTo(IntPtr.Zero));
+        }
+
+        [Test]
         public async Task RejectedAuthenticationCannotSeedScopedAuthorizationStateAsync()
         {
             const string rejected = "OtherCredential";
@@ -3143,8 +3235,11 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             UrlEncoder encoder) : AuthenticationHandler<ReportedTokenOptions>(options, logger, encoder),
             IWssBearerTokenHandler
         {
-            public bool HasValidatedToken(string accessToken) =>
-                string.Equals(Options.ReportedToken, accessToken, StringComparison.Ordinal);
+            public bool TryGetValidatedTokenExpiry(string accessToken, out DateTimeOffset expiresAt)
+            {
+                expiresAt = DateTimeOffset.UtcNow.AddHours(1);
+                return string.Equals(Options.ReportedToken, accessToken, StringComparison.Ordinal);
+            }
 
             protected override Task<AuthenticateResult> HandleAuthenticateAsync()
             {

@@ -128,6 +128,7 @@ namespace Opc.Ua.Bindings.WebApi
         internal static void ConfigureIsolatedWssAuthentication(IServiceCollection services)
         {
             WssHttpContextAccessor.Configure(services);
+            services.AddScoped<IsolatedTlsConnectionFeature>();
             DecorateAuthenticationService<IAuthenticationService>(
                 services, static inner => new WssAuthenticationService(inner));
             DecorateAuthenticationService<IAuthenticationHandlerProvider>(
@@ -464,17 +465,24 @@ namespace Opc.Ua.Bindings.WebApi
             try
             {
                 IServiceProvider services = CreateScope();
-                DefaultHttpContext baseline = CreateIsolatedTokenContext(context, services);
+                DefaultHttpContext baseline = CreateIsolatedTokenContext(context, services, baseline: true);
                 baseline.Request.Headers.Authorization = bearerAuthorization;
                 if (context.Features.Get<WssRequestItemsSnapshot>() is { } snapshot)
                 {
                     baseline.Items = new Dictionary<object, object?>(snapshot.Items);
                 }
                 DefaultHttpContext CreateAttempt() =>
-                    CreateIsolatedTokenContext(baseline, CreateScope(), context.Response);
-                DefaultHttpContext tokenContext = CreateIsolatedTokenContext(baseline, services, context.Response);
+                    CreateIsolatedTokenContext(baseline, CreateScope());
+                DefaultHttpContext tokenContext = CreateIsolatedTokenContext(baseline, services);
                 tokenContext.Items = new Dictionary<object, object?>(baseline.Items);
-                var validationResponses = new WssValidationResponses(tokenContext);
+                var validationResponses = new WssValidationResponses(tokenContext)
+                {
+                    PrepareReplay = static features =>
+                    {
+                        features.Set(new WssAuthenticationResults([], null));
+                        features.Set<IAuthenticateResultFeature>(null);
+                    }
+                };
                 responses = validationResponses;
                 var tracker = new WssBearerValidationTracker(
                     accessToken, baseline.Items, tokenContext, CreateAttempt, validationResponses);
@@ -523,6 +531,9 @@ namespace Opc.Ua.Bindings.WebApi
                 }
 
                 AuthenticationTicket published = CreatePublishedTicket(authorized, accessToken);
+                var results = new WssAuthenticationResults(authorized.Tickets, published, published: true);
+                validationResponses.PrepareReplay = features =>
+                    PublishAuthentication(features, results, CopyTicket(published));
                 var validation = new ValidatedWssBearerToken(authorized.ExpiresAt)
                 {
                     PublishHeadersAsync = async () =>
@@ -533,7 +544,8 @@ namespace Opc.Ua.Bindings.WebApi
                     }
                 };
                 RetainValidationScope();
-                PublishWssRequest(context, tokenContext, authorized, published, bearerAuthorization, validation);
+                PublishWssRequest(
+                    context, tokenContext, results, CopyTicket(published), bearerAuthorization, validation);
                 return true;
             }
             finally
@@ -1086,7 +1098,7 @@ namespace Opc.Ua.Bindings.WebApi
         private static void PublishWssRequest(
             HttpContext context,
             HttpContext tokenContext,
-            AuthorizedWssAuthentication authorized,
+            WssAuthenticationResults results,
             AuthenticationTicket ticket,
             string bearerAuthorization,
             ValidatedWssBearerToken validation)
@@ -1135,13 +1147,21 @@ namespace Opc.Ua.Bindings.WebApi
                     ? new ReadOnlyDictionary<object, object?>(items)
                     : items
             });
+            PublishAuthentication(features, results, ticket);
+            headers.Authorization = bearerAuthorization;
+        }
+
+        private static void PublishAuthentication(
+            IFeatureCollection features,
+            WssAuthenticationResults results,
+            AuthenticationTicket ticket)
+        {
             features.Set<IHttpAuthenticationFeature>(new HttpAuthenticationFeature { User = ticket.Principal });
             features.Set<IAuthenticateResultFeature>(new WssAuthenticationResultFeature
             {
                 AuthenticateResult = AuthenticateResult.Success(ticket)
             });
-            features.Set(new WssAuthenticationResults(authorized.Tickets, ticket, published: true));
-            headers.Authorization = bearerAuthorization;
+            features.Set(results);
         }
 
         private sealed record VerifiedWssAuthentication(
@@ -1399,18 +1419,20 @@ namespace Opc.Ua.Bindings.WebApi
                 {
                     AuthenticationProperties properties = ticket.Properties;
                     JwtProof? proof = properties.GetParameter<JwtProof>(m_proofKey);
+                    DateTimeOffset customExpiry = default;
                     // Cookies and other tickets can carry saved tokens that were not validated on this request.
                     if (proof != null || (!m_observedJwtHandler &&
                         m_handlers.GetValueOrDefault(scheme).Handler is IWssBearerTokenHandler handler &&
                         string.Equals(
                             properties.GetTokenValue("access_token"), expectedToken, StringComparison.Ordinal) &&
-                        handler.HasValidatedToken(expectedToken)))
+                        handler.TryGetValidatedTokenExpiry(expectedToken, out customExpiry)))
                     {
                         VerifiedWssAuthentication? forwarded = proof?.Scheme is { } target
                             ? m_attempts.GetValueOrDefault(target)
                             : null;
                         DateTimeOffset? expiresAt = new[]
                         {
+                            proof == null ? (DateTimeOffset?)customExpiry : null,
                             forwarded?.ExpiresAt,
                             properties.ExpiresUtc,
                             HttpsTransportListener.GetCredentialExpiry(ticket.Principal)
@@ -1604,7 +1626,7 @@ namespace Opc.Ua.Bindings.WebApi
         private static DefaultHttpContext CreateIsolatedTokenContext(
             HttpContext context,
             IServiceProvider requestServices,
-            HttpResponse? owner = null)
+            bool baseline = false)
         {
             var tokenContext = new DefaultHttpContext
             {
@@ -1644,19 +1666,11 @@ namespace Opc.Ua.Bindings.WebApi
             {
                 // Only the private baseline holds the original feature. Every exposed context
                 // gets an independent TLS view that owns any certificate it copies.
-                if (owner != null)
+                if (!baseline)
                 {
-                    IsolatedTlsConnectionFeature? isolated = new(tlsConnectionFeature);
-                    try
-                    {
-                        owner.RegisterForDispose(isolated);
-                        tlsConnectionFeature = isolated;
-                        isolated = null;
-                    }
-                    finally
-                    {
-                        isolated?.Dispose();
-                    }
+                    var isolated = requestServices.GetRequiredService<IsolatedTlsConnectionFeature>();
+                    isolated.Initialize(tlsConnectionFeature);
+                    tlsConnectionFeature = isolated;
                 }
                 tokenContext.Features.Set(tlsConnectionFeature);
             }
@@ -1748,12 +1762,12 @@ namespace Opc.Ua.Bindings.WebApi
         /// </summary>
         private sealed class IsolatedTlsConnectionFeature : ITlsConnectionFeature, IDisposable
         {
-            private readonly ITlsConnectionFeature m_inner;
+            private ITlsConnectionFeature m_inner = null!;
             private X509Certificate2? m_copy;
             private X509Certificate2? m_clientCertificate;
             private bool m_hasOverride;
 
-            public IsolatedTlsConnectionFeature(ITlsConnectionFeature inner)
+            public void Initialize(ITlsConnectionFeature inner)
             {
                 m_inner = inner;
             }

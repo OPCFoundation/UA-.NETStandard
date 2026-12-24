@@ -469,8 +469,8 @@ uses the replacements:
   `Bad_ServiceUnsupported` or `Bad_SessionIdInvalid`. See
   [Session-less invocation](SessionlessInvocation.md).
 - **WSS OpenAPI bearer offers.** Custom authentication handlers must
-  implement `IWssBearerTokenHandler` and attest to validation of the
-  current token. A saved `access_token` alone no longer qualifies.
+  implement `IWssBearerTokenHandler` and report the validated token's
+  expiry. A saved `access_token` alone no longer qualifies.
   Built-in JWT bearer handlers need no changes. See [Web API](WebApi.md).
 - **Classic subscriptions.** `PublishStatusChanged` is also raised for
   publish responses that carry only a keep-alive. Code that copied

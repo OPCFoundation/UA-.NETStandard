@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #if NET8_0_OR_GREATER
+using System;
 using Microsoft.AspNetCore.Authentication;
 
 namespace Opc.Ua.Bindings.WebApi
@@ -17,7 +18,8 @@ namespace Opc.Ua.Bindings.WebApi
         /// during the current authentication attempt. A saved token alone is not proof.
         /// </summary>
         /// <param name="accessToken">The token offered on the WebSocket upgrade.</param>
-        bool HasValidatedToken(string accessToken);
+        /// <param name="expiresAt">The validated token deadline, not the lifetime of a saved ticket.</param>
+        bool TryGetValidatedTokenExpiry(string accessToken, out DateTimeOffset expiresAt);
     }
 }
 #endif
