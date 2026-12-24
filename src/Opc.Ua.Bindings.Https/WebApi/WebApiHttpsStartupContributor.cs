@@ -450,14 +450,20 @@ namespace Opc.Ua.Bindings.WebApi
             try
             {
                 IServiceProvider services = scope.ServiceProvider;
-                DefaultHttpContext tokenContext = CreateIsolatedTokenContext(
-                    context,
-                    services,
-                    bearerAuthorization);
+                DefaultHttpContext baseline = CreateIsolatedTokenContext(context, services);
+                baseline.Request.Headers.Authorization = bearerAuthorization;
+                if (context.Features.Get<WssRequestItemsSnapshot>() is { } snapshot)
+                {
+                    baseline.Items = new Dictionary<object, object?>(snapshot.Items);
+                }
+                DefaultHttpContext CreateAttempt() =>
+                    CreateIsolatedTokenContext(baseline, services, context.Response);
+                DefaultHttpContext tokenContext = CreateAttempt();
+                tokenContext.Items = new Dictionary<object, object?>(baseline.Items);
                 var validationResponses = new WssValidationResponses(tokenContext);
                 responses = validationResponses;
                 var tracker = new WssBearerValidationTracker(
-                    accessToken, tokenContext, validationResponses);
+                    accessToken, baseline.Items, tokenContext, CreateAttempt, validationResponses);
                 tokenContext.Features.Set(tracker);
                 IWssRequestContextIsolation? isolation = services.GetService<IWssRequestContextIsolation>() ??
                     services.GetService<IHttpContextAccessor>() as IWssRequestContextIsolation;
@@ -849,7 +855,7 @@ namespace Opc.Ua.Bindings.WebApi
                 }
                 if (context.Features.Get<WssBearerValidationTracker>() is { IsAuthenticating: true } tracker)
                 {
-                    return tracker.AuthenticatePathAsync(inner, context, scheme);
+                    return tracker.AuthenticatePathAsync(inner, scheme);
                 }
                 WssRequestItemsSnapshot.MarkAuthenticationAttempt(context);
                 return WssValidationResponses.ShouldDiscardHeaderResponse(context)
@@ -997,12 +1003,11 @@ namespace Opc.Ua.Bindings.WebApi
 
         private sealed class WssBearerValidationTracker(
             string expectedToken,
-            HttpContext tokenContext,
+            IDictionary<object, object?> initialItems,
+            DefaultHttpContext tokenContext,
+            Func<DefaultHttpContext> createAttempt,
             WssValidationResponses responses)
         {
-            private readonly Dictionary<object, object?> m_initialItems = new(tokenContext.Items);
-            private readonly IHeaderDictionary m_initialHeaders = CopyHeaders(tokenContext.Request.Headers);
-            private readonly ClaimsPrincipal m_initialUser = tokenContext.User;
             private readonly string m_proofKey = Guid.NewGuid().ToString("N");
             private readonly HashSet<string> m_activeSchemes = new(StringComparer.Ordinal);
             private readonly HashSet<string> m_activePaths = new(StringComparer.Ordinal);
@@ -1012,7 +1017,7 @@ namespace Opc.Ua.Bindings.WebApi
 
             public bool IsAuthenticating { get; private set; }
 
-            public Dictionary<object, object?> CreateIsolatedItems() => new(m_initialItems);
+            public Dictionary<object, object?> CreateIsolatedItems() => new(initialItems);
 
             public WssValidationResponses.ScratchResponse BeginResponse() => responses.Begin();
 
@@ -1088,12 +1093,11 @@ namespace Opc.Ua.Bindings.WebApi
 
             public async Task<AuthenticateResult> AuthenticatePathAsync(
                 IAuthenticationService authentication,
-                HttpContext context,
                 string? scheme)
             {
                 if (scheme == null)
                 {
-                    AuthenticationScheme? defaultScheme = await context.RequestServices
+                    AuthenticationScheme? defaultScheme = await tokenContext.RequestServices
                         .GetRequiredService<IAuthenticationSchemeProvider>()
                         .GetDefaultAuthenticateSchemeAsync().ConfigureAwait(false);
                     scheme = defaultScheme?.Name ??
@@ -1111,43 +1115,33 @@ namespace Opc.Ua.Bindings.WebApi
                     return AuthenticateResult.Fail("Circular authentication forwarding for a WSS bearer token.");
                 }
 
-                var previousResponse = context.Features.Get<IHttpResponseFeature>()
-                    as WssValidationResponses.ScratchResponse;
-                IDictionary<object, object?> previousItems = context.Items;
-                IHttpAuthenticationFeature? previousUser = context.Features.Get<IHttpAuthenticationFeature>();
-                IAuthenticateResultFeature? previousResult = context.Features.Get<IAuthenticateResultFeature>();
-                IHttpRequestFeature request = context.Features.GetRequiredFeature<IHttpRequestFeature>();
-                IHeaderDictionary previousHeaders = request.Headers;
-                IRequestCookiesFeature? previousCookies = context.Features.Get<IRequestCookiesFeature>();
+                IFeatureCollection previous = tokenContext.Features;
                 bool previousJwtHandler = m_observedJwtHandler;
                 try
                 {
                     m_observedJwtHandler = false;
-                    context.Items = CreateIsolatedItems();
-                    context.Features.Set<IHttpAuthenticationFeature>(new HttpAuthenticationFeature
-                    {
-                        User = new ClaimsPrincipal(m_initialUser.Identities.Select(CloneIdentity))
-                    });
-                    context.Features.Set<IAuthenticateResultFeature>(null);
-                    request.Headers = CopyHeaders(m_initialHeaders);
-                    context.Features.Set<IRequestCookiesFeature>(null);
+                    DefaultHttpContext attempt = createAttempt();
+                    attempt.Items = CreateIsolatedItems();
+                    attempt.Features.Set(this);
+                    SelectFeatures(attempt.Features);
                     BeginResponse();
-                    return await CompleteAuthenticationPathAsync(authentication, context, scheme).ConfigureAwait(false);
+                    return await CompleteAuthenticationPathAsync(authentication, tokenContext, scheme)
+                        .ConfigureAwait(false);
                 }
                 finally
                 {
                     m_observedJwtHandler = previousJwtHandler;
-                    context.Features.Set(previousUser);
-                    context.Features.Set(previousResult);
-                    request.Headers = previousHeaders;
-                    context.Features.Set(previousCookies);
-                    context.Items = previousItems;
+                    SelectFeatures(previous);
                     m_activePaths.Remove(scheme);
-                    if (previousResponse != null)
-                    {
-                        responses.Select(previousResponse);
-                    }
                 }
+            }
+
+            private void SelectFeatures(IFeatureCollection features)
+            {
+                // Handlers and the ambient accessor retain the same context. Switch the complete
+                // feature set and invalidate cached request, connection and response wrappers.
+                tokenContext.Uninitialize();
+                tokenContext.Initialize(features);
             }
 
             private async Task<AuthenticateResult> CompleteAuthenticationPathAsync(
@@ -1207,7 +1201,7 @@ namespace Opc.Ua.Bindings.WebApi
                 IDictionary<object, object?> after,
                 VerifiedWssAuthentication? forwarded)
             {
-                var changes = new WssItemChanges(m_initialItems, after);
+                var changes = new WssItemChanges(initialItems, after);
                 if (forwarded == null)
                 {
                     return changes;
@@ -1217,7 +1211,7 @@ namespace Opc.Ua.Bindings.WebApi
                 Dictionary<object, object?> items = CreateIsolatedItems();
                 forwarded.Items.Apply(items);
                 changes.Apply(items);
-                return new WssItemChanges(m_initialItems, items);
+                return new WssItemChanges(initialItems, items);
             }
 
             private static WssValidationResponses.ScratchResponse[] GetResponses(
@@ -1366,7 +1360,7 @@ namespace Opc.Ua.Bindings.WebApi
         private static DefaultHttpContext CreateIsolatedTokenContext(
             HttpContext context,
             IServiceProvider requestServices,
-            string bearerAuthorization)
+            HttpResponse? owner = null)
         {
             var tokenContext = new DefaultHttpContext
             {
@@ -1383,7 +1377,6 @@ namespace Opc.Ua.Bindings.WebApi
 
             tokenContext.Features.GetRequiredFeature<IHttpRequestFeature>().Headers =
                 CopyHeaders(context.Request.Headers);
-            tokenContext.Request.Headers.Authorization = bearerAuthorization;
 
             IHttpRequestIdentifierFeature? requestIdentifierFeature =
                 context.Features.Get<IHttpRequestIdentifierFeature>();
@@ -1396,17 +1389,32 @@ namespace Opc.Ua.Bindings.WebApi
             if (connectionFeature != null)
             {
                 tokenContext.Connection.Id = connectionFeature.ConnectionId;
-                tokenContext.Connection.LocalIpAddress = connectionFeature.LocalIpAddress;
+                tokenContext.Connection.LocalIpAddress = CopyAddress(connectionFeature.LocalIpAddress);
                 tokenContext.Connection.LocalPort = connectionFeature.LocalPort;
-                tokenContext.Connection.RemoteIpAddress = connectionFeature.RemoteIpAddress;
+                tokenContext.Connection.RemoteIpAddress = CopyAddress(connectionFeature.RemoteIpAddress);
                 tokenContext.Connection.RemotePort = connectionFeature.RemotePort;
             }
 
             ITlsConnectionFeature? tlsConnectionFeature = context.Features.Get<ITlsConnectionFeature>();
             if (tlsConnectionFeature != null)
             {
-                tokenContext.Features.Set<ITlsConnectionFeature>(
-                    new IsolatedTlsConnectionFeature(tlsConnectionFeature));
+                // Only the private baseline holds the original feature. Every exposed context
+                // gets an independent TLS view that owns any certificate it copies.
+                if (owner != null)
+                {
+                    IsolatedTlsConnectionFeature? isolated = new(tlsConnectionFeature);
+                    try
+                    {
+                        owner.RegisterForDispose(isolated);
+                        tlsConnectionFeature = isolated;
+                        isolated = null;
+                    }
+                    finally
+                    {
+                        isolated?.Dispose();
+                    }
+                }
+                tokenContext.Features.Set(tlsConnectionFeature);
             }
 
             ITlsHandshakeFeature? tlsHandshakeFeature = context.Features.Get<ITlsHandshakeFeature>();
@@ -1422,12 +1430,18 @@ namespace Opc.Ua.Bindings.WebApi
                     new ReadOnlyWebSocketFeature(webSocketFeature.IsWebSocketRequest));
             }
 
-            if (context.Features.Get<WssRequestItemsSnapshot>() is { } snapshot)
-            {
-                tokenContext.Items = new Dictionary<object, object?>(snapshot.Items);
-            }
-
             return tokenContext;
+        }
+
+        private static IPAddress? CopyAddress(IPAddress? address)
+        {
+            if (address == null)
+            {
+                return null;
+            }
+            return address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6
+                ? new IPAddress(address.GetAddressBytes(), address.ScopeId)
+                : new IPAddress(address.GetAddressBytes());
         }
 
         private static HeaderDictionary CopyHeaders(IHeaderDictionary source)
@@ -1462,9 +1476,10 @@ namespace Opc.Ua.Bindings.WebApi
         /// to isolated token-validation callbacks while absorbing any local
         /// <see cref="ClientCertificate"/> mutations on the scratch context.
         /// </summary>
-        private sealed class IsolatedTlsConnectionFeature : ITlsConnectionFeature
+        private sealed class IsolatedTlsConnectionFeature : ITlsConnectionFeature, IDisposable
         {
             private readonly ITlsConnectionFeature m_inner;
+            private X509Certificate2? m_copy;
             private X509Certificate2? m_clientCertificate;
             private bool m_hasOverride;
 
@@ -1475,7 +1490,7 @@ namespace Opc.Ua.Bindings.WebApi
 
             public X509Certificate2? ClientCertificate
             {
-                get => m_hasOverride ? m_clientCertificate : m_inner.ClientCertificate;
+                get => m_hasOverride ? m_clientCertificate : CopyCertificate(m_inner.ClientCertificate);
                 set
                 {
                     m_clientCertificate = value;
@@ -1483,12 +1498,17 @@ namespace Opc.Ua.Bindings.WebApi
                 }
             }
 
-            public Task<X509Certificate2?> GetClientCertificateAsync(CancellationToken cancellationToken)
+            public async Task<X509Certificate2?> GetClientCertificateAsync(CancellationToken cancellationToken)
             {
                 return m_hasOverride
-                    ? Task.FromResult(m_clientCertificate)
-                    : m_inner.GetClientCertificateAsync(cancellationToken);
+                    ? m_clientCertificate
+                    : CopyCertificate(await m_inner.GetClientCertificateAsync(cancellationToken).ConfigureAwait(false));
             }
+
+            public void Dispose() => m_copy?.Dispose();
+
+            private X509Certificate2? CopyCertificate(X509Certificate2? certificate) =>
+                certificate == null ? null : m_copy ??= new X509Certificate2(certificate);
         }
 
         /// <summary>

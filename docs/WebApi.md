@@ -260,7 +260,9 @@ the isolated request during callbacks; only the sub-protocol token's
 identity is used for authorization. Scoped services published through
 `HttpContext.Items` on success remain available until the upgrade request
 completes. Each authentication scheme, including a nested query, starts
-with its own copy of the upgrade headers and immutable request metadata.
+with a fresh set of request features. Changes to the path, query, headers,
+connection addresses or TLS client certificate do not affect the caller,
+another scheme or the authorization policy.
 Capture metadata before calling any authentication service, including
 challenge, forbid, sign-in and sign-out. These operations can invoke handlers
 without assigning `HttpContext.User`. The listener keeps metadata captured

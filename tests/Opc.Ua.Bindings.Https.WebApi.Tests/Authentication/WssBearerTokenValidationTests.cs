@@ -1440,16 +1440,36 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
         {
             const string rejected = "Rejected";
             const string verified = "Verified";
+            using X509Certificate2 clientCert = CreateSelfSignedClientCertificate();
+            var expectedAddress = IPAddress.Parse("fe80::1%3");
+            bool HasOriginalMetadata(HttpContext context) =>
+                context.Request.Path == "/upgrade" &&
+                context.Request.Query["tenant"] == "original" &&
+                context.Connection.RemoteIpAddress?.Equals(expectedAddress) == true &&
+                context.Connection.ClientCertificate?.Thumbprint == clientCert.Thumbprint &&
+                context.TraceIdentifier == "original";
+
             string? nestedTenant = null;
             string? callerTenant = null;
             string? verifiedTenant = null;
+            bool nestedSawOriginal = false;
+            bool callerRestored = false;
+            bool verifiedSawOriginal = false;
             var events = new JwtBearerEvents
             {
                 OnTokenValidated = async context =>
                 {
                     context.Request.Headers["X-Tenant"] = "outer";
+                    context.Request.Path = "/outer";
+                    context.HttpContext.Connection.RemoteIpAddress = IPAddress.Loopback;
+                    context.HttpContext.Connection.ClientCertificate = null;
+                    IHttpRequestFeature? caller = context.HttpContext.Features.Get<IHttpRequestFeature>();
                     await context.HttpContext.AuthenticateAsync(rejected).ConfigureAwait(false);
                     callerTenant = context.Request.Headers["X-Tenant"];
+                    callerRestored = ReferenceEquals(caller, context.HttpContext.Features.Get<IHttpRequestFeature>()) &&
+                        context.Request.Path == "/outer" &&
+                        IPAddress.Loopback.Equals(context.HttpContext.Connection.RemoteIpAddress) &&
+                        context.HttpContext.Connection.ClientCertificate == null;
                     context.Fail("Only the named scheme applies.");
                 }
             };
@@ -1462,6 +1482,18 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                         options.UpdateItems = context =>
                         {
                             nestedTenant = context.Request.Headers["X-Tenant"];
+                            nestedSawOriginal = HasOriginalMetadata(context);
+                            context.Request.Path = "/rejected";
+                            context.Request.QueryString = new QueryString("?tenant=rejected");
+                            context.TraceIdentifier = "rejected";
+                            if (context.Connection.RemoteIpAddress?.AddressFamily ==
+                                System.Net.Sockets.AddressFamily.InterNetworkV6)
+                            {
+                                context.Connection.RemoteIpAddress.ScopeId = 7;
+                            }
+                            context.Connection.RemoteIpAddress = IPAddress.IPv6Loopback;
+                            context.Connection.ClientCertificate?.Dispose();
+                            context.Connection.ClientCertificate = null;
                             context.Request.Headers["X-Tenant"] = "rejected";
                             context.Request.Headers["X-Region"].ToArray()[0] = "changed";
                         };
@@ -1474,6 +1506,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                             OnTokenValidated = context =>
                             {
                                 verifiedTenant = context.Request.Headers["X-Tenant"];
+                                verifiedSawOriginal = HasOriginalMetadata(context.HttpContext);
                                 context.Request.Headers["X-Tenant"] = "local";
                                 return Task.CompletedTask;
                             }
@@ -1481,22 +1514,35 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                     });
                 services.AddAuthorizationBuilder().SetDefaultPolicy(new AuthorizationPolicyBuilder(verified)
                     .RequireAssertion(auth => auth.Resource is HttpContext request &&
+                        HasOriginalMetadata(request) &&
                         request.Request.Headers["X-Tenant"] == "original" &&
                         request.Request.Headers["X-Region"][0] == "west").Build());
             });
             using IServiceScope scope = root.CreateScope();
             string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
             HttpContext request = CreateContext(scope.ServiceProvider, token);
+            request.Request.Path = "/upgrade";
+            request.Request.QueryString = new QueryString("?tenant=original");
+            request.Connection.RemoteIpAddress = IPAddress.Parse("fe80::1%3");
+            request.Connection.ClientCertificate = clientCert;
+            request.TraceIdentifier = "original";
             request.Request.Headers["X-Tenant"] = "original";
             request.Request.Headers["X-Region"] = new[] { "west", "east" };
 
             bool accepted = await WebApiHttpsStartupContributor.ValidateWssBearerTokenAsync(request, token)
                 .ConfigureAwait(false);
 
-            Assert.That(nestedTenant, Is.EqualTo("original"));
-            Assert.That(callerTenant, Is.EqualTo("outer"));
-            Assert.That(verifiedTenant, Is.EqualTo("original"));
-            Assert.That(accepted, Is.True);
+            Assert.Multiple(() =>
+            {
+                Assert.That(nestedTenant, Is.EqualTo("original"));
+                Assert.That(callerTenant, Is.EqualTo("outer"));
+                Assert.That(verifiedTenant, Is.EqualTo("original"));
+                Assert.That(nestedSawOriginal, Is.True);
+                Assert.That(callerRestored, Is.True);
+                Assert.That(verifiedSawOriginal, Is.True);
+                Assert.That(HasOriginalMetadata(request), Is.True);
+                Assert.That(accepted, Is.True);
+            });
         }
 
         [Test]
