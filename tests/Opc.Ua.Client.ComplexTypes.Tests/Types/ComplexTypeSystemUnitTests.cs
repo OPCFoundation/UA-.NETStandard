@@ -32,7 +32,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Types
         [TestCase(10)]
         public async Task ExactRootsUseOneBatchAndOnlyTheCandidateFactoryAsync(int count)
         {
-            using var session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             ushort ns = session.NamespaceUris.GetIndexOrAppend("urn:test:exact");
             var root = new NodeId(1, ns);
             NodeId[] ids = [.. Enumerable.Range(1, count).Select(i => new NodeId((uint)i, ns))];

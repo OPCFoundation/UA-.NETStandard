@@ -24,7 +24,10 @@ namespace Opc.Ua.Client
             EncodeableFactory candidate = initial.Registry.Fork();
             using var nodes = new NodeCache(
                 new NodeCacheContext(session) { CheckDataTypeDefinitionStatus = true }, m_source.Telemetry);
-            using var resolver = new NodeCacheResolver(session, nodes, m_source.Telemetry, candidate.Builder);
+            using var resolver = new NodeCacheResolver(session, nodes, m_source.Telemetry, candidate.Builder)
+            {
+                MaxDictionaryTypes = m_options.MaxTypesPerLoad
+            };
             ArrayOf<ExpandedNodeId> owners = ids;
             if (encoding != EncodingType.Json)
             {

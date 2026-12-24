@@ -57,6 +57,8 @@ namespace Opc.Ua.Client
             }
             EndpointDescription endpoint = m_transport.EndpointDescription;
             ValidateConfidentiality(endpoint);
+            m_namespaceEpoch = session.NamespaceUris.MappingEpoch;
+            m_serverEpoch = session.ServerUris.MappingEpoch;
             m_namespaceUris = session.NamespaceUris.ToArrayOf();
             m_serverUris = session.ServerUris.ToArrayOf();
             m_shareMappings = metadataOwner != null || applicationClient;
@@ -239,8 +241,8 @@ namespace Opc.Ua.Client
                         m_entry!.ReconnectGeneration != m_channelGeneration ||
                         m_entry.State != ChannelState.Ready ||
                         !ReferenceEquals(m_entry.Underlying, m_transport))) ||
-                !Matches(current.NamespaceUris, m_namespaceUris) ||
-                !Matches(current.ServerUris, m_serverUris))
+                !Matches(current.NamespaceUris, m_messageContext.NamespaceUris, m_namespaceUris, m_namespaceEpoch) ||
+                !Matches(current.ServerUris, m_messageContext.ServerUris, m_serverUris, m_serverEpoch))
             {
                 Invalidate();
                 throw InvalidSession();
@@ -417,11 +419,13 @@ namespace Opc.Ua.Client
         /// <summary>
         /// Tests table identity without allocating another copy for every dispatch.
         /// </summary>
-        private bool Matches(StringTable table, ArrayOf<string> captured)
+        private bool Matches(StringTable table, StringTable local, ArrayOf<string> captured, long epoch)
         {
             // Private discovery and application clients see appends made by the decoder.
             // Public request contexts continue to require exactly the captured mappings.
-            return (m_shareMappings || table.Count == captured.Count) && ComplexValueOrigin.Matches(table, captured);
+            return m_shareMappings
+                ? ReferenceEquals(table, local) && table.MappingEpoch == epoch
+                : table.Count == captured.Count && ComplexValueOrigin.Matches(table, captured);
         }
 
         /// <summary>
@@ -561,6 +565,8 @@ namespace Opc.Ua.Client
         private readonly ManagedTransportChannelLease? m_lease;
         private readonly ChannelEntry? m_entry;
         private readonly long m_channelGeneration;
+        private readonly long m_namespaceEpoch;
+        private readonly long m_serverEpoch;
         private readonly ArrayOf<string> m_namespaceUris;
         private readonly ArrayOf<string> m_serverUris;
         private readonly ServiceMessageContext m_messageContext;

@@ -244,6 +244,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
         public async Task DictionaryDiscoveryStartsOnDemandAsync(
             Mode mode,
             StatusCode definitionStatus,
+            int maxTypes,
             CancellationToken ct)
         {
             using var bridge = new BinaryBridge(m_host.Server, m_endpoint) { DefinitionStatus = definitionStatus };
@@ -252,6 +253,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             {
                 LazyComplexTypes = new LazyComplexTypeOptions
                 {
+                    MaxTypesPerLoad = maxTypes,
                     Delivery = mode == Mode.Materialized
                         ? ComplexTypeDelivery.Materialized
                         : ComplexTypeDelivery.Explicit
@@ -263,14 +265,16 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                 .ConfigureAwait(false);
             Assert.That(bridge.DictionaryBrowses, Is.Zero);
             NodeId node = ExpandedNodeId.ToNodeId(Nodes.Data_Static_Structure_VectorStructure, session.NamespaceUris);
-            if (definitionStatus == StatusCodes.BadUserAccessDenied)
+            if (definitionStatus == StatusCodes.BadUserAccessDenied || maxTypes == 1)
             {
+                StatusCode expected = maxTypes == 1 ? StatusCodes.BadEncodingLimitsExceeded : definitionStatus;
                 await Assert.ThatAsync(
                     () => session.ReadValueAsync(node, ct),
                     Throws.TypeOf<ComplexTypeDeliveryException>()
-                        .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(definitionStatus))
+                        .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(expected))
                     .ConfigureAwait(false);
-                Assert.That(bridge.DictionaryBrowses, Is.Zero);
+                Assert.That(bridge.DictionaryBrowses, Is.EqualTo(maxTypes == 1 ? 1 : 0));
+                AssertFactory(session, registered: false);
                 return;
             }
 
@@ -313,9 +317,10 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
 
         private static IEnumerable<TestCaseData> DictionaryCases()
         {
-            yield return new TestCaseData(Mode.Materialized, StatusCodes.BadAttributeIdInvalid);
-            yield return new TestCaseData(Mode.Explicit, StatusCodes.BadNotSupported);
-            yield return new TestCaseData(Mode.Materialized, StatusCodes.BadUserAccessDenied);
+            yield return new TestCaseData(Mode.Materialized, StatusCodes.BadAttributeIdInvalid, 256);
+            yield return new TestCaseData(Mode.Explicit, StatusCodes.BadNotSupported, 256);
+            yield return new TestCaseData(Mode.Materialized, StatusCodes.BadUserAccessDenied, 256);
+            yield return new TestCaseData(Mode.Materialized, StatusCodes.BadAttributeIdInvalid, 1);
         }
 
         private async Task<HttpsTransportChannel> OpenChannelAsync(BinaryBridge bridge, CancellationToken ct)

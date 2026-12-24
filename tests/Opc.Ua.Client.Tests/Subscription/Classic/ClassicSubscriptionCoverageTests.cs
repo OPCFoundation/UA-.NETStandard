@@ -555,6 +555,26 @@ namespace Opc.Ua.Client.Tests
         }
 
         [Test]
+        public async Task ControlCallsKeepSuccessfulResultsWhenHeaderDeliveryFailsAsync()
+        {
+            using Subscription subscription = CreateSubscription();
+            Mock<ISession> session = CreateItemSession(8);
+            session.Setup(s => s.CallAsync(It.IsAny<RequestHeader>(), It.IsAny<ArrayOf<CallMethodRequest>>(),
+                It.IsAny<CancellationToken>())).ThrowsAsync(new ComplexTypeDeliveryException(
+                    new CallResponse { Results = [new CallMethodResult { OutputArguments = [Variant.From(12u)] }] },
+                    ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError)));
+            subscription.Session = session.Object;
+            await subscription.CreateAsync().ConfigureAwait(false);
+            Assert.That(await subscription.SetSubscriptionDurableAsync(24).ConfigureAwait(false),
+                Is.EqualTo((true, 12u)));
+            Assert.That(await subscription.ResendDataAsync().ConfigureAwait(false), Is.True);
+            Assert.That(await subscription.ConditionRefreshAsync().ConfigureAwait(false), Is.True);
+            Assert.That(await subscription.ConditionRefresh2Async(123).ConfigureAwait(false), Is.True);
+            session.Verify(s => s.CallAsync(It.IsAny<RequestHeader>(), It.IsAny<ArrayOf<CallMethodRequest>>(),
+                It.IsAny<CancellationToken>()), Times.Exactly(4));
+        }
+
+        [Test]
         public async Task ConditionRefreshMethodsReturnFalseForBadMethodResultsAsync()
         {
             using Subscription subscription = CreateSubscription();

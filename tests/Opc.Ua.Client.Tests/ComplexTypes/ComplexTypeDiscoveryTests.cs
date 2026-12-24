@@ -44,7 +44,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [Test]
         public async Task EncodingOwnersPreserveOrderAcrossBatchesAndPagesAsync()
         {
-            using var session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             session.OperationLimits.MaxNodesPerBrowse = 2;
             ushort ns = session.NamespaceUris.GetIndexOrAppend("urn:test:owners");
             var first = new NodeId(1, ns);
@@ -104,7 +104,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         [TestCase("denied")]
         public async Task EncodingOwnersRejectInvalidSourceAsync(string failure)
         {
-            using var session = SessionMock.Create();
+            await using var session = SessionMock.Create();
             ushort ns = session.NamespaceUris.GetIndexOrAppend("urn:test:invalid-owner");
             var first = new NodeId(1, ns);
             var second = new NodeId(2, ns);

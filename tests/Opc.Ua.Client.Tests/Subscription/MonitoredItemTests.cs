@@ -349,6 +349,29 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
         }
 
         [Test]
+        public void CompletedModificationIsNotRetriedWithPendingMonitoringMode()
+        {
+            m_options.Configure(o => o with { StartNodeId = new NodeId("test", 0) });
+            var item = new TestMonitoredItem(m_context, m_options, m_telemetry.CreateLogger("MonitoredItem"));
+            MonitoredItemOptions current = m_options.CurrentValue with
+            {
+                MonitoringMode = MonitoringMode.Reporting, QueueSize = 1
+            };
+            var change = new MonitoredItem.Change(item, current with
+            {
+                MonitoringMode = MonitoringMode.Sampling, QueueSize = 2
+            }, current);
+            MonitoredItemModifyRequest request = change.BindModifyRequest()!;
+            change.SetModifyResult(request, new MonitoredItemModifyResult { RevisedQueueSize = 2 },
+                0, [], new ResponseHeader());
+            change.SetMonitoringModeResult(MonitoringMode.Sampling, StatusCodes.BadCommunicationError,
+                0, [], new ResponseHeader());
+            Assert.That(change.BindModifyRequest(), Is.Null);
+            Assert.That(change.MonitoringModeChange, Is.EqualTo(MonitoringMode.Sampling));
+            Assert.That(item.CurrentQueueSize, Is.EqualTo(2));
+        }
+
+        [Test]
         public void SetMonitoringModeShouldNotifyItemChangeResultWhenStatusCodeIsBad()
         {
             // Arrange

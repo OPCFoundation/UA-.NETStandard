@@ -22,6 +22,9 @@ namespace Opc.Ua.Client
         {
             m_session = session;
             Source = session.MessageContext;
+            m_channelMappingVersion = (Source as ServiceMessageContext)?.MappingVersion;
+            m_namespaceEpoch = Source.NamespaceUris.MappingEpoch;
+            m_serverEpoch = Source.ServerUris.MappingEpoch;
             Options = options;
             m_clock = clock;
             m_channel = session.TransportChannel;
@@ -70,7 +73,10 @@ namespace Opc.Ua.Client
         /// </summary>
         internal bool IsCurrent => Volatile.Read(ref m_retired) == 0 &&
             ReferenceEquals(m_session.NullableTransportChannel, m_channel) &&
-            ReferenceEquals(m_channel.MessageContext, Source) && m_origin.Matches(Source);
+            ReferenceEquals(m_channel.MessageContext, Source) &&
+            m_channelMappingVersion == (Source as ServiceMessageContext)?.MappingVersion &&
+            m_namespaceEpoch == Source.NamespaceUris.MappingEpoch && m_serverEpoch == Source.ServerUris.MappingEpoch &&
+            m_origin.Matches(Source);
 
         /// <inheritdoc/>
         public ValueTask DisposeAsync()
@@ -375,6 +381,9 @@ namespace Opc.Ua.Client
         }
 
         private readonly Session m_session;
+        private readonly long m_namespaceEpoch;
+        private readonly long m_serverEpoch;
+        private readonly long? m_channelMappingVersion;
         private readonly ITransportChannel m_channel;
         private readonly TimeProvider m_clock;
         private readonly EncodingType m_format;

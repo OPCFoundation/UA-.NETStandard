@@ -1146,10 +1146,8 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
 
                 if (ServiceResult.IsGood(error))
                 {
-                    Item.CurrentSamplingInterval = TimeSpan.FromMilliseconds(
-                        request.RequestedParameters.SamplingInterval);
-                    Item.CurrentQueueSize = request.RequestedParameters.QueueSize;
-
+                    // A separate SetMonitoringMode may still fail. Retry only that change.
+                    Modify = null;
                     Item.CurrentSamplingInterval = SaturatingTimeSpan.FromMilliseconds(
                         result.RevisedSamplingInterval, Options.SamplingInterval);
                     Item.CurrentQueueSize = result.RevisedQueueSize;

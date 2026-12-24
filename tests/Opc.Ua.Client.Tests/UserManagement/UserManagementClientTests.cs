@@ -87,7 +87,7 @@ namespace Opc.Ua.Client.Tests.UserManagement
         [Test]
         public async Task ExplicitUsersCannotBeMistakenForAnEmptyListAsync()
         {
-            using SessionMock owner = SessionMock.Create();
+            await using SessionMock owner = SessionMock.Create();
             owner.SetConnected();
             await using var coordinator = new ComplexTypeCoordinator(owner,
                 new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit }, TimeProvider.System);

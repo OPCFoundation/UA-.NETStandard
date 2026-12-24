@@ -88,6 +88,11 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Changes when an existing index is removed or assigned to a different URI, not on append.
+        /// </summary>
+        internal long MappingEpoch => Volatile.Read(ref m_storage.MappingEpoch);
+
+        /// <summary>
         /// Updates the table of namespace uris.
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="strings"/> is <c>null</c>.</exception>
@@ -113,6 +118,14 @@ namespace Opc.Ua
             lock (m_syncRoot)
             {
                 EnsureMutable();
+                for (int i = 0; i < m_strings.Count; i++)
+                {
+                    if (i >= updated.Count || !string.Equals(m_strings[i], updated[i], StringComparison.Ordinal))
+                    {
+                        Interlocked.Increment(ref m_storage.MappingEpoch);
+                        break;
+                    }
+                }
                 m_strings.Clear();
                 m_strings.AddRange(updated);
                 Interlocked.Increment(ref m_version);
@@ -506,6 +519,9 @@ namespace Opc.Ua
 
             /// <summary>Identifies the current string mapping revision.</summary>
             internal long Version;
+
+            /// <summary>Counts changes to existing mappings rather than additions.</summary>
+            internal long MappingEpoch;
 
             /// <summary>Reserves the captured namespace prefix during a decision.</summary>
             internal Publication? PublicationPending;

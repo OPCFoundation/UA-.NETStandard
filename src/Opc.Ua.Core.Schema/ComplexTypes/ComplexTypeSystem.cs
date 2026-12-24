@@ -670,12 +670,21 @@ namespace Opc.Ua
                     "The legacy data type dictionaries exceed the type discovery limit.");
             }
 
-            // A dictionary can reference structures outside the requested type or namespace.
-            allEnumTypes ??= (await m_complexTypeResolver.LoadDataTypesAsync(DataTypeIds.Enumeration, ct: ct)
-                .ConfigureAwait(false)).ToList();
-            allStructTypes ??= (await m_complexTypeResolver.LoadDataTypesAsync(DataTypeIds.Structure, true, ct: ct)
-                .ConfigureAwait(false)).ToList();
-            await load.PrefetchDictionaryEncodingsAsync(allStructTypes, ct).ConfigureAwait(false);
+            if (!load.Exact || typeSystem.Values.Any(d =>
+                d.TypeDictionary?.Items?.Any(item => item is Schema.Binary.EnumeratedType) == true))
+            {
+                allEnumTypes ??= (await m_complexTypeResolver.LoadDataTypesAsync(DataTypeIds.Enumeration, ct: ct)
+                    .ConfigureAwait(false)).ToList();
+            }
+            allEnumTypes ??= [];
+            // Exact loads resolve each dictionary component through its own encoding reference.
+            // Do not walk the entire Structure tree just to warm the encoding cache.
+            if (!load.Exact)
+            {
+                allStructTypes ??= (await m_complexTypeResolver.LoadDataTypesAsync(DataTypeIds.Structure, true, ct: ct)
+                    .ConfigureAwait(false)).ToList();
+                await load.PrefetchDictionaryEncodingsAsync(allStructTypes, ct).ConfigureAwait(false);
+            }
             var typeDictionary = new Dictionary<XmlQualifiedName, NodeId>();
 
             // strip known types from list

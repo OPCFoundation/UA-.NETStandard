@@ -1824,24 +1824,11 @@ namespace Opc.Ua.Client
             using Activity? activity = CachedActivitySource.StartActivity();
             VerifySessionAndSubscriptionState(true);
 
-            ArrayOf<CallMethodRequest> methodsToCall =
-            [
-                new CallMethodRequest
-                {
-                    ObjectId = ObjectTypeIds.ConditionType,
-                    MethodId = MethodIds.ConditionType_ConditionRefresh,
-                    InputArguments = [new Variant(Id)]
-                }
-            ];
-
             try
             {
-                CallResponse response = await Session.CallAsync(null, methodsToCall, ct)
+                await CallControlAsync(ObjectTypeIds.ConditionType, MethodIds.ConditionType_ConditionRefresh, ct, Id)
                     .ConfigureAwait(false);
-                ClientBase.ValidateResponse(response.Results, methodsToCall);
-                ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, methodsToCall);
-                return response.Results.Count > 0 &&
-                    StatusCode.IsGood(response.Results[0].StatusCode);
+                return true;
             }
             catch (ServiceResultException)
             {
@@ -1860,24 +1847,11 @@ namespace Opc.Ua.Client
             using Activity? activity = CachedActivitySource.StartActivity();
             VerifySessionAndSubscriptionState(true);
 
-            ArrayOf<CallMethodRequest> methodsToCall =
-            [
-                new CallMethodRequest
-                {
-                    ObjectId = ObjectTypeIds.ConditionType,
-                    MethodId = MethodIds.ConditionType_ConditionRefresh2,
-                    InputArguments = [new Variant(Id), new Variant(monitoredItemId)]
-                }
-            ];
-
             try
             {
-                CallResponse response = await Session.CallAsync(null, methodsToCall, ct)
-                    .ConfigureAwait(false);
-                ClientBase.ValidateResponse(response.Results, methodsToCall);
-                ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, methodsToCall);
-                return response.Results.Count > 0 &&
-                    StatusCode.IsGood(response.Results[0].StatusCode);
+                await CallControlAsync(ObjectTypeIds.ConditionType, MethodIds.ConditionType_ConditionRefresh2,
+                    ct, Id, monitoredItemId).ConfigureAwait(false);
+                return true;
             }
             catch (ServiceResultException)
             {
@@ -2883,7 +2857,7 @@ namespace Opc.Ua.Client
             VerifySessionAndSubscriptionState(true);
             try
             {
-                await Session.CallAsync(ObjectIds.Server, MethodIds.Server_ResendData, ct, Id)
+                await CallControlAsync(ObjectIds.Server, MethodIds.Server_ResendData, ct, Id)
                     .ConfigureAwait(false);
                 return true;
             }
@@ -2924,26 +2898,8 @@ namespace Opc.Ua.Client
             VerifySession();
             try
             {
-                ArrayOf<Variant> outputArguments;
-                try
-                {
-                    outputArguments = await Session.CallAsync(
-                        ObjectIds.Server, MethodIds.Server_GetMonitoredItems, ct, TransferId).ConfigureAwait(false);
-                }
-                catch (ComplexTypeDeliveryException ex) when (ex.Response is CallResponse received)
-                {
-                    Subscriptions.SubscriptionLog.SubscriptionServiceDeliveryFailed(m_logger, ex, TransferId,
-                        ex.StatusCode);
-                    if (received.Results.Count != 1)
-                    {
-                        return (StatusCodes.BadUnexpectedError, default, default);
-                    }
-                    if (StatusCode.IsNotGood(received.Results[0].StatusCode))
-                    {
-                        return (received.Results[0].StatusCode, default, default);
-                    }
-                    outputArguments = received.Results[0].OutputArguments;
-                }
+                ArrayOf<Variant> outputArguments = await CallControlAsync(
+                    ObjectIds.Server, MethodIds.Server_GetMonitoredItems, ct, TransferId).ConfigureAwait(false);
                 if (outputArguments.Count == 2 &&
                     outputArguments[0].TryGetValue(out ArrayOf<uint> serverHandles) &&
                     outputArguments[1].TryGetValue(out ArrayOf<uint> clientHandles) &&
@@ -2966,6 +2922,31 @@ namespace Opc.Ua.Client
             }
         }
 
+        private async Task<ArrayOf<Variant>> CallControlAsync(
+            NodeId objectId, NodeId methodId, CancellationToken ct, params Variant[] args)
+        {
+            VerifySession();
+            ISession session = Session;
+            ArrayOf<CallMethodRequest> requests =
+                [new CallMethodRequest { ObjectId = objectId, MethodId = methodId, InputArguments = args }];
+            (CallResponse response, ComplexTypeDeliveryException? error) = await SubscriptionServiceDelivery
+                .ReceiveAsync(() => session.CallAsync(null, requests, ct)).ConfigureAwait(false);
+            if (error != null)
+            {
+                Subscriptions.SubscriptionLog.SubscriptionServiceDeliveryFailed(m_logger, error, TransferId,
+                    error.StatusCode);
+            }
+            ClientBase.ValidateResponse(response.Results, requests);
+            ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, requests);
+            CallMethodResult result = response.Results[0];
+            if (StatusCode.IsNotGood(result.StatusCode))
+            {
+                throw new ServiceResultException(ClientBase.GetResult(
+                    result.StatusCode, 0, response.DiagnosticInfos, response.ResponseHeader));
+            }
+            return result.OutputArguments;
+        }
+
         /// <summary>
         /// Set the subscription to durable.
         /// </summary>
@@ -2979,19 +2960,13 @@ namespace Opc.Ua.Client
 
             try
             {
-                ArrayOf<Variant> outputArguments = await Session
-                    .CallAsync(
-                        ObjectIds.Server,
-                        MethodIds.Server_SetSubscriptionDurable,
-                        ct,
-                        Id,
-                        lifetimeInHours)
+                ArrayOf<Variant> outputArguments = await CallControlAsync(
+                    ObjectIds.Server, MethodIds.Server_SetSubscriptionDurable, ct, Id, lifetimeInHours)
                     .ConfigureAwait(false);
 
-                if (outputArguments.Count == 1)
+                if (outputArguments.Count == 1 && outputArguments[0].TryGetValue(out uint revised))
                 {
-                    revisedLifetimeInHours = (uint)outputArguments[0];
-                    return (true, revisedLifetimeInHours);
+                    return (true, revised);
                 }
             }
             catch (ServiceResultException sre)

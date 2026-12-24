@@ -22,6 +22,13 @@ namespace Opc.Ua.Client
             IServiceRequest request,
             CancellationToken ct)
         {
+            if (request is CreateSessionRequest or ActivateSessionRequest or CloseSessionRequest or CancelRequest or
+                BrowseNextRequest { ReleaseContinuationPoints: true } or
+                HistoryReadRequest { ReleaseContinuationPoints: true } or
+                QueryNextRequest { ReleaseContinuationPoint: true })
+            {
+                return await channel.SendRequestAsync(request, ct).ConfigureAwait(false);
+            }
             ComplexTypeCoordinator coordinator = session.GetComplexTypes();
             IServiceRequest prepared = await coordinator.PrepareAsync(request, ct).ConfigureAwait(false);
             IServiceResponse response = await session.SendForGenerationAsync(

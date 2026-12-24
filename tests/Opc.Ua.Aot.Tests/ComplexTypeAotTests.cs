@@ -30,7 +30,7 @@ namespace Opc.Ua.Aot.Tests
         [Test]
         public async Task LazyResolveStructureAsync()
         {
-            using ISession session = await fixture.CreateSessionAsync(nameof(LazyResolveStructureAsync),
+            await using ISession session = await fixture.CreateSessionAsync(nameof(LazyResolveStructureAsync),
                 new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit }).ConfigureAwait(false);
             int index = session.NamespaceUris.GetIndex(TestDataConstants.TestDataNamespaceUri);
             await Assert.That(index).IsGreaterThan(0);

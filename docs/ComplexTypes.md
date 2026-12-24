@@ -431,7 +431,9 @@ On a legacy server, the first missing `DataTypeDefinition` can require loading *
 the OPC Binary Schema dictionaries because the dictionaries can reference each other. This happens during
 delivery in Materialized mode or on the first `ResolveAsync` that needs the definition in Explicit mode.
 Connecting, prefetching a monitored item's declaration and forwarding a compatible raw body do not trigger
-the dictionary load. No additional configuration is needed.
+the dictionary load. No additional configuration is needed. On demand, the client checks the number of
+dictionaries and counts type declarations as it reads each schema. It stops at `MaxTypesPerLoad` rather
+than parsing the remaining dictionaries or walking the full Structure subtype tree to prefetch encodings.
 
 The client caches the resulting types privately for the session generation. Other types from those
 dictionaries are available without another download while cached. Eviction or a model change can require

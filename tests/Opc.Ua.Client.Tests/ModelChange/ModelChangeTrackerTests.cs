@@ -469,7 +469,7 @@ namespace Opc.Ua.Client.Tests.ModelChange
         [Test]
         public async Task ExplicitModelChangeInvalidatesTheAffectedNodeWithoutChangingTheEvent()
         {
-            using SessionMock session = SessionMock.Create();
+            await using SessionMock session = SessionMock.Create();
             session.SetConnected();
             await using var owner = new ComplexTypeCoordinator(session,
                 new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit }, TimeProvider.System);

@@ -216,6 +216,7 @@ namespace Opc.Ua.Schema.Tests
             await system.LoadOnDemandAsync([parent], 3, allowDictionaryFallback: true, default);
 
             Assert.That(resolver.DictionaryLoadCount, Is.EqualTo(1));
+            Assert.That(resolver.StructureDiscoveryCount, Is.Zero);
             Assert.That(resolver.Factory.ContainsEncodeableType(TestIds.StructureType), Is.True);
             Assert.That(resolver.Factory.ContainsEncodeableType(
                 NodeId.ToExpandedNodeId(parent, resolver.NamespaceUris)), Is.True);

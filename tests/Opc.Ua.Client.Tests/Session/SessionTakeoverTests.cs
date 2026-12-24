@@ -74,12 +74,12 @@ namespace Opc.Ua.Client.Tests
 
         [TestCase(true)]
         [TestCase(false)]
-        public void CloneHonorsDeliveryFailureHandlerCopyOption(bool copyEventHandlers)
+        public async Task CloneHonorsDeliveryFailureHandlerCopyOptionAsync(bool copyEventHandlers)
         {
-            using TakeoverSession session = CreateSession();
+            await using TakeoverSession session = CreateSession();
             var failures = new List<uint>();
             session.ComplexTypeDeliveryFailed += (_, args) => failures.Add(args.Message.SequenceNumber);
-            using Session clone = session.CloneSession(session.TransportChannel, copyEventHandlers);
+            await using Session clone = session.CloneSession(session.TransportChannel, copyEventHandlers);
             clone.ReportDeliveryFailure(1, new NotificationMessage { SequenceNumber = 42 },
                 new ServiceResult(StatusCodes.BadDecodingError), default);
             Assert.That(failures, Has.Count.EqualTo(copyEventHandlers ? 1 : 0));

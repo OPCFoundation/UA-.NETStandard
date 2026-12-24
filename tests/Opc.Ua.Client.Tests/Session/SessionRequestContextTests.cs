@@ -167,7 +167,9 @@ namespace Opc.Ua.Client.Tests.SessionContexts
                 [new CallMethodRequest(), new CallMethodRequest()], CancellationToken.None).ConfigureAwait(false);
             Assert.That(response.Results.Count, Is.EqualTo(2));
             Assert.That(context.Session.NamespaceUris.GetIndex("urn:request-context:added"), Is.Positive);
-            fixture.InnerSession.NamespaceUris.Update(["http://opcfoundation.org/UA/", "urn:changed"]);
+            string[] mappings = fixture.InnerSession.NamespaceUris.ToArray();
+            mappings[fixture.InnerSession.NamespaceUris.GetIndex("urn:request-context:added")] = "urn:changed";
+            fixture.InnerSession.NamespaceUris.Update(mappings);
             await Assert.ThatAsync(async () => await context.Session.CallAsync(null,
                 [new CallMethodRequest()], CancellationToken.None).ConfigureAwait(false),
                 Throws.TypeOf<ServiceResultException>()

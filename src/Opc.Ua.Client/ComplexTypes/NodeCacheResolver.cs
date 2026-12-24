@@ -4,10 +4,12 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Xml;
 using Microsoft.Extensions.Logging;
 using Opc.Ua.Redaction;
 
@@ -127,6 +129,11 @@ namespace Opc.Ua.Client.ComplexTypes
         /// <inheritdoc/>
         public NodeIdDictionary<DataDictionary> DataTypeSystem { get; } = [];
 
+        /// <summary>
+        /// Limits the private on-demand resolver's legacy metadata. Manual and full loads remain unrestricted.
+        /// </summary>
+        internal int? MaxDictionaryTypes { get; init; }
+
         /// <inheritdoc/>
         IComplexTypeLoadScope? IComplexTypeLoadScopeProvider.BeginLoad()
         {
@@ -179,6 +186,11 @@ namespace Opc.Ua.Client.ComplexTypes
 
             // batch read all encodings and namespaces
             ArrayOf<ExpandedNodeId> referenceNodeIds = references.ConvertAll(r => r.NodeId);
+            if (MaxDictionaryTypes is int limit &&
+                referenceNodeIds.Filter(id => id.NamespaceIndex != 0).Count > limit)
+            {
+                throw DictionaryLimitExceeded();
+            }
 
             // Warm the cache for every dictionary with one batched browse,
             // then resolve each dictionary's NamespaceUri property on its own.
@@ -231,10 +243,9 @@ namespace Opc.Ua.Client.ComplexTypes
                 .ConvertAll(r => ExpandedNodeId.ToNodeId(r.NodeId, NamespaceUris))
                 .Filter(n => n.NamespaceIndex != 0);
 
-            IDictionary<NodeId, byte[]> schemas = await ReadDictionariesAsync(
-                referenceExpandedNodeIds,
-                ct)
-                .ConfigureAwait(false);
+            IDictionary<NodeId, byte[]> schemas = MaxDictionaryTypes is int budget
+                ? await ReadBoundedDictionariesAsync(referenceExpandedNodeIds, budget, ct).ConfigureAwait(false)
+                : await ReadDictionariesAsync(referenceExpandedNodeIds, ct).ConfigureAwait(false);
 
             // read namespace property values
             var namespaces = new Dictionary<NodeId, string>();
@@ -311,7 +322,8 @@ namespace Opc.Ua.Client.ComplexTypes
                         }
                         DataTypeSystem[dictionaryId] = dictionaryToLoad;
                     }
-                    catch (Exception ex) when (ex is not UnstableTypeDiscoveryException)
+                    catch (Exception ex) when (ex is not (UnstableTypeDiscoveryException or OperationCanceledException)
+                        && MaxDictionaryTypes == null)
                     {
                         m_logger.DictionaryLoadErrorDictionaryDitionaryIdErrorMessage(
                             r.NodeId,
@@ -507,6 +519,11 @@ namespace Opc.Ua.Client.ComplexTypes
                     {
                         continue;
                     }
+                    if (MaxDictionaryTypes is int limit && reference.NodeId.NamespaceIndex != 0 &&
+                        result.Count >= limit)
+                    {
+                        throw DictionaryLimitExceeded();
+                    }
                     if (nestedSubTypes)
                     {
                         nextNodesToBrowse.Add(reference.NodeId);
@@ -683,6 +700,40 @@ namespace Opc.Ua.Client.ComplexTypes
                 name,
                 ct: ct).ConfigureAwait(false);
             return dictionaryToLoad;
+        }
+
+        private static ServiceResultException DictionaryLimitExceeded()
+        {
+            return new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,
+                "The legacy data type dictionaries exceed the type discovery limit.");
+        }
+
+        private async Task<IDictionary<NodeId, byte[]>> ReadBoundedDictionariesAsync(
+            ArrayOf<NodeId> ids, int remaining, CancellationToken ct)
+        {
+            // Imports need the complete set of schemas. Stop at the first excess declaration
+            // before retaining another schema or constructing the schema object graph.
+            var schemas = new Dictionary<NodeId, byte[]>();
+            for (int i = 0; i < ids.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                byte[] bytes = await ReadDictionaryAsync(ids[i], ct).ConfigureAwait(false);
+                int length = Array.IndexOf<byte>(bytes, 0);
+                using var stream = new MemoryStream(bytes, 0, length < 0 ? bytes.Length : length, writable: false);
+                using var reader = XmlReader.Create(stream, CoreUtils.DefaultXmlReaderSettings());
+                while (reader.Read())
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (reader.NodeType == XmlNodeType.Element && reader.Depth == 1 &&
+                        reader.LocalName is "StructuredType" or "EnumeratedType" or "OpaqueType" &&
+                        --remaining < 0)
+                    {
+                        throw DictionaryLimitExceeded();
+                    }
+                }
+                schemas.Add(ids[i], bytes);
+            }
+            return schemas;
         }
 
         /// <summary>
@@ -930,6 +981,10 @@ namespace Opc.Ua.Client.ComplexTypes
 #pragma warning restore IDE0008 // Use explicit type
 
             // read the value to get the names that are used in the dictionary
+            if (MaxDictionaryTypes is int limit && references.Count > limit)
+            {
+                throw DictionaryLimitExceeded();
+            }
             ArrayOf<DataValue> values = await GetValuesAsync(
                 references.ConvertAll(node => node.NodeId),
                 ct)

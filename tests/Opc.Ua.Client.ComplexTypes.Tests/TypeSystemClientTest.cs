@@ -148,7 +148,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                     : ClassicSubscriptionEngineFactory.Instance,
                 LazyComplexTypes = new LazyComplexTypeOptions { Delivery = delivery }
             };
-            using ISession client = await factory.CreateAsync(
+            await using ISession client = await factory.CreateAsync(
                 m_clientFixture.Config, Session.ConfiguredEndpoint, false, delivery.ToString(), 60_000,
                 new UserIdentity(), default, ct).ConfigureAwait(false);
             var first = new TaskCompletionSource<DataValue>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -212,7 +212,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                     }
                 }
             };
-            using ISession client = await factory.CreateAsync(
+            await using ISession client = await factory.CreateAsync(
                 m_clientFixture.Config, Session.ConfiguredEndpoint, false, delivery.ToString(), 60_000,
                 new UserIdentity(), default, ct).ConfigureAwait(false);
             var id = ExpandedNodeId.ToNodeId(TestData.VariableIds.Data_Static_Structure_ScalarStructure,
@@ -278,7 +278,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                     MaxBodiesPerDelivery = 1
                 }
             };
-            using ISession client = await factory.CreateAsync(
+            await using ISession client = await factory.CreateAsync(
                 m_clientFixture.Config, Session.ConfiguredEndpoint, false, "BatchedRead", 60_000,
                 new UserIdentity(), default, ct).ConfigureAwait(false);
             client.OperationLimits.MaxNodesPerRead = 1;

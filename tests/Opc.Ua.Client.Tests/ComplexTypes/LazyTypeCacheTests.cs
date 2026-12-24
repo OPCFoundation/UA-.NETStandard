@@ -416,7 +416,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             {
                 Release.TrySetResult(true);
                 await Cache.DisposeAsync().ConfigureAwait(false);
-                Owner.Dispose();
+                await Owner.DisposeAsync().ConfigureAwait(false);
             }
 
             public NodeId Id(uint number) => new(number,
