@@ -573,7 +573,10 @@ namespace Opc.Ua.SourceGeneration
                     protected ISessionClient Session { get; }
                     public NodeId ObjectId { get; }
                     protected ITelemetryContext Telemetry { get; }
-                    protected void EnsureTypedOutputsSupported() {}
+                    protected ISessionClient EnsureTypedOutputsSupported() => Session;
+                    protected ValueTask<ArrayOf<Variant>> CallMethodAsync(
+                        ISessionClient session, NodeId methodId, string methodNamespaceUri, string methodBrowseName,
+                        CancellationToken ct, params Variant[] args) => default;
                     protected ValueTask<ArrayOf<Variant>> CallMethodAsync(
                         NodeId methodId,
                         CancellationToken ct,
@@ -1397,7 +1400,10 @@ namespace Opc.Ua.SourceGeneration
                     protected ISessionClient Session { get; }
                     public NodeId ObjectId { get; }
                     protected ITelemetryContext Telemetry { get; }
-                    protected void EnsureTypedOutputsSupported() {}
+                    protected ISessionClient EnsureTypedOutputsSupported() => Session;
+                    protected System.Threading.Tasks.ValueTask<ArrayOf<Variant>> CallMethodAsync(
+                        ISessionClient session, NodeId methodId, string methodNamespaceUri, string methodBrowseName,
+                        System.Threading.CancellationToken ct, params Variant[] args) => default;
                     protected System.Threading.Tasks.ValueTask<ArrayOf<Variant>> CallMethodAsync(
                         NodeId methodId,
                         System.Threading.CancellationToken ct,

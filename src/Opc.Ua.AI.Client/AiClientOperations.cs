@@ -284,7 +284,7 @@ namespace Opc.Ua.AI.Client
             uint handle;
             try
             {
-                handle = await file.OpenAsync(writeEraseExisting, cancellationToken).ConfigureAwait(false);
+                handle = await file.OpenOwnedAsync(writeEraseExisting, cancellationToken).ConfigureAwait(false);
             }
             catch (ServiceResultException ex) when (ex.StatusCode == StatusCodes.BadNodeIdUnknown ||
                 ex.StatusCode == StatusCodes.BadMethodInvalid)
@@ -315,7 +315,23 @@ namespace Opc.Ua.AI.Client
             await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
         }
 
-        public async ValueTask WriteFileAsync(
+        private async ValueTask<(FileTypeClient Proxy, uint Handle, NodeId CloseId)> OpenInstanceFileAsync(
+            NodeId file, byte mode, CancellationToken ct)
+        {
+            NodeId open = await ResolveChildAsync(file, global::Opc.Ua.BrowseNames.Open, 0, ct)
+                .ConfigureAwait(false);
+            NodeId close = await ResolveChildAsync(file, global::Opc.Ua.BrowseNames.Close, 0, ct)
+                .ConfigureAwait(false);
+            if (open.IsNull || close.IsNull)
+            {
+                throw new ServiceResultException(StatusCodes.BadMethodInvalid);
+            }
+            var proxy = new FileTypeClient(Session, file, Telemetry);
+            uint handle = await proxy.OpenOwnedAsync(mode, ct, open, close).ConfigureAwait(false);
+            return (proxy, handle, close);
+        }
+
+        private async ValueTask WriteFileAsync(
             NodeId file,
             ByteString content,
             int chunkSize,
@@ -323,14 +339,8 @@ namespace Opc.Ua.AI.Client
         {
             ValidateChunkSize(chunkSize);
             const byte writeEraseExisting = 6;
-            ArrayOf<Variant> opened = await CallInNamespaceAsync(
-                file,
-                global::Opc.Ua.BrowseNames.Open,
-                0,
-                [Variant.From(writeEraseExisting)],
-                cancellationToken)
-                .ConfigureAwait(false);
-            uint handle = opened.Count > 0 && opened[0].TryGetValue(out uint value) ? value : 0;
+            (FileTypeClient proxy, uint handle, NodeId close) = await OpenInstanceFileAsync(
+                file, writeEraseExisting, cancellationToken).ConfigureAwait(false);
             try
             {
                 ReadOnlyMemory<byte> bytes = content.IsNull
@@ -350,15 +360,12 @@ namespace Opc.Ua.AI.Client
                         cancellationToken).ConfigureAwait(false);
                 }
             }
-            finally
+            catch
             {
-                await CallInNamespaceAsync(
-                    file,
-                    global::Opc.Ua.BrowseNames.Close,
-                    0,
-                    [Variant.From(handle)],
-                    CancellationToken.None).ConfigureAwait(false);
+                await proxy.CloseAfterFailureAsync(handle, close).ConfigureAwait(false);
+                throw;
             }
+            await CallResolvedAsync(file, close, [Variant.From(handle)], CancellationToken.None).ConfigureAwait(false);
         }
 
         public async ValueTask WriteFileAsync(
@@ -381,7 +388,7 @@ namespace Opc.Ua.AI.Client
             }
             ValidateChunkSize(chunkSize);
             const byte writeEraseExisting = 6;
-            uint handle = await file.OpenAsync(writeEraseExisting, cancellationToken)
+            uint handle = await file.OpenOwnedAsync(writeEraseExisting, cancellationToken)
                 .ConfigureAwait(false);
             byte[] buffer = new byte[chunkSize];
             try
@@ -429,14 +436,8 @@ namespace Opc.Ua.AI.Client
         {
             ValidateChunkSize(chunkSize);
             const byte readMode = 1;
-            ArrayOf<Variant> opened = await CallInNamespaceAsync(
-                file,
-                global::Opc.Ua.BrowseNames.Open,
-                0,
-                [Variant.From(readMode)],
-                cancellationToken)
-                .ConfigureAwait(false);
-            uint handle = opened.Count > 0 && opened[0].TryGetValue(out uint value) ? value : 0;
+            (FileTypeClient proxy, uint handle, NodeId close) = await OpenInstanceFileAsync(
+                file, readMode, cancellationToken).ConfigureAwait(false);
             using MemoryStream buffer = new();
             try
             {
@@ -464,16 +465,12 @@ namespace Opc.Ua.AI.Client
                     }
                 }
             }
-            finally
+            catch
             {
-                await CallInNamespaceAsync(
-                    file,
-                    global::Opc.Ua.BrowseNames.Close,
-                    0,
-                    [Variant.From(handle)],
-                    CancellationToken.None)
-                    .ConfigureAwait(false);
+                await proxy.CloseAfterFailureAsync(handle, close).ConfigureAwait(false);
+                throw;
             }
+            await CallResolvedAsync(file, close, [Variant.From(handle)], CancellationToken.None).ConfigureAwait(false);
             return ByteString.From(buffer.ToArray());
         }
 
@@ -497,7 +494,7 @@ namespace Opc.Ua.AI.Client
             }
             ValidateChunkSize(chunkSize);
             const byte readMode = 1;
-            uint handle = await file.OpenAsync(readMode, cancellationToken).ConfigureAwait(false);
+            uint handle = await file.OpenOwnedAsync(readMode, cancellationToken).ConfigureAwait(false);
             try
             {
                 while (true)
@@ -517,10 +514,12 @@ namespace Opc.Ua.AI.Client
                     }
                 }
             }
-            finally
+            catch
             {
-                await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
+                await file.CloseAfterFailureAsync(handle).ConfigureAwait(false);
+                throw;
             }
+            await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
         }
 
         public static string? ReadString(DataValue value)

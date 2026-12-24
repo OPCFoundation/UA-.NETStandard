@@ -577,6 +577,15 @@ namespace Opc.Ua.Client.Tests.WebApi
                 null, [51], false, CancellationToken.None).ConfigureAwait(false);
             Assert.That(result.Results[0].AvailableSequenceNumbers[0], Is.EqualTo(17));
             Assert.That(sends, Is.EqualTo(1));
+            CallResponse handles = await context.MethodServiceSet.CallAsync(
+                null, [new CallMethodRequest
+                {
+                    ObjectId = ObjectIds.Server,
+                    MethodId = MethodIds.Server_GetMonitoredItems
+                }],
+                CancellationToken.None).ConfigureAwait(false);
+            Assert.That(handles.Results.Count, Is.EqualTo(1));
+            Assert.That(sends, Is.EqualTo(2));
             await Assert.ThatAsync(async () => await session.TransferSubscriptionsAsync(null, [52], false,
                 CancellationToken.None).ConfigureAwait(false), Throws.TypeOf<ComplexTypeDeliveryException>());
         }
@@ -814,6 +823,7 @@ namespace Opc.Ua.Client.Tests.WebApi
         [TestCase(false, false)]
         [TestCase(true, false)]
         [TestCase(false, true)]
+        [TestCase(true, true)]
         public async Task FailedBrowseHeaderReleasesPointsFromEveryBatchAsync(bool failedRelease, bool emptyResults)
         {
             var points = new List<byte>();
@@ -828,7 +838,7 @@ namespace Opc.Ua.Client.Tests.WebApi
                     Assert.That(release.ReleaseContinuationPoints, Is.True);
                     Assert.That(release.ContinuationPoints.Count, Is.EqualTo(1));
                     points.Add(release.ContinuationPoints[0][0]);
-                    if (failedRelease)
+                    if (failedRelease && (!emptyResults || points.Count == 2))
                     {
                         var rejected = new BrowseNextResponse
                         {

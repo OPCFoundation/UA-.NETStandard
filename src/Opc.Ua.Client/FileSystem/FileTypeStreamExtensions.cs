@@ -38,17 +38,34 @@ namespace Opc.Ua.Client
         /// <summary>
         /// Closes an issued handle that the caller cannot receive after a local conversion failure.
         /// </summary>
-        internal static async ValueTask<uint> OpenOwnedAsync(this FileTypeClient file, byte mode, CancellationToken ct)
+        internal static async ValueTask<uint> OpenOwnedAsync(
+            this FileTypeClient file, byte mode, CancellationToken ct,
+            NodeId openId = default, NodeId closeId = default)
         {
             try
             {
-                return await file.OpenAsync(mode, ct).ConfigureAwait(false);
+                if (openId.IsNull)
+                {
+                    return await file.OpenAsync(mode, ct).ConfigureAwait(false);
+                }
+                CallMethodResult result = await file.CallWithResultAsync(openId, [Variant.From(mode)], ct)
+                    .ConfigureAwait(false);
+                if (StatusCode.IsBad(result.StatusCode))
+                {
+                    throw new ServiceResultException(result.StatusCode);
+                }
+                if (result.OutputArguments.Count != 1 || !result.OutputArguments[0].TryGetValue(out uint handle))
+                {
+                    throw new ServiceResultException(StatusCodes.BadDecodingError, "Open did not return a handle.");
+                }
+                return handle;
             }
             catch (ComplexTypeDeliveryException ex) when (ex.TryGetCallResult(out CallMethodResult? result))
             {
                 if (result.OutputArguments.Count == 1 && result.OutputArguments[0].TryGetValue(out uint handle))
                 {
-                    await CloseUndeliveredHandleAsync(file.Session, file.ObjectId, handle, ex).ConfigureAwait(false);
+                    await CloseUndeliveredHandleAsync(file.Session, file.ObjectId, handle, ex, closeId)
+                        .ConfigureAwait(false);
                 }
                 throw;
             }
@@ -58,14 +75,16 @@ namespace Opc.Ua.Client
         /// Attempts one Close on the original generation only, without masking the delivery exception.
         /// </summary>
         internal static async ValueTask CloseUndeliveredHandleAsync(
-            ISessionClient session, NodeId fileId, uint handle, ComplexTypeDeliveryException error)
+            ISessionClient session, NodeId fileId, uint handle, ComplexTypeDeliveryException error,
+            NodeId closeId = default)
         {
             try
             {
                 ISessionClient client = error.Origin?.GetOwner().GetCleanupClient() ?? session;
                 var file = new FileTypeClient(client, fileId, client.MessageContext.Telemetry);
+                ExpandedNodeId method = closeId.IsNull ? MethodIds.FileType_Close : closeId;
                 CallMethodResult result = await file.CallWithResultAsync(
-                    MethodIds.FileType_Close, [Variant.From(handle)], CancellationToken.None).ConfigureAwait(false);
+                    method, [Variant.From(handle)], CancellationToken.None).ConfigureAwait(false);
                 error.CleanupResult = new ServiceResult(result.StatusCode);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -271,7 +290,15 @@ namespace Opc.Ua.Client
         /// Releases a handle after a failed transfer, logging cleanup errors without masking the primary failure.
         /// </summary>
         /// <exception cref="ArgumentNullException"></exception>
-        public static async ValueTask CloseAfterFailureAsync(this FileTypeClient file, uint handle)
+        public static ValueTask CloseAfterFailureAsync(this FileTypeClient file, uint handle)
+        {
+            return file.CloseAfterFailureAsync(handle, default);
+        }
+
+        /// <summary>
+        /// Releases the handle through a resolved instance method when the server rejected the declaration.
+        /// </summary>
+        internal static async ValueTask CloseAfterFailureAsync(this FileTypeClient file, uint handle, NodeId closeId)
         {
             if (file is null)
             {
@@ -279,7 +306,19 @@ namespace Opc.Ua.Client
             }
             try
             {
-                await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
+                if (closeId.IsNull)
+                {
+                    await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
+                }
+                else
+                {
+                    CallMethodResult result = await file.CallWithResultAsync(
+                        closeId, [Variant.From(handle)], CancellationToken.None).ConfigureAwait(false);
+                    if (StatusCode.IsBad(result.StatusCode))
+                    {
+                        throw new ServiceResultException(result.StatusCode);
+                    }
+                }
             }
             catch (Exception exception) when (exception is not OutOfMemoryException)
             {

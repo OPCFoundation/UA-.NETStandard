@@ -14,13 +14,13 @@ namespace Opc.Ua
     public interface IApplicationValueDelivery
     {
         /// <summary>
-        /// Gets whether the caller must explicitly resolve encoded application values.
+        /// Gets the session to use for a method with typed structure outputs, or null
+        /// if the caller must explicitly resolve encoded application values.
         /// </summary>
         /// <value>
-        /// <see langword="true"/> if generated methods that cannot return raw structures must reject the call
-        /// before sending it; otherwise, <see langword="false"/>.
+        /// A non-owning reference. A facade returns its current target rather than itself.
         /// </value>
-        bool RequiresExplicitResolution { get; }
+        ISessionClient? TypedOutputSession { get; }
     }
 
     /// <summary>
@@ -83,13 +83,14 @@ namespace Opc.Ua
         /// Rejects a method with typed structure outputs before it can have server-side effects
         /// when the session only delivers encoded application values.
         /// </summary>
-        protected void EnsureTypedOutputsSupported()
+        protected ISessionClient EnsureTypedOutputsSupported()
         {
-            if (Session is IApplicationValueDelivery { RequiresExplicitResolution: true })
+            if (Session is not IApplicationValueDelivery delivery)
             {
-                throw new ServiceResultException(StatusCodes.BadNotSupported,
-                    "Use CallAsync and resolve the returned ExtensionObjects explicitly.");
+                return Session;
             }
+            return delivery.TypedOutputSession ?? throw new ServiceResultException(StatusCodes.BadNotSupported,
+                "Use CallAsync and resolve the returned ExtensionObjects explicitly.");
         }
 
         /// <summary>
@@ -109,7 +110,7 @@ namespace Opc.Ua
             CancellationToken ct,
             params Variant[] args)
         {
-            CallResponse response = await CallOnceAsync(methodId, ct, args)
+            CallResponse response = await CallOnceAsync(Session, methodId, ct, args)
                 .ConfigureAwait(false);
             return ThrowOrGetOutputArguments(response);
         }
@@ -147,7 +148,21 @@ namespace Opc.Ua
         /// <exception cref="ServiceResultException">
         /// Thrown if the call fails or returns a Bad status.
         /// </exception>
+        protected ValueTask<ArrayOf<Variant>> CallMethodAsync(
+            NodeId methodId,
+            string methodNamespaceUri,
+            string methodBrowseName,
+            CancellationToken ct,
+            params Variant[] args)
+        {
+            return CallMethodAsync(Session, methodId, methodNamespaceUri, methodBrowseName, ct, args);
+        }
+
+        /// <summary>
+        /// Calls a method on the session selected by typed output preflight.
+        /// </summary>
         protected async ValueTask<ArrayOf<Variant>> CallMethodAsync(
+            ISessionClient session,
             NodeId methodId,
             string methodNamespaceUri,
             string methodBrowseName,
@@ -155,7 +170,7 @@ namespace Opc.Ua
             params Variant[] args)
         {
             (_, ArrayOf<Variant> outputArguments) = await CallMethodWithStatusAsync(
-                methodId, methodNamespaceUri, methodBrowseName, ct, args).ConfigureAwait(false);
+                session, methodId, methodNamespaceUri, methodBrowseName, ct, args).ConfigureAwait(false);
             return outputArguments;
         }
 
@@ -175,25 +190,43 @@ namespace Opc.Ua
         /// <exception cref="ServiceResultException">
         /// The service or operation returned a Bad status.
         /// </exception>
-        protected async ValueTask<(StatusCode CallStatus, ArrayOf<Variant> OutputArguments)> CallMethodWithStatusAsync(
+        protected ValueTask<(StatusCode CallStatus, ArrayOf<Variant> OutputArguments)> CallMethodWithStatusAsync(
             NodeId methodId,
             string methodNamespaceUri,
             string methodBrowseName,
             CancellationToken ct,
             params Variant[] args)
         {
+            return CallMethodWithStatusAsync(Session, methodId, methodNamespaceUri, methodBrowseName, ct, args);
+        }
+
+        /// <summary>
+        /// Keeps the checked session for both the declaration call and any instance-method fallback.
+        /// </summary>
+        protected async ValueTask<(StatusCode CallStatus, ArrayOf<Variant> OutputArguments)> CallMethodWithStatusAsync(
+            ISessionClient session,
+            NodeId methodId,
+            string methodNamespaceUri,
+            string methodBrowseName,
+            CancellationToken ct,
+            params Variant[] args)
+        {
+            if (session == null)
+            {
+                throw new ArgumentNullException(nameof(session));
+            }
             // Reuse a previously resolved instance MethodId if we already
             // had to fall back for this method against a non-conformant
             // server; otherwise start with the type-declaration MethodId.
-            bool usedTypeMethodId = !m_instanceMethodIdCache.TryGetValue(
-                methodId,
-                out NodeId callMethodId);
+            bool useCache = ReferenceEquals(session, Session);
+            NodeId callMethodId = default;
+            bool usedTypeMethodId = !useCache || !m_instanceMethodIdCache.TryGetValue(methodId, out callMethodId);
             if (usedTypeMethodId)
             {
                 callMethodId = methodId;
             }
 
-            CallResponse response = await CallOnceAsync(callMethodId, ct, args)
+            CallResponse response = await CallOnceAsync(session, callMethodId, ct, args)
                 .ConfigureAwait(false);
 
             // Interoperability fallback: a conformant server accepts the
@@ -204,14 +237,18 @@ namespace Opc.Ua
                 response.Results[0].StatusCode == StatusCodes.BadMethodInvalid)
             {
                 NodeId instanceMethodId = await ResolveChildNodeIdAsync(
+                    session,
                     methodNamespaceUri,
                     methodBrowseName,
                     ct).ConfigureAwait(false);
 
                 if (!instanceMethodId.IsNull && !instanceMethodId.Equals(methodId))
                 {
-                    m_instanceMethodIdCache[methodId] = instanceMethodId;
-                    response = await CallOnceAsync(instanceMethodId, ct, args)
+                    if (useCache)
+                    {
+                        m_instanceMethodIdCache[methodId] = instanceMethodId;
+                    }
+                    response = await CallOnceAsync(session, instanceMethodId, ct, args)
                         .ConfigureAwait(false);
                 }
             }
@@ -235,13 +272,19 @@ namespace Opc.Ua
         /// <param name="browseName">The unqualified child browse
         /// name.</param>
         /// <param name="ct">Cancellation token.</param>
-        protected async ValueTask<NodeId> ResolveChildNodeIdAsync(
+        protected ValueTask<NodeId> ResolveChildNodeIdAsync(
             string namespaceUri,
             string browseName,
             CancellationToken ct = default)
         {
+            return ResolveChildNodeIdAsync(Session, namespaceUri, browseName, ct);
+        }
+
+        private async ValueTask<NodeId> ResolveChildNodeIdAsync(
+            ISessionClient session, string namespaceUri, string browseName, CancellationToken ct)
+        {
             ct.ThrowIfCancellationRequested();
-            int nsIdx = Session.MessageContext.NamespaceUris.GetIndex(namespaceUri);
+            int nsIdx = session.MessageContext.NamespaceUris.GetIndex(namespaceUri);
             if (nsIdx < 0)
             {
                 return NodeId.Null;
@@ -268,7 +311,7 @@ namespace Opc.Ua
             ]);
 
             TranslateBrowsePathsToNodeIdsResponse response =
-                await Session.TranslateBrowsePathsToNodeIdsAsync(null, paths, ct)
+                await session.TranslateBrowsePathsToNodeIdsAsync(null, paths, ct)
                     .ConfigureAwait(false);
             ClientBase.ValidateResponse(response.Results, paths);
             ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, paths);
@@ -294,7 +337,7 @@ namespace Opc.Ua
             }
             return ExpandedNodeId.ToNodeId(
                 result.Targets[0].TargetId,
-                Session.MessageContext.NamespaceUris);
+                session.MessageContext.NamespaceUris);
         }
 
         /// <summary>
@@ -302,10 +345,12 @@ namespace Opc.Ua
         /// the validated response without throwing on a Bad operation
         /// status, so callers can inspect the status and optionally retry.
         /// </summary>
+        /// <param name="session">The session selected for this method invocation.</param>
         /// <param name="methodId">The NodeId of the method to invoke.</param>
         /// <param name="ct">Cancellation token for the request.</param>
         /// <param name="args">The boxed input arguments.</param>
         private async ValueTask<CallResponse> CallOnceAsync(
+            ISessionClient session,
             NodeId methodId,
             CancellationToken ct,
             params Variant[] args)
@@ -319,7 +364,11 @@ namespace Opc.Ua
 
             ArrayOf<CallMethodRequest> requests = [request];
 
-            CallResponse response = await Session.CallAsync(
+            if (!ReferenceEquals(session, Session) && !ReferenceEquals(session, EnsureTypedOutputsSupported()))
+            {
+                throw new ServiceResultException(StatusCodes.BadInvalidState, "The selected session has changed.");
+            }
+            CallResponse response = await session.CallAsync(
                 null,
                 requests,
                 ct).ConfigureAwait(false);

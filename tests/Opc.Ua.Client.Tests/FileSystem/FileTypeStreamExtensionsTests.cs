@@ -61,6 +61,38 @@ namespace Opc.Ua.Client.Tests.FileSystem
             m_file = new FileTypeClient(m_session.Object, new NodeId("bounded-file", 2), telemetry.Object);
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task OpenFailureClosesUndeliveredHandleWithMatchingMethodAsync(bool instance)
+        {
+            NodeId open = instance ? new NodeId(410u) : MethodIds.FileType_Open;
+            NodeId close = instance ? new NodeId(420u) : MethodIds.FileType_Close;
+            var failure = new ComplexTypeDeliveryException(
+                new CallResponse
+                {
+                    Results = [new CallMethodResult
+                    {
+                        StatusCode = StatusCodes.Good,
+                        OutputArguments = [Variant.From(kHandle)]
+                    }]
+                }, ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadNodeIdUnknown));
+            m_beforeCall = (request, _) =>
+            {
+                if (request.MethodId == open)
+                {
+                    throw failure;
+                }
+            };
+            ComplexTypeDeliveryException? thrown = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                async () => await m_file.OpenOwnedAsync(6, CancellationToken.None,
+                    instance ? open : default, instance ? close : default).ConfigureAwait(false)).ConfigureAwait(false);
+            Assert.That(thrown, Is.SameAs(failure));
+            Assert.That(m_calls, Has.Count.EqualTo(2));
+            Assert.That(m_calls[1].Request.MethodId, Is.EqualTo(close));
+            Assert.That(m_calls[1].Request.InputArguments[0], Is.EqualTo(Variant.From(kHandle)));
+            Assert.That(failure.CleanupResult!.StatusCode, Is.EqualTo(StatusCodes.Good));
+        }
+
         [Test]
         public async Task UploadFromAsyncContinuesShortNonSeekableReadsAndCommitsExactLimitAsync()
         {

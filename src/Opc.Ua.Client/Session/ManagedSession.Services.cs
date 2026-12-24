@@ -17,8 +17,8 @@ namespace Opc.Ua.Client
     public partial class ManagedSession : IApplicationValueDelivery
     {
         /// <inheritdoc/>
-        bool IApplicationValueDelivery.RequiresExplicitResolution =>
-            m_lazyComplexTypes?.Delivery == ComplexTypeDelivery.Explicit;
+        ISessionClient? IApplicationValueDelivery.TypedOutputSession =>
+            m_lazyComplexTypes?.Delivery == ComplexTypeDelivery.Explicit ? null : this;
 
         /// <inheritdoc/>
         public ValueTask<ReadResponse> ReadAsync(

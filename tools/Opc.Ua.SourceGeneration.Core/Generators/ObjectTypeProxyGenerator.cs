@@ -726,17 +726,17 @@ namespace Opc.Ua.SourceGeneration
                 }
             }
 
-            foreach (Parameter output in outputs)
+            bool typed = Array.Exists(outputs, output =>
+                output.DataTypeNode!.BasicDataType == BasicDataType.UserDefined &&
+                output.DataTypeNode.GetMethodArgumentTypeAsCode(
+                    output.ValueRank, targetNamespace, namespaces, output.IsOptional) != "global::Opc.Ua.Variant");
+            if (typed)
             {
-                if (output.DataTypeNode!.BasicDataType == BasicDataType.UserDefined &&
-                    output.DataTypeNode.GetMethodArgumentTypeAsCode(
-                        output.ValueRank, targetNamespace, namespaces, output.IsOptional) != "global::Opc.Ua.Variant")
-                {
-                    context.Out.WriteLine("#if !OPCUA_OMIT_APPLICATION_VALUE_VISITORS");
-                    context.Out.WriteLine("    base.EnsureTypedOutputsSupported();");
-                    context.Out.WriteLine("#endif");
-                    break;
-                }
+                context.Out.WriteLine("#if !OPCUA_OMIT_APPLICATION_VALUE_VISITORS");
+                context.Out.WriteLine("    var _typedSession = base.EnsureTypedOutputsSupported();");
+                context.Out.WriteLine("#else");
+                context.Out.WriteLine("    var _typedSession = base.Session;");
+                context.Out.WriteLine("#endif");
             }
 
             // Invoke the inherited CallMethodAsync helper with boxed inputs.
@@ -755,9 +755,15 @@ namespace Opc.Ua.SourceGeneration
                 context.Out.WriteLine(
                     "    _ = await CallMethodAsync(");
             }
+            if (typed)
+            {
+                context.Out.WriteLine("#if !OPCUA_OMIT_APPLICATION_VALUE_VISITORS");
+                context.Out.WriteLine("        _typedSession,");
+                context.Out.WriteLine("#endif");
+            }
             context.Out.WriteLine(
-                "        global::Opc.Ua.ExpandedNodeId.ToNodeId({0}, Session.MessageContext.NamespaceUris),",
-                methodIdConstant);
+                "        global::Opc.Ua.ExpandedNodeId.ToNodeId({0}, {1}.MessageContext.NamespaceUris),",
+                methodIdConstant, typed ? "_typedSession" : "Session");
             context.Out.WriteLine("        \"{0}\",", methodBrowseNamespaceLiteral);
             context.Out.WriteLine("        \"{0}\",", methodBrowseNameLiteral);
             context.Out.Write("        ct");
@@ -962,7 +968,7 @@ namespace Opc.Ua.SourceGeneration
                     context.Out.WriteLine("    }");
                     context.Out.WriteLine(
                         "    else if (!_outputArguments[{0}].TryGetValue(" +
-                        "out {1}, base.Session.MessageContext))",
+                        "out {1}, _typedSession.MessageContext))",
                         index,
                         localName);
                     EmitConversionFailure(context, methodName, parameter.Name);
@@ -1148,6 +1154,7 @@ namespace Opc.Ua.SourceGeneration
             "objectId",
             "outputArguments",
             "_outputArguments",
+            "_typedSession",
             "results",
             "serviceResult",
             "ServiceResult");

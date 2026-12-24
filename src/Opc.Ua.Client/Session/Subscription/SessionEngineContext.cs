@@ -125,7 +125,7 @@ namespace Opc.Ua.Client
 
             /// <inheritdoc/>
             public IMethodServiceSetClientMethods MethodServiceSet
-                => m_session;
+                => m_session.ControlServices;
 
             /// <inheritdoc/>
             public bool RequiresMaterializedNotifications => m_session.RequiresMaterializedNotifications;

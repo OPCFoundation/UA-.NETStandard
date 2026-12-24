@@ -13,7 +13,7 @@ namespace Opc.Ua
     public partial class SessionClient : IApplicationValueDelivery
     {
         /// <inheritdoc/>
-        bool IApplicationValueDelivery.RequiresExplicitResolution => RequiresExplicitResolution;
+        ISessionClient? IApplicationValueDelivery.TypedOutputSession => RequiresExplicitResolution ? null : this;
 
         /// <summary>
         /// Carries the typed helper restriction into generation-bound clients.

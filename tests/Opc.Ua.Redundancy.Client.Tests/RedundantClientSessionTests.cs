@@ -43,7 +43,7 @@ namespace Opc.Ua.Client.Redundancy.Tests
         public async Task TypedProxyGuardFollowsTheActiveLeaderAsync()
         {
             var leader = new Mock<ISession>();
-            leader.As<IApplicationValueDelivery>().SetupGet(s => s.RequiresExplicitResolution).Returns(true);
+            leader.As<IApplicationValueDelivery>().SetupGet(s => s.TypedOutputSession).Returns((ISessionClient?)null);
             ISession current = leader.Object;
             using var store = new InMemorySharedKeyValueStore();
             var coordinator = new ClientReplicaCoordinator(
@@ -58,12 +58,64 @@ namespace Opc.Ua.Client.Redundancy.Tests
             Assert.That(proxy.CheckOutputs, Throws.Nothing);
         }
 
+        [Test]
+        public async Task TypedFallbackCannotSwitchToExplicitLeaderAsync()
+        {
+            var first = new Mock<ISession>();
+            var second = new Mock<ISession>();
+            second.As<IApplicationValueDelivery>().SetupGet(s => s.TypedOutputSession).Returns((ISessionClient?)null);
+            ISession current = first.Object;
+            using var store = new InMemorySharedKeyValueStore();
+            var coordinator = new ClientReplicaCoordinator(
+                new ClientReplicaOptions { CreateSessionAsync = _ => default },
+                new StaticLeaderElection(true), store, NullRecordProtector.Instance, m_telemetry);
+            await using var facade = new RedundantClientSession(coordinator, () => current);
+            first.SetupGet(s => s.MessageContext).Returns(ServiceMessageContext.Create(m_telemetry));
+            first.Setup(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new CallResponse
+                {
+                    Results = [new CallMethodResult { StatusCode = StatusCodes.BadMethodInvalid }]
+                });
+            first.Setup(s => s.TranslateBrowsePathsToNodeIdsAsync(
+                null, It.IsAny<ArrayOf<BrowsePath>>(), It.IsAny<CancellationToken>()))
+                .Callback(() =>
+                {
+                    current = second.Object;
+                    facade.RefreshActiveSessionForTesting();
+                })
+                .ReturnsAsync(new TranslateBrowsePathsToNodeIdsResponse
+                {
+                    Results = [new BrowsePathResult
+                    {
+                        Targets = [new BrowsePathTarget
+                        {
+                            TargetId = new NodeId(12345),
+                            RemainingPathIndex = uint.MaxValue
+                        }]
+                    }]
+                });
+            var proxy = new TypedProxy(facade, m_telemetry);
+            await Assert.ThatAsync(async () => await proxy.InvokeAsync().ConfigureAwait(false),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported));
+            first.Verify(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(),
+                It.IsAny<CancellationToken>()), Times.Once);
+            second.Verify(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(),
+                It.IsAny<CancellationToken>()), Times.Never);
+        }
+
         private sealed class TypedProxy(ISession session, ITelemetryContext telemetry)
             : ObjectTypeClient(session, ObjectIds.Server, telemetry)
         {
             public void CheckOutputs()
             {
                 EnsureTypedOutputsSupported();
+            }
+
+            public ValueTask<ArrayOf<Variant>> InvokeAsync()
+            {
+                return CallMethodAsync(EnsureTypedOutputsSupported(), new NodeId(1234), Namespaces.OpcUa,
+                    "ReadStructure", CancellationToken.None);
             }
         }
 

@@ -478,7 +478,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                     Is.LessThan(content.IndexOf("await CallMethodAsync(", StringComparison.Ordinal)));
                 Assert.That(
                     content,
-                    Does.Contain("TryGetValue(out _payload, base.Session.MessageContext)"));
+                    Does.Contain("TryGetValue(out _payload, _typedSession.MessageContext)"));
 
                 // A Server may leave an unused output argument unset, which arrives as a Null
                 // Variant. Strict decoding of that would surface a refusal as a thrown fault,

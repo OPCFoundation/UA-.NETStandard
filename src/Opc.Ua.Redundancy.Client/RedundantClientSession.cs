@@ -51,8 +51,14 @@ namespace Opc.Ua.Redundancy.Client
         public ISession? Current => GetCurrentSession();
 
         /// <inheritdoc/>
-        bool IApplicationValueDelivery.RequiresExplicitResolution =>
-            RequireCurrentSession() is IApplicationValueDelivery { RequiresExplicitResolution: true };
+        ISessionClient? IApplicationValueDelivery.TypedOutputSession
+        {
+            get
+            {
+                ISession leader = RequireCurrentSession();
+                return leader is IApplicationValueDelivery delivery ? delivery.TypedOutputSession : leader;
+            }
+        }
 
         /// <inheritdoc/>
         public ISessionFactory SessionFactory => RequireCurrentSession().SessionFactory;

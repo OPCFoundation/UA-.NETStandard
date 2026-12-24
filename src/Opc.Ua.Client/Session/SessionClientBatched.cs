@@ -186,6 +186,7 @@ namespace Opc.Ua
                     out List<string> stringTable,
                     continuationPoints.Count,
                     operationLimit);
+                int emptyReleaseCount = 0;
                 try
                 {
                     foreach (ArrayOf<ByteString> continuationPointsBatch in continuationPoints.Batch((int)operationLimit))
@@ -204,11 +205,25 @@ namespace Opc.Ua
                         // instead return a status per point, which callers still need to see.
                         if (releaseContinuationPoints && batchResults.Count == 0 && batchDiagnosticInfos.Count == 0)
                         {
-                            continue;
+                            if (results.Count == 0)
+                            {
+                                emptyReleaseCount += continuationPointsBatch.Count;
+                                continue;
+                            }
+                            batchResults = continuationPointsBatch.ConvertAll(static _ => new BrowseResult());
                         }
                         ValidateResponse(batchResults, continuationPointsBatch);
                         ValidateDiagnosticInfos(batchDiagnosticInfos, continuationPointsBatch);
 
+                        // Keep an all-empty release empty; only mixed replies need positional padding.
+                        if (emptyReleaseCount != 0)
+                        {
+                            for (int i = 0; i < emptyReleaseCount; i++)
+                            {
+                                results.Add(new BrowseResult());
+                            }
+                            emptyReleaseCount = 0;
+                        }
                         AddResponses(
                             ref results,
                             ref diagnosticInfos,
