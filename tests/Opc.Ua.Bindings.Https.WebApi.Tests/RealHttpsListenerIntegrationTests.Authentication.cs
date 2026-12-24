@@ -747,11 +747,13 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
         [TestCase("challenge")]
         [TestCase("forbid")]
         [TestCase("handler")]
+        [TestCase("custom-handler")]
         [TestCase("default")]
         public async Task EarlierHeaderAuthenticationCannotSupplyWssPolicyItemsAsync(string mode)
         {
             bool captureRefused = false;
-            bool explicitCapture = mode is "direct" or "challenge" or "forbid" or "handler";
+            bool explicitCapture = mode is not ("middleware" or "default");
+            string header = CreateJwt(s_jwtSigningKey, subject: "header");
             await using AuthListener listener = await OpenAuthListenerAsync(
                 "bearer",
                 configureListenerServices: services =>
@@ -759,6 +761,11 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                     if (mode != "default")
                     {
                         services.AddSingleton<IStartupFilter>(new AuthenticateHeaderFirst(mode));
+                    }
+                    if (mode == "custom-handler")
+                    {
+                        services.AddAuthentication().AddScheme<SameTokenPolicyOptions, SameTokenPolicyHandler>(
+                            mode, options => options.Token = header);
                     }
                     services.AddAuthorizationBuilder().SetDefaultPolicy(new AuthorizationPolicyBuilder()
                         .RequireAssertion(auth => auth.Resource is HttpContext request &&
@@ -803,10 +810,11 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
 
             using ClientWebSocket socket = await listener.ConnectWebSocketAsync(
                 Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + CreateJwt(s_jwtSigningKey, subject: "member"),
-                new AuthenticationHeaderValue("Bearer", CreateJwt(s_jwtSigningKey, subject: "header")))
+                new AuthenticationHeaderValue("Bearer", header))
                 .ConfigureAwait(false);
             Assert.That(socket.HttpStatusCode, Is.EqualTo(HttpStatusCode.SwitchingProtocols));
             Assert.That(captureRefused, Is.EqualTo(explicitCapture));
+            Assert.That(socket.HttpResponseHeaders!.ContainsKey("X-Header-Grant"), Is.False);
         }
 
         private sealed class AuthenticateHeaderFirst(string mode) : IStartupFilter
@@ -831,9 +839,11 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                                 request.Response.StatusCode = (int)HttpStatusCode.OK;
                                 break;
                             case "handler":
+                            case "custom-handler":
                                 IAuthenticationHandler? handler = await request.RequestServices
                                     .GetRequiredService<IAuthenticationHandlerProvider>()
-                                    .GetHandlerAsync(request, WebApiAuthSchemes.Bearer).ConfigureAwait(false);
+                                    .GetHandlerAsync(request, mode == "handler" ? WebApiAuthSchemes.Bearer : mode)
+                                    .ConfigureAwait(false);
                                 await handler!.AuthenticateAsync().ConfigureAwait(false);
                                 break;
                             default:
@@ -2166,6 +2176,11 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                     return Task.FromResult(AuthenticateResult.NoResult());
                 }
 
+                if (Scheme.Name == "custom-handler")
+                {
+                    Context.Items["header-grant"] = true;
+                    Response.Headers["X-Header-Grant"] = "header";
+                }
                 var principal = new ClaimsPrincipal(
                     new ClaimsIdentity([new Claim(ClaimTypes.Name, "policy-user")], Scheme.Name));
                 var properties = new AuthenticationProperties { ExpiresUtc = DateTimeOffset.UtcNow.AddDays(1) };

@@ -1644,8 +1644,9 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             ExecutionContext.Run(captured!, _ => Assert.That(framework.HttpContext, Is.Null), null);
         }
 
-        [Test]
-        public async Task NestedAuthenticationHidesUnverifiedSuccessOnFirstAndCachedQueriesAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task NestedAuthenticationHidesUnverifiedSuccessOnFirstAndCachedQueriesAsync(bool direct)
         {
             const string other = "OtherCredential";
             var results = new List<AuthenticateResult>();
@@ -1653,15 +1654,34 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             {
                 OnTokenValidated = async context =>
                 {
-                    results.Add(await context.HttpContext.AuthenticateAsync(other).ConfigureAwait(false));
-                    results.Add(await context.HttpContext.AuthenticateAsync(other).ConfigureAwait(false));
+                    if (direct)
+                    {
+                        IAuthenticationHandler? handler = await context.HttpContext.RequestServices
+                            .GetRequiredService<IAuthenticationHandlerProvider>()
+                            .GetHandlerAsync(context.HttpContext, other).ConfigureAwait(false);
+                        results.Add(await handler!.AuthenticateAsync().ConfigureAwait(false));
+                        results.Add(await handler.AuthenticateAsync().ConfigureAwait(false));
+                    }
+                    else
+                    {
+                        results.Add(await context.HttpContext.AuthenticateAsync(other).ConfigureAwait(false));
+                        results.Add(await context.HttpContext.AuthenticateAsync(other).ConfigureAwait(false));
+                    }
                 }
             };
             using ServiceProvider root = BuildServiceProviderWithBearerAuth(
                 events,
                 configureServices: services =>
                     services.AddAuthentication().AddScheme<ReportedTokenOptions, ReportingBearerHandler>(
-                        other, options => options.ReportedToken = "unrelated"));
+                        other, options =>
+                        {
+                            options.ReportedToken = "unrelated";
+                            options.UpdateItems = request =>
+                            {
+                                request.Items["grant"] = true;
+                                request.Response.Headers["X-Other"] = "unverified";
+                            };
+                        }));
             using IServiceScope scope = root.CreateScope();
             string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
             HttpContext request = CreateContext(scope.ServiceProvider, token);
@@ -1670,6 +1690,9 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 .ValidateWssBearerTokenAsync(request, token).ConfigureAwait(false);
 
             Assert.That(accepted, Is.True);
+            await request.Features.Get<ValidatedWssBearerToken>()!.PublishHeadersAsync!().ConfigureAwait(false);
+            Assert.That(request.Response.Headers.ContainsKey("X-Other"), Is.False);
+            Assert.That(request.Items.ContainsKey("grant"), Is.False);
             Assert.That(results, Has.Count.EqualTo(2));
             Assert.That(results.Select(result => result.None), Is.All.True);
             Assert.That(results.Select(result => result.Principal), Is.All.Null);
@@ -1705,22 +1728,31 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             Assert.That(order, Is.EqualTo(new List<string> { "outer:after", "inner:during", "outer:before" }));
         }
 
-        [TestCase("member", true)]
-        [TestCase("guest", false)]
-        [TestCase("unmapped", false)]
-        [TestCase("cloned", true)]
-        [TestCase("changed-clone", false)]
+        [TestCase("member", true, false)]
+        [TestCase("guest", false, false)]
+        [TestCase("unmapped", false, false)]
+        [TestCase("cloned", true, false)]
+        [TestCase("changed-clone", false, false)]
+        [TestCase("member", true, true)]
+        [TestCase("unmapped", false, true)]
+        [TestCase("cloned", true, true)]
+        [TestCase("changed-clone", false, true)]
         public async Task ValidateWssBearerTokenAsyncHonorsConfiguredPolicyAuthenticationAsync(
             string subject,
-            bool accepted)
+            bool accepted,
+            bool explicitScheme)
         {
             using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
                 configureServices: services =>
                 {
                     services.AddScoped<IPolicyEvaluator, HostPolicyEvaluator>();
                     services.AddKeyedSingleton("wss-policy", "approved");
-                    services.AddAuthorizationBuilder().SetDefaultPolicy(new AuthorizationPolicyBuilder()
-                        .RequireClaim("host-policy", "approved").Build());
+                    var policy = new AuthorizationPolicyBuilder().RequireClaim("host-policy", "approved");
+                    if (explicitScheme)
+                    {
+                        policy.AddAuthenticationSchemes(WebApiAuthSchemes.Bearer);
+                    }
+                    services.AddAuthorizationBuilder().SetDefaultPolicy(policy.Build());
                 });
             using IServiceScope requestScope = rootProvider.CreateScope();
             string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, subject);
@@ -1731,6 +1763,12 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
 
             Assert.That(ok, Is.EqualTo(accepted));
             Assert.That(context.User.HasClaim("host-policy", "approved"), Is.EqualTo(accepted));
+            if (accepted)
+            {
+                AuthenticateResult scheme = await context.AuthenticateAsync(WebApiAuthSchemes.Bearer)
+                    .ConfigureAwait(false);
+                Assert.That(scheme.Principal!.HasClaim("host-policy", "approved"), Is.False);
+            }
         }
 
         [Test]

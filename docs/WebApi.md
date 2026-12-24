@@ -243,7 +243,10 @@ authentication queries return the authorized principal. Explicit scheme
 queries, including direct `IAuthenticationHandlerProvider` lookups, return
 only that scheme's verified ticket, including forwarding targets on the
 accepted path. A successful named policy scheme does not make a rejected
-Bearer scheme succeed. Each query gets independent ticket parameters.
+Bearer scheme succeed. Direct handler calls during validation follow the
+same isolation rules as `AuthenticateAsync`. Policy evaluators may enrich
+the verified identities they receive without changing stored scheme tickets.
+Each query gets independent ticket parameters.
 Use immutable scalar values, `List<string>`, `string[]`, `byte[]` or
 `StringValues` for parameters. The listener rejects other parameter
 types rather than sharing mutable objects across authentication paths.
