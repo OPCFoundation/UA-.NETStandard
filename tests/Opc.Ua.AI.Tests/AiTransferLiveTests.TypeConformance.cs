@@ -3,15 +3,14 @@
 
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Xml.Linq;
 using NUnit.Framework;
 using Opc.Ua.Client;
+using Opc.Ua.XRegistry;
 using Ua = Opc.Ua;
 
 namespace Opc.Ua.AI.Tests
@@ -19,28 +18,16 @@ namespace Opc.Ua.AI.Tests
     public sealed partial class AiTransferLiveTests
     {
         /// <summary>
-        /// CTT-AiModelManagement-01: checks native ObjectType ancestry and abstractness in the staged model.
+        /// CTT-AiModelManagement-01: checks native ObjectType ancestry and abstractness against the RC NodeSets.
         /// </summary>
         [Test]
         [Category("Integration")]
-        public async Task StagedAiObjectTypesMatchFrozenHierarchyAsync()
+        public async Task AiObjectTypesMatchCheckedInRcHierarchyAsync()
         {
-            if (TestContext.Parameters["PhysicalAiC1ExactModel"] != "true")
-            {
-                Assert.Ignore("Requires the staged C1 model and its independently derived type oracle.");
-            }
-
-            string? oraclePath = Environment.GetEnvironmentVariable("OPCUA_PHYSICAL_AI_TYPES_ORACLE");
-            Assert.That(oraclePath, Is.Not.Null.And.Not.Empty, "The staged run requires the frozen type oracle.");
-            byte[] oracle = File.ReadAllBytes(oraclePath!);
-            const string oracleHash = "AFF50D61A0FBB44E08132F2459A649B893F67674D1B01183F57479F88036985E";
-            Assert.That(CoreUtils.ToHexString(SHA256.HashData(oracle)), Is.EqualTo(oracleHash).IgnoreCase);
-            string[] rows = Encoding.UTF8.GetString(oracle).Split(['\n'], StringSplitOptions.RemoveEmptyEntries);
-            await WithReadOnlyAiSessionAsync((session, ct) => VerifyStagedAiTypesAsync(session, rows, ct))
-                .ConfigureAwait(false);
+            await WithReadOnlyAiSessionAsync(VerifyRcAiTypesAsync).ConfigureAwait(false);
         }
 
-        private static async Task VerifyStagedAiTypesAsync(ISession session, string[] rows, CancellationToken ct)
+        private static async Task VerifyRcAiTypesAsync(ISession session, CancellationToken ct)
         {
             const string test = "CTT-AiModelManagement-01";
             ReadResponse namespaceRead = await session.ReadAsync(null, 0, TimestampsToReturn.Neither,
@@ -52,24 +39,35 @@ namespace Opc.Ua.AI.Tests
             var namespaceList = namespaces.ToList();
             var indexes = new Dictionary<string, ushort>(StringComparer.Ordinal)
             {
-                ["core"] = ResolveTypeNamespace(namespaceList, "http://opcfoundation.org/UA/"),
-                ["cloud"] = ResolveTypeNamespace(namespaceList, "http://opcfoundation.org/UA/xRegistry/"),
-                ["ai"] = ResolveTypeNamespace(namespaceList, "http://opcfoundation.org/UA/AI/")
+                [Ua.Namespaces.OpcUa] = ResolveTypeNamespace(namespaceList, Ua.Namespaces.OpcUa),
+                [XRegistryWellKnown.XRegistryNamespaceUri] = ResolveTypeNamespace(
+                    namespaceList, XRegistryWellKnown.XRegistryNamespaceUri),
+                [Namespaces.AI] = ResolveTypeNamespace(namespaceList, Namespaces.AI)
             };
-            Assert.That(indexes["core"], Is.Zero);
+            Assert.That(indexes[Ua.Namespaces.OpcUa], Is.Zero);
             TestContext.Out.WriteLine($"{test}/session endpoint={session.ConfiguredEndpoint.EndpointUrl}; " +
                 $"security={session.ConfiguredEndpoint.Description.SecurityMode}; " +
                 $"user={session.Identity.DisplayName}; " +
                 $"NamespaceArray={string.Join(",", indexes.Values.Select(index => $"{index}:{namespaces[index]}"))}");
 
-            Dictionary<NodeId, ExpectedAiType> oracle = rows.Select(row =>
-            {
-                string[] fields = row.Split('|');
-                NodeId id = ResolveTypeId(indexes, fields[0], fields[1]);
-                return new ExpectedAiType(fields[0], id, new QualifiedName(fields[2], id.NamespaceIndex),
-                    ResolveTypeId(indexes, fields[3], fields[4]), bool.Parse(fields[5]));
-            }).ToDictionary(type => type.Id);
-            Assert.That(oracle.Values.Count(type => type.Scope == "ai"), Is.EqualTo(23));
+            ExpectedAiType[] coreTypes =
+            [
+                CoreType(58, "BaseObjectType", NodeId.Null),
+                CoreType(61, "FolderType", new NodeId(58u)),
+                CoreType(11575, "FileType", new NodeId(58u)),
+                CoreType(2299, "StateMachineType", new NodeId(58u)),
+                CoreType(2771, "FiniteStateMachineType", new NodeId(2299u), isAbstract: true)
+            ];
+            Dictionary<NodeId, ExpectedAiType> oracle = coreTypes
+                .Concat(ReadRcObjectTypes("Opc.Ua.AI.NodeSet2.xml", indexes, static node =>
+                    (string?)node.Attribute("BrowseName") != "2:ModelPromotedEventType"))
+                .Concat(ReadRcObjectTypes("Opc.Ua.XRegistry.NodeSet2.xml", indexes, static node =>
+                    (string?)node.Attribute("NodeId") is "ns=1;i=1" or "ns=1;i=2" or "ns=1;i=3" or
+                        "ns=1;i=115" or "ns=1;i=132" or "ns=1;i=388"))
+                .ToDictionary(type => type.Id);
+            Assert.That(oracle.Values.Count(type => type.Scope == Namespaces.AI), Is.EqualTo(23));
+            Assert.That(oracle.Values.Count(type => type.Scope == XRegistryWellKnown.XRegistryNamespaceUri),
+                Is.EqualTo(6));
             ExpectedAiType root = oracle.Values.Single(type => type.Parent.IsNull);
             Assert.That(root.Name.Name, Is.EqualTo("BaseObjectType"));
 
@@ -139,10 +137,30 @@ namespace Opc.Ua.AI.Tests
             return checked((ushort)namespaceList.IndexOf(uri));
         }
 
-        private static NodeId ResolveTypeId(Dictionary<string, ushort> indexes, string scope, string numericId)
+        private static ExpectedAiType CoreType(uint id, string name, NodeId parent, bool isAbstract = false)
         {
-            return scope.Length == 0 ? NodeId.Null :
-                new NodeId(uint.Parse(numericId, CultureInfo.InvariantCulture), indexes[scope]);
+            return new ExpectedAiType(Ua.Namespaces.OpcUa, new NodeId(id), new QualifiedName(name), parent, isAbstract);
+        }
+
+        private static IEnumerable<ExpectedAiType> ReadRcObjectTypes(
+            string file, Dictionary<string, ushort> indexes, Func<XElement, bool> include)
+        {
+            XElement root = XDocument.Load(Path.Combine(AppContext.BaseDirectory, "Models", file)).Root!;
+            XNamespace ns = root.Name.Namespace;
+            string[] uris =
+                [Ua.Namespaces.OpcUa, .. root.Element(ns + "NamespaceUris")!.Elements(ns + "Uri").Select(e => e.Value)];
+            foreach (XElement element in root.Elements(ns + "UAObjectType").Where(include))
+            {
+                NodeId local = NodeId.Parse((string)element.Attribute("NodeId")!);
+                string uri = uris[local.NamespaceIndex];
+                string name = ((string)element.Attribute("BrowseName")!).Split(':', 2)[^1];
+                NodeId parent = NodeId.Parse(element.Element(ns + "References")!.Elements(ns + "Reference")
+                    .Single(reference => (string?)reference.Attribute("ReferenceType") is "HasSubtype" or "i=45" &&
+                        (bool?)reference.Attribute("IsForward") == false).Value);
+                yield return new ExpectedAiType(uri, local.WithNamespaceIndex(indexes[uri]),
+                    new QualifiedName(name, indexes[uri]), parent.WithNamespaceIndex(indexes[uris[parent.NamespaceIndex]]),
+                    (bool?)element.Attribute("IsAbstract") ?? false);
+            }
         }
 
         private static int TypeDepth(ExpectedAiType type, Dictionary<NodeId, ExpectedAiType> oracle)

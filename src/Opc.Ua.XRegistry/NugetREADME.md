@@ -12,11 +12,10 @@ This package contains:
 - the `http://opcfoundation.org/UA/xRegistry/` abstract base companion model, **compiled into
   the assembly by the OPC UA model source generator** — the ObjectTypes, their Methods and
   Variables, the generated `NodeState` classes, `*TypeClient` ObjectType proxies, and the
-  `*EventTypeRecord` / `EventFilters` client surface. The input is the unpublished
-  **0.7.0 draft** dated 2026-09-12, retaining the existing native event identities.
-  New origin and canonical-capability declarations do not themselves advertise
-  runtime support. No NodeSet2 XML is parsed
-  at runtime;
+  `*EventTypeRecord` / `EventFilters` client surface. The input is the Cloud
+  **1.0.0 release candidate** dated 2026-11-07. It uses `TxId` for the event
+  transaction property and is not wire-compatible by assumption with earlier
+  prerelease exports. No NodeSet2 XML is parsed at runtime;
 - `XRegistryWellKnown` — the base companion namespace URI and the provisional NodeIds of the
   *instances* a registry materializes at runtime (the registry root, the federation proxy and
   the start of the dynamic instance range). The identifiers of the model itself come from the

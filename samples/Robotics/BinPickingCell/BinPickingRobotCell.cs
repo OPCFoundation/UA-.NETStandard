@@ -7,6 +7,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Opc.Ua;
+#if OPENUSD_STAGED_REGISTRY
+using Opc.Ua.OpenUsd.Server;
+#endif
 using Opc.Ua.Robotics.Server;
 using Opc.Ua.Robotics.Server.Builders;
 using Opc.Ua.RobotIntent;
@@ -51,13 +54,21 @@ namespace Vision.BinPickingCell
             SimulatedArmExecutor executor,
             BinPickingPalletizerKinematics kinematics,
             BinPickingWorldState worldState,
+#if OPENUSD_STAGED_REGISTRY
+            IBinPickingTargetProvider targetProvider,
+            IOpenUsdHostedStageProvider? openUsdMounts = null)
+#else
             IBinPickingTargetProvider targetProvider)
+#endif
         {
             m_logger = logger ?? throw new ArgumentNullException(nameof(logger));
             m_executor = executor ?? throw new ArgumentNullException(nameof(executor));
             m_kinematics = kinematics ?? throw new ArgumentNullException(nameof(kinematics));
             m_worldState = worldState ?? throw new ArgumentNullException(nameof(worldState));
             m_targetProvider = targetProvider ?? throw new ArgumentNullException(nameof(targetProvider));
+#if OPENUSD_STAGED_REGISTRY
+            m_openUsdMounts = openUsdMounts;
+#endif
             m_toolDownOrientation = executor.CurrentSnapshot.ToolPose.Orientation;
             m_executor.SnapshotChanged += OnSnapshotChanged;
             m_executor.ResolveLocationPosition = TryResolveLocationPosition;
@@ -68,6 +79,10 @@ namespace Vision.BinPickingCell
             m_executor.Diagnostic = message => m_logger.ArmTravel(message);
             UpdateMovingObstacles();
         }
+
+#if OPENUSD_STAGED_REGISTRY
+        private readonly IOpenUsdHostedStageProvider? m_openUsdMounts;
+#endif
 
         internal ServerSystemContext SystemContext => m_systemContext ??
             throw new InvalidOperationException(

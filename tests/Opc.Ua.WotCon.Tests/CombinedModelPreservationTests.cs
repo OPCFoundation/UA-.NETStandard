@@ -35,8 +35,9 @@ namespace Opc.Ua.WotCon.Tests
                 // The well-known WoTAssetConnectionManagement Object.
                 Assert.That(Objects.WoTAssetConnectionManagement, Is.EqualTo(31u));
 
-                // The deprecated method-type declarations keep their NodeIds.
-                Assert.That(Methods.CreateAssetMethodType, Is.EqualTo(90u));
+                // The published method declaration and its hosted instance keep their NodeIds.
+                Assert.That(Methods.WoTAssetConnectionManagementType_CreateAsset, Is.EqualTo(26u));
+                Assert.That(Methods.WoTAssetConnectionManagement_CreateAsset, Is.EqualTo(32u));
             });
         }
 
@@ -109,10 +110,10 @@ namespace Opc.Ua.WotCon.Tests
             {
                 // Additive registry types now live in the same generated
                 // Opc.Ua.WotCon namespace (previously Opc.Ua.WotCon.V2), at
-                // their provisional 64000+ NodeIds.
-                Assert.That(ObjectTypes.WoTRegistryType, Is.EqualTo(64000u));
-                Assert.That(ObjectTypes.ThingDescriptionGroupType, Is.EqualTo(64001u));
-                Assert.That(Objects.WoTRegistry, Is.EqualTo(64100u));
+                // the IDs assigned by the pinned Connectivity target.
+                Assert.That(ObjectTypes.WoTRegistryType, Is.EqualTo(173u));
+                Assert.That(ObjectTypes.ThingDescriptionGroupType, Is.EqualTo(174u));
+                Assert.That(Objects.WoTRegistry, Is.EqualTo(210u));
 
                 // Registry DataTypes and enums are generated in Opc.Ua.WotCon.
                 Assert.That(WoTDocumentKindEnum.ThingDescription,

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+#if !OPENUSD_STAGED_REGISTRY
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
@@ -10,6 +11,7 @@ using System.Threading.Tasks;
 using Opc.Ua;
 using Opc.Ua.OpenUsd;
 using Opc.Ua.XRegistry;
+#endif
 
 namespace Opc.Ua.OpenUsd.Server
 {
@@ -37,8 +39,9 @@ namespace Opc.Ua.OpenUsd.Server
     /// Bootstraps read-only USD resources and their first exact Versions in the
     /// server's artifact registry. Stage Assets folders are non-owning views.
     /// </summary>
-    public static class UsdAssetDelivery
+    public static partial class UsdAssetDelivery
     {
+#if !OPENUSD_STAGED_REGISTRY
         /// <summary>
         /// Allocates a distinct asset container from the stage's name and reuses it for that stage.
         /// Call before the facility's NodeId assignment and registration.
@@ -421,5 +424,6 @@ namespace Opc.Ua.OpenUsd.Server
                 return new ValueTask<SetPositionMethodStateResult>(ServiceResult.Good);
             }
         }
+#endif
     }
 }

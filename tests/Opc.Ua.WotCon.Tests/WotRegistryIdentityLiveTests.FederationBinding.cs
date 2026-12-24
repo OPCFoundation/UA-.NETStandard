@@ -110,7 +110,7 @@ namespace Opc.Ua.WotCon.Tests
                             rejection = exception;
                         }
 
-                        var local = (ResourceState)localServer.Manager.Find(proxyNodeId)!;
+                        ResourceState local = localServer.FindProxy(proxyNodeId);
                         Assert.Multiple(() =>
                         {
                             Assert.That(switched, Is.False);

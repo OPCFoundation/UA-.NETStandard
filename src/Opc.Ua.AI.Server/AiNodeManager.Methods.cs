@@ -224,19 +224,30 @@ namespace Opc.Ua.AI.Server
                 };
             }
 
-            return new InvokeMethodStateResult
+            ct.ThrowIfCancellationRequested();
+            RetainedInferenceModel? answeringModel = RetainConfiguredAnswer(outcome);
+            if (answeringModel is null)
+            {
+                return new InvokeMethodStateResult
+                {
+                    ServiceResult = ServiceResult.Create(
+                        StatusCodes.BadUnexpectedError, "The provider did not identify a registered answering model.")
+                };
+            }
+
+            return ProjectInlineResult(new InvokeMethodStateResult
             {
                 ServiceResult = ServiceResult.Good,
                 ResponsePayload = new ByteString(outcome.Result.Payload.ToArray()),
                 ResponseContentType = outcome.Result.ContentType,
-                ModelUsed = outcome.ModelUsed,
+                ResultTimestamp = DateTime.UtcNow,
                 Usage = ToUsage(outcome.Result),
                 FinishReason = ToFinishReason(outcome.Result.Finish),
                 SafetyAssessment = [],
                 RetryAfter = 0,
                 TransferRequired = false,
                 Transfer = NodeId.Null
-            };
+            }, answeringModel);
         }
 
         /// <summary>

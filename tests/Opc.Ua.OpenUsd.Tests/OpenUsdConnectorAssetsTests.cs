@@ -20,19 +20,23 @@ namespace Opc.Ua.OpenUsd.Client.Tests
     /// </summary>
     [TestFixture]
     [Category("OpenUsd")]
-    public sealed class OpenUsdConnectorAssetsTests
+    public sealed partial class OpenUsdConnectorAssetsTests
     {
+#if !OPENUSD_SCENE_RC2
         private FakeAddressSpace m_space = null!;
         private Mock<ISession> m_session = null!;
         private MockUsdSink m_sink = null!;
+#endif
         private string m_cacheDir = null!;
 
         [SetUp]
         public void SetUp()
         {
+#if !OPENUSD_SCENE_RC2
             m_space = new FakeAddressSpace();
             m_session = FakeSession.Create(m_space);
             m_sink = new MockUsdSink();
+#endif
             m_cacheDir = Path.Combine(Path.GetTempPath(), "usdassets-" + Guid.NewGuid().ToString("N"));
         }
 
@@ -45,6 +49,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             }
         }
 
+#if !OPENUSD_SCENE_RC2
         private OpenUsdConnector Connector(OpenUsdConnectorOptions? options = null)
         {
             return new OpenUsdConnector(m_session.Object, m_sink,
@@ -104,6 +109,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             m_space.AddPart5File(asset, content);
             return asset;
         }
+#endif
 
         private static ByteString Sha256Of(byte[] bytes)
         {
@@ -123,6 +129,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
 #pragma warning restore CA1850
         }
 
+#if !OPENUSD_SCENE_RC2
         [Test]
         public async Task FetchServedAssetsReturnsEmptyWhenNoRepresentationHasAStageAsync()
         {
@@ -496,6 +503,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
 
             Assert.That(bytes, Is.Null);
         }
+#endif
 
         [Test]
         public void VerifyDeliveredAssetAcceptsAMatchingDigest()

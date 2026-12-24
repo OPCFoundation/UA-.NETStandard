@@ -11,6 +11,9 @@ SPDX-License-Identifier: MIT
     <GenerateProgramFile>false</GenerateProgramFile>
     <NoWarn>$(NoWarn);CS1591;CA2007;CA2000;CA1014</NoWarn>
   </PropertyGroup>
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);XREGISTRY_CLOUD436_REGISTRATION</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
     <Using Include="Opc.Ua.Server.LifecycleChangeExtensions" Static="true" />
     <PackageReference Include="BenchmarkDotNet" />

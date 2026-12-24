@@ -19,6 +19,7 @@ migrations, is
 ## Contents
 
 - [General principles](#general-principles)
+- [Companion release candidates](#companion-release-candidates)
 - [Migrating from 2.0 to 2.1](#migrating-from-20-to-21)
   - [Before you start](#before-you-start)
   - [Breaking changes at a glance](#breaking-changes-at-a-glance)
@@ -42,6 +43,30 @@ migrations, is
 - [Per-version migration index](#per-version-migration-index)
 - [2.0 topics on release/2.0](#20-topics-on-release20)
 - [Support](#support)
+
+## Companion release candidates
+
+The normal build uses the checked-in RC models below. Build the client, server,
+and tools together; do not mix generated assemblies from earlier previews.
+
+| Model | Source revision | Checked-in model |
+|---|---|---|
+| xRegistry 1.0.0 RC | Cloud Integration `13f3ce66df2b5544797a8ad7e7fc0b16c693cd90`, blob `9628cc7070241c3f567e6c599121d2352dc804f9` | [`Opc.Ua.XRegistry.NodeSet2.xml`](../src/Opc.Ua.XRegistry/Opc.Ua.XRegistry.NodeSet2.xml) |
+| AI Model Management 0.7.0 | Metaverse `ae2cf440101f16209033e82c35196edb05451e6a` | [`Opc.Ua.AI.NodeSet2.xml`](../src/Opc.Ua.AI/Model/Opc.Ua.AI.NodeSet2.xml) |
+| WoT Connectivity 1.1 | WoT `6d9d1af97816c60a9ddd0030afd70af4b8b42d20` | [NodeSet and allocation table](../src/Opc.Ua.WotCon/Design/) |
+| OpenUSD Binding and Scene RC2 | Metaverse `ae2cf440101f16209033e82c35196edb05451e6a` | [NodeSets and allocation tables](../src/Opc.Ua.OpenUsd/Model/) |
+
+Earlier prerelease xRegistry exports can advertise 1.0.0 while encoding different
+fields under the same IDs. Mixed-edition wire interoperability is not claimed.
+The RC retains event field NodeId `i=77` but its BrowseName is now `TxId`; update
+event select clauses that use `CorrelationId`. Use the generated `OriginDataType`
+instead of the earlier draft's `RegistryOriginDataType`. Rebind persisted
+prerelease node selectors using the new model rather than reusing numeric IDs.
+
+OpenUSD hosts must supply the scoped Registry mount, state store and admission
+policies before publishing a stage closure. The old flat asset bootstrap does
+not apply to this RC. The model upgrade does not grant training dispatch or
+asset publication authority.
 
 ## General principles
 

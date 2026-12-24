@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+# SPDX-License-Identifier: MIT
+
 # Default behavior: if Git thinks a file is text (as opposed to binary), it
 # will normalize line endings to LF in the repository, but convert to your
 # platform's native line endings on checkout (e.g., CRLF for Windows).
@@ -41,6 +44,14 @@ src/Opc.Ua.AutoID/Model/Opc.Ua.AutoID.NodeIds.csv text eol=lf
 # the upstream bytes on every platform.
 src/Opc.Ua.LADS/Model/Opc.Ua.LADS.NodeSet2.xml text eol=lf
 src/Opc.Ua.LADS/Model/Opc.Ua.LADS.NodeIds.csv text eol=lf
+
+# Preserve the approved companion RC inputs byte-for-byte, including original line endings.
+src/Opc.Ua.XRegistry/Opc.Ua.XRegistry.NodeSet2.xml -text whitespace=cr-at-eol,-blank-at-eol
+src/Opc.Ua.AI/Model/Opc.Ua.AI.NodeSet2.xml -text whitespace=cr-at-eol,-blank-at-eol
+src/Opc.Ua.WotCon/Design/Opc.Ua.WotCon.NodeSet2.xml -text whitespace=cr-at-eol,-blank-at-eol
+src/Opc.Ua.WotCon/Design/Opc.Ua.WotCon.NodeSet2.csv -text whitespace=cr-at-eol,-blank-at-eol
+src/Opc.Ua.OpenUsd/Model/*.NodeSet2.xml -text whitespace=cr-at-eol,-blank-at-eol
+src/Opc.Ua.OpenUsd/Model/*.NodeSet2.csv -text whitespace=cr-at-eol,-blank-at-eol
 
 # Denote all files that should not have line endings normalized, should not be
 # merged, and should not show in a textual diff.

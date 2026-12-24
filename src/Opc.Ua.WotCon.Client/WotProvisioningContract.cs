@@ -85,36 +85,6 @@ namespace Opc.Ua.WotCon.Client
                 output.ToArrayOf(), cancellationToken);
         }
 
-        /// <summary>
-        /// Reads the identifier assigned to the receiver from its named property.
-        /// </summary>
-        /// <param name="session">The OPC UA session.</param>
-        /// <param name="receiver">The receiver.</param>
-        /// <param name="name">The property name.</param>
-        /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
-        public static async ValueTask<string> ReadAssignedIdentifierAsync(
-            ISession session,
-            NodeId receiver,
-            string name,
-            CancellationToken cancellationToken)
-        {
-            NodeId property = await WotConBrowsePathResolver.ResolveChildAsync(
-                session, receiver, Ua.ReferenceTypeIds.HasProperty,
-                session.NamespaceUris.GetIndexOrAppend(XRegistry.XRegistryWellKnown.XRegistryNamespaceUri),
-                name, StatusCodes.BadNotSupported, "The assigned identifier Property is unavailable.",
-                cancellationToken, requireUnique: true).ConfigureAwait(false);
-            DataValue value = await session.ReadValueAsync(property, cancellationToken).ConfigureAwait(false);
-            if (StatusCode.IsBad(value.StatusCode))
-            {
-                throw new ServiceResultException(value.StatusCode);
-            }
-            if (!value.WrappedValue.TryGetValue(out string assigned) || string.IsNullOrEmpty(assigned))
-            {
-                throw new ServiceResultException(StatusCodes.BadTypeMismatch, "The assigned identifier is invalid.");
-            }
-            return assigned;
-        }
-
         private static async ValueTask VerifyAsync(
             ISession session,
             NodeId receiver,

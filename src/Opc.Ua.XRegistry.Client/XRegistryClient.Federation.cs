@@ -209,13 +209,27 @@ namespace Opc.Ua.XRegistry.Client
 
             NodeId registry = ResolveFederationNode(session, registryNodeId);
             NodeId resource = ResolveFederationNode(session, target.ResourceNodeId);
+#if XREGISTRY_CLOUD436_REGISTRATION
+            ushort registryNamespace = RequireFederationNamespace(session, XRegistryWellKnown.XRegistryNamespaceUri);
+            await RequireObjectTypeAsync(
+                session, typeCache, registry, ObjectTypeIds.RegistryType, cancellationToken, concrete: true)
+                .ConfigureAwait(false);
+            await RequireObjectTypeAsync(session, typeCache, resource, ObjectTypeIds.ResourceType, cancellationToken,
+                new QualifiedName(target.ResourceId, registryNamespace), concrete: true).ConfigureAwait(false);
+#else
             await RequireObjectTypeAsync(session, typeCache, registry, ObjectTypeIds.RegistryType, cancellationToken)
                 .ConfigureAwait(false);
             await RequireObjectTypeAsync(session, typeCache, resource, ObjectTypeIds.ResourceType, cancellationToken)
                 .ConfigureAwait(false);
+#endif
             await RequireObjectTypeAsync(session, typeCache, resource, Ua.ObjectTypeIds.FileType, cancellationToken)
                 .ConfigureAwait(false);
 
+#if XREGISTRY_CLOUD436_REGISTRATION
+            await VerifyFederationCollectionsAsync(
+                session, typeCache, registry, resource, target, registryNamespace, cancellationToken)
+                .ConfigureAwait(false);
+#else
             ushort domainNamespace = RequireFederationNamespace(session, RegistryNamespaceUri);
             NodeId group = await RequireFederationChildAsync(
                 session, registry, ReferenceTypeIds.HierarchicalReferences,
@@ -239,6 +253,7 @@ namespace Opc.Ua.XRegistry.Client
                     StatusCodes.BadSecurityChecksFailed,
                     "The Resource's ownership or logical Xid differs from the binding.");
             }
+#endif
 
             NodeId versions = await RequireFederationChildAsync(
                 session, resource, ReferenceTypeIds.HasComponent,
@@ -279,12 +294,126 @@ namespace Opc.Ua.XRegistry.Client
             return proxy;
         }
 
+#if XREGISTRY_CLOUD436_REGISTRATION
+        private static async ValueTask VerifyFederationCollectionsAsync(
+            ISessionClient session,
+            NodeCache typeCache,
+            NodeId registry,
+            NodeId resource,
+            XRegistryFederationTarget target,
+            ushort registryNamespace,
+            CancellationToken cancellationToken)
+        {
+            // Collection BrowseNames can differ from their model keys. Follow only the pinned
+            // Resource's immediate owners and compare their typed CollectionName properties.
+            var parents = new Browser(session, new BrowserOptions
+            {
+                BrowseDirection = BrowseDirection.Inverse,
+                ReferenceTypeId = ReferenceTypeIds.Organizes,
+                IncludeSubtypes = false,
+                MaxReferencesPerNode = 2,
+                MaxReferencesReturned = 2
+            });
+            NodeId resources = await RequireFederationParentAsync(session, parents, resource, cancellationToken)
+                .ConfigureAwait(false);
+            await RequireObjectTypeAsync(
+                session, typeCache, resources, ObjectTypeIds.ResourceCollectionType, cancellationToken, concrete: true)
+                .ConfigureAwait(false);
+            NodeId group = await RequireFederationParentAsync(session, parents, resources, cancellationToken)
+                .ConfigureAwait(false);
+            await RequireObjectTypeAsync(session, typeCache, group, ObjectTypeIds.GroupType, cancellationToken,
+                new QualifiedName(target.GroupId, registryNamespace), concrete: true).ConfigureAwait(false);
+            NodeId groups = await RequireFederationParentAsync(session, parents, group, cancellationToken)
+                .ConfigureAwait(false);
+            await RequireObjectTypeAsync(
+                session, typeCache, groups, ObjectTypeIds.GroupCollectionType, cancellationToken, concrete: true)
+                .ConfigureAwait(false);
+            NodeId root = await RequireFederationParentAsync(session, parents, groups, cancellationToken)
+                .ConfigureAwait(false);
+            if (root != registry)
+            {
+                throw new ServiceResultException(
+                    StatusCodes.BadSecurityChecksFailed, "The collection path does not reach the pinned Registry.");
+            }
+
+            // A unique inverse owner does not establish that the collection entry identifies this Node.
+            await VerifyFederationCollectionEntryAsync(
+                session, groups, group, new QualifiedName(target.GroupId, registryNamespace), cancellationToken)
+                .ConfigureAwait(false);
+            await VerifyFederationCollectionEntryAsync(
+                session, resources, resource, new QualifiedName(target.ResourceId, registryNamespace),
+                cancellationToken).ConfigureAwait(false);
+
+            string groupsName = await ReadFederationStringAsync(
+                session, groups, BrowseNames.CollectionName, cancellationToken).ConfigureAwait(false);
+            string resourcesName = await ReadFederationStringAsync(
+                session, resources, BrowseNames.CollectionName, cancellationToken).ConfigureAwait(false);
+            string groupXid = await ReadFederationStringAsync(session, group, BrowseNames.Xid, cancellationToken)
+                .ConfigureAwait(false);
+            string resourceXid = await ReadFederationStringAsync(session, resource, BrowseNames.Xid, cancellationToken)
+                .ConfigureAwait(false);
+            if (!string.Equals(target.GroupXid, $"/{groupsName}/{target.GroupId}", StringComparison.Ordinal) ||
+                !string.Equals(target.ResourceXid,
+                    $"{target.GroupXid}/{resourcesName}/{target.ResourceId}", StringComparison.Ordinal) ||
+                !string.Equals(groupXid, target.GroupXid, StringComparison.Ordinal) ||
+                !string.Equals(resourceXid, target.ResourceXid, StringComparison.Ordinal))
+            {
+                throw new ServiceResultException(
+                    StatusCodes.BadSecurityChecksFailed,
+                    "The Resource's collection ownership or logical Xid differs from the binding.");
+            }
+        }
+
+        private static async ValueTask VerifyFederationCollectionEntryAsync(
+            ISessionClient session,
+            NodeId collection,
+            NodeId member,
+            QualifiedName browseName,
+            CancellationToken cancellationToken)
+        {
+            NodeId entry = await RequireFederationChildAsync(
+                session, collection, ReferenceTypeIds.Organizes, browseName, NodeClass.Object,
+                cancellationToken, includeSubtypes: false).ConfigureAwait(false);
+            if (entry != member)
+            {
+                throw new ServiceResultException(
+                    StatusCodes.BadSecurityChecksFailed, "The collection entry differs from the pinned Node.");
+            }
+        }
+
+        private static async ValueTask<NodeId> RequireFederationParentAsync(
+            ISessionClient session, Browser parents, NodeId child, CancellationToken cancellationToken)
+        {
+            ArrayOf<ReferenceDescription> references = await parents.BrowseAsync(child, cancellationToken)
+                .ConfigureAwait(false);
+            if (references.Count == 0)
+            {
+                throw new ServiceResultException(StatusCodes.BadNotSupported, "A required collection owner is absent.");
+            }
+            if (references.Count != 1)
+            {
+                throw new ServiceResultException(
+                    StatusCodes.BadBrowseNameDuplicated, "Collection ownership is ambiguous.");
+            }
+            ReferenceDescription reference = references[0];
+            if (reference.IsForward || reference.ReferenceTypeId != ReferenceTypeIds.Organizes ||
+                reference.NodeClass != NodeClass.Object || reference.NodeId.ServerIndex != 0)
+            {
+                throw new ServiceResultException(
+                    StatusCodes.BadNodeClassInvalid, "The collection owner has an invalid role or application.");
+            }
+            return ResolveFederationNode(session, reference.NodeId);
+        }
+#endif
+
         private static async ValueTask RequireObjectTypeAsync(
             ISessionClient session,
             NodeCache typeCache,
             NodeId nodeId,
             ExpandedNodeId requiredType,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            QualifiedName browseName = default,
+            bool concrete = false)
         {
             Node node = await session.ReadNodeAsync(nodeId, cancellationToken).ConfigureAwait(false);
             if (node.NodeClass != NodeClass.Object)
@@ -309,6 +438,18 @@ namespace Opc.Ua.XRegistry.Client
                     StatusCodes.BadTypeMismatch,
                     "The federation Object does not have the required xRegistry/FileType role.");
             }
+            if (concrete && await session.ReadNodeAsync(
+                    ResolveFederationNode(session, types[0].NodeId), cancellationToken).ConfigureAwait(false)
+                is not ObjectTypeNode { IsAbstract: false })
+            {
+                throw new ServiceResultException(
+                    StatusCodes.BadTypeMismatch, "The federation Object requires a concrete TypeDefinition.");
+            }
+            if (!browseName.IsNull && node.BrowseName != browseName)
+            {
+                throw new ServiceResultException(
+                    StatusCodes.BadSecurityChecksFailed, "The federation BrowseName differs from the binding.");
+            }
         }
 
         private static async ValueTask<NodeId> RequireFederationChildAsync(
@@ -317,9 +458,14 @@ namespace Opc.Ua.XRegistry.Client
             NodeId referenceType,
             QualifiedName browseName,
             NodeClass nodeClass,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            bool includeSubtypes = true)
         {
-            var browser = new Browser(session, new BrowserOptions { ReferenceTypeId = referenceType });
+            var browser = new Browser(session, new BrowserOptions
+            {
+                ReferenceTypeId = referenceType,
+                IncludeSubtypes = includeSubtypes
+            });
             ArrayOf<ReferenceDescription> references = await browser.BrowseAsync(parent, cancellationToken)
                 .ConfigureAwait(false);
             NodeId found = NodeId.Null;
@@ -329,7 +475,8 @@ namespace Opc.Ua.XRegistry.Client
                 {
                     continue;
                 }
-                if (reference.NodeClass != nodeClass || reference.NodeId.ServerIndex != 0)
+                if (reference.NodeClass != nodeClass || reference.NodeId.ServerIndex != 0 ||
+                    (!includeSubtypes && (!reference.IsForward || reference.ReferenceTypeId != referenceType)))
                 {
                     throw new ServiceResultException(
                         StatusCodes.BadNodeClassInvalid, "The federation member has an invalid role or application.");

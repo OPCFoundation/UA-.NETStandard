@@ -128,8 +128,7 @@ namespace Opc.Ua.AI.Server
                 new LocalizedText(source.Name));
 
             Child<PropertyState<string>>(model, BrowseNames.ModelId).Value =
-                identity?.ModelId ?? FormattableString.Invariant(
-                    $"{source.Publisher}/{source.Name}:{source.Version}");
+                identity?.ModelId ?? ConfiguredModelId(source);
             Child<PropertyState<LocalizedText>>(model, BrowseNames.Name).Value =
                 new LocalizedText(source.Name);
             Child<PropertyState<string>>(model, BrowseNames.Version).Value = source.Version;
@@ -154,14 +153,21 @@ namespace Opc.Ua.AI.Server
             Child<PropertyState<string>>(model, BrowseNames.DigestAlgorithm).Value =
                 source.DigestAlgorithm;
 
-            if (identity is not null)
-            {
-                Child<PropertyState<DigestProvenanceEnum>>(model, BrowseNames.DigestProvenance).Value =
-                    identity.DigestProvenance;
-            }
+            Child<PropertyState<DigestProvenanceEnum>>(model, BrowseNames.DigestProvenance).Value =
+                identity?.DigestProvenance ?? ConfiguredDigestProvenance(source);
 
             Child<FolderState>(m_root!, BrowseNames.Models).AddChild(model);
             return model;
+        }
+
+        private static string ConfiguredModelId(BackendModel model)
+        {
+            return FormattableString.Invariant($"{model.Publisher}/{model.Name}:{model.Version}");
+        }
+
+        private static DigestProvenanceEnum ConfiguredDigestProvenance(BackendModel model)
+        {
+            return model.Digest.IsEmpty ? DigestProvenanceEnum.NotAvailable : DigestProvenanceEnum.DeclaredBySource;
         }
 
         /// <summary>

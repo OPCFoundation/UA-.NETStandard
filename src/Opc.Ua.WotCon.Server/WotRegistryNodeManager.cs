@@ -215,7 +215,14 @@ namespace Opc.Ua.WotCon.Server
                     cancellationToken).ConfigureAwait(false);
             }
 
-            await Registry.InitializeAsync(cancellationToken).ConfigureAwait(false);
+            if (m_registryNode is not null && Registry is WotRegistryService hostedRegistry)
+            {
+                await hostedRegistry.InitializeForProjectionAsync(cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await Registry.InitializeAsync(cancellationToken).ConfigureAwait(false);
+            }
             Registry.Changed += OnRegistryChanged;
             Coordinator.Event += OnCoordinatorEvent;
             Coordinator.RefreshStateChanged += OnRefreshStateChanged;
@@ -493,8 +500,8 @@ namespace Opc.Ua.WotCon.Server
                 var binding = new WoTBindingState(folder);
                 binding.Create(SystemContext, new NodeId(key, ns),
                     new QualifiedName(version is null ? uri : uri + "@" + version, ns),
-                    new LocalizedText(capability.Title ?? uri), assignNodeIds: true);
-                if (capability.Title is not null)
+                    capability.Title.IsNull ? new LocalizedText(uri) : capability.Title, assignNodeIds: true);
+                if (!capability.Title.IsNull)
                 {
                     binding.AddTitle(SystemContext);
                     binding.Title!.Value = capability.Title;
@@ -642,8 +649,8 @@ namespace Opc.Ua.WotCon.Server
                         Generation = e.Current.RefreshGeneration,
                         Phase = formatFailed ? WoTPhaseEnum.FormatValidation : WoTPhaseEnum.CompatibilityValidation,
                         Outcome = WoTOutcomeEnum.Failed,
-                        Reason = formatFailed ? outcome.FormatReason ?? string.Empty :
-                            outcome.CompatibilityReason ?? string.Empty
+                        Reason = (formatFailed ? outcome.FormatReason : outcome.CompatibilityReason).Text ??
+                            string.Empty
                     };
                     m_reconcileQueue.Enqueue(() => ReportCoordinatorEventAsync(failure, outcome, null));
                 }

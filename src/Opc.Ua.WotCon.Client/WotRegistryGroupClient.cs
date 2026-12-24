@@ -27,17 +27,13 @@ namespace Opc.Ua.WotCon.Client
         /// <param name="kind">The kind used to initialize the instance.</param>
         /// <param name="proxy">The proxy used to initialize the instance.</param>
         /// <param name="telemetry">The telemetry used to initialize the instance.</param>
-        /// <param name="usesDistinctHierarchy">
-        /// The uses-distinct-hierarchy flag used to initialize <c>WotRegistryGroupClient</c>.
-        /// </param>
         internal WotRegistryGroupClient(
             ISession session,
             NodeId groupNodeId,
             string groupId,
             WoTDocumentKindEnum kind,
             GroupTypeClient proxy,
-            ITelemetryContext telemetry,
-            bool usesDistinctHierarchy = false)
+            ITelemetryContext telemetry)
         {
             Session = session;
             GroupNodeId = groupNodeId;
@@ -45,7 +41,6 @@ namespace Opc.Ua.WotCon.Client
             Kind = WotDocumentKinds.RequireDocument(kind, nameof(kind));
             Proxy = proxy;
             Telemetry = telemetry;
-            m_usesDistinctHierarchy = usesDistinctHierarchy;
         }
 
         /// <summary>
@@ -100,8 +95,8 @@ namespace Opc.Ua.WotCon.Client
             (NodeId resourceNodeId, string versionIdOut, _) = await Proxy
                 .CreateResourceAsync(resourceId, versionId ?? string.Empty, requestFileOpen: false, ct)
                 .ConfigureAwait(false);
-            resourceId = await WotProvisioningContract.ReadAssignedIdentifierAsync(
-                Session, resourceNodeId, "ResourceId", ct).ConfigureAwait(false);
+            (_, resourceId) = await WotRegistryCollectionResolver.VersionOwnerAsync(
+                Session, GroupNodeId, Kind, resourceNodeId, versionIdOut, ct).ConfigureAwait(false);
             return (
                 OpenResourceClient(
                     resourceNodeId,
@@ -133,8 +128,8 @@ namespace Opc.Ua.WotCon.Client
             (NodeId resourceNodeId, string versionIdOut, _, bool created) = await Proxy
                 .GetOrCreateResourceAsync(resourceId, versionId ?? string.Empty, requestFileOpen: false, ct)
                 .ConfigureAwait(false);
-            resourceId = await WotProvisioningContract.ReadAssignedIdentifierAsync(
-                Session, resourceNodeId, "ResourceId", ct).ConfigureAwait(false);
+            (_, resourceId) = await WotRegistryCollectionResolver.VersionOwnerAsync(
+                Session, GroupNodeId, Kind, resourceNodeId, versionIdOut, ct).ConfigureAwait(false);
             WotRegistryResourceClient resource = OpenResourceClient(
                 resourceNodeId,
                 resourceId,
@@ -165,16 +160,8 @@ namespace Opc.Ua.WotCon.Client
             {
                 throw new ArgumentException("Resource id is required.", nameof(resourceId));
             }
-            ushort ns = Session.NamespaceUris.GetIndexOrAppend(Namespaces.WotCon);
-            NodeId resourceNodeId = await WotConBrowsePathResolver.ResolveLogicalResourceAsync(
-                Session,
-                GroupNodeId,
-                ns,
-                resourceId,
-                m_usesDistinctHierarchy,
-                StatusCodes.BadNoMatch,
-                $"Resource '{resourceId}' not found in group '{GroupId}'.",
-                ct).ConfigureAwait(false);
+            NodeId resourceNodeId = await WotRegistryCollectionResolver.LogicalResourceAsync(
+                Session, GroupNodeId, Kind, resourceId, ct).ConfigureAwait(false);
             return OpenResourceClient(
                 resourceNodeId,
                 resourceId,
@@ -212,6 +199,5 @@ namespace Opc.Ua.WotCon.Client
                 Telemetry);
         }
 
-        private readonly bool m_usesDistinctHierarchy;
     }
 }

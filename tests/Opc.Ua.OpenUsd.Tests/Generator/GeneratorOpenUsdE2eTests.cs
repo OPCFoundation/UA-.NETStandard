@@ -14,6 +14,10 @@ using Microsoft.Extensions.Logging;
 using NUnit.Framework;
 using Opc.Ua.Client;
 using Opc.Ua.OpenUsd.Client;
+#if OPENUSD_SCENE_RC2
+using Microsoft.Extensions.Options;
+using Opc.Ua.OpenUsd.Server;
+#endif
 
 namespace Opc.Ua.OpenUsd.Tests.Generator
 {
@@ -44,14 +48,33 @@ namespace Opc.Ua.OpenUsd.Tests.Generator
     {
         private const int GeneratorCount = 2;
 
+        private ISession? m_session;
+#if OPENUSD_SCENE_RC2
+        private StagedOpenUsdHost? m_stagedHost;
+#else
         private IHost? m_host;
         private ApplicationConfiguration? m_clientConfig;
-        private ISession? m_session;
         private ITelemetryContext? m_telemetry;
+#endif
 
         [OneTimeSetUp]
         public async Task OneTimeSetUpAsync()
         {
+#if OPENUSD_SCENE_RC2
+            m_stagedHost = new StagedOpenUsdHost([new HostedStage("Powerhouse.usda",
+                [
+                    LoadEmbeddedAsset("Powerhouse.usda", OpenUsdAssetKindEnum.RootLayer),
+                    LoadEmbeddedAsset("generator.usda", OpenUsdAssetKindEnum.Reference)
+                ])], "generators");
+            m_stagedHost.SampleFactory = new global::Generators.GeneratorNodeManagerFactory(null,
+                Options.Create(new global::Generators.GeneratorDeviceIntegrationOptions
+                {
+                    GeneratorCount = GeneratorCount,
+                    InjectFaults = false
+                }), m_stagedHost);
+            await m_stagedHost.StartAsync().ConfigureAwait(false);
+            m_session = m_stagedHost.Session;
+#else
             m_telemetry = DefaultTelemetry.Create(b => b.SetMinimumLevel(LogLevel.Warning));
 
             int port = GetFreeTcpPort();
@@ -148,11 +171,18 @@ namespace Opc.Ua.OpenUsd.Tests.Generator
                 identity: new UserIdentity(new AnonymousIdentityToken()),
                 preferredLocales: default,
                 ct: CancellationToken.None).ConfigureAwait(false);
+#endif
         }
 
         [OneTimeTearDown]
         public async Task OneTimeTearDownAsync()
         {
+#if OPENUSD_SCENE_RC2
+            if (m_stagedHost is not null)
+            {
+                await m_stagedHost.DisposeAsync().ConfigureAwait(false);
+            }
+#else
             if (m_session != null)
             {
                 await m_session.CloseAsync(CancellationToken.None).ConfigureAwait(false);
@@ -169,6 +199,7 @@ namespace Opc.Ua.OpenUsd.Tests.Generator
                 m_host.Dispose();
                 m_host = null;
             }
+#endif
         }
 
         /// <summary>
@@ -334,6 +365,16 @@ namespace Opc.Ua.OpenUsd.Tests.Generator
             }
         }
 
+#if OPENUSD_SCENE_RC2
+        private static ServedAsset LoadEmbeddedAsset(string name, OpenUsdAssetKindEnum kind)
+        {
+            using Stream layer = typeof(global::Generators.GeneratorNodeManager).Assembly.GetManifestResourceStream(name)
+                ?? throw new AssertionException($"The Generator sample does not embed '{name}'.");
+            using var bytes = new MemoryStream();
+            layer.CopyTo(bytes);
+            return new ServedAsset(name, kind, bytes.ToArray());
+        }
+#else
         private ApplicationConfiguration CreateClientConfiguration()
         {
             string pkiRoot = Path.Combine(
@@ -384,5 +425,6 @@ namespace Opc.Ua.OpenUsd.Tests.Generator
             listener.Stop();
             return port;
         }
+#endif
     }
 }

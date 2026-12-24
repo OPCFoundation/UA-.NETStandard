@@ -71,7 +71,13 @@ and present-empty optional fields and uses a typed Constraints ExtensionObject.
 | `CapabilitiesDocumentDataType` | `225` / `226` | Append the `Views` field. |
 | `GroupModelDataType` | `261` / `262` | Append subtype-capable `Constraints`. |
 
-The unchanged encoding IDs are not evidence of old-layout compatibility.
+Federation uses the generated `OriginDataType` from the staged model:
+`OriginRegistry` declares `i=118`, with Binary `i=119` and JSON `i=120`.
+The staged RegistrationHandoff tests exercise the Client's origin-read path
+with Binary values and a controlled Session. This is not a live federation
+test or permission to accept the stock encoding on the staged model.
+
+The unchanged encoding IDs in the table are not evidence of old-layout compatibility.
 Rebuild consumers rather than restoring retired `Changed` members (`81`, `87`,
 `91`, `100`, `109`) or adding generated-name aliases. Runtime owners must move
 collection lookups to the declared typed owners, distinguish exact Version IDs

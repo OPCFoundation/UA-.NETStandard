@@ -18,6 +18,10 @@ using Opc.Ua.OpenUsd.Connector.Viewer;
 using Opc.Ua.OpenUsd.Scene;
 using Opc.Ua.OpenUsd.Scene.Conversion;
 using Opc.Ua.Tests;
+#if OPENUSD_SCENE_RC2
+using Opc.Ua.OpenUsd.Server;
+using Opc.Ua.OpenUsd.Tests;
+#endif
 
 namespace Opc.Ua.OpenUsd.Client.Tests
 {
@@ -110,12 +114,23 @@ namespace Opc.Ua.OpenUsd.Client.Tests
         public async Task SecurityR47SampleViewportsRetainLiveValuesAndVerifiedInitialStageAsync(
             [Values(false, true)] bool binPicking)
         {
+#if !OPENUSD_SCENE_RC2
             (FakeAddressSpace space, Mock<ISession> session, NodeId representationId) =
                 CreateAddressSpace("@./trusted.usda@", OpenUsdCompositionArc.Reference);
+#endif
             byte[] initialStage = Encoding.UTF8.GetBytes(
                 "#usda 1.0\n\ndef Xform \"World\"\n{\n    def Xform \"Target\"\n    {\n    }\n}\n");
-            AddVerifiedStage(space, representationId, initialStage);
             DateTime time = new(2026, 10, 19, 12, 0, 0, DateTimeKind.Utc);
+#if OPENUSD_SCENE_RC2
+            await using var hosted = new StagedOpenUsdHost([new HostedStage("initial.usda",
+                [new ServedAsset("initial.usda", OpenUsdAssetKindEnum.RootLayer, initialStage)])]);
+            hosted.ConfigureRepresentation = (context, rep, stage) =>
+                ConfigureHostedViewport(context, rep, stage, hosted, time);
+            await hosted.StartAsync().ConfigureAwait(false);
+            await hosted.PublishAsync(0).ConfigureAwait(false);
+            ISession peer = hosted.Session;
+#else
+            AddVerifiedStage(space, representationId, initialStage);
             session.Setup(s => s.HistoryReadAsync(
                 It.IsAny<RequestHeader>(), It.IsAny<ExtensionObject>(), It.IsAny<TimestampsToReturn>(),
                 It.IsAny<bool>(), It.IsAny<ArrayOf<HistoryReadValueId>>(), It.IsAny<CancellationToken>()))
@@ -138,11 +153,13 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                     ],
                     DiagnosticInfos = []
                 });
+            ISession peer = session.Object;
+#endif
             string directory = Path.GetFullPath(
                 Path.Combine("artifacts", "security-r47-" + Guid.NewGuid().ToString("N")));
             var sink = new RecordingSink();
             await using OpenUsdConnector connector =
-                CreateSampleConnector(binPicking, session.Object, sink, commands: false);
+                CreateSampleConnector(binPicking, peer, sink, commands: false);
             try
             {
                 List<OpenUsdConnector.FetchedAsset> fetched =
@@ -154,9 +171,18 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 List<OpenUsdConnector.RepresentationInfo> representations =
                     await connector.DiscoverAllRepresentationsAsync(CancellationToken.None).ConfigureAwait(false);
                 OpenUsdConnector.RepresentationInfo representation = representations.Single();
-                PublishValue(connector,
-                    representation.Bindings.Single(binding => binding.Intent == OpenUsdIntentProfile.UaToUsdTelemetry),
-                    Variant.From(42.0));
+                OpenUsdConnector.BindingInfo telemetry = representation.Bindings.Single(
+                    binding => binding.Intent == OpenUsdIntentProfile.UaToUsdTelemetry);
+#if OPENUSD_SCENE_RC2
+                ReadResponse read = await peer.ReadAsync(null, 0, TimestampsToReturn.Neither,
+                    [new ReadValueId { NodeId = telemetry.SourceNodeId, AttributeId = Attributes.Value }],
+                    CancellationToken.None).ConfigureAwait(false);
+                Assert.That(read.Results.Count, Is.EqualTo(1));
+                Assert.That(read.Results[0].StatusCode, Is.EqualTo((StatusCode)StatusCodes.Good));
+                PublishValue(connector, telemetry, read.Results[0].WrappedValue);
+#else
+                PublishValue(connector, telemetry, Variant.From(42.0));
+#endif
                 int samples = await connector.ReplayHistoryAsync(
                     time.AddSeconds(-1), time.AddSeconds(1), CancellationToken.None).ConfigureAwait(false);
                 await ComposeAsync(connector, representation, representation.Components.Single()).ConfigureAwait(false);
@@ -173,7 +199,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
 
                 string filePath = Path.Combine(directory, "trusted-live.usda");
                 var fileSink = new UsdFileSink(filePath);
-                await using var trusted = new OpenUsdConnector(session.Object, fileSink);
+                await using var trusted = new OpenUsdConnector(peer, fileSink);
                 await ComposeAsync(trusted, representation, representation.Components.Single()).ConfigureAwait(false);
                 UsdStage fileStage = UsdaReader.Parse(
                     await File.ReadAllTextAsync(filePath).ConfigureAwait(false), "trusted");
@@ -190,6 +216,44 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 }
             }
         }
+
+#if OPENUSD_SCENE_RC2
+        private static void ConfigureHostedViewport(
+            ISystemContext context, OpenUsdRepresentationState rep, OpenUsdStageState stage,
+            StagedOpenUsdHost hosted, DateTime time)
+        {
+            ushort ns = rep.BrowseName.NamespaceIndex;
+            rep.PrimPath!.Value = "/World/Target";
+            var source = BaseDataVariableState<double>.With<VariantBuilder>(rep.Parent!);
+            source.Value = 42.0;
+            source.NodeId = new NodeId("ViewportSource", ns);
+            source.BrowseName = new QualifiedName("Speed", ns);
+            source.DisplayName = new LocalizedText("Speed");
+            source.ReferenceTypeId = ReferenceTypeIds.HasComponent;
+            source.TypeDefinitionId = Opc.Ua.VariableTypeIds.BaseDataVariableType;
+            source.DataType = Opc.Ua.DataTypeIds.Double;
+            source.ValueRank = ValueRanks.Scalar;
+            source.Historizing = true;
+            source.AccessLevel = AccessLevels.CurrentRead | AccessLevels.HistoryRead;
+            source.UserAccessLevel = source.AccessLevel;
+            rep.Parent!.AddChild(source);
+            hosted.HistorySamples.Add(source.NodeId,
+                new DataValue(Variant.From(43.0), StatusCodes.Good, DateTimeUtc.From(time)));
+            rep.AddLiveBinding(context, ns, stage.NodeId, "Speed", Guid.NewGuid(), source.NodeId,
+                string.Empty, "speed", "double", OpenUsdRenderTargetKindEnum.Custom, 1.0);
+            OpenUsdLiveBindingState history = rep.AddLiveBinding(
+                context, ns, stage.NodeId, "History", Guid.NewGuid(), source.NodeId,
+                string.Empty, "history", "double", OpenUsdRenderTargetKindEnum.Custom, 1.0,
+                ObjectTypes.OpenUsdHistoryBindingType);
+            PropertyState<bool> timeSampled = context.CreateOpenUsdHistoryBindingType_TimeSampled(
+                history, forInstance: true);
+            timeSampled.Value = true;
+            history.AddChild(timeSampled);
+            _ = rep.AddComponentBinding(context, ns, "Component", Guid.NewGuid(), OpenUsdCardinalityEnum.One,
+                OpenUsdCompositionArcEnum.Reference, "/World/Target/Component",
+                componentRepresentation: rep.NodeId, assetReference: "@./trusted.usda@");
+        }
+#endif
 
         /// <summary>
         /// The viewer's actual session callback also enforces the boundary for arbitrary callers.

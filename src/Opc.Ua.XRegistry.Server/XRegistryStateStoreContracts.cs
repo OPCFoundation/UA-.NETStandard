@@ -16,6 +16,12 @@ namespace Opc.Ua.XRegistry.Server
     public interface IXRegistryStateStore
     {
         /// <summary>
+        /// Gets the resource-store owner that serves the immutable keys captured and retained by this
+        /// authority. The binding must remain stable for the lifetime of the authority.
+        /// </summary>
+        IXRegistryResourceStore PayloadStore { get; }
+
+        /// <summary>
         /// Captures and retains the selected authoritative revision and its referenced blobs.
         /// On recovery, validate the checkpoint, provenance, retained state and every payload reference
         /// before returning it. Missing or corrupt selected evidence fails explicitly; do not return an older
@@ -52,6 +58,25 @@ namespace Opc.Ua.XRegistry.Server
             XRegistryStateRevision attemptedRevision,
             CancellationToken cancellationToken = default);
     }
+
+#if XREGISTRY_CLOUD436_REGISTRATION
+    /// <summary>
+    /// A state authority that can stage new immutable payload bytes in the same publication.
+    /// </summary>
+    public interface IXRegistryPayloadStateStore : IXRegistryStateStore
+    {
+        /// <summary>
+        /// Publishes the complete checkpoint and a new exact payload under the same authorization fence.
+        /// The checkpoint must describe the staged bytes. Uncertainty requires exact decision lookup.
+        /// </summary>
+        ValueTask<XRegistryStateDecision> PublishWithPayloadAsync(
+            XRegistryStatePublication publication,
+            XRegistryEntityKey version,
+            ByteString payload,
+            Func<XRegistryStateCheckpoint, CancellationToken, ValueTask<string?>> preflightAsync,
+            CancellationToken cancellationToken = default);
+    }
+#endif
 
     /// <summary>
     /// Holds the provider's validated checkpoint and preserves the immutable payload mappings and bytes for
@@ -252,13 +277,14 @@ namespace Opc.Ua.XRegistry.Server
     public sealed class XRegistryStateCheckpoint
     {
         /// <summary>
-        /// Captures provider-encoded complete registry state and the referenced exact-Version payloads.
-        /// State includes the model provenance, assignments/reservations, metadata and defaults.
+        /// Captures the registry state manifest and its exact-Version payload and allocation evidence.
+        /// All parts belong to the same persisted checkpoint; none is an independent authority.
         /// </summary>
         public XRegistryStateCheckpoint(
             XRegistryStateRevision revision,
             ByteString manifest,
-            ArrayOf<XRegistryPayloadReference> payloads)
+            ArrayOf<XRegistryPayloadReference> payloads,
+            ArrayOf<XRegistryCollectionAssignments> allocationCollections = default)
         {
             Revision = revision ?? throw new ArgumentNullException(nameof(revision));
             if (manifest.IsNull)
@@ -286,6 +312,18 @@ namespace Opc.Ua.XRegistry.Server
                 m_versions.Add(payload.Version, payload);
                 m_blobs[payload.ResourceStoreKey] = payload;
             }
+            m_allocationCollections = new(allocationCollections.Count);
+            foreach (XRegistryCollectionAssignments allocation in allocationCollections)
+            {
+                if (allocation is null || allocation.Collection.Owner.Registry != revision.Registry ||
+                    m_allocationCollections.ContainsKey(allocation.Collection))
+                {
+                    throw new ArgumentException(
+                        "Allocation evidence must identify distinct collections of this Registry.",
+                        nameof(allocationCollections));
+                }
+                m_allocationCollections.Add(allocation.Collection, allocation);
+            }
         }
 
         /// <summary>
@@ -302,6 +340,13 @@ namespace Opc.Ua.XRegistry.Server
         /// Gets the exact-Version payload references. Absence differs from a blob of length zero.
         /// </summary>
         public ArrayOf<XRegistryPayloadReference> Payloads { get; }
+
+        /// <summary>
+        /// Gets the verified allocation evidence carried in this checkpoint. A collection with no entry
+        /// is unverified, not empty. A provider serializes and validates these entries with the manifest.
+        /// </summary>
+        public ArrayOf<XRegistryCollectionAssignments> AllocationCollections
+            => [.. m_allocationCollections.Values];
 
         /// <summary>
         /// Gets the matching reference without resolving any default or using another checkpoint.
@@ -340,7 +385,8 @@ namespace Opc.Ua.XRegistry.Server
                 return true;
             }
             if (Revision != other.Revision || !Manifest.Equals(other.Manifest) ||
-                m_versions.Count != other.m_versions.Count)
+                m_versions.Count != other.m_versions.Count ||
+                m_allocationCollections.Count != other.m_allocationCollections.Count)
             {
                 return false;
             }
@@ -352,11 +398,22 @@ namespace Opc.Ua.XRegistry.Server
                     return false;
                 }
             }
+            foreach (KeyValuePair<XRegistryCollectionKey, XRegistryCollectionAssignments> allocation
+                in m_allocationCollections)
+            {
+                if (!other.m_allocationCollections.TryGetValue(
+                        allocation.Key, out XRegistryCollectionAssignments? matching) ||
+                    !allocation.Value.Matches(matching))
+                {
+                    return false;
+                }
+            }
             return true;
         }
 
         private readonly Dictionary<XRegistryEntityKey, XRegistryPayloadReference> m_versions;
         private readonly Dictionary<string, XRegistryPayloadReference> m_blobs;
+        private readonly Dictionary<XRegistryCollectionKey, XRegistryCollectionAssignments> m_allocationCollections;
     }
 
     /// <summary>

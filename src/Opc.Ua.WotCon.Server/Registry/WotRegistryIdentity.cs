@@ -125,6 +125,7 @@ namespace Opc.Ua.WotCon.Server.Registry
                     if (!string.Equals(resourceEntry.Key, resource.ResourceId, StringComparison.Ordinal) ||
                         !string.Equals(resource.GroupId, group.GroupId, StringComparison.Ordinal) ||
                         resource.Kind != group.Kind ||
+                        resource.UsesCollectionQualifiedXid != group.UsesCollectionQualifiedXid ||
                         !resourceIds.Add(resource.ResourceId))
                     {
                         throw new InvalidDataException("The registry has duplicate resource assignments or ownership.");

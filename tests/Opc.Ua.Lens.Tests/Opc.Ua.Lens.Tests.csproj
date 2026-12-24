@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <Project Sdk="Microsoft.NET.Sdk">
   <Import Project="LensTestCommon.props" />
-  <PropertyGroup Condition="'$(AiC1NodeSet)' != ''">
+  <PropertyGroup>
     <DefineConstants>$(DefineConstants);EXACT_PHYSICAL_AI_MODEL</DefineConstants>
   </PropertyGroup>
   <ItemGroup>

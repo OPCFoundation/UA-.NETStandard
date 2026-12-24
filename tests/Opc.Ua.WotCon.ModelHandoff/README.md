@@ -74,6 +74,36 @@ collection-qualified identities, and exact Version ownership without a
 default fallback. It does not compile the full staged WoT client or claim
 live Browse, Call, or Refresh conformance.
 
+On the Cloud436 integration line, the pinned model also supports building
+`Opc.Ua.WotCon.Bindings`. With the same `$stage` arguments, run:
+
+```powershell
+dotnet test tests\Opc.Ua.WotCon.Bindings.Tests\Opc.Ua.WotCon.Bindings.Tests.csproj `
+    -f net11.0 -p:CustomTestTarget=net11.0 -m:2 --artifacts-path "$out\build-net11.0" `
+    --filter 'FullyQualifiedName~.WotBindingCapabilityTruthTests.' @stage
+```
+
+The capability projection writes a `LocalizedText` title without inventing a
+locale for a binder that supplied only plain text. This consumer port is for
+the staged generated contract; the stock model still declares a `String`.
+
+The staged hosted Registry publishes Groups and logical Resources through their
+declared collections. The client takes assigned IDs from the xRegistry-qualified
+BrowseNames on those owner edges. Opening a Resource returns the logical entry;
+provisioning checks the exact returned Version and its owner instead of looking
+up the default. Neither path reads retired `GroupId` or `ResourceId` Properties.
+
+The staged server uses the generated callbacks for the original asset Method
+declarations. The Method IDs and input/output argument lists are unchanged.
+For the pinned model, the Registry manager owns declarations `173..419`,
+including the singleton, while the asset manager owns the published
+`1..172` declarations and successors `420..431`. The stock draft's `64000+`
+cutoff does not apply to this staged owner split.
+The Registry store reads schema 6 `FormatReason` and `CompatibilityReason`
+strings without a locale. A durable commit writes schema 7, which retains
+both locale and text and is refused by older writers. See
+[Manifest schema](../../docs/WotCon.md#manifest-schema).
+
 The target dependency already gates the live WoT projects on a green
 `Opc.Ua.XRegistry.Server` and `Opc.Ua.XRegistry.Client` build. The independent
 SDK compile does not substitute for either. Before landing the active model:

@@ -271,7 +271,7 @@ namespace Opc.Ua.XRegistry.Tests
                 CancellationToken cancellationToken = default)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                Manager = new XRegistryRegistrationNodeManager(server, configuration, m_options);
+                Manager = new RegistrationTestOwner(server, configuration, m_options);
                 return new ValueTask<IAsyncNodeManager>(Manager);
             }
 

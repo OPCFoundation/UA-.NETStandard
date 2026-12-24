@@ -118,9 +118,13 @@ namespace Opc.Ua.XRegistry.Tests
             Assert.That(client.RegistryNodeId, Is.EqualTo(new NodeId(new ByteString(original), index)));
         }
 
+#if XREGISTRY_CLOUD436_REGISTRATION
+        private static OriginDataType CreateOrigin(ExpandedNodeId root, string serverUri = "urn:app")
+#else
         private static RegistryOriginDataType CreateOrigin(ExpandedNodeId root, string serverUri = "urn:app")
+#endif
         {
-            return new RegistryOriginDataType
+            return new()
             {
                 OriginUri = string.Empty,
                 ServerUri = serverUri,
@@ -134,13 +138,14 @@ namespace Opc.Ua.XRegistry.Tests
             string originUri,
             string serverUri = "urn:app")
         {
-            var origin = new RegistryOriginDataType
-            {
-                OriginUri = originUri,
-                ServerUri = originUri.Length == 0 ? serverUri : string.Empty,
-                RegistryNodeId = root
-            };
-            return new XRegistryFederationTarget(origin, serverUri, resource, "/groups/schemas/resources/one");
+            return new XRegistryFederationTarget(
+                new()
+                {
+                    OriginUri = originUri,
+                    ServerUri = originUri.Length == 0 ? serverUri : string.Empty,
+                    RegistryNodeId = root
+                },
+                serverUri, resource, "/groups/schemas/resources/one");
         }
     }
 }

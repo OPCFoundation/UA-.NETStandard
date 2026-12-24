@@ -22,34 +22,54 @@ namespace Opc.Ua.OpenUsd.Tests
         private const double Longitude = -122.3321;
 
         [Test]
-        public void AnAnchorAuthoredInMixedNumericTypesIsCoercedToDouble()
+        public void MixedNumericCoordinatesRespectTheModelGeoreferenceContract()
         {
             UsdPrim world = TypedGeoreference(
                 latitude: UsdValue.From(47.0),
                 longitude: UsdValue.From(-122L),
                 height: UsdValue.From(56L));
 
-            List<UsdGeoreferenceApiState> portable = PortableGeoreference(world);
+            MaterializedScene scene = MaterializeGeoreference(world);
+            List<UsdGeoreferenceApiState> portable = scene.AppliedSchemas<UsdGeoreferenceApiState>("/World");
 
+#if OPENUSD_SCENE_RC2
+            Assert.That(portable, Is.Empty);
+            GeoreferenceTests.AssertVendorCoordinates(scene, "/World", 47.0, -122.0, 56.0);
+#else
             Assert.That(portable, Has.Count.EqualTo(1));
             Assert.That(portable[0].Latitude!.Value, Is.EqualTo(47.0).Within(1e-5));
             Assert.That(portable[0].Longitude!.Value, Is.EqualTo(-122.0).Within(1e-12));
             Assert.That(portable[0].Height!.Value, Is.EqualTo(56.0).Within(1e-12));
+#endif
         }
 
         [Test]
-        public void AnAnchorAuthoredAsInvariantTextIsParsed()
+        public void TextCoordinatesRespectTheModelGeoreferenceContract()
         {
+#if OPENUSD_SCENE_RC2
+            const string authoredType = "string";
+#else
+            const string authoredType = "double";
+#endif
             UsdPrim world = TypedGeoreference(
                 latitude: UsdValue.FromString("47.6062"),
                 longitude: UsdValue.FromString("-122.3321"),
-                height: UsdValue.FromString("56.0"));
+                height: UsdValue.FromString("56.0"),
+                authoredType);
 
-            List<UsdGeoreferenceApiState> portable = PortableGeoreference(world);
+            MaterializedScene scene = MaterializeGeoreference(world);
+            List<UsdGeoreferenceApiState> portable = scene.AppliedSchemas<UsdGeoreferenceApiState>("/World");
 
+#if OPENUSD_SCENE_RC2
+            Assert.That(portable, Is.Empty);
+            Assert.That(scene.Attr("/World.cesium:anchor:latitude").Value, Is.EqualTo(Variant.From("47.6062")));
+            Assert.That(scene.Attr("/World.cesium:anchor:longitude").Value, Is.EqualTo(Variant.From("-122.3321")));
+            Assert.That(scene.Attr("/World.cesium:anchor:height").Value, Is.EqualTo(Variant.From("56.0")));
+#else
             Assert.That(portable, Has.Count.EqualTo(1));
             Assert.That(portable[0].Latitude!.Value, Is.EqualTo(Latitude).Within(1e-12));
             Assert.That(portable[0].Longitude!.Value, Is.EqualTo(Longitude).Within(1e-12));
+#endif
         }
 
         [Test]
@@ -60,7 +80,7 @@ namespace Opc.Ua.OpenUsd.Tests
                 longitude: UsdValue.From(Longitude),
                 height: UsdValue.From(56.0));
 
-            Assert.That(PortableGeoreference(world), Is.Empty);
+            Assert.That(MaterializeGeoreference(world).AppliedSchemas<UsdGeoreferenceApiState>("/World"), Is.Empty);
         }
 
         [Test]
@@ -80,7 +100,7 @@ namespace Opc.Ua.OpenUsd.Tests
         }
 
         [Test]
-        public void AGlobeAnchorWithACompleteAnchorPublishesThePortableAnchor()
+        public void GlobeAnchorCoordinatesRespectTheStageGeoreferenceContract()
         {
             var anchor = new UsdPrim("Anchor", "CesiumGlobeAnchorAPI");
             anchor.Attributes.Add(
@@ -96,28 +116,33 @@ namespace Opc.Ua.OpenUsd.Tests
 
             List<UsdGlobeAnchorApiState> portable =
                 scene.AppliedSchemas<UsdGlobeAnchorApiState>("/Anchor");
+#if OPENUSD_SCENE_RC2
+            Assert.That(portable, Is.Empty);
+            GeoreferenceTests.AssertVendorCoordinates(scene, "/Anchor", Latitude, Longitude, 56.0);
+#else
             Assert.That(portable, Has.Count.EqualTo(1));
             Assert.That(portable[0].Height!.Value, Is.EqualTo(56.0).Within(1e-12));
+#endif
         }
 
-        private static UsdPrim TypedGeoreference(UsdValue latitude, UsdValue longitude, UsdValue height)
+        private static UsdPrim TypedGeoreference(
+            UsdValue latitude, UsdValue longitude, UsdValue height, string type = "double")
         {
             var world = new UsdPrim("World", "CesiumGeoreferencePrim");
             world.Attributes.Add(
-                new UsdAttribute("cesium:anchor:latitude", "double") { Value = latitude });
+                new UsdAttribute("cesium:anchor:latitude", type) { Value = latitude });
             world.Attributes.Add(
-                new UsdAttribute("cesium:anchor:longitude", "double") { Value = longitude });
+                new UsdAttribute("cesium:anchor:longitude", type) { Value = longitude });
             world.Attributes.Add(
-                new UsdAttribute("cesium:anchor:height", "double") { Value = height });
+                new UsdAttribute("cesium:anchor:height", type) { Value = height });
             return world;
         }
 
-        private static List<UsdGeoreferenceApiState> PortableGeoreference(UsdPrim world)
+        private static MaterializedScene MaterializeGeoreference(UsdPrim world)
         {
             var stage = new UsdStage("Test");
             stage.AddRootPrim(world);
-            return MaterializationHarness.Materialize(stage)
-                .AppliedSchemas<UsdGeoreferenceApiState>("/World");
+            return MaterializationHarness.Materialize(stage);
         }
     }
 }

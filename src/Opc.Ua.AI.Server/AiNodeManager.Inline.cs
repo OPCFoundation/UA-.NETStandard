@@ -219,6 +219,33 @@ namespace Opc.Ua.AI.Server
             };
         }
 
+        private RetainedInferenceModel? RetainConfiguredAnswer(InferenceOutcome outcome)
+        {
+            lock (m_sync)
+            {
+                bool primary = m_primaryModel?.NodeId == outcome.ModelUsed;
+                ModelState? node = primary ? m_primaryModel : m_fallbackModel;
+                DeploymentState? deployment = primary ? m_primary : m_fallback;
+                AIInferenceBinding? binding = primary ? m_definition.Primary : m_definition.Fallback;
+                if (node is null || deployment is null || binding is null || node.NodeId != outcome.ModelUsed ||
+                    !ReferenceEquals(FindPredefinedNode<ModelState>(node.NodeId), node) ||
+                    !string.Equals(outcome.Result.ModelUsed, binding.Model.Name, StringComparison.Ordinal))
+                {
+                    return null;
+                }
+
+                if (!m_retainedModels.TryGetValue(node.NodeId, out RetainedInferenceModel? retained))
+                {
+                    BackendModel model = binding.Model;
+                    var identity = new InferenceModelIdentity(ConfiguredModelId(model), model.Version,
+                        new ByteString(model.Digest), model.DigestAlgorithm, ConfiguredDigestProvenance(model));
+                    retained = new RetainedInferenceModel(deployment.NodeId, binding.DeploymentId, node.NodeId, identity);
+                    m_retainedModels.Add(node.NodeId, retained);
+                }
+                return retained;
+            }
+        }
+
         private RetainedInferenceModel RetainAnsweringModel(NodeId deploymentNodeId, InferenceAnsweringTarget target)
         {
             lock (m_sync)

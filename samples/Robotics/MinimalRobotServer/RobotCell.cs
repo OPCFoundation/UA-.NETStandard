@@ -92,12 +92,24 @@ namespace Robotics
         /// missing registration should fail where it is made, not look like a stopped
         /// robot.
         /// </remarks>
+#if OPENUSD_STAGED_REGISTRY
+        public RobotCell(
+            ILogger<RobotCell> logger, CellChoreographer choreographer, IOpenUsdHostedStageProvider? openUsdMounts = null)
+#else
         public RobotCell(ILogger<RobotCell> logger, CellChoreographer choreographer)
+#endif
         {
             m_logger = logger ?? throw new ArgumentNullException(nameof(logger));
             m_choreographer = choreographer ??
                 throw new ArgumentNullException(nameof(choreographer));
+#if OPENUSD_STAGED_REGISTRY
+            m_openUsdMounts = openUsdMounts;
+#endif
         }
+
+#if OPENUSD_STAGED_REGISTRY
+        private readonly IOpenUsdHostedStageProvider? m_openUsdMounts;
+#endif
 
         private DiNodeManager Manager => m_manager ??
             throw new InvalidOperationException(
@@ -248,14 +260,14 @@ namespace Robotics
                         "RobotCell was not fully materialised.");
                 }
 
-                OrganiseRepresentation(cellRep);
+                await OrganiseRepresentationAsync(cellRep, cancellationToken).ConfigureAwait(false);
                 foreach (OpenUsdRepresentationState deviceRep in deviceReps)
                 {
-                    OrganiseRepresentation(deviceRep);
+                    await OrganiseRepresentationAsync(deviceRep, cancellationToken).ConfigureAwait(false);
                 }
                 foreach (OpenUsdRepresentationState axisRep in m_axisReps)
                 {
-                    OrganiseRepresentation(axisRep);
+                    await OrganiseRepresentationAsync(axisRep, cancellationToken).ConfigureAwait(false);
                 }
 
                 m_logger.MaterialisedRobotCell(

@@ -350,7 +350,8 @@ matrix. Generated declarations do not establish runtime conformance.
 | --- | --- |
 | [Perception](Vision.md#perception-model) | OPC 12001-3 draft 0.5.0; provider-backed media, inference and feedback |
 | [Robot Intent](Robotics.md#robot-intent) | OPC 12001-2 draft 0.4.0; provider-backed task intent with provisional IDs |
-| [AI](AI.md), [xRegistry](XRegistry.md), [OpenUSD](OpenUsd.md) | Model/deployment/inference services, registry/version/federation and scene/address-space integration; draft models with backend-specific limits |
+| [AI](AI.md), [xRegistry](XRegistry.md), [OpenUSD](OpenUsd.md) | AI 0.7.0, xRegistry 1.0.0 RC, and OpenUSD Binding/Scene RC2 in the normal build; provider-backed inference, durable registry admission and exact stage closure delivery. Live training and deployment require separately authorized providers. |
+| [WoT Connectivity registry extensions](WotCon.md) | The checked-in 1.1 model retains the published 1.02 API. Collection-qualified registry and federation behavior is draft; it does not extend the published conformance claim. |
 
 Package preview status is governed by [the release policy](ReleaseProcess.md#terms),
 not by a specification's publication date. The MachineTool/GMS and released

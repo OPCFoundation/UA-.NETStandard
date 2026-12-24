@@ -133,7 +133,7 @@ namespace Opc.Ua.AI.Tests
             Assert.That(rank, Is.EqualTo(ValueRanks.Scalar));
             Assert.That(version.Results[2].WrappedValue.TryGetValue(out string release), Is.True);
             // These are independently pinned release literals, not the generated or server version constant.
-            string expected = TestContext.Parameters["PhysicalAiC1ExactModel"] == "true" ? "0.7.0" : "0.4.1";
+            const string expected = "0.7.0";
             Assert.That(release, Is.Not.Empty);
             Assert.That(release, Is.EqualTo(expected));
             TestContext.Out.WriteLine($"{test}/4 target={versionId}; DataType={dataType}; " +

@@ -9,7 +9,7 @@ namespace Opc.Ua.XRegistry
     /// NodeIds) is source-generated from <c>Opc.Ua.XRegistry.NodeSet2.xml</c> — use the generated
     /// <c>ObjectTypeIds</c>, <c>MethodIds</c> and <c>VariableIds</c> classes for those. The
     /// identifiers below address the <i>instances</i> a generic registry materializes at runtime,
-    /// and therefore live above the range the model occupies (63000-63999) so they can never
+    /// and live above the range reserved by the compiled RC, so they do not
     /// collide with a model node. Final NodeIds are assigned by the OPC Foundation.
     /// </summary>
     public static class XRegistryWellKnown
@@ -26,7 +26,7 @@ namespace Opc.Ua.XRegistry
 
         /// <summary>
         /// First NodeId of the range the registry allocates to the groups and resources it creates
-        /// at runtime. Everything below it is either the compiled model (63000-63999) or a fixed
+        /// at runtime. Everything below it is either the compiled model or a fixed
         /// instance identifier.
         /// </summary>
         public const uint FirstDynamicInstance = 100000;

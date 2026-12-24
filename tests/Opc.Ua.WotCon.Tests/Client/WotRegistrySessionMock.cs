@@ -43,6 +43,10 @@ namespace Opc.Ua.WotCon.Tests.Client
             m_sessionMock = new Mock<ISession>(MockBehavior.Strict);
             m_sessionMock.SetupGet(s => s.MessageContext).Returns(messageContext);
             m_sessionMock.SetupGet(s => s.NamespaceUris).Returns(messageContext.NamespaceUris);
+            m_sessionMock.SetupGet(s => s.OperationLimits).Returns(new OperationLimits());
+            m_sessionMock.SetupGet(s => s.ServerCapabilities).Returns(new ServerCapabilities());
+            m_sessionMock.SetupGet(s => s.ContinuationPointPolicy).Returns(ContinuationPointPolicy.Default);
+            m_sessionMock.SetupGet(s => s.TypeTree).Returns(Mock.Of<ITypeTable>());
 
             m_sessionMock
                 .Setup(s => s.TranslateBrowsePathsToNodeIdsAsync(
@@ -294,27 +298,10 @@ namespace Opc.Ua.WotCon.Tests.Client
             {
                 return RegistryNodeId;
             }
-            if (parent == RegistryNodeId && m_groups.TryGetValue(name, out GroupState? group))
-            {
-                return group.NodeId;
-            }
             foreach (GroupState candidate in m_groups.Values)
             {
-                if (parent == candidate.NodeId && name == "GroupId")
-                {
-                    return candidate.IdentifierNodeId;
-                }
-                if (parent == candidate.NodeId &&
-                    candidate.Resources.TryGetValue(name, out ResourceState? resource))
-                {
-                    return resource.NodeId;
-                }
                 foreach (ResourceState versionResource in candidate.Versions)
                 {
-                    if (parent == versionResource.NodeId && name == "ResourceId")
-                    {
-                        return versionResource.IdentifierNodeId;
-                    }
                     if (ExposeContentDigest &&
                         parent == versionResource.NodeId &&
                         string.Equals(
@@ -333,16 +320,8 @@ namespace Opc.Ua.WotCon.Tests.Client
         {
             foreach (GroupState group in m_groups.Values)
             {
-                if (request.NodeId == group.IdentifierNodeId && request.AttributeId == Attributes.Value)
-                {
-                    return new DataValue(Variant.From(group.GroupId), StatusCodes.Good);
-                }
                 foreach (ResourceState resource in group.Versions)
                 {
-                    if (request.NodeId == resource.IdentifierNodeId && request.AttributeId == Attributes.Value)
-                    {
-                        return new DataValue(Variant.From(resource.ResourceId), StatusCodes.Good);
-                    }
                     if (ExposeContentDigest &&
                         request.NodeId == resource.ContentDigestNodeId &&
                         request.AttributeId == Attributes.Value)
@@ -361,53 +340,125 @@ namespace Opc.Ua.WotCon.Tests.Client
 
         private BrowseResult ResolveBrowse(BrowseDescription description)
         {
-            if (ReturnNoTypeDefinitionOnce)
+            if (description.ReferenceTypeId == Ua.ReferenceTypeIds.HasTypeDefinition)
             {
-                ReturnNoTypeDefinitionOnce = false;
-                return new BrowseResult { StatusCode = StatusCodes.Good, References = [] };
-            }
-            foreach (GroupState group in m_groups.Values)
-            {
-                if (group.NodeId == description.NodeId)
+                foreach (GroupState group in m_groups.Values)
                 {
-                    if (description.ReferenceTypeId != Ua.ReferenceTypeIds.HasTypeDefinition)
+                    if (group.NodeId == description.NodeId)
                     {
+                        NodeId typeId = GroupType(group);
                         return new BrowseResult
                         {
                             StatusCode = StatusCodes.Good,
-                            References = group.Resources.Values
-                                .Select(resource => new ReferenceDescription
-                                {
-                                    ReferenceTypeId = Ua.ReferenceTypeIds.Organizes,
-                                    IsForward = true,
-                                    NodeId = resource.NodeId,
-                                    BrowseName = new QualifiedName(
-                                        resource.ResourceId,
-                                        WotConNs),
-                                    DisplayName = new LocalizedText(resource.ResourceId),
-                                    NodeClass = NodeClass.Object
-                                })
-                                .ToArray()
-                                .ToArrayOf()
+                            References = typeId.IsNull ? [] : [new ReferenceDescription { NodeId = typeId }]
                         };
                     }
-                    NodeId kindTypeId = group.Kind == WoTDocumentKindEnum.ThingModel
-                        ? m_thingModelGroupType
-                        : m_thingDescriptionGroupType;
-                    NodeId typeId = TypeDefinitionOverride.IsNull
-                        ? kindTypeId
-                        : TypeDefinitionOverride;
-                    return new BrowseResult
+                }
+                return new BrowseResult { StatusCode = StatusCodes.Good, References = [] };
+            }
+
+            var matches = new List<ReferenceDescription>();
+            var registry = new BrowseNode(RegistryNodeId, "WoTRegistry", WotConNs, ObjectTypeIds.WoTRegistryType);
+            AddCollections(model: false);
+            AddCollections(model: true);
+            return new BrowseResult { StatusCode = StatusCodes.Good, References = [.. matches] };
+
+            void AddCollections(bool model)
+            {
+                string groupsName = model ? "ThingModelGroups" : "ThingDescriptionGroups";
+                string resourcesName = model ? "ThingModels" : "ThingDescriptions";
+                var groups = new BrowseNode(new NodeId("mock/" + groupsName, WotConNs), groupsName, WotConNs,
+                    model ? ObjectTypeIds.ThingModelGroupsType : ObjectTypeIds.ThingDescriptionGroupsType);
+                AddEdge(registry, groups, Ua.ReferenceTypeIds.Organizes);
+                foreach (GroupState group in m_groups.Values)
+                {
+                    if ((group.Kind == WoTDocumentKindEnum.ThingModel) != model)
                     {
-                        StatusCode = StatusCodes.Good,
-                        References = new[]
+                        continue;
+                    }
+                    bool readingGroup = description.NodeId == groups.Id &&
+                        description.BrowseDirection == BrowseDirection.Forward;
+                    NodeId typeId = readingGroup
+                        ? GroupType(group)
+                        : model ? m_thingModelGroupType : m_thingDescriptionGroupType;
+                    var groupNode = new BrowseNode(group.NodeId, group.GroupId, XRegistryNs, typeId);
+                    var resources = new BrowseNode(new NodeId($"mock/{group.GroupId}/{resourcesName}", WotConNs),
+                        resourcesName, WotConNs,
+                        model ? ObjectTypeIds.ThingModelsType : ObjectTypeIds.ThingDescriptionsType);
+                    AddEdge(groups, groupNode, Ua.ReferenceTypeIds.Organizes);
+                    AddEdge(groupNode, resources, Ua.ReferenceTypeIds.Organizes);
+                    ExpandedNodeId fileType = model
+                        ? ObjectTypeIds.ThingModelFileType : ObjectTypeIds.ThingDescriptionFileType;
+                    foreach (string resourceId in group.Resources.Keys)
+                    {
+                        var logical = new BrowseNode(LogicalResourceId(group.GroupId, resourceId), resourceId,
+                            XRegistryNs, fileType);
+                        var versions = new BrowseNode(
+                            new NodeId($"mock/{group.GroupId}/{resourceId}/Versions", WotConNs),
+                            "Versions", XRegistryNs,
+                            model ? ObjectTypeIds.ThingModelVersionsType : ObjectTypeIds.ThingDescriptionVersionsType);
+                        AddEdge(resources, logical, Ua.ReferenceTypeIds.Organizes);
+                        AddEdge(logical, versions, Ua.ReferenceTypeIds.HasComponent);
+                        foreach (ResourceState version in group.Versions)
                         {
-                            new ReferenceDescription { NodeId = typeId }
-                        }.ToArrayOf()
-                    };
+                            if (string.Equals(version.ResourceId, resourceId, StringComparison.Ordinal))
+                            {
+                                AddEdge(versions,
+                                    new BrowseNode(version.NodeId, version.VersionId, XRegistryNs, fileType),
+                                    Ua.ReferenceTypeIds.Organizes);
+                            }
+                        }
+                    }
                 }
             }
-            return new BrowseResult { StatusCode = StatusCodes.Good, References = [] };
+
+            void AddEdge(BrowseNode parent, BrowseNode child, NodeId referenceType)
+            {
+                if (description.ReferenceTypeId != referenceType)
+                {
+                    return;
+                }
+                if (description.NodeId == parent.Id && description.BrowseDirection == BrowseDirection.Forward)
+                {
+                    AddReference(child, isForward: true);
+                }
+                if (description.NodeId == child.Id && description.BrowseDirection == BrowseDirection.Inverse)
+                {
+                    AddReference(parent, isForward: false);
+                }
+
+                void AddReference(BrowseNode node, bool isForward)
+                {
+                    matches.Add(new ReferenceDescription
+                    {
+                        ReferenceTypeId = referenceType,
+                        IsForward = isForward,
+                        NodeId = node.Id,
+                        BrowseName = new QualifiedName(node.Name, node.BrowseNamespace),
+                        NodeClass = NodeClass.Object,
+                        TypeDefinition = node.Type
+                    });
+                }
+            }
+        }
+
+        private NodeId GroupType(GroupState group)
+        {
+            if (ReturnNoTypeDefinitionOnce)
+            {
+                ReturnNoTypeDefinitionOnce = false;
+                return NodeId.Null;
+            }
+            if (!TypeDefinitionOverride.IsNull)
+            {
+                return TypeDefinitionOverride;
+            }
+            return group.Kind == WoTDocumentKindEnum.ThingModel ? m_thingModelGroupType : m_thingDescriptionGroupType;
+        }
+
+        internal NodeId LogicalResourceId(string groupId, string resourceId)
+        {
+            return new NodeId($"WoTRegistry/groups/{groupId}/resources/{resourceId}", WotConNs);
         }
 
         private CallMethodResult Dispatch(CallMethodRequest req)
@@ -474,7 +525,6 @@ namespace Opc.Ua.WotCon.Tests.Client
                 group = new GroupState
                 {
                     NodeId = new NodeId("WoTRegistry/groups/" + groupId, WotConNs),
-                    IdentifierNodeId = new NodeId("WoTRegistry/groups/" + groupId + "/GroupId", WotConNs),
                     GroupId = groupId,
                     Kind = kind
                 };
@@ -574,14 +624,6 @@ namespace Opc.Ua.WotCon.Tests.Client
                     versionId +
                     "/ContentDigest",
                     group.NodeId.NamespaceIndex),
-                IdentifierNodeId = new NodeId(
-                    "WoTRegistry/groups/" +
-                    group.GroupId +
-                    "/resources/" +
-                    resourceId +
-                    "/versions/" +
-                    versionId +
-                    "/ResourceId", group.NodeId.NamespaceIndex),
                 ResourceId = resourceId,
                 VersionId = versionId
             };
@@ -685,6 +727,13 @@ namespace Opc.Ua.WotCon.Tests.Client
         {
             foreach (GroupState group in m_groups.Values)
             {
+                foreach (ResourceState resource in group.Resources.Values)
+                {
+                    if (LogicalResourceId(group.GroupId, resource.ResourceId) == resourceNodeId)
+                    {
+                        return (group, resource);
+                    }
+                }
                 foreach (ResourceState resource in group.Versions)
                 {
                     if (resource.NodeId == resourceNodeId)
@@ -805,14 +854,12 @@ namespace Opc.Ua.WotCon.Tests.Client
             ];
         }
 
+        private readonly record struct BrowseNode(NodeId Id, string Name, ushort BrowseNamespace, ExpandedNodeId Type);
+
         private sealed class GroupState
         {
             public NodeId NodeId;
 
-            /// <summary>
-            /// The identifier node ID used by <c>GroupState</c>.
-            /// </summary>
-            public NodeId IdentifierNodeId;
             public string GroupId = string.Empty;
             public WoTDocumentKindEnum Kind;
             public readonly Dictionary<string, ResourceState> Resources = new(StringComparer.Ordinal);
@@ -823,10 +870,6 @@ namespace Opc.Ua.WotCon.Tests.Client
         {
             public NodeId NodeId;
 
-            /// <summary>
-            /// The identifier node ID used by <c>ResourceState</c>.
-            /// </summary>
-            public NodeId IdentifierNodeId;
             public NodeId ContentDigestNodeId;
             public string ResourceId = string.Empty;
             public string VersionId = string.Empty;

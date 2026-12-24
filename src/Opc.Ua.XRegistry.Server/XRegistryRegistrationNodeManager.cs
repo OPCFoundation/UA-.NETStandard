@@ -24,7 +24,7 @@ namespace Opc.Ua.XRegistry.Server
     /// Deliberately left unsealed: subclassing is the server-side extension seam a domain registry
     /// uses to serve its own companion model on top of the base one.
     /// </remarks>
-    public class XRegistryRegistrationNodeManager : AsyncCustomNodeManager
+    public partial class XRegistryRegistrationNodeManager : AsyncCustomNodeManager
     {
         /// <summary>
         /// Initializes the registration node manager for the registry namespace.
@@ -40,7 +40,11 @@ namespace Opc.Ua.XRegistry.Server
                 server,
                 configuration,
                 server.Telemetry.CreateLogger<XRegistryRegistrationNodeManager>(),
+#if XREGISTRY_CLOUD436_REGISTRATION
+                RegistrationNamespaces(options))
+#else
                 (options ?? new XRegistryServerOptions()).RegistryNamespaceUri)
+#endif
         {
             XRegistryServerOptions opts = options ?? new XRegistryServerOptions();
             opts.Validate();
@@ -63,6 +67,23 @@ namespace Opc.Ua.XRegistry.Server
             m_groupsAttributeName = opts.GroupsAttributeName;
             m_resourcesAttributeName = opts.ResourcesAttributeName;
             m_resourceDocumentAttributeName = opts.ResourceDocumentAttributeName;
+#if XREGISTRY_CLOUD436_REGISTRATION
+            m_registrationModel = opts.RegistrationModel;
+            m_registrationMount = opts.RegistrationMount;
+            if ((m_registrationModel is null) == (m_registrationMount is null))
+            {
+                throw new ArgumentException("Supply either a standalone Registration model or a facility mount.",
+                    nameof(options));
+            }
+            m_registryKey = XRegistryEntityKey.CreateRegistry(m_registryId);
+            if (m_registrationMount is null)
+            {
+                m_groupsKey = XRegistryCollectionKey.ForGroups(m_registryKey, m_groupsAttributeName);
+            }
+            m_stateStore = opts.StateStore;
+            m_admissionPolicy = opts.FederationAdmissionPolicy;
+            m_groupPolicy = opts.GroupAdmissionPolicy;
+#endif
         }
 
         /// <summary>
@@ -77,6 +98,14 @@ namespace Opc.Ua.XRegistry.Server
                 .AddNodes(static context => new NodeStateCollection().AddOpcUaXRegistry(context))
                 .Configure(InitializeRegistryAsync)
                 .OnActivated(CompleteStartupAsync);
+#if XREGISTRY_CLOUD436_REGISTRATION
+            if (m_registrationMount is { } mount)
+            {
+                definition.AddNodes(mount.FacilityNodes)
+                    .OnInstanceOf<RegistryState>(mount.RegistryType,
+                        (_, registry) => ValidateMountedInstance(registry), includeSubtypes: false);
+            }
+#endif
         }
 
         /// <summary>
@@ -137,7 +166,16 @@ namespace Opc.Ua.XRegistry.Server
         {
             ushort ns = (ushort)Context.NamespaceUris.GetIndex(m_namespaceUri);
 
-            await CreateRegistryRootAsync(ns, cancellationToken).ConfigureAwait(false);
+#if XREGISTRY_CLOUD436_REGISTRATION
+            if (m_registrationMount is { } mount)
+            {
+                BindMountedRegistry(mount, ns);
+            }
+            else
+#endif
+            {
+                await CreateRegistryRootAsync(ns, cancellationToken).ConfigureAwait(false);
+            }
             if (m_eventsEnabled && m_registry is not null)
             {
                 m_eventEmitter = new XRegistryEventEmitter(SystemContext, m_eventSourceUrl);
@@ -243,15 +281,14 @@ namespace Opc.Ua.XRegistry.Server
 
             registry.NodeId = new NodeId(XRegistryWellKnown.RegistryObject, ns);
             registry.DisplayName = new LocalizedText(m_registryBrowseName);
+#if XREGISTRY_CLOUD436_REGISTRATION
+            BindRegistrationTypes(registry);
+#endif
 
-            // Everything except RegistryId is Optional on the type, so the factory does not
-            // materialize it — including the group lifecycle Methods this manager binds.
-            registry.AddSpecVersion(SystemContext)
-                .AddXid(SystemContext)
-                .AddEpoch(SystemContext)
-                .AddCreatedAt(SystemContext)
-                .AddModifiedAt(SystemContext)
-                .AddCreateGroup(SystemContext)
+            // SpecVersion, Xid, Epoch, CreatedAt and ModifiedAt are Mandatory on the type, so the
+            // factory materializes them. The group lifecycle Methods this manager binds and Labels
+            // are Optional and have to be added explicitly.
+            registry.AddCreateGroup(SystemContext)
                 .AddGetOrCreateGroup(SystemContext)
                 .AddLabels(SystemContext);
             BindAttributeMethods(
@@ -276,6 +313,11 @@ namespace Opc.Ua.XRegistry.Server
             registry.GetOrCreateGroup?.OnCall = (c, m, o, groupId) =>
                 OnGetOrCreateGroupAsync(c.SystemContext, m, o, groupId, c.CancellationToken);
 
+#if XREGISTRY_CLOUD436_REGISTRATION
+            var projection = new XRegistryGroupProjection(SystemContext, registry, m_registryKey);
+            projection.ApplyRegistry(m_specVersion, 1u);
+            m_groupCollection = projection.AddCollection(StandaloneGroupsKey, NextInstanceId());
+#endif
             await AddressSpace.AddNodeAsync(registry, cancellationToken)
                 .ConfigureAwait(false);
             m_registry = registry;
@@ -307,11 +349,27 @@ namespace Opc.Ua.XRegistry.Server
                     ServiceResult = StatusCodes.BadInvalidArgument
                 };
             }
+#if XREGISTRY_CLOUD436_REGISTRATION
+            if (m_registrationMount is not null)
+            {
+                return new CreateGroupMethodStateResult { ServiceResult = StatusCodes.BadNotSupported };
+            }
+            if (!IsEntityIdentifier(groupId))
+            {
+                return new CreateGroupMethodStateResult { ServiceResult = StatusCodes.BadInvalidArgument };
+            }
+#endif
 
             GroupState created;
             List<XRegistryEventChange>? changes;
             await using (await EnterGateAsync(cancellationToken).ConfigureAwait(false))
             {
+#if XREGISTRY_CLOUD436_REGISTRATION
+                if (m_registry?.NodeId != objectId)
+                {
+                    return new CreateGroupMethodStateResult { ServiceResult = StatusCodes.BadNodeIdUnknown };
+                }
+#endif
                 if (m_groups.ContainsKey(groupId))
                 {
                     return new CreateGroupMethodStateResult
@@ -357,11 +415,27 @@ namespace Opc.Ua.XRegistry.Server
                     ServiceResult = StatusCodes.BadInvalidArgument
                 };
             }
+#if XREGISTRY_CLOUD436_REGISTRATION
+            if (m_registrationMount is not null)
+            {
+                return new GetOrCreateGroupMethodStateResult { ServiceResult = StatusCodes.BadNotSupported };
+            }
+            if (!IsEntityIdentifier(groupId))
+            {
+                return new GetOrCreateGroupMethodStateResult { ServiceResult = StatusCodes.BadInvalidArgument };
+            }
+#endif
 
             GroupState created;
             List<XRegistryEventChange>? changes;
             await using (await EnterGateAsync(cancellationToken).ConfigureAwait(false))
             {
+#if XREGISTRY_CLOUD436_REGISTRATION
+                if (m_registry?.NodeId != objectId)
+                {
+                    return new GetOrCreateGroupMethodStateResult { ServiceResult = StatusCodes.BadNodeIdUnknown };
+                }
+#endif
                 if (m_groups.TryGetValue(groupId, out GroupState? existing))
                 {
                     return new GetOrCreateGroupMethodStateResult
@@ -397,17 +471,25 @@ namespace Opc.Ua.XRegistry.Server
         {
             ushort ns = (ushort)Context.NamespaceUris.GetIndex(m_namespaceUri);
             GroupState group = SystemContext.CreateInstanceOfGroupType(
+#if XREGISTRY_CLOUD436_REGISTRATION
+                m_groupCollection!,
+#else
                 m_registry!,
+#endif
                 new QualifiedName(groupId, ns));
 
+#if XREGISTRY_CLOUD436_REGISTRATION
+            group.TypeDefinitionId = m_groupType;
+#else
             group.NodeId = new NodeId(m_nextInstanceId++, ns);
             group.DisplayName = new LocalizedText(groupId);
             group.ReferenceTypeId = ReferenceTypeIds.Organizes;
+#endif
 
-            // The resource lifecycle Methods and the metadata below are Optional on the type, so
-            // they have to be materialized explicitly.
-            group.AddXid(SystemContext)
-                .AddEpoch(SystemContext)
+            // The GroupId is the Name of the BrowseName and Xid is Mandatory. The resource
+            // lifecycle Methods and the metadata below are Optional on the type, so they have to
+            // be materialized explicitly.
+            group.AddEpoch(SystemContext)
                 .AddCreatedAt(SystemContext)
                 .AddModifiedAt(SystemContext)
                 .AddCreateResource(SystemContext)
@@ -419,7 +501,6 @@ namespace Opc.Ua.XRegistry.Server
                 () => group.Epoch,
                 () => CaptureGroupLabelsUpdatedLocked(group));
 
-            SetValue(group.GroupId, groupId);
             SetValue(group.Xid, GroupSubject(groupId));
             SetValue(group.Epoch, 1u);
             SetValue(group.CreatedAt, DateTimeUtc.Now);
@@ -429,7 +510,11 @@ namespace Opc.Ua.XRegistry.Server
                 group.EventNotifier = EventNotifiers.SubscribeToEvents;
             }
 
+#if XREGISTRY_CLOUD436_REGISTRATION
+            AttachRegistrationGroup(groupId, group);
+#else
             m_registry?.AddChild(group);
+#endif
             if (m_eventsEnabled && m_registry is not null)
             {
                 m_registry.AddReference(
@@ -441,7 +526,24 @@ namespace Opc.Ua.XRegistry.Server
                     true,
                     m_registry.NodeId);
             }
+#if XREGISTRY_CLOUD436_REGISTRATION
+            bool published = false;
+            try
+            {
+                await AddressSpace.AddNodeAsync(group, cancellationToken).ConfigureAwait(false);
+                published = true;
+            }
+            finally
+            {
+                if (!published)
+                {
+                    m_registry?.RemoveReference(ReferenceTypeIds.HasNotifier, false, group.NodeId);
+                    ScheduleNodeDeletionLocked(group);
+                }
+            }
+#else
             await AddressSpace.AddNodeAsync(group, cancellationToken).ConfigureAwait(false);
+#endif
             m_groups[groupId] = group;
 
             group.CreateResource?.OnCall = (c, m, o, resourceId, versionId, requestFileOpen) =>
@@ -562,6 +664,13 @@ namespace Opc.Ua.XRegistry.Server
             {
                 return Failed(StatusCodes.BadInvalidArgument);
             }
+#if XREGISTRY_CLOUD436_REGISTRATION
+            if (!IsEntityIdentifier(resourceId) ||
+                (!string.IsNullOrEmpty(versionId) && !IsEntityIdentifier(versionId)))
+            {
+                return Failed(StatusCodes.BadInvalidArgument);
+            }
+#endif
 
             ResourceState? createdResource = null;
             GroupState? owningGroup = null;
@@ -584,6 +693,13 @@ namespace Opc.Ua.XRegistry.Server
                     string assigned = versionId;
                     if (string.IsNullOrEmpty(assigned))
                     {
+#if XREGISTRY_CLOUD436_REGISTRATION
+                        if (getOrCreate && m_logicalResources.ContainsKey(logicalKey) &&
+                            DefaultVersionFileLocked(logicalKey) is null)
+                        {
+                            return Failed(StatusCodes.BadNotFound);
+                        }
+#endif
                         assigned = getOrCreate &&
                             m_defaultVersions.TryGetValue(logicalKey, out string? defaultVersion)
                                 ? defaultVersion
@@ -720,12 +836,18 @@ namespace Opc.Ua.XRegistry.Server
             string versionId)
         {
             var identity = new ResourceIdentityKey(group.NodeId, resourceId);
-            bool newLogical = !m_logicalResources.TryGetValue(identity, out ResourceState? logical);
+            bool newLogical = !m_logicalResources.TryGetValue(identity, out ResourceState? existingLogical);
+            ResourceState logical;
+#if XREGISTRY_CLOUD436_REGISTRATION
+            ResourceState? firstExact = null;
+#endif
             if (newLogical)
             {
+#if XREGISTRY_CLOUD436_REGISTRATION
+                (logical, firstExact) = AttachFirstRegistrationVersion(group, resourceId, versionId);
+#else
                 logical = CreateResourceNode(
                     group,
-                    resourceId,
                     resourceId,
                     string.Empty,
                     ResourceSubject(new ResourceKey(group.NodeId, resourceId, string.Empty)));
@@ -734,30 +856,61 @@ namespace Opc.Ua.XRegistry.Server
                 logical.Delete!.OnCall = (ctx, m, id, epoch) => IsWriteChannelSecure(ctx.SystemContext)
                     ? OnDeleteLogicalResourceAsync(logical, epoch, ctx.CancellationToken)
                     : InsecureDelete();
+#endif
+            }
+            else
+            {
+                logical = existingLogical!;
             }
 
-            ResourceState resource = CreateResourceNode(
-                logical!.Versions!,
+            ResourceState resource =
+#if XREGISTRY_CLOUD436_REGISTRATION
+                firstExact ??
+#endif
+                CreateResourceNode(
+                logical.Versions!,
                 versionId,
-                resourceId,
                 versionId,
                 VersionSubject(new ResourceKey(group.NodeId, resourceId, versionId)));
-            resource.Delete!.OnCall = (ctx, m, id, epoch) => IsWriteChannelSecure(ctx.SystemContext)
-                ? OnDeleteResourceAsync(resource, epoch, ctx.CancellationToken)
-                : InsecureDelete();
             bool published = false;
             try
             {
+#if XREGISTRY_CLOUD436_REGISTRATION
                 if (newLogical)
                 {
+                    ConfigureResourceNode(logical, string.Empty, logical.Xid!.Value);
+                    ConfigureResourceNode(resource, versionId, resource.Xid!.Value);
+                    logical.Delete!.OnCall = (ctx, m, id, epoch) => IsWriteChannelSecure(ctx.SystemContext)
+                        ? OnDeleteLogicalResourceAsync(logical, epoch, ctx.CancellationToken)
+                        : InsecureDelete();
+                }
+#endif
+                resource.Delete!.OnCall = (ctx, m, id, epoch) => IsWriteChannelSecure(ctx.SystemContext)
+                    ? OnDeleteResourceAsync(resource, epoch, ctx.CancellationToken)
+                    : InsecureDelete();
+                if (newLogical)
+                {
+#if !XREGISTRY_CLOUD436_REGISTRATION
                     group.AddChild(logical);
+#else
+                    AddResourceNotifier(logical, resource);
+#endif
                     AddResourceNotifier(group, logical);
                     await AddressSpace.AddNodeAsync(logical).ConfigureAwait(false);
                     m_logicalResources.Add(identity, logical);
                 }
+#if XREGISTRY_CLOUD436_REGISTRATION
+                if (!newLogical)
+                {
+                    logical.Versions!.AddChild(resource);
+                    AddResourceNotifier(logical, resource);
+                    await AddressSpace.AddNodeAsync(resource).ConfigureAwait(false);
+                }
+#else
                 logical.Versions!.AddChild(resource);
                 AddResourceNotifier(logical, resource);
                 await AddressSpace.AddNodeAsync(resource).ConfigureAwait(false);
+#endif
                 published = true;
                 return resource;
             }
@@ -780,7 +933,6 @@ namespace Opc.Ua.XRegistry.Server
         private ResourceState CreateResourceNode(
             BaseInstanceState parent,
             string browseName,
-            string resourceId,
             string versionId,
             string xid)
         {
@@ -790,10 +942,37 @@ namespace Opc.Ua.XRegistry.Server
             resource.NodeId = new NodeId(m_nextInstanceId++, ns);
             resource.DisplayName = new LocalizedText(browseName);
             resource.ReferenceTypeId = ReferenceTypeIds.Organizes;
+#if XREGISTRY_CLOUD436_REGISTRATION
+            resource.TypeDefinitionId = m_resourceType;
+            resource.BrowseName = new QualifiedName(browseName, (ushort)SystemContext.NamespaceUris
+                .GetIndex(XRegistryWellKnown.XRegistryNamespaceUri));
+#endif
+            ConfigureResourceNode(resource, versionId, xid);
+            return resource;
+        }
+
+        private void ConfigureResourceNode(ResourceState resource, string versionId, string xid)
+        {
+#if XREGISTRY_CLOUD436_REGISTRATION
+            if (string.IsNullOrEmpty(versionId))
+            {
+                resource.AddVersionId(SystemContext)
+                    .AddMetaEpoch(SystemContext)
+                    .AddMetaLabels(SystemContext)
+                    .AddMetaCreatedAt(SystemContext)
+                    .AddMetaModifiedAt(SystemContext);
+            }
+            resource.AddFormat(SystemContext)
+                .AddContentType(SystemContext)
+                .AddEpoch(SystemContext)
+                .AddCreatedAt(SystemContext)
+                .AddModifiedAt(SystemContext)
+                .AddDelete(SystemContext)
+                .AddLabels(SystemContext);
+#else
             resource.AddVersionId(SystemContext)
                 .AddFormat(SystemContext)
                 .AddContentType(SystemContext)
-                .AddXid(SystemContext)
                 .AddEpoch(SystemContext)
                 .AddCreatedAt(SystemContext)
                 .AddModifiedAt(SystemContext)
@@ -803,13 +982,20 @@ namespace Opc.Ua.XRegistry.Server
                 .AddMetaLabels(SystemContext)
                 .AddMetaCreatedAt(SystemContext)
                 .AddMetaModifiedAt(SystemContext);
+#endif
             BindAttributeMethods(
                 resource.Labels,
                 () => resource.Epoch,
                 () => CaptureVersionLabelsUpdatedLocked(resource));
+#if XREGISTRY_CLOUD436_REGISTRATION
+            if (string.IsNullOrEmpty(versionId))
+            {
+                BindMetaAttributeMethods(resource);
+            }
+#else
             BindMetaAttributeMethods(resource);
+#endif
 
-            SetValue(resource.ResourceId, resourceId);
             SetValue(resource.VersionId, versionId);
             SetValue(resource.Xid, xid);
             SetValue(resource.Epoch, 1u);
@@ -822,7 +1008,6 @@ namespace Opc.Ua.XRegistry.Server
             }
 
             BindFileMethods(resource);
-            return resource;
         }
 
         private void AddResourceNotifier(NodeState parent, ResourceState resource)
@@ -949,7 +1134,7 @@ namespace Opc.Ua.XRegistry.Server
                 changes?.Add(FromSource(
                     new XRegistryEventChange(
                         XRegistryEventKind.GroupUpdated,
-                        GroupSubject(group.GroupId!.Value),
+                        GroupSubject(GroupIdOf(group)),
                         group.NodeId,
                         epoch,
                         Changed: CollectionChanged(m_resourcesAttributeName)),
@@ -985,6 +1170,13 @@ namespace Opc.Ua.XRegistry.Server
                 {
                     return new DeleteMethodStateResult { ServiceResult = StatusCodes.BadInvalidState };
                 }
+#if XREGISTRY_CLOUD436_REGISTRATION
+                if (m_durableGroups.Contains(GroupIdOf(group)))
+                {
+                    // Durable Group withdrawal is not implemented; deleting only the node would be undone on restart.
+                    return new DeleteMethodStateResult { ServiceResult = StatusCodes.BadNotSupported };
+                }
+#endif
 
                 if (m_eventsEnabled)
                 {
@@ -1024,11 +1216,8 @@ namespace Opc.Ua.XRegistry.Server
                     }
                 }
 
-                string deletedGroupId = group.GroupId?.Value ?? string.Empty;
-                if (group.GroupId?.Value is string groupId)
-                {
-                    m_groups.Remove(groupId);
-                }
+                string deletedGroupId = GroupIdOf(group);
+                m_groups.Remove(deletedGroupId);
                 m_groupsByNodeId.Remove(group.NodeId);
                 if (m_registry is not null)
                 {
@@ -1119,8 +1308,15 @@ namespace Opc.Ua.XRegistry.Server
                     m_defaultVersions.Remove(logicalKey);
                     if (m_logicalResources.Remove(logicalKey, out ResourceState? logical))
                     {
+#if XREGISTRY_CLOUD436_REGISTRATION
+                        if (logical.Parent is ResourceCollectionState { Parent: GroupState owner })
+                        {
+                            owner.RemoveReference(ReferenceTypeIds.HasNotifier, false, logical.NodeId);
+                        }
+#else
                         logical.Parent?.RemoveReference(
                             ReferenceTypeIds.HasNotifier, false, logical.NodeId);
+#endif
                         ScheduleNodeDeletionLocked(logical);
                     }
                 }
@@ -2272,7 +2468,7 @@ namespace Opc.Ua.XRegistry.Server
                 FromSource(
                     new XRegistryEventChange(
                         XRegistryEventKind.GroupCreated,
-                        GroupSubject(group.GroupId?.Value ?? string.Empty),
+                        GroupSubject(GroupIdOf(group)),
                         group.NodeId,
                         group.Epoch?.Value),
                     group),
@@ -2302,8 +2498,8 @@ namespace Opc.Ua.XRegistry.Server
                 return null;
             }
             uint epoch = resource.Epoch?.Value ?? 0;
-            uint metaEpoch = resource.MetaEpoch?.Value ?? 0;
             ResourceState logical = m_logicalResources[new ResourceIdentityKey(key.GroupNodeId, key.ResourceId)];
+            uint? metaEpoch = logical.MetaEpoch?.Value;
             List<XRegistryEventChange> changes =
             [
                 FromSource(
@@ -2327,7 +2523,7 @@ namespace Opc.Ua.XRegistry.Server
                 changes.Add(FromSource(
                     new XRegistryEventChange(
                         XRegistryEventKind.GroupUpdated,
-                        GroupSubject(group.GroupId?.Value ?? string.Empty),
+                        GroupSubject(GroupIdOf(group)),
                         group.NodeId,
                         groupEpoch,
                         Changed: CollectionChanged(m_resourcesAttributeName)),
@@ -2384,7 +2580,7 @@ namespace Opc.Ua.XRegistry.Server
                 FromSource(
                     new XRegistryEventChange(
                         XRegistryEventKind.GroupUpdated,
-                        GroupSubject(group.GroupId?.Value ?? string.Empty),
+                        GroupSubject(GroupIdOf(group)),
                         group.NodeId,
                         group.Epoch?.Value,
                         Changed: ["epoch", "labels", "modifiedat"]),
@@ -2472,7 +2668,7 @@ namespace Opc.Ua.XRegistry.Server
                     FromSource(
                     new XRegistryEventChange(
                         XRegistryEventKind.GroupUpdated,
-                        GroupSubject(group.GroupId?.Value ?? string.Empty),
+                        GroupSubject(GroupIdOf(group)),
                         group.NodeId,
                         groupEpoch,
                         Changed: CollectionChanged(m_resourcesAttributeName)),
@@ -2560,7 +2756,11 @@ namespace Opc.Ua.XRegistry.Server
             {
                 return;
             }
+#if XREGISTRY_CLOUD436_REGISTRATION
+            SetValue(logical.VersionId, version.BrowseName.Name!);
+#else
             SetValue(logical.VersionId, version.VersionId!.Value);
+#endif
             SetValue(logical.Epoch, version.Epoch!.Value);
             SetValue(logical.CreatedAt, version.CreatedAt!.Value);
             SetValue(logical.ModifiedAt, version.ModifiedAt!.Value);
@@ -2745,8 +2945,16 @@ namespace Opc.Ua.XRegistry.Server
         private string GroupIdOf(NodeId groupNodeId)
         {
             return m_groupsByNodeId.TryGetValue(groupNodeId, out GroupState? group)
-                ? group.GroupId?.Value ?? string.Empty
+                ? GroupIdOf(group)
                 : string.Empty;
+        }
+
+        /// <summary>
+        /// Gets the GroupId, which the type exposes only as the Name of the Group's BrowseName.
+        /// </summary>
+        private static string GroupIdOf(GroupState group)
+        {
+            return group.BrowseName.Name ?? string.Empty;
         }
 
         private ResourceState? DefaultVersionFileLocked(ResourceIdentityKey key)
@@ -3095,6 +3303,15 @@ namespace Opc.Ua.XRegistry.Server
                     return new AddAttributeMethodStateResult
                     {
                         ServiceResult = StatusCodes.BadInvalidState
+                    };
+                }
+                if (m_logicalResources.TryGetValue(logicalKey, out ResourceState? logical) &&
+                    logical.MetaLabels is AttributesState logicalLabels &&
+                    HasFixedAttributeMemberLocked(logicalLabels, key))
+                {
+                    return new AddAttributeMethodStateResult
+                    {
+                        ServiceResult = StatusCodes.BadBrowseNameDuplicated
                     };
                 }
                 foreach (KeyValuePair<ResourceKey, ResourceState> version in m_resources)
@@ -3766,6 +3983,9 @@ namespace Opc.Ua.XRegistry.Server
             m_fileHandles.Clear();
             m_writeHandlesByResource.Clear();
             m_groups.Clear();
+#if XREGISTRY_CLOUD436_REGISTRATION
+            m_durableGroups.Clear();
+#endif
             m_groupsByNodeId.Clear();
             m_resources.Clear();
             m_logicalResources.Clear();
@@ -3777,6 +3997,13 @@ namespace Opc.Ua.XRegistry.Server
             m_fastPathReferences.Clear();
             m_registeredResourceCount = 0;
             m_registry = null;
+#if XREGISTRY_CLOUD436_REGISTRATION
+            m_groupCollection = null;
+            m_mountedGroups = null;
+            m_mountedGroupSelections.Clear();
+            m_mountedPayloads.Clear();
+            m_federationProxies.Clear();
+#endif
             m_eventEmitter = null;
             m_addressSpaceReady = false;
         }

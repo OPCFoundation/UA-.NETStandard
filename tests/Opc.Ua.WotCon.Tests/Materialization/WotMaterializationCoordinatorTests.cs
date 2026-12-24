@@ -366,7 +366,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             WoTResourceLoadResultDataType result =
                 switched.Results.Single(r => r.ResourceId == "td-a");
             Assert.That(result.Outcome, Is.EqualTo(WoTOutcomeEnum.Warning));
-            Assert.That(result.Message, Does.Contain("cleanup is pending"));
+            Assert.That(result.Message.Text, Does.Contain("cleanup is pending"));
 
             WotRefreshResult unchanged = await m_coordinator.RefreshAsync(new WotRefreshRequest()).ConfigureAwait(false);
             Assert.That(m_host.ShadowCount, Is.EqualTo(1),
@@ -518,7 +518,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Assert.That(retired.LoadState, Is.EqualTo(WoTLoadStateEnum.Unloaded));
             Assert.That(retired.RootNodeId.IsNull, Is.True);
             Assert.That(retired.MaterializedNodeCount, Is.Zero);
-            Assert.That(retired.Message, Does.Contain("would be retired"));
+            Assert.That(retired.Message.Text, Does.Contain("would be retired"));
             Assert.That(retired.Generation, Is.EqualTo(generation));
 
             WotRefreshResult committed =
@@ -607,7 +607,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 Assert.That(rejected.NewGeneration, Is.EqualTo(generation));
                 Assert.That(result.Outcome, Is.EqualTo(WoTOutcomeEnum.Failed));
                 Assert.That(result.Phase, Is.EqualTo(WoTPhaseEnum.Activation));
-                Assert.That(result.Message, Does.Contain("Injected deleted-source retirement rejection"));
+                Assert.That(result.Message.Text, Does.Contain("Injected deleted-source retirement rejection"));
                 Assert.That(result.Xid, Is.EqualTo(active.Xid));
                 Assert.That(result.VersionId, Is.EqualTo(active.ActiveVersionId));
                 Assert.That(result.ContentDigest, Is.EqualTo(active.FindVersion(active.ActiveVersionId!)!.Digest));

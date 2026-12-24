@@ -357,7 +357,7 @@ namespace Opc.Ua.WotCon.Tests
             // obligation. It enforces access before it validates the handle, so
             // no valid handle is needed to prove the gate is wired.
             Assert.That(file.CloseAndUpdate, Is.Not.Null);
-            CloseAndUpdateIWoTAssetTypeWoTFileMethodState closeAndUpdate = file.CloseAndUpdate!;
+            CloseAndUpdateMethodState closeAndUpdate = file.CloseAndUpdate!;
             Assert.That(closeAndUpdate.OnCall, Is.Not.Null);
             ServiceResult close = (await closeAndUpdate.OnCall!(
                 new NodeCallbackContext(denied),

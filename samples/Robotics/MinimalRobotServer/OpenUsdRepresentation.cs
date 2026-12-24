@@ -32,6 +32,13 @@ namespace Robotics
         {
             try
             {
+#if OPENUSD_STAGED_REGISTRY
+                (m_openUsdRoot, m_cellStage) = await OpenUsdHostedStageBootstrap.PublishAsync(
+                    m_openUsdMounts, "robots", CellRootLayerIdentifier, LoadServedAssets(),
+                    [(CellRootLayerIdentifier, ["robot.usda"]), ("robot.usda", ["tool.usda"])],
+                    cancellationToken).ConfigureAwait(false);
+                m_logger.MaterialisedOpenUsdFacility(m_openUsdRoot.NodeId, m_cellStage.NodeId);
+#else
                 ushort ns = (ushort)Context.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
 
                 OpenUsdRootState root = SystemContext.CreateInstanceOfOpenUsdRootType(
@@ -93,6 +100,7 @@ namespace Robotics
                 m_openUsdRoot = root;
                 await LinkOpenUsdRootToServerAsync(cancellationToken).ConfigureAwait(false);
                 m_logger.MaterialisedOpenUsdFacility(root.NodeId, m_cellStage.NodeId);
+#endif
             }
             catch (Exception ex)
             {
@@ -196,15 +204,22 @@ namespace Robotics
         /// representation, so a generic connector discovers it without domain knowledge.
         /// </summary>
         /// <param name="rep"></param>
-        private void OrganiseRepresentation(OpenUsdRepresentationState rep)
+        private ValueTask OrganiseRepresentationAsync(
+            OpenUsdRepresentationState rep, CancellationToken cancellationToken)
         {
             FolderState? registry = m_openUsdRoot?.Representations;
             if (registry == null)
             {
-                return;
+                return default;
             }
+#if OPENUSD_STAGED_REGISTRY
+            return Manager.AddressSpace.AddReferenceAsync(rep.NodeId, ReferenceTypeIds.Organizes, true,
+                registry.NodeId, cancellationToken);
+#else
             registry.AddReference(ReferenceTypeIds.Organizes, false, rep.NodeId);
             rep.AddReference(ReferenceTypeIds.Organizes, true, registry.NodeId);
+            return default;
+#endif
         }
 
         /// <summary>

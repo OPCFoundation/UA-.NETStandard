@@ -22,12 +22,9 @@ namespace Opc.Ua.AI.Tests
         /// </summary>
         [Test]
         [Category("Integration")]
-        [Explicit("Requires the staged exact AI model and the frozen normative NodeSet.")]
         public async Task SignedSessionDecodesOriginalEvaluationMetricBodiesAsync()
         {
-            Assert.That(TestContext.Parameters["PhysicalAiC1ExactModel"], Is.EqualTo("true"));
-            string frozen = Environment.GetEnvironmentVariable("OPCUA_AI_FROZEN_NODESET")
-                ?? throw new AssertionException("Set OPCUA_AI_FROZEN_NODESET to the frozen AI NodeSet path.");
+            string frozen = AiStructureConformanceTests.FrozenNodeSetPath;
             (LocalEvaluationExercise evaluation, string report, string digest) = CreateVerifiedLocalEvaluation();
             TestContext.Out.WriteLine($"Evaluation report SHA-256: {digest}");
             using var document = JsonDocument.Parse(report);

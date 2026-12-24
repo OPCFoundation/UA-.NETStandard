@@ -296,7 +296,11 @@ namespace Opc.Ua.WotCon.Server.Registry
             var group = new WotResourceGroup(
                 assignedId, kind, established?.Resources, description: established?.Description,
                 epoch: established is null ? 1 : established.Epoch + 1,
-                labels: established?.Labels, catalogUri: catalogUri);
+                labels: established?.Labels, catalogUri: catalogUri)
+            {
+                UsesCollectionQualifiedXid = established?.UsesCollectionQualifiedXid ??
+                    WotRegistryXids.QualifyNewAllocations
+            };
             WotRegistrySnapshot next = snapshot.WithGroup(group, snapshot.Generation + 1);
             WotRegistryIdentity.ValidateSnapshot(next);
             await CommitAndPublishAsync(snapshot, next, [group.Xid], projectionOnly: true, cancellationToken)

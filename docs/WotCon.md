@@ -616,7 +616,7 @@ may be exposed over `MessageSecurityMode.None` by deployment policy.
 
 ## 11. WoT Connectivity 1.1 registry and materialization (preview)
 
-The `Opc.Ua.WotCon` assembly is source-generated once from the combined **WoT Connectivity 1.1** NodeSet2, which incorporates the published OPC 10100-1 v1.02 model (NodeIds `1..172`, superseded in capability but **not** deprecated) plus the additive registry nodes (`64000+`) in one namespace, and from the abstract **xRegistry** base model the registry types build on:
+The `Opc.Ua.WotCon` assembly is source-generated once from the combined **WoT Connectivity 1.1** NodeSet2, which incorporates the published OPC 10100-1 v1.02 model plus registry extensions in the same namespace. The extensions use the checked-in RC allocations rather than the earlier `64000+` draft range. They build on the abstract **xRegistry** base model:
 
 | Model | Namespace | Emitted C# namespace |
 |-------|-----------|----------------------|
@@ -757,19 +757,29 @@ Resource bounds (`WotRegistryPersistenceBounds`) cap document size, versions per
 
 #### Manifest schema
 
-Schema 6 is the local `manifest.json` format, not the vocabulary/NodeSet/JSON
+Schema 7 is the local `manifest.json` format, not the vocabulary/NodeSet/JSON
 Schema version. It retains exact authorities, Version metadata/selections,
 validation observations, and committed publication state. `DependencyGraphs`
 stores distinct ordered graphs once; each Version observation keeps its own
 source/request/time/generation/digest and a `GraphIndex`. Invalid/conflicting or
 out-of-range indexes fail loading.
 
-Schemas 3-5 remain readable; older records without authority stay explicitly
+Schemas 3-6 remain readable; older records without authority stay explicitly
 unbound unless configured identity bindings establish an unambiguous mapping.
-The next durable commit writes schema 6. Downgrade requires a compatible manifest
-and its referenced blobs. [Prepared metadata commits](#prepared-registry-store)
+Schema 6 validation reasons are text only and gain no inferred locale. Schema 7
+and later keep the reason text and locale separately.
+As with OPC UA `LocalizedText`, empty text or locale is equivalent to an absent
+field; a locale without text is retained. Schema 6 writers reject schema 7
+instead of reopening and discarding the locale. Downgrade requires a compatible
+manifest and its referenced blobs. [Prepared metadata commits](#prepared-registry-store)
 retain verified content evidence rather than rereading unchanged independent blobs;
 their immutable leases and commit outcomes are separate provider contracts.
+
+In the staged native xRegistry build, new Group and Resource Xids use the
+declared collection names. Schema 8 records the admitted Xid format so reopening
+a registry does not rename its Groups, Resources, or Versions. Older manifests
+retain their original Xids; native projection refuses them until an explicit
+identity migration is available. Schema 7 writers cannot open schema 8.
 
 #### Deleting a document, and the documents that could not be read
 
@@ -1139,10 +1149,10 @@ adopted verbatim rather than maintained by hand.
 |---|---|---|
 | WoT Connectivity | `1.1` | 2026-09-21 |
 | WoT Binding (OPC 10101-1) | `1.1` | 2026-07-29 |
-| xRegistry (`RequiredModel`) | `0.7.0` | 2026-09-12 |
-| OPC UA Core (`RequiredModel`) | `1.05.04` | 2025-01-08 |
+| xRegistry (`RequiredModel`) | `1.0.0` RC | 2026-11-07 |
+| OPC UA Core (`RequiredModel`) | `1.05.06` | 2025-11-08 |
 
-xRegistry contributes 131 nodes and the combined Connectivity model 349. The registry honours its
+xRegistry contributes 436 nodes and the combined Connectivity model 392. The registry honours its
 reverse-authority construction algorithm for `GroupId` and `ResourceId` (§ 11.4),
 `SignAndEncrypt` on every mutating operation, and optional generic event semantics.
 OPC 10101-2 (WoT Projections) defines the projection-plan conformance unit used

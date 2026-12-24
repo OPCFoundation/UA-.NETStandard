@@ -1,9 +1,13 @@
 <!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
 <!-- SPDX-License-Identifier: MIT -->
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup Condition="'$(OpenUsdModelInputs)' != '' And '$(CustomAfterMicrosoftCommonTargets)' != ''">
+  <PropertyGroup>
     <DefineConstants>$(DefineConstants);OPENUSD_SCENE_RC2</DefineConstants>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- The retired stock bootstrap is superseded by the hosted registration and delivery tests. -->
+    <Compile Remove="UsdAssetDeliveryTests.cs" />
+  </ItemGroup>
   <PropertyGroup>
     <TargetFrameworks>$(TestsTargetFrameworks)</TargetFrameworks>
     <RootNamespace>Opc.Ua.OpenUsd.Tests</RootNamespace>

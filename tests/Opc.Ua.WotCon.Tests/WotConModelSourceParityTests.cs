@@ -94,10 +94,10 @@ namespace Opc.Ua.WotCon.Tests
 
             Assert.Multiple(() =>
             {
-                Assert.That(model.Attribute("Version")?.Value, Is.EqualTo("0.7.0"));
+                Assert.That(model.Attribute("Version")?.Value, Is.EqualTo("1.0.0"));
                 Assert.That(
                     model.Attribute("PublicationDate")?.Value,
-                    Is.EqualTo("2026-09-12T00:00:00Z"));
+                    Is.EqualTo("2026-11-07T00:00:00Z"));
             });
         }
 
@@ -152,8 +152,8 @@ namespace Opc.Ua.WotCon.Tests
                 }
                 Assert.That(
                     nodes,
-                    Has.Count.EqualTo(349),
-                    "The connectivity model has 349 Nodes; a re-sync that drops one is " +
+                    Has.Count.EqualTo(392),
+                    "The connectivity model has 392 Nodes; a re-sync that drops one is " +
                     "invisible in a diff of two large NodeSets.");
             });
         }
@@ -179,7 +179,7 @@ namespace Opc.Ua.WotCon.Tests
                         Is.EqualTo(browseName),
                         $"'{nodeId}' now names a different Node.");
                 }
-                Assert.That(nodes, Has.Count.EqualTo(131));
+                Assert.That(nodes, Has.Count.EqualTo(436));
             });
         }
 
@@ -205,20 +205,19 @@ namespace Opc.Ua.WotCon.Tests
                     .Single(v => document.Root!
                         .Elements(UaNodeSet + "UAVariable")
                         .Any(e => e.Attribute("NodeId")?.Value == v &&
-                            e.Attribute("BrowseName")?.Value == "1:" + name));
+                            e.Attribute("BrowseName")?.Value == name));
                 return document.Root!
                     .Elements(UaNodeSet + "UAVariable")
                     .Single(e => e.Attribute("NodeId")?.Value == id)
-                    .Element(UaNodeSet + "Value")!
-                    .Value;
+                    .Element(UaNodeSet + "Value")?.Value ?? string.Empty;
             }
 
             Assert.Multiple(() =>
             {
                 Assert.That(Property("NamespaceUri"), Is.EqualTo(RegistryNamespace));
-                Assert.That(Property("NamespaceVersion"), Is.EqualTo("0.7.0"));
-                Assert.That(Property("NamespacePublicationDate"), Is.EqualTo("2026-09-12T00:00:00Z"));
-                Assert.That(Property("IsNamespaceSubset"), Is.EqualTo("false"));
+                Assert.That(Property("NamespaceVersion"), Is.EqualTo("1.0.0"));
+                Assert.That(Property("NamespacePublicationDate"), Is.EqualTo("2026-11-07T00:00:00Z"));
+                Assert.That(Property("IsNamespaceSubset"), Is.Empty.Or.EqualTo("false"));
             });
         }
 
@@ -376,9 +375,9 @@ namespace Opc.Ua.WotCon.Tests
             ("ns=2;i=2", "2:<WoTAssetName>"),
             ("ns=2;i=110", "2:WoTAssetFileType"),
             ("ns=2;i=67", "2:http://opcfoundation.org/UA/WoT-Con/"),
-            ("ns=2;i=64000", "2:WoTRegistryType"),
-            ("ns=2;i=64010", "2:WoTResourceEventType"),
-            ("ns=2;i=64100", "2:WoTRegistry")
+            ("ns=2;i=173", "2:WoTRegistryType"),
+            ("ns=2;i=180", "2:WoTResourceEventType"),
+            ("ns=2;i=210", "2:WoTRegistry")
         ];
 
         /// <summary>
@@ -386,15 +385,16 @@ namespace Opc.Ua.WotCon.Tests
         /// </summary>
         private static readonly (string NodeId, string BrowseName)[] s_pinnedRegistryNodes =
         [
-            ("ns=1;i=63561", "1:http://opcfoundation.org/UA/xRegistry/"),
-            ("ns=1;i=63562", "1:NamespaceUri"),
-            ("ns=1;i=63563", "1:NamespaceVersion"),
-            ("ns=1;i=63564", "1:NamespacePublicationDate"),
-            ("ns=1;i=63565", "1:IsNamespaceSubset"),
-            ("ns=1;i=63026", "1:RegistryOriginDataType"),
-            ("ns=1;i=63591", "Default Binary"),
-            ("ns=1;i=63592", "Default JSON"),
-            ("ns=1;i=63593", "1:OriginRegistry")
+            ("ns=1;i=67", "1:http://opcfoundation.org/UA/xRegistry/"),
+            ("ns=1;i=68", "NamespaceUri"),
+            ("ns=1;i=69", "NamespaceVersion"),
+            ("ns=1;i=70", "NamespacePublicationDate"),
+            ("ns=1;i=71", "IsNamespaceSubset"),
+            ("ns=1;i=77", "1:TxId"),
+            ("ns=1;i=118", "1:OriginDataType"),
+            ("ns=1;i=119", "Default Binary"),
+            ("ns=1;i=120", "Default JSON"),
+            ("ns=1;i=121", "1:OriginRegistry")
         ];
     }
 }

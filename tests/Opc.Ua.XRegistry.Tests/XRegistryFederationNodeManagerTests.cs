@@ -41,7 +41,7 @@ namespace Opc.Ua.XRegistry.Tests
                 new Dictionary<NodeId, IList<IReference>>(),
                 CancellationToken.None).ConfigureAwait(false);
 
-            Assert.That(nm.Find(ProxyNodeId(nm)), Is.Null);
+            Assert.That(FindProxy(nm), Is.Null);
         }
 
         /// <summary>
@@ -50,13 +50,13 @@ namespace Opc.Ua.XRegistry.Tests
         [Test]
         public async Task VerifiedProxyDoesNotRequireDocumentOrContentProviderAsync()
         {
-            using XRegistryFederationNodeManager nm = CreateNodeManager(CreateFederationOptions());
+            using XRegistryFederationNodeManager nm = CreateNodeManager(CreateFederationOptions(), admitProxy: true);
 
             await nm.CreateAddressSpaceAsync(
                 new Dictionary<NodeId, IList<IReference>>(),
                 CancellationToken.None).ConfigureAwait(false);
 
-            Assert.That(nm.Find(ProxyNodeId(nm)), Is.TypeOf<ResourceState>());
+            Assert.That(FindProxy(nm), Is.TypeOf<ResourceState>());
         }
 
         /// <summary>
@@ -88,7 +88,7 @@ namespace Opc.Ua.XRegistry.Tests
             options.RemoteEndpointUrl = remoteEndpoint;
             options.FederationProxyBrowseName = "RemoteResource";
             options.FederatedFormat = "application/json";
-            using XRegistryFederationNodeManager nm = CreateNodeManager(options);
+            using XRegistryFederationNodeManager nm = CreateNodeManager(options, admitProxy: true);
 
             await nm.CreateAddressSpaceAsync(
                 new Dictionary<NodeId, IList<IReference>>(),
@@ -96,14 +96,30 @@ namespace Opc.Ua.XRegistry.Tests
 
             // The proxy has to be a real ResourceType instance so a generic xRegistry client drives
             // it through the same generated proxy as a locally hosted resource.
-            var proxy = (ResourceState?)nm.Find(ProxyNodeId(nm));
+            ResourceState? proxy = FindProxy(nm);
             Assert.That(proxy, Is.Not.Null);
             Assert.Multiple(() =>
             {
+#if XREGISTRY_CLOUD436_REGISTRATION
+                ushort ns = RegistryNamespaceIndex(nm);
+                Assert.That(proxy!.BrowseName, Is.EqualTo(new QualifiedName("federated-resource", ns)));
+                Assert.That(proxy.TypeDefinitionId, Is.EqualTo(new NodeId(RegistrationTestOwner.ResourceType, ns)));
+                Assert.That(proxy.Parent, Is.TypeOf<ResourceCollectionState>());
+                var collection = (ResourceCollectionState)proxy.Parent!;
+                Assert.That(collection.CollectionName!.Value, Is.EqualTo("resources"));
+                Assert.That(collection.Parent, Is.TypeOf<GroupState>());
+                var group = (GroupState)collection.Parent!;
+                Assert.That(group.BrowseName, Is.EqualTo(new QualifiedName("federated", ns)));
+                Assert.That(group.Parent, Is.TypeOf<GroupCollectionState>());
+                Assert.That(proxy.ReferenceTypeId, Is.EqualTo(ReferenceTypeIds.Organizes));
+                Assert.That(proxy.VersionId, Is.Null);
+                Assert.That(proxy.Epoch, Is.Null);
+#else
                 Assert.That(proxy!.BrowseName.Name, Is.EqualTo("RemoteResource"));
                 Assert.That(
                     ExpandedNodeId.ToNodeId(ObjectTypeIds.ResourceType, nm.SystemContext.NamespaceUris),
                     Is.EqualTo(proxy.TypeDefinitionId));
+#endif
 
                 Assert.That(proxy.ExternalReference, Is.Not.Null);
                 ExpandedNodeId reference = proxy.ExternalReference!.Value;
@@ -116,13 +132,14 @@ namespace Opc.Ua.XRegistry.Tests
 
                 Assert.That(proxy.ResourceUrl!.Value, Is.EqualTo(remoteEndpoint));
                 Assert.That(proxy.Format!.Value, Is.EqualTo("application/json"));
+#if XREGISTRY_CLOUD436_REGISTRATION
+                Assert.That(proxy.Xid!.Value, Is.EqualTo(ProxyXid));
+#else
                 Assert.That(proxy.ResourceId!.Value, Is.EqualTo("federated-resource"));
                 Assert.That(proxy.VersionId!.Value, Is.EqualTo("1"));
-                Assert.That(
-                    proxy.Xid!.Value,
-                    Is.EqualTo(
-                        "/groups/federated/resources/federated-resource/versions/1"));
+                Assert.That(proxy.Xid!.Value, Is.EqualTo(ProxyXid));
                 Assert.That(proxy.Epoch!.Value, Is.EqualTo(1u));
+#endif
             });
         }
 
@@ -135,19 +152,18 @@ namespace Opc.Ua.XRegistry.Tests
             XRegistryServerOptions options = CreateFederationOptions();
             options.FederatedDocument = ByteString.From(s_federatedDocument);
             options.ContentIdProvider = new XRegistryServerTestHarness.FakeContentIdProvider();
-            using XRegistryFederationNodeManager nm = CreateNodeManager(options);
+            using XRegistryFederationNodeManager nm = CreateNodeManager(options, admitProxy: true);
 
             await nm.CreateAddressSpaceAsync(
                 new Dictionary<NodeId, IList<IReference>>(),
                 CancellationToken.None).ConfigureAwait(false);
 
-            var proxy = (ResourceState?)nm.Find(ProxyNodeId(nm));
+            ResourceState? proxy = FindProxy(nm);
             Assert.Multiple(() =>
             {
                 Assert.That(
                     proxy!.Xid!.Value,
-                    Is.EqualTo(
-                        "/groups/federated/resources/federated-resource/versions/1"));
+                    Is.EqualTo(ProxyXid));
                 Assert.That(
                     proxy.ExternalReference!.Value.TryGetValue(out ByteString identifier)
                         ? identifier
@@ -196,11 +212,11 @@ namespace Opc.Ua.XRegistry.Tests
         public async Task ProxyEndpointUpdateRetainsTrustedLogicalIdentityAsync()
         {
             XRegistryServerOptions options = CreateFederationOptions();
-            using XRegistryFederationNodeManager nm = CreateNodeManager(options);
+            using XRegistryFederationNodeManager nm = CreateNodeManager(options, admitProxy: true);
             await nm.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
-            var proxy = (ResourceState)nm.Find(ProxyNodeId(nm))!;
+            ResourceState proxy = FindProxy(nm)!;
             ExpandedNodeId reference = proxy.ExternalReference!.Value;
-            RegistryOriginDataType origin = proxy.OriginRegistry!.Value;
+            var origin = proxy.OriginRegistry!.Value;
             string? xid = proxy.Xid!.Value;
 
             await nm.UpdateEndpointAsync("opc.tcp://alternate.example.org:4841", options.FederationProvider!)
@@ -208,11 +224,11 @@ namespace Opc.Ua.XRegistry.Tests
 
             Assert.Multiple(() =>
             {
-                Assert.That(nm.Find(ProxyNodeId(nm)), Is.SameAs(proxy));
+                Assert.That(FindProxy(nm), Is.SameAs(proxy));
                 Assert.That(proxy.ExternalReference.Value, Is.EqualTo(reference));
                 Assert.That(proxy.OriginRegistry.Value, Is.EqualTo(origin));
                 Assert.That(proxy.Xid.Value, Is.EqualTo(xid));
-                Assert.That(proxy.ResourceId!.Value, Is.EqualTo("federated-resource"));
+                AssertProxyIdentifier(proxy);
                 Assert.That(proxy.ResourceUrl!.Value, Is.EqualTo("opc.tcp://alternate.example.org:4841"));
             });
         }
@@ -263,6 +279,7 @@ namespace Opc.Ua.XRegistry.Tests
                     options.FederationTarget!, options.RemoteEndpointUrl, It.IsAny<CancellationToken>()))
                 .ThrowsAsync(new ServiceResultException(StatusCodes.BadNotSupported));
             options.FederationProvider = provider.Object;
+            RequireVerificationOnly(options);
             using XRegistryFederationNodeManager nm = CreateNodeManager(options);
             var references = new Dictionary<NodeId, IList<IReference>>();
 
@@ -271,7 +288,7 @@ namespace Opc.Ua.XRegistry.Tests
                     .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported));
             Assert.Multiple(() =>
             {
-                Assert.That(nm.Find(ProxyNodeId(nm)), Is.Null);
+                Assert.That(FindProxy(nm), Is.Null);
                 Assert.That(nm.Find(ExpandedNodeId.ToNodeId(ObjectTypeIds.RegistryType,
                     nm.SystemContext.NamespaceUris)), Is.Null);
                 Assert.That(references, Is.Empty);
@@ -309,12 +326,12 @@ namespace Opc.Ua.XRegistry.Tests
         [Test]
         public void TrustedOriginIsDefensivelyPinnedAndComparedExactly()
         {
-            RegistryOriginDataType origin = CreateFederationOptions().FederationTarget!.OriginRegistry;
+            var origin = CreateFederationOptions().FederationTarget!.OriginRegistry;
             var target = new XRegistryFederationTarget(origin, "urn:example:remote",
                 new ExpandedNodeId("entity", "https://Example.org/Registry%2FOne#Nodes"),
                 "/groups/remote/resources/entity");
             origin.ServerUri = "urn:example:untrusted";
-            RegistryOriginDataType copy = target.OriginRegistry;
+            var copy = target.OriginRegistry;
             copy.RegistryNodeId = new ExpandedNodeId("other-registry", "http://example.org/UA/RemoteRegistry/");
 
             Assert.Multiple(() =>
@@ -350,7 +367,11 @@ namespace Opc.Ua.XRegistry.Tests
         public void InvalidFederationIdentityRejectsAtTheConfigurationBoundary(string fault)
         {
             XRegistryFederationTarget valid = CreateFederationOptions().FederationTarget!;
+#if XREGISTRY_CLOUD436_REGISTRATION
+            OriginDataType? origin = valid.OriginRegistry;
+#else
             RegistryOriginDataType? origin = valid.OriginRegistry;
+#endif
             ExpandedNodeId nodeId = valid.ResourceNodeId;
             string serverUri = valid.ServerUri;
             string xid = valid.ResourceXid;
@@ -436,14 +457,14 @@ namespace Opc.Ua.XRegistry.Tests
         [TestCase("urn:Registry:One", "urn:registry:One")]
         public void OriginUriSpellingIsNeverNormalizedIntoTrust(string expected, string observed)
         {
-            var target = new XRegistryFederationTarget(new RegistryOriginDataType
+            var target = new XRegistryFederationTarget(new()
             {
                 OriginUri = expected,
                 ServerUri = string.Empty,
                 RegistryNodeId = ExpandedNodeId.Null
             }, "urn:example:remote", new ExpandedNodeId("resource", "urn:example:nodes"),
                 "/groups/one/resources/one");
-            RegistryOriginDataType claimedOrigin = target.OriginRegistry;
+            var claimedOrigin = target.OriginRegistry;
             claimedOrigin.OriginUri = observed;
 
             Assert.Multiple(() =>
@@ -468,9 +489,9 @@ namespace Opc.Ua.XRegistry.Tests
             Mock<IServerInternal> server = XRegistryServerTestHarness.CreateServer(options.RegistryNamespaceUri);
             server.Object.ServerUris.Append("urn:example:local");
             server.Object.ServerUris.Append("urn:example:other");
-            using var nm = new XRegistryFederationNodeManager(server.Object.AsNodeProviderContext(), null!, options);
+            using XRegistryFederationNodeManager nm = CreateNodeManager(options, admitProxy: true, server);
             await nm.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
-            var proxy = (ResourceState)nm.Find(ProxyNodeId(nm))!;
+            ResourceState proxy = FindProxy(nm)!;
             ExpandedNodeId original = proxy.ExternalReference!.Value;
             var reordered = new StringTable();
             reordered.Append("urn:example:local");
@@ -512,9 +533,9 @@ namespace Opc.Ua.XRegistry.Tests
                 _ => throw new ArgumentException("Unknown provider fault.", nameof(fault))
             };
             XRegistryServerOptions options = CreateFederationOptions();
-            using XRegistryFederationNodeManager nm = CreateNodeManager(options);
+            using XRegistryFederationNodeManager nm = CreateNodeManager(options, admitProxy: true);
             await nm.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
-            var proxy = (ResourceState)nm.Find(ProxyNodeId(nm))!;
+            ResourceState proxy = FindProxy(nm)!;
             var rejected = new Mock<IXRegistryFederationProvider>(MockBehavior.Strict);
             rejected.Setup(provider => provider.VerifyLogicalResourceAsync(
                     options.FederationTarget!, "opc.tcp://untrusted.example.org:4840", It.IsAny<CancellationToken>()))
@@ -541,11 +562,11 @@ namespace Opc.Ua.XRegistry.Tests
         public async Task EndpointUpdateCancellationPreservesBindingAndSerializesVerificationAsync()
         {
             XRegistryServerOptions options = CreateFederationOptions();
-            using XRegistryFederationNodeManager nm = CreateNodeManager(options);
+            using XRegistryFederationNodeManager nm = CreateNodeManager(options, admitProxy: true);
             await nm.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
-            var proxy = (ResourceState)nm.Find(ProxyNodeId(nm))!;
+            ResourceState proxy = FindProxy(nm)!;
             ExpandedNodeId reference = proxy.ExternalReference!.Value;
-            RegistryOriginDataType origin = proxy.OriginRegistry!.Value;
+            var origin = proxy.OriginRegistry!.Value;
             string? xid = proxy.Xid!.Value;
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var blocked = new Mock<IXRegistryFederationProvider>(MockBehavior.Strict);
@@ -576,7 +597,7 @@ namespace Opc.Ua.XRegistry.Tests
 
             Assert.Multiple(() =>
             {
-                Assert.That(nm.Find(ProxyNodeId(nm)), Is.SameAs(proxy));
+                Assert.That(FindProxy(nm), Is.SameAs(proxy));
                 Assert.That(proxy.ResourceUrl!.Value, Is.EqualTo(options.RemoteEndpointUrl));
                 Assert.That(proxy.ExternalReference.Value, Is.EqualTo(reference));
                 Assert.That(proxy.OriginRegistry.Value, Is.EqualTo(origin));
@@ -607,6 +628,7 @@ namespace Opc.Ua.XRegistry.Tests
                 .Returns((XRegistryFederationTarget _, string _, CancellationToken ct) =>
                     new ValueTask(BlockAsync(ct)));
             options.FederationProvider = provider.Object;
+            RequireVerificationOnly(options);
             using XRegistryFederationNodeManager nm = CreateNodeManager(options);
             using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             var references = new Dictionary<NodeId, IList<IReference>>();
@@ -618,7 +640,7 @@ namespace Opc.Ua.XRegistry.Tests
                 Throws.InstanceOf<OperationCanceledException>()).ConfigureAwait(false);
             Assert.Multiple(() =>
             {
-                Assert.That(nm.Find(ProxyNodeId(nm)), Is.Null);
+                Assert.That(FindProxy(nm), Is.Null);
                 Assert.That(references, Is.Empty);
             });
 
@@ -646,6 +668,7 @@ namespace Opc.Ua.XRegistry.Tests
                 .Callback(cancellation.Cancel)
                 .Returns(default(ValueTask));
             options.FederationProvider = provider.Object;
+            RequireVerificationOnly(options);
             using XRegistryFederationNodeManager nm = CreateNodeManager(options);
             var references = new Dictionary<NodeId, IList<IReference>>();
             if (!cancelDuringVerification)
@@ -659,7 +682,7 @@ namespace Opc.Ua.XRegistry.Tests
 
             Assert.Multiple(() =>
             {
-                Assert.That(nm.Find(ProxyNodeId(nm)), Is.Null);
+                Assert.That(FindProxy(nm), Is.Null);
                 Assert.That(nm.Find(ExpandedNodeId.ToNodeId(
                     ObjectTypeIds.RegistryType, nm.SystemContext.NamespaceUris)), Is.Null);
                 Assert.That(references, Is.Empty);
@@ -679,11 +702,11 @@ namespace Opc.Ua.XRegistry.Tests
             bool cancelDuringVerification)
         {
             XRegistryServerOptions options = CreateFederationOptions();
-            using XRegistryFederationNodeManager nm = CreateNodeManager(options);
+            using XRegistryFederationNodeManager nm = CreateNodeManager(options, admitProxy: true);
             await nm.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
-            var proxy = (ResourceState)nm.Find(ProxyNodeId(nm))!;
+            ResourceState proxy = FindProxy(nm)!;
             ExpandedNodeId reference = proxy.ExternalReference!.Value;
-            RegistryOriginDataType origin = proxy.OriginRegistry!.Value;
+            var origin = proxy.OriginRegistry!.Value;
             string? xid = proxy.Xid!.Value;
             using var cancellation = new CancellationTokenSource();
             var provider = new Mock<IXRegistryFederationProvider>(MockBehavior.Strict);
@@ -702,7 +725,7 @@ namespace Opc.Ua.XRegistry.Tests
 
             Assert.Multiple(() =>
             {
-                Assert.That(nm.Find(ProxyNodeId(nm)), Is.SameAs(proxy));
+                Assert.That(FindProxy(nm), Is.SameAs(proxy));
                 Assert.That(proxy.ResourceUrl!.Value, Is.EqualTo(options.RemoteEndpointUrl));
                 Assert.That(proxy.ExternalReference.Value, Is.EqualTo(reference));
                 Assert.That(proxy.OriginRegistry.Value, Is.EqualTo(origin));
@@ -728,7 +751,7 @@ namespace Opc.Ua.XRegistry.Tests
             XRegistryFederationTarget pinned = options.FederationTarget!;
             IXRegistryFederationProvider provider = options.FederationProvider!;
             string endpointUrl = options.RemoteEndpointUrl;
-            using XRegistryFederationNodeManager nm = CreateNodeManager(options);
+            using XRegistryFederationNodeManager nm = CreateNodeManager(options, admitProxy: true);
             if (!mutateBeforePublication)
             {
                 await nm.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
@@ -745,7 +768,7 @@ namespace Opc.Ua.XRegistry.Tests
             {
                 await nm.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             }
-            var proxy = (ResourceState)nm.Find(ProxyNodeId(nm))!;
+            ResourceState proxy = FindProxy(nm)!;
             Assert.That(proxy.ResourceUrl!.Value, Is.EqualTo(endpointUrl));
             await nm.UpdateEndpointAsync("opc.tcp://alternate.example.org:4841", provider).ConfigureAwait(false);
 
@@ -753,8 +776,8 @@ namespace Opc.Ua.XRegistry.Tests
             {
                 Assert.That(proxy.ExternalReference!.Value.WithServerIndex(0), Is.EqualTo(pinned.ResourceNodeId));
                 Assert.That(proxy.OriginRegistry!.Value, Is.EqualTo(pinned.OriginRegistry));
-                Assert.That(proxy.Xid!.Value, Is.EqualTo("/groups/federated/resources/federated-resource/versions/1"));
-                Assert.That(proxy.ResourceId!.Value, Is.EqualTo("federated-resource"));
+                Assert.That(proxy.Xid!.Value, Is.EqualTo(ProxyXid));
+                AssertProxyIdentifier(proxy);
             });
             Mock.Get(provider).Verify(p => p.VerifyLogicalResourceAsync(
                 pinned, "opc.tcp://alternate.example.org:4841", It.IsAny<CancellationToken>()), Times.Once);
@@ -772,15 +795,91 @@ namespace Opc.Ua.XRegistry.Tests
             return new NodeId(XRegistryWellKnown.FederationProxyObject, RegistryNamespaceIndex(nm));
         }
 
-        private static XRegistryFederationNodeManager CreateNodeManager(XRegistryServerOptions options)
+        private static XRegistryFederationNodeManager CreateNodeManager(
+            XRegistryServerOptions options, bool admitProxy = false, Mock<IServerInternal>? server = null)
         {
-            Mock<IServerInternal> server =
-                XRegistryServerTestHarness.CreateServer(options.RegistryNamespaceUri);
-            server.Object.ServerUris.Append("urn:example:local");
-            server.Object.ServerUris.Append("urn:example:unrelated-one");
-            server.Object.ServerUris.Append("urn:example:unrelated-two");
+            if (server is null)
+            {
+                server = XRegistryServerTestHarness.CreateServer(options.RegistryNamespaceUri);
+                server.Object.ServerUris.Append("urn:example:local");
+                server.Object.ServerUris.Append("urn:example:unrelated-one");
+                server.Object.ServerUris.Append("urn:example:unrelated-two");
+            }
+#if XREGISTRY_CLOUD436_REGISTRATION
+            if (admitProxy)
+            {
+                INodeProviderContext context = server.Object.AsNodeProviderContext();
+                var registry = new FederationAdmissionTestRegistry(context, null!, options.FederationProxyGroupId);
+                options.FederationProxyOwner = registry;
+                return new HostedFederation(context, options, registry);
+            }
+#endif
             return new XRegistryFederationNodeManager(server.Object.AsNodeProviderContext(), null!, options);
         }
+
+        private static ResourceState? FindProxy(XRegistryFederationNodeManager manager)
+        {
+#if XREGISTRY_CLOUD436_REGISTRATION
+            if (manager is HostedFederation hosted)
+            {
+                return hosted.Registry.FindProxy("federated-resource");
+            }
+#endif
+            return (ResourceState?)manager.Find(ProxyNodeId(manager));
+        }
+
+        private static void AssertProxyIdentifier(ResourceState proxy)
+        {
+#if XREGISTRY_CLOUD436_REGISTRATION
+            Assert.That(proxy.BrowseName.Name, Is.EqualTo("federated-resource"));
+            Assert.That(proxy.VersionId, Is.Null);
+            Assert.That(proxy.Versions, Is.Null);
+#else
+            Assert.That(proxy.ResourceId!.Value, Is.EqualTo("federated-resource"));
+#endif
+        }
+
+        private static void RequireVerificationOnly(XRegistryServerOptions options)
+        {
+#if XREGISTRY_CLOUD436_REGISTRATION
+            options.FederationProxyOwner = new Mock<IXRegistryFederationProxyOwner>(MockBehavior.Strict).Object;
+#endif
+        }
+
+#if XREGISTRY_CLOUD436_REGISTRATION
+        private sealed class HostedFederation(
+            INodeProviderContext context, XRegistryServerOptions options, FederationAdmissionTestRegistry registry)
+            : XRegistryFederationNodeManager(context, null!, options)
+        {
+            public FederationAdmissionTestRegistry Registry { get; } = registry;
+
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+            {
+                definition.Configure((_, ct) =>
+                    Registry.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>(), ct));
+                base.DefineAddressSpace(definition);
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                try
+                {
+                    base.Dispose(disposing);
+                }
+                finally
+                {
+                    if (disposing)
+                    {
+                        Registry.Dispose();
+                    }
+                }
+            }
+        }
+
+        private const string ProxyXid = "/groups/federated/resources/federated-resource";
+#else
+        private const string ProxyXid = "/groups/federated/resources/federated-resource/versions/1";
+#endif
 
         private static XRegistryServerOptions CreateFederationOptions()
         {
@@ -794,7 +893,7 @@ namespace Opc.Ua.XRegistry.Tests
                 PublishFederationProxy = true,
                 RemoteEndpointUrl = "opc.tcp://remote.example.org:4840",
                 FederationTarget = new XRegistryFederationTarget(
-                    new RegistryOriginDataType
+                    new()
                     {
                         OriginUri = string.Empty,
                         ServerUri = "urn:example:remote",

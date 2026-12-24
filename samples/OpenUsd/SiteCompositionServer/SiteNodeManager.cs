@@ -91,6 +91,13 @@ namespace SiteComposition
         private OpenUsdStageState? m_siteStage;
         private FolderState? m_areas;
 
+#if OPENUSD_STAGED_REGISTRY
+        /// <summary>
+        /// Gets the sample's explicitly configured native Registry mount provider.
+        /// </summary>
+        internal IOpenUsdHostedStageProvider? OpenUsdMounts { get; init; }
+#endif
+
         /// <summary>
         /// Initialises a new <see cref="SiteNodeManager"/>.
         /// </summary>
@@ -118,9 +125,12 @@ namespace SiteComposition
         protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
         {
             base.DefineAddressSpace(definition);
+#if !OPENUSD_STAGED_REGISTRY
             definition.AddNodes(CreatePredefinedNodes);
+#endif
         }
 
+#if !OPENUSD_STAGED_REGISTRY
         private static NodeStateCollection CreatePredefinedNodes(ISystemContext context)
         {
             var nodes = new NodeStateCollection();
@@ -128,6 +138,7 @@ namespace SiteComposition
             nodes.AddOpcUaOpenUsd(context);
             return nodes;
         }
+#endif
 
         /// <inheritdoc/>
         protected override async ValueTask ConfigureAsync(
@@ -138,7 +149,9 @@ namespace SiteComposition
             await MaterialiseOpenUsdFacilityAsync(cancellationToken).ConfigureAwait(false);
             await MaterialiseCrossServerCompositionAsync(cancellationToken).ConfigureAwait(false);
 
+#if !OPENUSD_STAGED_REGISTRY
             await LinkOpenUsdRootToServerAsync(cancellationToken).ConfigureAwait(false);
+#endif
 
             m_log.SiteAddressSpaceReady(
                 m_options.PumpServerEndpointUrl ?? "(none)",
@@ -230,10 +243,12 @@ namespace SiteComposition
             AddSubordinate(site, ns, "Powerhouse", s_generatorComponentId, PowerhousePrimPath,
                 m_options.GeneratorServerUri, m_options.GeneratorComponentId, m_options.GeneratorServerEndpointUrl);
 
+#if !OPENUSD_STAGED_REGISTRY
             if (m_openUsdRoot?.Representations is FolderState registry)
             {
                 site.RegisterInDiscovery(registry);
             }
+#endif
 
             // The representation is built after its owner was registered, so it has
             // to register its own subtree - otherwise it browses from nowhere and a
@@ -241,6 +256,13 @@ namespace SiteComposition
             SystemContext.AssignInstanceChildNodeIds(site);
             await AddressSpace.AddNodeAsync(site, cancellationToken)
                 .ConfigureAwait(false);
+#if OPENUSD_STAGED_REGISTRY
+            if (m_openUsdRoot?.Representations is FolderState registry)
+            {
+                await AddressSpace.AddReferenceAsync(site.NodeId, ReferenceTypeIds.Organizes, true, registry.NodeId,
+                    cancellationToken).ConfigureAwait(false);
+            }
+#endif
         }
 
         /// <summary>
@@ -294,6 +316,11 @@ namespace SiteComposition
         {
             try
             {
+#if OPENUSD_STAGED_REGISTRY
+                (m_openUsdRoot, m_siteStage) = await OpenUsdHostedStageBootstrap.PublishAsync(
+                    OpenUsdMounts, "site", SiteRootLayerIdentifier, LoadServedAssets(), [], cancellationToken)
+                    .ConfigureAwait(false);
+#else
                 ushort ns = (ushort)Context.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
 
                 OpenUsdRootState root = SystemContext.CreateInstanceOfOpenUsdRootType(
@@ -332,6 +359,7 @@ namespace SiteComposition
                 await AddressSpace.AddNodeAsync(root, cancellationToken)
                     .ConfigureAwait(false);
                 m_openUsdRoot = root;
+#endif
             }
             catch (Exception ex)
             {
@@ -374,6 +402,7 @@ namespace SiteComposition
             return ms.ToArray();
         }
 
+#if !OPENUSD_STAGED_REGISTRY
         /// <summary>
         /// Makes the OpenUSD facility browsable from the Server Object.
         /// </summary>
@@ -391,6 +420,7 @@ namespace SiteComposition
                 m_openUsdRoot.NodeId,
                 cancellationToken).ConfigureAwait(false);
         }
+#endif
 
     }
 
@@ -412,6 +442,9 @@ namespace SiteComposition
     public sealed class SiteNodeManagerFactory : IAsyncNodeManagerFactory
     {
         private readonly IOptions<SiteCompositionOptions>? m_options;
+#if OPENUSD_STAGED_REGISTRY
+        private readonly IOpenUsdHostedStageProvider? m_openUsdMounts;
+#endif
 
         /// <summary>
         /// Initialises a factory without options.
@@ -424,9 +457,18 @@ namespace SiteComposition
         /// Initialises a factory with sample options.
         /// </summary>
         /// <param name="options">Sample options.</param>
+#if OPENUSD_STAGED_REGISTRY
+        /// <param name="openUsdMounts">Explicit host Registry mounts for staged asset delivery.</param>
+        public SiteNodeManagerFactory(
+            IOptions<SiteCompositionOptions>? options, IOpenUsdHostedStageProvider? openUsdMounts = null)
+#else
         public SiteNodeManagerFactory(IOptions<SiteCompositionOptions>? options)
+#endif
         {
             m_options = options;
+#if OPENUSD_STAGED_REGISTRY
+            m_openUsdMounts = openUsdMounts;
+#endif
         }
 
         /// <inheritdoc/>
@@ -444,7 +486,14 @@ namespace SiteComposition
             CancellationToken cancellationToken = default)
         {
 #pragma warning disable CA2000 // ownership transferred to server
+#if OPENUSD_STAGED_REGISTRY
+            IAsyncNodeManager nodeManager = new SiteNodeManager(server, configuration, m_options)
+            {
+                OpenUsdMounts = m_openUsdMounts
+            };
+#else
             IAsyncNodeManager nodeManager = new SiteNodeManager(server, configuration, m_options);
+#endif
 #pragma warning restore CA2000
             return new ValueTask<IAsyncNodeManager>(nodeManager);
         }

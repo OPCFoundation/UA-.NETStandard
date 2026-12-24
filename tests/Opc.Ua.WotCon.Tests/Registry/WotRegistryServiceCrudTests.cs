@@ -127,7 +127,7 @@ namespace Opc.Ua.WotCon.Tests.Registry
 
             Assert.That(outcome.FormatValidated, Is.False);
             Assert.That(outcome.FormatOutcome, Is.EqualTo(WoTOutcomeEnum.Skipped));
-            Assert.That(outcome.FormatReason, Is.Not.Empty);
+            Assert.That(outcome.FormatReason.Text, Is.Not.Null.And.Not.Empty);
             WotResource? resource = service.Current.FindResource("sensors", "a");
             Assert.That(resource!.Validation, Is.Not.Null);
             Assert.That(resource.Validation!.FormatOutcome, Is.EqualTo(WoTOutcomeEnum.Skipped));
