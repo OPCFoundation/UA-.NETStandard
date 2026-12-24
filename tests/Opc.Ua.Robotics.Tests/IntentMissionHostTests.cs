@@ -674,14 +674,21 @@ namespace Opc.Ua.Robotics.Tests
             Assert.Multiple(() => Assert.That(state, Is.EqualTo(ExecutionStateEnum.Succeeded)));
         }
 
-        [Test]
-        public async Task CancelledMissionReportsCorrectState()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task CancelledMissionReportsCorrectState(bool waitForExecution)
         {
             m_executor.Gate = new SemaphoreSlim(0);
+            var executionStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            m_executor.OnExecute = _ => executionStarted.TrySetResult(true);
             m_host = NewHost(Options());
 
             MissionAdmission admission = m_host.SubmitMission(m_context, null, SimpleMission("cancel-m"));
             Assert.That(admission.Accepted, Is.True);
+            if (waitForExecution)
+            {
+                await executionStarted.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            }
 
             bool cancelled = m_host.CancelMission(m_context, null, "cancel-m", StopModeEnum.QuickStop);
             Assert.That(cancelled, Is.True);

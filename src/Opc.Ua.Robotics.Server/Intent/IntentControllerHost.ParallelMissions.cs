@@ -228,26 +228,13 @@ namespace Opc.Ua.RobotIntent.Server
             {
                 CancelLocked(context, queued, IntentFailureEnum.None, StopModeEnum.OnPath);
             }
-            IntentEntry[] active = GetCancellableActiveLocked(mission.MissionId);
-            if (active.Length > 0)
+            HashSet<IntentEntry> confirmed = ConfirmCancellationLocked(mission.MissionId);
+            foreach (IntentEntry executing in confirmed)
             {
-                HashSet<IntentEntry> confirmed;
-                m_lock.Exit();
-                try
+                if (m_active.Contains(executing) && executing.State == ExecutionStateEnum.Executing &&
+                    CapabilityPermitsCancelLocked(executing.Intent))
                 {
-                    confirmed = ConfirmCancellation(active);
-                }
-                finally
-                {
-                    m_lock.Enter();
-                }
-                foreach (IntentEntry executing in confirmed)
-                {
-                    if (m_active.Contains(executing) && executing.State == ExecutionStateEnum.Executing &&
-                        CapabilityPermitsCancelLocked(executing.Intent))
-                    {
-                        CancelLocked(context, executing, IntentFailureEnum.None, StopModeEnum.OnPath);
-                    }
+                    CancelLocked(context, executing, IntentFailureEnum.None, StopModeEnum.OnPath);
                 }
             }
             TryFinishParallelMissionLocked(context, mission);
