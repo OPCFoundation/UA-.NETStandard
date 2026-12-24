@@ -923,6 +923,24 @@ namespace Opc.Ua.Client.Tests
             Assert.That(created.Status.Id, Is.EqualTo(77u));
         }
 
+        [Test]
+        public async Task ReceivedGetMonitoredItemsTimeoutPreventsDestructiveRecreationAsync()
+        {
+            using Subscription subscription = CreateSubscription();
+            subscription.AddItem(CreateItem(4330u, "Clone"));
+            Mock<ISession> session = CreateGetMonitoredItemsSession([], []);
+            session.Setup(s => s.CallAsync(It.IsAny<RequestHeader>(), It.IsAny<ArrayOf<CallMethodRequest>>(),
+                It.IsAny<CancellationToken>())).ThrowsAsync(new ComplexTypeDeliveryException(
+                    new CallResponse { Results = [new CallMethodResult { StatusCode = StatusCodes.BadTimeout }] },
+                    ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError)));
+            subscription.Session = session.Object;
+            (bool transferred, _) = await subscription.TransferWithAcknowledgementsAsync(
+                session.Object, 9, [], true, CancellationToken.None).ConfigureAwait(false);
+            Assert.That(transferred, Is.False);
+            session.Verify(s => s.DeleteSubscriptionsAsync(It.IsAny<RequestHeader>(), It.IsAny<ArrayOf<uint>>(),
+                It.IsAny<CancellationToken>()), Times.Never);
+        }
+
         /// <summary>
         /// A clone of a live subscription carries no server ids, so without
         /// GetMonitoredItems its items could never be modified or deleted.

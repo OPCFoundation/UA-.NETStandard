@@ -170,8 +170,9 @@ namespace Opc.Ua.Client.Subscriptions
             m_mockSubscriptionServices.VerifyNoOtherCalls();
         }
 
-        [Test]
-        public async Task PostReceiptFailureKeepsRevisedSubscriptionSettingsAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task PostReceiptFailureKeepsRevisedSubscriptionSettingsAsync(bool failFirstModeChange)
         {
             var revised = new ModifySubscriptionResponse
             {
@@ -185,11 +186,19 @@ namespace Opc.Ua.Client.Subscriptions
                 .Throws(new ComplexTypeDeliveryException(revised, ["ResponseHeader.AdditionalHeader"],
                     new ServiceResultException(StatusCodes.BadDecodingError)))
                 .Verifiable(Times.Once);
+            int modeCalls = 0;
             m_mockSubscriptionServices.Setup(service => service.SetPublishingModeAsync(
                 It.IsAny<RequestHeader>(), true, It.IsAny<ArrayOf<uint>>(), It.IsAny<CancellationToken>()))
-                .Throws(new ComplexTypeDeliveryException(new SetPublishingModeResponse { Results = [StatusCodes.Good] },
-                    ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError)))
-                .Verifiable(Times.Once);
+                .Returns(() =>
+                {
+                    if (++modeCalls == 1 && failFirstModeChange)
+                    {
+                        throw new ServiceResultException(StatusCodes.BadTimeout);
+                    }
+                    throw new ComplexTypeDeliveryException(
+                        new SetPublishingModeResponse { Results = [StatusCodes.Good] },
+                        ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError));
+                });
             await using var sut = new TestSubscription(m_session, m_mockNotificationDataHandler.Object,
                 m_completion, m_options, m_telemetry, 22);
             SubscriptionOptions requested = TestSubscription.SubscriptionOptions with
@@ -197,10 +206,19 @@ namespace Opc.Ua.Client.Subscriptions
                 Priority = 4,
                 PublishingEnabled = true
             };
+            if (failFirstModeChange)
+            {
+                await Assert.ThatAsync(async () => await sut.ModifyAsync(requested, CancellationToken.None)
+                    .ConfigureAwait(false), Throws.TypeOf<ServiceResultException>()
+                        .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadTimeout));
+                Assert.That(sut.CurrentPriority, Is.EqualTo(4));
+                Assert.That(sut.CurrentPublishingEnabled, Is.False);
+            }
             await sut.ModifyAsync(requested, CancellationToken.None).ConfigureAwait(false);
             await sut.ModifyAsync(requested, CancellationToken.None).ConfigureAwait(false);
             Assert.That(sut.CurrentPublishingInterval, Is.EqualTo(TimeSpan.FromSeconds(1)));
             Assert.That(sut.CurrentPublishingEnabled, Is.True);
+            Assert.That(modeCalls, Is.EqualTo(failFirstModeChange ? 2 : 1));
             m_mockSubscriptionServices.Verify();
         }
 

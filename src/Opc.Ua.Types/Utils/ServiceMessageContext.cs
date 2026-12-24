@@ -46,8 +46,17 @@ namespace Opc.Ua
         /// <param name="telemetry">The telemetry context to use to create
         /// obvservability instruments</param>
         public ServiceMessageContext(IServiceMessageContext context, ITelemetryContext telemetry)
+            : this(context, telemetry, shareMappings: false)
+        {
+        }
+
+        /// <summary>
+        /// Copies decoder settings, optionally sharing the owner's live URI tables for internal clients.
+        /// </summary>
+        internal ServiceMessageContext(IServiceMessageContext context, ITelemetryContext telemetry, bool shareMappings)
             : this(context.Telemetry ?? telemetry, context.Factory,
-                new NamespaceTable(context.NamespaceUris), new StringTable(context.ServerUris))
+                shareMappings ? context.NamespaceUris : new NamespaceTable(context.NamespaceUris),
+                shareMappings ? context.ServerUris : new StringTable(context.ServerUris))
         {
             MaxStringLength = context.MaxStringLength;
             MaxByteStringLength = context.MaxByteStringLength;

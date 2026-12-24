@@ -262,6 +262,7 @@ namespace Opc.Ua.Client
                             await owner.m_cache.EnsureAsync([body.TypeId], encoding, DiscoveryToken())
                                 .ConfigureAwait(false);
                         results[0] = Decode(owner, image, walker, 0);
+                        ValidateSource(owner);
                     }
                     else
                     {
@@ -278,6 +279,7 @@ namespace Opc.Ua.Client
                                 token.ThrowIfCancellationRequested();
                                 results[i] = Decode(owner, image, walker, i);
                             }
+                            ValidateSource(owner);
                         }
                     }
                     walker.Walk(copy, results);
@@ -331,7 +333,7 @@ namespace Opc.Ua.Client
             return (owner, encoding);
         }
 
-        private ExtensionObject Decode(
+        private static ExtensionObject Decode(
             ComplexTypeCoordinator owner, IServiceMessageContext image, ComplexValueWalker walker, int index)
         {
             owner.ThrowIfRetired();
@@ -345,12 +347,16 @@ namespace Opc.Ua.Client
                 throw new ServiceResultException(StatusCodes.BadDecodingError,
                     $"Could not decode application value at {walker.Paths[index]}.");
             }
+            return new ExtensionObject(body.TypeId, decoded);
+        }
+
+        private void ValidateSource(ComplexTypeCoordinator owner)
+        {
             owner.ThrowIfRetired();
             if (owner != this)
             {
-                ComplexValueOrigin.ValidateMappings(image, Source);
+                ComplexValueOrigin.ValidateMappings(owner.Source, Source);
             }
-            return new ExtensionObject(body.TypeId, decoded);
         }
 
         private ValueTask<SessionRequestContext> CaptureMetadataAsync(CancellationToken ct)

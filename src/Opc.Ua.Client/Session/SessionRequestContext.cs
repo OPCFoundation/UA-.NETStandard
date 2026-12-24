@@ -26,7 +26,7 @@ namespace Opc.Ua.Client
         /// </summary>
         internal SessionRequestContext(
             ManagedSession? owner, Session session, long generation, bool requireConfidentiality = false,
-            ComplexTypeCoordinator? metadataOwner = null)
+            ComplexTypeCoordinator? metadataOwner = null, bool applicationClient = false)
         {
             m_owner = owner;
             m_metadataOwner = metadataOwner;
@@ -59,7 +59,9 @@ namespace Opc.Ua.Client
             ValidateConfidentiality(endpoint);
             m_namespaceUris = session.NamespaceUris.ToArrayOf();
             m_serverUris = session.ServerUris.ToArrayOf();
-            m_messageContext = new ServiceMessageContext(session.MessageContext, session.MessageContext.Telemetry);
+            m_shareMappings = metadataOwner != null || applicationClient;
+            m_messageContext = new ServiceMessageContext(
+                session.MessageContext, session.MessageContext.Telemetry, m_shareMappings);
             m_endpoint = SnapshotEndpoint(endpoint ?? session.ConfiguredEndpoint.Description);
             m_endpointConfiguration = SnapshotEndpointConfiguration(session.ConfiguredEndpoint.Configuration)
                 ?? EndpointConfiguration.Create();
@@ -417,13 +419,9 @@ namespace Opc.Ua.Client
         /// </summary>
         private bool Matches(StringTable table, ArrayOf<string> captured)
         {
-            // A metadata lookup uses only indexes already present at capture. An append during
-            // discovery is safe; public borrows still require exactly the captured tables.
-            if (m_metadataOwner != null)
-            {
-                return ComplexValueOrigin.Matches(table, captured);
-            }
-            return table.Count == captured.Count && ComplexValueOrigin.Matches(table, captured);
+            // Private discovery and application clients see appends made by the decoder.
+            // Public request contexts continue to require exactly the captured mappings.
+            return (m_shareMappings || table.Count == captured.Count) && ComplexValueOrigin.Matches(table, captured);
         }
 
         /// <summary>
@@ -566,6 +564,7 @@ namespace Opc.Ua.Client
         private readonly ArrayOf<string> m_namespaceUris;
         private readonly ArrayOf<string> m_serverUris;
         private readonly ServiceMessageContext m_messageContext;
+        private readonly bool m_shareMappings;
         private readonly EndpointDescription m_endpoint;
         private readonly EndpointConfiguration m_endpointConfiguration;
 

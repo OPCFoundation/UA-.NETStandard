@@ -1627,6 +1627,7 @@ namespace Opc.Ua.Client.Subscriptions
             // modify the subscription.
             AdjustCounts(options, out uint revisedMaxKeepAliveCount, out uint revisedLifetimeCount);
 
+            ModifySubscriptionResponse? response = null;
             if (ShouldModifyRequestedSettings(
                     options.PublishingInterval,
                     revisedMaxKeepAliveCount,
@@ -1634,7 +1635,6 @@ namespace Opc.Ua.Client.Subscriptions
                     options.Priority,
                     options.MaxNotificationsPerPublish))
             {
-                ModifySubscriptionResponse response;
                 try
                 {
                     response = await m_context.SubscriptionServiceSet.ModifySubscriptionAsync(null, Id,
@@ -1648,31 +1648,36 @@ namespace Opc.Ua.Client.Subscriptions
                     ReportServiceDeliveryFailure(ex);
                 }
 
-                if (options.PublishingEnabled != CurrentPublishingEnabled)
-                {
-                    await SetPublishingModeAsync(options, ct).ConfigureAwait(false);
-                }
-
                 RememberRequestedSettings(
                     options.PublishingInterval,
                     revisedMaxKeepAliveCount,
                     revisedLifetimeCount,
                     options.Priority,
                     options.MaxNotificationsPerPublish);
-                OnSubscriptionUpdateComplete(false, 0,
-                    SaturatingTimeSpan.FromMilliseconds(
-                        response.RevisedPublishingInterval, options.PublishingInterval),
-                    response.RevisedMaxKeepAliveCount, response.RevisedLifetimeCount,
-                    options.Priority, options.MaxNotificationsPerPublish,
-                    options.PublishingEnabled);
             }
-            else if (options.PublishingEnabled != CurrentPublishingEnabled)
+            try
             {
-                await SetPublishingModeAsync(options, ct).ConfigureAwait(false);
-
-                // update current state.
-                CurrentPublishingEnabled = options.PublishingEnabled;
-                OnSubscriptionStateChanged(SubscriptionState.Modified);
+                if (options.PublishingEnabled != CurrentPublishingEnabled)
+                {
+                    await SetPublishingModeAsync(options, ct).ConfigureAwait(false);
+                    CurrentPublishingEnabled = options.PublishingEnabled;
+                    if (response == null)
+                    {
+                        OnSubscriptionStateChanged(SubscriptionState.Modified);
+                    }
+                }
+            }
+            finally
+            {
+                // ModifySubscription has already completed even if the separate mode change failed.
+                if (response != null)
+                {
+                    OnSubscriptionUpdateComplete(false, 0,
+                        SaturatingTimeSpan.FromMilliseconds(
+                            response.RevisedPublishingInterval, options.PublishingInterval),
+                        response.RevisedMaxKeepAliveCount, response.RevisedLifetimeCount,
+                        options.Priority, options.MaxNotificationsPerPublish, CurrentPublishingEnabled);
+                }
             }
 
             async Task SetPublishingModeAsync(SubscriptionOptions options, CancellationToken ct)

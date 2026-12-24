@@ -151,6 +151,30 @@ namespace Opc.Ua.Client.Tests.SessionContexts
                 Is.EqualTo(NodeId.Parse("s=original-token")));
         }
 
+        [Test]
+        public async Task InternalBatchesAllowNamespaceAppendsButNotRemappingAsync()
+        {
+            await using var fixture = new SessionRequestContextTestContext();
+            fixture.InnerSession.OperationLimits.MaxNodesPerMethodCall = 1;
+            await using SessionRequestContext context = fixture.InnerSession.CreateRequestContext(
+                fixture.ManagedSession, applicationClient: true);
+            fixture.Handler = (_, _) =>
+            {
+                fixture.InnerSession.NamespaceUris.GetIndexOrAppend("urn:request-context:added");
+                return new ValueTask<IServiceResponse>(new CallResponse { Results = [new CallMethodResult()] });
+            };
+            CallResponse response = await context.Session.CallAsync(null,
+                [new CallMethodRequest(), new CallMethodRequest()], CancellationToken.None).ConfigureAwait(false);
+            Assert.That(response.Results.Count, Is.EqualTo(2));
+            Assert.That(context.Session.NamespaceUris.GetIndex("urn:request-context:added"), Is.Positive);
+            fixture.InnerSession.NamespaceUris.Update(["http://opcfoundation.org/UA/", "urn:changed"]);
+            await Assert.ThatAsync(async () => await context.Session.CallAsync(null,
+                [new CallMethodRequest()], CancellationToken.None).ConfigureAwait(false),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadSessionIdInvalid));
+            Assert.That(fixture.Requests, Has.Count.EqualTo(2));
+        }
+
         /// <summary>
         /// Namespace metadata stays captured and remapping is rejected before sending the request.
         /// </summary>

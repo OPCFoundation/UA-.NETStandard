@@ -82,16 +82,13 @@ namespace Opc.Ua.Client
         {
             lock (m_requestContextIdentity)
             {
-                ComplexTypeCoordinator coordinator = GetComplexTypes();
-                if (m_applicationClient != null &&
-                    (m_applicationClient.Invalidated.IsCompleted ||
-                    m_applicationClient.Session.NamespaceUris.Count != coordinator.Source.NamespaceUris.Count ||
-                    m_applicationClient.Session.ServerUris.Count != coordinator.Source.ServerUris.Count))
+                GetComplexTypes();
+                if (m_applicationClient?.Invalidated.IsCompleted == true)
                 {
                     RetireApplicationClient();
                 }
 
-                m_applicationClient ??= CreateRequestContext(owner);
+                m_applicationClient ??= CreateRequestContext(owner, applicationClient: true);
                 var client = (Session)m_applicationClient.Session;
                 client.CopyOperationLimitsFrom(this);
                 client.ActivityTraceFlags = ActivityTraceFlags;

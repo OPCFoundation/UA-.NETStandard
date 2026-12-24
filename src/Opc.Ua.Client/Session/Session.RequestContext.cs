@@ -56,12 +56,13 @@ namespace Opc.Ua.Client
         /// Captures one identity consistently, including when recovery recreates this object in place.
         /// </summary>
         internal SessionRequestContext CreateRequestContext(
-            ManagedSession? owner, bool requireConfidentiality = false, ComplexTypeCoordinator? metadataOwner = null)
+            ManagedSession? owner, bool requireConfidentiality = false, ComplexTypeCoordinator? metadataOwner = null,
+            bool applicationClient = false)
         {
             lock (m_requestContextIdentity)
             {
                 return new SessionRequestContext(
-                    owner, this, m_requestContextGeneration, requireConfidentiality, metadataOwner);
+                    owner, this, m_requestContextGeneration, requireConfidentiality, metadataOwner, applicationClient);
             }
         }
 

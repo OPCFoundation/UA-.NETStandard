@@ -2930,11 +2930,18 @@ namespace Opc.Ua.Client
                     outputArguments = await Session.CallAsync(
                         ObjectIds.Server, MethodIds.Server_GetMonitoredItems, ct, TransferId).ConfigureAwait(false);
                 }
-                catch (ComplexTypeDeliveryException ex) when (ex.Response is CallResponse received &&
-                    received.Results.Count == 1 && StatusCode.IsGood(received.Results[0].StatusCode))
+                catch (ComplexTypeDeliveryException ex) when (ex.Response is CallResponse received)
                 {
                     Subscriptions.SubscriptionLog.SubscriptionServiceDeliveryFailed(m_logger, ex, TransferId,
                         ex.StatusCode);
+                    if (received.Results.Count != 1)
+                    {
+                        return (StatusCodes.BadUnexpectedError, default, default);
+                    }
+                    if (StatusCode.IsNotGood(received.Results[0].StatusCode))
+                    {
+                        return (received.Results[0].StatusCode, default, default);
+                    }
                     outputArguments = received.Results[0].OutputArguments;
                 }
                 if (outputArguments.Count == 2 &&

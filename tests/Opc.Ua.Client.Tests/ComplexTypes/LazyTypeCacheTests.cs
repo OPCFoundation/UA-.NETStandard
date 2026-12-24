@@ -58,14 +58,15 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             Task<IServiceMessageContext> load = model.LoadAsync(1).AsTask();
             await model.Started.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
             SessionRequestContext first = model.Borrowed!;
-            model.Owner.NamespaceUris.GetIndexOrAppend("urn:late:response");
+            model.DependencyNamespace = model.Owner.NamespaceUris.GetIndexOrAppend("urn:late:response");
             model.Release.TrySetResult(true);
             IServiceMessageContext image = await load.ConfigureAwait(false);
             Assert.That(image.Factory.ContainsEncodeableType(model.Id(1)), Is.True);
+            Assert.That(image.Factory.ContainsEncodeableType(new ExpandedNodeId(3u, "urn:late:response")), Is.True);
             Assert.That(first.Invalidated.IsCompleted, Is.False);
             await model.LoadAsync(4).ConfigureAwait(false);
-            Assert.That(model.Borrowed, Is.Not.SameAs(first));
-            Assert.That(first.Invalidated.IsCompleted, Is.True);
+            Assert.That(model.Borrowed, Is.SameAs(first));
+            Assert.That(first.Invalidated.IsCompleted, Is.False);
             Assert.That((await model.LoadAsync(1).ConfigureAwait(false)).Factory.ContainsType(model.Id(4)), Is.True);
         }
 
@@ -399,6 +400,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             public FakeTimeProvider Clock { get; } = new();
             public LazyTypeCache Cache { get; }
             public ComplexTypeCoordinator? MetadataOwner { get; set; }
+            public ushort? DependencyNamespace { get; set; }
             public SessionRequestContext? Borrowed { get; private set; }
             public List<NodeId> VariableReads { get; } = [];
             public int ReadBatches { get; private set; }
@@ -417,7 +419,8 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
                 Owner.Dispose();
             }
 
-            public NodeId Id(uint number) => new(number, m_ns);
+            public NodeId Id(uint number) => new(number,
+                number is 3 or 103 or 203 ? DependencyNamespace ?? m_ns : m_ns);
 
             public ExpandedNodeId Expand(uint number) => NodeId.ToExpandedNodeId(Id(number), Owner.NamespaceUris);
 
@@ -507,7 +510,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
                 {
                     Attributes.NodeClass => new DataValue((int)NodeClass.DataType),
                     Attributes.NodeId => new DataValue(item.NodeId),
-                    Attributes.BrowseName => new DataValue(new QualifiedName(name, m_ns)),
+                    Attributes.BrowseName => new DataValue(new QualifiedName(name, item.NodeId.NamespaceIndex)),
                     Attributes.DisplayName => new DataValue(new LocalizedText(name)),
                     Attributes.IsAbstract => new DataValue(false),
                     Attributes.DataTypeDefinition => new DataValue(new ExtensionObject(new StructureDefinition
