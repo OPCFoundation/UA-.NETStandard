@@ -39,6 +39,12 @@ namespace Opc.Ua.Server
             return IndexManagedNode(owner, namespaces, dictionary, node, serviceReservation);
         }
 
+        NodeState? IManagedNodeHost.ReplaceManagedNode(
+            IAsyncNodeManager owner, PredefinedNodeDictionary dictionary, NodeId nodeId, NodeState node)
+        {
+            return ReplaceManagedNode(owner, dictionary, nodeId, node);
+        }
+
         void IManagedNodeHost.ReleaseDeletedManagedNodes(
             AsyncCustomNodeManager owner,
             NamespaceTable namespaces,

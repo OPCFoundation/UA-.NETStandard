@@ -51,6 +51,12 @@ namespace Opc.Ua.Server
             NodeId serviceReservation = default);
 
         /// <summary>
+        /// Replaces the indexed node unless an accepted dependent retains its exact identity.
+        /// </summary>
+        NodeState? ReplaceManagedNode(
+            IAsyncNodeManager owner, PredefinedNodeDictionary dictionary, NodeId nodeId, NodeState node);
+
+        /// <summary>
         /// Releases claims for the exact instances explicitly removed from a live address space.
         /// </summary>
         /// <param name="owner">The manager that owned the nodes.</param>
