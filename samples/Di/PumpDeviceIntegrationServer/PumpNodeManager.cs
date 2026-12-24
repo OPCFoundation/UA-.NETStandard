@@ -510,7 +510,7 @@ namespace Pumps
         /// every manager it produces.
         /// </summary>
         public PumpNodeManagerFactory(
-            IDiPostSetupRunner? runner,
+            IDiPostSetupRunner? runner = null,
 #if OPENUSD_STAGED_REGISTRY
             IOptions<PumpDeviceIntegrationOptions>? options = null,
             IOpenUsdHostedStageProvider? openUsdMounts = null)

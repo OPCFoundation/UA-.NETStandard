@@ -17,6 +17,7 @@ using Opc.Ua.Client;
 using Opc.Ua.OpenUsd;
 using Opc.Ua.OpenUsd.Client;
 using Opc.Ua.OpenUsd.Server;
+using Opc.Ua.OpenUsd.Tests;
 using Opc.Ua.Security.Certificates;
 using Opc.Ua.Server;
 using Opc.Ua.Server.Fluent;
@@ -52,6 +53,7 @@ namespace Opc.Ua.Di.Tests
 
         private ITelemetryContext m_telemetry = null!;
         private IHost? m_site;
+        private StagedOpenUsdHost? m_mount;
         private ISession? m_siteSession;
         private ApplicationConfiguration m_client = null!;
         private string m_remoteEndpoint = null!;
@@ -65,7 +67,8 @@ namespace Opc.Ua.Di.Tests
             Directory.CreateDirectory(m_work);
             m_remoteEndpoint = $"opc.tcp://localhost:{FreePort()}/federation-device";
             string siteEndpoint = $"opc.tcp://localhost:{FreePort()}/federation-site";
-            m_site = BuildHost("FedSite", siteEndpoint, secureOnly: false, (services, builder) =>
+            m_mount = await DiOpenUsdMounts.CreateSiteAsync().ConfigureAwait(false);
+            m_site = BuildHost("FedSite", siteEndpoint, secureOnly: true, (services, builder) =>
             {
                 services.Configure<SiteCompositionOptions>(options =>
                 {
@@ -73,11 +76,17 @@ namespace Opc.Ua.Di.Tests
                     options.PumpServerUri = ApplicationUri(MatchingApplication);
                     options.PumpComponentId = s_selected;
                 });
-                builder.AddNodeManager<SiteNodeManagerFactory>();
+                services.PostConfigure<OpcUaServerOptions>(options =>
+                    options.UserTokenPolicies.Add(new OpcUaUserTokenPolicy { TokenType = UserTokenType.UserName }));
+                builder.AddDiOpenUsdMount(m_mount)
+                    .AddIdentityAuthenticator<PumpOpenUsdE2eTests.TestUserAuthenticator>()
+                    .AddNodeManager<SiteNodeManagerFactory>();
             });
             await StartListeningAsync(m_site).ConfigureAwait(false);
             m_client = await CreateClientAsync().ConfigureAwait(false);
-            m_siteSession = await OpenAsync(siteEndpoint, secured: false, CancellationToken.None).ConfigureAwait(false);
+            await TrustLoopbackEndpointAsync(siteEndpoint).ConfigureAwait(false);
+            m_siteSession = await OpenAsync(siteEndpoint, secured: true, CancellationToken.None, siteReader: true)
+                .ConfigureAwait(false);
         }
 
         [OneTimeTearDown]
@@ -95,6 +104,10 @@ namespace Opc.Ua.Di.Tests
             {
                 await m_site.StopAsync().ConfigureAwait(false);
                 m_site.Dispose();
+            }
+            if (m_mount != null)
+            {
+                await m_mount.DisposeAsync().ConfigureAwait(false);
             }
             if (Directory.Exists(m_work))
             {
@@ -580,14 +593,23 @@ namespace Opc.Ua.Di.Tests
             return OpenAsync(endpoint, secured: true, ct);
         }
 
-        private async Task<ISession> OpenAsync(string endpoint, bool secured, CancellationToken ct)
+        private async Task<ISession> OpenAsync(
+            string endpoint, bool secured, CancellationToken ct, bool siteReader = false)
         {
             EndpointDescription description = await DiscoverAsync(endpoint, secured, ct).ConfigureAwait(false);
+            if (siteReader && description.SecurityMode != MessageSecurityMode.SignAndEncrypt)
+            {
+                throw new ServiceResultException(StatusCodes.BadSecurityChecksFailed);
+            }
             var configured = new ConfiguredEndpoint(null, description, EndpointConfiguration.Create(m_client));
+            var identity = siteReader
+                ? new UserIdentity(PumpOpenUsdE2eTests.TestUserAuthenticator.UserName,
+                    System.Text.Encoding.UTF8.GetBytes(PumpOpenUsdE2eTests.TestUserAuthenticator.Password))
+                : new UserIdentity(new AnonymousIdentityToken());
             return await new DefaultSessionFactory(m_telemetry).CreateAsync(
                 m_client, configured, updateBeforeConnect: false, checkDomain: secured,
                 sessionName: "FederationFixture", sessionTimeout: 30000,
-                identity: new UserIdentity(new AnonymousIdentityToken()), preferredLocales: default, ct: ct)
+                identity: identity, preferredLocales: default, ct: ct)
                 .ConfigureAwait(false);
         }
 
@@ -704,7 +726,43 @@ namespace Opc.Ua.Di.Tests
                 var nodes = new NodeStateCollection();
                 nodes.AddOpcUaXRegistry(context);
                 nodes.AddOpcUaOpenUsd(context);
-                return nodes;
+                var types = nodes.OfType<BaseTypeState>().ToDictionary(type => type.NodeId);
+                var ordered = new NodeStateCollection();
+                var indexing = new HashSet<NodeId>();
+                foreach (NodeState node in nodes)
+                {
+                    if (node is BaseTypeState type)
+                    {
+                        IndexType(type);
+                    }
+                }
+                foreach (NodeState node in nodes)
+                {
+                    if (node is not BaseTypeState)
+                    {
+                        ordered.Add(node);
+                    }
+                }
+                return ordered;
+
+                void IndexType(BaseTypeState type)
+                {
+                    if (!types.Remove(type.NodeId))
+                    {
+                        return;
+                    }
+                    indexing.Add(type.NodeId);
+                    if (indexing.Contains(type.SuperTypeId))
+                    {
+                        throw new InvalidOperationException($"Cyclic inheritance for {type.BrowseName}.");
+                    }
+                    if (types.TryGetValue(type.SuperTypeId, out BaseTypeState? parent))
+                    {
+                        IndexType(parent);
+                    }
+                    indexing.Remove(type.NodeId);
+                    ordered.Add(type);
+                }
             }
 
             private async ValueTask ConfigureRemoteDeviceAsync(

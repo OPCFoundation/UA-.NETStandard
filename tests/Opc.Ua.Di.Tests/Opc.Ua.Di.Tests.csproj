@@ -1,3 +1,5 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -5,6 +7,7 @@
     <RootNamespace>Opc.Ua.Di.Tests</RootNamespace>
     <GenerateProgramFile>false</GenerateProgramFile>
     <NoWarn>$(NoWarn);CS1591;CA2007;CA2000;CA1014</NoWarn>
+    <DefineConstants>$(DefineConstants);OPENUSD_SCENE_RC2</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="BenchmarkDotNet" />
@@ -27,6 +30,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Common\Main.cs" />
+    <Compile Include="..\Opc.Ua.OpenUsd.Tests\StagedOpenUsdHost.cs" Link="StagedOpenUsdHost.cs" />
   </ItemGroup>
   <!-- A DI companion NodeSet2 generated with EmitNodeSetNodesOnly: its
        predefined nodes must be exactly the nodes of the NodeSet2, which is

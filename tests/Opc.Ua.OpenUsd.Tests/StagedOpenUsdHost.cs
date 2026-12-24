@@ -42,16 +42,6 @@ namespace Opc.Ua.OpenUsd.Tests
             m_directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "usd-fixture-" + Guid.NewGuid()));
             m_store = new FileXRegistryStateStore(s_registry, Path.Combine(m_directory.FullName, "state"),
                 m_directory.FullName, ValidateCheckpoint);
-            m_host = new ServerFixture<StandardServer>(telemetry =>
-            {
-                var server = new StandardServer(telemetry);
-                server.AddNodeManager(this);
-                if (SampleFactory is { } sample)
-                {
-                    server.AddNodeManager(sample);
-                }
-                return server;
-            }) { AutoAccept = false, SecurityNone = false, ReuseCachedCertificates = true };
         }
 
         /// <summary>
@@ -95,9 +85,17 @@ namespace Opc.Ua.OpenUsd.Tests
         /// </summary>
         public async Task StartAsync(CancellationToken ct = default)
         {
-            await m_store.InitializeAsync(new XRegistryStateCheckpoint(
-                new XRegistryStateRevision(s_registry, 0, Guid.NewGuid()), EncodeManifest(kManifestHeader),
-                [], [new XRegistryCollectionAssignments(s_groups, [])]), ct).ConfigureAwait(false);
+            await InitializeAsync(ct).ConfigureAwait(false);
+            m_host = new ServerFixture<StandardServer>(telemetry =>
+            {
+                var server = new StandardServer(telemetry);
+                server.AddNodeManager(this);
+                if (SampleFactory is { } sample)
+                {
+                    server.AddNodeManager(sample);
+                }
+                return server;
+            }) { AutoAccept = false, SecurityNone = false, ReuseCachedCertificates = true };
             m_host.StartupCancellationToken = ct;
             await m_host.StartAsync(m_directory.FullName).ConfigureAwait(false);
             m_client.UseSubscriptionEngineFactory(ClassicSubscriptionEngineFactory.Instance);
@@ -117,6 +115,16 @@ namespace Opc.Ua.OpenUsd.Tests
                 new Uri($"opc.tcp://localhost:{m_host.Port}"), SecurityPolicies.Basic256Sha256).ConfigureAwait(false);
             Assert.That(Session.ConfiguredEndpoint.Description.SecurityMode,
                 Is.EqualTo(MessageSecurityMode.SignAndEncrypt));
+        }
+
+        /// <summary>
+        /// Initializes the isolated journal before this factory is mounted by a caller-owned server.
+        /// </summary>
+        public async Task InitializeAsync(CancellationToken ct = default)
+        {
+            await m_store.InitializeAsync(new XRegistryStateCheckpoint(
+                new XRegistryStateRevision(s_registry, 0, Guid.NewGuid()), EncodeManifest(kManifestHeader),
+                [], [new XRegistryCollectionAssignments(s_groups, [])]), ct).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -264,7 +272,10 @@ namespace Opc.Ua.OpenUsd.Tests
                 await Session.DisposeAsync().ConfigureAwait(false);
             }
             await m_client.DisposeAsync().ConfigureAwait(false);
-            await m_host.StopAsync().ConfigureAwait(false);
+            if (m_host is not null)
+            {
+                await m_host.StopAsync().ConfigureAwait(false);
+            }
             foreach (IFileTypeBinding file in m_files)
             {
                 await file.DisposeAsync().ConfigureAwait(false);
@@ -393,9 +404,12 @@ namespace Opc.Ua.OpenUsd.Tests
         private OpenUsdHostedStageMount Mount(int index) =>
             new(Owner, Stages[index], new XRegistryLocalGroupRequest(s_groups, GroupName(index)));
 
-        private static string GroupName(int index) => "fixture-" + index.ToString(CultureInfo.InvariantCulture);
+        private string GroupName(int index) =>
+            index == 0 && m_sampleScope is not null
+                ? m_sampleScope
+                : "fixture-" + index.ToString(CultureInfo.InvariantCulture);
 
-        private static XRegistryCollectionKey Resources(int index) =>
+        private XRegistryCollectionKey Resources(int index) =>
                 XRegistryCollectionKey.ForResources(
                     XRegistryEntityKey.CreateGroup(s_groups, GroupName(index)), "usdassets");
 
@@ -447,7 +461,7 @@ namespace Opc.Ua.OpenUsd.Tests
             "usdassetgroups");
         private readonly ITelemetryContext m_telemetry = NUnitTelemetryContext.Create();
         private readonly ClientFixture m_client = new(NUnitTelemetryContext.Create());
-        private readonly ServerFixture<StandardServer> m_host;
+        private ServerFixture<StandardServer>? m_host;
         private readonly DirectoryInfo m_directory;
         private readonly FileXRegistryStateStore m_store;
         private readonly ArrayOf<HostedStage> m_definitions;
