@@ -416,11 +416,11 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
-        /// Selects only the requested dictionary targets and enforces the discovery limit before
-        /// fetching any target attributes. Namespace-zero dictionary and enum entries are built in.
+        /// Selects reference targets and enforces the caller's limit before fetching target attributes.
         /// </summary>
         internal async ValueTask<ArrayOf<INode>> GetBoundedReferencesAsync(
-            ArrayOf<NodeId> sources, NodeId referenceType, int maximum, CancellationToken ct)
+            ArrayOf<NodeId> sources, NodeId referenceType, bool isInverse, int maximum,
+            Func<ReferenceDescription, bool>? include, CancellationToken ct)
         {
             Dictionary<NodeId, ArrayOf<ReferenceDescription>> bySource = await GetReferenceSetsAsync(sources, ct)
                 .ConfigureAwait(false);
@@ -429,21 +429,20 @@ namespace Opc.Ua.Client
             {
                 foreach (ReferenceDescription reference in bySource[source])
                 {
-                    if (!reference.IsForward || reference.ReferenceTypeId != referenceType)
+                    if (reference.IsForward == isInverse || reference.ReferenceTypeId != referenceType ||
+                        (include != null && !include(reference)))
                     {
                         continue;
                     }
                     NodeId target = ToNodeId(reference.NodeId);
-                    if (target.IsNull || (target.NamespaceIndex == 0 &&
-                        (source == ObjectIds.OPCBinarySchema_TypeSystem ||
-                            referenceType == ReferenceTypeIds.HasSubtype)))
+                    if (target.IsNull)
                     {
                         continue;
                     }
                     if (targets.Count == maximum)
                     {
                         throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,
-                            "Too many dictionary targets for the configured type discovery limit.");
+                            "Too many reference targets for the configured discovery limit.");
                     }
                     targets.Add(target);
                 }

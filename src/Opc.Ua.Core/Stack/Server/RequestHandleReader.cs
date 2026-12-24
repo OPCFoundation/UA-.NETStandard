@@ -92,17 +92,18 @@ namespace Opc.Ua
         /// <summary>
         /// Reads the RequestHandle from the ResponseHeader of a JSON response.
         /// </summary>
-        public static uint FromJsonResponse(ReadOnlySpan<byte> message)
+        public static uint FromJsonResponse(ReadOnlySpan<byte> message, int maxDepth = 0)
         {
-            return FromJson(message, "ResponseHeader");
+            return FromJson(message, "ResponseHeader", maxDepth);
         }
 
-        private static uint FromJson(ReadOnlySpan<byte> message, string headerName)
+        private static uint FromJson(ReadOnlySpan<byte> message, string headerName, int maxDepth = 0)
         {
             try
             {
                 var reader = new Utf8JsonReader(message, new JsonReaderOptions
                 {
+                    MaxDepth = maxDepth,
                     AllowTrailingCommas = true,
                     CommentHandling = JsonCommentHandling.Skip
                 });

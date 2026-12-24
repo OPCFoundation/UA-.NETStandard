@@ -2138,7 +2138,8 @@ namespace Opc.Ua.Client.Subscriptions
                             GetAcknowledgementScope(MessageGeneration), message.SequenceNumber);
                         await DispatchCallbackAsync(() =>
                         {
-                            m_delivery!.ReportDeliveryFailure(Id, message, error, handle);
+                            m_delivery!.ReportDeliveryFailure(
+                                Id, NotificationDelivery.ForFailureObserver(message), error, handle);
                             return default;
                         }).ConfigureAwait(false);
                         // Status changes still drive timeout and transfer recovery. Never

@@ -494,7 +494,8 @@ if (sample.WrappedValue.TryGetValue(out ExtensionObject raw))
 }
 ```
 
-For direct construction set `Session.LazyComplexTypes` in its initializer. With DI, set
+For direct construction use `new Session(lazyOptions, channel, configuration, endpoint)` so the policy
+is validated before the session acquires resources. With DI, set
 `ManagedSessionOptions.LazyComplexTypes` in the client options. The same immutable settings apply after recreation;
 the cache and outstanding resolution tasks do not transfer to a replacement generation.
 

@@ -411,17 +411,14 @@ namespace Opc.Ua.Client
                     endpoint,
                     channel =>
                     {
-                        LazyComplexTypes?.ValidateChannel(channel);
                         session = new Session(
+                            LazyComplexTypes,
                             channel,
                             configuration,
                             endpoint,
                             engineFactory: SubscriptionEngineFactory,
                             timeProvider: m_timeProvider,
-                            securityPolicies: SecurityPolicyRegistry)
-                        {
-                            LazyComplexTypes = LazyComplexTypes
-                        };
+                            securityPolicies: SecurityPolicyRegistry);
                         session.BindManagedChannel(m_manager, channel);
                         return session;
                     },

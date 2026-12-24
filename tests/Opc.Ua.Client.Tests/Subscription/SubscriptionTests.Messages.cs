@@ -19,9 +19,11 @@ namespace Opc.Ua.Client.Subscriptions
         /// A cold first message does not block another physical partition. Failure of a
         /// mixed Republish produces one owned unit before the next successful message.
         /// </summary>
-        [Test]
+        [TestCase(false)]
+        [TestCase(true)]
         [CancelAfter(10_000)]
-        public async Task MaterializedDeliveryOrdersRepublishFailureAndAllowsOtherPartitionsAsync(CancellationToken ct)
+        public async Task MaterializedDeliveryOrdersRepublishFailureAndAllowsOtherPartitionsAsync(
+            bool clearFailureMessage, CancellationToken ct)
         {
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -53,6 +55,10 @@ namespace Opc.Ua.Client.Subscriptions
                 {
                     failures.Enqueue(failure);
                     order.Enqueue(failure.Message.SequenceNumber);
+                    if (clearFailureMessage)
+                    {
+                        failure.Message.NotificationData = [];
+                    }
                 }
             };
             m_completion.PoolNotifications = true;
@@ -100,7 +106,7 @@ namespace Opc.Ua.Client.Subscriptions
             ComplexTypeDeliveryFailedEventArgs failed = failures.Single();
             Assert.That(failed.Error.StatusCode, Is.EqualTo(StatusCodes.BadDecodingError));
             Assert.That(failed.SubscriptionId, Is.EqualTo(7));
-            Assert.That(failed.Message.NotificationData.Count, Is.EqualTo(4));
+            Assert.That(failed.Message.NotificationData.Count, Is.EqualTo(clearFailureMessage ? 0 : 4));
             Assert.That(failed.Message.StringTable[0], Is.EqualTo("diagnostic"));
             Assert.That(first.LastPublishState, Is.EqualTo(PublishState.Republish),
                 "A failed data or event value must not suppress the independent status change.");

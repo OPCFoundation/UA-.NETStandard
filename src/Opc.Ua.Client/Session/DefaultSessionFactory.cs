@@ -488,8 +488,8 @@ namespace Opc.Ua.Client
             ArrayOf<EndpointDescription> availableEndpoints = default,
             ArrayOf<string> discoveryProfileUris = default)
         {
-            LazyComplexTypes?.ValidateChannel(channel);
             return new Session(
+                LazyComplexTypes,
                 channel,
                 configuration,
                 endpoint,
@@ -501,8 +501,7 @@ namespace Opc.Ua.Client
                 TimeProvider,
                 SecurityPolicyRegistry)
             {
-                ReturnDiagnostics = ReturnDiagnostics,
-                LazyComplexTypes = LazyComplexTypes
+                ReturnDiagnostics = ReturnDiagnostics
             };
         }
 

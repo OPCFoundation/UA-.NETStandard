@@ -336,6 +336,39 @@ namespace Opc.Ua.Client.Tests.FileSystem
             Assert.That(fixture.Requests, Is.Empty);
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task CompletedCloseIsNotRepeatedWhenDeliveryFailsAsync(bool commit)
+        {
+            await using var fixture = new SessionRequestContextTestContext();
+            NodeId methodId = commit ? MethodIds.TemporaryFileTransferType_CloseAndCommit : MethodIds.FileType_Close;
+            var failure = new ComplexTypeDeliveryException(
+                new CallResponse { Results = [new CallMethodResult { StatusCode = StatusCodes.Good }] },
+                ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError));
+            Script(fixture, overrideResult: (method, _) => method.MethodId == methodId ? throw failure : null);
+            await using SessionRequestContext context =
+                await SessionRequestContext.CaptureAsync(fixture.ManagedSession).ConfigureAwait(false);
+            var transfer = new TemporaryFileTransferClient(context.Session, s_transfer);
+            SessionFileHandle handle = await transfer.GenerateFileForWriteAsync(context).ConfigureAwait(false);
+            await using (handle.ConfigureAwait(false))
+            {
+                await Assert.ThrowsAsync<ComplexTypeDeliveryException>(async () =>
+                {
+                    if (commit)
+                    {
+                        await handle.CommitAsync().ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await handle.CloseAsync().ConfigureAwait(false);
+                    }
+                }).ConfigureAwait(false);
+                Assert.That(handle.IsCommitted, Is.EqualTo(commit));
+            }
+            Assert.That(Methods(fixture),
+                Is.EqualTo([MethodIds.TemporaryFileTransferType_GenerateFileForWrite, methodId]));
+        }
+
         /// <summary>
         /// A malformed successful commit is known to be committed and is not followed by an unsafe Close.
         /// </summary>

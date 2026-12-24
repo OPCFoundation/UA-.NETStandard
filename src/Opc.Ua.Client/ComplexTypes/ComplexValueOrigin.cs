@@ -29,6 +29,12 @@ namespace Opc.Ua.Client
         }
 
         /// <inheritdoc/>
+        public void ValidateDispatch()
+        {
+            GetOwner();
+        }
+
+        /// <inheritdoc/>
         public IServiceMessageContext Create(IServiceMessageContext source)
         {
             return Create(source, source.Factory);

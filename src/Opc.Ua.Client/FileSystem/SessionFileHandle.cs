@@ -70,16 +70,9 @@ namespace Opc.Ua.Client.FileSystem
         /// Closes the original handle and returns the server's unmodified method result.
         /// A refused Close leaves the handle eligible for best-effort disposal.
         /// </summary>
-        public async ValueTask<CallMethodResult> CloseAsync(CancellationToken ct = default)
+        public ValueTask<CallMethodResult> CloseAsync(CancellationToken ct = default)
         {
-            ThrowIfClosed();
-            CallMethodResult result = await m_file.CallWithResultAsync(
-                MethodIds.FileType_Close, [Variant.From(m_handle)], ct).ConfigureAwait(false);
-            if (StatusCode.IsGood(result.StatusCode))
-            {
-                m_closed = true;
-            }
-            return result;
+            return CloseCoreAsync(m_file, MethodIds.FileType_Close, ct);
         }
 
         /// <summary>
@@ -96,14 +89,12 @@ namespace Opc.Ua.Client.FileSystem
             {
                 throw new InvalidOperationException("Only a temporary write file can be committed.");
             }
-            CallMethodResult result = await m_transfer.CallWithResultAsync(
-                MethodIds.TemporaryFileTransferType_CloseAndCommit, [Variant.From(m_handle)], ct)
+            CallMethodResult result = await CloseCoreAsync(
+                m_transfer, MethodIds.TemporaryFileTransferType_CloseAndCommit, ct)
                 .ConfigureAwait(false);
             NodeId stateMachine = NodeId.Null;
             if (StatusCode.IsGood(result.StatusCode))
             {
-                IsCommitted = true;
-                m_closed = true;
                 if (result.OutputArguments.Count != 1 ||
                     !result.OutputArguments[0].TryGetValue(out stateMachine))
                 {
@@ -113,6 +104,31 @@ namespace Opc.Ua.Client.FileSystem
                 }
             }
             return (stateMachine, result);
+        }
+
+        private async ValueTask<CallMethodResult> CloseCoreAsync(
+            ObjectTypeClient proxy, ExpandedNodeId method, CancellationToken ct)
+        {
+            ThrowIfClosed();
+            CallMethodResult result;
+            try
+            {
+                result = await proxy.CallWithResultAsync(method, [Variant.From(m_handle)], ct).ConfigureAwait(false);
+            }
+            catch (ComplexTypeDeliveryException ex) when (ex.Response is CallResponse response &&
+                response.Results.Count == 1 && StatusCode.IsGood(response.Results[0].StatusCode))
+            {
+                // The handle has been consumed even though the response could not be delivered.
+                m_closed = true;
+                IsCommitted = ReferenceEquals(proxy, m_transfer);
+                throw;
+            }
+            if (StatusCode.IsGood(result.StatusCode))
+            {
+                m_closed = true;
+                IsCommitted = ReferenceEquals(proxy, m_transfer);
+            }
+            return result;
         }
 
         /// <inheritdoc/>

@@ -98,8 +98,39 @@ namespace Opc.Ua.Client
             ISubscriptionEngineFactory? engineFactory = null,
             TimeProvider? timeProvider = null,
             ISecurityPolicyRegistry? securityPolicies = null)
+            : this(null, channel, configuration, endpoint, clientCertificate, clientCertificateChain,
+                availableEndpoints, discoveryProfileUris, engineFactory, timeProvider, securityPolicies)
+        {
+        }
+
+        /// <summary>
+        /// Creates a session after checking that the transport supports the requested delivery policy.
+        /// </summary>
+        /// <param name="lazyComplexTypes">Optional lazy delivery policy. Null preserves normal decoding.</param>
+        /// <param name="channel">The transport to use.</param>
+        /// <param name="configuration">The application configuration.</param>
+        /// <param name="endpoint">The selected server endpoint.</param>
+        /// <param name="clientCertificate">The optional application certificate.</param>
+        /// <param name="clientCertificateChain">The optional certificate chain.</param>
+        /// <param name="availableEndpoints">The endpoints returned by discovery.</param>
+        /// <param name="discoveryProfileUris">The discovery profile filters.</param>
+        /// <param name="engineFactory">The optional subscription engine factory.</param>
+        /// <param name="timeProvider">The clock used by session timers.</param>
+        /// <param name="securityPolicies">The optional security policy registry.</param>
+        public Session(
+            LazyComplexTypeOptions? lazyComplexTypes,
+            ITransportChannel channel,
+            ApplicationConfiguration configuration,
+            ConfiguredEndpoint endpoint,
+            Certificate? clientCertificate = null,
+            CertificateCollection? clientCertificateChain = null,
+            ArrayOf<EndpointDescription> availableEndpoints = default,
+            ArrayOf<string> discoveryProfileUris = default,
+            ISubscriptionEngineFactory? engineFactory = null,
+            TimeProvider? timeProvider = null,
+            ISecurityPolicyRegistry? securityPolicies = null)
             : this(
-                  channel,
+                  ValidateSessionChannel(channel, lazyComplexTypes),
                   configuration,
                   endpoint,
                   channel.MessageContext ?? configuration.CreateMessageContext(),
@@ -117,6 +148,7 @@ namespace Opc.Ua.Client
             m_discoveryServerEndpoints = availableEndpoints;
             m_discoveryProfileUris = discoveryProfileUris;
             m_discoveryEndpointDescription = endpoint.Description;
+            ConfigureComplexTypes(lazyComplexTypes);
         }
 
         /// <summary>
@@ -127,7 +159,7 @@ namespace Opc.Ua.Client
         /// <param name="copyEventHandlers">if set to <c>true</c> the event handlers are copied.</param>
         public Session(ITransportChannel channel, Session template, bool copyEventHandlers)
             : this(
-                  ValidateCloneChannel(channel, template),
+                  ValidateSessionChannel(channel, template.LazyComplexTypes),
                   template.m_configuration,
                   template.ConfiguredEndpoint,
                   channel.MessageContext ?? template.m_configuration.CreateMessageContext(),
@@ -143,7 +175,7 @@ namespace Opc.Ua.Client
             m_expectedServerApplicationUri = template.m_expectedServerApplicationUri;
             m_redundantPeerUri = template.m_redundantPeerUri;
             SessionFactory = template.SessionFactory;
-            LazyComplexTypes = template.LazyComplexTypes;
+            ConfigureComplexTypes(template.LazyComplexTypes);
             DeleteSubscriptionsOnClose = template.DeleteSubscriptionsOnClose;
             TransferSubscriptionsOnReconnect = template.TransferSubscriptionsOnReconnect;
             EnableTokenReuseFailover = template.EnableTokenReuseFailover;
@@ -2708,9 +2740,18 @@ namespace Opc.Ua.Client
                 throw new ArgumentNullException(nameof(subscription));
             }
 
+            ComplexTypeDeliveryException? deliveryError = null;
             if (subscription.Created)
             {
-                await subscription.DeleteAsync(false, ct).ConfigureAwait(false);
+                try
+                {
+                    await subscription.DeleteAsync(false, ct).ConfigureAwait(false);
+                }
+                catch (ComplexTypeDeliveryException ex) when (ex.Response is DeleteSubscriptionsResponse received &&
+                    received.Results.Count == 1 && StatusCode.IsGood(received.Results[0]))
+                {
+                    deliveryError = ex;
+                }
             }
 
             lock (m_lock)
@@ -2725,6 +2766,10 @@ namespace Opc.Ua.Client
 
             m_SubscriptionsChanged?.Invoke(this, EventArgs.Empty);
 
+            if (deliveryError != null)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(deliveryError).Throw();
+            }
             return true;
         }
 
@@ -5407,7 +5452,17 @@ namespace Opc.Ua.Client
                             .ConfigureAwait(false);
                     }
 
-                    await subscription.CreateAsync(ct).ConfigureAwait(false);
+                    try
+                    {
+                        await subscription.CreateCoreAsync(recovering: true, ct).ConfigureAwait(false);
+                    }
+                    catch (ComplexTypeDeliveryException ex) when (subscription.Created &&
+                        ex.Response is CreateSubscriptionResponse or CreateMonitoredItemsResponse or
+                            SetPublishingModeResponse)
+                    {
+                        SubscriptionDeliveryLog.SubscriptionServiceDeliveryFailed(
+                            m_logger, ex, subscription.Id, ex.StatusCode);
+                    }
                 }
             }
         }

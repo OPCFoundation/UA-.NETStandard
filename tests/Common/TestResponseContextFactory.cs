@@ -17,6 +17,17 @@ namespace Opc.Ua.Tests
         /// </summary>
         internal int CreateCount => Volatile.Read(ref m_createCount);
 
+        /// <summary>
+        /// Gets the optional generation check applied before physical dispatch.
+        /// </summary>
+        internal System.Action? OnDispatch { get; init; }
+
+        /// <inheritdoc/>
+        public void ValidateDispatch()
+        {
+            OnDispatch?.Invoke();
+        }
+
         /// <inheritdoc/>
         public IServiceMessageContext Create(IServiceMessageContext source)
         {

@@ -1102,6 +1102,14 @@ namespace Opc.Ua.Client.ComplexTypes
             bool isInverse,
             CancellationToken ct)
         {
+            if (MaxDictionaryTypes.HasValue && isInverse && m_nodeCache is NodeCache cache &&
+                (referenceTypeId == ReferenceTypeIds.HasDescription ||
+                    referenceTypeId == ReferenceTypeIds.HasEncoding ||
+                    referenceTypeId == ReferenceTypeIds.HasComponent))
+            {
+                return cache.GetBoundedReferencesAsync([ExpandedNodeId.ToNodeId(nodeId, NamespaceUris)],
+                    referenceTypeId, true, 1, null, ct);
+            }
             if (MaxDictionaryTypes.HasValue && !isInverse)
             {
                 return FindReferencesAsync([nodeId], referenceTypeId, isInverse, ct);
@@ -1122,9 +1130,22 @@ namespace Opc.Ua.Client.ComplexTypes
                 (referenceTypeId == ReferenceTypeIds.HasComponent || referenceTypeId == ReferenceTypeIds.HasSubtype ||
                     referenceTypeId == ReferenceTypeIds.HasProperty))
             {
-                return cache.GetBoundedReferencesAsync(
-                    nodeIds.ConvertAll(id => ExpandedNodeId.ToNodeId(id, NamespaceUris)),
-                    referenceTypeId, maximum, ct);
+                ArrayOf<NodeId> sources = nodeIds.ConvertAll(id => ExpandedNodeId.ToNodeId(id, NamespaceUris));
+                Func<ReferenceDescription, bool>? include = null;
+                if (referenceTypeId == ReferenceTypeIds.HasProperty)
+                {
+                    // Metadata properties are not DataTypes. Only hydrate the fields the resolver reads.
+                    include = static r => r.BrowseName.IsNull || r.BrowseName.Name == BrowseNames.NamespaceUri ||
+                        s_enumDefinitionPropertyNames.Contains(r.BrowseName.Name, StringComparer.Ordinal);
+                    int perSource = s_enumDefinitionPropertyNames.Length + 1;
+                    maximum = sources.Count > int.MaxValue / perSource ? int.MaxValue : sources.Count * perSource;
+                }
+                else if (referenceTypeId == ReferenceTypeIds.HasSubtype ||
+                    (sources.Count == 1 && sources[0] == ObjectIds.OPCBinarySchema_TypeSystem))
+                {
+                    include = static r => r.NodeId.NamespaceIndex != 0 || r.NodeId.IsAbsolute;
+                }
+                return cache.GetBoundedReferencesAsync(sources, referenceTypeId, false, maximum, include, ct);
             }
             return m_nodeCache.GetReferencesAsync(
                 nodeIds,

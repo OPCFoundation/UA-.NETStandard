@@ -59,6 +59,25 @@ namespace Opc.Ua.Client
     internal static class NotificationDelivery
     {
         /// <summary>
+        /// Separates the observer's message and mutable status changes from the engine's recovery inputs.
+        /// The application values have already been detached and do not drive protocol processing.
+        /// </summary>
+        internal static NotificationMessage ForFailureObserver(NotificationMessage message)
+        {
+            return new NotificationMessage
+            {
+                SequenceNumber = message.SequenceNumber,
+                PublishTime = message.PublishTime,
+                MoreNotifications = message.MoreNotifications,
+                StringTable = message.StringTable,
+                NotificationData = message.NotificationData.ConvertAll(static body =>
+                    body.TryGetValue(out StatusChangeNotification? status)
+                        ? new ExtensionObject(body.TypeId, status, copy: true)
+                        : body)
+            };
+        }
+
+        /// <summary>
         /// Takes ownership of deferred bodies before conversion. On failure the original
         /// envelope, not a partially converted message or a rental, can escape to the caller.
         /// </summary>

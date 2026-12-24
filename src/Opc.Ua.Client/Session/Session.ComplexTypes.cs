@@ -14,13 +14,9 @@ namespace Opc.Ua.Client
     public partial class Session
     {
         /// <summary>
-        /// Selects application value delivery before opening a standalone session.
+        /// Gets the application value delivery policy selected when the session was constructed.
         /// </summary>
-        public LazyComplexTypeOptions? LazyComplexTypes
-        {
-            get => m_lazyOptions;
-            init => ConfigureComplexTypes(value);
-        }
+        public LazyComplexTypeOptions? LazyComplexTypes => m_lazyOptions;
 
         /// <summary>
         /// Raised instead of a successful notification when local conversion fails.
@@ -36,13 +32,14 @@ namespace Opc.Ua.Client
         private ISessionClientMethods NotificationReceiver =>
             m_serviceAdapter == null ? this : GetBatchClient(GetComplexTypes());
 
-        private static ITransportChannel ValidateCloneChannel(ITransportChannel channel, Session template)
+        private static ITransportChannel ValidateSessionChannel(
+            ITransportChannel channel, LazyComplexTypeOptions? options)
         {
-            if (template == null)
+            if (channel == null)
             {
-                throw new ArgumentNullException(nameof(template));
+                throw new ArgumentNullException(nameof(channel));
             }
-            template.LazyComplexTypes?.ValidateChannel(channel);
+            options?.ValidateChannel(channel);
             return channel;
         }
 

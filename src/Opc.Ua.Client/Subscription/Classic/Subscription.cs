@@ -1071,7 +1071,18 @@ namespace Opc.Ua.Client
         /// <summary>
         /// Creates a subscription on the server and adds all monitored items.
         /// </summary>
-        public async Task CreateAsync(CancellationToken ct = default)
+        public Task CreateAsync(CancellationToken ct = default)
+        {
+            return CreateCoreAsync(recovering: false, ct);
+        }
+
+        /// <summary>
+        /// During recovery, finish binding items to a received subscription ID even when the
+        /// application header failed. A direct caller can instead inspect the failure and decide.
+        /// </summary>
+        /// <param name="recovering">Whether the session is restoring an existing subscription.</param>
+        /// <param name="ct">Cancels service operations.</param>
+        internal async Task CreateCoreAsync(bool recovering, CancellationToken ct)
         {
             using Activity? activity = CachedActivitySource.StartActivity();
             VerifySessionAndSubscriptionState(false);
@@ -1095,24 +1106,10 @@ namespace Opc.Ua.Client
 
             AdjustCounts(Session.SessionTimeout, ref revisedMaxKeepAliveCount, ref revisedLifetimeCount);
 
-            CreateSubscriptionResponse response;
-            try
-            {
-                response = await Session.CreateSubscriptionAsync(
+            (CreateSubscriptionResponse response, ComplexTypeDeliveryException? deliveryError) =
+                await SubscriptionServiceDelivery.ReceiveAsync(() => Session.CreateSubscriptionAsync(
                     null, PublishingInterval, revisedLifetimeCount, revisedMaxKeepAliveCount,
-                    MaxNotificationsPerPublish, false, Priority, ct).ConfigureAwait(false);
-            }
-            catch (ComplexTypeDeliveryException ex) when (ex.Response is CreateSubscriptionResponse received)
-            {
-                CreateSubscription(
-                    received.SubscriptionId,
-                    received.RevisedPublishingInterval,
-                    received.RevisedMaxKeepAliveCount,
-                    received.RevisedLifetimeCount);
-                CurrentPublishingEnabled = false;
-                ChangesCompleted();
-                throw;
-            }
+                    MaxNotificationsPerPublish, false, Priority, ct)).ConfigureAwait(false);
 
             CreateSubscription(
                 response.SubscriptionId,
@@ -1120,7 +1117,12 @@ namespace Opc.Ua.Client
                 response.RevisedMaxKeepAliveCount,
                 response.RevisedLifetimeCount);
 
-            ComplexTypeDeliveryException? deliveryError = null;
+            if (deliveryError != null && !recovering)
+            {
+                CurrentPublishingEnabled = false;
+                ChangesCompleted();
+                ExceptionDispatchInfo.Capture(deliveryError).Throw();
+            }
             try
             {
                 try
@@ -1130,7 +1132,7 @@ namespace Opc.Ua.Client
                 catch (ComplexTypeDeliveryException ex) when (ex.Response is CreateMonitoredItemsResponse)
                 {
                     // The items exist. Finish enabling publication before surfacing the failed filter result.
-                    deliveryError = ex;
+                    deliveryError ??= ex;
                 }
 
                 // only enable publishing after CreateSubscription is called
@@ -3789,7 +3791,8 @@ namespace Opc.Ua.Client
                             }
                             if (failure != null)
                             {
-                                delivery.ReportDeliveryFailure(subscriptionId, received, failure,
+                                delivery.ReportDeliveryFailure(
+                                    subscriptionId, NotificationDelivery.ForFailureObserver(received), failure,
                                     acknowledgementScope == null ? default :
                                         new AcknowledgementHandle(acknowledgementScope, received.SequenceNumber));
                             }

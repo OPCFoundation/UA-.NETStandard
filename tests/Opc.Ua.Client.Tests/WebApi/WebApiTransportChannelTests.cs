@@ -786,12 +786,10 @@ namespace Opc.Ua.Client.Tests.WebApi
             {
                 ClientConfiguration = new ClientConfiguration()
             };
-            return new Session(channel, config, endpoint, engineFactory: engineFactory)
-            {
-                LazyComplexTypes = delivery is ComplexTypeDelivery mode
-                    ? new LazyComplexTypeOptions { Delivery = mode }
-                    : null
-            };
+            LazyComplexTypeOptions? policy = delivery is ComplexTypeDelivery mode
+                ? new LazyComplexTypeOptions { Delivery = mode }
+                : null;
+            return new Session(policy, channel, config, endpoint, engineFactory: engineFactory);
         }
 
         private static ReadRequest NewReadRequest()

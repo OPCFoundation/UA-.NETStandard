@@ -13,6 +13,12 @@ namespace Opc.Ua
     internal interface IResponseContextFactory
     {
         /// <summary>
+        /// Rechecks the originating session at dispatch, including after waiting for a managed channel.
+        /// </summary>
+        /// <exception cref="ServiceResultException">The originating generation has retired.</exception>
+        void ValidateDispatch();
+
+        /// <summary>
         /// Derives the response context synchronously without modifying the transport's context.
         /// Concurrent requests can use the same factory.
         /// </summary>
@@ -56,6 +62,7 @@ namespace Opc.Ua
             CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
+            responseContextFactory.ValidateDispatch();
             if (channel is not IResponsePolicyChannel capable)
             {
                 throw new ServiceResultException(
