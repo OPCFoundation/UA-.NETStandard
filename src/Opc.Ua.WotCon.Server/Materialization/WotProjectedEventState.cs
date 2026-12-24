@@ -81,8 +81,12 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 {
                     if (relativePath.Span.SequenceEqual(path.Span))
                     {
-                        value = StatusCode.IsBad(field.StatusCode)
-                            ? new Variant(field.StatusCode) : field.WrappedValue;
+                        if (StatusCode.IsBad(field.StatusCode))
+                        {
+                            // the status replaces the value, so an index range does not apply.
+                            return new Variant(field.StatusCode);
+                        }
+                        value = field.WrappedValue;
                         found = true;
                         break;
                     }

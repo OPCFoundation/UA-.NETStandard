@@ -313,6 +313,20 @@ These security and bug fixes can affect existing 2.0 applications:
   and reported as an event queue overflow, even when a queue holds fewer events
   than its revised queue size. Durable subscriptions are not limited. See
   [Server scalability](ServerScalability.md#configuration).
+- **WoT values with unknown namespaces.** A value, action output or event that a
+  WoT Connectivity server receives from a device no longer adds namespace or
+  server URIs to the tables of the server. A read or observed value that needs an
+  unknown URI is `BadNodeIdInvalid`, an action fails with that status, and a field
+  of a re-emitted event has it. A forwarded event (`TransparentForwarding`) is
+  rejected. The namespaces that the forms of a Thing Description name are known.
+  Declare all others that a device uses in the Thing Description,
+  see [namespaces of device values](WotBindings.md#property-observation-and-contextual-values).
+  `WotBindingValueMapper.Translate` ignores `allowNamespaceGrowth`; the overload
+  that has it is obsolete.
+- **Event identities of projected events.** Projected WoT events no longer use
+  `EventIdentityAdmissionOptions.MaxEventIdentities`. They have the separate limit
+  `MaxProjectedEventIdentities` (default 65,536), which the event declarations
+  share equally.
 
 ## Per-version migration index
 

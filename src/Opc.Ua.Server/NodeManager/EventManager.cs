@@ -56,11 +56,12 @@ namespace Opc.Ua.Server
             {
                 throw new ArgumentNullException(nameof(identityOptions));
             }
-            if (identityOptions.MaxEventIdentities <= 0)
+            if (identityOptions.MaxEventIdentities <= 0 || identityOptions.MaxProjectedEventIdentities <= 0)
             {
                 throw new ArgumentOutOfRangeException(nameof(identityOptions));
             }
             m_maxEventIdentities = identityOptions.MaxEventIdentities;
+            m_maxProjectedEventIdentities = identityOptions.MaxProjectedEventIdentities;
             m_monitoredItems = [];
             m_maxEventQueueSize = maxQueueSize;
             m_maxDurableEventQueueSize = maxDurableQueueSize;
