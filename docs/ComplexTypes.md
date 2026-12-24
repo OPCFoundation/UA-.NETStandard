@@ -478,7 +478,7 @@ var factory = new DefaultSessionFactory(telemetry)
 {
     LazyComplexTypes = new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit }
 };
-using ISession session = await factory.CreateAsync(
+await using ISession session = await factory.CreateAsync(
     configuration, endpoint, false, "Relay", 60_000, new UserIdentity(), default, ct);
 DataValue sample = await session.ReadValueAsync(variableId, ct);
 if (sample.WrappedValue.TryGetValue(out ExtensionObject raw))
@@ -522,7 +522,8 @@ meaning at the destination. Resolve the value at the source and explicitly map t
 the typed value. When a Web API response introduces a URI inside a captured JSON body, resolving it registers
 the URI in the source session's tables, not just in a private type cache.
 
-Compact JSON can omit every field of a structure whose fields have default values. If the type is registered,
+Compact JSON can omit every field of a structure whose fields have default values. If the type is registered
+in the application factory or the session's published private cache,
 Explicit retains even a JSON object containing only `UaTypeId`, so `ResolveAsync` can construct the default
 instance. An unknown type ID without fields remains a bodyless `ExtensionObject`, as with eager decoding.
 

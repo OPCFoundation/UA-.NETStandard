@@ -57,6 +57,12 @@ namespace Opc.Ua.Client
         }
 
         /// <inheritdoc/>
+        public bool IsRegistered(ExpandedNodeId typeId)
+        {
+            return m_owner.TryGetTarget(out ComplexTypeCoordinator? owner) && owner.IsRegistered(typeId);
+        }
+
+        /// <inheritdoc/>
         public bool TrySelect(
             IServiceMessageContext context,
             ExpandedNodeId typeId,

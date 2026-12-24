@@ -555,6 +555,32 @@ namespace Opc.Ua.Client.Tests
         }
 
         [Test]
+        public async Task ModifyNotifiesObserversBeforeReportingLocalDeliveryFailureAsync()
+        {
+            using Subscription subscription = CreateSubscription();
+            Mock<ISession> session = CreateItemSession(8);
+            subscription.Session = session.Object;
+            MonitoredItem item = CreateItem(1, "Observed");
+            subscription.AddItem(item);
+            await subscription.CreateAsync().ConfigureAwait(false);
+            item.SamplingInterval = 500;
+            var error = new ComplexTypeDeliveryException(new ModifyMonitoredItemsResponse
+            {
+                Results = [new MonitoredItemModifyResult { RevisedSamplingInterval = 600 }]
+            }, ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError));
+            session.Setup(s => s.ModifyMonitoredItemsAsync(null, 8, It.IsAny<TimestampsToReturn>(),
+                It.IsAny<ArrayOf<MonitoredItemModifyRequest>>(), It.IsAny<CancellationToken>())).ThrowsAsync(error);
+            SubscriptionChangeMask changed = default;
+            subscription.StateChanged += (_, e) => changed |= e.Status;
+            ComplexTypeDeliveryException? reported = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                () => subscription.ModifyItemsAsync()).ConfigureAwait(false);
+            Assert.That(reported, Is.SameAs(error));
+            Assert.That(changed.HasFlag(SubscriptionChangeMask.ItemsModified), Is.True);
+            Assert.That(item.Status.SamplingInterval, Is.EqualTo(600));
+            Assert.That(item.AttributesModified, Is.False);
+        }
+
+        [Test]
         public async Task ControlCallsKeepSuccessfulResultsWhenHeaderDeliveryFailsAsync()
         {
             using Subscription subscription = CreateSubscription();
@@ -967,8 +993,9 @@ namespace Opc.Ua.Client.Tests
         /// The transferred subscription is replaced by a new one with the same
         /// items and client handles, and the transfer still succeeds.
         /// </summary>
-        [Test]
-        public async Task TransferOfCloneWithoutGetMonitoredItemsRecreatesTheSubscriptionAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task TransferOfCloneWithoutGetMonitoredItemsRecreatesTheSubscriptionAsync(bool headerFailure)
         {
             using Subscription subscription = CreateSubscription();
             MonitoredItem first = CreateItem(4330u, "First");
@@ -986,7 +1013,16 @@ namespace Opc.Ua.Client.Tests
                     It.IsAny<RequestHeader>(),
                     It.IsAny<ArrayOf<uint>>(),
                     It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new DeleteSubscriptionsResponse { Results = [StatusCodes.Good] });
+                .Returns(() =>
+                {
+                    var deleted = new DeleteSubscriptionsResponse { Results = [StatusCodes.Good] };
+                    if (headerFailure)
+                    {
+                        throw new ComplexTypeDeliveryException(deleted, ["ResponseHeader.AdditionalHeader"],
+                            new ServiceResultException(StatusCodes.BadDecodingError));
+                    }
+                    return new ValueTask<DeleteSubscriptionsResponse>(deleted);
+                });
             subscription.Session = session.Object;
 
             (bool transferred, ArrayOf<uint> acknowledgements) = await subscription

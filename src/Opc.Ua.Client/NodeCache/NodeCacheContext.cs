@@ -970,6 +970,7 @@ namespace Opc.Ua.Client
             {
                 if (value.WrappedValue.TryGetValue(out ArrayOf<ExtensionObject> rolePermissions))
                 {
+                    ExtensionObjectResolution.RequireTypedValue(value.WrappedValue);
                     // Preserve original behavior of inserting null entries when an
                     // ExtensionObject cannot be decoded into a RolePermissionType. The
                     // declared element type of node.RolePermissions is non-nullable so
@@ -990,6 +991,7 @@ namespace Opc.Ua.Client
             {
                 if (value.WrappedValue.TryGetValue(out ArrayOf<ExtensionObject> userRolePermissions))
                 {
+                    ExtensionObjectResolution.RequireTypedValue(value.WrappedValue);
                     // See RolePermissions above for the rationale behind the null! casts.
                     var userRolePermissionList = new List<RolePermissionType>();
                     foreach (ExtensionObject rolePermission in userRolePermissions)

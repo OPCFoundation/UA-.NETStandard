@@ -21,6 +21,33 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
     [Category("Client")]
     public sealed class ComplexTypeDiscoveryTests
     {
+        [Test]
+        public async Task LegacyLimitRejectsEnumTargetsBeforeReadingAttributesAsync()
+        {
+            await using var session = SessionMock.Create();
+            ushort ns = session.NamespaceUris.GetIndexOrAppend("urn:test:enum-limit");
+            var context = new Mock<INodeCacheContext>(MockBehavior.Strict);
+            context.SetupGet(c => c.NamespaceUris).Returns(session.NamespaceUris);
+            context.Setup(c => c.FetchReferencesAsync(null, DataTypeIds.Enumeration, It.IsAny<CancellationToken>()))
+                .ReturnsAsync([Target(1), Target(2)]);
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            using var cache = new NodeCache(context.Object, telemetry);
+            using var resolver = new NodeCacheResolver(session, cache, telemetry) { MaxDictionaryTypes = 1 };
+            await Assert.ThatAsync(() => resolver.LoadDataTypesAsync(DataTypeIds.Enumeration),
+                Throws.TypeOf<ServiceResultException>().With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo(StatusCodes.BadEncodingLimitsExceeded)).ConfigureAwait(false);
+            context.Verify(c => c.FetchNodesAsync(null, It.IsAny<ArrayOf<NodeId>>(), It.IsAny<bool>(),
+                It.IsAny<CancellationToken>()), Times.Never);
+
+            ReferenceDescription Target(uint id) => new()
+            {
+                NodeId = new NodeId(id, ns),
+                ReferenceTypeId = ReferenceTypeIds.HasSubtype,
+                IsForward = true,
+                NodeClass = NodeClass.DataType
+            };
+        }
+
         /// <summary>
         /// A level wider than the LRU must not be fetched again to discover its children or encodings.
         /// </summary>

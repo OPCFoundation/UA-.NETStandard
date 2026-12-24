@@ -2111,7 +2111,8 @@ namespace Opc.Ua
                 case 0 or 3:
                     // Compact JSON omits default fields. As in eager decoding, only an
                     // unknown type can be treated as bodyless without losing an instance.
-                    if (IsBodylessExtensionObject(element) && !Context.Factory.ContainsEncodeableType(typeId))
+                    if (IsBodylessExtensionObject(element) && !Context.Factory.ContainsEncodeableType(typeId) &&
+                        !policy.IsRegistered(typeId))
                     {
                         return new ExtensionObject(typeId);
                     }

@@ -443,6 +443,45 @@ namespace Opc.Ua.Client.Tests
             Assert.That(result.Errors.ToList(), Is.All.EqualTo(ServiceResult.Good));
         }
 
+        [TestCase(Attributes.RolePermissions)]
+        [TestCase(Attributes.UserRolePermissions)]
+        public async Task CapturedPermissionsAreNotProjectedAsNullEntriesAsync(uint attributeId)
+        {
+            await using var session = SessionMock.Create();
+            session.SetConnected();
+            await using var owner = new ComplexTypeCoordinator(session,
+                new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit }, TimeProvider.System);
+            using var encoder = new BinaryEncoder(owner.Source);
+            ArrayOf<RolePermissionType> permissions = [new RolePermissionType { RoleId = new NodeId(44) }];
+            encoder.WriteVariant(null, Variant.FromStructure(permissions));
+            using var decoder = new BinaryDecoder(encoder.CloseAndReturnBuffer()!, owner.Origin.Create(owner.Source));
+            Variant raw = decoder.ReadVariant(null);
+            var node = new ObjectNode
+            {
+                NodeId = new NodeId(42), NodeClass = NodeClass.Object, BrowseName = QualifiedName.From("Object"),
+                DisplayName = LocalizedText.From("Object")
+            };
+            session.Channel.Setup(c => c.SendRequestAsync(It.IsAny<ReadRequest>(), It.IsAny<CancellationToken>()))
+                .Returns<ReadRequest, CancellationToken>((request, _) =>
+                    new ValueTask<IServiceResponse>(new ReadResponse
+                    {
+                        Results = request.NodesToRead.ConvertAll(r =>
+                        {
+                            if (r.AttributeId == attributeId)
+                            {
+                                return new DataValue(raw);
+                            }
+                            var value = new DataValue();
+                            node.Read(null!, r.AttributeId, ref value);
+                            return value;
+                        })
+                    }));
+            var context = new NodeCacheContext(session);
+            await Assert.ThatAsync(async () => await context.FetchNodeAsync(null, node.NodeId, NodeClass.Object)
+                .ConfigureAwait(false), Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported));
+        }
+
         [Test]
         public async Task FetchNodeAsyncShouldReturnNodeAsync()
         {

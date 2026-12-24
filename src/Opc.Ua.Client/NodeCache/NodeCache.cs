@@ -415,6 +415,42 @@ namespace Opc.Ua.Client
             }
         }
 
+        /// <summary>
+        /// Selects only the requested dictionary targets and enforces the discovery limit before
+        /// fetching any target attributes. Namespace-zero dictionary and enum entries are built in.
+        /// </summary>
+        internal async ValueTask<ArrayOf<INode>> GetBoundedReferencesAsync(
+            ArrayOf<NodeId> sources, NodeId referenceType, int maximum, CancellationToken ct)
+        {
+            Dictionary<NodeId, ArrayOf<ReferenceDescription>> bySource = await GetReferenceSetsAsync(sources, ct)
+                .ConfigureAwait(false);
+            var targets = new List<NodeId>();
+            foreach (NodeId source in sources)
+            {
+                foreach (ReferenceDescription reference in bySource[source])
+                {
+                    if (!reference.IsForward || reference.ReferenceTypeId != referenceType)
+                    {
+                        continue;
+                    }
+                    NodeId target = ToNodeId(reference.NodeId);
+                    if (target.IsNull || (target.NamespaceIndex == 0 &&
+                        (source == ObjectIds.OPCBinarySchema_TypeSystem ||
+                            referenceType == ReferenceTypeIds.HasSubtype)))
+                    {
+                        continue;
+                    }
+                    if (targets.Count == maximum)
+                    {
+                        throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,
+                            "Too many dictionary targets for the configured type discovery limit.");
+                    }
+                    targets.Add(target);
+                }
+            }
+            return await GetNodesAsync(targets.ToArrayOf(), ct).ConfigureAwait(false);
+        }
+
         /// <inheritdoc/>
         public ValueTask LoadTypeHierarchyAsync(
             ArrayOf<NodeId> typeIds,

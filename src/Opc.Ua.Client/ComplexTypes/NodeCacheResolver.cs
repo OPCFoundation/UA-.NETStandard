@@ -186,11 +186,6 @@ namespace Opc.Ua.Client.ComplexTypes
 
             // batch read all encodings and namespaces
             ArrayOf<ExpandedNodeId> referenceNodeIds = references.ConvertAll(r => r.NodeId);
-            if (MaxDictionaryTypes is int limit &&
-                referenceNodeIds.Filter(id => id.NamespaceIndex != 0).Count > limit)
-            {
-                throw DictionaryLimitExceeded();
-            }
 
             // Warm the cache for every dictionary with one batched browse,
             // then resolve each dictionary's NamespaceUri property on its own.
@@ -981,10 +976,6 @@ namespace Opc.Ua.Client.ComplexTypes
 #pragma warning restore IDE0008 // Use explicit type
 
             // read the value to get the names that are used in the dictionary
-            if (MaxDictionaryTypes is int limit && references.Count > limit)
-            {
-                throw DictionaryLimitExceeded();
-            }
             ArrayOf<DataValue> values = await GetValuesAsync(
                 references.ConvertAll(node => node.NodeId),
                 ct)
@@ -1106,17 +1097,16 @@ namespace Opc.Ua.Client.ComplexTypes
         /// Returns the references of the specified node that meet the criteria specified.
         /// </summary>
         private ValueTask<ArrayOf<INode>> FindReferencesAsync(
-            ExpandedNodeId nodeIds,
+            ExpandedNodeId nodeId,
             NodeId referenceTypeId,
             bool isInverse,
             CancellationToken ct)
         {
-            return m_nodeCache.GetReferencesAsync(
-                nodeIds,
-                referenceTypeId,
-                isInverse,
-                false,
-                ct);
+            if (MaxDictionaryTypes.HasValue && !isInverse)
+            {
+                return FindReferencesAsync([nodeId], referenceTypeId, isInverse, ct);
+            }
+            return m_nodeCache.GetReferencesAsync(nodeId, referenceTypeId, isInverse, false, ct);
         }
 
         /// <summary>
@@ -1128,6 +1118,14 @@ namespace Opc.Ua.Client.ComplexTypes
             bool isInverse,
             CancellationToken ct)
         {
+            if (MaxDictionaryTypes is int maximum && m_nodeCache is NodeCache cache && !isInverse &&
+                (referenceTypeId == ReferenceTypeIds.HasComponent || referenceTypeId == ReferenceTypeIds.HasSubtype ||
+                    referenceTypeId == ReferenceTypeIds.HasProperty))
+            {
+                return cache.GetBoundedReferencesAsync(
+                    nodeIds.ConvertAll(id => ExpandedNodeId.ToNodeId(id, NamespaceUris)),
+                    referenceTypeId, maximum, ct);
+            }
             return m_nodeCache.GetReferencesAsync(
                 nodeIds,
                 [referenceTypeId],

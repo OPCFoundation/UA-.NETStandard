@@ -279,7 +279,7 @@ namespace Opc.Ua.Client.Subscriptions
                     InputArguments = [Variant.From(Id)]
                 }
             ];
-            CallResponse response = await m_context.MethodServiceSet.CallAsync(null, methodsToCall, ct)
+            CallResponse response = await CallControlAsync(methodsToCall, ct)
                 .ConfigureAwait(false);
             ClientBase.ValidateResponse(response.Results, methodsToCall);
             ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, methodsToCall);
@@ -441,8 +441,7 @@ namespace Opc.Ua.Client.Subscriptions
                     ]
                 }
             ];
-            CallResponse response = await m_context.MethodServiceSet
-                .CallAsync(null, methodsToCall, ct).ConfigureAwait(false);
+            CallResponse response = await CallControlAsync(methodsToCall, ct).ConfigureAwait(false);
             ArrayOf<CallMethodResult> results = response.Results;
             ArrayOf<DiagnosticInfo> diagnosticInfos = response.DiagnosticInfos;
             ClientBase.ValidateResponse(results, methodsToCall);
@@ -461,6 +460,18 @@ namespace Opc.Ua.Client.Subscriptions
                     "Server.SetSubscriptionDurable returned no revised lifetime.");
             }
             return SaturatingTimeSpan.FromHours(revised);
+        }
+
+        private async ValueTask<CallResponse> CallControlAsync(
+            ArrayOf<CallMethodRequest> requests, CancellationToken ct)
+        {
+            (CallResponse response, ComplexTypeDeliveryException? error) = await SubscriptionServiceDelivery
+                .ReceiveAsync(() => m_context.MethodServiceSet.CallAsync(null, requests, ct)).ConfigureAwait(false);
+            if (error != null)
+            {
+                ReportServiceDeliveryFailure(error);
+            }
+            return response;
         }
 
         /// <inheritdoc/>

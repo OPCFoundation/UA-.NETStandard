@@ -508,6 +508,48 @@ namespace Opc.Ua.Client.Tests.WebApi
             Assert.That(header.RequestHandle, Is.Zero);
         }
 
+        [Test]
+        public async Task UnsupportedCloneChannelIsRejectedBeforeEngineConstructionAsync()
+        {
+            var factory = new Mock<ISubscriptionEngineFactory>();
+            factory.Setup(f => f.Create(It.IsAny<ISubscriptionEngineContext>()))
+                .Returns(Mock.Of<ISubscriptionEngine>());
+            using var handler = new StubHandler((_, _) => throw new InvalidOperationException());
+            using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
+            await using Session session = CreateSession(channel, ComplexTypeDelivery.Materialized, factory.Object);
+            var unsupported = new Mock<ITransportChannel>(MockBehavior.Strict);
+            Assert.That(() => session.CloneSession(unsupported.Object, false), Throws.TypeOf<ServiceResultException>()
+                .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported));
+            factory.Verify(f => f.Create(It.IsAny<ISubscriptionEngineContext>()), Times.Once);
+            unsupported.VerifyNoOtherCalls();
+        }
+
+        [Test]
+        public async Task OrphanCleanupDoesNotDiscoverResponseHeaderTypesAsync()
+        {
+            ISubscriptionEngineContext? context = null;
+            var factory = new Mock<ISubscriptionEngineFactory>();
+            factory.Setup(f => f.Create(It.IsAny<ISubscriptionEngineContext>()))
+                .Callback<ISubscriptionEngineContext>(c => context = c)
+                .Returns(Mock.Of<ISubscriptionEngine>());
+            int sends = 0;
+            using var handler = new StubHandler((_, _) =>
+            {
+                sends++;
+                return Task.FromResult(JsonResponse("""
+                    {"ResponseHeader":{"AdditionalHeader":{"UaTypeId":"i=999999","Payload":42}},"Results":[{}]}
+                    """));
+            });
+            using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
+            await using Session session = CreateSession(channel, ComplexTypeDelivery.Materialized, factory.Object);
+            DeleteSubscriptionsResponse result = await context!.DeleteSubscriptionsAsync(null, [51],
+                CancellationToken.None).ConfigureAwait(false);
+            Assert.That(result.Results.Count, Is.EqualTo(1));
+            Assert.That(sends, Is.EqualTo(1));
+            await Assert.ThatAsync(async () => await session.DeleteSubscriptionsAsync(null, [52],
+                CancellationToken.None).ConfigureAwait(false), Throws.TypeOf<ComplexTypeDeliveryException>());
+        }
+
         /// <summary>
         /// Both entry points exposed to the engine must leave the notification for ordered delivery.
         /// </summary>

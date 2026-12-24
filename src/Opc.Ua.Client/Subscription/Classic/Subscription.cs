@@ -1484,13 +1484,12 @@ namespace Opc.Ua.Client
                         response.ResponseHeader);
                 itemsToModify[ii].Status.FilterResultError = error;
             }
+            m_changeMask |= SubscriptionChangeMask.ItemsModified;
+            ChangesCompleted();
             if (error != null)
             {
                 ExceptionDispatchInfo.Capture(error).Throw();
             }
-
-            m_changeMask |= SubscriptionChangeMask.ItemsModified;
-            ChangesCompleted();
 
             // return the list of items affected by the change.
             return itemsToModify;
@@ -2188,9 +2187,14 @@ namespace Opc.Ua.Client
         {
             try
             {
-                DeleteSubscriptionsResponse response = await session
-                    .DeleteSubscriptionsAsync(null, [id], ct)
-                    .ConfigureAwait(false);
+                (DeleteSubscriptionsResponse response, ComplexTypeDeliveryException? error) =
+                    await SubscriptionServiceDelivery.ReceiveAsync(() =>
+                        session.DeleteSubscriptionsAsync(null, [id], ct)).ConfigureAwait(false);
+                if (error != null)
+                {
+                    Subscriptions.SubscriptionLog.SubscriptionServiceDeliveryFailed(m_logger, error, id,
+                        error.StatusCode);
+                }
                 StatusCode result = response?.Results.Count == 1
                     ? response.Results[0]
                     : StatusCodes.BadUnexpectedError;

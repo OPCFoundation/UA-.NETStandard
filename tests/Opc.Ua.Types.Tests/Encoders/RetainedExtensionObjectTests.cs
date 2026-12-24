@@ -275,6 +275,13 @@ namespace Opc.Ua.Types.Tests.Encoders
             ExtensionObject bodyless = unregistered.ReadExtensionObject("F");
             Assert.That(bodyless, Is.EqualTo(new ExtensionObject(instance.TypeId)));
             Assert.That(bodyless.CapturePolicy, Is.Null);
+
+            policy.PrivateType = instance.TypeId;
+            using var cached = new JsonDecoder(wire, unknown);
+            ExtensionObject captured = cached.ReadExtensionObject("F");
+            Assert.That(captured.TryGetAsJson(out _), Is.True);
+            Assert.That(captured.TryDecodeRetained(known, out IEncodeable? value), Is.True);
+            Assert.That(instance.IsEqual(value), Is.True);
         }
 
         [Test]
@@ -468,6 +475,7 @@ namespace Opc.Ua.Types.Tests.Encoders
 
         private sealed class Policy : IExtensionObjectCapturePolicy
         {
+            public ExpandedNodeId PrivateType { get; set; }
             public bool VariantsOnly { get; init; }
             public Policy? Selected { get; init; }
             public bool RejectWrites { get; set; }
@@ -475,6 +483,8 @@ namespace Opc.Ua.Types.Tests.Encoders
             public string? LastField { get; private set; }
             public ExpandedNodeId WrittenId { get; private set; }
             public ExtensionObjectEncoding WrittenEncoding { get; private set; }
+
+            public bool IsRegistered(ExpandedNodeId typeId) => typeId == PrivateType;
 
             public bool TrySelect(
                 IServiceMessageContext context,

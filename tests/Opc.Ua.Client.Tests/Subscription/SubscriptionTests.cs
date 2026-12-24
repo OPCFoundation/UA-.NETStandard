@@ -1223,6 +1223,24 @@ namespace Opc.Ua.Client.Subscriptions
         }
 
         [Test]
+        public async Task DurableControlRetainsRevisedLifetimeAfterHeaderFailureAsync()
+        {
+            await using var sut = new TestSubscription(m_session, m_mockNotificationDataHandler.Object,
+                m_completion, m_options, m_telemetry, 2);
+            m_mockMethodServices.Setup(s => s.CallAsync(
+                null, It.IsAny<ArrayOf<CallMethodRequest>>(), It.IsAny<CancellationToken>()))
+                .Throws(new ComplexTypeDeliveryException(
+                    new CallResponse { Results = [new CallMethodResult { OutputArguments = [Variant.From(12u)] }] },
+                    ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError)))
+                .Verifiable(Times.Once);
+            TimeSpan actual = await sut.SetAsDurableAsync(TimeSpan.FromHours(24)).ConfigureAwait(false);
+            Assert.That(actual, Is.EqualTo(TimeSpan.FromHours(12)));
+            m_mockMethodServices.Verify();
+            m_mockNotificationDataHandler.Verify(handler => handler.OnSubscriptionStateChangedAsync(
+                sut, SubscriptionState.Error, It.IsAny<PublishState>(), It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [Test]
         public async Task ConditionRefreshAsyncShouldCallSessionCallAsync()
         {
             var sut = new TestSubscription(m_session, m_mockNotificationDataHandler.Object,

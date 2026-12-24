@@ -61,6 +61,14 @@ namespace Opc.Ua.Client
         internal ComplexValueOrigin Origin => m_origin;
 
         /// <summary>
+        /// Checks the existing registration image without scheduling any metadata requests.
+        /// </summary>
+        internal bool IsRegistered(ExpandedNodeId typeId)
+        {
+            return IsCurrent && m_cache.IsRegistered(typeId);
+        }
+
+        /// <summary>
         /// Counts one metadata wire request on this generation.
         /// </summary>
         internal void RecordMetadataRequest()

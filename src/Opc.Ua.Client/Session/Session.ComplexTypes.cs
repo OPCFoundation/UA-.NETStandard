@@ -36,6 +36,16 @@ namespace Opc.Ua.Client
         private ISessionClientMethods NotificationReceiver =>
             m_serviceAdapter == null ? this : GetBatchClient(GetComplexTypes());
 
+        private static ITransportChannel ValidateCloneChannel(ITransportChannel channel, Session template)
+        {
+            if (template == null)
+            {
+                throw new ArgumentNullException(nameof(template));
+            }
+            template.LazyComplexTypes?.ValidateChannel(channel);
+            return channel;
+        }
+
         /// <summary>
         /// Attaches immutable configuration to a newly created session.
         /// </summary>

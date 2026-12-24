@@ -127,7 +127,7 @@ namespace Opc.Ua.Client
         /// <param name="copyEventHandlers">if set to <c>true</c> the event handlers are copied.</param>
         public Session(ITransportChannel channel, Session template, bool copyEventHandlers)
             : this(
-                  channel,
+                  ValidateCloneChannel(channel, template),
                   template.m_configuration,
                   template.ConfiguredEndpoint,
                   channel.MessageContext ?? template.m_configuration.CreateMessageContext(),
@@ -7340,7 +7340,7 @@ namespace Opc.Ua.Client
                 // delete the subscription.
                 ArrayOf<uint> subscriptionIds = [subscriptionId];
 
-                DeleteSubscriptionsResponse response = await DeleteSubscriptionsAsync(
+                DeleteSubscriptionsResponse response = await NotificationReceiver.DeleteSubscriptionsAsync(
                     null,
                     subscriptionIds,
                     ct).ConfigureAwait(false);

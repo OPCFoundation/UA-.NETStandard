@@ -63,6 +63,14 @@ namespace Opc.Ua.Client
         internal Histogram<double> ResolutionDuration { get; }
 
         /// <summary>
+        /// Probes a published image without waiting for the worker or changing cache recency.
+        /// </summary>
+        internal bool IsRegistered(ExpandedNodeId typeId)
+        {
+            return !m_retired && Volatile.Read(ref m_image).Factory.ContainsEncodeableType(typeId);
+        }
+
+        /// <summary>
         /// Counts actual metadata sends rather than a logical batch or a request to prefetch.
         /// </summary>
         internal void RecordMetadataRequest()

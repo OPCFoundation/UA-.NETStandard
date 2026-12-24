@@ -12,6 +12,13 @@ namespace Opc.Ua
     internal interface IExtensionObjectCapturePolicy
     {
         /// <summary>
+        /// Tests whether a compact JSON envelope with no fields represents a known default instance.
+        /// </summary>
+        /// <param name="typeId">The DataType identifier on the envelope.</param>
+        /// <returns>True for an already registered private codec. This probe must not start discovery.</returns>
+        bool IsRegistered(ExpandedNodeId typeId);
+
+        /// <summary>
         /// Decides whether the decoder should capture an ExtensionObject body instead of decoding it now.
         /// </summary>
         /// <param name="context">The message context with the mappings in effect after reading the type ID.</param>

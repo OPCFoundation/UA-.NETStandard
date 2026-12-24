@@ -599,7 +599,7 @@ namespace Opc.Ua.Client
                 ArrayOf<uint> subscriptionIds,
                 CancellationToken ct)
             {
-                return m_context.DeleteSubscriptionsAsync(
+                return m_context.SubscriptionServiceSet.DeleteSubscriptionsAsync(
                     requestHeader, subscriptionIds, ct);
             }
 
