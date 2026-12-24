@@ -626,12 +626,17 @@ credentials are required for nuget.org; the GitHub Packages feed needs a classic
 
 The full set of packages [`nuget-publish.yml`](../.github/workflows/nuget-publish.yml) produces is pinned in [`.azurepipelines/expected-packages.txt`](../.azurepipelines/expected-packages.txt). `.azurepipelines/validate-source-generator-packages.ps1` fails the build when the packed output does not match it, so adding, removing or renaming a shipped package has to be done deliberately in the same pull request. That script also validates the analyzer packages: their `analyzers/dotnet/roslyn<major>.<minor>/cs` layout, that they carry their runtime closure privately, that the model generator's auto-imported `build/<PackageId>.props` is named after the package id, and — end to end — that a standalone project consuming the packed generator with a NodeSet actually gets code generated.
 
-For an unsigned analyzer pack with `--no-build`, use the same configuration and
-`--artifacts-path` as the preceding build. The pack targets resolve each variant
-from its MSBuild target path. The migration package always ships the shim for
-`net48`, `net10.0`, and `net11.0`: after a single-framework build, restore and build
+For the full unsigned package set, leave `CustomTestTarget` unset and use the same
+configuration and `--artifacts-path` for restore, build, and pack. Keep single-framework
+validation in a separate artifacts directory. Mixing an all-framework restore with
+a single-framework `pack --no-build` can leave dependency groups without matching
+assemblies (`NU5128`).
+
+The analyzer pack targets resolve each variant from its MSBuild target path. The
+migration package always ships the shim for `net48`, `net10.0`, and `net11.0`. To
+pack only that package after a single-framework build, first restore and build
 `tools/Opc.Ua.MigrationAnalyzer.Core/Opc.Ua.MigrationAnalyzer.Core.csproj` with
-`CustomTestTarget` unset before packing.
+`CustomTestTarget` unset.
 
 ### Supported target frameworks
 
