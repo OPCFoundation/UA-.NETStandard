@@ -317,7 +317,9 @@ headers, response bodies or status changes from scratch requests. On rejection
 or when the socket closes, the listener restores the original principal,
 authorization header, items and authentication features for outer middleware.
 Completion callbacks run in reverse registration order across forwarding
-hops. Challenge and forbid completion callbacks see the isolated request.
+hops. Each scheme's response callbacks see the originating request and
+service scope. If a challenge targets another scheme, its authentication
+effects are discarded before the challenge writes to the real response.
 Scoped services stay alive through completion of the accepted request
 or the denial response.
 If isolation cannot be re-established, completion fails without running

@@ -1260,6 +1260,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             HttpStatusCode expected)
         {
             const string scheme = "NamedPolicy";
+            ValidationScopeProbe? authenticating = null;
             var completed = new TaskCompletionSource<(ValidationScopeProbe Probe, bool Disposed, bool Isolated)>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -1267,12 +1268,14 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             {
                 var probe = request.RequestServices.GetRequiredService<ValidationScopeProbe>();
                 var accessor = request.RequestServices.GetRequiredService<IHttpContextAccessor>();
+                bool originalScope = ReferenceEquals(probe, authenticating);
                 request.Response.Headers["X-Test-Denial"] = action;
                 request.Response.OnCompleted(async () =>
                 {
                     await Task.Yield();
                     completed.TrySetResult((probe, probe.Disposal.IsCompleted,
-                        ReferenceEquals(accessor.HttpContext, request)));
+                        ReferenceEquals(accessor.HttpContext, request) && originalScope &&
+                        ReferenceEquals(request.RequestServices.GetRequiredService<ValidationScopeProbe>(), probe)));
                 });
             }
 
@@ -1291,6 +1294,12 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                         };
                         options.Events = new JwtBearerEvents
                         {
+                            OnMessageReceived = context =>
+                            {
+                                authenticating = context.HttpContext.RequestServices
+                                    .GetRequiredService<ValidationScopeProbe>();
+                                return Task.CompletedTask;
+                            },
                             OnChallenge = context =>
                             {
                                 RegisterCompletion(context.HttpContext, "challenge");
@@ -1321,6 +1330,69 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             Assert.That(disposed, Is.False);
             Assert.That(isolated, Is.True);
             await probe.Disposal.WaitAsync(timeout.Token).ConfigureAwait(false);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ChallengeOnlySchemePublishesDenialButNotAuthenticationEffectsAsync(bool forwarded)
+        {
+            const string scheme = "ChallengeOnly";
+            bool validated = false;
+            await using AuthListener listener = await OpenAuthListenerAsync(
+                "bearer",
+                configureBearer: options =>
+                {
+                    options.TokenValidationParameters.ValidAudience = "other";
+                    if (forwarded)
+                    {
+                        options.ForwardChallenge = scheme;
+                    }
+                },
+                configureListenerServices: services =>
+                {
+                    services.PostConfigure<AuthenticationOptions>(options =>
+                        options.DefaultChallengeScheme = forwarded ? WebApiAuthSchemes.Bearer : scheme);
+                    services.AddAuthentication().AddJwtBearer(scheme, options =>
+                    {
+                        options.TokenValidationParameters = new TokenValidationParameters
+                        {
+                            ValidIssuer = kJwtIssuer,
+                            ValidAudience = kJwtAudience,
+                            IssuerSigningKey = new SymmetricSecurityKey(s_jwtSigningKey)
+                        };
+                        options.Events = new JwtBearerEvents
+                        {
+                            OnTokenValidated = context =>
+                            {
+                                validated = true;
+                                context.Response.Cookies.Append("grant", "discard");
+                                context.Response.Headers["X-Validated"] = "discard";
+                                context.Response.OnStarting(() =>
+                                {
+                                    context.Response.Headers["X-Starting"] = "discard";
+                                    return Task.CompletedTask;
+                                });
+                                return Task.CompletedTask;
+                            },
+                            OnChallenge = context =>
+                            {
+                                context.Response.Headers["X-Challenge"] = "denied";
+                                return Task.CompletedTask;
+                            }
+                        };
+                    });
+                }).ConfigureAwait(false);
+
+            using ClientWebSocket socket = await listener.ConnectWebSocketAsync(
+                Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + CreateJwt(s_jwtSigningKey), authorization: null)
+                .ConfigureAwait(false);
+
+            Assert.That(socket.HttpStatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+            Assert.That(validated, Is.True);
+            Assert.That(socket.HttpResponseHeaders!["X-Challenge"], Does.Contain("denied"));
+            Assert.That(socket.HttpResponseHeaders.ContainsKey("Set-Cookie"), Is.False);
+            Assert.That(socket.HttpResponseHeaders.ContainsKey("X-Validated"), Is.False);
+            Assert.That(socket.HttpResponseHeaders.ContainsKey("X-Starting"), Is.False);
         }
 
         [Test]

@@ -1518,6 +1518,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             ScopedPermission? verified = null;
             ScopedPermission? authorized = null;
             ScopedPermission? completed = null;
+            bool completedWithAttemptState = false;
             using ServiceProvider root = BuildServiceProviderWithBearerAuth(
                 new JwtBearerEvents
                 {
@@ -1538,9 +1539,14 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                             {
                                 attempted = request.RequestServices.GetRequiredService<ScopedPermission>();
                                 attempted.Granted = true;
+                                request.Request.Path = "/other";
+                                request.Items["resource"] = attempted;
                                 request.Response.OnCompleted(() =>
                                 {
                                     completed = request.RequestServices.GetRequiredService<ScopedPermission>();
+                                    completedWithAttemptState = request.Request.Path == "/other" &&
+                                        request.Items.TryGetValue("resource", out object? resource) &&
+                                        ReferenceEquals(resource, attempted);
                                     return Task.CompletedTask;
                                 });
                             };
@@ -1567,6 +1573,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             Assert.That(accepted, Is.False);
             Assert.That(attempted!.Granted, Is.True);
             Assert.That(completed, Is.SameAs(attempted));
+            Assert.That(completedWithAttemptState, Is.True);
             Assert.That(verified, Is.Not.Null.And.Not.SameAs(attempted));
             Assert.That(authorized, Is.Not.Null.And.Not.SameAs(attempted).And.Not.SameAs(verified));
             Assert.That(authorized!.Granted, Is.False);
@@ -1749,15 +1756,27 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                                 verifiedTenant = context.Request.Headers["X-Tenant"];
                                 verifiedSawOriginal = HasOriginalMetadata(context.HttpContext);
                                 context.Request.Headers["X-Tenant"] = "local";
+                                context.Request.Path = "/verified";
+                                context.HttpContext.Items["owner"] = "scheme";
+                                context.Response.OnStarting(() =>
+                                {
+                                    context.Response.Headers["X-Origin"] =
+                                        $"{context.Request.Path}:{context.HttpContext.Items["owner"]}";
+                                    return Task.CompletedTask;
+                                });
                                 return Task.CompletedTask;
                             }
                         };
                     });
                 services.AddAuthorizationBuilder().SetDefaultPolicy(new AuthorizationPolicyBuilder(verified)
-                    .RequireAssertion(auth => auth.Resource is HttpContext request &&
-                        HasOriginalMetadata(request) &&
-                        request.Request.Headers["X-Tenant"] == "original" &&
-                        request.Request.Headers["X-Region"][0] == "west").Build());
+                    .RequireAssertion(auth =>
+                    {
+                        var request = (HttpContext)auth.Resource!;
+                        request.Items["owner"] = "policy";
+                        return HasOriginalMetadata(request) &&
+                            request.Request.Headers["X-Tenant"] == "original" &&
+                            request.Request.Headers["X-Region"][0] == "west";
+                    }).Build());
             });
             using IServiceScope scope = root.CreateScope();
             string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
@@ -1784,6 +1803,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 Assert.That(HasOriginalMetadata(request), Is.True);
                 Assert.That(accepted, Is.True);
             });
+            await request.Features.Get<ValidatedWssBearerToken>()!.PublishHeadersAsync!().ConfigureAwait(false);
+            Assert.That(request.Response.Headers["X-Origin"].ToString(), Is.EqualTo("/verified:scheme"));
         }
 
         [Test]

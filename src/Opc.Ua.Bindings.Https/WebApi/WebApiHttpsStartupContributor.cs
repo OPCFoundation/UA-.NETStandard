@@ -983,27 +983,41 @@ namespace Opc.Ua.Bindings.WebApi
 
             public Task<AuthenticateResult> AuthenticateAsync() => request.AuthenticateAsync(scheme);
 
-            public async Task ChallengeAsync(AuthenticationProperties? properties)
+            public Task ChallengeAsync(AuthenticationProperties? properties) =>
+                DenyAsync(properties, challenge: true);
+
+            public Task ForbidAsync(AuthenticationProperties? properties) =>
+                DenyAsync(properties, challenge: false);
+
+            private async Task DenyAsync(AuthenticationProperties? properties, bool challenge)
             {
                 using IDisposable? operation = BeginAuthenticationOperation(request);
-                IAuthenticationHandler handler = await GetHandlerAsync().ConfigureAwait(false);
-                await handler.ChallengeAsync(properties).ConfigureAwait(false);
-            }
-
-            public async Task ForbidAsync(AuthenticationProperties? properties)
-            {
-                using IDisposable? operation = BeginAuthenticationOperation(request);
-                IAuthenticationHandler handler = await GetHandlerAsync().ConfigureAwait(false);
-                await handler.ForbidAsync(properties).ConfigureAwait(false);
-            }
-
-            private async Task<IAuthenticationHandler> GetHandlerAsync()
-            {
-                // Challenge the attempted handler, not a fresh one that could re-authenticate
-                // and run credential callbacks against the real denial response.
-                return request.Features.Get<WssBearerValidationTracker>()?.GetAttemptHandler(scheme) ??
-                    await inner.GetHandlerAsync(request, scheme).ConfigureAwait(false) ??
-                    throw new InvalidOperationException("The WSS authentication handler is not registered.");
+                IFeatureCollection previous = request.Features;
+                try
+                {
+                    IAuthenticationHandler handler;
+                    if (previous.Get<WssBearerValidationTracker>() is { } tracker)
+                    {
+                        handler = await tracker.SelectDenialHandlerAsync(scheme).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        handler = await inner.GetHandlerAsync(request, scheme).ConfigureAwait(false) ??
+                            throw new InvalidOperationException("The WSS authentication handler is not registered.");
+                    }
+                    if (challenge)
+                    {
+                        await handler.ChallengeAsync(properties).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await handler.ForbidAsync(properties).ConfigureAwait(false);
+                    }
+                }
+                finally
+                {
+                    WssValidationResponses.SelectFeatures(request, previous);
+                }
             }
         }
 
@@ -1176,7 +1190,8 @@ namespace Opc.Ua.Bindings.WebApi
             private readonly HashSet<string> m_activeSchemes = new(StringComparer.Ordinal);
             private readonly HashSet<string> m_activePaths = new(StringComparer.Ordinal);
             private readonly Dictionary<string, VerifiedWssAuthentication?> m_attempts = new(StringComparer.Ordinal);
-            private readonly Dictionary<string, IAuthenticationHandler> m_handlers = new(StringComparer.Ordinal);
+            private readonly Dictionary<string, (IAuthenticationHandler Handler, IFeatureCollection Features)>
+                m_handlers = new(StringComparer.Ordinal);
             private string? m_pendingHandler;
             private bool m_observedJwtHandler;
             private DateTimeOffset? m_validatedJwtExpiry;
@@ -1190,12 +1205,39 @@ namespace Opc.Ua.Bindings.WebApi
                     .ConfigureAwait(false);
                 if (handler != null)
                 {
-                    m_handlers[scheme] = handler;
+                    m_handlers[scheme] = (handler, tokenContext.Features);
                 }
                 return handler;
             }
 
-            public IAuthenticationHandler? GetAttemptHandler(string scheme) => m_handlers.GetValueOrDefault(scheme);
+            public async Task<IAuthenticationHandler> SelectDenialHandlerAsync(string scheme)
+            {
+                if (!m_handlers.TryGetValue(scheme, out var attempt))
+                {
+                    // Challenge targets can differ from the policy schemes. Prime their handlers
+                    // with a scratch response before letting the denial callback write to Kestrel.
+                    IsAuthenticating = true;
+                    try
+                    {
+                        await AuthenticatePathAsync(scheme, prepareDenial: true).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        IsAuthenticating = false;
+                    }
+                    if (!m_handlers.TryGetValue(scheme, out attempt))
+                    {
+                        throw new InvalidOperationException("The WSS denial handler is not registered.");
+                    }
+                }
+
+                // Keep the authorization result and real response, but use the authenticating
+                // handler's service scope. Each forwarded denial retains its own callback context.
+                var denial = new FeatureCollection(tokenContext.Features);
+                denial.Set(attempt.Features.GetRequiredFeature<IServiceProvidersFeature>());
+                WssValidationResponses.SelectFeatures(tokenContext, denial);
+                return attempt.Handler;
+            }
 
             public bool TakeHandlerDispatch(string scheme)
             {
@@ -1281,7 +1323,7 @@ namespace Opc.Ua.Bindings.WebApi
                 }
             }
 
-            public async Task<AuthenticateResult> AuthenticatePathAsync(string? scheme)
+            public async Task<AuthenticateResult> AuthenticatePathAsync(string? scheme, bool prepareDenial = false)
             {
                 if (scheme == null)
                 {
@@ -1292,7 +1334,7 @@ namespace Opc.Ua.Bindings.WebApi
                         throw new InvalidOperationException("No default WSS authentication scheme is configured.");
                 }
 
-                if (m_attempts.TryGetValue(scheme, out VerifiedWssAuthentication? cached))
+                if (!prepareDenial && m_attempts.TryGetValue(scheme, out VerifiedWssAuthentication? cached))
                 {
                     return cached == null
                         ? AuthenticateResult.NoResult()
@@ -1313,25 +1355,30 @@ namespace Opc.Ua.Bindings.WebApi
                     DefaultHttpContext attempt = createAttempt();
                     attempt.Items = CreateIsolatedItems();
                     attempt.Features.Set(this);
-                    SelectFeatures(attempt.Features);
+                    WssValidationResponses.SelectFeatures(tokenContext, attempt.Features);
                     BeginResponse();
+                    if (prepareDenial)
+                    {
+                        // A custom authentication service may reject without ever resolving a
+                        // handler. Warm only the denial target; its result cannot be authorized.
+                        IAuthenticationHandler? handler = await tokenContext.RequestServices
+                            .GetRequiredService<IAuthenticationHandlerProvider>()
+                            .GetHandlerAsync(tokenContext, scheme).ConfigureAwait(false);
+                        if (handler != null && handler is not PolicySchemeHandler)
+                        {
+                            await handler.AuthenticateAsync().ConfigureAwait(false);
+                        }
+                        return AuthenticateResult.NoResult();
+                    }
                     return await CompleteAuthenticationPathAsync(tokenContext, scheme).ConfigureAwait(false);
                 }
                 finally
                 {
                     m_pendingHandler = previousHandler;
                     m_observedJwtHandler = previousJwtHandler;
-                    SelectFeatures(previous);
+                    WssValidationResponses.SelectFeatures(tokenContext, previous);
                     m_activePaths.Remove(scheme);
                 }
-            }
-
-            private void SelectFeatures(IFeatureCollection features)
-            {
-                // Handlers and the ambient accessor retain the same context. Switch the complete
-                // feature set and invalidate cached request, connection and response wrappers.
-                tokenContext.Uninitialize();
-                tokenContext.Initialize(features);
             }
 
             private async Task<AuthenticateResult> CompleteAuthenticationPathAsync(
@@ -1354,7 +1401,7 @@ namespace Opc.Ua.Bindings.WebApi
                     JwtProof? proof = properties.GetParameter<JwtProof>(m_proofKey);
                     // Cookies and other tickets can carry saved tokens that were not validated on this request.
                     if (proof != null || (!m_observedJwtHandler &&
-                        GetAttemptHandler(scheme) is IWssBearerTokenHandler handler &&
+                        m_handlers.GetValueOrDefault(scheme).Handler is IWssBearerTokenHandler handler &&
                         string.Equals(
                             properties.GetTokenValue("access_token"), expectedToken, StringComparison.Ordinal) &&
                         handler.HasValidatedToken(expectedToken)))

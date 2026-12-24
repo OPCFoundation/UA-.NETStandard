@@ -64,7 +64,7 @@ namespace Opc.Ua.Bindings.WebApi
         /// </summary>
         internal ScratchResponse Begin()
         {
-            var response = new ScratchResponse(this, tokenContext.Features.Get<IServiceProvidersFeature>());
+            var response = new ScratchResponse(this, tokenContext.Features);
             Select(response);
             return response;
         }
@@ -74,8 +74,22 @@ namespace Opc.Ua.Bindings.WebApi
         /// </summary>
         internal void Select(ScratchResponse response)
         {
-            tokenContext.Features.Set(response.Services);
+            SelectFeatures(tokenContext, response.Features);
             SelectResponse(tokenContext, response, new StreamResponseBodyFeature(Stream.Null), response);
+        }
+
+        /// <summary>
+        /// Switches the isolated request as a unit, including cached wrappers retained by handlers.
+        /// The real request used for discarded header effects never changes feature collections.
+        /// </summary>
+        internal static void SelectFeatures(HttpContext context, IFeatureCollection features)
+        {
+            if (!ReferenceEquals(context.Features, features))
+            {
+                var isolated = (DefaultHttpContext)context;
+                isolated.Uninitialize();
+                isolated.Initialize(features);
+            }
         }
 
         /// <summary>
@@ -88,7 +102,8 @@ namespace Opc.Ua.Bindings.WebApi
         {
             SelectResponse(
                 tokenContext,
-                new DenialResponse(request.Features.GetRequiredFeature<IHttpResponseFeature>(), enterIsolation),
+                new DenialResponse(
+                    tokenContext, request.Features.GetRequiredFeature<IHttpResponseFeature>(), enterIsolation),
                 request.Features.Get<IHttpResponseBodyFeature>(),
                 request.Features.Get<IResponseCookiesFeature>());
         }
@@ -224,6 +239,7 @@ namespace Opc.Ua.Bindings.WebApi
 
         private readonly struct ResponseScope(HttpContext context) : IDisposable
         {
+            private readonly IFeatureCollection m_features = context.Features;
             private readonly IHttpResponseFeature? m_response = context.Features.Get<IHttpResponseFeature>();
             private readonly IHttpResponseBodyFeature? m_body = context.Features.Get<IHttpResponseBodyFeature>();
             private readonly IResponseCookiesFeature? m_cookies = context.Features.Get<IResponseCookiesFeature>();
@@ -231,13 +247,16 @@ namespace Opc.Ua.Bindings.WebApi
 
             public void Dispose()
             {
+                SelectFeatures(context, m_features);
                 context.Features.Set(m_services);
                 SelectResponse(context, m_response, m_body, m_cookies);
             }
         }
 
-        private sealed class DenialResponse(IHttpResponseFeature response, Func<IDisposable> enterIsolation) :
-            IHttpResponseFeature
+        private sealed class DenialResponse(
+            HttpContext context,
+            IHttpResponseFeature response,
+            Func<IDisposable> enterIsolation) : IHttpResponseFeature
         {
             public int StatusCode
             {
@@ -266,28 +285,35 @@ namespace Opc.Ua.Bindings.WebApi
                 set => response.Body = value;
             }
 
-            public void OnStarting(Func<object, Task> callback, object state) => response.OnStarting(callback, state);
+            public void OnStarting(Func<object, Task> callback, object state) =>
+                response.OnStarting(BindCallback(callback), state);
 
-            public void OnCompleted(Func<object, Task> callback, object state)
+            public void OnCompleted(Func<object, Task> callback, object state) =>
+                response.OnCompleted(BindCallback(callback), state);
+
+            private Func<object, Task> BindCallback(Func<object, Task> callback)
             {
-                response.OnCompleted(async value =>
+                IFeatureCollection features = context.Features;
+                return async value =>
                 {
                     using IDisposable isolation = enterIsolation();
+                    using var restore = new ResponseScope(context);
+                    SelectFeatures(context, features);
                     await callback(value).ConfigureAwait(false);
-                }, state);
+                };
             }
         }
 
         /// <summary>
         /// A scratch response with real callback registration and isolated headers.
         /// </summary>
-        internal sealed class ScratchResponse(WssValidationResponses owner, IServiceProvidersFeature? services) :
+        internal sealed class ScratchResponse(WssValidationResponses owner, IFeatureCollection features) :
             HttpResponseFeature, IResponseCookiesFeature, IResponseCookies
         {
             /// <summary>
-            /// The services of the attempt that registered the response callbacks.
+            /// The request state of the attempt that registered the response callbacks.
             /// </summary>
-            internal IServiceProvidersFeature? Services { get; } = services;
+            internal IFeatureCollection Features { get; } = features;
 
             private readonly Stack<(Func<object, Task> Callback, object State)> m_starting = new();
             private Dictionary<string, Action<IResponseCookies>>? m_cookies;
