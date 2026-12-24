@@ -4,10 +4,12 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua.Server.Fluent;
 using Opc.Ua.WotCon.Bindings;
+using WotBrowsePathStep = Opc.Ua.Wot.WotBrowsePathStep;
 
 namespace Opc.Ua.WotCon.Server.Materialization
 {
@@ -74,6 +76,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 {
                     continue;
                 }
+                RegisterFormNamespaces(plan);
                 var selected = new HashSet<(WotAffordanceKind Kind, string Name, string Pointer,
                     WoTBindingCapabilityEnum Operation)>();
                 foreach (WotCompiledForm form in plan.CompiledForms)
@@ -140,6 +143,82 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 binding.ValidatePreparedSource();
             }
             RegisterEventPublishers();
+        }
+
+        /// <summary>
+        /// Registers the namespaces that the forms of a Thing Description name, so that the values
+        /// of the device can use them. The document limits their number; the device cannot add any.
+        /// </summary>
+        private void RegisterFormNamespaces(WotBindingPlan plan)
+        {
+            foreach (WotCompiledForm form in plan.CompiledForms)
+            {
+                if (form is null || !form.IsExecutable)
+                {
+                    continue;
+                }
+                RegisterNamespace(form.Addressing.Target);
+                foreach (KeyValuePair<string, string> value in form.Addressing.Metadata)
+                {
+                    if (value.Key == "componentOfCandidates")
+                    {
+                        RegisterCandidates(value.Value);
+                    }
+                    else
+                    {
+                        RegisterNamespace(value.Value);
+                    }
+                }
+                if (form.Addressing.BrowsePathTarget is { } path)
+                {
+                    RegisterNamespace(path.AnchorId);
+                    foreach (WotBrowsePathStep step in path.Elements)
+                    {
+                        RegisterUri(step.TargetName.NamespaceUri);
+                        RegisterUri(step.ReferenceName.NamespaceUri);
+                    }
+                }
+            }
+
+            void RegisterCandidates(string json)
+            {
+                try
+                {
+                    using var document = JsonDocument.Parse(json);
+                    if (document.RootElement.ValueKind != JsonValueKind.Array)
+                    {
+                        return;
+                    }
+                    foreach (JsonElement candidate in document.RootElement.EnumerateArray())
+                    {
+                        if (candidate.ValueKind == JsonValueKind.String)
+                        {
+                            RegisterNamespace(candidate.GetString());
+                        }
+                    }
+                }
+                catch (JsonException)
+                {
+                    // the binding reports an invalid list when the action is called.
+                }
+            }
+
+            void RegisterNamespace(string? text)
+            {
+                if (text is not null && text.StartsWith("nsu=", StringComparison.Ordinal) &&
+                    ExpandedNodeId.TryParse(text, out ExpandedNodeId nodeId))
+                {
+                    RegisterUri(nodeId.NamespaceUri);
+                }
+            }
+
+            void RegisterUri(string? namespaceUri)
+            {
+                if (!string.IsNullOrEmpty(namespaceUri))
+                {
+                    m_builder.Context.NamespaceUris.GetIndexOrAppend(namespaceUri!);
+                }
+            }
         }
 
         /// <summary>
@@ -556,7 +635,13 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 foreach ((WotFieldPathPlan plan, WotReadResult result) in results)
                 {
                     IStructure parent = WotStructuredFieldNavigator.CreateOrGetChild(root, plan.IntermediateSegments);
-                    parent[plan.LeafFieldName] = TranslateReadValue(result, context).WrappedValue;
+                    DataValue field = TranslateReadValue(result, context);
+                    if (StatusCode.IsBad(field.StatusCode) && StatusCode.IsNotBad(result.Value.StatusCode))
+                    {
+                        return ToReadResult(
+                            new ServiceResult(field.StatusCode), Variant.Null, field.StatusCode, DateTimeUtc.Now);
+                    }
+                    parent[plan.LeafFieldName] = field.WrappedValue;
                 }
 
                 (StatusCode status, DateTimeUtc timestamp) = AggregateFieldMetadata(results);
@@ -656,6 +741,10 @@ namespace Opc.Ua.WotCon.Server.Materialization
             return current;
         }
 
+        /// <summary>
+        /// Translates a value that was read, or replaces it with BadNodeIdInvalid when it names
+        /// a namespace or server that this server does not know.
+        /// </summary>
         private static DataValue TranslateReadValue(WotReadResult result, ISystemContext context)
         {
             DataValue value = result.Value;
@@ -665,9 +754,10 @@ namespace Opc.Ua.WotCon.Server.Materialization
             }
             IServiceMessageContext source = result.Context ??
                 new ServiceMessageContext(context.Telemetry, context.EncodeableFactory);
-            Variant mapped = WotBindingValueMapper.Translate(
-                value.WrappedValue, source, context.AsMessageContext(), allowNamespaceGrowth: true);
-            return value.WithWrappedValue(mapped);
+            return WotBindingValueMapper.TryTranslate(
+                value.WrappedValue, source, context.AsMessageContext(), out Variant mapped)
+                ? value.WithWrappedValue(mapped)
+                : value.WithWrappedValue(Variant.Null).WithStatus(StatusCodes.BadNodeIdInvalid);
         }
 
         /// <summary>

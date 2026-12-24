@@ -333,7 +333,19 @@ namespace Opc.Ua.WotCon.Server.Materialization
             ArrayOf<DataValue> Fields,
             Occurrence Occurrence,
             EventManager.EventIdentityReservation? IdentityReservation,
-            ArrayOf<bool> RefreshableFields);
+            ArrayOf<bool> RefreshableFields,
+            IReadOnlyDictionary<int, SourceField>? Unresolved);
+
+        /// <summary>
+        /// A field of a source event that this server could not translate, as the source sent it. It
+        /// does not change when the server learns the namespace later, so a replay is recognized.
+        /// </summary>
+        /// <param name="Value">The value with the URIs it names, independent of the source's tables.</param>
+        /// <param name="Type">The type of the value.</param>
+        /// <param name="Status">The status the source reported.</param>
+        /// <param name="SourceTimestamp">The timestamp the source reported.</param>
+        private sealed record SourceField(
+            string Value, TypeInfo Type, StatusCode Status, DateTimeUtc SourceTimestamp);
 
         private readonly Dictionary<ByteString, Origin> m_origins = [];
         private readonly List<WeakReference<WoTEventBindingState>> m_descriptorAliases = [];

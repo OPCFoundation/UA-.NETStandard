@@ -1473,7 +1473,9 @@ namespace Opc.Ua.Server
                     int responseBudget = ResponseSizeEstimator.GetHistoryReadResponseBudget(
                         server.GetResponseByteBudget(request.secureChannelContext),
                         request.nodesToRead.Count,
-                        (context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0);
+                        (context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0,
+                        request.historyReadDetails.TryGetValue(out ReadRawModifiedDetails? rawModified) &&
+                            rawModified is { IsReadModified: true });
                     if (responseBudget < 0)
                     {
                         context.Execution.StartExhaustedResponseBudget();

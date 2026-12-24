@@ -496,6 +496,12 @@ uses the replacements:
   `IAsyncNodeManager` that wraps another manager no longer shares that
   manager's generation, cleanup or monitored-item ownership through
   `SyncNodeManager`; it is a separate manager.
+- **History page limits.** Modified and processed HistoryReads are paged to the
+  message size limit, as raw reads are. A custom historian provider should
+  honor the new `PageLimit` of `HistorianModifiedReadRequest` and
+  `HistorianProcessedReadRequest`; `MaxValues` keeps its meaning. Without it,
+  pages that exceed the limit are refused, as before. See
+  [Modified history](HistoricalAccess.md#modified-history).
 - **Event delivery.** `EventManager.ReportEventAsync` and
   `AsyncCustomNodeManager.ConditionRefreshAsync` deliver through the same
   engine as an event reported on a notifier, so they apply the same checks.
@@ -555,6 +561,20 @@ uses the replacements:
 - **Malformed values.** A `Variant` whose payload does not match its
   `TypeInfo`, and an `ExtensionObject` with a body but no type id, can no
   longer be built through the public API.
+- **WoT values with unknown namespaces.** A value, action output or event that a
+  WoT Connectivity server receives from a device no longer adds namespace or
+  server URIs to the tables of the server. A read or observed value that needs an
+  unknown URI is `BadNodeIdInvalid`, an action fails with that status, and a field
+  of a re-emitted event has it. A forwarded event (`TransparentForwarding`) is
+  rejected. The namespaces that the forms of a Thing Description name are known.
+  Declare all others that a device uses in the Thing Description,
+  see [namespaces of device values](WotBindings.md#property-observation-and-contextual-values).
+  `WotBindingValueMapper.Translate` ignores `allowNamespaceGrowth`; the overload
+  that has it is obsolete.
+- **Event identities of projected events.** Projected WoT events no longer use
+  `EventIdentityAdmissionOptions.MaxEventIdentities`. They have the separate limit
+  `MaxProjectedEventIdentities` (default 65,536), which the event declarations
+  share equally.
 
 ### Node manager service contract
 
