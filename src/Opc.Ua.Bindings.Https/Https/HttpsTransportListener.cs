@@ -1728,7 +1728,7 @@ namespace Opc.Ua.Bindings
             HttpConnectionActivity? activity = context.Features.Get<IHttpsTransportAdmissionFeature>()?.Activity;
             if (activity == null)
             {
-                return RunRequestPipelineAsync(context, next);
+                return next();
             }
             if (!activity.TryBeginRequest())
             {
@@ -1737,17 +1737,6 @@ namespace Opc.Ua.Bindings
                 return Task.CompletedTask;
             }
             return RunTrackedHttpRequestAsync(context, activity, next);
-        }
-
-        private static Task RunRequestPipelineAsync(HttpContext context, Func<Task> next)
-        {
-#if NET8_0_OR_GREATER
-            if (context.Features.Get<WssRequestItemsSnapshot>() == null)
-            {
-                return WebApi.WssHttpContextAccessor.RunOrdinaryRequestAsync(context, next);
-            }
-#endif
-            return next();
         }
 
         /// <summary>
@@ -1770,7 +1759,7 @@ namespace Opc.Ua.Bindings
             response?.OnCompleted(TrackedHttpRequest.EndAsync, request);
             try
             {
-                await RunRequestPipelineAsync(context, next).ConfigureAwait(false);
+                await next().ConfigureAwait(false);
             }
             finally
             {
@@ -3008,6 +2997,28 @@ namespace Opc.Ua.Bindings
             return address == null ? null : new IPEndPoint(address, port);
         }
 
+#if NET8_0_OR_GREATER
+        /// <summary>
+        /// Identifies a potential bearer upgrade at request creation, before UseWebSockets
+        /// installs the handshake feature. The middleware makes the final upgrade decision.
+        /// </summary>
+        internal static bool IsWssBearerUpgrade(HttpContext context)
+        {
+            if (context.Request.Headers.SecWebSocketProtocol.Count == 0)
+            {
+                return false;
+            }
+            bool upgrade = context.WebSockets.IsWebSocketRequest ||
+                (context.Features.Get<IHttpUpgradeFeature>()?.IsUpgradableRequest == true &&
+                    HttpMethods.IsGet(context.Request.Method) &&
+                    context.Request.Headers.GetCommaSeparatedValues("Upgrade")
+                        .Contains("websocket", StringComparer.OrdinalIgnoreCase)) ||
+                (context.Features.Get<IHttpExtendedConnectFeature>() is { IsExtendedConnect: true } connect &&
+                    string.Equals(connect.Protocol, "websocket", StringComparison.OrdinalIgnoreCase));
+            return upgrade && IsOpenApiBearerProtocol(SelectWebSocketSubProtocol(context));
+        }
+#endif
+
         /// <summary>
         /// Checks a single WebSocket protocol token, including an empty bearer offer.
         /// </summary>
@@ -3466,12 +3477,14 @@ namespace Opc.Ua.Bindings
         /// </summary>
         internal static DateTimeOffset? GetCredentialExpiry(ClaimsPrincipal? user)
         {
-            if (user == null || !user.Identities.Any(static identity => identity.IsAuthenticated))
+            if (user == null)
             {
                 return null;
             }
             DateTimeOffset? earliest = null;
-            foreach (Claim exp in user.FindAll("exp"))
+            foreach (Claim exp in user.Identities
+                .Where(static identity => identity.IsAuthenticated)
+                .SelectMany(static identity => identity.FindAll("exp")))
             {
                 if (!double.TryParse(exp.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds) ||
                     double.IsNaN(seconds))

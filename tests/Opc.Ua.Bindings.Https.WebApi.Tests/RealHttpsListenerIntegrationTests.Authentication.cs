@@ -678,22 +678,39 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             Assert.That(socket.HttpStatusCode, Is.EqualTo(HttpStatusCode.SwitchingProtocols));
         }
 
-        [TestCase(true)]
-        [TestCase(false)]
-        public async Task EarlierHeaderAuthenticationCannotSupplyWssPolicyItemsAsync(bool authenticateFirst)
+        [TestCase("middleware")]
+        [TestCase("direct")]
+        [TestCase("default")]
+        public async Task EarlierHeaderAuthenticationCannotSupplyWssPolicyItemsAsync(string mode)
         {
+            bool captureRefused = false;
             await using AuthListener listener = await OpenAuthListenerAsync(
                 "bearer",
                 configureListenerServices: services =>
                 {
-                    if (authenticateFirst)
+                    if (mode != "default")
                     {
-                        services.AddSingleton<IStartupFilter, AuthenticateHeaderFirst>();
+                        services.AddSingleton<IStartupFilter>(new AuthenticateHeaderFirst(mode));
                     }
                     services.AddAuthorizationBuilder().SetDefaultPolicy(new AuthorizationPolicyBuilder()
                         .RequireAssertion(auth => auth.Resource is HttpContext request &&
                             !request.Items.ContainsKey("header-grant")).Build());
                 },
+                configureBeforeWebApi: app => app.Use((request, next) =>
+                {
+                    if (mode == "direct" && request.Items.ContainsKey("header-grant"))
+                    {
+                        try
+                        {
+                            request.CaptureWssPreAuthenticationItem("header-grant");
+                        }
+                        catch (InvalidOperationException)
+                        {
+                            captureRefused = true;
+                        }
+                    }
+                    return next(request);
+                }),
                 configureBearer: options => options.Events = new JwtBearerEvents
                 {
                     OnTokenValidated = context =>
@@ -711,12 +728,27 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 new AuthenticationHeaderValue("Bearer", CreateJwt(s_jwtSigningKey, subject: "header")))
                 .ConfigureAwait(false);
             Assert.That(socket.HttpStatusCode, Is.EqualTo(HttpStatusCode.SwitchingProtocols));
+            Assert.That(captureRefused, Is.EqualTo(mode == "direct"));
         }
 
-        private sealed class AuthenticateHeaderFirst : IStartupFilter
+        private sealed class AuthenticateHeaderFirst(string mode) : IStartupFilter
         {
-            public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) =>
-                app => next(app.UseAuthentication());
+            public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+            {
+                if (mode == "direct")
+                {
+                    app.Use(async (request, invoke) =>
+                    {
+                        await request.AuthenticateAsync().ConfigureAwait(false);
+                        await invoke(request).ConfigureAwait(false);
+                    });
+                }
+                else
+                {
+                    app.UseAuthentication();
+                }
+                next(app);
+            };
         }
 
         [TestCase(true)]
@@ -1170,10 +1202,15 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             string? selected, string? extraOffer)
         {
             var applicationAccessor = new HttpContextAccessor();
+            var lifetime = new AmbientRequestProbe(applicationAccessor);
             bool observed = false;
             await using AuthListener listener = await OpenAuthListenerAsync(
                 "bearer",
-                configureListenerServices: services => services.AddHttpContextAccessor(),
+                configureListenerServices: services =>
+                {
+                    services.AddHttpContextAccessor();
+                    services.AddSingleton<IStartupFilter>(lifetime);
+                },
                 configureBearer: options => options.Events = new JwtBearerEvents
                 {
                     OnTokenValidated = context =>
@@ -1190,6 +1227,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                     .ConfigureAwait(false);
                 Assert.That(socket.HttpStatusCode, Is.EqualTo(HttpStatusCode.SwitchingProtocols));
                 Assert.That(socket.SubProtocol, Is.EqualTo(selected));
+                socket.Abort();
             }
             else
             {
@@ -1198,6 +1236,32 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
             }
             Assert.That(observed, Is.True);
+            Assert.That(await lifetime.Completed.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false),
+                Is.True);
+        }
+
+        private sealed class AmbientRequestProbe(HttpContextAccessor accessor) : IStartupFilter
+        {
+            public TaskCompletionSource<bool> Completed { get; } =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+            {
+                app.Use(async (request, invoke) =>
+                {
+                    await Task.Yield();
+                    bool before = ReferenceEquals(accessor.HttpContext, request);
+                    bool after = false;
+                    request.Response.OnCompleted(() =>
+                    {
+                        Completed.TrySetResult(before && after && ReferenceEquals(accessor.HttpContext, request));
+                        return Task.CompletedTask;
+                    });
+                    await invoke(request).ConfigureAwait(false);
+                    after = ReferenceEquals(accessor.HttpContext, request);
+                });
+                next(app);
+            };
         }
 
         [TestCase(true)]
@@ -1680,6 +1744,22 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
         public void CredentialWithoutUsableExpClaimHasNoExpiry(string? exp)
         {
             Assert.That(HttpsTransportListener.GetCredentialExpiry(CreatePrincipal(exp)), Is.Null);
+        }
+
+        [Test]
+        public void OnlyAuthenticatedIdentitiesConstrainTheSocketExpiry()
+        {
+            var ignored = new ClaimsIdentity([new Claim("exp", "0")]);
+            var principal = new ClaimsPrincipal(
+            [
+                ignored,
+                new ClaimsIdentity([new Claim("exp", "20")], "Bearer"),
+                new ClaimsIdentity([new Claim("exp", "10")], "other"),
+                ignored
+            ]);
+
+            Assert.That(HttpsTransportListener.GetCredentialExpiry(principal),
+                Is.EqualTo(DateTimeOffset.FromUnixTimeSeconds(10)));
         }
 
         [Test]

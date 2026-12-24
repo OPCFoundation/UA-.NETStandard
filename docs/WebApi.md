@@ -260,15 +260,18 @@ identity is used for authorization. Scoped services published through
 `HttpContext.Items` on success remain available until the upgrade request
 completes. Each authentication scheme, including a nested query, starts
 with its own copy of the upgrade headers and immutable request metadata.
-If host middleware has already authenticated the request, the listener
-does not automatically copy its items into validation.
+Once host middleware attempts authentication, the listener stops accepting
+items into the validation baseline, even if the caller never assigns the
+result to `HttpContext.User`. Metadata captured before the attempt remains
+available.
 Only a verified forwarding result contributes nested items. On success,
 the listener publishes that baseline and the verified item updates
 and removals from the final policy's schemes. Policy retries reuse
 the contributions of retained schemes without sharing mutable values
 with other authentication attempts. Mutable baseline values and
-header-only items are not published. The validated JWT's own expiry
-applies even if the policy principal omits `exp`. Only the final policy's
+header-only items are not published. Only authenticated identities contribute
+`exp` claims. The validated JWT's own expiry applies even if the policy
+principal omits `exp`. Only the final policy's
 accepted schemes and their forwarding targets can impose a shorter
 ticket lifetime. An unused bootstrap ticket or a scheme dropped on retry
 cannot shorten the socket's lifetime.
@@ -297,8 +300,9 @@ If isolation cannot be re-established, completion fails without running
 callbacks against the wrong request, and the validation scope is disposed.
 
 For HTTPS and upgrades that select another protocol, an existing framework
-accessor still exposes the current request, even if the request includes
-a bearer offer. The listener isolates OpenAPI bearer upgrades and refuses
+accessor exposes the current request from startup filters through response
+completion, even if the request includes a bearer offer. The listener
+isolates OpenAPI bearer upgrades and refuses
 validation if a framework accessor still exposes a live request.
 Hosts with a custom accessor can register
 `IWssRequestContextIsolation`; without safe isolation, the listener logs

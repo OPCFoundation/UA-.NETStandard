@@ -856,6 +856,7 @@ namespace Opc.Ua.Bindings.WebApi
                 {
                     return tracker.AuthenticatePathAsync(inner, context, scheme);
                 }
+                WssRequestItemsSnapshot.MarkAuthenticationAttempt(context);
                 return inner.AuthenticateAsync(context, scheme);
             }
 

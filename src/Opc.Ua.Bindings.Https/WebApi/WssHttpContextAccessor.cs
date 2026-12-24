@@ -5,7 +5,6 @@
 using System;
 using System.Linq;
 using System.Threading;
-using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -37,38 +36,21 @@ namespace Opc.Ua.Bindings.WebApi
                 {
                     if (s_requestContext.Value is { } request)
                     {
+                        if (request.Mirrored && ReferenceEquals(s_frameworkAccessor.HttpContext, request.Context))
+                        {
+                            s_frameworkAccessor.HttpContext = null;
+                        }
                         request.Context = null;
                     }
-                    s_requestContext.Value = value == null ? null : new ContextHolder(value, preserveFrameworkContext);
-                }
-            }
-        }
-
-        /// <summary>
-        /// Runs ordinary middleware with a framework mirror owned by the same asynchronous flow.
-        /// </summary>
-        internal static Task RunOrdinaryRequestAsync(HttpContext context, Func<Task> next)
-        {
-            if (s_requestContext.Value is { PreserveFrameworkContext: true } request &&
-                ReferenceEquals(context, request.Context) && s_frameworkAccessor.HttpContext == null)
-            {
-                return RunMirroredAsync(context, next);
-            }
-            return next();
-        }
-
-        private static async Task RunMirroredAsync(HttpContext context, Func<Task> next)
-        {
-            s_frameworkAccessor.HttpContext = context;
-            try
-            {
-                await next().ConfigureAwait(false);
-            }
-            finally
-            {
-                if (ReferenceEquals(s_frameworkAccessor.HttpContext, context))
-                {
-                    s_frameworkAccessor.HttpContext = null;
+                    // Create and clear the mirror in the request factory's flow. This includes
+                    // startup filters and OnCompleted, and clears holders inherited by child flows.
+                    bool mirror = value != null && preserveFrameworkContext &&
+                        s_frameworkAccessor.HttpContext == null && !HttpsTransportListener.IsWssBearerUpgrade(value);
+                    if (mirror)
+                    {
+                        s_frameworkAccessor.HttpContext = value;
+                    }
+                    s_requestContext.Value = value == null ? null : new ContextHolder(value, mirror);
                 }
             }
         }
@@ -140,10 +122,10 @@ namespace Opc.Ua.Bindings.WebApi
             }
         }
 
-        private sealed class ContextHolder(HttpContext context, bool preserve = false)
+        private sealed class ContextHolder(HttpContext context, bool mirrored = false)
         {
             public HttpContext? Context { get; set; } = context;
-            public bool PreserveFrameworkContext { get; } = preserve;
+            public bool Mirrored { get; } = mirrored;
         }
     }
 }

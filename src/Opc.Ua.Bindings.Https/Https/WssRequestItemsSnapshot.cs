@@ -18,6 +18,14 @@ namespace Opc.Ua.Bindings
     internal sealed record WssRequestItemsSnapshot(Dictionary<object, object?> Items)
     {
         /// <summary>
+        /// Marks the start of authentication even when the caller does not publish a result.
+        /// </summary>
+        internal static void MarkAuthenticationAttempt(HttpContext context)
+        {
+            context.Features.Set(AuthenticationAttempt.Instance);
+        }
+
+        /// <summary>
         /// Captures the initial metadata once, before a credential can add identity-specific state.
         /// </summary>
         internal static void Capture(HttpContext context)
@@ -40,6 +48,7 @@ namespace Opc.Ua.Bindings
         /// Checks both middleware results and principals assigned directly by the host.
         /// </summary>
         internal static bool HasAuthenticationState(HttpContext context) =>
+            context.Features.Get<AuthenticationAttempt>() != null ||
             context.Features.Get<IAuthenticateResultFeature>() != null ||
             context.User.Identities.Any(static identity => identity.IsAuthenticated);
 
@@ -57,6 +66,11 @@ namespace Opc.Ua.Bindings
             return value is null or string or bool or char or byte or sbyte or short or ushort or int or uint
                 or long or ulong or float or double or decimal
                 or Guid or DateTime or DateTimeOffset or TimeSpan or Enum;
+        }
+
+        private sealed class AuthenticationAttempt
+        {
+            public static AuthenticationAttempt Instance { get; } = new();
         }
     }
 }
