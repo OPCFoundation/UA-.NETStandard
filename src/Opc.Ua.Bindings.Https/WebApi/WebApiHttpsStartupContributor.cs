@@ -7,7 +7,9 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Net;
+using System.Net.Security;
 using System.Net.WebSockets;
+using System.Security.Authentication;
 using System.Security.Claims;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Encodings.Web;
@@ -934,6 +936,13 @@ namespace Opc.Ua.Bindings.WebApi
             }
         }
 
+        private static IDisposable? BeginAuthenticationOperation(HttpContext context)
+        {
+            WssRequestItemsSnapshot.MarkAuthenticationAttempt(context);
+            return WssValidationResponses.BeginHeaderOperation(
+                context, context.Features.Get<WssBearerValidationTracker>() != null);
+        }
+
         private sealed class WssBoundHandler(
             string scheme,
             HttpContext request,
@@ -945,12 +954,14 @@ namespace Opc.Ua.Bindings.WebApi
 
             public async Task ChallengeAsync(AuthenticationProperties? properties)
             {
+                using IDisposable? operation = BeginAuthenticationOperation(request);
                 IAuthenticationHandler handler = await GetHandlerAsync().ConfigureAwait(false);
                 await handler.ChallengeAsync(properties).ConfigureAwait(false);
             }
 
             public async Task ForbidAsync(AuthenticationProperties? properties)
             {
+                using IDisposable? operation = BeginAuthenticationOperation(request);
                 IAuthenticationHandler handler = await GetHandlerAsync().ConfigureAwait(false);
                 await handler.ForbidAsync(properties).ConfigureAwait(false);
             }
@@ -981,8 +992,7 @@ namespace Opc.Ua.Bindings.WebApi
 
             public async Task ChallengeAsync(HttpContext context, string? scheme, AuthenticationProperties? properties)
             {
-                // A challenge can authenticate internally without calling the service's AuthenticateAsync.
-                WssRequestItemsSnapshot.MarkAuthenticationAttempt(context);
+                using IDisposable? operation = BeginAuthenticationOperation(context);
                 // A listener with multiple schemes can register Bearer without a default challenge.
                 // The implicit WSS policy still has a concrete scheme to challenge.
                 if (scheme == null && context.Features.Get<WssBearerValidationTracker>() != null &&
@@ -996,7 +1006,7 @@ namespace Opc.Ua.Bindings.WebApi
 
             public async Task ForbidAsync(HttpContext context, string? scheme, AuthenticationProperties? properties)
             {
-                WssRequestItemsSnapshot.MarkAuthenticationAttempt(context);
+                using IDisposable? operation = BeginAuthenticationOperation(context);
                 if (scheme == null && context.Features.Get<WssBearerValidationTracker>() != null &&
                     await context.RequestServices.GetRequiredService<IAuthenticationSchemeProvider>()
                         .GetDefaultForbidSchemeAsync().ConfigureAwait(false) == null)
@@ -1006,17 +1016,17 @@ namespace Opc.Ua.Bindings.WebApi
                 await inner.ForbidAsync(context, scheme, properties).ConfigureAwait(false);
             }
 
-            public Task SignInAsync(
+            public async Task SignInAsync(
                 HttpContext context, string? scheme, ClaimsPrincipal principal, AuthenticationProperties? properties)
             {
-                WssRequestItemsSnapshot.MarkAuthenticationAttempt(context);
-                return inner.SignInAsync(context, scheme, principal, properties);
+                using IDisposable? operation = BeginAuthenticationOperation(context);
+                await inner.SignInAsync(context, scheme, principal, properties).ConfigureAwait(false);
             }
 
-            public Task SignOutAsync(HttpContext context, string? scheme, AuthenticationProperties? properties)
+            public async Task SignOutAsync(HttpContext context, string? scheme, AuthenticationProperties? properties)
             {
-                WssRequestItemsSnapshot.MarkAuthenticationAttempt(context);
-                return inner.SignOutAsync(context, scheme, properties);
+                using IDisposable? operation = BeginAuthenticationOperation(context);
+                await inner.SignOutAsync(context, scheme, properties).ConfigureAwait(false);
             }
         }
 
@@ -1548,7 +1558,7 @@ namespace Opc.Ua.Bindings.WebApi
             ITlsHandshakeFeature? tlsHandshakeFeature = context.Features.Get<ITlsHandshakeFeature>();
             if (tlsHandshakeFeature != null)
             {
-                tokenContext.Features.Set(tlsHandshakeFeature);
+                tokenContext.Features.Set<ITlsHandshakeFeature>(new HandshakeView(tlsHandshakeFeature));
             }
 
             IHttpWebSocketFeature? webSocketFeature = context.Features.Get<IHttpWebSocketFeature>();
@@ -1596,6 +1606,32 @@ namespace Opc.Ua.Bindings.WebApi
                 identity.BootstrapContext = identity.BootstrapContext as string;
             }
             return clone;
+        }
+
+        // Kestrel implements handshake, certificate and stream access on a single object.
+        private sealed class HandshakeView(ITlsHandshakeFeature handshake) : ITlsHandshakeFeature
+        {
+            public SslProtocols Protocol => handshake.Protocol;
+            public TlsCipherSuite? NegotiatedCipherSuite => handshake.NegotiatedCipherSuite;
+            public string HostName => handshake.HostName;
+
+            [Obsolete("Use NegotiatedCipherSuite instead.")]
+            public CipherAlgorithmType CipherAlgorithm => handshake.CipherAlgorithm;
+
+            [Obsolete("Use NegotiatedCipherSuite instead.")]
+            public int CipherStrength => handshake.CipherStrength;
+
+            [Obsolete("Use NegotiatedCipherSuite instead.")]
+            public HashAlgorithmType HashAlgorithm => handshake.HashAlgorithm;
+
+            [Obsolete("Use NegotiatedCipherSuite instead.")]
+            public int HashStrength => handshake.HashStrength;
+
+            [Obsolete("Use NegotiatedCipherSuite instead.")]
+            public ExchangeAlgorithmType KeyExchangeAlgorithm => handshake.KeyExchangeAlgorithm;
+
+            [Obsolete("Use NegotiatedCipherSuite instead.")]
+            public int KeyExchangeStrength => handshake.KeyExchangeStrength;
         }
 
         /// <summary>

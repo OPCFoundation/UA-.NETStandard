@@ -269,7 +269,8 @@ identity is used for authorization. Scoped services published through
 completes. Each authentication scheme, including a nested query, starts
 with a fresh set of request features. Changes to the path, query, headers,
 connection addresses or TLS client certificate do not affect the caller,
-another scheme or the authorization policy.
+another scheme or the authorization policy. The TLS handshake view does
+not expose the underlying connection or stream.
 Capture metadata before calling any authentication service, including
 challenge, forbid, sign-in and sign-out. These operations can invoke handlers
 without assigning `HttpContext.User`. The listener keeps metadata captured
@@ -294,9 +295,12 @@ context.Items["tenant"] = tenantName;
 context.CaptureWssPreAuthenticationItem("tenant");
 ```
 
-When a companion token is offered, the listener discards response headers,
-cookies and `OnStarting` callbacks from earlier header authentication on
-both acceptance and rejection. Its cleanup callbacks still run.
+For companion upgrades, the listener discards response headers, cookies
+and `OnStarting` callbacks from earlier header authentication, including
+challenges and forbids. Cleanup callbacks still run. During companion
+validation, nested authentication queries are allowed but challenge,
+forbid, sign-in and sign-out calls are rejected. The final policy denial
+uses the real response.
 Accepted callback response headers reach the handshake only after
 admission, credential expiry and OPC UA identity checks pass. The listener
 replays surviving `Response.Cookies` operations through the original response's

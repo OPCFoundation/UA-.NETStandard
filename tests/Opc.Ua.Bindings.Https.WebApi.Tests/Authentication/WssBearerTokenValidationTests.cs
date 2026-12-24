@@ -1443,6 +1443,73 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
         }
 
         [Test]
+        public async Task NestedDenialsCannotPublishGrantsFromAnotherHandlerAsync(
+            [Values] bool direct, [Values] bool challenge)
+        {
+            const string other = "OtherJwt";
+            bool dispatched = false;
+            bool refused = false;
+            var events = new JwtBearerEvents
+            {
+                OnTokenValidated = async context =>
+                {
+                    HttpContext request = context.HttpContext;
+                    try
+                    {
+                        if (direct)
+                        {
+                            IAuthenticationHandler? handler = await request.RequestServices
+                                .GetRequiredService<IAuthenticationHandlerProvider>()
+                                .GetHandlerAsync(request, other).ConfigureAwait(false);
+                            await (challenge ? handler!.ChallengeAsync(null) : handler!.ForbidAsync(null))
+                                .ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            await (challenge ? request.ChallengeAsync(other) : request.ForbidAsync(other))
+                                .ConfigureAwait(false);
+                        }
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        refused = true;
+                    }
+                }
+            };
+            Task Grant(HttpContext request)
+            {
+                dispatched = true;
+                request.Items["grant"] = true;
+                request.Response.Headers["X-Grant"] = "unverified";
+                return Task.CompletedTask;
+            }
+
+            using ServiceProvider root = BuildServiceProviderWithBearerAuth(events, services =>
+                services.AddAuthentication().AddJwtBearer(other, options =>
+                {
+                    ConfigureTestJwtValidation(options);
+                    options.Events = new JwtBearerEvents
+                    {
+                        OnTokenValidated = context => Grant(context.HttpContext),
+                        OnForbidden = context => Grant(context.HttpContext)
+                    };
+                }));
+            using IServiceScope scope = root.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
+            HttpContext request = CreateContext(scope.ServiceProvider, token);
+
+            bool accepted = await WebApiHttpsStartupContributor.ValidateWssBearerTokenAsync(request, token)
+                .ConfigureAwait(false);
+
+            Assert.That(accepted, Is.True);
+            Assert.That(refused, Is.True);
+            Assert.That(dispatched, Is.False);
+            Assert.That(request.Items.ContainsKey("grant"), Is.False);
+            await request.Features.Get<ValidatedWssBearerToken>()!.PublishHeadersAsync!().ConfigureAwait(false);
+            Assert.That(request.Response.Headers.ContainsKey("X-Grant"), Is.False);
+        }
+
+        [Test]
         public async Task UncopyableTicketParametersAreNotPublishedAsync()
         {
             var events = new JwtBearerEvents

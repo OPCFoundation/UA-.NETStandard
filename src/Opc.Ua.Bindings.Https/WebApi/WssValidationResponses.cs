@@ -31,6 +31,23 @@ namespace Opc.Ua.Bindings.WebApi
                 HttpsTransportListener.IsWssBearerUpgrade(context));
 
         /// <summary>
+        /// Keeps authentication side effects off the wire until the actual companion denial.
+        /// </summary>
+        internal static IDisposable? BeginHeaderOperation(HttpContext context, bool validating)
+        {
+            if (context.Features.Get<IHttpResponseFeature>() is DenialResponse)
+            {
+                return null;
+            }
+            if (validating)
+            {
+                throw new InvalidOperationException(
+                    "Nested authentication side effects are not supported during WSS bearer validation.");
+            }
+            return ShouldDiscardHeaderResponse(context) ? new DiscardedResponse(context) : null;
+        }
+
+        /// <summary>
         /// Keeps the header authentication result for selectors but never publishes its response.
         /// Cleanup remains tied to completion of the original request.
         /// </summary>
@@ -38,24 +55,8 @@ namespace Opc.Ua.Bindings.WebApi
             HttpContext context,
             Func<Task<AuthenticateResult>> authenticate)
         {
-            var discarded = new WssValidationResponses(context);
-            try
-            {
-                using var restore = new ResponseScope(context);
-                discarded.Begin();
-                return await authenticate().ConfigureAwait(false);
-            }
-            finally
-            {
-                if (discarded.m_completions.Count != 0)
-                {
-                    context.Response.OnCompleted(async () =>
-                    {
-                        using var restore = new ResponseScope(context);
-                        await discarded.CompleteAsync().ConfigureAwait(false);
-                    });
-                }
-            }
+            using var discarded = new DiscardedResponse(context);
+            return await authenticate().ConfigureAwait(false);
         }
 
         /// <summary>
@@ -192,6 +193,34 @@ namespace Opc.Ua.Bindings.WebApi
                 string.Equals(name, "Content-Length", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(name, "Transfer-Encoding", StringComparison.OrdinalIgnoreCase) ||
                 name.StartsWith("Sec-WebSocket-", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private sealed class DiscardedResponse : IDisposable
+        {
+            public DiscardedResponse(HttpContext context)
+            {
+                m_context = context;
+                m_original = new ResponseScope(context);
+                m_discarded = new WssValidationResponses(context);
+                m_discarded.Begin();
+            }
+
+            public void Dispose()
+            {
+                m_original.Dispose();
+                if (m_discarded.m_completions.Count != 0)
+                {
+                    m_context.Response.OnCompleted(async () =>
+                    {
+                        using var restore = new ResponseScope(m_context);
+                        await m_discarded.CompleteAsync().ConfigureAwait(false);
+                    });
+                }
+            }
+
+            private readonly HttpContext m_context;
+            private readonly ResponseScope m_original;
+            private readonly WssValidationResponses m_discarded;
         }
 
         private readonly struct ResponseScope(HttpContext context) : IDisposable

@@ -25,9 +25,11 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.CookiePolicy;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Server.Kestrel.Core.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -746,6 +748,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
         [TestCase("direct")]
         [TestCase("challenge")]
         [TestCase("forbid")]
+        [TestCase("bound-challenge")]
+        [TestCase("bound-forbid")]
         [TestCase("handler")]
         [TestCase("custom-handler")]
         [TestCase("default")]
@@ -754,6 +758,17 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             bool captureRefused = false;
             bool explicitCapture = mode is not ("middleware" or "default");
             string header = CreateJwt(s_jwtSigningKey, subject: "header");
+            static void WriteDenial(HttpResponse response)
+            {
+                response.Headers["X-Header-Denial"] = "discard";
+                response.Cookies.Append("denial", "discard");
+                response.OnStarting(() =>
+                {
+                    response.Headers["X-Header-Starting"] = "discard";
+                    return Task.CompletedTask;
+                });
+            }
+
             await using AuthListener listener = await OpenAuthListenerAsync(
                 "bearer",
                 configureListenerServices: services =>
@@ -790,11 +805,13 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 {
                     OnChallenge = context =>
                     {
+                        WriteDenial(context.Response);
                         context.HandleResponse();
                         return Task.CompletedTask;
                     },
                     OnForbidden = context =>
                     {
+                        WriteDenial(context.Response);
                         context.HttpContext.Items["header-grant"] = true;
                         return Task.CompletedTask;
                     },
@@ -815,6 +832,9 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             Assert.That(socket.HttpStatusCode, Is.EqualTo(HttpStatusCode.SwitchingProtocols));
             Assert.That(captureRefused, Is.EqualTo(explicitCapture));
             Assert.That(socket.HttpResponseHeaders!.ContainsKey("X-Header-Grant"), Is.False);
+            Assert.That(socket.HttpResponseHeaders.ContainsKey("X-Header-Denial"), Is.False);
+            Assert.That(socket.HttpResponseHeaders.ContainsKey("X-Header-Starting"), Is.False);
+            Assert.That(socket.HttpResponseHeaders.ContainsKey("Set-Cookie"), Is.False);
         }
 
         private sealed class AuthenticateHeaderFirst(string mode) : IStartupFilter
@@ -840,11 +860,26 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                                 break;
                             case "handler":
                             case "custom-handler":
+                            case "bound-challenge":
+                            case "bound-forbid":
                                 IAuthenticationHandler? handler = await request.RequestServices
                                     .GetRequiredService<IAuthenticationHandlerProvider>()
-                                    .GetHandlerAsync(request, mode == "handler" ? WebApiAuthSchemes.Bearer : mode)
+                                    .GetHandlerAsync(
+                                        request, mode == "custom-handler" ? mode : WebApiAuthSchemes.Bearer)
                                     .ConfigureAwait(false);
-                                await handler!.AuthenticateAsync().ConfigureAwait(false);
+                                if (mode == "bound-challenge")
+                                {
+                                    await handler!.ChallengeAsync(null).ConfigureAwait(false);
+                                }
+                                else if (mode == "bound-forbid")
+                                {
+                                    await handler!.ForbidAsync(null).ConfigureAwait(false);
+                                    request.Response.StatusCode = (int)HttpStatusCode.OK;
+                                }
+                                else
+                                {
+                                    await handler!.AuthenticateAsync().ConfigureAwait(false);
+                                }
                                 break;
                             default:
                                 await request.AuthenticateAsync().ConfigureAwait(false);
@@ -1108,6 +1143,31 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, null, timeout.Token).ConfigureAwait(false);
             Assert.That(await observed.Task.WaitAsync(timeout.Token).ConfigureAwait(false), Is.True);
+        }
+
+        [Test]
+        public async Task CompanionCallbacksSeeOnlyTheTlsHandshakeInterfaceAsync()
+        {
+            ITlsHandshakeFeature? handshake = null;
+            await using AuthListener listener = await OpenAuthListenerAsync(
+                "bearer",
+                configureBearer: options => options.Events = new JwtBearerEvents
+                {
+                    OnTokenValidated = context =>
+                    {
+                        handshake = context.HttpContext.Features.Get<ITlsHandshakeFeature>();
+                        return Task.CompletedTask;
+                    }
+                }).ConfigureAwait(false);
+            using ClientWebSocket socket = await listener.ConnectWebSocketAsync(
+                Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + CreateJwt(s_jwtSigningKey), authorization: null)
+                .ConfigureAwait(false);
+
+            Assert.That(socket.HttpStatusCode, Is.EqualTo(HttpStatusCode.SwitchingProtocols));
+            Assert.That(handshake, Is.Not.Null);
+            Assert.That(handshake!.Protocol, Is.Not.EqualTo(System.Security.Authentication.SslProtocols.None));
+            Assert.That(handshake, Is.Not.InstanceOf<Microsoft.AspNetCore.Http.Features.ITlsConnectionFeature>());
+            Assert.That(handshake, Is.Not.InstanceOf<ISslStreamFeature>());
         }
 
         [Test]
