@@ -59,16 +59,24 @@ namespace Opc.Ua.Di.Tests
             Assert.That(stream.CanRead, Is.True);
         }
 
-        [TestCase(true)]
-        [TestCase(false)]
-        public async Task UnconfirmedOrMalformedOpenReleasesTheHandleWithoutWritingAsync(bool uncertain)
+        [TestCase("method")]
+        [TestCase("service")]
+        [TestCase("extra")]
+        [TestCase("diagnostics")]
+        public async Task UnconfirmedOrMalformedOpenReleasesTheHandleWithoutWritingAsync(string problem)
         {
-            var fixture = new UploadResponses { UncertainOpen = uncertain, ExtraOpenOutput = !uncertain };
+            var fixture = new UploadResponses { OpenProblem = problem };
             using var stream = new MemoryStream(s_payload, writable: false);
+            StatusCode expected = problem switch
+            {
+                "extra" => StatusCodes.BadDecodingError,
+                "diagnostics" => StatusCodes.BadUnexpectedError,
+                _ => StatusCodes.Uncertain
+            };
             await Assert.ThatAsync(
                 () => fixture.Client.UploadPackageWithResultAsync(stream).AsTask(),
                 Throws.TypeOf<ServiceResultException>().With.Property(nameof(ServiceResultException.StatusCode))
-                    .EqualTo(uncertain ? StatusCodes.Uncertain : StatusCodes.BadDecodingError)).ConfigureAwait(false);
+                    .EqualTo(expected)).ConfigureAwait(false);
             Assert.That(fixture.Methods, Is.EqualTo(s_rejectedOpenMethods));
             Assert.That(fixture.Payload, Is.Empty);
         }
@@ -207,7 +215,7 @@ namespace Opc.Ua.Di.Tests
                                     output = [Variant.From(new NodeId("upload", 1)), Variant.From(0u)];
                                     break;
                                 case "Open":
-                                    output = ExtraOpenOutput
+                                    output = OpenProblem == "extra"
                                         ? [Variant.From(17u), Variant.From(1)] : [Variant.From(17u)];
                                     break;
                                 case "Write":
@@ -239,14 +247,17 @@ namespace Opc.Ua.Di.Tests
                                 {
                                     ResponseHeader = new ResponseHeader
                                     {
-                                        ServiceResult = method == HeaderFailure
-                                            ? StatusCodes.BadUserAccessDenied : StatusCodes.Good
+                                        ServiceResult = method == HeaderFailure ? StatusCodes.BadUserAccessDenied :
+                                            method == "Open" && OpenProblem == "service"
+                                                ? StatusCodes.Uncertain : StatusCodes.Good
                                     },
+                                    DiagnosticInfos = method == "Open" && OpenProblem == "diagnostics"
+                                        ? [new DiagnosticInfo(), new DiagnosticInfo()] : [],
                                     Results =
                                     [
                                         new CallMethodResult
                                         {
-                                            StatusCode = method == "Open" && UncertainOpen
+                                            StatusCode = method == "Open" && OpenProblem == "method"
                                                 ? StatusCodes.Uncertain : StatusCodes.Good,
                                             OutputArguments = output
                                         }
@@ -266,8 +277,7 @@ namespace Opc.Ua.Di.Tests
             public NodeId CompletionId { get; init; }
             public string? HeaderFailure { get; init; }
             public string? InvalidCommit { get; init; }
-            public bool UncertainOpen { get; init; }
-            public bool ExtraOpenOutput { get; init; }
+            public string? OpenProblem { get; init; }
             public bool TranslationFailure { get; init; }
             public CancellationTokenSource? CancelOnWrite { get; init; }
             public bool CloseWasCanceled { get; private set; }

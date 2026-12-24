@@ -925,6 +925,11 @@ namespace Opc.Ua
             {
                 return null;
             }
+            if (bounded.CapturedNestedBody && value is not IVisitableEncodeable and not IStructure)
+            {
+                throw new ServiceResultException(StatusCodes.BadNotSupported,
+                    "A codec with nested captured values must implement IVisitableEncodeable or IStructure.");
+            }
             // JSON identifies the DataType even for binary or XML UaBody payloads.
             bool matches = EnvelopeEncoding switch
             {
@@ -1008,6 +1013,10 @@ namespace Opc.Ua
             {
                 throw new ServiceResultException(StatusCodes.BadDecodingError,
                     "Cannot retain an ExtensionObject without its identifier and an opaque body slot.");
+            }
+            if (context.IsRetainedDecode)
+            {
+                context.CapturedNestedBody = true;
             }
             return true;
         }

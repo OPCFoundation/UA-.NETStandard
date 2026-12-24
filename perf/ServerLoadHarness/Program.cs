@@ -1613,6 +1613,12 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                 {
                     return;
                 }
+                catch (ComplexTypeDeliveryException ex) when (ct.IsCancellationRequested &&
+                    ex.InnerException is OperationCanceledException)
+                {
+                    // The measurement ended between receipt and local delivery. Do not count that request.
+                    return;
+                }
                 catch (ServiceResultException) when (ct.IsCancellationRequested)
                 {
                     // the channel ends a cancelled request with BadRequestInterrupted;

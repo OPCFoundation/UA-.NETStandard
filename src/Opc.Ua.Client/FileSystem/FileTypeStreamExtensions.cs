@@ -66,24 +66,7 @@ namespace Opc.Ua.Client
                 {
                     return await file.OpenAsync(mode, ct).ConfigureAwait(false);
                 }
-                CallMethodResult result = await file.CallWithResultAsync(openId, [Variant.From(mode)], ct)
-                    .ConfigureAwait(false);
-                if (StatusCode.IsBad(result.StatusCode))
-                {
-                    throw new ServiceResultException(result.StatusCode);
-                }
-                if (result.OutputArguments.Count == 0 || !result.OutputArguments[0].TryGetValue(out uint handle))
-                {
-                    throw new ServiceResultException(StatusCodes.BadDecodingError, "Open did not return a handle.");
-                }
-                if (StatusCode.IsNotGood(result.StatusCode) || result.OutputArguments.Count != 1)
-                {
-                    await file.CloseAfterFailureAsync(handle, closeId).ConfigureAwait(false);
-                    throw new ServiceResultException(StatusCode.IsNotGood(result.StatusCode)
-                        ? result.StatusCode : StatusCodes.BadDecodingError,
-                        "Open did not return one confirmed handle.");
-                }
-                return handle;
+                return await OpenInstanceAsync(file, mode, openId, closeId, ct).ConfigureAwait(false);
             }
             catch (ComplexTypeDeliveryException ex) when (ex.TryGetCallResult(out CallMethodResult? result))
             {
@@ -92,6 +75,50 @@ namespace Opc.Ua.Client
                     await CloseUndeliveredHandleAsync(file.Session, file.ObjectId, handle, ex, closeId)
                         .ConfigureAwait(false);
                 }
+                throw;
+            }
+        }
+
+        private static async ValueTask<uint> OpenInstanceAsync(
+            FileTypeClient file, byte mode, NodeId openId, NodeId closeId, CancellationToken ct)
+        {
+            using ISessionClient? binding = file.Session is ISessionBindingProvider provider
+                and not ISessionBinding and not Session { IsGenerationBound: true }
+                ? await provider.CreateBindingAsync(ct).ConfigureAwait(false) : null;
+            ISessionClient client = binding ?? file.Session;
+            ArrayOf<CallMethodRequest> requests = [new CallMethodRequest
+            {
+                ObjectId = file.ObjectId,
+                MethodId = openId,
+                InputArguments = [Variant.From(mode)]
+            }];
+            CallResponse response = await client.CallAsync(null, requests, ct).ConfigureAwait(false);
+            CallMethodResult? result = response.Results.Count != 0 ? response.Results[0] : null;
+            uint handle = 0;
+            bool issued = result != null && StatusCode.IsNotBad(result.StatusCode) &&
+                result.OutputArguments.Count > 0 && result.OutputArguments[0].TryGetValue(out handle);
+            try
+            {
+                if (StatusCode.IsNotGood(response.ResponseHeader.ServiceResult))
+                {
+                    throw new ServiceResultException(response.ResponseHeader.ServiceResult);
+                }
+                ClientBase.ValidateResponse(response.Results, requests);
+                ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, requests);
+                if (StatusCode.IsNotGood(result!.StatusCode))
+                {
+                    throw new ServiceResultException(result.StatusCode);
+                }
+                if (!issued || result.OutputArguments.Count != 1)
+                {
+                    throw new ServiceResultException(StatusCodes.BadDecodingError, "Open must return one handle.");
+                }
+                return handle;
+            }
+            catch when (issued)
+            {
+                var owner = new FileTypeClient(client, file.ObjectId, file.Telemetry);
+                await owner.CloseAfterFailureAsync(handle, closeId).ConfigureAwait(false);
                 throw;
             }
         }

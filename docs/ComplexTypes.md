@@ -504,7 +504,11 @@ decoded CLR type. `TryGetAsBinary`, `TryGetAsJson` and `TryGetAsXml` expose enco
 a request to resolve. `ResolveAsync` returns a separate instance; reuse it when reading multiple fields. An unbound
 raw body has no session from which to discover its definition. A stale body cannot be resolved against a successor.
 Register application codecs before opening the session. The lazy cache starts from those registrations; it never
-publishes discovered types to the shared channel factory. If a generated method has a typed structure output, new
+publishes discovered types to the shared channel factory. Materialized decodes even registered application
+bodies after receipt, so a codec failure cannot hide a completed service response. Handwritten codecs that
+contain nested application bodies must implement `IVisitableEncodeable` or `IStructure`. Otherwise a nested
+capture fails resolution with `BadNotSupported` rather than returning a partially resolved object.
+If a generated method has a typed structure output, new
 proxies reject it before sending in Explicit mode. Use `CallAsync` with `Variant` arguments and resolve only the
 outputs you need. Older generated proxies do not have this preflight check. Typed helpers such as
 `ListUsersAsync` reject a captured structure with `BadNotSupported` instead of reporting an empty list.
@@ -614,18 +618,25 @@ reuse a session. CPU is process time; bytes are managed allocations, not retaine
 
 | Delivery | Fresh CPU (ms) | Fresh bytes | Warm CPU (us) | Warm bytes |
 |---|---:|---:|---:|---:|
-| Full on master | 14.69 | 3,974,243 | 63.84 | 1,904 |
-| Full with this change | 14.84 | 3,975,469 | 58.67 | 1,912 |
-| Materialized | 6.91 | 687,372 | 66.07 | 4,672 |
-| Explicit, receive without resolving | 5.45 | 281,708 | 63.67 | 2,192 |
-| Explicit, resolve every read | 7.06 | 686,895 | 64.29 | 4,696 |
+| Full on master | 14.94 | 3,979,397 | 63.99 | 1,904 |
+| Full with this change | 14.61 | 3,979,693 | 63.17 | 1,912 |
+| Materialized | 7.14 | 692,272 | 70.06 | 4,672 |
+| Explicit, receive without resolving | 5.18 | 281,613 | 67.51 | 2,192 |
+| Explicit, resolve every read | 7.00 | 692,146 | 63.86 | 4,696 |
 
 Materialized allocated 83% less on the first cycle, but about 2.5 times as much per warm read as
 full loading. For this one value the allocation advantage disappears after roughly 1,190 more typed
 reads. Receiving the encoded payload without resolving it cut first-cycle allocations by 93% relative
-to full loading. The median warm working set was 87-90 MiB across modes, so the allocation
+to full loading. The median warm working set was 86-90 MiB across modes, so the allocation
 reduction did not translate into a comparable reduction in resident memory. Timing varied between
 rounds. Use the workload and your expected session lifetime to decide which mode to deploy.
+
+For a client that mostly reads **already registered types**, prefer full or manual loading. With
+`--scenario read --node-type structure --nodes 10 --sessions 1`, ten `BuildInfo` values in one request
+allocated 2,119 bytes with full loading on both builds, 5,700 bytes with Explicit and 17,768 bytes with
+Materialized. Median client CPU per request was 68.87, 65.62, 66.74 and 79.99 microseconds, respectively.
+Materialized retains the encoded bodies and decodes them after receipt to preserve the whole response
+if a codec fails. It shares one lookup for matching bodies but still creates separate application values.
 
 ### Implementation map
 

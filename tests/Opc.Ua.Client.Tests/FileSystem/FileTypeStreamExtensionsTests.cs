@@ -94,6 +94,30 @@ namespace Opc.Ua.Client.Tests.FileSystem
         }
 
         [Test]
+        public async Task InstanceOpenAndMalformedResponseCleanupUseTheSameBindingAsync()
+        {
+            var owner = new Mock<ISessionClient>(MockBehavior.Strict);
+            owner.As<ISessionBindingProvider>().Setup(p => p.CreateBindingAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(m_session.Object);
+            m_session.Setup(s => s.Dispose());
+            NodeId open = new(502u);
+            NodeId close = new(503u);
+            m_session.Setup(s => s.CallAsync(null, It.Is<ArrayOf<CallMethodRequest>>(r => r[0].MethodId == open),
+                It.IsAny<CancellationToken>())).ReturnsAsync(new CallResponse
+                {
+                    Results = [new CallMethodResult { OutputArguments = [Variant.From(kHandle)] }],
+                    DiagnosticInfos = [new DiagnosticInfo(), new DiagnosticInfo()]
+                });
+            var file = new FileTypeClient(owner.Object, m_file.ObjectId, m_file.Telemetry);
+            await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await file.OpenOwnedAsync(6, open, close).ConfigureAwait(false)).ConfigureAwait(false);
+            Assert.That(m_calls, Has.Count.EqualTo(1));
+            Assert.That(m_calls[0].Request.MethodId, Is.EqualTo(close));
+            Assert.That(m_calls[0].Request.InputArguments[0], Is.EqualTo(Variant.From(kHandle)));
+            m_session.Verify(s => s.Dispose(), Times.Once);
+        }
+
+        [Test]
         public async Task UndeliveredHandleCloseFallsBackOnlyAfterMethodRejectionAsync()
         {
             NodeId instanceClose = new(501u);

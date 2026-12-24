@@ -20,7 +20,6 @@ namespace Opc.Ua.Client
         internal ComplexValueOrigin(ComplexTypeCoordinator owner, IServiceMessageContext context)
         {
             m_owner = new WeakReference<ComplexTypeCoordinator>(owner);
-            m_explicit = owner.Options.Delivery == ComplexTypeDelivery.Explicit;
             m_jsonProfile = owner.JsonProfile;
             m_namespaceTable = new WeakReference<StringTable>(context.NamespaceUris);
             m_serverTable = new WeakReference<StringTable>(context.ServerUris);
@@ -79,9 +78,10 @@ namespace Opc.Ua.Client
             // encoding. An AdditionalParameters header carries stack control information.
             bool applicationHeader = fieldName == "AdditionalHeader" && typeId != s_parameters.TypeId &&
                 typeId != s_parameters.BinaryEncodingId && typeId != s_parameters.XmlEncodingId;
+            // Even a registered application codec can fail. Run it after receipt so the
+            // original operation results and any issued identifiers remain available.
             if (!(inVariant || fieldName == "FilterResult" || applicationHeader ||
-                context is ServiceMessageContext { IsRetainedDecode: true }) ||
-                (!m_explicit && context.Factory.TryGetEncodeableType(typeId, out _)))
+                context is ServiceMessageContext { IsRetainedDecode: true }))
             {
                 return false;
             }
@@ -212,7 +212,6 @@ namespace Opc.Ua.Client
         private readonly WeakReference<ComplexTypeCoordinator> m_owner;
         private readonly JsonEncoderOptions? m_jsonProfile;
         private ComplexValueOrigin? m_latest;
-        private readonly bool m_explicit;
         private readonly WeakReference<StringTable> m_namespaceTable;
         private readonly WeakReference<StringTable> m_serverTable;
         private readonly long m_namespaceVersion;

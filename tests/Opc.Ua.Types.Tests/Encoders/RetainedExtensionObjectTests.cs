@@ -285,6 +285,21 @@ namespace Opc.Ua.Types.Tests.Encoders
         }
 
         [Test]
+        public void UnvisitableParentCannotHideANestedCapture()
+        {
+            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            context.Factory.AddEncodeableType(typeof(JsonAuditRegressionTests.Wrapper));
+            context.ExtensionObjectCapturePolicy = new Policy();
+            using var decoder = new JsonDecoder(
+                """{"F":{"UaTypeId":"i=99021","Child":{"UaTypeId":"i=99001","Value":42}}}""", context);
+            ExtensionObject parent = decoder.ReadExtensionObject("F");
+            Assert.That(() => parent.TryDecodeRetained(context, out _),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported));
+            Assert.That(parent.TryGetAsJson(out _), Is.True);
+        }
+
+        [Test]
         public void NestedIndexesUseTheOriginalMappingAndPreventOpaqueRebasing()
         {
             ServiceMessageContext context = CreateContext();

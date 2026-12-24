@@ -136,6 +136,11 @@ namespace Opc.Ua
         /// </summary>
         internal bool IsRetainedDecode { get; init; }
 
+        /// <summary>
+        /// Records nested opaque fields on the private context of one retained-body decode.
+        /// </summary>
+        internal bool CapturedNestedBody { get; set; }
+
         /// <inheritdoc/>
         /// <remarks>
         /// Read without a lock: every encoder and decoder of a server reads it, from

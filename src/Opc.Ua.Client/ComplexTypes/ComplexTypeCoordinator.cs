@@ -268,14 +268,21 @@ namespace Opc.Ua.Client
                     }
                     ct.ThrowIfCancellationRequested();
                     var results = new ExtensionObject[walker.Bodies.Count];
-                    if (results.Length == 1)
+                    if (results.Length == 1 || HasSingleWireType(walker.Bodies))
                     {
                         ExtensionObject body = walker.Bodies[0];
                         (ComplexTypeCoordinator owner, EncodingType encoding) = GetSource(body);
                         IServiceMessageContext image = owner.m_cache.FindCached(body.TypeId, encoding) ??
                             await owner.m_cache.EnsureAsync([body.TypeId], encoding, DiscoveryToken())
                                 .ConfigureAwait(false);
-                        results[0] = Decode(owner, image, walker, 0);
+                        for (int i = 0; i < results.Length; i++)
+                        {
+                            if (i != 0)
+                            {
+                                CheckDeadline();
+                            }
+                            results[i] = Decode(owner, image, walker, i);
+                        }
                         ValidateSource(owner);
                     }
                     else
@@ -298,11 +305,7 @@ namespace Opc.Ua.Client
                     }
                     walker.Walk(copy, results);
                     walker.Walk(copy);
-                    ct.ThrowIfCancellationRequested();
-                    if (m_clock.GetElapsedTime(started) >= Options.ResolutionTimeout)
-                    {
-                        throw new ServiceResultException(StatusCodes.BadTimeout, "Complex value resolution timed out.");
-                    }
+                    CheckDeadline();
                 }
             }
             catch (OperationCanceledException ex) when (deadline?.IsCancellationRequested == true &&
@@ -315,6 +318,15 @@ namespace Opc.Ua.Client
                 linked?.Dispose();
                 deadline?.Dispose();
                 m_cache.ResolutionDuration.Record(m_clock.GetElapsedTime(started).TotalMilliseconds);
+            }
+
+            void CheckDeadline()
+            {
+                ct.ThrowIfCancellationRequested();
+                if (m_clock.GetElapsedTime(started) >= Options.ResolutionTimeout)
+                {
+                    throw new ServiceResultException(StatusCodes.BadTimeout, "Complex value resolution timed out.");
+                }
             }
 
             CancellationToken DiscoveryToken()
@@ -331,6 +343,21 @@ namespace Opc.Ua.Client
                 }
                 return linked.Token;
             }
+        }
+
+        private static bool HasSingleWireType(List<ExtensionObject> bodies)
+        {
+            ExtensionObject first = bodies[0];
+            for (int i = 1; i < bodies.Count; i++)
+            {
+                ExtensionObject next = bodies[i];
+                if (!ReferenceEquals(first.CapturePolicy, next.CapturePolicy) || first.TypeId != next.TypeId ||
+                    first.Encoding != next.Encoding || first.RetainedEnvelopeEncoding != next.RetainedEnvelopeEncoding)
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         private (ComplexTypeCoordinator Owner, EncodingType Encoding) GetSource(ExtensionObject body)

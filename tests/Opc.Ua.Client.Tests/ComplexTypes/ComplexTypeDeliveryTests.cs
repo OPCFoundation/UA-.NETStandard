@@ -46,6 +46,35 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         }
 
         [Test]
+        public async Task MaterializedCallKeepsCompletedResultsWhenARegisteredBodyIsMalformedAsync()
+        {
+            await using SessionMock session = SessionMock.Create();
+            session.SetConnected();
+            await using var owner = new ComplexTypeCoordinator(session, s_materialized, TimeProvider.System);
+            var response = new CallResponse
+            {
+                Results = [new CallMethodResult
+                {
+                    StatusCode = StatusCodes.Good,
+                    OutputArguments = [Variant.From(42u), Variant.From(new ExtensionObject(
+                        new Argument().BinaryEncodingId, ByteString.From(1)))]
+                }]
+            };
+            using var encoder = new BinaryEncoder(owner.Source);
+            response.Encode(encoder);
+            using var decoder = new BinaryDecoder(encoder.CloseAndReturnBuffer()!, owner.Origin.Create(owner.Source));
+            var received = new CallResponse();
+            received.Decode(decoder);
+            ComplexTypeDeliveryException? failed = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                async () => await owner.DeliverAsync(received, CancellationToken.None).ConfigureAwait(false))
+                .ConfigureAwait(false);
+            Assert.That(failed!.Response, Is.SameAs(received));
+            Assert.That(received.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(received.Results[0].OutputArguments[0], Is.EqualTo(Variant.From(42u)));
+            Assert.That(received.Results[0].OutputArguments[1].GetExtensionObject().TryGetAsBinary(out _), Is.True);
+        }
+
+        [Test]
         public async Task TypedHelperRejectsCapturedBodyInsideMatrixAsync()
         {
             await using SessionMock session = SessionMock.Create();
