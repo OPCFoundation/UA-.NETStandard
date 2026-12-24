@@ -876,18 +876,22 @@ namespace Opc.Ua.Gds.Server
                     candidates.Add(clone);
                 }
 
-                using var chain = new X509Chain();
-                chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-                chain.ChainPolicy.VerificationFlags =
-                    X509VerificationFlags.AllowUnknownCertificateAuthority |
-                    X509VerificationFlags.IgnoreEndRevocationUnknown |
-                    X509VerificationFlags.IgnoreCertificateAuthorityRevocationUnknown |
-                    X509VerificationFlags.IgnoreCtlNotTimeValid |
-                    X509VerificationFlags.IgnoreRootRevocationUnknown;
-                chain.ChainPolicy.ExtraStore.AddRange(candidates);
+                var policy = new X509ChainPolicy
+                {
+                    RevocationMode = X509RevocationMode.NoCheck,
+                    VerificationFlags =
+                        X509VerificationFlags.AllowUnknownCertificateAuthority |
+                        X509VerificationFlags.IgnoreEndRevocationUnknown |
+                        X509VerificationFlags.IgnoreCertificateAuthorityRevocationUnknown |
+                        X509VerificationFlags.IgnoreCtlNotTimeValid |
+                        X509VerificationFlags.IgnoreRootRevocationUnknown
+                };
+                policy.ExtraStore.AddRange(candidates);
 
                 using X509Certificate2 leaf = certificate.AsX509Certificate2();
-                if (chain.Build(leaf))
+                using X509Chain chain = CertificateChainBuilder.Build(
+                    leaf, policy, allowDownload: false, out bool isValid);
+                if (isValid)
                 {
                     // ChainElements is leaf-first; skip the leaf and emit
                     // the remaining issuers in order (immediate issuer

@@ -2233,6 +2233,11 @@ namespace Opc.Ua.Bindings
                     sharedReclaimCapacity ?? GetReclaimCallback(),
                     sharedReclaimCapacity,
                     connections));
+#if NET
+            // The chain is validated by ValidateClientCertificate.
+            httpsOptions.OnAuthenticate =
+                (_, sslOptions) => sslOptions.CertificateChainPolicy = OfflineTls.CreateChainPolicy();
+#endif
             options.UseHttps(httpsOptions);
         }
 

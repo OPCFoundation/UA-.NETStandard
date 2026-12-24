@@ -584,7 +584,16 @@ namespace Opc.Ua.Client.WebApi
                 try
                 {
                     using var opening = CancellationTokenSource.CreateLinkedTokenSource(ct, ShutdownToken);
-                    await Socket.ConnectAsync(endpointUrl, opening.Token).ConfigureAwait(false);
+#if NET
+                    if (Quotas.CertificateValidator != null)
+                    {
+                        await OfflineTls.ConnectAsync(Socket, endpointUrl, opening.Token).ConfigureAwait(false);
+                    }
+                    else
+#endif
+                    {
+                        await Socket.ConnectAsync(endpointUrl, opening.Token).ConfigureAwait(false);
+                    }
                     opening.Token.ThrowIfCancellationRequested();
                     Opened.TrySetResult(true);
                 }
