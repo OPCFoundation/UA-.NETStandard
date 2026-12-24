@@ -100,10 +100,10 @@ namespace Opc.Ua.Client.FileSystem
                     {
                         result.OutputArguments[0].TryGetValue(out m_completionStateMachine);
                     }
-                    Terminate();
+                    await TerminateAsync().ConfigureAwait(false);
                     throw;
                 }
-                Terminate();
+                await TerminateAsync().ConfigureAwait(false);
                 return m_completionStateMachine;
             }
             finally
@@ -112,10 +112,10 @@ namespace Opc.Ua.Client.FileSystem
             }
         }
 
-        private void Terminate()
+        private ValueTask TerminateAsync()
         {
             m_terminated = true;
-            m_inner.MarkDisposedWithoutClosing();
+            return m_inner.MarkDisposedWithoutClosingAsync();
         }
 
         /// <inheritdoc/>
@@ -158,7 +158,7 @@ namespace Opc.Ua.Client.FileSystem
                 {
                     return;
                 }
-                m_terminated = true;
+                await TerminateAsync().ConfigureAwait(false);
                 try
                 {
                     await m_fileProxy.CloseAsync(m_handle, CancellationToken.None)
@@ -169,7 +169,6 @@ namespace Opc.Ua.Client.FileSystem
                     // Best-effort: the server may roll back internally
                     // or the session may already be torn down.
                 }
-                m_inner.MarkDisposedWithoutClosing();
             }
             finally
             {

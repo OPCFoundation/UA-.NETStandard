@@ -84,6 +84,21 @@ namespace Opc.Ua.Client.Tests.FileSystem
         }
 
         [Test]
+        public async Task CloseHeaderFailureStillDisablesTemporaryStreamAsync()
+        {
+            using var harness = TempTransferHarness.Create();
+            UaTemporaryWriteFile temp = await harness.GenerateForWriteAsync().ConfigureAwait(false);
+            harness.FailDeliveryFor = Methods.FileType_Close;
+            await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                async () => await temp.DisposeAsync().ConfigureAwait(false)).ConfigureAwait(false);
+            Assert.That(temp.Stream.CanWrite, Is.False);
+            await Assert.ThrowsAsync<ObjectDisposedException>(
+                () => temp.Stream.WriteAsync(new byte[1], 0, 1, CancellationToken.None)).ConfigureAwait(false);
+            await temp.DisposeAsync().ConfigureAwait(false);
+            Assert.That(harness.CloseCount, Is.EqualTo(1));
+        }
+
+        [Test]
         public async Task DisposeWithoutCommitSendsCloseAsync()
         {
             using var harness = TempTransferHarness.Create();

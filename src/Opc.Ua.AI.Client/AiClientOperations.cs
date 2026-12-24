@@ -281,8 +281,18 @@ namespace Opc.Ua.AI.Client
             }
             ValidateChunkSize(chunkSize);
             const byte writeEraseExisting = 6;
-            uint handle = await file.OpenAsync(writeEraseExisting, cancellationToken)
-                .ConfigureAwait(false);
+            uint handle;
+            try
+            {
+                handle = await file.OpenAsync(writeEraseExisting, cancellationToken).ConfigureAwait(false);
+            }
+            catch (ServiceResultException ex) when (ex.StatusCode == StatusCodes.BadNodeIdUnknown ||
+                ex.StatusCode == StatusCodes.BadMethodInvalid)
+            {
+                // Only a rejected Open can fall back. Reopening after Write or Close erases committed data.
+                await WriteFileAsync(file.ObjectId, content, chunkSize, cancellationToken).ConfigureAwait(false);
+                return;
+            }
             try
             {
                 ReadOnlyMemory<byte> bytes = content.IsNull
@@ -297,10 +307,12 @@ namespace Opc.Ua.AI.Client
                         cancellationToken).ConfigureAwait(false);
                 }
             }
-            finally
+            catch
             {
-                await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
+                await file.CloseAfterFailureAsync(handle).ConfigureAwait(false);
+                throw;
             }
+            await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
         }
 
         public async ValueTask WriteFileAsync(
@@ -388,10 +400,12 @@ namespace Opc.Ua.AI.Client
                         .ConfigureAwait(false);
                 }
             }
-            finally
+            catch
             {
-                await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
+                await file.CloseAfterFailureAsync(handle).ConfigureAwait(false);
+                throw;
             }
+            await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
         }
 
         public async ValueTask<ByteString> ReadFileAsync(

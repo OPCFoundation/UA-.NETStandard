@@ -48,11 +48,13 @@ namespace Opc.Ua.SourceGeneration
                     if (serviceSet.Name == "ISubscriptionServiceSetClientMethods" &&
                         method.Name is not ("PublishAsync" or "RepublishAsync"))
                     {
+                        string target = method.Name == "TransferSubscriptionsAsync"
+                            ? "m_session.ControlServices" : "m_session";
                         subscriptions.AppendLine($$"""
                                     /// <inheritdoc/>
                                     public {{signature}}
                                     {
-                                        return m_session.{{call}};
+                                        return {{target}}.{{call}};
                                     }
 
                         """);

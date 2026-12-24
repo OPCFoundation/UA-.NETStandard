@@ -66,8 +66,9 @@ namespace Opc.Ua.Client.Tests
                 It.IsAny<CancellationToken>()), Times.Once);
         }
 
-        [Test]
-        public async Task TruncatedBrowseNextReleasesOnlyUnansweredPointsAsync()
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task TruncatedBrowseNextReleasesOnlyUnansweredPointsAsync(bool stream)
         {
             await using SessionMock session = SessionMock.Create();
             ByteString first = ByteString.From(1);
@@ -98,6 +99,12 @@ namespace Opc.Ua.Client.Tests
             var browser = new Browser(session);
             ComplexTypeDeliveryException? thrown = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(async () =>
             {
+                if (!stream)
+                {
+                    ArrayOf<NodeId> nodes = [ObjectIds.ObjectsFolder, ObjectIds.TypesFolder];
+                    await browser.BrowseAsync(nodes, CancellationToken.None).ConfigureAwait(false);
+                    return;
+                }
                 await foreach (BrowseResult page in browser.BrowseStreamAsync(
                     null, null, [new BrowseDescription(), new BrowseDescription()]).ConfigureAwait(false))
                 {

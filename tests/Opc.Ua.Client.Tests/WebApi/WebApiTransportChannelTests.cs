@@ -555,6 +555,33 @@ namespace Opc.Ua.Client.Tests.WebApi
         }
 
         [Test]
+        public async Task EngineTransferDoesNotDiscoverResponseHeaderTypesAsync()
+        {
+            ISubscriptionEngineContext? context = null;
+            var factory = new Mock<ISubscriptionEngineFactory>();
+            factory.Setup(f => f.Create(It.IsAny<ISubscriptionEngineContext>()))
+                .Callback<ISubscriptionEngineContext>(c => context = c)
+                .Returns(Mock.Of<ISubscriptionEngine>());
+            int sends = 0;
+            using var handler = new StubHandler((_, _) =>
+            {
+                sends++;
+                return Task.FromResult(JsonResponse("""
+                    {"ResponseHeader":{"AdditionalHeader":{"UaTypeId":"i=999999","Payload":42}},
+                     "Results":[{"AvailableSequenceNumbers":[17]}]}
+                    """));
+            });
+            using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
+            await using Session session = CreateSession(channel, ComplexTypeDelivery.Materialized, factory.Object);
+            TransferSubscriptionsResponse result = await context!.TransferSubscriptionsAsync(
+                null, [51], false, CancellationToken.None).ConfigureAwait(false);
+            Assert.That(result.Results[0].AvailableSequenceNumbers[0], Is.EqualTo(17));
+            Assert.That(sends, Is.EqualTo(1));
+            await Assert.ThatAsync(async () => await session.TransferSubscriptionsAsync(null, [52], false,
+                CancellationToken.None).ConfigureAwait(false), Throws.TypeOf<ComplexTypeDeliveryException>());
+        }
+
+        [Test]
         public async Task OrphanCleanupDoesNotDiscoverResponseHeaderTypesAsync()
         {
             ISubscriptionEngineContext? context = null;
@@ -758,6 +785,29 @@ namespace Opc.Ua.Client.Tests.WebApi
                     TimestampsToReturn.Both, false, [new HistoryReadValueId { NodeId = new NodeId(41) }],
                     CancellationToken.None).ConfigureAwait(false)).ConfigureAwait(false);
             Assert.That(releases, Is.EqualTo(1));
+            Assert.That(error!.CleanupResult!.StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
+        }
+
+        [Test]
+        public async Task TruncatedBrowseCleanupDoesNotReportSuccessAsync()
+        {
+            using var handler = new StubHandler((request, _) =>
+            {
+                if (request.RequestUri!.AbsolutePath.EndsWith("/browsenext", StringComparison.Ordinal))
+                {
+                    return Task.FromResult(JsonResponse("""{"ResponseHeader":{},"Results":[{}]}"""));
+                }
+                return Task.FromResult(JsonResponse("""
+                    {"ResponseHeader":{"AdditionalHeader":{"UaTypeId":"i=999999","Payload":42}},
+                     "Results":[{"ContinuationPoint":"AQ=="},{"ContinuationPoint":"Ag=="}]}
+                    """));
+            });
+            using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
+            await using Session session = CreateSession(channel, ComplexTypeDelivery.Materialized);
+            ComplexTypeDeliveryException? error = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                async () => await session.BrowseAsync(null, null, 0,
+                    [new BrowseDescription(), new BrowseDescription()], CancellationToken.None).ConfigureAwait(false))
+                .ConfigureAwait(false);
             Assert.That(error!.CleanupResult!.StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
         }
 

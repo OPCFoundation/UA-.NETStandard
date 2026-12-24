@@ -68,6 +68,35 @@ namespace Opc.Ua.AI.Tests
         }
 
         [Test]
+        public async Task WriteFailureSurvivesRejectedCloseWithoutReopeningAsync()
+        {
+            var harness = new AISessionHarness();
+            harness.AddChild(s_transferId, BrowseNames.Request, s_requestFileId);
+            NodeId open = StandardMethod(harness, Ua.MethodIds.FileType_Open);
+            NodeId write = StandardMethod(harness, Ua.MethodIds.FileType_Write);
+            NodeId close = StandardMethod(harness, Ua.MethodIds.FileType_Close);
+            var failure = new InvalidDataException("Local delivery failed.");
+            List<CallMethodRequest> calls = SetupCalls(harness, request =>
+            {
+                if (request.MethodId == open)
+                {
+                    return CallResult(StatusCodes.Good, [Variant.From(17u)]);
+                }
+                if (request.MethodId == write)
+                {
+                    throw failure;
+                }
+                return CallResult(StatusCodes.BadNodeIdUnknown);
+            });
+            InvalidDataException? thrown = await Assert.ThrowsAsync<InvalidDataException>(
+                async () => await harness.Client.Transfer(s_transferId)
+                    .WriteRequestAsync(ByteString.From([1, 2]), 2).ConfigureAwait(false)).ConfigureAwait(false);
+            Assert.That(thrown, Is.SameAs(failure));
+            Assert.That(calls, Has.Count.EqualTo(3));
+            Assert.That(calls[2].MethodId, Is.EqualTo(close));
+        }
+
+        [Test]
         public async Task WriteRequestAsyncWithStreamWritesChunksAndClosesAsync()
         {
             var harness = new AISessionHarness();

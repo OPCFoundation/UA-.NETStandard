@@ -11,7 +11,7 @@ namespace Opc.Ua
     /// <summary>
     /// Describes the application value contract of an opted-in client to generated proxies.
     /// </summary>
-    internal interface IApplicationValueDelivery
+    public interface IApplicationValueDelivery
     {
         /// <summary>
         /// Gets whether the caller must explicitly resolve encoded application values.

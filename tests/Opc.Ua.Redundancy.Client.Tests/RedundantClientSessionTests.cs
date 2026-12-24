@@ -40,6 +40,34 @@ namespace Opc.Ua.Client.Redundancy.Tests
         }
 
         [Test]
+        public async Task TypedProxyGuardFollowsTheActiveLeaderAsync()
+        {
+            var leader = new Mock<ISession>();
+            leader.As<IApplicationValueDelivery>().SetupGet(s => s.RequiresExplicitResolution).Returns(true);
+            ISession current = leader.Object;
+            using var store = new InMemorySharedKeyValueStore();
+            var coordinator = new ClientReplicaCoordinator(
+                new ClientReplicaOptions { CreateSessionAsync = _ => default },
+                new StaticLeaderElection(true), store, NullRecordProtector.Instance, m_telemetry);
+            await using var facade = new RedundantClientSession(coordinator, () => current);
+            var proxy = new TypedProxy(facade, m_telemetry);
+            Assert.That(proxy.CheckOutputs, Throws.TypeOf<ServiceResultException>()
+                .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported));
+            current = Mock.Of<ISession>();
+            facade.RefreshActiveSessionForTesting();
+            Assert.That(proxy.CheckOutputs, Throws.Nothing);
+        }
+
+        private sealed class TypedProxy(ISession session, ITelemetryContext telemetry)
+            : ObjectTypeClient(session, ObjectIds.Server, telemetry)
+        {
+            public void CheckOutputs()
+            {
+                EnsureTypedOutputsSupported();
+            }
+        }
+
+        [Test]
         public async Task AsyncCallBlocksUntilLeadershipHasLiveSessionAsync()
         {
             ISession? current = null;

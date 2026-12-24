@@ -508,6 +508,8 @@ publishes discovered types to the shared channel factory. If a generated method 
 proxies reject it before sending in Explicit mode. Use `CallAsync` with `Variant` arguments and resolve only the
 outputs you need. Older generated proxies do not have this preflight check. Typed helpers such as
 `ListUsersAsync` reject a captured structure with `BadNotSupported` instead of reporting an empty list.
+Session wrappers should implement `IApplicationValueDelivery` and forward `RequiresExplicitResolution`
+to the session that handles the call, as `RedundantClientSession` does for its active leader.
 
 Avoid awaiting discovery in a subscription handler: copy the notification data you need, then process it outside
 the ordered callback. The application owns any queue it creates.

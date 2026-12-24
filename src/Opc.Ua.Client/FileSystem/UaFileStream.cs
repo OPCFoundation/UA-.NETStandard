@@ -327,13 +327,13 @@ namespace Opc.Ua.Client.FileSystem
         /// different path and wants to prevent further writes through
         /// this stream wrapper.
         /// </summary>
-        internal void MarkDisposedWithoutClosing()
+        internal async ValueTask MarkDisposedWithoutClosingAsync()
         {
             if (m_disposed)
             {
                 return;
             }
-            m_lock.Wait();
+            await m_lock.WaitAsync().ConfigureAwait(false);
             try
             {
                 m_disposed = true;

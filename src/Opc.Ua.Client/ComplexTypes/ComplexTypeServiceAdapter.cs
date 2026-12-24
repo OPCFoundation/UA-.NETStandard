@@ -134,6 +134,11 @@ namespace Opc.Ua.Client
                     {
                         BrowseNextResponse released = await client.BrowseNextAsync(null, true, points, cleanup.Token)
                             .ConfigureAwait(false);
+                        if (released.Results.Count != 0 || released.DiagnosticInfos.Count != 0)
+                        {
+                            ClientBase.ValidateResponse(released.Results, points);
+                            ClientBase.ValidateDiagnosticInfos(released.DiagnosticInfos, points);
+                        }
                         foreach (BrowseResult result in released.Results)
                         {
                             if (StatusCode.IsNotGood(result.StatusCode))

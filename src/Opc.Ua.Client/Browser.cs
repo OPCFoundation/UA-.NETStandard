@@ -741,7 +741,7 @@ namespace Opc.Ua.Client
                     catch (ComplexTypeDeliveryException ex) when (ex.Response is BrowseNextResponse)
                     {
                         // The adapter owns the revised points, even if the server reused the token.
-                        continuationPoints.RemoveRange(0, Math.Min(ex.AnsweredBrowsePoints, continuationPoints.Count));
+                        RemoveAnsweredPoints(continuationPoints, ex);
                         throw;
                     }
 
@@ -865,6 +865,16 @@ namespace Opc.Ua.Client
                         await session.BrowseNextAsync(requestHeader, nextContinuationPoints, false, ct)
                             .ConfigureAwait(false);
                 }
+                catch (ComplexTypeDeliveryException ex) when (ex.Response is BrowseNextResponse)
+                {
+                    RemoveAnsweredPoints(nextContinuationPoints, ex);
+                    if (nextContinuationPoints.Count != 0)
+                    {
+                        await ReleaseContinuationPointsAsync(session, nextContinuationPoints, logger)
+                            .ConfigureAwait(false);
+                    }
+                    throw;
+                }
                 catch (OperationCanceledException)
                 {
                     // The helper observes release failures. Do not wait for an unresponsive server.
@@ -952,6 +962,11 @@ namespace Opc.Ua.Client
             {
                 logger.BrowserFailedReleaseContinuationPoints(ex);
             }
+        }
+
+        private static void RemoveAnsweredPoints(List<ByteString> points, ComplexTypeDeliveryException error)
+        {
+            points.RemoveRange(0, Math.Min(error.AnsweredBrowsePoints, points.Count));
         }
 
         /// <summary>
