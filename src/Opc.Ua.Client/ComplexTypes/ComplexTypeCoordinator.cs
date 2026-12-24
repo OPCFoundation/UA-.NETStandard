@@ -72,35 +72,96 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
-        /// Copies only per-message settings, preserving transport table updates and notification deferral.
+        /// Rejects an incompatible explicit relay before dispatch of any wire batch.
         /// </summary>
-        internal IServiceMessageContext ResponseContext(IServiceMessageContext source)
+        internal void ValidateRelay(ExtensionObject value)
         {
-            return new ServiceMessageContext(source.Telemetry, source.Factory)
+            value.ValidateDestination(Source);
+            if (value.CapturePolicy is ComplexValueOrigin origin)
             {
-                NamespaceUris = source.NamespaceUris,
-                ServerUris = source.ServerUris,
-                MaxArrayLength = source.MaxArrayLength,
-                MaxStringLength = source.MaxStringLength,
-                MaxByteStringLength = source.MaxByteStringLength,
-                MaxMessageSize = source.MaxMessageSize,
-                MaxDecoderRecoveries = source.MaxDecoderRecoveries,
-                MaxEncodingNestingLevels = source.MaxEncodingNestingLevels,
-                DeferNotificationBodies = source is ServiceMessageContext { DeferNotificationBodies: true },
-                RecycleNotificationBodies = source is ServiceMessageContext { RecycleNotificationBodies: true },
-                RetainedBodyPolicy = m_origin
-            };
+                origin.ValidateDestination(value.TypeId, value.Encoding, m_format, Source);
+            }
+            if ((value.RetainedEnvelopeEncoding is EncodingType envelope && envelope != m_format) ||
+                (value.Encoding == ExtensionObjectEncoding.Json && m_format != EncodingType.Json) ||
+                ExpandedNodeId.ToNodeId(value.TypeId, Source.NamespaceUris).IsNull)
+            {
+                throw new ServiceResultException(StatusCodes.BadEncodingError,
+                    "Resolve the application value before changing its encoding or identifier mapping.");
+            }
         }
 
         /// <summary>
-        /// Starts speculative declaration lookup without waiting for the create response.
+        /// Validates the entire request before batching. Only the copy is modified.
         /// </summary>
-        internal void Prefetch(ArrayOf<MonitoredItemCreateRequest> requests)
+        /// <typeparam name="T">The request type.</typeparam>
+        internal async ValueTask<T> PrepareAsync<T>(T request, CancellationToken ct) where T : class, IEncodeable
         {
-            if (Options.Delivery != ComplexTypeDelivery.Materialized)
+            ThrowIfRetired();
+            if (request is ReadRequest { RequestHeader.AdditionalHeader.IsNull: true })
             {
-                return;
+                // ReadValueId has no application fields. The caller's header is copied at the batch boundary.
+                return request;
             }
+            var copy = (T)request.Clone();
+            if (Options.Delivery == ComplexTypeDelivery.Explicit)
+            {
+                new ComplexValueWalker(this, relay: true).Walk(copy);
+                return copy;
+            }
+            await ConvertAsync(copy, new ComplexValueWalker(this, relay: false), ct).ConfigureAwait(false);
+            ThrowIfRetired();
+            if (copy is CreateMonitoredItemsRequest create)
+            {
+                Prefetch(create.ItemsToCreate);
+            }
+            return copy;
+        }
+
+        /// <summary>
+        /// Completes a response or notification as one unit, never publishing a partially converted copy.
+        /// </summary>
+        /// <typeparam name="T">The response or notification type.</typeparam>
+        internal async ValueTask<T> DeliverAsync<T>(T original, CancellationToken ct) where T : class, IEncodeable
+        {
+            ComplexValueWalker? walker = null;
+            try
+            {
+                ThrowIfRetired();
+                if (Options.Delivery == ComplexTypeDelivery.Explicit ||
+                    (original is ReadResponse read && CanDeliverAsReceived(read)))
+                {
+                    return original;
+                }
+                if (original is PublishResponse publish)
+                {
+                    NotificationDelivery.DetachDeferredBodies(publish.NotificationMessage);
+                }
+                else if (original is RepublishResponse republish)
+                {
+                    NotificationDelivery.DetachDeferredBodies(republish.NotificationMessage);
+                }
+                walker = new ComplexValueWalker(this, relay: false);
+                var copy = (T)original.Clone();
+                await ConvertAsync(copy, walker, ct).ConfigureAwait(false);
+                ThrowIfRetired();
+                return copy;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException && original is IServiceResponse)
+            {
+                ArrayOf<string> paths = ex is ServiceResultException { Result: NotificationConversionError error }
+                    ? error.Paths : walker == null ? [] : [.. walker.Paths];
+                throw new ComplexTypeDeliveryException((IServiceResponse)original, paths, ex);
+            }
+            catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException) &&
+                original is NotificationMessage)
+            {
+                throw new ServiceResultException(
+                    new NotificationConversionError(ex, walker == null ? [] : [.. walker.Paths]));
+            }
+        }
+
+        private void Prefetch(ArrayOf<MonitoredItemCreateRequest> requests)
+        {
             var ids = new HashSet<NodeId>(NodeIdComparer.Default);
             foreach (MonitoredItemCreateRequest item in requests)
             {
@@ -119,82 +180,6 @@ namespace Opc.Ua.Client
             }
         }
 
-        /// <summary>
-        /// Rejects an incompatible explicit relay before dispatch of any wire batch.
-        /// </summary>
-        internal void ValidateRelay(ExtensionObject value)
-        {
-            value.ValidateDestination(Source);
-            if (value.RetentionPolicy is ComplexValueOrigin origin)
-            {
-                origin.ValidateDestination(value.TypeId, value.Encoding, m_format, Source);
-            }
-            if ((value.RetainedEnvelopeEncoding is EncodingType envelope && envelope != m_format) ||
-                (value.Encoding == ExtensionObjectEncoding.Json && m_format != EncodingType.Json) ||
-                ExpandedNodeId.ToNodeId(value.TypeId, Source.NamespaceUris).IsNull)
-            {
-                throw new ServiceResultException(StatusCodes.BadEncodingError,
-                    "Resolve the application value before changing its encoding or identifier mapping.");
-            }
-        }
-
-        /// <summary>
-        /// Validates the entire request before batching. Only the copy is modified.
-        /// </summary>
-        /// <typeparam name="T">The request type.</typeparam>
-        internal async ValueTask<T> PrepareAsync<T>(T request, CancellationToken ct) where T : class, IServiceRequest
-        {
-            ThrowIfRetired();
-            if (request is ReadRequest { RequestHeader.AdditionalHeader.IsNull: true })
-            {
-                // ReadValueId has no application fields. The caller's header is copied at the batch boundary.
-                return request;
-            }
-            var copy = (T)request.Clone();
-            if (Options.Delivery == ComplexTypeDelivery.Explicit)
-            {
-                new ComplexValueWalker(this, relay: true).Walk(copy);
-                return copy;
-            }
-            await ConvertAsync(copy, new ComplexValueWalker(this, relay: false), ct).ConfigureAwait(false);
-            ThrowIfRetired();
-            return copy;
-        }
-
-        /// <summary>
-        /// Completes a response or notification as one unit, never publishing a partially converted copy.
-        /// </summary>
-        /// <typeparam name="T">The response or notification type.</typeparam>
-        internal async ValueTask<T> DeliverAsync<T>(T original, CancellationToken ct) where T : class, IEncodeable
-        {
-            if (Options.Delivery == ComplexTypeDelivery.Explicit)
-            {
-                return original;
-            }
-            if (original is ReadResponse read && IsCurrent && CanDeliverAsReceived(read))
-            {
-                return original;
-            }
-            var walker = new ComplexValueWalker(this, relay: false);
-            try
-            {
-                ThrowIfRetired();
-                var copy = (T)original.Clone();
-                await ConvertAsync(copy, walker, ct).ConfigureAwait(false);
-                ThrowIfRetired();
-                return copy;
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException && original is IServiceResponse)
-            {
-                throw new ComplexTypeDeliveryException((IServiceResponse)original, [.. walker.Paths], ex);
-            }
-            catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException) &&
-                original is NotificationMessage)
-            {
-                throw new ServiceResultException(new NotificationConversionError(ex, [.. walker.Paths]));
-            }
-        }
-
         private static bool CanDeliverAsReceived(ReadResponse response)
         {
             if (response.ResponseHeader is { AdditionalHeader.IsNull: false })
@@ -209,7 +194,7 @@ namespace Opc.Ua.Client
                     case BuiltInType.ExtensionObject:
                         if (!value.TryGetValue(out ExtensionObject body) ||
                             !body.TryGetValue(out IEncodeable? child) ||
-                            child is IApplicationValueContainer or IStructure)
+                            child is IVisitableEncodeable or IStructure)
                         {
                             return false;
                         }
@@ -247,8 +232,8 @@ namespace Opc.Ua.Client
                 return;
             }
             long started = m_clock.GetTimestamp();
-            using CancellationTokenSource deadline = m_clock.CreateCancellationTokenSource(Options.ResolutionTimeout);
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
+            CancellationTokenSource? deadline = null;
+            CancellationTokenSource? linked = null;
             try
             {
                 for (int round = 0; walker.Bodies.Count != 0; round++)
@@ -258,57 +243,105 @@ namespace Opc.Ua.Client
                         throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,
                             "Too many nested complex value frontiers.");
                     }
-                    linked.Token.ThrowIfCancellationRequested();
+                    ct.ThrowIfCancellationRequested();
                     var results = new ExtensionObject[walker.Bodies.Count];
-                    var groups = Enumerable.Range(0, results.Length).GroupBy(i =>
+                    if (results.Length == 1)
                     {
-                        ExtensionObject body = walker.Bodies[i];
-                        ComplexTypeCoordinator owner = body.RetentionPolicy is ComplexValueOrigin origin
-                            ? origin.GetOwner()
-                            : this;
-                        // Only JSON identifies the DataType regardless of the nested body encoding.
-                        EncodingType encoding = body.RetainedEnvelopeEncoding == EncodingType.Json
-                            ? EncodingType.Json : body.Encoding switch
-                        {
-                            ExtensionObjectEncoding.Json => EncodingType.Json,
-                            ExtensionObjectEncoding.Xml => EncodingType.Xml,
-                            _ => EncodingType.Binary
-                        };
-                        return (owner, encoding);
-                    });
-                    foreach (var group in groups)
+                        ExtensionObject body = walker.Bodies[0];
+                        (ComplexTypeCoordinator owner, EncodingType encoding) = GetSource(body);
+                        IServiceMessageContext image = owner.m_cache.FindCached(body.TypeId, encoding) ??
+                            await owner.m_cache.EnsureAsync([body.TypeId], encoding, DiscoveryToken())
+                                .ConfigureAwait(false);
+                        results[0] = Decode(owner, image, walker, 0);
+                    }
+                    else
                     {
-                        ComplexTypeCoordinator owner = group.Key.owner;
-                        ArrayOf<ExpandedNodeId> ids = [.. group.Select(i => walker.Bodies[i].TypeId).Distinct()];
-                        IServiceMessageContext image = await owner.m_cache
-                            .EnsureAsync(ids, group.Key.encoding, linked.Token).ConfigureAwait(false);
-                        owner.ThrowIfRetired();
-                        foreach (int i in group)
+                        var groups = Enumerable.Range(0, results.Length).GroupBy(i => GetSource(walker.Bodies[i]));
+                        foreach (var group in groups)
                         {
-                            linked.Token.ThrowIfCancellationRequested();
-                            ExtensionObject body = walker.Bodies[i];
-                            if (!body.TryDecodeRetained(image, out IEncodeable? decoded))
+                            ComplexTypeCoordinator owner = group.Key.Owner;
+                            ArrayOf<ExpandedNodeId> ids = [.. group.Select(i => walker.Bodies[i].TypeId).Distinct()];
+                            CancellationToken token = DiscoveryToken();
+                            IServiceMessageContext image = await owner.m_cache
+                                .EnsureAsync(ids, group.Key.Encoding, token).ConfigureAwait(false);
+                            foreach (int i in group)
                             {
-                                throw new ServiceResultException(StatusCodes.BadDecodingError,
-                                    $"Could not decode application value at {walker.Paths[i]}.");
+                                token.ThrowIfCancellationRequested();
+                                results[i] = Decode(owner, image, walker, i);
                             }
-                            results[i] = new ExtensionObject(body.TypeId, decoded);
                         }
-                        owner.ThrowIfRetired();
                     }
                     walker.Walk(copy, results);
                     walker.Walk(copy);
+                    ct.ThrowIfCancellationRequested();
+                    if (m_clock.GetElapsedTime(started) >= Options.ResolutionTimeout)
+                    {
+                        throw new ServiceResultException(StatusCodes.BadTimeout, "Complex value resolution timed out.");
+                    }
                 }
-                linked.Token.ThrowIfCancellationRequested();
             }
-            catch (OperationCanceledException ex) when (deadline.IsCancellationRequested && !ct.IsCancellationRequested)
+            catch (OperationCanceledException ex) when (deadline?.IsCancellationRequested == true &&
+                !ct.IsCancellationRequested)
             {
                 throw new ServiceResultException(StatusCodes.BadTimeout, "Complex value resolution timed out.", ex);
             }
             finally
             {
+                linked?.Dispose();
+                deadline?.Dispose();
                 m_cache.ResolutionDuration.Record(m_clock.GetElapsedTime(started).TotalMilliseconds);
             }
+
+            CancellationToken DiscoveryToken()
+            {
+                if (linked == null)
+                {
+                    TimeSpan remaining = Options.ResolutionTimeout - m_clock.GetElapsedTime(started);
+                    if (remaining <= TimeSpan.Zero)
+                    {
+                        throw new ServiceResultException(StatusCodes.BadTimeout, "Complex value resolution timed out.");
+                    }
+                    deadline = m_clock.CreateCancellationTokenSource(remaining);
+                    linked = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
+                }
+                return linked.Token;
+            }
+        }
+
+        private (ComplexTypeCoordinator Owner, EncodingType Encoding) GetSource(ExtensionObject body)
+        {
+            ComplexTypeCoordinator owner = body.CapturePolicy is ComplexValueOrigin origin ? origin.GetOwner() : this;
+            // JSON identifies the DataType even for an embedded binary or XML payload.
+            EncodingType encoding = body.RetainedEnvelopeEncoding == EncodingType.Json
+                ? EncodingType.Json : body.Encoding switch
+                {
+                    ExtensionObjectEncoding.Json => EncodingType.Json,
+                    ExtensionObjectEncoding.Xml => EncodingType.Xml,
+                    _ => EncodingType.Binary
+                };
+            return (owner, encoding);
+        }
+
+        private ExtensionObject Decode(
+            ComplexTypeCoordinator owner, IServiceMessageContext image, ComplexValueWalker walker, int index)
+        {
+            owner.ThrowIfRetired();
+            ExtensionObject body = walker.Bodies[index];
+            if (body.Encoding == ExtensionObjectEncoding.Json)
+            {
+                image = owner.Origin.Create(owner.Source, image.Factory);
+            }
+            if (!body.TryDecodeRetained(image, out IEncodeable? decoded))
+            {
+                throw new ServiceResultException(StatusCodes.BadDecodingError,
+                    $"Could not decode application value at {walker.Paths[index]}.");
+            }
+            owner.ThrowIfRetired();
+            if (owner != this)
+            {
+                ComplexValueOrigin.ValidateMappings(image, Source);
+            }
+            return new ExtensionObject(body.TypeId, decoded);
         }
 
         private ValueTask<SessionRequestContext> CaptureMetadataAsync(CancellationToken ct)

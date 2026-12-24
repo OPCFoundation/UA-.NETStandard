@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-using System;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace Opc.Ua
 {
-    internal sealed class ClientChannel : ITransportChannel, IResponsePolicyChannel
+    internal sealed class ClientChannel :
+        ITransportChannel,
+        IResponsePolicyChannel
     {
         /// <inheritdoc/>
         public TransportChannelFeatures SupportedFeatures => m_channel.SupportedFeatures;
@@ -62,10 +63,10 @@ namespace Opc.Ua
         /// <inheritdoc/>
         ValueTask<IServiceResponse> IResponsePolicyChannel.SendRequestAsync(
             IServiceRequest request,
-            Func<IServiceMessageContext, IServiceMessageContext> responseContext,
+            IResponseContextFactory responseContextFactory,
             CancellationToken ct)
         {
-            return ResponsePolicyChannel.SendAsync(m_channel, request, responseContext, ct);
+            return ResponsePolicyChannel.SendAsync(m_channel, request, responseContextFactory, ct);
         }
 
         /// <inheritdoc/>

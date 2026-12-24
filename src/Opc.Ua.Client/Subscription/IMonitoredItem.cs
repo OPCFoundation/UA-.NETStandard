@@ -12,15 +12,19 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
     public interface IMonitoredItemFilterResult
     {
         /// <summary>
-        /// The last filter result when the typed property cannot represent it, including
-        /// opaque results in Explicit mode. Null when no such result is available.
+        /// Gets the last filter result that the typed property could not represent.
         /// </summary>
+        /// <value>
+        /// The original envelope, including an opaque result in Explicit mode, or
+        /// <see cref="ExtensionObject.Null"/> when there is no separate raw result.
+        /// </value>
         ExtensionObject RawFilterResult { get; }
 
         /// <summary>
-        /// Local delivery failure of the last create or modify response. Server-issued
+        /// Gets the local delivery failure of the last create or modify response. Server-issued
         /// identifiers and revised settings still apply; do not replay the operation.
         /// </summary>
+        /// <value>The failure and original response, or <see langword="null"/> if delivery did not fail.</value>
         ComplexTypeDeliveryException? FilterResultError { get; }
     }
 
@@ -31,8 +35,9 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
     public interface IMonitoredItemApplyState
     {
         /// <summary>
-        /// Whether one or more changes are waiting for a final apply result.
+        /// Gets whether one or more changes are waiting for a final apply result.
         /// </summary>
+        /// <value><see langword="true"/> while an item change is pending; otherwise, <see langword="false"/>.</value>
         bool HasPendingChanges { get; }
     }
 
@@ -42,61 +47,72 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
     public interface IMonitoredItem
     {
         /// <summary>
-        /// Name of the item in the subscription
+        /// Gets the name used to identify the item within its subscription.
         /// </summary>
+        /// <value>The item's name, also used to resolve triggering relationships.</value>
         string Name { get; }
 
         /// <summary>
-        /// Order of the item in the subscription
+        /// Gets the configured order of the item in its subscription.
         /// </summary>
+        /// <value>The ordering key, or zero when no order is configured.</value>
         uint Order { get; }
 
         /// <summary>
-        /// The identifier assigned by the server.
+        /// Gets the identifier assigned by the server.
         /// </summary>
+        /// <value>The monitored-item identifier, or zero if the item has not been created.</value>
         uint ServerId { get; }
 
         /// <summary>
-        /// Whether the item has been created on the server.
+        /// Gets whether the item has been created on the server.
         /// </summary>
+        /// <value><see langword="true"/> when the item has a nonzero <see cref="ServerId"/>.</value>
         bool Created { get; }
 
         /// <summary>
-        /// The last error result associated with the item
+        /// Gets the result of the last operation applied to the item.
         /// </summary>
+        /// <value>The status and available diagnostics, or <see cref="ServiceResult.Good"/> on success.</value>
         ServiceResult Error { get; }
 
         /// <summary>
-        /// The filter result of the last change applied.
+        /// Gets the typed filter result of the last change applied.
         /// </summary>
+        /// <value>
+        /// The decoded filter result, or <see langword="null"/> when no typed result is available.
+        /// See <see cref="IMonitoredItemFilterResult"/> for raw results and local delivery errors.
+        /// </value>
         MonitoringFilterResult? FilterResult { get; }
 
         /// <summary>
-        /// The monitoring mode.
+        /// Gets the monitoring mode currently in effect.
         /// </summary>
+        /// <value>The mode that controls sampling and reporting for this item.</value>
         MonitoringMode CurrentMonitoringMode { get; }
 
         /// <summary>
-        /// The sampling interval.
+        /// Gets the current sampling interval.
         /// </summary>
+        /// <value>The interval between samples, including any revision returned by the server.</value>
         TimeSpan CurrentSamplingInterval { get; }
 
         /// <summary>
-        /// The length of the queue used to buffer values.
+        /// Gets the current queue size for this item.
         /// </summary>
+        /// <value>The number of notifications the server can buffer for the item.</value>
         uint CurrentQueueSize { get; }
 
         /// <summary>
-        /// The identifier assigned by the client.
+        /// Gets the handle assigned by the client.
         /// </summary>
+        /// <value>The handle used to associate incoming notifications with the monitored item.</value>
         uint ClientHandle { get; }
 
         /// <summary>
-        /// Items that trigger this item (OPC UA Part 4 §5.13.1.6 N:M
-        /// triggering relationships). Returns a snapshot — the
-        /// underlying collection may change between successive reads.
-        /// An empty enumerable means no triggering relationship.
+        /// Gets the items that trigger this item (OPC UA Part 4 §5.13.1.6).
         /// </summary>
+        /// <value>A snapshot of the triggering items, empty when no current sibling triggers this item.</value>
         /// <remarks>
         /// Resolution is on-demand against the owning subscription's
         /// monitored-item collection by stable name; siblings that are
@@ -110,12 +126,13 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
         IEnumerable<IMonitoredItem> TriggeringItems { get; }
 
         /// <summary>
-        /// Items that this item triggers (the reverse view of
+        /// Gets the items that this item triggers (the reverse view of
         /// <see cref="TriggeringItems"/>). Resolved on demand by
         /// walking the owning subscription's monitored items and
         /// returning those whose runtime desired triggering set
         /// contains <see cref="Name"/>.
         /// </summary>
+        /// <value>The matching siblings, or an empty sequence if none are triggered by this item.</value>
         IEnumerable<IMonitoredItem> TriggeredItems { get; }
 
         /// <summary>
@@ -127,7 +144,8 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
         /// subscription transfer without missing currently-active
         /// alarms.
         /// </summary>
-        /// <param name="ct">Cancellation token.</param>
+        /// <param name="ct">Cancels the method call.</param>
+        /// <returns>A task that completes when the server responds, not when all refresh events arrive.</returns>
         /// <exception cref="ServiceResultException">Raised with
         /// <c>BadMonitoredItemIdInvalid</c> if this item has not been
         /// created on the server yet, or with the server-returned

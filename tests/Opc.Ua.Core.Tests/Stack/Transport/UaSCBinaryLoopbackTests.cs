@@ -94,8 +94,9 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 .CreateTransportBindingAsync(CancellationToken.None).ConfigureAwait(false);
             await Assert.ThatAsync(
                 async () => await ResponsePolicyChannel.SendAsync(
-                    binding, new ReadRequest(),
-                    static context => new ServiceMessageContext(context, context.Telemetry) { MaxMessageSize = 1 },
+                    binding,
+                    new ReadRequest(),
+                    new TestResponseContextFactory(maxMessageSize: 1),
                     CancellationToken.None).ConfigureAwait(false),
                 Throws.TypeOf<ServiceResultException>()
                     .With.Property(nameof(ServiceResultException.StatusCode))

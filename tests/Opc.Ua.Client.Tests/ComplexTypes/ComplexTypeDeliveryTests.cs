@@ -44,12 +44,153 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             }
         }
 
+        /// <summary>
+        /// Compact JSON omits both zero-valued fields of a Range, leaving only its DataType id.
+        /// </summary>
+        [Test]
+        public async Task ExplicitCompactJsonResolvesDefaultRangeAsync()
+        {
+            using SessionMock session = SessionMock.Create();
+            session.SetConnected();
+            await using var owner = new ComplexTypeCoordinator(session, s_explicit, TimeProvider.System);
+            using var encoder = new JsonEncoder(owner.Source, JsonEncoderOptions.Compact);
+            encoder.WriteVariant("Value", Variant.From(new ExtensionObject(new Range(0, 0))));
+            string wire = encoder.CloseAndReturnText()!;
+            Assert.That(wire, Does.Contain("UaTypeId").And.Not.Contain("High").And.Not.Contain("Low"));
+
+            using var decoder = new JsonDecoder(wire, owner.Origin.Create(owner.Source));
+            ExtensionObject raw = decoder.ReadVariant("Value").GetExtensionObject();
+            ExtensionObject resolved = await raw.ResolveAsync().ConfigureAwait(false);
+            Assert.That(resolved.TryGetValue(out Range? range), Is.True);
+            Assert.That(range!.Low, Is.Zero);
+            Assert.That(range.High, Is.Zero);
+            Assert.That(raw.TryGetAsJson(out _), Is.True);
+        }
+
+        [Test]
+        public async Task LateJsonNamespaceIsVisibleToTheSessionAsync()
+        {
+            using SessionMock session = SessionMock.Create();
+            session.SetConnected();
+            await using var source = new ComplexTypeCoordinator(session, s_explicit, TimeProvider.System);
+            const string uri = "urn:late:argument";
+            using var decoder = new JsonDecoder(
+                """{"AdditionalHeader":{"UaTypeId":"i=296","DataType":"nsu=urn:late:argument;i=42"}}""",
+                source.Origin.Create(source.Source), new JsonDecoderOptions { UpdateNamespaceTable = true });
+            ExtensionObject raw = decoder.ReadExtensionObject("AdditionalHeader");
+            Assert.That(source.Source.NamespaceUris.GetIndex(uri), Is.EqualTo(-1));
+            ExtensionObject resolved = await raw.ResolveAsync().ConfigureAwait(false);
+            Assert.That(resolved.TryGetValue(out Argument? argument), Is.True);
+            Assert.That(source.Source.NamespaceUris.GetString(argument!.DataType.NamespaceIndex), Is.EqualTo(uri));
+            Assert.That(argument.DataType, Is.EqualTo(new NodeId(42, argument.DataType.NamespaceIndex)));
+            Assert.That(raw.TryGetAsJson(out _), Is.True);
+        }
+
+        [Test]
+        public async Task MaterializedWriteRejectsDifferentMeaningsForAnEmbeddedIndexAsync()
+        {
+            using SessionMock first = SessionMock.Create();
+            using SessionMock second = SessionMock.Create();
+            first.SetConnected();
+            second.SetConnected();
+            ushort index = first.MessageContext.NamespaceUris.GetIndexOrAppend("urn:source");
+            Assert.That(second.MessageContext.NamespaceUris.GetIndexOrAppend("urn:destination"), Is.EqualTo(index));
+            await using var source = new ComplexTypeCoordinator(first, s_explicit, TimeProvider.System);
+            await using var target = new ComplexTypeCoordinator(second, s_materialized, TimeProvider.System);
+            ExtensionObject raw = Capture(source, new Argument { DataType = new NodeId(42, index) });
+            var request = new WriteRequest { NodesToWrite = [new WriteValue { Value = new DataValue(raw) }] };
+            await Assert.ThatAsync(async () => await target.PrepareAsync(request, CancellationToken.None)
+                .ConfigureAwait(false), Throws.TypeOf<ServiceResultException>()
+                .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadEncodingError));
+            Assert.That(request.NodesToWrite[0].Value.WrappedValue.GetExtensionObject().TryGetAsBinary(out _), Is.True);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task PublicNotificationRejectsAnUndecodableDeferredBodyAsync(bool republish)
+        {
+            using SessionMock session = SessionMock.Create();
+            session.SetConnected();
+            await using var target = new ComplexTypeCoordinator(session, s_materialized, TimeProvider.System);
+            var context = new ServiceMessageContext(target.Source, target.Source.Telemetry)
+            {
+                DeferNotificationBodies = true
+            };
+            using var encoder = new BinaryEncoder(context);
+            encoder.WriteExtensionObject(null, new ExtensionObject(new DataChangeNotification
+            {
+                MonitoredItems = [new MonitoredItemNotification(), new MonitoredItemNotification()]
+            }));
+            context.MaxArrayLength = 1;
+            using var decoder = new BinaryDecoder(encoder.CloseAndReturnBuffer()!, context);
+            ExtensionObject deferred = decoder.ReadExtensionObject(null);
+            var message = new NotificationMessage { SequenceNumber = 41, NotificationData = [deferred] };
+            IServiceResponse response = republish
+                ? new RepublishResponse { NotificationMessage = message }
+                : new PublishResponse { NotificationMessage = message };
+            ComplexTypeDeliveryException? failure = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                async () => await target.DeliverAsync(response, CancellationToken.None).ConfigureAwait(false))
+                .ConfigureAwait(false);
+            Assert.That(failure!.Response, Is.SameAs(response));
+            Assert.That(failure.Paths[0], Does.Contain("NotificationData[0]"));
+            Assert.That(message.NotificationData[0].Encoding, Is.EqualTo(ExtensionObjectEncoding.None));
+        }
+
         [Test]
         public void UnsupportedTransportFailsBeforeSending()
         {
             using SessionMock session = SessionMock.Create();
             Assert.That(() => session.ConfigureComplexTypes(s_explicit), Throws.TypeOf<ServiceResultException>()
                 .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported));
+        }
+
+        [TestCase(ComplexTypeDelivery.Explicit)]
+        [TestCase(ComplexTypeDelivery.Materialized)]
+        public async Task RetiredGenerationCannotDeliverAnOutstandingResponseAsync(ComplexTypeDelivery delivery)
+        {
+            using SessionMock session = SessionMock.Create();
+            session.SetConnected();
+            await using var owner = new ComplexTypeCoordinator(session,
+                new LazyComplexTypeOptions { Delivery = delivery }, TimeProvider.System);
+            var response = new ReadResponse { Results = [new DataValue(Variant.From(42))] };
+            await owner.DisposeAsync().ConfigureAwait(false);
+            ComplexTypeDeliveryException? error = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                async () => await owner.DeliverAsync(response, CancellationToken.None).ConfigureAwait(false))
+                .ConfigureAwait(false);
+            Assert.That(error!.Response, Is.SameAs(response));
+            Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+        }
+
+        [TestCase(NodeClass.Variable)]
+        [TestCase(NodeClass.VariableType)]
+        [TestCase(NodeClass.DataType)]
+        public async Task MaterializedReadTraversesHandwrittenNodesAsync(NodeClass nodeClass)
+        {
+            using SessionMock session = SessionMock.Create();
+            session.SetConnected();
+            await using var source = new ComplexTypeCoordinator(session, s_explicit, TimeProvider.System);
+            await using var target = new ComplexTypeCoordinator(session, s_materialized, TimeProvider.System);
+            ExtensionObject raw = Capture(source, new BuildInfo { ProductName = "nested" });
+            Node node = nodeClass switch
+            {
+                NodeClass.Variable => new VariableNode { Value = Variant.From(raw) },
+                NodeClass.VariableType => new VariableTypeNode { Value = Variant.From(raw) },
+                _ => new DataTypeNode { DataTypeDefinition = raw }
+            };
+            var response = new ReadResponse { Results = [new DataValue(new ExtensionObject(node))] };
+            ReadResponse result = await target.DeliverAsync(response, CancellationToken.None).ConfigureAwait(false);
+            Assert.That(result.Results[0].WrappedValue.TryGetStructure<Node>(out Node? converted), Is.True);
+            ExtensionObject body = GetBody(converted!);
+            Assert.That(body.TryGetValue(out BuildInfo? build), Is.True);
+            Assert.That(build!.ProductName, Is.EqualTo("nested"));
+            Assert.That(GetBody(node).TryGetAsBinary(out _), Is.True);
+
+            static ExtensionObject GetBody(Node instance)
+            {
+                return instance is IVariableBase variable
+                    ? variable.Value.GetExtensionObject()
+                    : ((DataTypeNode)instance).DataTypeDefinition;
+            }
         }
 
         /// <summary>
@@ -80,6 +221,36 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
                 async () => await source.PrepareAsync(request, CancellationToken.None).ConfigureAwait(false))
                 .ConfigureAwait(false);
             Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadEncodingError));
+        }
+
+        /// <summary>
+        /// A copied DataValue must not share mutable children reached through arrays or matrices of Variants.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task WritePreparationDetachesNestedVariantNodesAsync(bool matrix)
+        {
+            using SessionMock session = SessionMock.Create();
+            session.SetConnected();
+            await using var source = new ComplexTypeCoordinator(session, s_explicit, TimeProvider.System);
+            await using var target = new ComplexTypeCoordinator(session, s_materialized, TimeProvider.System);
+            ExtensionObject raw = Capture(source, new BuildInfo { ProductName = "nested" });
+            var node = new VariableNode { Value = Variant.From(raw) };
+            ArrayOf<Variant> items = [Variant.From(42), Variant.From(new ExtensionObject(node))];
+            Variant payload = matrix ? Variant.From(items.ToMatrix([1, 2])) : Variant.From(items);
+            var request = new WriteRequest
+            {
+                NodesToWrite = [new WriteValue { Value = new DataValue(payload) }]
+            };
+
+            WriteRequest prepared = await target.PrepareAsync(request, CancellationToken.None).ConfigureAwait(false);
+            Variant result = prepared.NodesToWrite[0].Value.WrappedValue;
+            ArrayOf<Variant> converted = matrix ? result.GetVariantMatrix().ToArrayOf() : result.GetVariantArray();
+            Assert.That(converted[1].TryGetStructure<VariableNode>(out VariableNode? copy), Is.True);
+            Assert.That(copy!.Value.TryGetStructure<BuildInfo>(out BuildInfo? build), Is.True);
+            Assert.That(build!.ProductName, Is.EqualTo("nested"));
+            Assert.That(node.Value.GetExtensionObject().TryGetAsBinary(out _), Is.True);
+            Assert.That(copy, Is.Not.SameAs(node));
         }
 
         /// <summary>
@@ -116,7 +287,7 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         {
             using var encoder = new BinaryEncoder(owner.Source);
             encoder.WriteVariant(null, Variant.From(new ExtensionObject(instance)));
-            using var decoder = new BinaryDecoder(encoder.CloseAndReturnBuffer()!, owner.ResponseContext(owner.Source));
+            using var decoder = new BinaryDecoder(encoder.CloseAndReturnBuffer()!, owner.Origin.Create(owner.Source));
             return decoder.ReadVariant(null).GetExtensionObject();
         }
 

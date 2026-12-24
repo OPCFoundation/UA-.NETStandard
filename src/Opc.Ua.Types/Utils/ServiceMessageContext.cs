@@ -47,7 +47,7 @@ namespace Opc.Ua
             MaxDecoderRecoveries = context.MaxDecoderRecoveries;
             DeferNotificationBodies = context is ServiceMessageContext { DeferNotificationBodies: true };
             RecycleNotificationBodies = context is ServiceMessageContext { RecycleNotificationBodies: true };
-            RetainedBodyPolicy = (context as ServiceMessageContext)?.RetainedBodyPolicy;
+            ExtensionObjectCapturePolicy = (context as ServiceMessageContext)?.ExtensionObjectCapturePolicy;
             NamespaceUris = new NamespaceTable(context.NamespaceUris);
             ServerUris = new StringTable(context.ServerUris);
         }
@@ -106,7 +106,7 @@ namespace Opc.Ua
         /// <summary>
         /// The policy for application bodies of this message, never a session or an ambient default.
         /// </summary>
-        internal IRetainedBodyPolicy? RetainedBodyPolicy { get; set; }
+        internal IExtensionObjectCapturePolicy? ExtensionObjectCapturePolicy { get; set; }
 
         /// <summary>
         /// Whether typed-only fields are being read as part of an explicit conversion.

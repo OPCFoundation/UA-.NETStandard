@@ -2,11 +2,14 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
@@ -376,6 +379,341 @@ namespace Opc.Ua.Client.Tests.WebApi
                     .ConfigureAwait(false));
             Assert.That(ex.StatusCode, Is.EqualTo(StatusCodes.BadSecurityChecksFailed));
             Assert.That(sent, Is.Zero);
+        }
+
+        [TestCase(null)]
+        [TestCase(ComplexTypeDelivery.Materialized)]
+        [TestCase(ComplexTypeDelivery.Explicit)]
+        public async Task CompactCallOutputCanBeForwardedAndEditedAsync(ComplexTypeDelivery? delivery)
+        {
+            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            WriteRequest? written = null;
+            using var handler = new StubHandler(async (request, ct) =>
+            {
+                IServiceResponse response;
+                if (request.RequestUri!.AbsolutePath.EndsWith("/call", StringComparison.Ordinal))
+                {
+                    response = new CallResponse
+                    {
+                        Results = [new CallMethodResult { OutputArguments = [Variant.FromStructure(new Range(0, 0))] }]
+                    };
+                }
+                else
+                {
+                    written = await DecodeRequestAsync<WriteRequest>(request, context, ct).ConfigureAwait(false);
+                    response = new WriteResponse { Results = [StatusCodes.Good, StatusCodes.Good] };
+                }
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(
+                        WebApiBodyCodec.EncodeBody(response, context, JsonEncoderOptions.Compact))
+                };
+            });
+            using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
+            await using Session session = CreateSession(channel, delivery);
+            CallResponse result = await session.CallAsync(null, [new CallMethodRequest()], CancellationToken.None)
+                .ConfigureAwait(false);
+            ExtensionObject original = result.Results[0].OutputArguments[0].GetExtensionObject();
+            ExtensionObject editable;
+            if (delivery == ComplexTypeDelivery.Explicit)
+            {
+                Assert.That(original.TryGetValue(out Range? _), Is.False);
+                Assert.That(original.TryGetAsJson(out _), Is.True);
+                editable = await original.ResolveAsync().ConfigureAwait(false);
+            }
+            else
+            {
+                Assert.That(original.TryGetValue(out Range? _), Is.True);
+                editable = CoreUtils.Clone(original);
+            }
+            Assert.That(editable.TryGetValue(out Range? range), Is.True);
+            Assert.That(range!.High, Is.Zero);
+            range.High = 12.5;
+            await session.WriteAsync(null,
+            [
+                new WriteValue { Value = new DataValue(original) },
+                new WriteValue { Value = new DataValue(editable) }
+            ], CancellationToken.None).ConfigureAwait(false);
+            Assert.That(written!.NodesToWrite[0].Value.WrappedValue.TryGetStructure<Range>(out Range? first), Is.True);
+            Assert.That(written.NodesToWrite[1].Value.WrappedValue.TryGetStructure<Range>(out Range? second), Is.True);
+            Assert.That(first!.High, Is.Zero);
+            Assert.That(second!.High, Is.EqualTo(12.5));
+            Assert.That(original.TryGetAsJson(out _), Is.EqualTo(delivery == ComplexTypeDelivery.Explicit));
+        }
+
+        /// <summary>
+        /// The read fast path skips the request clone, but each wire batch still needs its own handle.
+        /// </summary>
+        [TestCase(ComplexTypeDelivery.Explicit)]
+        [TestCase(ComplexTypeDelivery.Materialized)]
+        public async Task LazyBatchedReadPreservesCallerHeaderAsync(ComplexTypeDelivery delivery)
+        {
+            ServiceMessageContext wire = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            var handles = new List<uint>();
+            using var handler = new StubHandler(async (request, ct) =>
+            {
+                ReadRequest read = await DecodeRequestAsync<ReadRequest>(request, wire, ct).ConfigureAwait(false);
+                Assert.That(read.RequestHeader.TimeoutHint, Is.EqualTo(30000u));
+                Assert.That(read.NodesToRead.Count, Is.EqualTo(1));
+                Assert.That(read.MaxAge, Is.EqualTo(12.5));
+                Assert.That(read.TimestampsToReturn, Is.EqualTo(TimestampsToReturn.Source));
+                handles.Add(read.RequestHeader.RequestHandle);
+                return JsonResponse("""{"ResponseHeader":{},"Results":[{}]}""");
+            });
+            using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
+            await using Session session = CreateSession(channel, delivery);
+            session.OperationLimits.MaxNodesPerRead = 1;
+            var header = new RequestHeader { TimeoutHint = 30000 };
+            ReadResponse response = await session.ReadAsync(header, 12.5, TimestampsToReturn.Source,
+                [new ReadValueId(), new ReadValueId()], CancellationToken.None).ConfigureAwait(false);
+            Assert.That(response.Results.Count, Is.EqualTo(2));
+            Assert.That(handles, Has.Count.EqualTo(2).And.Unique);
+            Assert.That(handles, Has.All.GreaterThan(0u));
+            Assert.That(header.RequestHandle, Is.Zero);
+        }
+
+        /// <summary>
+        /// Both entry points exposed to the engine must leave the notification for ordered delivery.
+        /// </summary>
+        [Test]
+        public async Task EnginePublishDefersConversionThroughBothInterfacesAsync()
+        {
+            ISubscriptionEngineContext? context = null;
+            var factory = new Mock<ISubscriptionEngineFactory>();
+            factory.Setup(f => f.Create(It.IsAny<ISubscriptionEngineContext>()))
+                .Callback<ISubscriptionEngineContext>(c => context = c)
+                .Returns(Mock.Of<ISubscriptionEngine>());
+            var response = new PublishResponse
+            {
+                SubscriptionId = 7,
+                NotificationMessage = CreateNotificationWithUnknownField()
+            };
+            ServiceMessageContext wire = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            byte[] payload = WebApiBodyCodec.EncodeBody(response, wire, JsonEncoderOptions.Compact);
+            using var handler = new StubHandler((_, _) => Task.FromResult(
+                new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(payload) }));
+            using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
+            await using Session session = CreateSession(channel, ComplexTypeDelivery.Materialized, factory.Object);
+            PublishResponse direct = await context!.PublishAsync(new RequestHeader(), [], CancellationToken.None)
+                .ConfigureAwait(false);
+            PublishResponse viaSet = await context.SubscriptionServiceSet.PublishAsync(null, [], CancellationToken.None)
+                .ConfigureAwait(false);
+            Assert.That(direct.NotificationMessage.SequenceNumber, Is.EqualTo(42));
+            Assert.That(viaSet.NotificationMessage.SequenceNumber, Is.EqualTo(42));
+            Assert.That(viaSet.NotificationMessage.NotificationData[0].TryGetValue(
+                out EventNotificationList? events), Is.True);
+            Assert.That(events!.Events[0].EventFields[0].GetExtensionObject().TryGetAsJson(out string? json), Is.True);
+            Assert.That(json, Does.Contain("Payload"));
+            await Assert.ThatAsync(
+                async () => await session.PublishAsync(null, [], CancellationToken.None).ConfigureAwait(false),
+                Throws.TypeOf<ComplexTypeDeliveryException>());
+        }
+
+        /// <summary>
+        /// The engine must receive the recovered sequence even when its application data
+        /// cannot be materialized. A public Republish call still reports the delivery failure.
+        /// </summary>
+        [Test]
+        public async Task EngineRepublishDefersConversionUntilOrderedDeliveryAsync()
+        {
+            ISubscriptionEngineContext? context = null;
+            var factory = new Mock<ISubscriptionEngineFactory>();
+            factory.Setup(f => f.Create(It.IsAny<ISubscriptionEngineContext>()))
+                .Callback<ISubscriptionEngineContext>(c => context = c)
+                .Returns(Mock.Of<ISubscriptionEngine>());
+            var response = new RepublishResponse { NotificationMessage = CreateNotificationWithUnknownField() };
+            ServiceMessageContext wire = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            byte[] payload = WebApiBodyCodec.EncodeBody(response, wire, JsonEncoderOptions.Compact);
+            int requests = 0;
+            using var handler = new StubHandler(async (request, ct) =>
+            {
+                RepublishRequest republish = await DecodeRequestAsync<RepublishRequest>(request, wire, ct)
+                    .ConfigureAwait(false);
+                Assert.That(republish.SubscriptionId, Is.EqualTo(7));
+                Assert.That(republish.RetransmitSequenceNumber, Is.EqualTo(42));
+                requests++;
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(payload) };
+            });
+            using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
+            await using Session session = CreateSession(channel, ComplexTypeDelivery.Materialized, factory.Object);
+
+            RepublishResponse received = await context!.SubscriptionServiceSet
+                .RepublishAsync(null, 7, 42, CancellationToken.None).ConfigureAwait(false);
+            Assert.That(received.NotificationMessage.SequenceNumber, Is.EqualTo(42));
+            Assert.That(received.NotificationMessage.NotificationData[0].TryGetValue(
+                out EventNotificationList? events), Is.True);
+            Assert.That(events!.Events[0].EventFields[0].GetExtensionObject().TryGetAsJson(out _), Is.True);
+            Assert.That(requests, Is.EqualTo(1));
+
+            (NotificationMessage original, ServiceResult? error) = await NotificationDelivery.PrepareAsync(
+                (INotificationDelivery)context, received.NotificationMessage, CancellationToken.None)
+                .ConfigureAwait(false);
+            Assert.That(error, Is.Not.Null);
+            Assert.That(original, Is.SameAs(received.NotificationMessage));
+            Assert.That(requests, Is.EqualTo(1));
+            await Assert.ThatAsync(
+                async () => await session.RepublishAsync(null, 7, 42, CancellationToken.None).ConfigureAwait(false),
+                Throws.TypeOf<ComplexTypeDeliveryException>());
+            Assert.That(requests, Is.EqualTo(2));
+        }
+
+        [TestCase(ComplexTypeDelivery.Explicit)]
+        [TestCase(ComplexTypeDelivery.Materialized)]
+        public async Task CallBatchStopsWhenGenerationChangesWithSameTokenAsync(ComplexTypeDelivery delivery)
+        {
+            int calls = 0;
+            using var received = new CancellationTokenSource();
+            using var handler = new StubHandler((_, _) =>
+            {
+                calls++;
+                received.Cancel();
+                return Task.FromResult(JsonResponse("""{"ResponseHeader":{},"Results":[{}]}"""));
+            });
+            using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
+            await using Session session = CreateSession(channel, delivery);
+            session.SessionCreated(new NodeId(1), new NodeId(2));
+            session.OperationLimits.MaxNodesPerMethodCall = 1;
+            using CancellationTokenRegistration registration = received.Token.Register(session.RetireComplexTypes);
+            try
+            {
+                ServiceResultException? error = await Assert.CatchAsync<ServiceResultException>(
+                    async () => await session.CallAsync(null, [new CallMethodRequest(), new CallMethodRequest()],
+                        CancellationToken.None).ConfigureAwait(false)).ConfigureAwait(false);
+                Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+                Assert.That(calls, Is.EqualTo(1));
+            }
+            finally
+            {
+                session.AbandonServerSession();
+            }
+        }
+
+        [Test]
+        public async Task BatchedDeletionReportsAllReceivedStatusesOnHeaderFailureAsync()
+        {
+            int deletes = 0;
+            using var handler = new StubHandler((request, _) =>
+            {
+                if (!request.RequestUri!.AbsolutePath.EndsWith("/deletemonitoreditems", StringComparison.Ordinal))
+                {
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+                }
+                return Task.FromResult(++deletes == 1
+                    ? JsonResponse("""{"ResponseHeader":{},"Results":[{}]}""")
+                    : JsonResponse("""
+                        {"ResponseHeader":{"AdditionalHeader":{"UaTypeId":"i=999999","Payload":42}},
+                         "Results":[{"Code":2150891520}]}
+                        """));
+            });
+            using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
+            await using Session session = CreateSession(channel, ComplexTypeDelivery.Materialized);
+            session.OperationLimits.MaxMonitoredItemsPerCall = 1;
+            ComplexTypeDeliveryException? error = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                async () => await session.DeleteMonitoredItemsAsync(null, 7, [41, 42], CancellationToken.None)
+                    .ConfigureAwait(false)).ConfigureAwait(false);
+            var response = (DeleteMonitoredItemsResponse)error!.Response;
+            Assert.That(deletes, Is.EqualTo(2));
+            Assert.That(response.Results.Count, Is.EqualTo(2));
+            Assert.That(response.Results[0], Is.EqualTo(StatusCodes.Good));
+            Assert.That(response.Results[1], Is.EqualTo(StatusCodes.BadNodeIdUnknown));
+            Assert.That(error.Paths[0], Does.Contain("AdditionalHeader"));
+        }
+
+        [Test]
+        public async Task FailedBrowseHeaderReleasesPointsFromEveryBatchAsync()
+        {
+            var points = new List<byte>();
+            int browses = 0;
+            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            using var handler = new StubHandler(async (request, ct) =>
+            {
+                if (request.RequestUri!.AbsolutePath.EndsWith("/browsenext", StringComparison.Ordinal))
+                {
+                    BrowseNextRequest release = await DecodeRequestAsync<BrowseNextRequest>(request, context, ct)
+                        .ConfigureAwait(false);
+                    Assert.That(release.ReleaseContinuationPoints, Is.True);
+                    Assert.That(release.ContinuationPoints.Count, Is.EqualTo(1));
+                    points.Add(release.ContinuationPoints[0][0]);
+                    return JsonResponse("""{"ResponseHeader":{},"Results":[{}]}""");
+                }
+                return ++browses == 1
+                    ? JsonResponse("""{"ResponseHeader":{},"Results":[{"ContinuationPoint":"AQ=="}]}""")
+                    : JsonResponse("""
+                        {"ResponseHeader":{"AdditionalHeader":{"UaTypeId":"i=999999","Payload":42}},
+                         "Results":[{"ContinuationPoint":"Ag=="}]}
+                        """);
+            });
+            using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
+            await using Session session = CreateSession(channel, ComplexTypeDelivery.Materialized);
+            session.OperationLimits.MaxNodesPerBrowse = 1;
+            var header = new RequestHeader();
+            ComplexTypeDeliveryException? error = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                async () => await session.BrowseAsync(header, null, 0,
+                    [new BrowseDescription(), new BrowseDescription()], CancellationToken.None).ConfigureAwait(false))
+                .ConfigureAwait(false);
+            Assert.That(((BrowseResponse)error!.Response).Results.Count, Is.EqualTo(2));
+            Assert.That(error.CleanupResult, Is.EqualTo(ServiceResult.Good));
+            Assert.That(points, Is.EqualTo(new byte[] { 1, 2 }));
+            Assert.That(header.RequestHandle, Is.Zero);
+        }
+
+        private static NotificationMessage CreateNotificationWithUnknownField()
+        {
+            var unknown = new ExtensionObject(new ExpandedNodeId(999999u), """{"Payload":42}""");
+            return new NotificationMessage
+            {
+                SequenceNumber = 42,
+                NotificationData = [new ExtensionObject(new EventNotificationList
+                {
+                    Events = [new EventFieldList { EventFields = [Variant.From(unknown)] }]
+                })]
+            };
+        }
+
+        private static async Task<T> DecodeRequestAsync<T>(
+            HttpRequestMessage request,
+            IServiceMessageContext context,
+            CancellationToken ct)
+            where T : IServiceRequest, new()
+        {
+#if NET8_0_OR_GREATER
+            using Stream stream = await request.Content!.ReadAsStreamAsync(ct).ConfigureAwait(false);
+#else
+            using Stream stream = await request.Content!.ReadAsStreamAsync().ConfigureAwait(false);
+#endif
+            return await WebApiBodyCodec.DecodeBodyAsync<T>(stream, context, ct: ct).ConfigureAwait(false);
+        }
+
+        private static HttpResponseMessage JsonResponse(string body)
+        {
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json")
+            };
+        }
+
+        private static Session CreateSession(
+            WebApiTransportChannel channel,
+            ComplexTypeDelivery? delivery,
+            ISubscriptionEngineFactory? engineFactory = null)
+        {
+            var endpoint = new ConfiguredEndpoint(null, new EndpointDescription
+            {
+                EndpointUrl = "https://localhost:4843/",
+                TransportProfileUri = Profiles.HttpsOpenApiTransport,
+                SecurityMode = MessageSecurityMode.None,
+                SecurityPolicyUri = SecurityPolicies.None
+            }, null);
+            var config = new ApplicationConfiguration(channel.MessageContext.Telemetry)
+            {
+                ClientConfiguration = new ClientConfiguration()
+            };
+            return new Session(channel, config, endpoint, engineFactory: engineFactory)
+            {
+                LazyComplexTypes = delivery is ComplexTypeDelivery mode
+                    ? new LazyComplexTypeOptions { Delivery = mode }
+                    : null
+            };
         }
 
         private static ReadRequest NewReadRequest()

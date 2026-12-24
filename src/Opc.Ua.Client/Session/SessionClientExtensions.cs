@@ -496,7 +496,7 @@ namespace Opc.Ua.Client
             object? value;
 
             if (dataValue.WrappedValue.TryGetValue(out ExtensionObject raw) &&
-                raw.RetentionPolicy != null && typeof(T) != typeof(ExtensionObject))
+                raw.CapturePolicy != null && typeof(T) != typeof(ExtensionObject))
             {
                 throw new ServiceResultException(StatusCodes.BadNotSupported,
                     "Read the ExtensionObject and call ResolveAsync to request a typed value in Explicit mode.");

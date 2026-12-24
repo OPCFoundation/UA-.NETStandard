@@ -482,7 +482,7 @@ namespace Opc.Ua.Client
             uint maxResponseMessageSize,
             CancellationToken ct)
         {
-            return CallServiceAsync(
+            return CallServiceCoreAsync(
                 (
                     requestHeader,
                     clientDescription,
@@ -517,7 +517,7 @@ namespace Opc.Ua.Client
             SignatureData? userTokenSignature,
             CancellationToken ct)
         {
-            return CallServiceAsync(
+            return CallServiceCoreAsync(
                 (
                     requestHeader,
                     clientSignature,
@@ -542,7 +542,7 @@ namespace Opc.Ua.Client
             bool deleteSubscriptions,
             CancellationToken ct)
         {
-            return CallServiceAsync(
+            return CallServiceCoreAsync(
                 (requestHeader, deleteSubscriptions),
                 static (session, a, ct) => session.CloseSessionAsync(
                     a.requestHeader, a.deleteSubscriptions, ct),
@@ -555,7 +555,7 @@ namespace Opc.Ua.Client
             uint requestHandle,
             CancellationToken ct)
         {
-            return CallServiceAsync(
+            return CallServiceCoreAsync(
                 (requestHeader, requestHandle),
                 static (session, a, ct) => session.CancelAsync(
                     a.requestHeader, a.requestHandle, ct),
@@ -567,26 +567,20 @@ namespace Opc.Ua.Client
             Func<Session, TArgs, CancellationToken, ValueTask<TResponse>> call,
             CancellationToken ct)
         {
-            // The borrowed client enters the reader for each wire send, never while
-            // waiting for discovery. Lifecycle calls cannot run on a borrowed client.
-            if (m_lazyComplexTypes != null &&
-                typeof(TResponse) != typeof(CreateSessionResponse) &&
-                typeof(TResponse) != typeof(ActivateSessionResponse) &&
-                typeof(TResponse) != typeof(CloseSessionResponse))
-            {
-                return CallBoundAsync(args, call, ct);
-            }
-            return CallServiceCoreAsync(args, call, ct);
+            return m_lazyComplexTypes == null
+                ? CallServiceCoreAsync(args, call, ct)
+                : CallBoundServiceAsync(args, call, ct);
         }
 
-        private async ValueTask<TResponse> CallBoundAsync<TArgs, TResponse>(
+        // Enter the reader for each wire send, never while waiting for discovery.
+        private async ValueTask<TResponse> CallBoundServiceAsync<TArgs, TResponse>(
             TArgs args,
             Func<Session, TArgs, CancellationToken, ValueTask<TResponse>> call,
             CancellationToken ct)
         {
             Session client = await CallServiceCoreAsync(
                 this,
-                static (session, owner, _) => new ValueTask<Session>(session.GetApplicationClient(owner)),
+                static (session, managed, _) => new ValueTask<Session>(session.GetApplicationClient(managed)),
                 ct).ConfigureAwait(false);
             return await call(client, args, ct).ConfigureAwait(false);
         }

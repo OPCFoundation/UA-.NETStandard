@@ -605,8 +605,8 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                 {
                     var monitoredItemIds = new ArrayOf<uint>(itemsToDelete
                         .Select(m => m.ServerId).ToArray());
-                    DeleteMonitoredItemsResponse response = await m_context.MonitoredItemServiceSet.DeleteMonitoredItemsAsync(null, m_context.Id,
-                        monitoredItemIds, ct).ConfigureAwait(false);
+                    DeleteMonitoredItemsResponse response = await DeleteItemsAsync(monitoredItemIds, ct)
+                        .ConfigureAwait(false);
                     ClientBase.ValidateResponse(response.Results, monitoredItemIds);
                     ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos,
                         monitoredItemIds);
@@ -648,8 +648,8 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
             if (deletes.Count > 0)
             {
                 var monitoredItemIds = new ArrayOf<uint>(deletes.Select(c => c.Item.ServerId).ToArray());
-                DeleteMonitoredItemsResponse response = await m_context.MonitoredItemServiceSet.DeleteMonitoredItemsAsync(null, m_context.Id,
-                    monitoredItemIds, ct).ConfigureAwait(false);
+                DeleteMonitoredItemsResponse response = await DeleteItemsAsync(monitoredItemIds, ct)
+                    .ConfigureAwait(false);
                 ClientBase.ValidateResponse(response.Results, monitoredItemIds);
                 ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, monitoredItemIds);
                 for (int index = 0; index < response.Results.Count; index++)
@@ -705,8 +705,10 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                 var requests = new ArrayOf<uint>(monitoredItems.Select(c => c.Item.ServerId).ToArray());
                 if (requests.Count > 0)
                 {
-                    SetMonitoringModeResponse response = await m_context.MonitoredItemServiceSet.SetMonitoringModeAsync(null, m_context.Id,
-                        mode.Key, requests, ct).ConfigureAwait(false);
+                    (SetMonitoringModeResponse response, ComplexTypeDeliveryException? error) =
+                        await SubscriptionServiceDelivery.ReceiveAsync(() =>
+                            m_context.MonitoredItemServiceSet.SetMonitoringModeAsync(
+                                null, m_context.Id, mode.Key, requests, ct)).ConfigureAwait(false);
                     ClientBase.ValidateResponse(response.Results, requests);
                     ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, requests);
                     // update results.
@@ -719,6 +721,10 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                         {
                             m_valueRefresh.ResetValue(monitoredItems[index].Item);
                         }
+                    }
+                    if (error != null)
+                    {
+                        m_context.ReportServiceDeliveryFailure(error);
                     }
                 }
             }
@@ -1060,12 +1066,8 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
             // Ensure all items on the server that are not in the subscription are deleted
             try
             {
-                DeleteMonitoredItemsResponse response =
-                    await m_context.MonitoredItemServiceSet.DeleteMonitoredItemsAsync(
-                        null,
-                        m_context.Id,
-                        itemsToDelete,
-                        ct).ConfigureAwait(false);
+                DeleteMonitoredItemsResponse response = await DeleteItemsAsync(itemsToDelete, ct)
+                    .ConfigureAwait(false);
                 ClientBase.ValidateResponse(response.Results, itemsToDelete);
                 ClientBase.ValidateDiagnosticInfos(
                     response.DiagnosticInfos,
@@ -1093,6 +1095,20 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                     m_context.Id);
                 return false;
             }
+        }
+
+        private async ValueTask<DeleteMonitoredItemsResponse> DeleteItemsAsync(
+            ArrayOf<uint> monitoredItemIds,
+            CancellationToken ct)
+        {
+            (DeleteMonitoredItemsResponse response, ComplexTypeDeliveryException? error) =
+                await MonitoredItemDelivery.DeleteAsync(m_context.MonitoredItemServiceSet, m_context.Id,
+                    monitoredItemIds, ct).ConfigureAwait(false);
+            if (error != null)
+            {
+                m_context.ReportServiceDeliveryFailure(error);
+            }
+            return response;
         }
 
         private record struct MonitoredItemsHandles(bool Success,
@@ -1792,15 +1808,15 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                             removeIds[i] = removeList[i].ServerId;
                         }
 
-                        SetTriggeringResponse response = await m_context
-                            .MonitoredItemServiceSet
-                            .SetTriggeringAsync(
-                                null,
-                                m_context.Id,
-                                trig.ServerId,
-                                addIds.ToArrayOf(),
-                                removeIds.ToArrayOf(),
-                                ct).ConfigureAwait(false);
+                        (SetTriggeringResponse response, ComplexTypeDeliveryException? error) =
+                            await SubscriptionServiceDelivery.ReceiveAsync(() =>
+                                m_context.MonitoredItemServiceSet.SetTriggeringAsync(
+                                    null, m_context.Id, trig.ServerId, addIds.ToArrayOf(), removeIds.ToArrayOf(), ct))
+                                .ConfigureAwait(false);
+                        if (error != null)
+                        {
+                            m_context.ReportServiceDeliveryFailure(error);
+                        }
                         anyApplied = true;
 
                         if (response.ResponseHeader != null)

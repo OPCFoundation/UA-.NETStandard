@@ -9,7 +9,7 @@ using Microsoft.Extensions.Logging;
 namespace Opc.Ua.Client
 {
     /// <summary>
-    /// Owns per-generation type discovery and routes generated service requests.
+    /// Owns per-generation type discovery and installs the optional delivery adapter.
     /// </summary>
     public partial class Session
     {
@@ -30,8 +30,11 @@ namespace Opc.Ua.Client
         /// <summary>
         /// Whether the engine must complete local conversion before exposing any of the message.
         /// </summary>
-        internal bool RequiresMaterializedNotifications =>
-            m_lazyOptions?.Delivery == ComplexTypeDelivery.Materialized;
+        internal bool RequiresMaterializedNotifications { get; private set; }
+
+        // Ordered dispatch, rather than the public service entry point, owns notification conversion.
+        private ISessionClientMethods NotificationReceiver =>
+            m_serviceAdapter == null ? this : GetBatchClient(GetComplexTypes());
 
         /// <summary>
         /// Attaches immutable configuration to a newly created session.
@@ -46,20 +49,17 @@ namespace Opc.Ua.Client
             {
                 return;
             }
-            options.Validate();
+            options.ValidateChannel(TransportChannel);
             if (m_lazyOptions != null)
             {
                 throw new InvalidOperationException("The session already has a different complex type policy.");
             }
-            if (TransportChannel is not IResponsePolicyChannel)
-            {
-                throw new ServiceResultException(StatusCodes.BadNotSupported,
-                    "The session transport does not support per-request application value delivery.");
-            }
             m_lazyOptions = options;
+            RequiresMaterializedNotifications = options.Delivery == ComplexTypeDelivery.Materialized;
             RequiresExplicitResolution = options.Delivery == ComplexTypeDelivery.Explicit;
-            ServiceDispatch = SendComplexServiceAsync;
-            BindingDispatch = SendBoundComplexServiceAsync;
+            var adapter = new ComplexTypeServiceAdapter(this, m_timeProvider);
+            m_serviceAdapter = adapter;
+            BindingDispatch = adapter.SendBoundAsync;
         }
 
         /// <summary>
@@ -90,8 +90,57 @@ namespace Opc.Ua.Client
                 {
                     RetireApplicationClient();
                 }
+
                 m_applicationClient ??= CreateRequestContext(owner);
-                return (Session)m_applicationClient.Session;
+                var client = (Session)m_applicationClient.Session;
+                client.CopyOperationLimitsFrom(this);
+                client.ActivityTraceFlags = ActivityTraceFlags;
+                client.ReturnDiagnostics = ReturnDiagnostics;
+                client.DefaultTimeoutHint = DefaultTimeoutHint;
+                client.OperationTimeout = OperationTimeout;
+                return client;
+            }
+        }
+
+        /// <summary>
+        /// Pins all wire calls in a logical operation to the generation that prepared it.
+        /// Borrowed clients still dispatch through their own checked transport.
+        /// </summary>
+        internal SessionClientBatched GetBatchClient(ComplexTypeCoordinator coordinator)
+        {
+            lock (m_requestContextIdentity)
+            {
+                if (m_disposeAsyncCalled || !coordinator.IsCurrent ||
+                    !ReferenceEquals(m_borrowedTypes ?? m_complexTypes?.Origin, coordinator.Origin))
+                {
+                    throw new ServiceResultException(StatusCodes.BadInvalidState);
+                }
+                return m_batchClient ??= new BatchClient(this, coordinator.Origin);
+            }
+        }
+
+        /// <summary>
+        /// Starts the send under the same identity guard that retires the generation.
+        /// A borrowed transport checks again after it enters its owner's managed service gate.
+        /// </summary>
+        internal ValueTask<IServiceResponse> SendForGenerationAsync(
+            ITransportChannel channel,
+            IServiceRequest request,
+            ComplexValueOrigin origin,
+            CancellationToken ct)
+        {
+            if (m_borrowedTypes != null)
+            {
+                return ResponsePolicyChannel.SendAsync(channel, request, origin, ct);
+            }
+            lock (m_requestContextIdentity)
+            {
+                if (m_complexTypes == null || !ReferenceEquals(m_complexTypes.Origin, origin) ||
+                    !m_complexTypes.IsCurrent)
+                {
+                    throw new ServiceResultException(StatusCodes.BadInvalidState);
+                }
+                return ResponsePolicyChannel.SendAsync(channel, request, origin, ct);
             }
         }
 
@@ -100,12 +149,14 @@ namespace Opc.Ua.Client
         /// </summary>
         internal void RetireComplexTypes()
         {
-            if (m_lazyOptions == null || m_borrowedTypes != null)
+            if (m_lazyOptions == null)
             {
                 return;
             }
             lock (m_requestContextIdentity)
             {
+                m_batchClient?.Dispose();
+                m_batchClient = null;
                 RetireApplicationClient();
                 if (m_complexTypes != null)
                 {
@@ -138,9 +189,7 @@ namespace Opc.Ua.Client
         internal ValueTask<PublishResponse> ReceivePublishAsync(
             RequestHeader? requestHeader, ArrayOf<SubscriptionAcknowledgement> acks, CancellationToken ct)
         {
-            return m_lazyOptions == null
-                ? PublishAsync(requestHeader, acks, ct)
-                : base.PublishAsync(requestHeader, acks, ct);
+            return NotificationReceiver.PublishAsync(requestHeader, acks, ct);
         }
 
         /// <summary>
@@ -149,9 +198,7 @@ namespace Opc.Ua.Client
         internal ValueTask<RepublishResponse> ReceiveRepublishAsync(
             RequestHeader? requestHeader, uint subscriptionId, uint sequenceNumber, CancellationToken ct)
         {
-            return m_lazyOptions == null
-                ? RepublishAsync(requestHeader, subscriptionId, sequenceNumber, ct)
-                : base.RepublishAsync(requestHeader, subscriptionId, sequenceNumber, ct);
+            return NotificationReceiver.RepublishAsync(requestHeader, subscriptionId, sequenceNumber, ct);
         }
 
         /// <summary>
@@ -160,14 +207,6 @@ namespace Opc.Ua.Client
         internal ValueTask<NotificationMessage> MaterializeNotificationAsync(
             NotificationMessage message, CancellationToken ct)
         {
-            foreach (ExtensionObject payload in message.NotificationData)
-            {
-                if (payload.Encoding == ExtensionObjectEncoding.None)
-                {
-                    throw new ServiceResultException(StatusCodes.BadDecodingError,
-                        "A notification body could not be retained.");
-                }
-            }
             return GetComplexTypes().DeliverAsync(message, ct);
         }
 
@@ -196,11 +235,14 @@ namespace Opc.Ua.Client
             return m_retiredTypes;
         }
 
-        private ComplexTypeCoordinator GetComplexTypes()
+        /// <summary>
+        /// Returns the coordinator for the current generation, never a retired worker.
+        /// </summary>
+        internal ComplexTypeCoordinator GetComplexTypes()
         {
             lock (m_requestContextIdentity)
             {
-                if (m_disposeAsyncCalled || m_lazyOptions == null)
+                if (m_disposeAsyncCalled)
                 {
                     throw new ServiceResultException(StatusCodes.BadInvalidState);
                 }
@@ -212,48 +254,66 @@ namespace Opc.Ua.Client
                 {
                     RetireComplexTypes();
                 }
-                return m_complexTypes ??= new ComplexTypeCoordinator(this, m_lazyOptions, m_timeProvider);
+                return m_complexTypes ??= new ComplexTypeCoordinator(
+                    this,
+                    m_lazyOptions ?? throw new ServiceResultException(StatusCodes.BadInvalidState),
+                    m_timeProvider);
             }
         }
 
-        private ValueTask<IServiceResponse> SendComplexServiceAsync(
-            ITransportChannel channel, IServiceRequest request, CancellationToken ct)
+        /// <summary>
+        /// Reuses the normal operation-limit splitting and generated service methods, without
+        /// re-entering delivery for each batch. The session owns the channel and request accounting.
+        /// </summary>
+        private sealed class BatchClient : SessionClientBatched
         {
-            if (request is CreateSessionRequest or ActivateSessionRequest or CloseSessionRequest or
-                HistoryReadRequest { ReleaseContinuationPoints: true } or
-                QueryNextRequest { ReleaseContinuationPoint: true } or
-                BrowseNextRequest { ReleaseContinuationPoints: true })
+            internal BatchClient(Session owner, ComplexValueOrigin origin)
+                : base(owner.TransportChannel, owner.m_telemetry, owner)
             {
-                return channel.SendRequestAsync(request, ct);
+                m_owner = owner;
+                m_origin = origin;
+                ServiceDispatch = SendBatchAsync;
             }
-            if (request is ReadRequest or WriteRequest or HistoryReadRequest or HistoryUpdateRequest or
-                CallRequest or AddNodesRequest or CreateMonitoredItemsRequest or ModifyMonitoredItemsRequest or
-                PublishRequest or RepublishRequest)
+
+            protected override void UpdateRequestHeader(IServiceRequest request, bool useDefaults, string serviceName)
             {
-                return ResponsePolicyChannel.SendAsync(channel, request, GetComplexTypes().ResponseContext, ct);
+                m_origin.GetOwner();
+                m_owner.UpdateRequestHeader(request, useDefaults, serviceName);
             }
-            return SendBoundComplexServiceAsync(channel, request, ct);
+
+            protected override void RequestCompleted(
+                IServiceRequest request,
+                IServiceResponse response,
+                string serviceName)
+            {
+                m_owner.RequestCompleted(request, response, serviceName);
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (!Disposed)
+                {
+                    ReleaseChannel();
+                    DisposeClientResources();
+                }
+                base.Dispose(disposing);
+            }
+
+            private ValueTask<IServiceResponse> SendBatchAsync(
+                ITransportChannel channel,
+                IServiceRequest request,
+                CancellationToken ct)
+            {
+                return m_owner.SendForGenerationAsync(channel, request, m_origin, ct);
+            }
+
+            private readonly Session m_owner;
+            private readonly ComplexValueOrigin m_origin;
         }
 
-        private async ValueTask<IServiceResponse> SendBoundComplexServiceAsync(
-            ITransportChannel channel, IServiceRequest request, CancellationToken ct)
-        {
-            ComplexTypeCoordinator coordinator = GetComplexTypes();
-            IServiceRequest prepared = await coordinator.PrepareAsync(request, ct).ConfigureAwait(false);
-            if (prepared is CreateMonitoredItemsRequest create)
-            {
-                coordinator.Prefetch(create.ItemsToCreate);
-            }
-            IServiceResponse response = await ResponsePolicyChannel.SendAsync(
-                channel, prepared, coordinator.ResponseContext, ct).ConfigureAwait(false);
-            if (response == null || StatusCode.IsBad(response.ResponseHeader.ServiceResult))
-            {
-                return response!;
-            }
-            return await CompleteDeliveryAsync(coordinator, request, response, ct).ConfigureAwait(false);
-        }
-
+        private ISessionClientMethods? m_serviceAdapter;
         private ManagedSession? m_complexTypeOwner;
+        private BatchClient? m_batchClient;
         private LazyComplexTypeOptions? m_lazyOptions;
         private ComplexValueOrigin? m_borrowedTypes;
         private ComplexTypeCoordinator? m_complexTypes;

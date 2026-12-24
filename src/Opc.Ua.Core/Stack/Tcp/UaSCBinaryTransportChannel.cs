@@ -347,7 +347,7 @@ namespace Opc.Ua.Bindings
                 }
                 // Submission and validation share the owner's replacement gate.
                 // Completion is awaited outside it so reconnect/disposal can drain.
-                pending = captured.SendRequestAsync(request, OperationTimeout, dispatch.ResponseContext, ct);
+                pending = captured.SendRequestAsync(request, OperationTimeout, dispatch.ResponseContextFactory, ct);
             }
             finally
             {
@@ -383,15 +383,15 @@ namespace Opc.Ua.Bindings
         /// <inheritdoc/>
         ValueTask<IServiceResponse> IResponsePolicyChannel.SendRequestAsync(
             IServiceRequest request,
-            Func<IServiceMessageContext, IServiceMessageContext> responseContext,
+            IResponseContextFactory responseContextFactory,
             CancellationToken ct)
         {
-            return SendRequestCoreAsync(request, responseContext, ct);
+            return SendRequestCoreAsync(request, responseContextFactory, ct);
         }
 
         private ValueTask<IServiceResponse> SendRequestCoreAsync(
             IServiceRequest request,
-            Func<IServiceMessageContext, IServiceMessageContext>? responseContext,
+            IResponseContextFactory? responseContextFactory,
             CancellationToken ct)
         {
             // A UA-TCP server retry-after hint arrives on an Error message that faults the
@@ -401,9 +401,9 @@ namespace Opc.Ua.Bindings
             UaSCUaBinaryClientChannel? channel = m_channel;
             if (channel != null)
             {
-                return channel.SendRequestAsync(request, OperationTimeout, responseContext, ct);
+                return channel.SendRequestAsync(request, OperationTimeout, responseContextFactory, ct);
             }
-            return SendRequestInternalAsync(request, responseContext, ct);
+            return SendRequestInternalAsync(request, responseContextFactory, ct);
         }
 
         /// <summary>
@@ -414,7 +414,7 @@ namespace Opc.Ua.Bindings
         /// <exception cref="ServiceResultException"></exception>
         private async ValueTask<IServiceResponse> SendRequestInternalAsync(
             IServiceRequest request,
-            Func<IServiceMessageContext, IServiceMessageContext>? responseContext,
+            IResponseContextFactory? responseContextFactory,
             CancellationToken ct)
         {
             if (m_disposed)
@@ -441,7 +441,7 @@ namespace Opc.Ua.Bindings
             return await channel.SendRequestAsync(
                 request,
                 OperationTimeout,
-                responseContext,
+                responseContextFactory,
                 ct).ConfigureAwait(false);
         }
 

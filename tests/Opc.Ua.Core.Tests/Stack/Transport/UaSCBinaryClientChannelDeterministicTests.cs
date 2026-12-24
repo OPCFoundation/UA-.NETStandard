@@ -885,14 +885,9 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             channel.OpenForAbortTest(transport, chunkLimit: false);
             channel.ResetResponseLimitsForTest();
             using var cancellation = new CancellationTokenSource();
-            int retiredDecodes = 0;
+            var retiredFactory = new TestResponseContextFactory();
             Task<IServiceResponse> retired = channel.SendRequestAsync(
-                new ReadRequest(), 30000,
-                context =>
-                {
-                    Interlocked.Increment(ref retiredDecodes);
-                    return context;
-                }, cancellation.Token).AsTask();
+                new ReadRequest(), 30000, retiredFactory, cancellation.Token).AsTask();
             await transport.FirstSendTask.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             uint retiredId = BitConverter.ToUInt32(transport.LastSent, 20);
             cancellation.Cancel();
@@ -902,10 +897,9 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                     .With.Property(nameof(ServiceResultException.StatusCode))
                     .EqualTo(StatusCodes.BadRequestInterrupted));
 
+            var limitedFactory = new TestResponseContextFactory(maxArrayLength: 1);
             Task<IServiceResponse> limited = channel.SendRequestAsync(
-                new ReadRequest(), 30000,
-                static context => new ServiceMessageContext(context, context.Telemetry) { MaxArrayLength = 1 },
-                CancellationToken.None).AsTask();
+                new ReadRequest(), 30000, limitedFactory, CancellationToken.None).AsTask();
             Task<IServiceResponse> ordinary = channel.SendRequestAsync(new ReadRequest(), 30000, CancellationToken.None)
                 .AsTask();
             byte[] body = BinaryEncoder.EncodeMessage(
@@ -916,7 +910,8 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             var normal = (ReadResponse)await ordinary.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             Assert.That(normal.Results[1].WrappedValue, Is.EqualTo(new Variant(22)));
             Assert.That(limited.IsCompleted, Is.False);
-            Assert.That(retiredDecodes, Is.Zero);
+            Assert.That(retiredFactory.CreateCount, Is.Zero);
+            Assert.That(limitedFactory.CreateCount, Is.Zero);
 
             uint sequence = 3;
             if (split)
@@ -933,6 +928,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 Throws.TypeOf<ServiceResultException>()
                     .With.Property(nameof(ServiceResultException.StatusCode))
                     .EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+            Assert.That(limitedFactory.CreateCount, Is.EqualTo(1));
         }
 
         /// <summary>

@@ -756,7 +756,7 @@ namespace Opc.Ua
             m_inputLength = 0;
             ReturnStraddleBuffer();
             // A thread must not hold a request's origin after returning its decoder.
-            if (Context is ServiceMessageContext { RetainedBodyPolicy: not null })
+            if (Context is ServiceMessageContext { ExtensionObjectCapturePolicy: not null })
             {
                 Context = null!;
             }
@@ -1509,9 +1509,8 @@ namespace Opc.Ua
                     encoding);
             }
 
-            IRetainedBodyPolicy? policy = RetainedExtensionObjectBody.SelectPolicy(
-                this, extension.TypeId, fieldName, inVariant, typed);
-            if (policy != null)
+            if (ExtensionObjectCaptureBase.TrySelectPolicy(
+                this, extension.TypeId, fieldName, inVariant, typed, out IExtensionObjectCapturePolicy? policy))
             {
                 CheckNestingLevel(m_nestingLevel);
                 if (encoding == (byte)ExtensionObjectEncoding.Binary)
@@ -1523,20 +1522,18 @@ namespace Opc.Ua
                             StatusCodes.BadDecodingError,
                             "Cannot retain a binary ExtensionObject without a known length.");
                     }
-                    extension = new ExtensionObject(extension.TypeId, bytes);
+                    return ExtensionObject.FromCapture(new BinaryEncoder.ExtensionObjectCapture(
+                        extension.TypeId, bytes, policy, this, m_nestingLevel,
+                        m_namespaceMappings, m_serverMappings, ShareEncodeableCount()));
                 }
-                else
+
+                XmlElement xml = ReadXmlElement(null);
+                if (xml.IsEmpty)
                 {
-                    XmlElement xml = ReadXmlElement(null);
-                    if (xml.IsEmpty)
-                    {
-                        throw new ServiceResultException(StatusCodes.BadDecodingError, "Missing XML body.");
-                    }
-                    extension = new ExtensionObject(extension.TypeId, xml);
+                    throw new ServiceResultException(StatusCodes.BadDecodingError, "Missing XML body.");
                 }
-                return ExtensionObject.FromRetainedBody(new RetainedExtensionObjectBody(
-                    extension, policy, this, m_nestingLevel, m_namespaceMappings, m_serverMappings,
-                    ShareEncodeableCount()));
+                return ExtensionObject.FromCapture(new XmlDecoder.ExtensionObjectCapture(
+                    extension.TypeId, xml, policy, this, m_nestingLevel, m_namespaceMappings, m_serverMappings));
             }
 
             // check for known type.

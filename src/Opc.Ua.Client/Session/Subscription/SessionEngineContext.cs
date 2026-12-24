@@ -24,7 +24,9 @@ namespace Opc.Ua.Client
         /// Adapter that implements <see cref="ISubscriptionEngineContext"/>
         /// by delegating to the owning <see cref="Session"/> instance.
         /// </summary>
-        private sealed class SessionEngineContext : ISubscriptionEngineContext,
+        private sealed partial class SessionEngineContext :
+            ISubscriptionEngineContext,
+            ISubscriptionServiceSetClientMethods,
             IAcknowledgementPolicyCapability,
             INotificationDelivery,
             ISessionTakeoverContext
@@ -115,7 +117,7 @@ namespace Opc.Ua.Client
 
             /// <inheritdoc/>
             public ISubscriptionServiceSetClientMethods SubscriptionServiceSet
-                => m_session;
+                => m_session.m_serviceAdapter == null ? m_session : this;
 
             /// <inheritdoc/>
             public IMonitoredItemServiceSetClientMethods MonitoredItemServiceSet
@@ -156,7 +158,7 @@ namespace Opc.Ua.Client
 
             /// <inheritdoc/>
             public ValueTask<PublishResponse> PublishAsync(
-                RequestHeader requestHeader,
+                RequestHeader? requestHeader,
                 ArrayOf<SubscriptionAcknowledgement>
                     acknowledgements,
                 CancellationToken ct = default)
@@ -169,31 +171,13 @@ namespace Opc.Ua.Client
             }
 
             /// <inheritdoc/>
-            public ValueTask<TransferSubscriptionsResponse>
-                TransferSubscriptionsAsync(
-                    RequestHeader? requestHeader,
-                    ArrayOf<uint> subscriptionIds,
-                    bool sendInitialValues,
-                    CancellationToken ct = default)
+            ValueTask<RepublishResponse> ISubscriptionServiceSetClientMethods.RepublishAsync(
+                RequestHeader? requestHeader,
+                uint subscriptionId,
+                uint retransmitSequenceNumber,
+                CancellationToken ct)
             {
-                return m_session.TransferSubscriptionsAsync(
-                    requestHeader,
-                    subscriptionIds,
-                    sendInitialValues,
-                    ct);
-            }
-
-            /// <inheritdoc/>
-            public ValueTask<DeleteSubscriptionsResponse>
-                DeleteSubscriptionsAsync(
-                    RequestHeader? requestHeader,
-                    ArrayOf<uint> subscriptionIds,
-                    CancellationToken ct = default)
-            {
-                return m_session.DeleteSubscriptionsAsync(
-                    requestHeader,
-                    subscriptionIds,
-                    ct);
+                return m_session.ReceiveRepublishAsync(requestHeader, subscriptionId, retransmitSequenceNumber, ct);
             }
 
             /// <inheritdoc/>

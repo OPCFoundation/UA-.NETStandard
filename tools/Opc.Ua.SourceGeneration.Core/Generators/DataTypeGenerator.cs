@@ -97,6 +97,8 @@ namespace Opc.Ua.SourceGeneration
             context.Template.AddReplacement(Tokens.AccessModifier, "public");
             context.Template.AddReplacement(Tokens.NodeClass, type.IsValueType ? "struct" : "class");
             context.Template.AddReplacement(Tokens.ClassName, type.SymbolicName.Name);
+            context.Template.AddReplacement(Tokens.AccessorSymbol, type.IsValueType ? "private" : "protected");
+            context.Template.AddReplacement(Tokens.BaseClassName, string.Empty);
 
             // A referenced model may predate the visitor contract. Use its public
             // properties rather than assuming it has a particular generated method.
@@ -173,7 +175,7 @@ namespace Opc.Ua.SourceGeneration
             bool isMatrix,
             string? condition = null)
         {
-            const string helper = "global::Opc.Ua.ApplicationValueTraversal";
+            const string helper = "global::Opc.Ua.EncodeableTraversal";
             string target = $"this.{member}";
             string expression;
             if (isArray || isMatrix)

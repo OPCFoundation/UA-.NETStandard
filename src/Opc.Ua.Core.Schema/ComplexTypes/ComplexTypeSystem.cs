@@ -476,9 +476,22 @@ namespace Opc.Ua
         /// Bounds the number of distinct cold nodes across all dependency frontiers, including aliases.
         /// No subtype sweep or dictionary fallback is permitted on this path.
         /// </summary>
-        internal async Task LoadExactTypesAsync(
+        internal Task LoadExactTypesAsync(
             ArrayOf<ExpandedNodeId> dataTypeIds,
             int maxTypesPerLoad,
+            CancellationToken ct)
+        {
+            return LoadOnDemandAsync(dataTypeIds, maxTypesPerLoad, allowDictionaryFallback: false, ct);
+        }
+
+        /// <summary>
+        /// Tries the requested definitions first. A demand load can also stage the server's
+        /// dictionaries when a required type has no DataTypeDefinition.
+        /// </summary>
+        internal async Task LoadOnDemandAsync(
+            ArrayOf<ExpandedNodeId> dataTypeIds,
+            int maxTypesPerLoad,
+            bool allowDictionaryFallback,
             CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
@@ -498,7 +511,7 @@ namespace Opc.Ua
                 throw new ServiceResultException(StatusCodes.BadNotSupported, "DataTypeDefinition is disabled.");
             }
 
-            using var load = new TypeLoad(m_complexTypeResolver, exact: true);
+            using var load = new TypeLoad(m_complexTypeResolver, maxTypesPerLoad);
             var enums = new List<INode>();
             var structures = new List<INode>();
             for (int depth = 0; pending.Count > 0; depth++)
@@ -570,6 +583,14 @@ namespace Opc.Ua
             await load.PrefetchEncodingsAsync(structures, ct).ConfigureAwait(false);
             _ = await LoadBaseEnumDataTypesAsync(enums, ct).ConfigureAwait(false);
             _ = await LoadBaseStructureDataTypesAsync(load, structures, ct).ConfigureAwait(false);
+            if (allowDictionaryFallback && !DisableDataTypeDictionary &&
+                (enums.Exists(NeedsDictionary) || structures.Exists(NeedsDictionary)))
+            {
+                ct.ThrowIfCancellationRequested();
+                _ = await LoadDictionaryDataTypesAsync(load, null, null, ct).ConfigureAwait(false);
+                // A modern parent can depend on a dictionary-only field type.
+                _ = await LoadBaseStructureDataTypesAsync(load, structures, ct).ConfigureAwait(false);
+            }
             foreach (INode node in enums.Concat(structures))
             {
                 if (GetSystemType(node.NodeId) == null)
@@ -583,6 +604,12 @@ namespace Opc.Ua
                 throw new UnstableTypeDiscoveryException();
             }
             m_complexTypeResolver.FactoryBuilder.Commit();
+
+            bool NeedsDictionary(INode node)
+            {
+                return node is DataTypeNode { DataTypeDefinition.IsNull: true } &&
+                    GetSystemType(node.NodeId) == null;
+            }
 
             void Include(NodeId id, bool inline)
             {
@@ -635,6 +662,12 @@ namespace Opc.Ua
             if (typeSystem.Count == 0)
             {
                 return true;
+            }
+            if (load.MaxTypesPerLoad is int limit &&
+                typeSystem.Values.Sum(d => (long)(d.TypeDictionary?.Items?.Length ?? 0)) > limit)
+            {
+                throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,
+                    "The legacy data type dictionaries exceed the type discovery limit.");
             }
 
             // A dictionary can reference structures outside the requested type or namespace.
@@ -2103,16 +2136,18 @@ namespace Opc.Ua
         /// </summary>
         private sealed class TypeLoad : IDisposable
         {
-            public TypeLoad(IComplexTypeResolver resolver, bool exact = false)
+            public TypeLoad(IComplexTypeResolver resolver, int? maxTypesPerLoad = null)
             {
                 m_resolver = resolver;
                 m_scope = (resolver as IComplexTypeLoadScopeProvider)?.BeginLoad();
                 InitialGeneration = Generation;
                 m_generation = InitialGeneration;
-                Exact = exact;
+                MaxTypesPerLoad = maxTypesPerLoad;
             }
 
-            public bool Exact { get; }
+            public int? MaxTypesPerLoad { get; }
+
+            public bool Exact => MaxTypesPerLoad.HasValue;
 
             public long InitialGeneration { get; }
 

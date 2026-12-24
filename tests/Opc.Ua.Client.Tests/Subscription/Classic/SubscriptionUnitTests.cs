@@ -241,12 +241,44 @@ namespace Opc.Ua.Client.Tests
             Assert.That(rental.TryGetValue(out EventNotificationList? _), Is.False);
         }
 
+        [Test]
+        public async Task ClassicCreationPreservesIdWhenResponseHeaderCannotBeDeliveredAsync()
+        {
+            var response = new CreateSubscriptionResponse
+            {
+                SubscriptionId = 64,
+                RevisedPublishingInterval = 1000,
+                RevisedLifetimeCount = 30,
+                RevisedMaxKeepAliveCount = 10
+            };
+            var failure = new ComplexTypeDeliveryException(
+                response,
+                ["ResponseHeader.AdditionalHeader"],
+                new ServiceResultException(StatusCodes.BadDecodingError));
+            ISession session = BuildSessionMock(setup: mock => mock.Setup(service => service.CreateSubscriptionAsync(
+                It.IsAny<RequestHeader>(), It.IsAny<double>(), It.IsAny<uint>(), It.IsAny<uint>(),
+                It.IsAny<uint>(), false, It.IsAny<byte>(), It.IsAny<CancellationToken>())).Throws(failure));
+            using var subscription = new Subscription(
+                NUnitTelemetryContext.Create(), new() { PublishingEnabled = true })
+            {
+                Session = session
+            };
+            ComplexTypeDeliveryException? thrown = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                async () => await subscription.CreateAsync().ConfigureAwait(false)).ConfigureAwait(false);
+            Assert.That(thrown, Is.SameAs(failure));
+            Assert.That(subscription.Id, Is.EqualTo(64));
+            Assert.That(subscription.CurrentPublishingEnabled, Is.False);
+        }
+
         /// <summary>
         /// A failed local filter conversion does not undo or repeat a completed create.
         /// </summary>
-        [Test]
+        [TestCase(false)]
+        [TestCase(true)]
         [CancelAfter(10_000)]
-        public async Task FilterDeliveryFailurePreservesClassicServerIdWithoutRetryAsync(CancellationToken ct)
+        public async Task FilterDeliveryFailurePreservesClassicServerIdWithoutRetryAsync(
+            bool initialCreate,
+            CancellationToken ct)
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             var received = new CreateMonitoredItemsResponse
@@ -269,18 +301,61 @@ namespace Opc.Ua.Client.Tests
             {
                 Session = session
             };
-            await subscription.CreateAsync(ct).ConfigureAwait(false);
+            if (!initialCreate)
+            {
+                await subscription.CreateAsync(ct).ConfigureAwait(false);
+            }
             var item = new MonitoredItem(telemetry) { StartNodeId = new NodeId(123u, 2) };
             subscription.AddItem(item);
             ComplexTypeDeliveryException thrown = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
-                async () => await subscription.CreateItemsAsync(ct).ConfigureAwait(false));
+                async () =>
+                {
+                    if (initialCreate)
+                    {
+                        await subscription.CreateAsync(ct).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await subscription.CreateItemsAsync(ct).ConfigureAwait(false);
+                    }
+                });
             Assert.That(thrown.Response, Is.SameAs(received));
+            Assert.That(subscription.Created, Is.True);
+            Assert.That(subscription.CurrentPublishingEnabled, Is.True);
+            Mock.Get(session).Verify(service => service.DeleteSubscriptionsAsync(
+                It.IsAny<RequestHeader>(), It.IsAny<ArrayOf<uint>>(), It.IsAny<CancellationToken>()), Times.Never);
             Assert.That(item.Status.Id, Is.EqualTo(41));
             Assert.That(item.Status.QueueSize, Is.EqualTo(12));
             Assert.That(item.Status.FilterResultError, Is.SameAs(thrown));
             Assert.That(item.Status.RawFilterResult.IsNull, Is.True);
             Assert.That(received.Results[0].FilterResult.IsNull, Is.False);
             Assert.That((await subscription.CreateItemsAsync(ct).ConfigureAwait(false)).Count, Is.Zero);
+        }
+
+        [Test]
+        public async Task ClassicDeletePreservesResultBeforeReportingHeaderFailureAsync()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var failure = new ComplexTypeDeliveryException(
+                new DeleteMonitoredItemsResponse { Results = [StatusCodes.Good] },
+                ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError));
+            ISession session = BuildSessionMock(setup: mock =>
+                mock.Setup(service => service.DeleteMonitoredItemsAsync(
+                    It.IsAny<RequestHeader>(), It.IsAny<uint>(), It.IsAny<ArrayOf<uint>>(),
+                    It.IsAny<CancellationToken>())).Throws(failure));
+            using var subscription = new Subscription(telemetry) { Session = session };
+            await subscription.CreateAsync().ConfigureAwait(false);
+            var item = new MonitoredItem(telemetry) { StartNodeId = new NodeId(123u, 2), ServerId = 41 };
+            subscription.AddItem(item);
+            subscription.RemoveItem(item);
+            ComplexTypeDeliveryException? thrown = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                () => subscription.DeleteItemsAsync()).ConfigureAwait(false);
+            Assert.That(thrown, Is.SameAs(failure));
+            Assert.That(item.Created, Is.False);
+            Assert.That((await subscription.DeleteItemsAsync().ConfigureAwait(false)).Count, Is.Zero);
+            Mock.Get(session).Verify(service => service.DeleteMonitoredItemsAsync(
+                It.IsAny<RequestHeader>(), It.IsAny<uint>(), It.IsAny<ArrayOf<uint>>(),
+                It.IsAny<CancellationToken>()), Times.Once);
         }
 
         private static NotificationMessage[] BuildMessages(int count)

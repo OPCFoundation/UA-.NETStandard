@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Threading.Tasks;
 using NUnit.Framework;
 using Opc.Ua.Tests;
 
@@ -55,6 +56,21 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
                 Throws.InstanceOf<ArgumentException>());
             Assert.That(() => builder.WithLoadComplexTypes().WithLazyComplexTypes(ComplexTypeDelivery.Explicit),
                 Throws.ArgumentException);
+        }
+
+        [Test]
+        public async Task ConflictingFactorySettingsFailBeforeEndpointSelectionAsync()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var factory = new DefaultSessionFactory(telemetry)
+            {
+                LazyComplexTypes = new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit }
+            };
+            var builder = new ManagedSessionBuilder(CreateConfig(telemetry), telemetry)
+                .UseSessionFactory(factory)
+                .WithLazyComplexTypes(ComplexTypeDelivery.Materialized);
+            await Assert.ThatAsync(() => builder.ConnectAsync(), Throws.ArgumentException
+                .With.Message.Contains("different lazy complex type settings")).ConfigureAwait(false);
         }
 
         [Test]

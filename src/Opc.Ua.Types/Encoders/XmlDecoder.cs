@@ -1210,9 +1210,8 @@ namespace Opc.Ua
             }
 
             // read the body.
-            IRetainedBodyPolicy? policy = RetainedExtensionObjectBody.SelectPolicy(
-                this, absoluteId, containingField ?? fieldName, inVariant, typed);
-            ExtensionObject result = ReadExtensionObjectBody(absoluteId, policy);
+            ExtensionObject result = ReadExtensionObjectBody(
+                absoluteId, containingField ?? fieldName, inVariant, typed);
 
             // read end of body.
             EndField("Body");
@@ -2682,37 +2681,40 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Reads the body extension object from the stream.
+        /// Reads the body of an ExtensionObject from the stream.
         /// </summary>
-        /// <exception cref="ServiceResultException"></exception>
         /// <param name="typeId">The type identifier.</param>
+        /// <returns>The decoded or encoded body and its identifier.</returns>
+        /// <exception cref="ServiceResultException">The body cannot be read under the current policy.</exception>
         public ExtensionObject ReadExtensionObjectBody(ExpandedNodeId typeId)
         {
-            return ReadExtensionObjectBody(typeId,
-                RetainedExtensionObjectBody.SelectPolicy(this, typeId, null, inVariant: false));
+            return ReadExtensionObjectBody(typeId, null, inVariant: false, typed: false);
         }
 
-        private ExtensionObject ReadExtensionObjectBody(ExpandedNodeId typeId, IRetainedBodyPolicy? policy)
+        private ExtensionObject ReadExtensionObjectBody(
+            ExpandedNodeId typeId,
+            string? fieldName,
+            bool inVariant,
+            bool typed)
         {
             m_reader.MoveToContent();
-
-            // check for binary encoded body.
-            if (m_reader.LocalName == "ByteString" && m_reader.NamespaceURI == Namespaces.OpcUaXsd)
+            bool binary = m_reader.LocalName == "ByteString" && m_reader.NamespaceURI == Namespaces.OpcUaXsd;
+            if (ExtensionObjectCaptureBase.TrySelectPolicy(
+                this, typeId, fieldName, inVariant, typed, out IExtensionObjectCapturePolicy? policy))
             {
-                if (Options.RequireCompleteValue && !Options.AllowOpaqueValues)
-                {
-                    throw new ServiceResultException(
-                        StatusCodes.BadNotSupported, "An opaque binary ExtensionObject cannot be namespace-rebased.");
-                }
-                PushNamespace(Namespaces.OpcUaXsd);
-                ByteString bytes = ReadByteString("ByteString");
-                PopNamespace();
-
-                return BindBody(new ExtensionObject(typeId, bytes));
+                return ExtensionObject.FromCapture(binary
+                    ? new BinaryEncoder.ExtensionObjectCapture(
+                        typeId, ReadBinaryBody(), policy, this, m_nestingLevel, m_namespaceMappings, m_serverMappings)
+                    : new ExtensionObjectCapture(
+                        typeId, ReadXmlBody(), policy, this, m_nestingLevel, m_namespaceMappings, m_serverMappings));
+            }
+            if (binary)
+            {
+                return new ExtensionObject(typeId, ReadBinaryBody());
             }
 
             // lookup type.
-            if (policy == null && Context.Factory.TryGetEncodeableType(typeId, out _))
+            if (Context.Factory.TryGetEncodeableType(typeId, out _))
             {
                 // decode known type.
                 PushNamespace(m_reader.NamespaceURI);
@@ -2747,29 +2749,38 @@ namespace Opc.Ua
                 }
             }
 
-            if (Options.RequireCompleteValue && !Options.AllowOpaqueValues)
+            return new ExtensionObject(typeId, ReadXmlBody());
+
+            ByteString ReadBinaryBody()
             {
-                throw new ServiceResultException(
-                    StatusCodes.BadNotSupported,
-                    $"No semantic XML codec is registered for ExtensionObject '{typeId}'.");
+                if (Options.RequireCompleteValue && !Options.AllowOpaqueValues)
+                {
+                    throw new ServiceResultException(
+                        StatusCodes.BadNotSupported, "An opaque binary ExtensionObject cannot be namespace-rebased.");
+                }
+                PushNamespace(Namespaces.OpcUaXsd);
+                ByteString bytes = ReadByteString("ByteString");
+                PopNamespace();
+                return bytes;
             }
 
-            // an extension object body is structured XML, bounded by the message
-            // and the depth limit, not by MaxStringLength like an XmlElement value.
-            var xmlElement = XmlElement.From(ReadXmlElementContent(null, 0));
-            if (!xmlElement.IsValid)
+            XmlElement ReadXmlBody()
             {
-                throw ServiceResultException.Create(
-                    StatusCodes.BadDecodingError,
-                    "Invalid xml in extension object body: {0}",
-                    xmlElement);
-            }
-            return BindBody(new ExtensionObject(typeId, xmlElement));
+                if (Options.RequireCompleteValue && !Options.AllowOpaqueValues)
+                {
+                    throw new ServiceResultException(
+                        StatusCodes.BadNotSupported,
+                        $"No semantic XML codec is registered for ExtensionObject '{typeId}'.");
+                }
 
-            ExtensionObject BindBody(ExtensionObject raw)
-            {
-                return policy == null ? raw : ExtensionObject.FromRetainedBody(new RetainedExtensionObjectBody(
-                    raw, policy, this, m_nestingLevel, m_namespaceMappings, m_serverMappings, xmlOptions: Options));
+                // Structured XML is bounded by message and depth limits, not MaxStringLength.
+                var xmlElement = XmlElement.From(ReadXmlElementContent(null, 0));
+                if (!xmlElement.IsValid)
+                {
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadDecodingError, "Invalid xml in extension object body: {0}", xmlElement);
+                }
+                return xmlElement;
             }
         }
 
@@ -3647,5 +3658,61 @@ namespace Opc.Ua
         private ushort[]? m_namespaceMappings;
         private ushort[]? m_serverMappings;
         private uint m_nestingLevel;
+
+        /// <summary>
+        /// Retains an XML body from either XML reader or an enclosing binary or JSON decoder.
+        /// </summary>
+        internal sealed class ExtensionObjectCapture : ExtensionObjectCaptureBase
+        {
+            /// <summary>
+            /// Captures immutable XML options without retaining the reader or its document.
+            /// </summary>
+            internal ExtensionObjectCapture(
+                ExpandedNodeId typeId, XmlElement xml, IExtensionObjectCapturePolicy policy,
+                IDecoder? decoder = null, uint nestingLevel = 0,
+                ushort[]? namespaceMappings = null, ushort[]? serverMappings = null)
+                : base(new ExtensionObject(typeId, xml), Encoding.UTF8.GetByteCount(xml.OuterXml ?? string.Empty),
+                    policy, decoder, nestingLevel, namespaceMappings, serverMappings)
+            {
+                m_options = (decoder as XmlDecoder)?.Options ?? XmlDecoderOptions.Default;
+            }
+
+            /// <inheritdoc/>
+            protected override IEncodeable? DecodeBody(IServiceMessageContext context, IEncodeableType activator)
+            {
+                return Raw.TryGetAsXml(out XmlElement xml) ? DecodeXml(Raw.TypeId, xml, context, this) : null;
+            }
+
+            /// <summary>
+            /// Resumes at the XML body's root with the original mappings and enclosing depth.
+            /// </summary>
+            internal static IEncodeable? DecodeXml(
+                ExpandedNodeId typeId, XmlElement xml, IServiceMessageContext context,
+                ExtensionObjectCapture? capture = null)
+            {
+                System.Xml.XmlElement? element = xml.AsXmlElement();
+                if (element == null)
+                {
+                    return null;
+                }
+                using var decoder = new XmlDecoder(element, context, capture?.m_options ?? XmlDecoderOptions.Default);
+                if (capture != null)
+                {
+                    decoder.InheritDecodingState(
+                        capture.NamespaceMappings, capture.ServerMappings, capture.NestingLevel);
+                }
+                decoder.PushNamespace(element.NamespaceURI);
+                try
+                {
+                    return decoder.ReadEncodeable<IEncodeable>(element.LocalName, typeId);
+                }
+                finally
+                {
+                    decoder.PopNamespace();
+                }
+            }
+
+            private readonly XmlDecoderOptions m_options;
+        }
     }
 }

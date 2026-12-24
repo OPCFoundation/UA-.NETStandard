@@ -6,47 +6,60 @@ using System;
 namespace Opc.Ua
 {
     /// <summary>
-    /// Exposes the active application-value fields of an encodeable without reflection.
+    /// An <see cref="IEncodeable"/> that exposes its active value-bearing fields without reflection.
     /// </summary>
     /// <remarks>
-    /// Generated implementations visit only fields present on the wire. When compiling
-    /// generated source against an older Opc.Ua.Types without this contract, define
+    /// Generated implementations visit Variants, DataValues, ExtensionObjects and child encodeables
+    /// present on the wire. Primitive fields, absent optional fields and inactive union arms are skipped.
+    /// When compiling generated source against an older Opc.Ua.Types without this contract, define
     /// <c>OPCUA_OMIT_APPLICATION_VALUE_VISITORS</c> to omit the additional partial declarations.
     /// </remarks>
-    public interface IApplicationValueContainer
+    public interface IVisitableEncodeable : IEncodeable
     {
         /// <summary>
         /// Visits fields in wire order, storing the replacements returned by the visitor.
         /// The visitor controls descent into child encodeables.
         /// </summary>
-        void VisitApplicationValues(IApplicationValueVisitor visitor);
+        /// <param name="visitor">The visitor to apply to each present application field or element.</param>
+        void VisitFields(IEncodeableVisitor visitor);
     }
 
     /// <summary>
-    /// Visits a field or an element of a field in flattened wire order.
+    /// Visits a field or an element exposed by an <see cref="IVisitableEncodeable"/> in flattened wire order.
     /// Field names are the serialized names, not necessarily the CLR property names.
     /// </summary>
-    public interface IApplicationValueVisitor
+    public interface IEncodeableVisitor
     {
         /// <summary>
-        /// Returns the variant to store in this position.
+        /// Visits a Variant, including any nested application values it contains.
         /// </summary>
+        /// <param name="fieldName">The serialized name of the containing field.</param>
+        /// <param name="value">The current Variant at this position.</param>
+        /// <returns>The original Variant or its replacement, preserving the field's rank and dimensions.</returns>
         Variant VisitVariant(string fieldName, Variant value);
 
         /// <summary>
-        /// Returns the data value to store in this position.
+        /// Visits a DataValue and its wrapped Variant.
         /// </summary>
+        /// <param name="fieldName">The serialized name of the containing field.</param>
+        /// <param name="value">The current value, including its status and timestamps.</param>
+        /// <returns>The DataValue to store at this position, including any replacement payload.</returns>
         DataValue VisitDataValue(string fieldName, in DataValue value);
 
         /// <summary>
-        /// Returns the extension object to store in this position.
+        /// Visits an encoded body or a previously decoded structure.
         /// </summary>
+        /// <param name="fieldName">The serialized name of the containing field.</param>
+        /// <param name="value">The ExtensionObject at this position, which can be null or bodyless.</param>
+        /// <returns>The original envelope or the replacement to store in the field or element.</returns>
         ExtensionObject VisitExtensionObject(string fieldName, ExtensionObject value);
 
         /// <summary>
         /// Visits a non-null child. Changes to a boxed structure are written back
         /// when this call returns.
         /// </summary>
+        /// <param name="fieldName">The serialized name of the containing field.</param>
+        /// <param name="value">The child instance whose fields the visitor may inspect or update in place.</param>
         void VisitEncodeable(string fieldName, IEncodeable value);
     }
 
@@ -54,29 +67,31 @@ namespace Opc.Ua
     /// Lets the client track wire positions without formatting a field name for every
     /// primitive element, or allocating replacement arrays during the inspection pass.
     /// </summary>
-    internal interface IApplicationValueInspection
+    internal interface IEncodeableInspection
     {
         /// <summary>
-        /// Gets or sets the current flattened array index, or -1 for a scalar.
+        /// Gets or sets the position of the element being visited in wire order.
         /// </summary>
+        /// <value>The zero-based flattened array or matrix index, or -1 for a scalar.</value>
         int ElementIndex { get; set; }
 
         /// <summary>
-        /// Whether this pass only collects values without replacing them.
+        /// Gets whether traversal should inspect elements without writing replacements.
         /// </summary>
+        /// <value><see langword="true"/> to reuse the original storage; otherwise, apply the visitor's results.</value>
         bool InspectOnly { get; }
     }
 
     /// <summary>
-    /// Typed helpers shared by generated application-value walkers.
+    /// Typed helpers shared by generated implementations of <see cref="IVisitableEncodeable"/>.
     /// </summary>
-    public static class ApplicationValueTraversal
+    public static class EncodeableTraversal
     {
         /// <summary>
         /// Visits a child, retaining the same box for the call and the write-back.
         /// </summary>
         /// <typeparam name="T">The declared encodeable type.</typeparam>
-        public static T VisitEncodeable<T>(IApplicationValueVisitor visitor, string fieldName, T value)
+        public static T VisitEncodeable<T>(IEncodeableVisitor visitor, string fieldName, T value)
             where T : IEncodeable?
         {
             if (visitor is null)
@@ -97,10 +112,10 @@ namespace Opc.Ua
         /// </summary>
         /// <typeparam name="T">The field element type.</typeparam>
         public static ArrayOf<T> VisitArray<T>(
-            IApplicationValueVisitor visitor,
+            IEncodeableVisitor visitor,
             string fieldName,
             ArrayOf<T> values,
-            Func<IApplicationValueVisitor, string, T, T> visit)
+            Func<IEncodeableVisitor, string, T, T> visit)
         {
             T[]? result = VisitElements(visitor, fieldName, values.Span, visit);
             return result is null ? values : new ArrayOf<T>(result);
@@ -111,20 +126,20 @@ namespace Opc.Ua
         /// </summary>
         /// <typeparam name="T">The field element type.</typeparam>
         public static MatrixOf<T> VisitMatrix<T>(
-            IApplicationValueVisitor visitor,
+            IEncodeableVisitor visitor,
             string fieldName,
             MatrixOf<T> values,
-            Func<IApplicationValueVisitor, string, T, T> visit)
+            Func<IEncodeableVisitor, string, T, T> visit)
         {
             T[]? result = VisitElements(visitor, fieldName, values.Span, visit);
             return result is null ? values : new MatrixOf<T>(result, values.Dimensions);
         }
 
         private static T[]? VisitElements<T>(
-            IApplicationValueVisitor visitor,
+            IEncodeableVisitor visitor,
             string fieldName,
             ReadOnlySpan<T> values,
-            Func<IApplicationValueVisitor, string, T, T> visit)
+            Func<IEncodeableVisitor, string, T, T> visit)
         {
             if (visitor is null)
             {
@@ -138,7 +153,7 @@ namespace Opc.Ua
             // Encodeable classes are visited in place. Value equality cannot detect a
             // representation change (e.g. a raw body replaced by its decoded value).
             T[]? result = null;
-            var inspection = visitor as IApplicationValueInspection;
+            var inspection = visitor as IEncodeableInspection;
             for (int i = 0; i < values.Length; i++)
             {
                 if (inspection != null)

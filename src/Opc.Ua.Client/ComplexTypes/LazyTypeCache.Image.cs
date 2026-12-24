@@ -22,24 +22,32 @@ namespace Opc.Ua.Client
             CancellationToken ct)
         {
             EncodeableFactory candidate = initial.Registry.Fork();
-            using var nodes = new NodeCache(new NodeCacheContext(session), m_source.Telemetry);
+            using var nodes = new NodeCache(
+                new NodeCacheContext(session) { CheckDataTypeDefinitionStatus = true }, m_source.Telemetry);
             using var resolver = new NodeCacheResolver(session, nodes, m_source.Telemetry, candidate.Builder);
             ArrayOf<ExpandedNodeId> owners = ids;
             if (encoding != EncodingType.Json)
             {
                 owners = await resolver.ResolveEncodingIdsAsync(ids, allowDataTypeIds: encoding == EncodingType.Xml, ct)
                     .ConfigureAwait(false);
+                ExpandedNodeId[]? resolved = null;
                 for (int i = 0; i < owners.Count; i++)
                 {
                     if (owners[i].IsNull)
                     {
-                        owners = owners.ReplaceItem(ids[i], i);
+                        resolved ??= owners.Span.ToArray();
+                        resolved[i] = ids[i];
                     }
+                }
+                if (resolved != null)
+                {
+                    owners = resolved;
                 }
             }
 
             using var system = new ComplexTypeSystem(resolver, m_options.TypeBuilderFactory(), m_source.Telemetry);
-            await system.LoadExactTypesAsync(owners, m_options.MaxTypesPerLoad, ct).ConfigureAwait(false);
+            await system.LoadOnDemandAsync(owners, m_options.MaxTypesPerLoad,
+                allowDictionaryFallback: !speculative, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
 
             var aliases = new Dictionary<ExpandedNodeId, Registration>(initial.Aliases);

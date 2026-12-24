@@ -1982,9 +1982,9 @@ namespace Opc.Ua
                             out byte encoding))
                         {
                             JsonElement uaBody = GetPropertyElement(JsonProperties.UaBody);
-                            IRetainedBodyPolicy? policy = RetainedExtensionObjectBody.SelectPolicy(
-                                this, typeId, fieldName, inVariant);
-                            if (policy != null)
+                            if (ExtensionObjectCaptureBase.TrySelectPolicy(
+                                this, typeId, fieldName, inVariant, typed: false,
+                                out IExtensionObjectCapturePolicy? policy))
                             {
                                 value = ReadOpaqueBody(policy, typeId, encoding, element, uaBody);
                                 return true;
@@ -2091,7 +2091,7 @@ namespace Opc.Ua
         }
 
         private ExtensionObject ReadOpaqueBody(
-            IRetainedBodyPolicy policy,
+            IExtensionObjectCapturePolicy policy,
             ExpandedNodeId typeId,
             byte encoding,
             JsonElement element,
@@ -2099,52 +2099,34 @@ namespace Opc.Ua
         {
             // UaTypeId is the DataType id, including for binary and XML. Mapping
             // it to an encoding id here would require activating the type.
-            ExtensionObject raw;
             switch (encoding)
             {
                 case 1 when TryGetByteStringFromElement(uaBody, out ByteString bytes) && !bytes.IsNull:
-                    raw = new ExtensionObject(typeId, bytes);
-                    break;
+                    return ExtensionObject.FromCapture(new BinaryEncoder.ExtensionObjectCapture(
+                        typeId, bytes, policy, this, NestingLevel, m_namespaceMappings, m_serverMappings,
+                        ShareBinaryRecoveries()));
                 case 2 when TryGetXmlElementFromElement(uaBody, out XmlElement xml) && !xml.IsEmpty:
-                    raw = new ExtensionObject(typeId, xml);
-                    break;
+                    return ExtensionObject.FromCapture(new XmlDecoder.ExtensionObjectCapture(
+                        typeId, xml, policy, this, NestingLevel, m_namespaceMappings, m_serverMappings));
                 case 0 or 3:
-                    if (IsBodylessExtensionObject(element))
+                    // Compact JSON omits default fields. As in eager decoding, only an
+                    // unknown type can be treated as bodyless without losing an instance.
+                    if (IsBodylessExtensionObject(element) && !Context.Factory.ContainsEncodeableType(typeId))
                     {
                         return new ExtensionObject(typeId);
                     }
-                    raw = new ExtensionObject(typeId, element.GetRawText());
-                    break;
+                    return ExtensionObject.FromCapture(
+                        new ExtensionObjectCapture(typeId, element.GetRawText(), policy, this));
                 default:
                     throw new ServiceResultException(StatusCodes.BadDecodingError, "Invalid opaque JSON UaBody.");
             }
-            m_binaryBodyRecoveries ??= new DecoderRecoveries();
-            m_binaryBodyRecoveries.RaiseEncodeableLimit(BinaryDecoder.GetEncodeableLimit(Context, m_inputLength));
-            return ExtensionObject.FromRetainedBody(new RetainedExtensionObjectBody(
-                raw, policy, this, NestingLevel, m_namespaceMappings, m_serverMappings,
-                m_binaryBodyRecoveries, m_options));
         }
 
-        /// <summary>
-        /// Resumes at the inline body, preserving the enclosing message's mappings
-        /// and depth for any embedded binary or XML fields.
-        /// </summary>
-        internal IEncodeable? ReadRetainedBody(ExpandedNodeId typeId, RetainedExtensionObjectBody retained)
+        private DecoderRecoveries ShareBinaryRecoveries()
         {
-            m_namespaceMappings = retained.NamespaceMappings;
-            m_serverMappings = retained.ServerMappings;
-            m_binaryBodyRecoveries = retained.Recoveries;
-            m_outerDepth = retained.NestingLevel > 0 ? retained.NestingLevel - 1 : 0;
-            JsonElement body = Root;
-            if (!m_options.ParseStrict && GetPropertyElement(JsonProperties.UaBody) is
-                { ValueKind: not JsonValueKind.Undefined } uaBody)
-            {
-                body = uaBody;
-                m_outerDepth++;
-            }
-            m_stack.Pop();
-            return body.ValueKind == JsonValueKind.Object &&
-                TryGetEncodeableFromElement(body, typeId, out IEncodeable value) ? value : null;
+            m_binaryBodyRecoveries ??= new DecoderRecoveries();
+            m_binaryBodyRecoveries.RaiseEncodeableLimit(BinaryDecoder.GetEncodeableLimit(Context, m_inputLength));
+            return m_binaryBodyRecoveries;
         }
 
         /// <summary>
@@ -3068,8 +3050,8 @@ namespace Opc.Ua
                             goto default;
                         }
                         typeId = absoluteId;
-                        RetainedExtensionObjectBody.SelectPolicy(
-                            this, typeId, fieldName, inVariant: false, typed: true);
+                        ExtensionObjectCaptureBase.TrySelectPolicy(
+                            this, typeId, fieldName, inVariant: false, typed: true, out _);
                         if (TryGetByteFromElement(
                             GetPropertyElement(JsonProperties.UaEncoding),
                             out byte encoding))
@@ -3193,7 +3175,7 @@ namespace Opc.Ua
                         m_stack.Pop();
                     }
                 default:
-                    if (Context is ServiceMessageContext { RetainedBodyPolicy: not null } or
+                    if (Context is ServiceMessageContext { ExtensionObjectCapturePolicy: not null } or
                         ServiceMessageContext { IsRetainedDecode: true })
                     {
                         throw new ServiceResultException(
@@ -4935,5 +4917,62 @@ namespace Opc.Ua
         private readonly JsonDocument m_document;
         private readonly JsonDecoderOptions m_options;
         private bool m_disposed;
+
+        /// <summary>
+        /// Retains an inline JSON body and the options in effect when it was read.
+        /// </summary>
+        internal sealed class ExtensionObjectCapture : ExtensionObjectCaptureBase
+        {
+            /// <summary>
+            /// Snapshots mutable JSON options and shares the budget for embedded binary values.
+            /// </summary>
+            internal ExtensionObjectCapture(
+                ExpandedNodeId typeId, string json, IExtensionObjectCapturePolicy policy, JsonDecoder? decoder = null)
+                : base(new ExtensionObject(typeId, json), Encoding.UTF8.GetByteCount(json), policy, decoder,
+                    decoder?.NestingLevel ?? 0, decoder?.m_namespaceMappings, decoder?.m_serverMappings)
+            {
+                m_options = decoder == null ? null : decoder.m_options with { };
+                m_recoveries = decoder?.ShareBinaryRecoveries();
+            }
+
+            /// <inheritdoc/>
+            protected override IEncodeable? DecodeBody(IServiceMessageContext context, IEncodeableType activator)
+            {
+                if (!Raw.TryGetAsJson(out string? json))
+                {
+                    return null;
+                }
+                using var decoder = new JsonDecoder(json, context, m_options)
+                {
+                    m_namespaceMappings = NamespaceMappings,
+                    m_serverMappings = ServerMappings,
+                    m_binaryBodyRecoveries = m_recoveries?.ForDecode(IsReplay),
+                    m_outerDepth = NestingLevel > 0 ? NestingLevel - 1 : 0
+                };
+                JsonElement body = decoder.Root;
+                if (!decoder.m_options.ParseStrict && decoder.GetPropertyElement(JsonProperties.UaBody) is
+                    { ValueKind: not JsonValueKind.Undefined } uaBody)
+                {
+                    body = uaBody;
+                    decoder.m_outerDepth++;
+                }
+                decoder.m_stack.Pop();
+                return body.ValueKind == JsonValueKind.Object &&
+                    decoder.TryGetEncodeableFromElement(body, Raw.TypeId, out IEncodeable value) ? value : null;
+            }
+
+            /// <summary>
+            /// Reads the standalone JSON body supplied to an unbound ExtensionObject.
+            /// </summary>
+            internal static IEncodeable? DecodeJson(ExpandedNodeId typeId, string json, IServiceMessageContext context)
+            {
+                using var decoder = new JsonDecoder(
+                    "{\"" + JsonProperties.UaBody + "\":" + json + "}", context);
+                return decoder.ReadEncodeable<IEncodeable>(JsonProperties.UaBody, typeId);
+            }
+
+            private readonly JsonDecoderOptions? m_options;
+            private readonly DecoderRecoveries? m_recoveries;
+        }
     }
 }

@@ -449,14 +449,7 @@ namespace Opc.Ua.Client
                 throw new ArgumentNullException(nameof(sessionFactory));
             }
             telemetry ??= sessionFactory.Telemetry;
-            lazyComplexTypes ??= sessionFactory switch
-            {
-                DefaultSessionFactory direct => direct.LazyComplexTypes,
-                ChannelManagerSessionFactory shared => shared.LazyComplexTypes,
-                ManagedSessionFactory wrapper => wrapper.LazyComplexTypes,
-                _ => null
-            };
-            lazyComplexTypes?.Validate(loadComplexTypes);
+            lazyComplexTypes = LazyComplexTypeOptions.Resolve(lazyComplexTypes, sessionFactory, loadComplexTypes);
             ILogger<ManagedSession> logger = telemetry.CreateLogger<ManagedSession>();
 
             if (redundancyHandler != null || enableTokenReuseFailover)
@@ -1575,7 +1568,7 @@ namespace Opc.Ua.Client
                 IDisposable? connectLease = null;
                 // A connection the session owns but no channel has adopted yet.
                 ITransportWaitingConnection? unadopted = null;
-                Session session;
+                Session? session = null;
                 SessionHandoff? takenHandoff = null;
                 try
                 {
@@ -1859,6 +1852,14 @@ namespace Opc.Ua.Client
                     }
                     m_initialServerEndpoint ??= DetachEndpoint(session.ConfiguredEndpoint);
                 }
+                catch
+                {
+                    if (session != null)
+                    {
+                        await DiscardIncompleteSessionAsync(session, takenHandoff).ConfigureAwait(false);
+                    }
+                    throw;
+                }
                 finally
                 {
                     // The session factory does not close a connection it fails
@@ -1938,24 +1939,7 @@ namespace Opc.Ua.Client
                 }
                 catch
                 {
-                    if (takenHandoff != null)
-                    {
-                        // A taken-over server session is never closed: abandon it and let the
-                        // retry take it over again with the server nonce of this activation.
-                        Interlocked.CompareExchange(
-                            ref m_pendingHandoff,
-                            RefreshHandoff(takenHandoff, session),
-                            null);
-                        session.AbandonServerSession();
-                    }
-
-                    // The inner session is already published but not fully set
-                    // up (no identity, no refresh loop, no redundancy info).
-                    // Retract it so the retry runs a complete connect instead
-                    // of merely reactivating a half-configured anonymous
-                    // session and reporting Good.
-                    await DiscardIncompleteSessionAsync(session)
-                        .ConfigureAwait(false);
+                    await DiscardIncompleteSessionAsync(session, takenHandoff).ConfigureAwait(false);
                     throw;
                 }
 
@@ -2991,12 +2975,16 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
-        /// Retracts an inner session that was published before its setup
-        /// completed, so the connect retry does not mistake it for a usable
-        /// session.
+        /// Releases a newly opened session if configuration fails before or after publication.
         /// </summary>
-        private async Task DiscardIncompleteSessionAsync(Session session)
+        private async Task DiscardIncompleteSessionAsync(Session session, SessionHandoff? handoff = null)
         {
+            if (handoff != null)
+            {
+                // Preserve a taken-over server session and its new nonce for the next attempt.
+                Interlocked.CompareExchange(ref m_pendingHandoff, RefreshHandoff(handoff, session), null);
+                session.AbandonServerSession();
+            }
             await StopIdentityRefreshLoopAsync().ConfigureAwait(false);
 
             if (ReferenceEquals(m_session, session))

@@ -148,9 +148,8 @@ needs.
 
 - [Source-generated data types](SourceGeneratedDataTypes.md) — generate
   encodeable implementations for your own structures.
-- [Complex types](ComplexTypes.md) — decode server-defined structures and
-  enumerations at run time.
-- [Lazy complex types](LazyComplexTypes.md) — choose typed delivery or explicit resolution of encoded values.
+- [Complex types](ComplexTypes.md) — decode server-defined structures and enumerations at run time.
+  Use [lazy loading](ComplexTypes.md#lazy-complex-types-in-the-client) for typed delivery or explicit resolution.
 - [Model dependencies](ModelDependencies.md) — compose models that depend on
   other models.
 - [NodeId assignment](NodeIdAssignment.md) — control the identifiers of nodes

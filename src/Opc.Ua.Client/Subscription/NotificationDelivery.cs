@@ -14,26 +14,42 @@ namespace Opc.Ua.Client
     internal interface INotificationDelivery
     {
         /// <summary>
-        /// Whether application values must be converted before the first callback.
+        /// Gets whether the engine must convert application values before the first callback.
         /// </summary>
+        /// <value><see langword="true"/> for materialized delivery; otherwise, <see langword="false"/>.</value>
         bool RequiresMaterializedNotifications { get; }
 
         /// <summary>
         /// Converts the entire message without modifying the received values.
         /// </summary>
+        /// <param name="message">The received notification with its deferred bodies detached.</param>
+        /// <param name="ct">Cancels discovery and conversion for this delivery.</param>
+        /// <returns>A complete message ready for callbacks and item caches, never a partially converted one.</returns>
+        /// <exception cref="ServiceResultException">An application value could not be materialized.</exception>
         ValueTask<NotificationMessage> MaterializeNotificationAsync(
-            NotificationMessage message, CancellationToken ct);
+            NotificationMessage message,
+            CancellationToken ct);
 
         /// <summary>
         /// Reports a received message that could not be delivered as typed values.
         /// </summary>
+        /// <param name="subscriptionId">The server identifier of the subscription that received the message.</param>
+        /// <param name="message">The original message, with any recoverable encoded values preserved.</param>
+        /// <param name="error">The local conversion failure, including the affected field paths when known.</param>
+        /// <param name="acknowledgement">
+        /// The handle for confirming this message, or the default handle if confirmation is unavailable.
+        /// </param>
         void ReportDeliveryFailure(
-            uint subscriptionId, NotificationMessage message, ServiceResult error,
+            uint subscriptionId,
+            NotificationMessage message,
+            ServiceResult error,
             AcknowledgementHandle acknowledgement);
 
         /// <summary>
         /// Raises the classic session callback in the subscription's dispatch order.
         /// </summary>
+        /// <param name="subscription">The classic subscription that owns the notification.</param>
+        /// <param name="message">The successfully materialized notification and its string table.</param>
         void OnMaterializedNotification(Subscription subscription, NotificationMessage message);
     }
 
@@ -77,7 +93,12 @@ namespace Opc.Ua.Client
             }
         }
 
-        private static void DetachDeferredBodies(NotificationMessage message)
+        /// <summary>
+        /// Detaches all pooled bodies before public or ordered delivery, even when one body is malformed.
+        /// </summary>
+        /// <param name="message">The received notification, which takes ownership of the detached values.</param>
+        /// <exception cref="ServiceResultException">At least one notification could not be decoded.</exception>
+        internal static void DetachDeferredBodies(NotificationMessage message)
         {
             ExtensionObject[]? owned = null;
             int failed = -1;
@@ -86,6 +107,10 @@ namespace Opc.Ua.Client
                 ExtensionObject body = message.NotificationData[i];
                 if (body.DeferredBodyLength < 0)
                 {
+                    if (body.Encoding == ExtensionObjectEncoding.None)
+                    {
+                        failed = i;
+                    }
                     continue;
                 }
                 owned ??= [.. message.NotificationData];
@@ -110,8 +135,9 @@ namespace Opc.Ua.Client
             }
             if (failed >= 0)
             {
-                throw new ServiceResultException(StatusCodes.BadDecodingError,
-                    $"NotificationData[{failed}] could not be decoded.");
+                string path = $"NotificationData[{failed}]";
+                throw new ServiceResultException(new NotificationConversionError(
+                    new ServiceResultException(StatusCodes.BadDecodingError, $"{path} could not be decoded."), [path]));
             }
         }
     }

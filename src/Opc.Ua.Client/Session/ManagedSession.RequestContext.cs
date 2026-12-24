@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-using System;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -43,13 +42,15 @@ namespace Opc.Ua.Client
         /// Rechecks the captured identity at dispatch, including after waiting behind recovery.
         /// </summary>
         internal ValueTask<IServiceResponse> SendRequestContextAsync(
-            SessionRequestContext context, IServiceRequest request, CancellationToken ct,
-            Func<IServiceMessageContext, IServiceMessageContext>? responseContext = null)
+            SessionRequestContext context,
+            IServiceRequest request,
+            CancellationToken ct,
+            IResponseContextFactory? responseContextFactory = null)
         {
             return CallServiceCoreAsync(
-                (context, request, responseContext),
+                (context, request, responseContextFactory),
                 static (session, args, token) => session.SendRequestContextAsync(
-                    args.context, args.request, token, args.responseContext),
+                    args.context, args.request, token, args.responseContextFactory),
                 ct);
         }
     }

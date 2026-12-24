@@ -110,7 +110,7 @@ namespace Opc.Ua.SourceGeneration
                     [type],
                     LoadTemplate_ListOfPartialClasses,
                     WriteTemplate_ListOfPartialClasses);
-                AddApplicationValueContainers(template, [type]);
+                AddApplicationValueContainers(template, [type], IndexVisitorTypes([type]));
 
                 template.AddReplacement(
                     Tokens.ListOfTypeActivators,
@@ -144,7 +144,8 @@ namespace Opc.Ua.SourceGeneration
             string nsUri,
             bool publicExtensions,
             IReadOnlyList<TypeSourceModel> allTypes,
-            IReadOnlyList<TypeSourceModel> allActivators)
+            IReadOnlyList<TypeSourceModel> allActivators,
+            IReadOnlyDictionary<string, string>? visitorTypes = null)
         {
             using var stringWriter = new StringWriter();
             using var templateWriter = new TemplateWriter(stringWriter);
@@ -164,7 +165,7 @@ namespace Opc.Ua.SourceGeneration
                 allTypes,
                 LoadTemplate_ListOfPartialClasses,
                 WriteTemplate_ListOfPartialClasses);
-            AddApplicationValueContainers(template, allTypes);
+            AddApplicationValueContainers(template, allTypes, visitorTypes ?? IndexVisitorTypes(allTypes));
             template.AddReplacement(
                 Tokens.ListOfTypeActivators,
                 allActivators,
@@ -185,7 +186,31 @@ namespace Opc.Ua.SourceGeneration
             return stringWriter.ToString();
         }
 
-        private static void AddApplicationValueContainers(Template template, IReadOnlyList<TypeSourceModel> types)
+        /// <summary>
+        /// Maps fully qualified type references, including nested types, to the name used
+        /// by the declaring class's visitor.
+        /// </summary>
+        internal static IReadOnlyDictionary<string, string> IndexVisitorTypes(IEnumerable<TypeSourceModel> types)
+        {
+            var index = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (TypeSourceModel type in types)
+            {
+                if (!type.IsEnum)
+                {
+                    index[type.TypeReference ?? $"global::{type.Namespace}.{type.ClassName}"] = type.ClassName!;
+                    if (type.HasAccessibleBaseVisitor && type.BaseTypeReference != null && type.BaseClassName != null)
+                    {
+                        index[type.BaseTypeReference] = type.BaseClassName;
+                    }
+                }
+            }
+            return index;
+        }
+
+        private static void AddApplicationValueContainers(
+            Template template,
+            IReadOnlyList<TypeSourceModel> types,
+            IReadOnlyDictionary<string, string> visitorTypes)
         {
             template.AddReplacement(
                 DataTypeTemplates.ApplicationValueContainers,
@@ -202,7 +227,7 @@ namespace Opc.Ua.SourceGeneration
                 }
                 return model.ContainingTypeDeclarations.Count > 0
                     ? TypeSourceTemplates.ContainingType
-                    : TypeSourceTemplates.ApplicationValueContainer;
+                    : DataTypeTemplates.ApplicationValueContainer;
             }
 
             bool WriteContainer(IWriteContext context)
@@ -222,19 +247,19 @@ namespace Opc.Ua.SourceGeneration
                     return context.Template.Render();
                 }
 
-                TypeSourceModel? parent = model.IsDerived
-                    ? types.FirstOrDefault(t => model.BaseTypeReference != null
-                        ? (t.TypeReference ?? $"global::{t.Namespace}.{t.ClassName}") == model.BaseTypeReference
-                        : t.ClassName == model.BaseClassName)
-                    : null;
+                string? baseReference = model.BaseTypeReference ??
+                    (model.BaseClassName == null ? null : $"global::{model.Namespace}.{model.BaseClassName}");
                 context.Template.AddReplacement(
                     Tokens.BaseClassName,
-                    parent == null ? null : $"base.Visit{parent.ClassName}ApplicationValues(visitor);");
+                    model.IsDerived && baseReference != null &&
+                        visitorTypes.TryGetValue(baseReference, out string? name)
+                        ? $"base.Visit{name}Fields(visitor);"
+                        : null);
                 context.Template.AddReplacement(Tokens.NodeClass, model.IsRecord ? "record class" : "class");
                 context.Template.AddReplacement(Tokens.ClassName, model.ClassName);
                 context.Template.AddReplacement(
                     Tokens.AccessorSymbol,
-                    model.IsSealed ? "private" : "private protected");
+                    model.IsSealed ? "private" : "protected");
                 context.Template.AddReplacement(
                     Tokens.AccessModifier,
                     model.AccessModifier ?? (model.IsInternal ? "internal" : "public"));

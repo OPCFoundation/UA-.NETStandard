@@ -173,15 +173,44 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         }
 
         /// <summary>
+        /// Encoding 199 has an invalid forward edge. Waiters for 104 alone must not inherit its failure.
+        /// </summary>
+        [Test]
+        public async Task JoinedKeySurvivesUnrelatedBatchFailureAsync()
+        {
+            await using var model = new Model(s_options with { MaxPendingTypes = 2 }, pause: true);
+            Task<IServiceMessageContext> both = model.Cache.EnsureAsync(
+                [model.Id(104), model.Id(199)], EncodingType.Binary, CancellationToken.None).AsTask();
+            await model.Started.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            Task<IServiceMessageContext> same = model.Cache.EnsureAsync(
+                [model.Id(199), model.Id(104)], EncodingType.Binary, CancellationToken.None).AsTask();
+            Task<IServiceMessageContext> first = model.LoadAsync(104, EncodingType.Binary).AsTask();
+            Task<IServiceMessageContext> second = model.LoadAsync(104, EncodingType.Binary).AsTask();
+            model.Release.TrySetResult(true);
+
+            await Assert.ThatAsync(() => both, Throws.TypeOf<ServiceResultException>()
+                .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadDecodingError))
+                .ConfigureAwait(false);
+            await Assert.ThatAsync(() => same, Throws.TypeOf<ServiceResultException>()
+                .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadDecodingError))
+                .ConfigureAwait(false);
+            IServiceMessageContext image = await first.ConfigureAwait(false);
+            Assert.That(image.Factory.ContainsEncodeableType(model.Id(104)), Is.True);
+            Assert.That(image.Factory.ContainsEncodeableType(model.Id(1)), Is.False);
+            Assert.That((await second.ConfigureAwait(false)).Factory, Is.SameAs(image.Factory));
+            Assert.That(model.Builds, Is.EqualTo(2));
+        }
+
+        /// <summary>
         /// An in-flight key admits another waiter even at capacity. Its cancellation never owns metadata work.
         /// </summary>
         [Test]
         public async Task WaitersAndAliasesCoalesceWithIndependentCancellationAsync()
         {
-            await using var model = new Model(s_options with { MaxPendingTypes = 2 }, pause: true);
+            await using var model = new Model(s_options with { MaxPendingTypes = 3 }, pause: true);
             using var cancellation = new CancellationTokenSource();
             Task<IServiceMessageContext> first = model.Cache.EnsureAsync(
-                [model.Id(1)], EncodingType.Json, cancellation.Token).AsTask();
+                [model.Id(1), model.Id(2)], EncodingType.Json, cancellation.Token).AsTask();
             await model.Started.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
             Task<IServiceMessageContext> alias = model.LoadAsync(101, EncodingType.Binary).AsTask();
             Task<IServiceMessageContext> joined = model.LoadAsync(1).AsTask();
@@ -249,12 +278,20 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         public async Task DeadlineRejectsLatePublicationAsync()
         {
             await using var model = new Model(s_options, pause: true);
-            Task<IServiceMessageContext> load = model.LoadAsync(1).AsTask();
+            Task<IServiceMessageContext> load = model.Cache.EnsureAsync(
+                [model.Id(1), model.Id(2)], EncodingType.Json, CancellationToken.None).AsTask();
             await model.Started.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
-            model.Clock.Advance(s_options.ResolutionTimeout);
+            model.Clock.Advance(TimeSpan.FromSeconds(1));
+            Task<IServiceMessageContext> joined = model.LoadAsync(1).AsTask();
+            model.Clock.Advance(s_options.ResolutionTimeout - TimeSpan.FromSeconds(1));
             Assert.That(() => load, Throws.TypeOf<ServiceResultException>()
                 .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadTimeout));
             model.Release.TrySetResult(true);
+            await Assert.ThatAsync(
+                () => joined.WaitAsync(TimeSpan.FromSeconds(10)),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadTimeout))
+                .ConfigureAwait(false);
             IServiceMessageContext image = await model.LoadAsync(4).ConfigureAwait(false);
             Assert.That(image.Factory.ContainsType(model.Id(1)), Is.False);
         }
@@ -266,14 +303,21 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         public async Task RetirementCancelsDemandAndDrainsBorrowWithoutClosingOwnerAsync()
         {
             await using var model = new Model(s_options, pause: true);
-            Task<IServiceMessageContext> load = model.LoadAsync(1).AsTask();
+            Task<IServiceMessageContext> load = model.Cache.EnsureAsync(
+                [model.Id(1), model.Id(2)], EncodingType.Json, CancellationToken.None).AsTask();
             await model.Started.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            Task<IServiceMessageContext> joined = model.LoadAsync(1).AsTask();
             model.Cache.Retire();
             model.Cache.Retire();
             Task shutdown = model.Cache.DisposeAsync().AsTask();
             Assert.That(shutdown.IsCompleted, Is.False);
             Assert.That(() => load, Throws.TypeOf<ServiceResultException>()
                 .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadSessionIdInvalid));
+            await Assert.ThatAsync(
+                () => joined.WaitAsync(TimeSpan.FromSeconds(10)),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadSessionIdInvalid))
+                .ConfigureAwait(false);
             model.Release.TrySetResult(true);
             await shutdown.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
             Assert.That(model.Borrowed!.Invalidated.IsCompleted, Is.True);

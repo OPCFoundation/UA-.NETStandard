@@ -108,6 +108,7 @@ namespace Opc.Ua.Client
                 RefreshTables();
                 initial = m_image;
                 HashSet<ExpandedNodeId>? missing = null;
+                HashSet<Key>? overlaps = null;
                 foreach (ExpandedNodeId id in ids)
                 {
                     var key = new Key(Normalize(id, initial.NamespaceUris), encoding);
@@ -116,10 +117,17 @@ namespace Opc.Ua.Client
                         Interlocked.Increment(ref m_hits);
                         continue;
                     }
-                    if (m_pending.TryGetValue(key, out Batch? pending))
+                    if (m_pending.TryGetValue(key, out Pending pending))
                     {
                         Interlocked.Increment(ref m_joins);
-                        (waits ??= []).Add(pending.Completion.Task);
+                        if (pending.Batch.Ids.Count == 1)
+                        {
+                            (waits ??= []).Add(pending.Batch.Completion.Task);
+                        }
+                        else
+                        {
+                            (overlaps ??= []).Add(key);
+                        }
                         continue;
                     }
                     if (m_failures.TryGetValue(key, out Failure failure))
@@ -142,12 +150,16 @@ namespace Opc.Ua.Client
                             "The type discovery queue is full.");
                     }
                 }
+                if (overlaps != null)
+                {
+                    AddJoinedWaits(overlaps, started, waits ??= []);
+                }
                 if (missing != null)
                 {
                     var batch = new Batch([.. missing], encoding, started);
                     foreach (ExpandedNodeId id in missing)
                     {
-                        m_pending.Add(new Key(id, encoding), batch);
+                        m_pending.Add(new Key(id, encoding), new Pending(batch));
                     }
                     if (m_variables.Count > m_options.MaxPendingTypes - m_pending.Count)
                     {
@@ -185,6 +197,25 @@ namespace Opc.Ua.Client
             {
                 CheckGeneration();
                 return result;
+            }
+        }
+
+        /// <summary>
+        /// Captures an already registered scalar without building a discovery batch or starting a timer.
+        /// </summary>
+        internal IServiceMessageContext? FindCached(ExpandedNodeId id, EncodingType encoding)
+        {
+            lock (m_gate)
+            {
+                CheckGeneration();
+                ExpireRoots();
+                RefreshTables();
+                if (!TryUse(new Key(Normalize(id, m_image.NamespaceUris), encoding)))
+                {
+                    return null;
+                }
+                Interlocked.Increment(ref m_hits);
+                return m_image;
             }
         }
 
@@ -236,14 +267,35 @@ namespace Opc.Ua.Client
             _ = m_shutdown.Value;
         }
 
+        private void AddJoinedWaits(HashSet<Key> overlaps, long started, HashSet<Task<Outcome>> waits)
+        {
+            foreach (var group in overlaps.GroupBy(key => m_pending[key].Batch))
+            {
+                // A caller needing the whole group must observe its failure, including closure limits.
+                if (group.Count() == group.Key.Ids.Count)
+                {
+                    waits.Add(group.Key.Completion.Task);
+                    continue;
+                }
+                foreach (Key key in group)
+                {
+                    Pending pending = m_pending[key];
+                    Batch isolated = pending.Isolated ?? new Batch([key.Id], key.Encoding, started);
+                    m_pending[key] = pending with { Isolated = isolated };
+                    waits.Add(isolated.Completion.Task);
+                }
+            }
+        }
+
         private async Task ShutdownAsync()
         {
             lock (m_gate)
             {
                 var failure = new Outcome(null, ExceptionDispatchInfo.Capture(InvalidSession()));
-                foreach (Batch batch in m_pending.Values)
+                foreach (Pending pending in m_pending.Values)
                 {
-                    batch.Completion.TrySetResult(failure);
+                    pending.Batch.Completion.TrySetResult(failure);
+                    pending.Isolated?.Completion.TrySetResult(failure);
                 }
                 m_pending.Clear();
                 m_demand.Clear();
@@ -328,7 +380,20 @@ namespace Opc.Ua.Client
                     {
                         foreach (ExpandedNodeId id in batch.Ids)
                         {
-                            m_pending.Remove(new Key(id, batch.Encoding));
+                            var key = new Key(id, batch.Encoding);
+                            if (m_pending.TryGetValue(key, out Pending pending) && pending.Isolated is Batch isolated)
+                            {
+                                // Only a failed multi-key discovery can split. Reuse its queue slot and
+                                // the joining caller's original deadline for one shared single-key load.
+                                if (!m_retired && CanIsolate(outcome.Error))
+                                {
+                                    m_pending[key] = new Pending(isolated);
+                                    m_demand.Enqueue(isolated);
+                                    continue;
+                                }
+                                isolated.Completion.TrySetResult(outcome);
+                            }
+                            m_pending.Remove(key);
                         }
                         // A failed group does not identify which individual type failed.
                         if (!m_retired && batch.Ids.Count == 1 &&
@@ -351,6 +416,17 @@ namespace Opc.Ua.Client
                     }
                 }
             }
+        }
+
+        private static bool CanIsolate(ExceptionDispatchInfo? error)
+        {
+            return error?.SourceException switch
+            {
+                null or OperationCanceledException or TimeoutException => false,
+                ServiceResultException failure => failure.StatusCode != StatusCodes.BadTimeout &&
+                    failure.StatusCode != StatusCodes.BadSessionIdInvalid,
+                _ => true
+            };
         }
 
         private async Task<Image> ProcessAsync(Batch? batch, ArrayOf<NodeId> variables, CancellationToken ct)
@@ -462,6 +538,7 @@ namespace Opc.Ua.Client
         }
 
         private readonly record struct Key(ExpandedNodeId Id, EncodingType Encoding);
+        private readonly record struct Pending(Batch Batch, Batch? Isolated = null);
         private readonly record struct Failure(StatusCode Status, long Timestamp);
         private readonly record struct Outcome(Image? Image, ExceptionDispatchInfo? Error);
 
@@ -485,7 +562,7 @@ namespace Opc.Ua.Client
         private readonly CancellationTokenSource m_stop = new();
         private readonly Lazy<Task> m_shutdown;
         private readonly Queue<Batch> m_demand = [];
-        private readonly Dictionary<Key, Batch> m_pending = [];
+        private readonly Dictionary<Key, Pending> m_pending = [];
         private readonly Dictionary<Key, Failure> m_failures = [];
         private readonly HashSet<NodeId> m_variables = [];
         private SessionRequestContext? m_borrowed;

@@ -57,6 +57,11 @@ namespace Opc.Ua.SourceGeneration
         public string? BaseTypeReference { get; set; }
 
         /// <summary>
+        /// The base type already exposes a callable application-value traversal helper.
+        /// </summary>
+        public bool HasAccessibleBaseVisitor { get; set; }
+
+        /// <summary>
         /// The accessibility modifier of the generated partial declaration,
         /// or <c>null</c> to derive it from <see cref="IsInternal"/>. Set for
         /// a nested type, whose accessibility can be

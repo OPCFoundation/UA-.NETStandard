@@ -217,9 +217,12 @@ namespace Opc.Ua.Client
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
         internal ValueTask<IServiceResponse> SendAsync(
-            Session current, long generation, NodeId authenticationToken,
-            IServiceRequest request, CancellationToken ct,
-            Func<IServiceMessageContext, IServiceMessageContext>? responseContext = null)
+            Session current,
+            long generation,
+            NodeId authenticationToken,
+            IServiceRequest request,
+            CancellationToken ct,
+            IResponseContextFactory? responseContextFactory = null)
         {
             if (m_invalidated.Task.IsCompleted ||
                 m_metadataOwner is { IsCurrent: false } ||
@@ -262,9 +265,12 @@ namespace Opc.Ua.Client
 
             // A managed lease may wait, swap transports, retry, or reject an already completed
             // response on cancellation. Send once on the physical transport captured above instead.
-            return responseContext == null
-                ? m_transport.SendRequestAsync(request, ct)
-                : ResponsePolicyChannel.SendAsync(m_transport, request, responseContext, ct);
+            return responseContextFactory switch
+            {
+                null => m_transport.SendRequestAsync(request, ct),
+                ComplexValueOrigin origin => current.SendForGenerationAsync(m_transport, request, origin, ct),
+                _ => ResponsePolicyChannel.SendAsync(m_transport, request, responseContextFactory, ct)
+            };
         }
 
         /// <summary>
@@ -469,7 +475,8 @@ namespace Opc.Ua.Client
         /// A non-owning transport for the existing generated Session implementation.
         /// </summary>
         private sealed class RequestContextTransport(SessionRequestContext context) :
-            ITransportChannel, IResponsePolicyChannel
+            ITransportChannel,
+            IResponsePolicyChannel
         {
             /// <inheritdoc/>
             public TransportChannelFeatures SupportedFeatures => TransportChannelFeatures.None;
@@ -519,12 +526,12 @@ namespace Opc.Ua.Client
             /// <inheritdoc/>
             ValueTask<IServiceResponse> IResponsePolicyChannel.SendRequestAsync(
                 IServiceRequest request,
-                Func<IServiceMessageContext, IServiceMessageContext> responseContext,
+                IResponseContextFactory responseContextFactory,
                 CancellationToken ct)
             {
                 return context.m_owner != null
-                    ? context.m_owner.SendRequestContextAsync(context, request, ct, responseContext)
-                    : context.m_originalSession.SendRequestContextAsync(context, request, ct, responseContext);
+                    ? context.m_owner.SendRequestContextAsync(context, request, ct, responseContextFactory)
+                    : context.m_originalSession.SendRequestContextAsync(context, request, ct, responseContextFactory);
             }
 
             /// <inheritdoc/>

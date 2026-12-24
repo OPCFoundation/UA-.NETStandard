@@ -6,33 +6,38 @@ using System;
 namespace Opc.Ua.Client.Subscriptions
 {
     /// <summary>
-    /// Subscription context
+    /// Provides the session settings, services and delivery policy used by a subscription.
     /// </summary>
     internal interface ISubscriptionContext
     {
         /// <summary>
-        /// Current session timeout
+        /// Gets the timeout of the session that owns the subscription.
         /// </summary>
+        /// <value>The current session timeout interval.</value>
         TimeSpan SessionTimeout { get; }
 
         /// <summary>
-        /// Get subscription services
+        /// Gets the client used to manage subscriptions and recover missing messages.
         /// </summary>
+        /// <value>The subscription service set for the current session.</value>
         ISubscriptionServiceSetClientMethods SubscriptionServiceSet { get; }
 
         /// <summary>
-        /// Optional notification delivery policy of the receiving session.
+        /// Gets the receiving session's notification delivery policy.
         /// </summary>
+        /// <value>The policy, or <see langword="null"/> to dispatch notifications without a conversion step.</value>
         INotificationDelivery? NotificationDelivery { get; }
 
         /// <summary>
-        /// Get monitored item services
+        /// Gets the client used to create, modify and delete monitored items.
         /// </summary>
+        /// <value>The monitored-item service set for the current session.</value>
         IMonitoredItemServiceSetClientMethods MonitoredItemServiceSet { get; }
 
         /// <summary>
-        /// Call methods
+        /// Gets the client used to invoke server methods on behalf of the subscription.
         /// </summary>
+        /// <value>The method service set for the current session.</value>
         IMethodServiceSetClientMethods MethodServiceSet { get; }
     }
 }

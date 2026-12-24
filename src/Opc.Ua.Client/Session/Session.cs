@@ -14,6 +14,7 @@ using Microsoft.Extensions.Logging;
 using Opc.Ua.Identity;
 using Opc.Ua.Redaction;
 using Opc.Ua.Security.Certificates;
+using SubscriptionDeliveryLog = Opc.Ua.Client.Subscriptions.SubscriptionLog;
 
 namespace Opc.Ua.Client
 {
@@ -176,6 +177,7 @@ namespace Opc.Ua.Client
                 m_Publish = template.m_Publish;
                 m_notificationHandlerAttached = template.m_notificationHandlerAttached;
                 m_PublishError = template.m_PublishError;
+                ComplexTypeDeliveryFailed = template.ComplexTypeDeliveryFailed;
                 SessionGenerationChanged = template.SessionGenerationChanged;
                 m_SubscriptionsChanged = template.m_SubscriptionsChanged;
                 m_SessionClosing = template.m_SessionClosing;
@@ -2982,12 +2984,14 @@ namespace Opc.Ua.Client
                         }
                     }
 
-                    TransferSubscriptionsResponse response = await base.TransferSubscriptionsAsync(
-                            null,
-                            subscriptionIds,
-                            sendInitialValues,
-                            operationCt)
-                        .ConfigureAwait(false);
+                    (TransferSubscriptionsResponse response, ComplexTypeDeliveryException? error) =
+                        await SubscriptionServiceDelivery.ReceiveAsync(() => TransferSubscriptionsAsync(
+                            null, subscriptionIds, sendInitialValues, operationCt)).ConfigureAwait(false);
+                    if (error != null)
+                    {
+                        SubscriptionDeliveryLog.SubscriptionServiceDeliveryFailed(
+                            m_logger, error, subscriptionIds[0], error.StatusCode);
+                    }
                     ArrayOf<TransferResult> results = response.Results;
                     ArrayOf<DiagnosticInfo> diagnosticInfos = response.DiagnosticInfos;
                     ResponseHeader responseHeader = response.ResponseHeader;

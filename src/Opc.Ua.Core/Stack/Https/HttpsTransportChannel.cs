@@ -259,15 +259,15 @@ namespace Opc.Ua.Bindings
         /// <inheritdoc/>
         ValueTask<IServiceResponse> IResponsePolicyChannel.SendRequestAsync(
             IServiceRequest request,
-            Func<IServiceMessageContext, IServiceMessageContext> responseContext,
+            IResponseContextFactory responseContextFactory,
             CancellationToken ct)
         {
-            return SendRequestCoreAsync(request, responseContext, ct);
+            return SendRequestCoreAsync(request, responseContextFactory, ct);
         }
 
         private async ValueTask<IServiceResponse> SendRequestCoreAsync(
             IServiceRequest request,
-            Func<IServiceMessageContext, IServiceMessageContext>? responseContext,
+            IResponseContextFactory? responseContextFactory,
             CancellationToken ct)
         {
             lock (m_certificatePolicyLock)
@@ -329,7 +329,7 @@ namespace Opc.Ua.Bindings
                     response.Content, context.MaxMessageSize, linkedCts.Token).ConfigureAwait(false);
                 using var responseContent = new MemoryStream(responseBytes, writable: false);
                 IServiceResponse serviceResponse = DecodeResponse(
-                    responseContent, responseContext == null ? context : responseContext(context));
+                    responseContent, responseContextFactory?.Create(context) ?? context);
                 if (serviceResponse != null)
                 {
                     return serviceResponse;

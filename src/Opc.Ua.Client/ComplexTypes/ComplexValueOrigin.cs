@@ -2,13 +2,16 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Diagnostics.CodeAnalysis;
 
 namespace Opc.Ua.Client
 {
     /// <summary>
-    /// Non-owning provenance shared by the opaque envelopes of one response.
+    /// A session generation's non-owning response context factory and ExtensionObject capture policy.
     /// </summary>
-    internal sealed class ComplexValueOrigin : IRetainedBodyPolicy
+    internal sealed class ComplexValueOrigin :
+        IResponseContextFactory,
+        IExtensionObjectCapturePolicy
     {
         /// <summary>
         /// Captures the decoder's tables without retaining the session or response.
@@ -24,12 +27,46 @@ namespace Opc.Ua.Client
         }
 
         /// <inheritdoc/>
-        public IRetainedBodyPolicy? Select(
-            IServiceMessageContext context, ExpandedNodeId typeId, string? fieldName, bool inVariant)
+        public IServiceMessageContext Create(IServiceMessageContext source)
         {
+            return Create(source, source.Factory);
+        }
+
+        /// <summary>
+        /// Uses a private type registry but keeps URI additions visible to the originating session.
+        /// </summary>
+        internal ServiceMessageContext Create(IServiceMessageContext source, IEncodeableFactory factory)
+        {
+            // Keep the transport's live tables for JSON namespace additions. Only
+            // the decoder settings and policy belong to this individual response.
+            return new ServiceMessageContext(source.Telemetry, factory)
+            {
+                NamespaceUris = source.NamespaceUris,
+                ServerUris = source.ServerUris,
+                MaxArrayLength = source.MaxArrayLength,
+                MaxStringLength = source.MaxStringLength,
+                MaxByteStringLength = source.MaxByteStringLength,
+                MaxMessageSize = source.MaxMessageSize,
+                MaxDecoderRecoveries = source.MaxDecoderRecoveries,
+                MaxEncodingNestingLevels = source.MaxEncodingNestingLevels,
+                DeferNotificationBodies = source is ServiceMessageContext { DeferNotificationBodies: true },
+                RecycleNotificationBodies = source is ServiceMessageContext { RecycleNotificationBodies: true },
+                ExtensionObjectCapturePolicy = this
+            };
+        }
+
+        /// <inheritdoc/>
+        public bool TrySelect(
+            IServiceMessageContext context,
+            ExpandedNodeId typeId,
+            string? fieldName,
+            bool inVariant,
+            [NotNullWhen(true)] out IExtensionObjectCapturePolicy? selected)
+        {
+            selected = null;
             if (typeId.IsNull)
             {
-                return null;
+                return false;
             }
             // NotificationData and HistoryData are protocol containers even with a vendor
             // encoding. An AdditionalParameters header carries stack control information.
@@ -39,24 +76,29 @@ namespace Opc.Ua.Client
                 context is ServiceMessageContext { IsRetainedDecode: true }) ||
                 (!m_explicit && context.Factory.TryGetEncodeableType(typeId, out _)))
             {
-                return null;
+                return false;
             }
             // JSON can append a namespace while reading the identifier itself.
             // Older envelopes must keep exactly the prefix they were decoded with.
             if (m_namespaces.Count == context.NamespaceUris.Count && m_servers.Count == context.ServerUris.Count &&
                 Matches(context))
             {
-                return this;
+                selected = this;
+                return true;
             }
             if (!Matches(context) || !m_owner.TryGetTarget(out ComplexTypeCoordinator? owner))
             {
                 throw new ServiceResultException(StatusCodes.BadInvalidState, "The response mapping changed.");
             }
-            return new ComplexValueOrigin(owner, context);
+            selected = new ComplexValueOrigin(owner, context);
+            return true;
         }
 
         /// <inheritdoc/>
-        public void ValidateForwarding(ExpandedNodeId typeId, ExtensionObjectEncoding bodyEncoding, IEncoder encoder)
+        public void ValidateForwarding(
+            ExpandedNodeId typeId,
+            ExtensionObjectEncoding bodyEncoding,
+            IEncoder encoder)
         {
             ValidateDestination(typeId, bodyEncoding, encoder.EncodingType, encoder.Context);
         }
@@ -85,6 +127,21 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
+        /// Checks the actual tables used for decoding, including URIs first seen inside a JSON body.
+        /// </summary>
+        internal static void ValidateMappings(IServiceMessageContext source, IServiceMessageContext destination)
+        {
+            if ((!ReferenceEquals(source.NamespaceUris, destination.NamespaceUris) &&
+                !Matches(destination.NamespaceUris, source.NamespaceUris.ToArrayOf())) ||
+                (!ReferenceEquals(source.ServerUris, destination.ServerUris) &&
+                !Matches(destination.ServerUris, source.ServerUris.ToArrayOf())))
+            {
+                throw new ServiceResultException(StatusCodes.BadEncodingError,
+                    "Resolve the captured value and map its identifiers before sending it to another session.");
+            }
+        }
+
+        /// <summary>
         /// Returns the originating generation, never a replacement session.
         /// </summary>
         internal ComplexTypeCoordinator GetOwner()
@@ -104,6 +161,11 @@ namespace Opc.Ua.Client
             {
                 return true;
             }
+            return Matches(table, captured);
+        }
+
+        private static bool Matches(StringTable table, ArrayOf<string> captured)
+        {
             if (table.Count < captured.Count)
             {
                 return false;

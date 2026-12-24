@@ -40,7 +40,7 @@ namespace Opc.Ua.Core.Tests.Stack.Client
 
             await Assert.ThatAsync(
                 async () => await ResponsePolicyChannel.SendAsync(
-                    channel, new WriteRequest(), static context => context, CancellationToken.None)
+                    channel, new WriteRequest(), new TestResponseContextFactory(), CancellationToken.None)
                     .ConfigureAwait(false),
                 Throws.TypeOf<ServiceResultException>()
                     .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported));

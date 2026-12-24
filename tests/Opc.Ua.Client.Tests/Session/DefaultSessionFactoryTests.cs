@@ -42,6 +42,61 @@ namespace Opc.Ua.Client.Tests
             Assert.That(factory.ReturnDiagnostics, Is.EqualTo(DiagnosticsMasks.None));
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task FailedLazyCreationDoesNotLeakAChannelAsync(bool invalidOptions)
+        {
+            var channel = new Mock<ITransportChannel>();
+            channel.SetupGet(c => c.MessageContext).Returns(ServiceMessageContext.Create(m_telemetry));
+            var factory = new ChannelFactory(m_telemetry, channel.Object)
+            {
+                LazyComplexTypes = new LazyComplexTypeOptions
+                {
+                    Delivery = ComplexTypeDelivery.Materialized,
+                    MaxPendingTypes = invalidOptions ? 0 : 1
+                }
+            };
+            var config = new ApplicationConfiguration(m_telemetry) { ClientConfiguration = new ClientConfiguration() };
+            var endpoint = new ConfiguredEndpoint(null, new EndpointDescription
+            {
+                EndpointUrl = "opc.tcp://localhost:4840",
+                SecurityMode = MessageSecurityMode.None,
+                SecurityPolicyUri = SecurityPolicies.None
+            }, null);
+            Task<ISession> CreateAsync() => factory.CreateAsync(config, endpoint, false, "test", 1000, null, default);
+
+            if (invalidOptions)
+            {
+                await Assert.ThrowsAsync<ArgumentException>(() => CreateAsync()).ConfigureAwait(false);
+                Assert.That(factory.Requested, Is.False);
+            }
+            else
+            {
+                ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(() => CreateAsync())
+                    .ConfigureAwait(false);
+                Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadNotSupported));
+                channel.Verify(c => c.Dispose(), Times.Once);
+            }
+        }
+
+        private sealed class ChannelFactory(ITelemetryContext telemetry, ITransportChannel channel)
+            : DefaultSessionFactory(telemetry)
+        {
+            public bool Requested { get; private set; }
+
+            public override Task<ITransportChannel> CreateChannelAsync(
+                ApplicationConfiguration configuration,
+                ITransportWaitingConnection? connection,
+                ConfiguredEndpoint endpoint,
+                bool updateBeforeConnect,
+                bool checkDomain,
+                CancellationToken ct = default)
+            {
+                Requested = true;
+                return Task.FromResult(channel);
+            }
+        }
+
         [Test]
         public void WithSubscriptionEngineReturnsAConfiguredCopyAndLeavesTheOriginal()
         {

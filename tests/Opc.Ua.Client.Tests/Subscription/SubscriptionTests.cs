@@ -131,6 +131,80 @@ namespace Opc.Ua.Client.Subscriptions
         }
 
         [Test]
+        public async Task PostReceiptFailureDoesNotRepeatSubscriptionCreationAsync()
+        {
+            var received = new CreateSubscriptionResponse
+            {
+                SubscriptionId = 22,
+                RevisedLifetimeCount = 30,
+                RevisedMaxKeepAliveCount = 10,
+                RevisedPublishingInterval = 1000
+            };
+            var failure = new ComplexTypeDeliveryException(
+                received,
+                ["ResponseHeader.AdditionalHeader"],
+                new ServiceResultException(StatusCodes.BadDecodingError));
+            m_mockSubscriptionServices.Setup(service => service.CreateSubscriptionAsync(
+                It.IsAny<RequestHeader>(), It.IsAny<double>(), It.IsAny<uint>(), It.IsAny<uint>(),
+                It.IsAny<uint>(), It.IsAny<bool>(), It.IsAny<byte>(), It.IsAny<CancellationToken>()))
+                .Throws(failure)
+                .Verifiable(Times.Once);
+            var clock = new FakeTimeProvider();
+            m_options.Configure(_ => TestSubscription.SubscriptionOptions);
+            var created = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            await using var sut = new TestSubscription(m_session, m_mockNotificationDataHandler.Object,
+                m_completion, m_options, m_telemetry, timeProvider: clock,
+                initialize: subscription => ((Subscription)subscription).OnAfterCreateAsync = _ =>
+                {
+                    created.TrySetResult(true);
+                    return default;
+                });
+            await created.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            Assert.That(sut.Id, Is.EqualTo(22));
+            Assert.That(sut.CurrentPublishingInterval, Is.EqualTo(TimeSpan.FromSeconds(1)));
+            m_mockNotificationDataHandler.Verify(handler => handler.OnSubscriptionStateChangedAsync(
+                sut, SubscriptionState.Error, It.IsAny<PublishState>(), It.IsAny<CancellationToken>()), Times.Once);
+            clock.Advance(TimeSpan.FromSeconds(2));
+            await sut.ModifyAsync(TestSubscription.SubscriptionOptions, CancellationToken.None).ConfigureAwait(false);
+            m_mockSubscriptionServices.Verify();
+            m_mockSubscriptionServices.VerifyNoOtherCalls();
+        }
+
+        [Test]
+        public async Task PostReceiptFailureKeepsRevisedSubscriptionSettingsAsync()
+        {
+            var revised = new ModifySubscriptionResponse
+            {
+                RevisedLifetimeCount = 30,
+                RevisedMaxKeepAliveCount = 10,
+                RevisedPublishingInterval = 1000
+            };
+            m_mockSubscriptionServices.Setup(service => service.ModifySubscriptionAsync(
+                It.IsAny<RequestHeader>(), 22, It.IsAny<double>(), It.IsAny<uint>(),
+                It.IsAny<uint>(), It.IsAny<uint>(), It.IsAny<byte>(), It.IsAny<CancellationToken>()))
+                .Throws(new ComplexTypeDeliveryException(revised, ["ResponseHeader.AdditionalHeader"],
+                    new ServiceResultException(StatusCodes.BadDecodingError)))
+                .Verifiable(Times.Once);
+            m_mockSubscriptionServices.Setup(service => service.SetPublishingModeAsync(
+                It.IsAny<RequestHeader>(), true, It.IsAny<ArrayOf<uint>>(), It.IsAny<CancellationToken>()))
+                .Throws(new ComplexTypeDeliveryException(new SetPublishingModeResponse { Results = [StatusCodes.Good] },
+                    ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError)))
+                .Verifiable(Times.Once);
+            await using var sut = new TestSubscription(m_session, m_mockNotificationDataHandler.Object,
+                m_completion, m_options, m_telemetry, 22);
+            SubscriptionOptions requested = TestSubscription.SubscriptionOptions with
+            {
+                Priority = 4,
+                PublishingEnabled = true
+            };
+            await sut.ModifyAsync(requested, CancellationToken.None).ConfigureAwait(false);
+            await sut.ModifyAsync(requested, CancellationToken.None).ConfigureAwait(false);
+            Assert.That(sut.CurrentPublishingInterval, Is.EqualTo(TimeSpan.FromSeconds(1)));
+            Assert.That(sut.CurrentPublishingEnabled, Is.True);
+            m_mockSubscriptionServices.Verify();
+        }
+
+        [Test]
         public async Task ChangeSubscriptionOptionsShouldCallCreateAsyncIfNotCreatedAsync()
         {
             // Arrange

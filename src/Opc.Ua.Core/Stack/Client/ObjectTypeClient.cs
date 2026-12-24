@@ -14,8 +14,12 @@ namespace Opc.Ua
     internal interface IApplicationValueDelivery
     {
         /// <summary>
-        /// Whether a typed-only result would require caller-initiated resolution.
+        /// Gets whether the caller must explicitly resolve encoded application values.
         /// </summary>
+        /// <value>
+        /// <see langword="true"/> if generated methods that cannot return raw structures must reject the call
+        /// before sending it; otherwise, <see langword="false"/>.
+        /// </value>
         bool RequiresExplicitResolution { get; }
     }
 

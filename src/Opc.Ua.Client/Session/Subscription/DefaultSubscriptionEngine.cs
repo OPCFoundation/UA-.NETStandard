@@ -586,10 +586,6 @@ namespace Opc.Ua.Client
                 uint retransmitSequenceNumber,
                 CancellationToken ct)
             {
-                if (m_context.SubscriptionServiceSet is Session session)
-                {
-                    return session.ReceiveRepublishAsync(requestHeader, subscriptionId, retransmitSequenceNumber, ct);
-                }
                 return m_context.SubscriptionServiceSet.RepublishAsync(
                     requestHeader,
                     subscriptionId,
@@ -681,7 +677,6 @@ namespace Opc.Ua.Client
                     ct);
             }
 
-            /// <inheritdoc/>
             /// <inheritdoc/>
             public ValueTask<PublishResponse> PublishAsync(
                 RequestHeader? requestHeader,

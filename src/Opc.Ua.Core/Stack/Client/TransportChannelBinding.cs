@@ -16,20 +16,23 @@ namespace Opc.Ua
         /// Captures the currently selected transport without acquiring its lifetime ownership.
         /// </summary>
         /// <param name="ct">The cancellation token supplied by the caller.</param>
+        /// <returns>A non-owning binding that rejects sends after the captured transport is replaced.</returns>
         ValueTask<TransportChannelBinding> CreateTransportBindingAsync(CancellationToken ct);
     }
 
     /// <summary>
     /// Retains isolated transport observations and rejects generation invalidation.
     /// </summary>
-    internal sealed class TransportChannelBinding : ITransportChannel, IResponsePolicyChannel
+    internal sealed class TransportChannelBinding :
+        ITransportChannel,
+        IResponsePolicyChannel
     {
         /// <summary>
         /// Validation and local response decoding instructions for a single bound send.
         /// </summary>
         internal readonly record struct DispatchContext(
             Func<bool> IsCurrent,
-            Func<IServiceMessageContext, IServiceMessageContext>? ResponseContext);
+            IResponseContextFactory? ResponseContextFactory);
 
         /// <summary>
         /// Initializes a new <c>TransportChannelBinding</c> instance.
@@ -119,12 +122,12 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public ValueTask<IServiceResponse> SendRequestAsync(
             IServiceRequest request,
-            Func<IServiceMessageContext, IServiceMessageContext>? responseContext,
+            IResponseContextFactory? responseContextFactory,
             CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
             ThrowIfInvalid();
-            return m_send(request, new DispatchContext(() => IsCurrent, responseContext), ct);
+            return m_send(request, new DispatchContext(() => IsCurrent, responseContextFactory), ct);
         }
 
         /// <inheritdoc/>

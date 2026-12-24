@@ -1504,8 +1504,8 @@ namespace Opc.Ua.Client.Subscriptions
             {
                 // delete the subscription.
                 ArrayOf<uint> subscriptionIds = new uint[] { Id };
-                DeleteSubscriptionsResponse response = await m_context.SubscriptionServiceSet.DeleteSubscriptionsAsync(null,
-                    subscriptionIds, ct).ConfigureAwait(false);
+                DeleteSubscriptionsResponse response = await ReceiveDeleteAsync(subscriptionIds, ct)
+                    .ConfigureAwait(false);
                 // validate response.
                 ClientBase.ValidateResponse(response.Results, subscriptionIds);
                 ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, subscriptionIds);
@@ -1531,8 +1531,7 @@ namespace Opc.Ua.Client.Subscriptions
             CancellationToken ct)
         {
             ArrayOf<uint> subscriptionIds = new uint[] { subscriptionId };
-            DeleteSubscriptionsResponse response = await m_context.SubscriptionServiceSet
-                .DeleteSubscriptionsAsync(null, subscriptionIds, ct)
+            DeleteSubscriptionsResponse response = await ReceiveDeleteAsync(subscriptionIds, ct)
                 .ConfigureAwait(false);
             ClientBase.ValidateResponse(response.Results, subscriptionIds);
             ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos,
@@ -1550,6 +1549,20 @@ namespace Opc.Ua.Client.Subscriptions
             OnSubscriptionDeleteCompleted();
         }
 
+        private async ValueTask<DeleteSubscriptionsResponse> ReceiveDeleteAsync(
+            ArrayOf<uint> subscriptionIds, CancellationToken ct)
+        {
+            (DeleteSubscriptionsResponse response, ComplexTypeDeliveryException? error) =
+                await SubscriptionServiceDelivery.ReceiveAsync(() =>
+                    m_context.SubscriptionServiceSet.DeleteSubscriptionsAsync(null, subscriptionIds, ct))
+                    .ConfigureAwait(false);
+            if (error != null)
+            {
+                ReportServiceDeliveryFailure(error);
+            }
+            return response;
+        }
+
         /// <summary>
         /// Creates a subscription on the server and adds all monitored items.
         /// </summary>
@@ -1563,12 +1576,23 @@ namespace Opc.Ua.Client.Subscriptions
                 // create the subscription.
                 AdjustCounts(options, out uint revisedMaxKeepAliveCount, out uint revisedLifetimeCount);
 
-                CreateSubscriptionResponse response = await m_context.SubscriptionServiceSet.CreateSubscriptionAsync(null,
-                    options.PublishingInterval.TotalMilliseconds, revisedLifetimeCount,
-                    revisedMaxKeepAliveCount, options.MaxNotificationsPerPublish,
-                    options.PublishingEnabled, options.Priority, ct).ConfigureAwait(false);
-
-                ct.ThrowIfCancellationRequested();
+                CreateSubscriptionResponse response;
+                ComplexTypeDeliveryException? deliveryError = null;
+                try
+                {
+                    response = await m_context.SubscriptionServiceSet.CreateSubscriptionAsync(null,
+                        options.PublishingInterval.TotalMilliseconds, revisedLifetimeCount,
+                        revisedMaxKeepAliveCount, options.MaxNotificationsPerPublish,
+                        options.PublishingEnabled, options.Priority, ct).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
+                }
+                catch (ComplexTypeDeliveryException ex) when (ex.Response is CreateSubscriptionResponse received)
+                {
+                    // The server has allocated the subscription. Retrying this call
+                    // would orphan its ID and skip the post-create hook for that ID.
+                    response = received;
+                    deliveryError = ex;
+                }
                 RememberRequestedSettings(
                     options.PublishingInterval,
                     revisedMaxKeepAliveCount,
@@ -1581,6 +1605,10 @@ namespace Opc.Ua.Client.Subscriptions
                     response.RevisedMaxKeepAliveCount, response.RevisedLifetimeCount,
                     options.Priority, options.MaxNotificationsPerPublish,
                     options.PublishingEnabled, response.ResponseHeader.Timestamp);
+                if (deliveryError != null)
+                {
+                    ReportServiceDeliveryFailure(deliveryError);
+                }
             }
             finally
             {
@@ -1606,10 +1634,19 @@ namespace Opc.Ua.Client.Subscriptions
                     options.Priority,
                     options.MaxNotificationsPerPublish))
             {
-                ModifySubscriptionResponse response = await m_context.SubscriptionServiceSet.ModifySubscriptionAsync(null, Id,
-                    options.PublishingInterval.TotalMilliseconds, revisedLifetimeCount,
-                    revisedMaxKeepAliveCount, options.MaxNotificationsPerPublish, options.Priority,
-                    ct).ConfigureAwait(false);
+                ModifySubscriptionResponse response;
+                try
+                {
+                    response = await m_context.SubscriptionServiceSet.ModifySubscriptionAsync(null, Id,
+                        options.PublishingInterval.TotalMilliseconds, revisedLifetimeCount,
+                        revisedMaxKeepAliveCount, options.MaxNotificationsPerPublish, options.Priority,
+                        ct).ConfigureAwait(false);
+                }
+                catch (ComplexTypeDeliveryException ex) when (ex.Response is ModifySubscriptionResponse received)
+                {
+                    response = received;
+                    ReportServiceDeliveryFailure(ex);
+                }
 
                 if (options.PublishingEnabled != CurrentPublishingEnabled)
                 {
@@ -1642,8 +1679,17 @@ namespace Opc.Ua.Client.Subscriptions
             {
                 // modify the subscription.
                 ArrayOf<uint> subscriptionIds = new uint[] { Id };
-                SetPublishingModeResponse response = await m_context.SubscriptionServiceSet.SetPublishingModeAsync(
-                    null, options.PublishingEnabled, subscriptionIds, ct).ConfigureAwait(false);
+                SetPublishingModeResponse response;
+                try
+                {
+                    response = await m_context.SubscriptionServiceSet.SetPublishingModeAsync(
+                        null, options.PublishingEnabled, subscriptionIds, ct).ConfigureAwait(false);
+                }
+                catch (ComplexTypeDeliveryException ex) when (ex.Response is SetPublishingModeResponse received)
+                {
+                    response = received;
+                    ReportServiceDeliveryFailure(ex);
+                }
 
                 // validate response.
                 ClientBase.ValidateResponse(response.Results, subscriptionIds);
@@ -1660,6 +1706,18 @@ namespace Opc.Ua.Client.Subscriptions
                     this,
                     options.PublishingEnabled ? "Enabled" : "Disabled");
             }
+        }
+
+        /// <inheritdoc/>
+        void IMonitoredItemManagerContext.ReportServiceDeliveryFailure(ComplexTypeDeliveryException error)
+        {
+            ReportServiceDeliveryFailure(error);
+        }
+
+        private void ReportServiceDeliveryFailure(ComplexTypeDeliveryException error)
+        {
+            Logger.SubscriptionServiceDeliveryFailed(error, Id, error.StatusCode);
+            OnSubscriptionStateChanged(SubscriptionState.Error);
         }
 
         /// <summary>
@@ -2249,5 +2307,16 @@ namespace Opc.Ua.Client.Subscriptions
             this ILogger logger,
             Exception? exception,
             uint subscriptionId);
+
+        /// <summary>
+        /// Distinguishes a local delivery failure from a failed wire operation.
+        /// </summary>
+        [LoggerMessage(EventId = ClientEventIds.ComplexTypeDelivery + 2, Level = LogLevel.Error,
+            Message = "Subscription {SubscriptionId}: server responded but local delivery failed: {StatusCode}.")]
+        internal static partial void SubscriptionServiceDeliveryFailed(
+            this ILogger logger,
+            Exception exception,
+            uint subscriptionId,
+            StatusCode statusCode);
     }
 }

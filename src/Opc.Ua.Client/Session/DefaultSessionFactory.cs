@@ -189,6 +189,7 @@ namespace Opc.Ua.Client
             ArrayOf<string> preferredLocales,
             CancellationToken ct = default)
         {
+            LazyComplexTypes?.Validate();
             if (reverseConnectManager == null)
             {
                 return await CreateAsync(
@@ -487,6 +488,7 @@ namespace Opc.Ua.Client
             ArrayOf<EndpointDescription> availableEndpoints = default,
             ArrayOf<string> discoveryProfileUris = default)
         {
+            LazyComplexTypes?.ValidateChannel(channel);
             return new Session(
                 channel,
                 configuration,
@@ -534,6 +536,7 @@ namespace Opc.Ua.Client
             DiagnosticsMasks returnDiagnostics,
             CancellationToken ct = default)
         {
+            LazyComplexTypes?.Validate();
             // initialize the channel which will be created with the server.
             ITransportChannel channel = await CreateChannelAsync(
                     configuration,
@@ -544,40 +547,34 @@ namespace Opc.Ua.Client
                     ct)
                 .ConfigureAwait(false);
 
-            // create the session object.
-            ISession session = Create(
-                channel,
-                configuration,
-                endpoint,
-                null,
-                null,
-                endpoint.DiscoveryEndpoints);
-            session.ReturnDiagnostics = returnDiagnostics;
-
-            // create the session.
-            UserIdentity? tempIdentity = identity == null ? new UserIdentity() : null;
+            ISession? session = null;
             try
             {
+                session = Create(channel, configuration, endpoint, null, null, endpoint.DiscoveryEndpoints);
+                session.ReturnDiagnostics = returnDiagnostics;
                 await session
                     .OpenAsync(
                         sessionName,
                         sessionTimeout,
-                        // tempIdentity is set when identity is null (line above), so the
-                        // coalesce always yields a non-null IUserIdentity at runtime.
-                        identity ?? tempIdentity!,
+                        identity ?? new UserIdentity(),
                         preferredLocales,
                         checkDomain,
                         ct)
                     .ConfigureAwait(false);
-                tempIdentity = null; // ownership transferred to session
+                return session;
             }
-            catch (Exception)
+            catch
             {
-                session.Dispose();
+                if (session == null)
+                {
+                    channel.Dispose();
+                }
+                else
+                {
+                    await session.DisposeAsync().ConfigureAwait(false);
+                }
                 throw;
             }
-
-            return session;
         }
 
         private ISubscriptionEngineFactory? m_subscriptionEngineFactory;

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using System.Xml;
 using Moq;
@@ -26,11 +27,11 @@ namespace Opc.Ua.Types.Tests.Encoders
         {
             ServiceMessageContext eager = CreateContext();
             var policy = new Policy();
-            var optedIn = new ServiceMessageContext(eager, eager.Telemetry) { RetainedBodyPolicy = policy };
+            var optedIn = new ServiceMessageContext(eager, eager.Telemetry) { ExtensionObjectCapturePolicy = policy };
             var copy = new ServiceMessageContext(optedIn, eager.Telemetry);
-            optedIn.RetainedBodyPolicy = null;
+            optedIn.ExtensionObjectCapturePolicy = null;
             ServiceMessageContext unknown = ServiceMessageContext.CreateEmpty(eager.Telemetry);
-            unknown.RetainedBodyPolicy = policy;
+            unknown.ExtensionObjectCapturePolicy = policy;
             Argument argument = CreateArgument();
             byte[] wire = Encode(encoding, eager, e => e.WriteExtensionObject("F", new ExtensionObject(argument)));
             ExtensionObject original = Read(encoding, eager, wire, parser);
@@ -39,20 +40,20 @@ namespace Opc.Ua.Types.Tests.Encoders
 
             ExtensionObject known = Read(encoding, copy, wire, parser);
             ExtensionObject missing = Read(encoding, unknown, wire, parser);
-            Assert.That(known.RetentionPolicy, Is.SameAs(policy));
-            Assert.That(missing.RetentionPolicy, Is.SameAs(policy));
+            Assert.That(known.CapturePolicy, Is.SameAs(policy));
+            Assert.That(missing.CapturePolicy, Is.SameAs(policy));
             Assert.That(known.RetainedEnvelopeEncoding, Is.EqualTo(encoding));
             Assert.That(known, Is.EqualTo(missing));
             Assert.That(missing.TryDecodeRetained(unknown, out _), Is.False);
             var clone = new ExtensionObject(known);
-            Assert.That(clone.RetentionPolicy, Is.SameAs(policy));
+            Assert.That(clone.CapturePolicy, Is.SameAs(policy));
             Assert.That(clone.GetHashCode(), Is.EqualTo(known.GetHashCode()));
             Assert.That(clone.ToString(), Is.EqualTo(known.ToString()));
             Assert.That(ExtensionObject.ToEncodeable(clone), Is.Null);
             Assert.That(clone.TryGetValue(out IEncodeable? _), Is.False);
             Assert.That(clone.TryGetValue(out Argument? _, eager), Is.False);
             Assert.That(Variant.From(clone).TryGetStructure<Argument>(eager, out Argument? _), Is.False);
-            Assert.That(clone.WithTypeId(clone.TypeId).RetentionPolicy, Is.SameAs(policy));
+            Assert.That(clone.WithTypeId(clone.TypeId).CapturePolicy, Is.SameAs(policy));
 
             Assert.That(missing.TryDecodeRetained(eager, out IEncodeable? resolved), Is.True);
             Assert.That(argument.IsEqual(resolved), Is.True);
@@ -80,8 +81,9 @@ namespace Opc.Ua.Types.Tests.Encoders
             ServiceMessageContext context = CreateContext();
             var value = new ExtensionObject(CreateArgument());
             ArrayOf<ExtensionObject> values = [value, value];
-            var policy = new Policy { VariantsOnly = true };
-            context.RetainedBodyPolicy = policy;
+            var selected = new Policy();
+            var policy = new Policy { VariantsOnly = true, Selected = selected };
+            context.ExtensionObjectCapturePolicy = policy;
             byte[] wire = Encode(encoding, context, e =>
             {
                 e.WriteExtensionObjectArray("Control", values);
@@ -92,15 +94,16 @@ namespace Opc.Ua.Types.Tests.Encoders
             using IDecoder decoder = Open(encoding, context, wire, parser);
             ArrayOf<ExtensionObject> control = decoder.ReadExtensionObjectArray("Control");
             Assert.That(control[0].TryGetValue(out Argument? _), Is.True);
+            Assert.That(control[0].CapturePolicy, Is.Null);
             Assert.That(policy.LastField, Is.EqualTo("Control"));
             ExtensionObject scalar = decoder.ReadVariant("Scalar").GetExtensionObject();
             Variant array = decoder.ReadVariant("Array");
             MatrixOf<ExtensionObject> matrix = decoder.ReadVariant("Matrix").GetExtensionObjectMatrix();
-            Assert.That(scalar.RetentionPolicy, Is.SameAs(policy));
-            Assert.That(array.GetExtensionObjectArray()[1].RetentionPolicy, Is.SameAs(policy));
+            Assert.That(scalar.CapturePolicy, Is.SameAs(selected));
+            Assert.That(array.GetExtensionObjectArray()[1].CapturePolicy, Is.SameAs(selected));
             Assert.That(array.TryGetStructure(context, out ArrayOf<Argument> _), Is.False);
             Assert.That(matrix.Dimensions, Is.EqualTo([1, 2]));
-            Assert.That(matrix.ToArrayOf()[1].RetentionPolicy, Is.SameAs(policy));
+            Assert.That(matrix.ToArrayOf()[1].CapturePolicy, Is.SameAs(selected));
         }
 
         [Test]
@@ -115,7 +118,7 @@ namespace Opc.Ua.Types.Tests.Encoders
             var factory = new Mock<IEncodeableFactory>(MockBehavior.Strict);
             var opaque = new ServiceMessageContext(context.Telemetry, factory.Object)
             {
-                RetainedBodyPolicy = policy
+                ExtensionObjectCapturePolicy = policy
             };
             ExtensionObject retained = Read(source, opaque, wire);
             Assert.That(retained.TryDecodeRetained(context, out IEncodeable? instance), Is.True);
@@ -141,7 +144,7 @@ namespace Opc.Ua.Types.Tests.Encoders
             byte[] wire = Encode(
                 encoding, context, e => e.WriteExtensionObject("F", new ExtensionObject(CreateArgument())));
             ServiceMessageContext unknown = ServiceMessageContext.CreateEmpty(context.Telemetry);
-            unknown.RetainedBodyPolicy = new Policy { VariantsOnly = true };
+            unknown.ExtensionObjectCapturePolicy = new Policy { VariantsOnly = true };
             using IDecoder decoder = Open(encoding, unknown, wire, parser);
             ServiceResultException? failure = Assert.Throws<ServiceResultException>(
                 () => decoder.ReadEncodeableAsExtensionObject<Argument>("F"));
@@ -159,7 +162,7 @@ namespace Opc.Ua.Types.Tests.Encoders
                     argument.BinaryEncodingId, ByteString.From(Encode(format, context, argument.Encode)))
                 : new ExtensionObject(argument.XmlEncodingId, EncodeableObject.EncodeXml(argument, context));
             byte[] wire = Encode(EncodingType.Json, context, e => e.WriteExtensionObject("F", raw));
-            context.RetainedBodyPolicy = new Policy();
+            context.ExtensionObjectCapturePolicy = new Policy();
             ExtensionObject body = Read(EncodingType.Json, context, wire);
             Assert.That(body.TypeId, Is.EqualTo(argument.TypeId));
             Assert.That(body.Encoding, Is.EqualTo(raw.Encoding));
@@ -172,13 +175,53 @@ namespace Opc.Ua.Types.Tests.Encoders
         }
 
         [Test]
+        public void JsonCaptureKeepsTheOriginalDecoderOptions()
+        {
+            ServiceMessageContext context = CreateContext();
+            context.ExtensionObjectCapturePolicy = new Policy();
+            var options = new JsonDecoderOptions { ParseStrict = false, CaseInsensitivePropertyMatching = true };
+            ExtensionObject retained;
+            using (var decoder = new JsonDecoder(
+                """{"F":{"UaTypeId":"i=296","name":"captured"}}""", context, options))
+            {
+                retained = decoder.ReadExtensionObject("F");
+            }
+            options.CaseInsensitivePropertyMatching = false;
+            Assert.That(retained.TryDecodeRetained(context, out IEncodeable? value), Is.True);
+            Assert.That(((Argument)value!).Name, Is.EqualTo("captured"));
+        }
+
+        [TestCase(EncodingType.Binary)]
+        [TestCase(EncodingType.Xml)]
+        [TestCase(EncodingType.Xml, true)]
+        public void EmbeddedBodyUsesItsOwnCodecAndKeepsTheWireEnvelope(EncodingType envelope, bool parser = false)
+        {
+            ServiceMessageContext context = CreateContext();
+            Argument argument = CreateArgument();
+            ExtensionObject raw = envelope == EncodingType.Xml
+                ? new ExtensionObject(argument.BinaryEncodingId,
+                    ByteString.From(Encode(EncodingType.Binary, context, argument.Encode)))
+                : new ExtensionObject(argument.XmlEncodingId, EncodeableObject.EncodeXml(argument, context));
+            byte[] wire = Encode(envelope, context, e => e.WriteExtensionObject("F", raw));
+            context.ExtensionObjectCapturePolicy = new Policy();
+            ExtensionObject captured = Read(envelope, context, wire, parser);
+            Assert.That(captured.RetainedEnvelopeEncoding, Is.EqualTo(envelope));
+            Assert.That(captured.Encoding, Is.EqualTo(raw.Encoding));
+            Assert.That(captured.TypeId, Is.EqualTo(raw.TypeId));
+            Assert.That(captured.TryDecodeRetained(context, out IEncodeable? decoded), Is.True);
+            Assert.That(argument.IsEqual(decoded), Is.True);
+            byte[] forwarded = Encode(envelope, context, e => e.WriteExtensionObject("F", captured));
+            Assert.That(Read(envelope, context, forwarded, parser), Is.EqualTo(captured));
+        }
+
+        [Test]
         public void NativeXmlAlsoAcceptsADataTypeIdentifier()
         {
             ServiceMessageContext context = CreateContext();
             Argument argument = CreateArgument();
             var raw = new ExtensionObject(argument.TypeId, EncodeableObject.EncodeXml(argument, context));
             byte[] wire = Encode(EncodingType.Xml, context, e => e.WriteExtensionObject("F", raw));
-            context.RetainedBodyPolicy = new Policy();
+            context.ExtensionObjectCapturePolicy = new Policy();
             ExtensionObject retained = Read(EncodingType.Xml, context, wire);
             Assert.That(retained.TypeId, Is.EqualTo(argument.TypeId));
             Assert.That(retained.TryDecodeRetained(context, out IEncodeable? result), Is.True);
@@ -191,7 +234,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         public void NullAndBodylessValuesDoNotAcquireAResolvableBody(EncodingType encoding)
         {
             ServiceMessageContext context = CreateContext();
-            context.RetainedBodyPolicy = new Policy();
+            context.ExtensionObjectCapturePolicy = new Policy();
             var bodyless = new ExtensionObject(new ExpandedNodeId(909090u));
             byte[] wire = Encode(encoding, context, e =>
             {
@@ -202,7 +245,35 @@ namespace Opc.Ua.Types.Tests.Encoders
             Assert.That(decoder.ReadExtensionObject("Empty").IsNull, Is.True);
             ExtensionObject actual = decoder.ReadExtensionObject("Id");
             Assert.That(actual, Is.EqualTo(bodyless));
-            Assert.That(actual.RetentionPolicy, Is.Null);
+            Assert.That(actual.CapturePolicy, Is.Null);
+        }
+
+        /// <summary>
+        /// The same compact envelope represents a default instance only when its type is registered.
+        /// </summary>
+        [Test]
+        public void CompactJsonRetainsDefaultInstanceOnlyForRegisteredType()
+        {
+            ServiceMessageContext known = CreateContext();
+            ServiceMessageContext unknown = ServiceMessageContext.CreateEmpty(known.Telemetry);
+            var policy = new Policy();
+            known.ExtensionObjectCapturePolicy = policy;
+            unknown.ExtensionObjectCapturePolicy = policy;
+            var instance = new Argument();
+            using var encoder = new JsonEncoder(known, JsonEncoderOptions.Compact);
+            encoder.WriteExtensionObject("F", new ExtensionObject(instance));
+            string wire = encoder.CloseAndReturnText()!;
+
+            using var registered = new JsonDecoder(wire, known);
+            ExtensionObject retained = registered.ReadExtensionObject("F");
+            Assert.That(retained.CapturePolicy, Is.SameAs(policy));
+            Assert.That(retained.TryDecodeRetained(known, out IEncodeable? decoded), Is.True);
+            Assert.That(instance.IsEqual(decoded), Is.True);
+
+            using var unregistered = new JsonDecoder(wire, unknown);
+            ExtensionObject bodyless = unregistered.ReadExtensionObject("F");
+            Assert.That(bodyless, Is.EqualTo(new ExtensionObject(instance.TypeId)));
+            Assert.That(bodyless.CapturePolicy, Is.Null);
         }
 
         [Test]
@@ -218,7 +289,7 @@ namespace Opc.Ua.Types.Tests.Encoders
             byte[] wire = Encode(
                 EncodingType.Binary, context, e => e.WriteExtensionObject("F", new ExtensionObject(argument)));
 
-            context.RetainedBodyPolicy = new Policy();
+            context.ExtensionObjectCapturePolicy = new Policy();
             using var decoder = new BinaryDecoder(wire, context);
             decoder.SetMappingTables(streamNamespaces, null);
             ExtensionObject retained = decoder.ReadExtensionObject("F");
@@ -241,13 +312,13 @@ namespace Opc.Ua.Types.Tests.Encoders
             var raw = new ExtensionObject(
                 argument.BinaryEncodingId, new ByteString(rented.AsMemory(2, encoded.Length)));
             var policy = new Policy();
-            ExtensionObject retained = raw.WithRetentionPolicy(policy);
+            ExtensionObject retained = raw.WithCapturePolicy(policy);
             rented.AsSpan().Clear();
             Assert.That(retained.TryGetAsBinary(out ByteString binary), Is.True);
             Assert.That(binary.ToArray(), Is.EqualTo(encoded));
-            Assert.That(retained.WithRetentionPolicy(new Policy()).RetentionPolicy, Is.SameAs(policy));
+            Assert.That(retained.WithCapturePolicy(new Policy()).CapturePolicy, Is.SameAs(policy));
             ExtensionObject changed = retained.WithTypeId(argument.TypeId);
-            Assert.That(changed.RetentionPolicy, Is.SameAs(policy));
+            Assert.That(changed.CapturePolicy, Is.SameAs(policy));
             Assert.That(changed.TryDecodeRetained(context, out _), Is.False);
             Assert.Throws<ServiceResultException>(
                 () => Encode(EncodingType.Binary, context, e => e.WriteExtensionObject("F", changed)));
@@ -260,7 +331,7 @@ namespace Opc.Ua.Types.Tests.Encoders
             Argument argument = CreateArgument();
             byte[] wire = Encode(
                 EncodingType.Binary, context, e => e.WriteExtensionObject("F", new ExtensionObject(argument)));
-            context.RetainedBodyPolicy = new Policy();
+            context.ExtensionObjectCapturePolicy = new Policy();
             context.MaxStringLength = 2;
             ExtensionObject retained = Read(EncodingType.Binary, context, wire);
             context.MaxStringLength = 1024;
@@ -271,7 +342,25 @@ namespace Opc.Ua.Types.Tests.Encoders
             byte[] padded = new byte[binary.Length + 1];
             binary.Span.CopyTo(padded);
             var trailing = new ExtensionObject(argument.BinaryEncodingId, ByteString.From(padded));
-            Assert.That(trailing.WithRetentionPolicy(new Policy()).TryDecodeRetained(context, out _), Is.False);
+            Assert.That(trailing.WithCapturePolicy(new Policy()).TryDecodeRetained(context, out _), Is.False);
+        }
+
+        [Test]
+        public void BinaryReplayDoesNotChargeTheResponseForTheSameBodyTwice()
+        {
+            ServiceMessageContext context = CreateContext();
+            Argument argument = CreateArgument();
+            byte[] bytes = Encode(EncodingType.Binary, context, argument.Encode);
+            var budget = new DecoderRecoveries();
+            int limit = BinaryDecoder.GetEncodeableLimit(context, bytes.Length);
+            Assert.That(budget.TryCountEncodeables(limit - 1, limit), Is.True);
+            ExtensionObject body = ExtensionObject.FromCapture(new BinaryEncoder.ExtensionObjectCapture(
+                argument.BinaryEncodingId, ByteString.From(bytes), new Policy(), recoveries: budget));
+            Assert.That(body.TryDecodeRetained(context, out IEncodeable? first), Is.True);
+            Assert.That(budget.TryCountEncodeables(1, limit), Is.False);
+            Assert.That(body.TryDecodeRetained(context, out IEncodeable? second), Is.True);
+            Assert.That(second, Is.Not.SameAs(first));
+            Assert.That(argument.IsEqual(second), Is.True);
         }
 
         [Test]
@@ -281,7 +370,7 @@ namespace Opc.Ua.Types.Tests.Encoders
             var policy = new Policy { VariantsOnly = true };
             context.DeferNotificationBodies = true;
             context.RecycleNotificationBodies = true;
-            context.RetainedBodyPolicy = policy;
+            context.ExtensionObjectCapturePolicy = policy;
             var events = new EventNotificationList
             {
                 Events = [new EventFieldList { EventFields = [Variant.From(new ExtensionObject(CreateArgument()))] }]
@@ -290,13 +379,13 @@ namespace Opc.Ua.Types.Tests.Encoders
                 EncodingType.Binary, context, e => e.WriteExtensionObject("F", new ExtensionObject(events)));
             ExtensionObject outer = Read(EncodingType.Binary, context, wire);
             Assert.That(outer.IsDeferred, Is.True);
-            context.RetainedBodyPolicy = null;
+            context.ExtensionObjectCapturePolicy = null;
             Assert.That(outer.TryGetValue(out EventNotificationList? first), Is.True);
             ExtensionObject retained = first!.Events[0].EventFields[0].GetExtensionObject();
-            Assert.That(retained.RetentionPolicy, Is.SameAs(policy));
+            Assert.That(retained.CapturePolicy, Is.SameAs(policy));
             outer.RewindDeferredBody();
             Assert.That(outer.TryGetValue(out EventNotificationList? second), Is.True);
-            Assert.That(second!.Events[0].EventFields[0].GetExtensionObject().RetentionPolicy, Is.SameAs(policy));
+            Assert.That(second!.Events[0].EventFields[0].GetExtensionObject().CapturePolicy, Is.SameAs(policy));
             outer.ReleaseDeferredBody(recycle: true);
             Assert.That(retained.TryDecodeRetained(context, out IEncodeable? decoded), Is.True);
             Assert.That(CreateArgument().IsEqual(decoded), Is.True);
@@ -363,20 +452,31 @@ namespace Opc.Ua.Types.Tests.Encoders
             return stream;
         }
 
-        private sealed class Policy : IRetainedBodyPolicy
+        private sealed class Policy : IExtensionObjectCapturePolicy
         {
             public bool VariantsOnly { get; init; }
+            public Policy? Selected { get; init; }
             public bool RejectWrites { get; set; }
             public int Writes { get; private set; }
             public string? LastField { get; private set; }
             public ExpandedNodeId WrittenId { get; private set; }
             public ExtensionObjectEncoding WrittenEncoding { get; private set; }
 
-            public IRetainedBodyPolicy? Select(
-                IServiceMessageContext context, ExpandedNodeId typeId, string? fieldName, bool inVariant)
+            public bool TrySelect(
+                IServiceMessageContext context,
+                ExpandedNodeId typeId,
+                string? fieldName,
+                bool inVariant,
+                [NotNullWhen(true)] out IExtensionObjectCapturePolicy? selected)
             {
                 LastField = fieldName;
-                return inVariant || !VariantsOnly ? this : null;
+                if (VariantsOnly && !inVariant)
+                {
+                    selected = null;
+                    return false;
+                }
+                selected = Selected ?? this;
+                return true;
             }
 
             public void ValidateForwarding(

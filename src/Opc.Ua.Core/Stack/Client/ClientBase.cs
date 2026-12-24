@@ -37,20 +37,17 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Optional local operation policy. Nothing is attached to the shared channel or wire header.
+        /// Per-client dispatch, defaulting to a direct send on the current transport.
         /// </summary>
-        internal Func<ITransportChannel, IServiceRequest, CancellationToken, ValueTask<IServiceResponse>>?
-            ServiceDispatch { get; set; }
+        internal Func<ITransportChannel, IServiceRequest, CancellationToken, ValueTask<IServiceResponse>>
+            ServiceDispatch { get; set; } = static (channel, request, ct) => channel.SendRequestAsync(request, ct);
 
         /// <summary>
         /// Sends one generated service request through this client's dispatch policy.
         /// </summary>
         protected ValueTask<IServiceResponse> SendServiceRequestAsync(IServiceRequest request, CancellationToken ct)
         {
-            ITransportChannel channel = TransportChannel;
-            return ServiceDispatch is { } dispatch
-                ? dispatch(channel, request, ct)
-                : channel.SendRequestAsync(request, ct);
+            return ServiceDispatch(TransportChannel, request, ct);
         }
 
         /// <inheritdoc/>

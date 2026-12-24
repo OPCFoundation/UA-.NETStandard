@@ -27,7 +27,7 @@ namespace Opc.Ua.Client
             {
                 return new ValueTask<ExtensionObject>(body);
             }
-            if (body.RetentionPolicy is not ComplexValueOrigin origin)
+            if (body.CapturePolicy is not ComplexValueOrigin origin)
             {
                 throw new ServiceResultException(StatusCodes.BadNotSupported,
                     "The encoded value was not received with a bound complex type policy.");

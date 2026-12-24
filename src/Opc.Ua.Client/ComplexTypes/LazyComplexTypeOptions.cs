@@ -52,7 +52,8 @@ namespace Opc.Ua.Client
         public int MaxPendingTypes { get; init; } = 1024;
 
         /// <summary>
-        /// Gets the maximum number of types that can participate in one discovery.
+        /// Gets the maximum number of types in one dependency closure. For a legacy
+        /// dictionary load this also bounds the total number of dictionary entries.
         /// </summary>
         public int MaxTypesPerLoad { get; init; } = 256;
 
@@ -66,6 +67,44 @@ namespace Opc.Ua.Client
         /// </summary>
         public Func<IComplexTypeFactory> TypeBuilderFactory { get; init; } =
             static () => new DefaultComplexTypeFactory();
+
+        /// <summary>
+        /// Resolves the same factory defaults for DI and direct connections before either starts connecting.
+        /// </summary>
+        internal static LazyComplexTypeOptions? Resolve(
+            LazyComplexTypeOptions? options,
+            ISessionFactory? factory,
+            bool eager)
+        {
+            LazyComplexTypeOptions? configured = factory switch
+            {
+                DefaultSessionFactory direct => direct.LazyComplexTypes,
+                ChannelManagerSessionFactory shared => shared.LazyComplexTypes,
+                ManagedSessionFactory wrapper => wrapper.LazyComplexTypes,
+                _ => null
+            };
+            if (options != null && configured != null && options != configured)
+            {
+                throw new ArgumentException(
+                    "The session and its factory specify different lazy complex type settings.", nameof(options));
+            }
+            options ??= configured;
+            options?.Validate(eager);
+            return options;
+        }
+
+        /// <summary>
+        /// Rejects an incompatible transport before a session acquires any resources.
+        /// </summary>
+        internal void ValidateChannel(ITransportChannel channel)
+        {
+            Validate();
+            if (channel is not IResponsePolicyChannel)
+            {
+                throw new ServiceResultException(StatusCodes.BadNotSupported,
+                    "The session transport does not support per-request application value delivery.");
+            }
+        }
 
         /// <summary>
         /// Rejects contradictory configuration and invalid resource bounds before use.

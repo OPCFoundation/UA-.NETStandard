@@ -79,20 +79,32 @@ namespace Opc.Ua.SourceGeneration
 
         /// <summary>
         /// Separate from the wire contracts so older targets can omit the traversal API.
+        /// Keep assignments in the declaring type so derived types in other assemblies
+        /// can visit private and init-only fields through the protected helper.
         /// </summary>
         internal static readonly TemplateString ApplicationValueContainer = TemplateString.Parse(
             $$"""
             {{Tokens.AccessModifier}} partial {{Tokens.NodeClass}} {{Tokens.ClassName}} :
-                global::Opc.Ua.IApplicationValueContainer
+                global::Opc.Ua.IVisitableEncodeable
             {
                 /// <inheritdoc/>
-                void global::Opc.Ua.IApplicationValueContainer.VisitApplicationValues(
-                    global::Opc.Ua.IApplicationValueVisitor visitor)
+                void global::Opc.Ua.IVisitableEncodeable.VisitFields(
+                    global::Opc.Ua.IEncodeableVisitor visitor)
                 {
                     if (visitor is null)
                     {
                         throw new global::System.ArgumentNullException(nameof(visitor));
                     }
+                    Visit{{Tokens.ClassName}}Fields(visitor);
+                }
+
+                /// <summary>
+                /// Visits the inherited and declared fields of this type.
+                /// </summary>
+                {{Tokens.AccessorSymbol}} void Visit{{Tokens.ClassName}}Fields(
+                    global::Opc.Ua.IEncodeableVisitor visitor)
+                {
+                    {{Tokens.BaseClassName}}
                     {{ApplicationValueFields}}
                 }
             }

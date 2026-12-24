@@ -1572,8 +1572,9 @@ or use `ManagedSessionBuilder.WithUserIdentity` for a fixed identity. The `Manag
 
 ## Complex types
 
-To [load types on demand](LazyComplexTypes.md), set `options.Session.LazyComplexTypes` via the session options
-initializer instead of enabling `LoadComplexTypes`. `AddManagedClient` honors an explicit lazy policy.
+To [load types on demand](ComplexTypes.md#lazy-complex-types-in-the-client), set `options.Session.LazyComplexTypes`
+via the session options initializer instead of enabling `LoadComplexTypes`. `AddManagedClient` honors an explicit
+lazy policy.
 
 ```csharp
 services.AddOpcUa().AddClient(/* … */).AddComplexTypes();

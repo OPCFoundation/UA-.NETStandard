@@ -297,7 +297,7 @@ namespace Opc.Ua.Client.WebApi
         /// <typeparam name="TResponse">The route's response type.</typeparam>
         internal async ValueTask<IServiceResponse> InvokeServiceAsync<TRequest, TResponse>(
             TRequest request,
-            Func<IServiceMessageContext, IServiceMessageContext>? responseContext,
+            IResponseContextFactory? responseContextFactory,
             CancellationToken ct)
             where TRequest : IServiceRequest
             where TResponse : IServiceResponse, new()
@@ -310,7 +310,7 @@ namespace Opc.Ua.Client.WebApi
             byte[] payload = await SendRouteAsync(route, request, ct).ConfigureAwait(false);
             return WebApiBodyCodec.DecodeBody<TResponse>(
                 payload,
-                responseContext == null ? m_messageContext : responseContext(m_messageContext),
+                responseContextFactory?.Create(m_messageContext) ?? m_messageContext,
                 s_clientDecoderOptions);
         }
 

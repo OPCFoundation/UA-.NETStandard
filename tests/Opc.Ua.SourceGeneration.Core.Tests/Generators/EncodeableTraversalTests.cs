@@ -22,7 +22,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
     [TestFixture]
     [Category("Generator")]
     [Parallelizable]
-    public sealed class ApplicationValueTraversalTests
+    public sealed class EncodeableTraversalTests
     {
         /// <summary>
         /// Verify the standard service path, including the value-type element of WriteRequest.
@@ -37,7 +37,8 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
 
             Dictionary<string, string> walkers = CSharpSyntaxTree.ParseText(code).GetRoot().DescendantNodes()
                 .OfType<MethodDeclarationSyntax>()
-                .Where(m => m.Identifier.ValueText == nameof(IApplicationValueContainer.VisitApplicationValues))
+                .Where(m => m.Parent is TypeDeclarationSyntax type &&
+                    m.Identifier.ValueText == $"Visit{type.Identifier.ValueText}Fields")
                 .ToDictionary(m => ((TypeDeclarationSyntax)m.Parent!).Identifier.ValueText, m => m.ToString());
             Assert.That(walkers["WriteRequest"], Does.Contain("VisitArray(visitor, \"NodesToWrite\""));
             Assert.That(walkers["WriteValue"], Does.Contain("visitor.VisitDataValue(\"Value\""));
@@ -67,16 +68,16 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             generated["Setup.cs"] = kSetup;
             Assembly assembly = DataTypeModelTests.Compile(generated);
             Type type = assembly.GetType("Test.Values.Packet", throwOnError: true)!;
-            var packet = (IApplicationValueContainer)type.GetMethod("Create")!.Invoke(null, null)!;
+            var packet = (IVisitableEncodeable)type.GetMethod("Create")!.Invoke(null, null)!;
             var reader = new Visitor();
-            packet.VisitApplicationValues(reader);
+            packet.VisitFields(reader);
             Assert.That(reader.Fields, Is.EqualTo(s_packetFields));
             Assert.That(reader.Values, Is.EqualTo(s_originalValues));
 
             var writer = new Visitor { Replace = true };
-            packet.VisitApplicationValues(writer);
+            packet.VisitFields(writer);
             var updated = new Visitor();
-            packet.VisitApplicationValues(updated);
+            packet.VisitFields(updated);
 
             Assert.That(updated.Fields, Is.EqualTo(reader.Fields));
             Assert.That(updated.Values, Is.EqualTo(s_updatedValues));
@@ -179,14 +180,14 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Type type = assembly.GetType("Test.Source.Child", throwOnError: true)!;
             if (omitVisitor)
             {
-                Assert.That(typeof(IApplicationValueContainer).IsAssignableFrom(type), Is.False);
+                Assert.That(typeof(IVisitableEncodeable).IsAssignableFrom(type), Is.False);
                 Assert.That(typeof(IEncodeable).IsAssignableFrom(type), Is.True);
                 return;
             }
-            var instance = (IApplicationValueContainer)Activator.CreateInstance(type)!;
+            var instance = (IVisitableEncodeable)Activator.CreateInstance(type)!;
             var original = (ArrayOf<DataValue>)type.GetProperty("Values")!.GetValue(instance)!;
             var visitor = new Visitor { Replace = true };
-            instance.VisitApplicationValues(visitor);
+            instance.VisitFields(visitor);
             Assert.That(visitor.Fields, Is.EqualTo(s_sourceFields));
             Assert.That(type.GetProperty("Value")!.GetValue(instance), Is.EqualTo(Variant.From(10)));
             var values = (ArrayOf<DataValue>)type.GetProperty("Values")!.GetValue(instance)!;
@@ -194,7 +195,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Assert.That(original[0].WrappedValue, Is.EqualTo(Variant.From(9)));
         }
 
-        private sealed class Visitor : IApplicationValueVisitor
+        private sealed class Visitor : IEncodeableVisitor
         {
             public bool Replace { get; init; }
             public List<string> Fields { get; } = [];
@@ -221,7 +222,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             public void VisitEncodeable(string fieldName, IEncodeable value)
             {
                 Fields.Add(fieldName);
-                ((IApplicationValueContainer)value).VisitApplicationValues(this);
+                ((IVisitableEncodeable)value).VisitFields(this);
             }
         }
 

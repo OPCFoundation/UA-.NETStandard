@@ -172,7 +172,7 @@ namespace Opc.Ua.SourceGeneration
                 }
 
                 Model = BuildClassModel(
-                    symbol, dataTypeNamespace, dataTypeId,
+                    symbol, context.SemanticModel.Compilation, dataTypeNamespace, dataTypeId,
                     binaryEncodingId, xmlEncodingId,
                     cancellationToken);
 
@@ -470,6 +470,8 @@ namespace Opc.Ua.SourceGeneration
                 .Where(c => !c.HasErrors && c.Model != null)];
             Dictionary<string, (string Namespace, string SymbolName)> renamed =
                 GetUniqueSymbolNames(valid);
+            // Index the whole compilation before splitting it into namespace files.
+            var visitorTypes = TypeSourceGenerator.IndexVisitorTypes(valid.Select(c => c.Model));
             IEnumerable<IGrouping<string, DataTypeCompilation>> validByNamespace =
                 valid.GroupBy(c => c.Model.Namespace);
             foreach (IGrouping<string, DataTypeCompilation> group in validByNamespace)
@@ -507,7 +509,8 @@ namespace Opc.Ua.SourceGeneration
                     first.NamespaceUri,
                     publicExtensions,
                     allTypes,
-                    allActivators);
+                    allActivators,
+                    visitorTypes);
 
                 // Keyed on the namespace itself, not on NamespaceSymbol: the
                 // latter has the dots stripped to form a C# identifier, so
@@ -594,6 +597,7 @@ namespace Opc.Ua.SourceGeneration
 
         private static TypeSourceModel BuildClassModel(
             INamedTypeSymbol symbol,
+            Compilation compilation,
             string dataTypeNamespace,
             string dataTypeId,
             string binaryEncodingId,
@@ -633,6 +637,7 @@ namespace Opc.Ua.SourceGeneration
                 Fields = EquatableArray<TypeFieldModel>.From(CollectFields(symbol, ct)),
                 BaseClassName = symbol.BaseType?.Name == "Object"
                     ? null : symbol.BaseType?.Name,
+                HasAccessibleBaseVisitor = baseTypeIsEncodeable && HasAccessibleBaseVisitor(compilation, symbol),
                 BaseDefinitionActivator = baseTypeIsEncodeable
                     ? ResolveBaseDefinitionActivator(symbol.BaseType)
                     : null,
@@ -640,6 +645,26 @@ namespace Opc.Ua.SourceGeneration
                     ? symbol.BaseType.GetFullyQualifiedTypeName()
                     : null
             }, symbol);
+        }
+
+        private static bool HasAccessibleBaseVisitor(Compilation compilation, INamedTypeSymbol derived)
+        {
+            // Older generators emitted private protected helpers or only the explicit
+            // interface implementation. Calling the latter on this would re-enter the derived visitor.
+            INamedTypeSymbol parent = derived.BaseType;
+            return parent.GetMembers($"Visit{parent.Name}Fields").Any(member =>
+                member is IMethodSymbol
+                {
+                    MethodKind: MethodKind.Ordinary,
+                    IsStatic: false,
+                    IsAbstract: false,
+                    Arity: 0,
+                    ReturnsVoid: true,
+                    Parameters: [{ RefKind: RefKind.None } parameter]
+                } method &&
+                SymbolEqualityComparer.Default.Equals(
+                    parameter.Type, compilation.GetTypeByMetadataName("Opc.Ua.IEncodeableVisitor")) &&
+                compilation.IsSymbolAccessibleWithin(method, derived));
         }
 
         /// <summary>

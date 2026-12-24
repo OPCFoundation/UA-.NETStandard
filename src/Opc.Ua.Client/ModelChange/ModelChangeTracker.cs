@@ -474,14 +474,18 @@ namespace Opc.Ua.Client.ModelChange
             {
                 foreach (ExtensionObject ext in extObjs)
                 {
-                    if (ext.TryGetValue(out ModelChangeStructureDataType? change) &&
-                        change != null)
+                    ModelChangeStructureDataType? change = ReadChange(ext);
+                    if (change == null)
                     {
-                        changes.Add(new ModelChange(
-                            (ModelChangeVerb)change.Verb,
-                            change.Affected,
-                            change.AffectedType));
+                        // A partial list cannot establish which cached nodes are still valid.
+                        changes.Clear();
+                        requiresFullInvalidation = true;
+                        break;
                     }
+                    changes.Add(new ModelChange(
+                        (ModelChangeVerb)change.Verb,
+                        change.Affected,
+                        change.AffectedType));
                 }
             }
             else
@@ -528,6 +532,36 @@ namespace Opc.Ua.Client.ModelChange
                 m_logger.ModelChangeTrackerSubscriberThrew(ex);
             }
             return succeeded;
+        }
+
+        private ModelChangeStructureDataType? ReadChange(ExtensionObject entry)
+        {
+            if (entry.TryGetValue(out ModelChangeStructureDataType? change))
+            {
+                return change;
+            }
+
+            // This field belongs to the tracker's own select clause. Decode only
+            // the standard control record, without discovery or changing the event.
+            if (entry.CapturePolicy is not ComplexValueOrigin origin ||
+                (entry.TypeId != DataTypeIds.ModelChangeStructureDataType &&
+                entry.TypeId != ObjectIds.ModelChangeStructureDataType_Encoding_DefaultBinary &&
+                entry.TypeId != ObjectIds.ModelChangeStructureDataType_Encoding_DefaultXml))
+            {
+                return null;
+            }
+            try
+            {
+                ComplexTypeCoordinator owner = origin.GetOwner();
+                return entry.TryDecodeRetained(owner.Source, out IEncodeable? decoded) && owner.IsCurrent
+                    ? decoded as ModelChangeStructureDataType
+                    : null;
+            }
+            catch (ServiceResultException ex)
+            {
+                m_logger.ModelChangeRecordDecodeFailed(ex.StatusCode);
+                return null;
+            }
         }
 
         /// <summary>
@@ -642,5 +676,12 @@ namespace Opc.Ua.Client.ModelChange
         [LoggerMessage(EventId = ClientEventIds.ModelChangeTracker + 4, Level = LogLevel.Warning,
             Message = "ModelChangeTracker received an incomplete event with {FieldCount} fields")]
         public static partial void ModelChangeTrackerInvalidNotification(this ILogger logger, int fieldCount);
+
+        /// <summary>
+        /// Reports fallback to full invalidation when a retained control record cannot be read.
+        /// </summary>
+        [LoggerMessage(EventId = ClientEventIds.ModelChangeTracker + 5, Level = LogLevel.Warning,
+            Message = "Could not decode a model change ({StatusCode}); invalidating the entire node cache.")]
+        internal static partial void ModelChangeRecordDecodeFailed(this ILogger logger, StatusCode statusCode);
     }
 }

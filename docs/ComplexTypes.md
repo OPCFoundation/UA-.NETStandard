@@ -38,6 +38,12 @@ can then read and write structured values without manually defining each type.
     - [Step 2 – Register the Type Before Reading](#step-2--register-the-type-before-reading)
   - [Approach 2: Source-Generated IEncodeable (Recommended for New Code)](#approach-2-source-generated-iencodeable-recommended-for-new-code)
   - [Approach 3: Runtime IStructure (No Pre-defined Types Required)](#approach-3-runtime-istructure-no-pre-defined-types-required)
+- [Lazy complex types in the client](#lazy-complex-types-in-the-client)
+  - [Read a structured value](#read-a-structured-value)
+  - [Forward or explicitly resolve a retained body](#forward-or-explicitly-resolve-a-retained-body)
+  - [Failure, buffering and limits](#failure-buffering-and-limits)
+  - [Tuning and diagnostics](#tuning-and-diagnostics)
+  - [Implementation map](#implementation-map)
 - [Advanced Usage](#advanced-usage)
   - [Loading Specific Types](#loading-specific-types)
     - [Load a Specific Type](#load-a-specific-type)
@@ -112,7 +118,9 @@ The library supports multiple type definition mechanisms:
 - **OPC UA 1.03 Binary Schema Dictionaries**: Legacy binary type dictionaries
 - **OPC UA 1.03 XML Schema Dictionaries**: Legacy XML type dictionaries
 
-The library automatically uses the most appropriate mechanism available on the server.
+Full loading automatically uses the most appropriate mechanism available on the server.
+[Lazy discovery](#lazy-complex-types-in-the-client) tries `DataTypeDefinition` first. If a required type has
+no definition, the client loads the server's OPC Binary Schema dictionaries on first use.
 
 ## Getting Started
 
@@ -399,8 +407,215 @@ If you do not know the type structure at compile time, or prefer not to create
 definitions at runtime and access fields via the `IStructure` interface. This
 requires no hand-written types.
 
-See the [Basic Usage](#basic-usage) and [Advanced Usage](#advanced-usage)
-sections below for examples.
+See [Basic Usage](#basic-usage) for full loading, [lazy complex types](#lazy-complex-types-in-the-client)
+for session-managed discovery, or [Advanced Usage](#advanced-usage) to load specific types yourself.
+
+## Lazy complex types in the client
+
+Select a delivery policy once per session. The policy applies to application structures in service results,
+history pages, events and monitored values. The stack still interprets the service message and its control
+structures. For example, a `DataChangeNotification` is a container; the structured value inside each monitored
+item is application data.
+
+| Policy | Receive | Send |
+|---|---|---|
+| `Materialized` | Resolve missing definitions and decode before delivery. | Send the typed instance, including edits. |
+| `Explicit` | Keep the encoded body even for known types. | Forward compatible raw values or send a resolved copy. |
+
+Omitting the setting preserves existing behavior. Do not combine lazy discovery with `WithLoadComplexTypes()` or
+`LoadComplexTypes = true`. [Full loading](#1-loading-all-custom-types-from-a-server) can be preferable for
+clients that use most of a model. Normally, lazy discovery requests just the required DataTypes and their
+dependencies.
+
+On a legacy server, the first missing `DataTypeDefinition` can require loading **all** supported types from
+the OPC Binary Schema dictionaries because the dictionaries can reference each other. This happens during
+delivery in Materialized mode or on the first `ResolveAsync` that needs the definition in Explicit mode.
+Connecting, prefetching a monitored item's declaration and forwarding a compatible raw body do not trigger
+the dictionary load. No additional configuration is needed.
+
+The client caches the resulting types privately for the session generation. Other types from those
+dictionaries are available without another download while cached. Eviction or a model change can require
+another load. Access errors, timeouts and invalid definitions are not signals to switch to dictionaries.
+If the dictionaries cannot supply a required type, delivery or resolution fails without repeating the service.
+
+Use **Materialized** for an application that reads fields or uses generated clients. Use **Explicit** for a recorder
+or relay that rarely inspects the payload. Both options apply to standalone and managed sessions, including clients
+created with `CreateBindingAsync`. The setting travels with each local request, so sessions sharing a connection can
+make different choices. It does not change the server or the negotiated [transport](Transports.md).
+
+### Read a structured value
+
+```csharp
+using Opc.Ua;
+using Opc.Ua.Client;
+
+await using ManagedSession session = await new ManagedSessionBuilder(configuration, telemetry)
+    .UseEndpoint(endpoint)
+    .WithLazyComplexTypes(ComplexTypeDelivery.Materialized, options => options with
+    {
+        TypeIdleTimeout = TimeSpan.FromMinutes(15),
+        MaxCachedTypes = 512
+    })
+    .ConnectAsync(ct);
+
+DataValue sample = await session.ReadValueAsync(variableId, ct);
+if (sample.WrappedValue.TryGetStructure<IEncodeable>(out IEncodeable? body) && body is IStructure fields)
+{
+    Console.WriteLine(fields["Temperature"]);
+}
+```
+
+The field name must match the model. A generated value can instead be read as its registered CLR type.
+Runtime discovery does not generate an arbitrary application class. When writing back a modified value, use the
+typed object and only send status and timestamps if the target supports them.
+
+### Forward or explicitly resolve a retained body
+
+```csharp
+var factory = new DefaultSessionFactory(telemetry)
+{
+    LazyComplexTypes = new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit }
+};
+using ISession session = await factory.CreateAsync(
+    configuration, endpoint, false, "Relay", 60_000, new UserIdentity(), default, ct);
+DataValue sample = await session.ReadValueAsync(variableId, ct);
+if (sample.WrappedValue.TryGetValue(out ExtensionObject raw))
+{
+    // A compatible relay can forward sample directly. To inspect or edit it:
+    ExtensionObject typed = await raw.ResolveAsync(ct);
+    if (typed.TryGetValue(out IEncodeable? value) && value is IStructure fields)
+    {
+        fields["Temperature"] = Variant.From(21.0);
+        DataValue edited = sample.WithWrappedValue(Variant.From(typed));
+        // Send edited, not sample. The original remains encoded.
+    }
+}
+```
+
+For direct construction set `Session.LazyComplexTypes` in its initializer. With DI, set
+`ManagedSessionOptions.LazyComplexTypes` in the client options. The same immutable settings apply after recreation;
+the cache and outstanding resolution tasks do not transfer to a replacement generation.
+
+Explicit callers should use `DataValue`, `Variant` and `ExtensionObject` rather than a helper that requires a
+decoded CLR type. `TryGetAsBinary`, `TryGetAsJson` and `TryGetAsXml` expose encoded bodies. A typed probe is not
+a request to resolve. `ResolveAsync` returns a separate instance; reuse it when reading multiple fields. An unbound
+raw body has no session from which to discover its definition. A stale body cannot be resolved against a successor.
+Register application codecs before opening the session. The lazy cache starts from those registrations; it never
+publishes discovered types to the shared channel factory. If a generated method has a typed structure output, new
+proxies reject it before sending in Explicit mode. Use `CallAsync` with `Variant` arguments and resolve only the
+outputs you need. Older generated proxies do not have this preflight check.
+
+Avoid awaiting discovery in a subscription handler: copy the notification data you need, then process it outside
+the ordered callback. The application owns any queue it creates.
+
+Raw forwarding requires matching body encoding, profile and namespace/server mappings. Even when the outer ID
+matches, an embedded `NodeId` can mean something different after an index change. Resolve and map the value before
+changing representation. A binary byte string embedded in JSON is not field-wise JSON. JSON and XML writers still
+validate syntax; forwarding does not promise identical whitespace or zero copies.
+
+Materialized writes also reject captured values from a session whose namespace or server indexes have a different
+meaning at the destination. Resolve the value at the source and explicitly map the identifiers before submitting
+the typed value. When a Web API response introduces a URI inside a captured JSON body, resolving it registers
+the URI in the source session's tables, not just in a private type cache.
+
+Compact JSON can omit every field of a structure whose fields have default values. If the type is registered,
+Explicit retains even a JSON object containing only `UaTypeId`, so `ResolveAsync` can construct the default
+instance. An unknown type ID without fields remains a bodyless `ExtensionObject`, as with eager decoding.
+
+### Failure, buffering and limits
+
+- In Materialized mode, creating monitored items starts background discovery. The actual wire type can differ from
+  the declaration. A cold first sample waits in subscription order, not in the Publish receive loop. Prefetch is
+  an optimization, not a guarantee that metadata exists or a user may read it.
+- Both subscription engines continue to receive Publish responses during discovery. A slow lookup delays later
+  samples in the same partition. Server queues, retransmission limits and the client's ingress limits still apply.
+  A server may already have discarded an acknowledged message when conversion fails. An error callback does not
+  request a retransmission. With confirmed acknowledgements, retain the handle until the application has decided
+  how to handle the failure. The library does not confirm it on the application's behalf.
+- A local `ComplexTypeDeliveryException` after a service response is not a server rejection. Inspect `Response`,
+  `Paths` and `CleanupResult`; never automatically repeat a mutation. A local notification failure is reported
+  via `ComplexTypeDeliveryFailed` rather than a successful raw callback. Inspect the original message when
+  available. Acknowledgements are for whole messages, not individual values. See [subscriptions](Subscriptions.md).
+- Operation limits can split a service into several wire requests. The client converts the combined response.
+  If the session generation changes between batches, the client stops rather than sending the rest under a
+  different identity. Earlier batches may already have changed the server.
+- When creating or modifying monitored items, inspect `RawFilterResult` and `FilterResultError` on the classic
+  item status or the V2 `IMonitoredItemFilterResult` interface. A failed filter-result conversion does not mean
+  the server rejected the item. The error contains the original results and server-assigned identifiers.
+  During initial creation, the classic client keeps the issued IDs and finishes enabling publishing before it
+  reports a filter conversion error. The V2 client reports `SubscriptionState.Error` for a local failure in a
+  subscription control response and keeps the server's revised settings instead of repeating the operation.
+  Both engines apply received monitored-item deletion statuses even if the response header cannot be converted.
+  They also use the received transfer results and available sequence numbers during recovery rather than
+  recreating subscriptions solely because header conversion failed. V2 applies completed monitoring-mode and
+  triggering changes before retrying any outstanding work.
+- Resolution is bounded by `ResolutionTimeout`, cancellation and decoder limits. One unknown body that exceeds the
+  byte-string limit may be impossible to retain, even when a compiled codec could decode the corresponding structure
+  directly. Delivery is not a persistence or lossless replay mechanism.
+- `TypeIdleTimeout` expires unused roots. `MaxCachedTypes` bounds distinct discovered types, including dependencies,
+  not bytes or aliases. Set either to `null` to disable that policy. Eviction never unregisters a generated codec
+  or invalidates a delivered instance. A cold resolution can fetch metadata again. `MaxPendingTypes` and
+  `MaxTypesPerLoad` bound discovery independently of cache capacity.
+- The session owns the cache. Retained data does not hold a live connection open. Only internal bounded-lifetime
+  buffers are pooled. The policy is local to each wire request; it is not serialized, ambient or shared between
+  sessions on the same channel. A custom channel without the required capability cannot opt in.
+
+### Tuning and diagnostics
+
+| Setting | Default | Effect |
+|---|---:|---|
+| `ResolutionTimeout` | 10 seconds | Deadline for discovery and nested conversion of a unit. |
+| `MaxPendingTypes` | 1,024 | Pending keys. Demand can displace speculative work. |
+| `MaxTypesPerLoad` | 256 | Maximum distinct types in a dependency closure. Also limits the total entries across legacy dictionaries. |
+| `MaxBodiesPerDelivery` | 65,536 | Maximum opaque bodies across all rounds of one conversion. |
+| `TypeIdleTimeout` | 5 minutes | Sliding expiry for roots not used again. |
+| `MaxCachedTypes` | `null` | Optional capacity. Set it to bound retained registrations independently of time. |
+
+Cache hits avoid network I/O, not decoding. Each `ResolveAsync` returns a fresh instance. Concurrent callers share
+metadata requests, not mutable values. Cancelling a waiter does not cancel another caller's discovery. A closure
+larger than the cache can be decoded from a temporary image if it fits `MaxTypesPerLoad`. The default builder
+uses runtime structures and works without dynamic code. Evicting a registration cannot unload an individual CLR
+type created by a custom Reflection.Emit builder.
+
+The client meter reports `opc.ua.client.complextypes.` instruments: `metadata.requests`, `hits`, `joins`,
+`evictions`, `cached`, `discovery.failures` and `resolution.duration` (milliseconds). Watch the duration alongside
+subscription queue pressure. High eviction and request counts together can mean the active model exceeds the cache.
+`TypeSystemClientTest.LazyReadOfServerDefinedStructureAsync` records separate first and subsequent read and resolve
+times against the reference server. Compare with your model and network before setting a shorter deadline.
+
+Use the [complex type benchmarks](../perf/README.md#complex-type-discovery-and-reads) to compare a fresh
+session and its first read (`complex-load`) with repeated reads on a warm session (`complex-read`).
+Measure Explicit both with and without `--resolve 1`. The latter measures receiving the encoded value, not
+inspecting its fields. For already registered structures use `--scenario read --node-type structure --nodes 10`.
+Retaining many small bodies can cost more than decoding known structures. Measure the savings from avoiding
+discovery of unused types separately from the cost of each read.
+
+### Implementation map
+
+1. `SessionServiceGeneration` generates the `Session` forwarding methods and `ComplexTypeServiceAdapter`
+   from Core's `ISessionClientMethods` and its inherited service sets. Without lazy loading, calls go
+   straight to `SessionClientBatched`. With lazy loading, the adapter prepares the full request once and
+   converts the combined response. Session lifecycle calls, Cancel and continuation point release bypass
+   conversion. `BatchClient` uses the session's operation limits and checks the original generation before
+   each send. Each generation reuses its `ComplexValueOrigin` as the `IResponseContextFactory`.
+   The transport stores the factory with each wire request, not on the shared channel. It creates a
+   decoder context for the matching response only.
+   As the `IExtensionObjectCapturePolicy`, `ComplexValueOrigin` selects which fields to capture and holds
+   the original mapping and a weak reference to the session generation, not a connection.
+2. `ComplexTypeCoordinator` uses `ComplexValueWalker` to collect the next set of opaque bodies. The generated
+   field visitors follow active fields, including nested structures, arrays, matrices and method arguments.
+   A newly decoded structure can reveal another set of runtime types. Handwritten `IEncodeable` types
+   that carry application values can implement `IVisitableEncodeable.VisitFields(IEncodeableVisitor)`
+   to expose those fields in wire order. The walker also handles runtime `IStructure` values directly.
+3. `LazyTypeCache` resolves encoding IDs to DataTypes and stages the required definitions with
+   `ComplexTypeSystem.LoadOnDemandAsync`. Metadata calls use a separate generation-checked client without a
+   delivery policy, so a metadata read never starts another round of automatic discovery. When a group fails
+   discovery, callers waiting on only part of it can retry those metadata keys without replaying their services.
+4. The coordinator converts a private copy and returns it only after all rounds succeed. The session decorator
+   lets the subscription engine receive Publish and Republish responses before conversion. The engine can
+   then record a recovered sequence number and report any conversion error during ordered dispatch.
+   Public `PublishAsync` and `RepublishAsync` calls apply the session's delivery policy before returning. In Explicit
+   mode, conversion waits for the application to call `ResolveAsync`.
 
 ## Advanced Usage
 
@@ -632,8 +847,8 @@ resolver, not the types registered in the session.
 
 ### Pattern 2: Lazy Loading on Demand
 
-Load a known DataType only when needed, then read its value. This avoids keeping
-a loader field alive merely to retain registered types:
+For [session-managed lazy loading](#lazy-complex-types-in-the-client), choose a delivery policy when connecting.
+If you already know the DataType and want to control when it loads, call `LoadTypeAsync` before reading the value:
 
 ```csharp
 using var complexTypeSystem = ComplexTypeSystem.Create(session, session.MessageContext.Telemetry);
@@ -735,8 +950,7 @@ if (systemType == null)
 
 ### Type System Caching
 
-For a client that uses only a few types, see [lazy complex types](LazyComplexTypes.md).
-The session-local lazy cache is separate from the eager registrations described below.
+The [session-local lazy cache](#tuning-and-diagnostics) is separate from the eager registrations described below.
 
 - The `ComplexTypeSystem` loads types once and caches them in the session's factory
 - Subsequent reads/writes use the cached types automatically
@@ -795,6 +1009,8 @@ await complexTypeSystem.LoadAsync();
 
 **Solutions**:
 
+- In `Explicit` mode, this is expected.
+  [Call `ResolveAsync` on the retained body](#forward-or-explicitly-resolve-a-retained-body).
 - If using `ComplexTypeSystem`: ensure `LoadAsync()` was called before reading the value,
   verify the type is actually loaded with `complexTypeSystem.GetDefinedTypes()`,
   and check if the server's type definition is complete and valid.

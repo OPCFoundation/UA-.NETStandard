@@ -11,7 +11,7 @@ namespace Opc.Ua.Client
     /// Visits a private copy of a logical unit in wire order. Each round collects the
     /// next opaque frontier, then replaces it in exactly the same order after discovery.
     /// </summary>
-    internal sealed class ComplexValueWalker : IApplicationValueVisitor, IApplicationValueInspection
+    internal sealed class ComplexValueWalker : IEncodeableVisitor, IEncodeableInspection
     {
         /// <summary>
         /// Creates an operation-local walker, optionally validating an outgoing explicit relay.
@@ -61,16 +61,16 @@ namespace Opc.Ua.Client
         /// <inheritdoc/>
         public void VisitEncodeable(string fieldName, IEncodeable value)
         {
-            if (value is not IApplicationValueContainer && value is not IStructure)
+            if (value is not IVisitableEncodeable && value is not IStructure)
             {
                 return;
             }
             Enter(fieldName);
             try
             {
-                if (value is IApplicationValueContainer container)
+                if (value is IVisitableEncodeable visitable)
                 {
-                    container.VisitApplicationValues(this);
+                    visitable.VisitFields(this);
                 }
                 else if (value is IStructure structure)
                 {
@@ -138,8 +138,15 @@ namespace Opc.Ua.Client
             {
                 return value;
             }
-            Variant visited = VisitVariant(fieldName, value.WrappedValue);
-            return m_replacements != null ? value.WithWrappedValue(visited) : value;
+            // Generated clones copy DataValue structs by value. Detach their mutable
+            // payloads before the replacement pass writes into nested containers.
+            Variant payload = value.WrappedValue;
+            if (!InspectOnly && payload.TypeInfo.BuiltInType is BuiltInType.ExtensionObject or BuiltInType.Variant)
+            {
+                payload = payload.Copy();
+            }
+            Variant visited = VisitVariant(fieldName, payload);
+            return InspectOnly ? value : value.WithWrappedValue(visited);
         }
 
         /// <inheritdoc/>
@@ -159,12 +166,12 @@ namespace Opc.Ua.Client
                 }
                 if (value.TryGetValue(out ArrayOf<ExtensionObject> bodies) && !bodies.IsNull)
                 {
-                    return Variant.From(ApplicationValueTraversal.VisitArray(this, "Body", bodies,
+                    return Variant.From(EncodeableTraversal.VisitArray(this, "Body", bodies,
                         static (visitor, name, item) => visitor.VisitExtensionObject(name, item)));
                 }
                 if (value.TryGetValue(out MatrixOf<ExtensionObject> matrix) && !matrix.IsNull)
                 {
-                    return Variant.From(ApplicationValueTraversal.VisitMatrix(this, "Body", matrix,
+                    return Variant.From(EncodeableTraversal.VisitMatrix(this, "Body", matrix,
                         static (visitor, name, item) => visitor.VisitExtensionObject(name, item)));
                 }
                 if (value.TryGetValue(out DataValue data))
@@ -173,22 +180,22 @@ namespace Opc.Ua.Client
                 }
                 if (value.TryGetValue(out ArrayOf<DataValue> values) && !values.IsNull)
                 {
-                    return Variant.From(ApplicationValueTraversal.VisitArray(this, "Value", values,
+                    return Variant.From(EncodeableTraversal.VisitArray(this, "Value", values,
                         static (visitor, name, item) => visitor.VisitDataValue(name, item)));
                 }
                 if (value.TryGetValue(out MatrixOf<DataValue> dataMatrix) && !dataMatrix.IsNull)
                 {
-                    return Variant.From(ApplicationValueTraversal.VisitMatrix(this, "Value", dataMatrix,
+                    return Variant.From(EncodeableTraversal.VisitMatrix(this, "Value", dataMatrix,
                         static (visitor, name, item) => visitor.VisitDataValue(name, item)));
                 }
                 if (value.TryGetValue(out ArrayOf<Variant> variants) && !variants.IsNull)
                 {
-                    return Variant.From(ApplicationValueTraversal.VisitArray(this, "Value", variants,
+                    return Variant.From(EncodeableTraversal.VisitArray(this, "Value", variants,
                         static (visitor, name, item) => visitor.VisitVariant(name, item)));
                 }
                 if (value.TryGetValue(out MatrixOf<Variant> variantMatrix) && !variantMatrix.IsNull)
                 {
-                    return Variant.From(ApplicationValueTraversal.VisitMatrix(this, "Value", variantMatrix,
+                    return Variant.From(EncodeableTraversal.VisitMatrix(this, "Value", variantMatrix,
                         static (visitor, name, item) => visitor.VisitVariant(name, item)));
                 }
                 return value;

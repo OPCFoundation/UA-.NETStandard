@@ -10,7 +10,10 @@ namespace Opc.Ua
     /// Data type node
     /// </summary>
     [DataContract(Namespace = Namespaces.OpcUaXsd)]
-    public class DataTypeNode : TypeNode, IDataType
+    public class DataTypeNode :
+        TypeNode,
+        IDataType,
+        IVisitableEncodeable
     {
         /// <summary>
         /// Creates a node from another node (copies attributes - not references).
@@ -65,6 +68,12 @@ namespace Opc.Ua
 
         /// <inheritdoc/>
         public override ExpandedNodeId XmlEncodingId => ObjectIds.DataTypeNode_Encoding_DefaultXml;
+
+        /// <inheritdoc/>
+        void IVisitableEncodeable.VisitFields(IEncodeableVisitor visitor)
+        {
+            DataTypeDefinition = visitor.VisitExtensionObject(nameof(DataTypeDefinition), DataTypeDefinition);
+        }
 
         /// <inheritdoc/>
         public override void Encode(IEncoder encoder)

@@ -1095,17 +1095,24 @@ namespace Opc.Ua.Client
 
             AdjustCounts(Session.SessionTimeout, ref revisedMaxKeepAliveCount, ref revisedLifetimeCount);
 
-            CreateSubscriptionResponse response = await Session
-                .CreateSubscriptionAsync(
-                    null,
-                    PublishingInterval,
-                    revisedLifetimeCount,
-                    revisedMaxKeepAliveCount,
-                    MaxNotificationsPerPublish,
-                    false,
-                    Priority,
-                    ct)
-                .ConfigureAwait(false);
+            CreateSubscriptionResponse response;
+            try
+            {
+                response = await Session.CreateSubscriptionAsync(
+                    null, PublishingInterval, revisedLifetimeCount, revisedMaxKeepAliveCount,
+                    MaxNotificationsPerPublish, false, Priority, ct).ConfigureAwait(false);
+            }
+            catch (ComplexTypeDeliveryException ex) when (ex.Response is CreateSubscriptionResponse received)
+            {
+                CreateSubscription(
+                    received.SubscriptionId,
+                    received.RevisedPublishingInterval,
+                    received.RevisedMaxKeepAliveCount,
+                    received.RevisedLifetimeCount);
+                CurrentPublishingEnabled = false;
+                ChangesCompleted();
+                throw;
+            }
 
             CreateSubscription(
                 response.SubscriptionId,
@@ -1113,18 +1120,27 @@ namespace Opc.Ua.Client
                 response.RevisedMaxKeepAliveCount,
                 response.RevisedLifetimeCount);
 
+            ComplexTypeDeliveryException? deliveryError = null;
             try
             {
-                await CreateItemsAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    await CreateItemsAsync(ct).ConfigureAwait(false);
+                }
+                catch (ComplexTypeDeliveryException ex) when (ex.Response is CreateMonitoredItemsResponse)
+                {
+                    // The items exist. Finish enabling publication before surfacing the failed filter result.
+                    deliveryError = ex;
+                }
 
-                // only enable publishing afer CreateSubscription is called
+                // only enable publishing after CreateSubscription is called
                 // to avoid race conditions with subscription cleanup.
                 if (PublishingEnabled)
                 {
                     await SetPublishingModeAsync(PublishingEnabled, ct).ConfigureAwait(false);
                 }
             }
-            catch
+            catch (Exception ex) when (ex is not ComplexTypeDeliveryException)
             {
                 if (Created)
                 {
@@ -1134,6 +1150,10 @@ namespace Opc.Ua.Client
             }
 
             ChangesCompleted();
+            if (deliveryError != null)
+            {
+                ExceptionDispatchInfo.Capture(deliveryError).Throw();
+            }
         }
 
         /// <summary>
@@ -1239,17 +1259,10 @@ namespace Opc.Ua.Client
 
             AdjustCounts(Session.SessionTimeout, ref revisedKeepAliveCount, ref revisedLifetimeCounter);
 
-            ModifySubscriptionResponse response = await Session
-                .ModifySubscriptionAsync(
-                    null,
-                    Id,
-                    PublishingInterval,
-                    revisedLifetimeCounter,
-                    revisedKeepAliveCount,
-                    MaxNotificationsPerPublish,
-                    Priority,
-                    ct)
-                .ConfigureAwait(false);
+            (ModifySubscriptionResponse response, ComplexTypeDeliveryException? error) =
+                await SubscriptionServiceDelivery.ReceiveAsync(() => Session.ModifySubscriptionAsync(
+                    null, Id, PublishingInterval, revisedLifetimeCounter, revisedKeepAliveCount,
+                    MaxNotificationsPerPublish, Priority, ct)).ConfigureAwait(false);
 
             // update current state.
             ModifySubscription(
@@ -1258,6 +1271,10 @@ namespace Opc.Ua.Client
                 response.RevisedLifetimeCount);
 
             ChangesCompleted();
+            if (error != null)
+            {
+                ExceptionDispatchInfo.Capture(error).Throw();
+            }
         }
 
         /// <summary>
@@ -1272,9 +1289,9 @@ namespace Opc.Ua.Client
             // modify the subscription.
             ArrayOf<uint> subscriptionIds = [Id];
 
-            SetPublishingModeResponse response = await Session
-                .SetPublishingModeAsync(null, enabled, subscriptionIds, ct)
-                .ConfigureAwait(false);
+            (SetPublishingModeResponse response, ComplexTypeDeliveryException? error) =
+                await SubscriptionServiceDelivery.ReceiveAsync(() =>
+                    Session.SetPublishingModeAsync(null, enabled, subscriptionIds, ct)).ConfigureAwait(false);
 
             // validate response.
             ClientBase.ValidateResponse(response.Results, subscriptionIds);
@@ -1295,6 +1312,10 @@ namespace Opc.Ua.Client
             m_changeMask |= SubscriptionChangeMask.Modified;
 
             ChangesCompleted();
+            if (error != null)
+            {
+                ExceptionDispatchInfo.Capture(error).Throw();
+            }
         }
 
         /// <summary>
@@ -1363,10 +1384,11 @@ namespace Opc.Ua.Client
             }
 
             using Activity? activity = CachedActivitySource.StartActivity();
+            ComplexTypeDeliveryException? deliveryError;
             try
             {
                 // create monitored items.
-                (CreateMonitoredItemsResponse response, ComplexTypeDeliveryException? error) =
+                (CreateMonitoredItemsResponse response, deliveryError) =
                     await MonitoredItemDelivery.CreateAsync(Session, Id, TimestampsToReturn, requestItems, ct)
                     .ConfigureAwait(false);
 
@@ -1384,7 +1406,7 @@ namespace Opc.Ua.Client
                             ii,
                             response.DiagnosticInfos,
                             response.ResponseHeader);
-                    itemsToCreate[ii].Status.FilterResultError = error;
+                    itemsToCreate[ii].Status.FilterResultError = deliveryError;
                 }
 
                 // An item removed while its create request was in flight was
@@ -1403,10 +1425,6 @@ namespace Opc.Ua.Client
                         }
                     }
                 }
-                if (error != null)
-                {
-                    ExceptionDispatchInfo.Capture(error).Throw();
-                }
             }
             finally
             {
@@ -1421,6 +1439,11 @@ namespace Opc.Ua.Client
 
             // Restore triggering relationships after items are created
             await RestoreTriggeringAsync(ct).ConfigureAwait(false);
+
+            if (deliveryError != null)
+            {
+                ExceptionDispatchInfo.Capture(deliveryError).Throw();
+            }
 
             // return the list of items affected by the change.
             return itemsToCreate;
@@ -1505,9 +1528,8 @@ namespace Opc.Ua.Client
             bool succeeded = false;
             try
             {
-                DeleteMonitoredItemsResponse response = await Session
-                    .DeleteMonitoredItemsAsync(null, Id, monitoredItemIds, ct)
-                    .ConfigureAwait(false);
+                (DeleteMonitoredItemsResponse response, ComplexTypeDeliveryException? error) =
+                    await MonitoredItemDelivery.DeleteAsync(Session, Id, monitoredItemIds, ct).ConfigureAwait(false);
 
                 ArrayOf<StatusCode> results = response.Results;
                 ClientBase.ValidateResponse(results, monitoredItemIds);
@@ -1526,6 +1548,10 @@ namespace Opc.Ua.Client
                 succeeded = true;
                 m_changeMask |= SubscriptionChangeMask.ItemsDeleted;
                 ChangesCompleted();
+                if (error != null)
+                {
+                    ExceptionDispatchInfo.Capture(error).Throw();
+                }
 
                 // return the list of items affected by the change.
                 return itemsToDelete;
@@ -1644,9 +1670,10 @@ namespace Opc.Ua.Client
             // get list of items to update.
             ArrayOf<uint> monitoredItemIds = monitoredItems.ConvertAll(monitoredItem => monitoredItem.Status.Id);
 
-            SetMonitoringModeResponse response = await Session
-                .SetMonitoringModeAsync(null, Id, monitoringMode, monitoredItemIds, ct)
-                .ConfigureAwait(false);
+            (SetMonitoringModeResponse response, ComplexTypeDeliveryException? error) =
+                await SubscriptionServiceDelivery.ReceiveAsync(() =>
+                    Session.SetMonitoringModeAsync(null, Id, monitoringMode, monitoredItemIds, ct))
+                    .ConfigureAwait(false);
 
             ArrayOf<StatusCode> results = response.Results;
             ClientBase.ValidateResponse(results, monitoredItemIds);
@@ -1666,6 +1693,10 @@ namespace Opc.Ua.Client
             m_changeMask |= SubscriptionChangeMask.ItemsModified;
             ChangesCompleted();
 
+            if (error != null)
+            {
+                ExceptionDispatchInfo.Capture(error).Throw();
+            }
             // return null list if no errors occurred.
             if (noErrors)
             {
@@ -1737,13 +1768,9 @@ namespace Opc.Ua.Client
             }
 
             // Call the Session SetTriggering method
-            SetTriggeringResponse response = await Session.SetTriggeringAsync(
-                null,
-                Id,
-                triggeringItem.Status.Id,
-                serverIdsToAdd,
-                serverIdsToRemove,
-                ct).ConfigureAwait(false);
+            (SetTriggeringResponse response, ComplexTypeDeliveryException? error) =
+                await SubscriptionServiceDelivery.ReceiveAsync(() => Session.SetTriggeringAsync(
+                    null, Id, triggeringItem.Status.Id, serverIdsToAdd, serverIdsToRemove, ct)).ConfigureAwait(false);
 
             // Update the triggering relationships for automatic restoration
             lock (m_cache)
@@ -1782,6 +1809,10 @@ namespace Opc.Ua.Client
                 }
             }
 
+            if (error != null)
+            {
+                ExceptionDispatchInfo.Capture(error).Throw();
+            }
             return response;
         }
 

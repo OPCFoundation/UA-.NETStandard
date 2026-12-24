@@ -195,22 +195,19 @@ namespace Opc.Ua.Bindings
         /// <inheritdoc/>
         ValueTask<IServiceResponse> IResponsePolicyChannel.SendRequestAsync(
             IServiceRequest request,
-            Func<IServiceMessageContext, IServiceMessageContext> responseContext,
+            IResponseContextFactory responseContextFactory,
             CancellationToken ct)
         {
-            return SendRequestCoreAsync(request, responseContext, ct);
+            return SendRequestCoreAsync(request, responseContextFactory, ct);
         }
 
         private async ValueTask<IServiceResponse> SendRequestCoreAsync(
             IServiceRequest request,
-            Func<IServiceMessageContext, IServiceMessageContext>? responseContext,
+            IResponseContextFactory? responseContextFactory,
             CancellationToken ct)
         {
             _ = request ?? throw new ArgumentNullException(nameof(request));
             ServiceMessageContext messageContext = m_messageContext ?? throw BadNotConnected();
-            IServiceMessageContext decodeContext = responseContext == null
-                ? messageContext
-                : responseContext(messageContext);
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             if (OperationTimeout > 0)
             {
@@ -296,7 +293,9 @@ namespace Opc.Ua.Bindings
                     messageContext.MaxMessageSize,
                     cts.Token).ConfigureAwait(false);
 
-                IServiceResponse response = JsonDecoder.DecodeMessage<IServiceResponse>(responseBytes, decodeContext);
+                IServiceResponse response = JsonDecoder.DecodeMessage<IServiceResponse>(
+                    responseBytes,
+                    responseContextFactory?.Create(messageContext) ?? messageContext);
                 completed = true;
                 return response;
             }

@@ -19,12 +19,12 @@ namespace Opc.Ua
         /// <summary>
         /// The operation limits are used to batch the service requests.
         /// </summary>
-        public OperationLimits OperationLimits { get; } = new();
+        public OperationLimits OperationLimits { get; }
 
         /// <summary>
         /// The server capabilities
         /// </summary>
-        public ServerCapabilities ServerCapabilities { get; } = new();
+        public ServerCapabilities ServerCapabilities { get; }
 
         /// <summary>
         /// Intializes the object with a channel and logger factory.
@@ -34,9 +34,22 @@ namespace Opc.Ua
         protected SessionClientBatched(
             ITransportChannel channel,
             ITelemetryContext telemetry)
+            : this(channel, telemetry, null)
+        {
+        }
+
+        /// <summary>
+        /// A generation-bound batch client shares its owner's live batching limits.
+        /// </summary>
+        private protected SessionClientBatched(
+            ITransportChannel channel,
+            ITelemetryContext telemetry,
+            SessionClientBatched? owner)
             : base(channel, telemetry)
         {
             m_telemetry = telemetry;
+            OperationLimits = owner?.OperationLimits ?? new OperationLimits();
+            ServerCapabilities = owner?.ServerCapabilities ?? new ServerCapabilities();
         }
 
         /// <inheritdoc/>

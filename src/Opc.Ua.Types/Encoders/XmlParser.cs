@@ -1002,9 +1002,8 @@ namespace Opc.Ua
             }
 
             // read the body.
-            IRetainedBodyPolicy? policy = RetainedExtensionObjectBody.SelectPolicy(
-                this, absoluteId, containingField ?? fieldName, inVariant, typed);
-            ExtensionObject result = ReadExtensionObjectBody(absoluteId, policy);
+            ExtensionObject result = ReadExtensionObjectBody(
+                absoluteId, containingField ?? fieldName, inVariant, typed);
 
             // read end of body.
             EndField("Body");
@@ -2290,16 +2289,21 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Reads the body extension object from the stream.
+        /// Reads the body of an ExtensionObject from the current XML element.
         /// </summary>
-        /// <exception cref="ServiceResultException"></exception>
+        /// <param name="typeId">The type identifier.</param>
+        /// <returns>The decoded or encoded body and its identifier, or just the identifier for an empty body.</returns>
+        /// <exception cref="ServiceResultException">The body cannot be read under the current policy.</exception>
         public ExtensionObject ReadExtensionObjectBody(ExpandedNodeId typeId)
         {
-            return ReadExtensionObjectBody(typeId,
-                RetainedExtensionObjectBody.SelectPolicy(this, typeId, null, inVariant: false));
+            return ReadExtensionObjectBody(typeId, null, inVariant: false, typed: false);
         }
 
-        private ExtensionObject ReadExtensionObjectBody(ExpandedNodeId typeId, IRetainedBodyPolicy? policy)
+        private ExtensionObject ReadExtensionObjectBody(
+            ExpandedNodeId typeId,
+            string? fieldName,
+            bool inVariant,
+            bool typed)
         {
             // Find the next unconsumed child element to determine body type.
             ElementContext context = m_contextStack.Peek();
@@ -2316,24 +2320,30 @@ namespace Opc.Ua
                 }
             }
 
+            bool binary = bodyChild is { LocalName: "ByteString", NamespaceURI: Namespaces.OpcUaXsd };
+            if (ExtensionObjectCaptureBase.TrySelectPolicy(
+                this, typeId, fieldName, inVariant, typed, out IExtensionObjectCapturePolicy? policy) &&
+                bodyChild != null)
+            {
+                return ExtensionObject.FromCapture(binary
+                    ? new BinaryEncoder.ExtensionObjectCapture(
+                        typeId, ReadBinaryBody(), policy, this, m_nestingLevel, m_namespaceMappings, m_serverMappings)
+                    : new XmlDecoder.ExtensionObjectCapture(
+                        typeId, ReadXmlBody(bodyChild), policy, this, m_nestingLevel,
+                        m_namespaceMappings, m_serverMappings));
+            }
             if (bodyChild == null)
             {
                 return new ExtensionObject(typeId);
             }
 
-            // check for binary encoded body.
-            if (bodyChild.LocalName == "ByteString" &&
-                bodyChild.NamespaceURI == Namespaces.OpcUaXsd)
+            if (binary)
             {
-                PushNamespace(Namespaces.OpcUaXsd);
-                ByteString bytes = ReadByteString("ByteString");
-                PopNamespace();
-
-                return BindBody(new ExtensionObject(typeId, bytes));
+                return new ExtensionObject(typeId, ReadBinaryBody());
             }
 
             // lookup type.
-            if (policy == null && Context.Factory.TryGetEncodeableType(typeId, out _))
+            if (Context.Factory.TryGetEncodeableType(typeId, out _))
             {
                 // decode known type.
                 PushNamespace(bodyChild.NamespaceURI);
@@ -2343,26 +2353,28 @@ namespace Opc.Ua
                 return new ExtensionObject(encodeable);
             }
 
-            // Unknown type: consume the child element and return as XML.
-            context.Consumed.Add(bodyChildIdx);
-            context.Cursor = bodyChildIdx + 1;
+            return new ExtensionObject(typeId, ReadXmlBody(bodyChild));
 
-            // an extension object body is structured XML, bounded by the document
-            // and the depth limit, not by MaxStringLength like an XmlElement value.
-            var xmlElement = XmlElement.From(ReadXmlElementContent(null, bodyChild, 0));
-            if (!xmlElement.IsValid)
+            ByteString ReadBinaryBody()
             {
-                throw ServiceResultException.Create(
-                    StatusCodes.BadDecodingError,
-                    "Invalid xml in extension object body: {0}",
-                    xmlElement);
+                PushNamespace(Namespaces.OpcUaXsd);
+                ByteString bytes = ReadByteString("ByteString");
+                PopNamespace();
+                return bytes;
             }
-            return BindBody(new ExtensionObject(typeId, xmlElement));
 
-            ExtensionObject BindBody(ExtensionObject raw)
+            XmlElement ReadXmlBody(System.Xml.XmlElement child)
             {
-                return policy == null ? raw : ExtensionObject.FromRetainedBody(new RetainedExtensionObjectBody(
-                    raw, policy, this, m_nestingLevel, m_namespaceMappings, m_serverMappings));
+                context.Consumed.Add(bodyChildIdx);
+                context.Cursor = bodyChildIdx + 1;
+                // Structured XML is bounded by document and depth limits, not MaxStringLength.
+                var xmlElement = XmlElement.From(ReadXmlElementContent(null, child, 0));
+                if (!xmlElement.IsValid)
+                {
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadDecodingError, "Invalid xml in extension object body: {0}", xmlElement);
+                }
+                return xmlElement;
             }
         }
 

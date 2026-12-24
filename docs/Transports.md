@@ -384,8 +384,8 @@ session-local, never shared by every client of a listener.
 
 ## Client-side usage
 
-[Lazy complex type delivery](LazyComplexTypes.md) is a per-session client policy, not a transport profile.
-It never changes the negotiated wire encoding.
+[Lazy complex type delivery](ComplexTypes.md#lazy-complex-types-in-the-client) is a per-session client policy,
+not a transport profile. It never changes the negotiated wire encoding.
 
 The client API is the standard `ManagedSessionBuilder` flow; the
 transport is selected automatically from the endpoint URL scheme and

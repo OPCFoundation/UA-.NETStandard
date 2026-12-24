@@ -10,7 +10,7 @@
 //           [--subs S] [--pub ms] [--write-interval ms] [--write-nodes K]
 //           [--trace file] [--trace-profile p] [--out file]
 //           [--client managed|classic|shared] [--callback fast|item] [--trace-side server|client]
-//           [--complex-types off|eager|materialized|explicit] [--node-type structure]
+//           [--complex-types off|eager|materialized|explicit] [--node-type structure] [--resolve 0|1]
 //           [--security-policy name|uri] [--security-mode None|Sign|SignAndEncrypt]
 //           [--identity anonymous|username|issued] [--password-length B] [--token-length B]
 //           [--token-encryption auto|legacy|secret] [--wrong-credentials 0|1]
@@ -350,6 +350,10 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             {
                 server.AddNodeManager(new LifecyclePolledFactory(ArgInt("lc-polled", 0)));
             }
+            if (ArgInt("test-data", 0) != 0)
+            {
+                server.AddNodeManager(new TestData.TestDataNodeManagerFactory());
+            }
             if (Arg("isolation", "default") == "sharedonly")
             {
                 server.ResourceIsolationOptions.Mode = Opc.Ua.Server.ServerResourceIsolationMode.SharedOnly;
@@ -473,12 +477,25 @@ namespace Opc.Ua.Perf.ServerLoadHarness
         {
             string scenario = Arg("scenario", "read");
             string clientKind = Arg("client", "managed");
-            string complexTypes = Arg("complex-types", "off");
+            bool complexScenario = scenario is "complex-load" or "complex-read";
+            string complexTypes = Arg("complex-types", complexScenario ? "eager" : "off");
             if (complexTypes is not ("off" or "eager" or "materialized" or "explicit") ||
                 (complexTypes != "off" && (clientKind != "managed" || scenario is "connect" or "channel")))
             {
                 Console.WriteLine(
                     "--complex-types requires a managed workload and off, eager, materialized or explicit.");
+                return 1;
+            }
+            if (complexScenario && (clientKind != "managed" || ArgInt("sessions", 1) != 1 ||
+                ArgInt("nodes", 1) != 1 || ArgInt("inflight", 1) != 1))
+            {
+                Console.WriteLine("complex-load and complex-read use one managed session and one value at a time.");
+                return 1;
+            }
+            if (TryGetArg("resolve", out string? resolve) &&
+                (!complexScenario || complexTypes != "explicit" || resolve is not ("0" or "1")))
+            {
+                Console.WriteLine("--resolve 0|1 requires complex-load or complex-read with --complex-types explicit.");
                 return 1;
             }
             if (Arg("node-type", "int") == "structure" && scenario != "read")
@@ -487,7 +504,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                 return 1;
             }
             bool counters = scenario == "counters";
-            int sessionCount = ArgInt("sessions", counters ? 1 : 20);
+            int sessionCount = ArgInt("sessions", counters || complexScenario ? 1 : 20);
             // lifecycle-reload: --sessions subscriber sessions of the sub load (none with --load 0),
             // then --readers, one monitor session (--lc-monitor) and --idle sessions
             bool lifecycleScenario = scenario == "lifecycle-reload";
@@ -567,7 +584,8 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                     $"--password-length {passwordLength} --token-length {tokenLength} ") +
                 FormattableString.Invariant(
                     $"--inject-alloc {Arg("inject-alloc", "0")} --inject-spin-us {Arg("inject-spin-us", "0")} ") +
-                FormattableString.Invariant($"--simulation {Arg("simulation", "1")}"),
+                FormattableString.Invariant($"--simulation {Arg("simulation", "1")}") +
+                (complexScenario ? " --test-data 1" : string.Empty),
                 serverEnvironment);
             using Process server = startedServer;
             using BlockingCollection<string> serverLines = startedLines;
@@ -666,7 +684,9 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             int extraSessions = lifecycleReaders + lifecycleMonitors + idleSessions;
             // connect/channel open their own sessions or channels per operation; idle
             // preconnected sessions would only add keep-alive traffic to the measurement
-            var sessions = new ISession[connectScenario ? 0 : sessionCount + writerCount + extraSessions];
+            var sessions = new ISession[connectScenario || scenario == "complex-load"
+                ? 0
+                : sessionCount + writerCount + extraSessions];
             var connectTime = Stopwatch.StartNew();
             // Shared sessions connect one at a time by default: concurrent creation
             // on one ClientChannelManager fails with BadSecureChannelClosed.
@@ -724,6 +744,8 @@ namespace Opc.Ua.Perf.ServerLoadHarness
 
             Workload workload = connectScenario
                 ? new ConnectWorkload(scenario, client, endpointForBuilder!, ArgInt("workers", 8), identity)
+                : complexScenario
+                ? new ComplexReadWorkload(sessions.FirstOrDefault(), CreateManagedClient, complexTypes, resolve == "1")
                 : counters
                 ? new CounterWorkload(sessions, counterSubs, ArgInt("nodes", 1), ArgInt("sampling", 10), ArgInt("pub", 1000))
                 : scenario == "events"
@@ -836,7 +858,12 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             var window = Stopwatch.StartNew();
             TimeSpan clientCpuStart = Process.GetCurrentProcess().TotalProcessorTime;
             await Task.Delay(TimeSpan.FromSeconds(durationSeconds)).ConfigureAwait(false);
-            string clientProcess = ProcessStats.Capture().Delta(clientMark);
+            ProcessStats clientEnd = ProcessStats.Capture();
+            if (workload is ComplexReadWorkload complexWorkload)
+            {
+                complexWorkload.EndMeasurement(clientMark, clientEnd);
+            }
+            string clientProcess = clientEnd.Delta(clientMark);
             // the window ends here; GC events stamped before this arrive later and still count
             s_gcListener?.End();
             await server.StandardInput.WriteLineAsync("report").ConfigureAwait(false);
@@ -907,10 +934,11 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             }
             if (operations > 0)
             {
-                (double allocatedMb, double cpuMs) = ParseProcessReport(clientProcess);
+                long allocated = clientEnd.Allocated - clientMark.Allocated;
+                double cpuMs = (clientEnd.Cpu - clientMark.Cpu).TotalMilliseconds;
                 result.Append(
                     CultureInfo.InvariantCulture,
-                    $"  client-per-op: allocB={allocatedMb * 1048576 / operations:F0} ")
+                    $"  client-per-op: allocB={allocated / operations:F0} ")
                     .Append("cpuUs=").Append(ProcessCpuReport.FormatPerOperation(cpuMs, operations))
                     .Append("  (").Append(workload.OperationName).Append(")\n");
             }

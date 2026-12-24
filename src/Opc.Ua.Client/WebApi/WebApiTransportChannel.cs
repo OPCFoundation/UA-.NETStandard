@@ -366,15 +366,15 @@ namespace Opc.Ua.Client.WebApi
         /// <inheritdoc/>
         ValueTask<IServiceResponse> IResponsePolicyChannel.SendRequestAsync(
             IServiceRequest request,
-            Func<IServiceMessageContext, IServiceMessageContext> responseContext,
+            IResponseContextFactory responseContextFactory,
             CancellationToken ct)
         {
-            return SendRequestCoreAsync(request, responseContext, ct);
+            return SendRequestCoreAsync(request, responseContextFactory, ct);
         }
 
         private async ValueTask<IServiceResponse> SendRequestCoreAsync(
             IServiceRequest request,
-            Func<IServiceMessageContext, IServiceMessageContext>? responseContext,
+            IResponseContextFactory? responseContextFactory,
             CancellationToken ct)
         {
             if (request == null)
@@ -398,7 +398,7 @@ namespace Opc.Ua.Client.WebApi
                 : null;
             try
             {
-                return await DispatchAsync(client, request, responseContext, linkedCts?.Token ?? ct)
+                return await DispatchAsync(client, request, responseContextFactory, linkedCts?.Token ?? ct)
                     .ConfigureAwait(false);
             }
             catch (HttpRequestException hre)
@@ -441,7 +441,7 @@ namespace Opc.Ua.Client.WebApi
         private static ValueTask<IServiceResponse> DispatchAsync(
             WebApiClient client,
             IServiceRequest request,
-            Func<IServiceMessageContext, IServiceMessageContext>? responseContext,
+            IResponseContextFactory? responseContextFactory,
             CancellationToken ct)
         {
             // Keep each concrete decoder visible to the trimmer.
@@ -487,7 +487,7 @@ namespace Opc.Ua.Client.WebApi
                 where TRequest : IServiceRequest
                 where TResponse : IServiceResponse, new()
             {
-                return client.InvokeServiceAsync<TRequest, TResponse>((TRequest)request, responseContext, ct);
+                return client.InvokeServiceAsync<TRequest, TResponse>((TRequest)request, responseContextFactory, ct);
             }
         }
 

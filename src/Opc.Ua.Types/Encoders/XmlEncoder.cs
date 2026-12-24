@@ -1001,7 +1001,7 @@ namespace Opc.Ua
 
                 if (localTypeId.IsNull && !typeId.IsNull)
                 {
-                    if (value.RetentionPolicy != null)
+                    if (value.CapturePolicy != null)
                     {
                         throw new ServiceResultException(StatusCodes.BadEncodingError, "Unmapped retained TypeId.");
                     }

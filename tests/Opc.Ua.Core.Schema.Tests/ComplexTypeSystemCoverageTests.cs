@@ -199,6 +199,53 @@ namespace Opc.Ua.Schema.Tests
         }
 
         [Test]
+        public async Task DemandLoadRetriesModernParentAfterDictionaryDependencyAsync()
+        {
+            var resolver = new TestComplexTypeResolver { UseLoadScope = true };
+            NodeId child = TestIds.StructureNodeId;
+            var parent = new NodeId(7010, SchemaTestData.TestNamespaceIndex);
+            resolver.AddDataType(CreateConcreteStructure(parent, "Parent", child), DataTypeIds.Structure);
+            resolver.AddDataType(new DataTypeNode
+            {
+                NodeId = child,
+                BrowseName = new QualifiedName("DictionaryStructure", child.NamespaceIndex),
+                IsAbstract = false
+            }, DataTypeIds.Structure);
+            AddStructureDictionary(resolver, child);
+            using var system = new ComplexTypeSystem(resolver, null!);
+            await system.LoadOnDemandAsync([parent], 3, allowDictionaryFallback: true, default);
+
+            Assert.That(resolver.DictionaryLoadCount, Is.EqualTo(1));
+            Assert.That(resolver.Factory.ContainsEncodeableType(TestIds.StructureType), Is.True);
+            Assert.That(resolver.Factory.ContainsEncodeableType(
+                NodeId.ToExpandedNodeId(parent, resolver.NamespaceUris)), Is.True);
+            Assert.That(system.GetDataTypeDefinitionsForDataType(parent).Keys, Is.EquivalentTo([parent, child]));
+        }
+
+        [Test]
+        public async Task DemandDictionaryLimitRejectsBeforePublishingAsync()
+        {
+            var resolver = new TestComplexTypeResolver();
+            NodeId id = TestIds.StructureNodeId;
+            resolver.AddDataType(new DataTypeNode
+            {
+                NodeId = id,
+                BrowseName = new QualifiedName("DictionaryStructure", id.NamespaceIndex),
+                IsAbstract = false
+            }, DataTypeIds.Structure);
+            AddStructureDictionary(resolver, id);
+            using var system = new ComplexTypeSystem(resolver, null!);
+            await Assert.ThatAsync(
+                () => system.LoadOnDemandAsync([id], 1, allowDictionaryFallback: true, default),
+                Throws.InstanceOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+            Assert.That(resolver.DictionaryLoadCount, Is.EqualTo(1));
+            Assert.That(resolver.StructureDiscoveryCount, Is.Zero);
+            Assert.That(resolver.Factory.ContainsEncodeableType(TestIds.StructureType), Is.False);
+        }
+
+        [Test]
         public async Task ExactLoadRejectsInvalidIdentifiersBeforeDiscoveryAsync()
         {
             var resolver = new Mock<IComplexTypeResolver>(MockBehavior.Strict);

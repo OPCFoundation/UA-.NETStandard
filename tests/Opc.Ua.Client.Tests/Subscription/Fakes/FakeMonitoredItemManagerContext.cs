@@ -41,6 +41,13 @@ namespace Opc.Ua.Client.Subscriptions.Fakes
         /// </summary>
         public int RequestRecreateCalls { get; private set; }
 
+        public ComplexTypeDeliveryException? DeliveryFailure { get; private set; }
+
+        public void ReportServiceDeliveryFailure(ComplexTypeDeliveryException error)
+        {
+            DeliveryFailure = error;
+        }
+
         public MonitoredItems.MonitoredItem CreateMonitoredItem(string name,
             IOptionsMonitor<MonitoredItems.MonitoredItemOptions> options,
             IMonitoredItemContext context)

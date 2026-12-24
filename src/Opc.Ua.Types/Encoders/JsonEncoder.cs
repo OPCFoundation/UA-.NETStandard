@@ -1465,7 +1465,7 @@ namespace Opc.Ua
             // the factory does not know the encoding id it was received with is written:
             // the context has no type system to map it, and a peer decoding the body back
             // needs exactly that encoding id.
-            ExpandedNodeId typeId = value.RetentionPolicy == null
+            ExpandedNodeId typeId = value.CapturePolicy == null
                 ? encodeable?.TypeId ?? GetOpaqueBodyDataTypeId(value)
                 : value.TypeId;
             bool hasTypeId = CanWriteUaTypeId(typeId);
@@ -1475,7 +1475,7 @@ namespace Opc.Ua
             // because then the envelope would collapse to {} and the type identity would be
             // lost entirely.
             if (!hasTypeId && !typeId.IsNull &&
-                (value.RetentionPolicy != null ||
+                (value.CapturePolicy != null ||
                     (value.Encoding == ExtensionObjectEncoding.None && encodeable == null)))
             {
                 throw ServiceResultException.Create(

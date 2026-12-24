@@ -417,7 +417,7 @@ namespace Opc.Ua.Bindings
         internal async ValueTask<IServiceResponse> SendRequestAsync(
             IServiceRequest request,
             int timeout,
-            Func<IServiceMessageContext, IServiceMessageContext>? responseContext,
+            IResponseContextFactory? responseContextFactory,
             CancellationToken ct)
         {
             if (request == null)
@@ -444,7 +444,8 @@ namespace Opc.Ua.Bindings
                     // Queue the operation while connecting and it will be played once connected.
                     if (State == TcpChannelState.Connecting)
                     {
-                        operation = BeginOperationCore(timeout, null, null, pooled: false, responseContext).Operation;
+                        operation = BeginOperationCore(
+                            timeout, null, null, pooled: false, responseContextFactory).Operation;
                         QueueConnectOperation(operation, timeout, request);
                     }
                     else
@@ -465,7 +466,7 @@ namespace Opc.Ua.Bindings
 
                         // send request: the operation is reused once the response was
                         // read here and the write reported its completion.
-                        operation = BeginPooledOperation(timeout, responseContext).Operation;
+                        operation = BeginPooledOperation(timeout, responseContextFactory).Operation;
                         startWriter = SendRequest(operation, request);
                     }
                 }
@@ -1839,9 +1840,9 @@ namespace Opc.Ua.Bindings
         /// <exception cref="ServiceResultException"></exception>
         private PendingOperation BeginPooledOperation(
             int timeout,
-            Func<IServiceMessageContext, IServiceMessageContext>? responseContext)
+            IResponseContextFactory? responseContextFactory)
         {
-            return BeginOperationCore(timeout, null, null, pooled: true, responseContext);
+            return BeginOperationCore(timeout, null, null, pooled: true, responseContextFactory);
         }
 
         /// <summary>
@@ -1853,7 +1854,7 @@ namespace Opc.Ua.Bindings
             AsyncCallback? callback,
             object? state,
             bool pooled,
-            Func<IServiceMessageContext, IServiceMessageContext>? responseContext)
+            IResponseContextFactory? responseContextFactory)
         {
             uint requestId = Utils.IncrementIdentifier(ref m_lastRequestId);
             if (requestId == 0)
@@ -1874,7 +1875,7 @@ namespace Opc.Ua.Bindings
                 };
             try
             {
-                var pending = new PendingOperation(operation, responseContext);
+                var pending = new PendingOperation(operation, responseContextFactory);
                 lock (m_requestsLock)
                 {
                     // Dispose fails the operations it finds after it stopped the timer;
@@ -2140,7 +2141,7 @@ namespace Opc.Ua.Bindings
         /// </summary>
         private readonly record struct PendingOperation(
             WriteOperation Operation,
-            Func<IServiceMessageContext, IServiceMessageContext>? ResponseContext);
+            IResponseContextFactory? ResponseContextFactory);
 
         /// <summary>
         /// Stores the state of a operation that was queued while waiting for the channel to connect.
@@ -2409,13 +2410,13 @@ namespace Opc.Ua.Bindings
                 }
 
                 IServiceMessageContext context = Quotas.MessageContext;
-                if (pending.ResponseContext != null)
+                if (pending.ResponseContextFactory != null)
                 {
                     if (operation.RequestId != requestId || operation.IsCompleted)
                     {
                         return true;
                     }
-                    context = pending.ResponseContext(context);
+                    context = pending.ResponseContextFactory.Create(context);
                 }
                 IServiceResponse? response = chunksToProcess == null
                     ? DecodeMessage<IServiceResponse>(singleChunk, context)

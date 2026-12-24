@@ -22,6 +22,7 @@ using NUnit.Framework;
 using Opc.Ua.Bindings.WebApi;
 using Opc.Ua.Client.WebApi;
 using Opc.Ua.Security.Certificates;
+using Opc.Ua.Tests;
 
 namespace Opc.Ua.Bindings.Https.WebApi.Tests
 {
@@ -202,8 +203,9 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             int maxArrayLength = channel.MessageContext.MaxArrayLength;
             await Assert.ThatAsync(
                 async () => await ResponsePolicyChannel.SendAsync(
-                    channel, request,
-                    static context => new ServiceMessageContext(context, context.Telemetry) { MaxArrayLength = 1 },
+                    channel,
+                    request,
+                    new TestResponseContextFactory(maxArrayLength: 1),
                     deadline.Token).ConfigureAwait(false),
                 Throws.TypeOf<ServiceResultException>()
                     .With.Property(nameof(ServiceResultException.StatusCode))

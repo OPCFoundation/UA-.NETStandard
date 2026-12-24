@@ -435,15 +435,15 @@ namespace Opc.Ua.Client.WebApi
         /// <inheritdoc/>
         ValueTask<IServiceResponse> IResponsePolicyChannel.SendRequestAsync(
             IServiceRequest request,
-            Func<IServiceMessageContext, IServiceMessageContext> responseContext,
+            IResponseContextFactory responseContextFactory,
             CancellationToken ct)
         {
-            return SendRequestCoreAsync(request, responseContext, ct);
+            return SendRequestCoreAsync(request, responseContextFactory, ct);
         }
 
         private async ValueTask<IServiceResponse> SendRequestCoreAsync(
             IServiceRequest request,
-            Func<IServiceMessageContext, IServiceMessageContext>? responseContext,
+            IResponseContextFactory? responseContextFactory,
             CancellationToken ct)
         {
             if (request == null)
@@ -460,7 +460,7 @@ namespace Opc.Ua.Client.WebApi
             IServiceRequest wireRequest = CoreUtils.Clone(request) ??
                 throw new ServiceResultException(
                     StatusCodes.BadEncodingError, "The service request could not be cloned.");
-            PendingRequest pending = connection.Register(wireRequest, responseContext);
+            PendingRequest pending = connection.Register(wireRequest, responseContextFactory);
             try
             {
                 byte[] requestBytes;
@@ -564,11 +564,11 @@ namespace Opc.Ua.Client.WebApi
         private sealed class PendingRequest(
             uint callerHandle,
             uint wireHandle,
-            Func<IServiceMessageContext, IServiceMessageContext>? responseContext)
+            IResponseContextFactory? responseContextFactory)
         {
             public uint CallerHandle { get; } = callerHandle;
             public uint WireHandle { get; } = wireHandle;
-            public Func<IServiceMessageContext, IServiceMessageContext>? ResponseContext { get; } = responseContext;
+            public IResponseContextFactory? ResponseContextFactory { get; } = responseContextFactory;
 
             public TaskCompletionSource<IServiceResponse> Completion { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -617,7 +617,7 @@ namespace Opc.Ua.Client.WebApi
 
             public PendingRequest Register(
                 IServiceRequest wireRequest,
-                Func<IServiceMessageContext, IServiceMessageContext>? responseContext)
+                IResponseContextFactory? responseContextFactory)
             {
                 lock (m_lock)
                 {
@@ -644,7 +644,7 @@ namespace Opc.Ua.Client.WebApi
                                 : kUnknownCancelTargetHandle;
                         }
                         wireRequest.RequestHeader.RequestHandle = wireHandle;
-                        var pending = new PendingRequest(callerHandle, wireHandle, responseContext);
+                        var pending = new PendingRequest(callerHandle, wireHandle, responseContextFactory);
                         m_pending.Add(wireHandle, pending);
                         m_callers.Add(callerHandle, pending);
                         return pending;
@@ -858,8 +858,7 @@ namespace Opc.Ua.Client.WebApi
                 try
                 {
                     IServiceMessageContext context = Quotas.MessageContext;
-                    response = DecodeServiceResponse(
-                        bytes, pending.ResponseContext == null ? context : pending.ResponseContext(context));
+                    response = DecodeServiceResponse(bytes, pending.ResponseContextFactory?.Create(context) ?? context);
                     if (response.ResponseHeader.RequestHandle != pending.WireHandle)
                     {
                         throw new ServiceResultException(

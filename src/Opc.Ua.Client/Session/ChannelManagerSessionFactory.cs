@@ -121,6 +121,7 @@ namespace Opc.Ua.Client
             ArrayOf<EndpointDescription> availableEndpoints = default,
             ArrayOf<string> discoveryProfileUris = default)
         {
+            LazyComplexTypes?.ValidateChannel(channel);
             var session = (Session)m_innerFactory.Create(
                 channel,
                 configuration,
@@ -393,6 +394,7 @@ namespace Opc.Ua.Client
             Func<Session, CancellationToken, Task> open,
             CancellationToken ct)
         {
+            LazyComplexTypes?.Validate();
             await PrepareEndpointAndManagerAsync(
                 configuration,
                 connection,
@@ -409,6 +411,7 @@ namespace Opc.Ua.Client
                     endpoint,
                     channel =>
                     {
+                        LazyComplexTypes?.ValidateChannel(channel);
                         session = new Session(
                             channel,
                             configuration,
@@ -435,7 +438,7 @@ namespace Opc.Ua.Client
             {
                 if (session != null)
                 {
-                    session.Dispose();
+                    await session.DisposeAsync().ConfigureAwait(false);
                 }
                 else
                 {

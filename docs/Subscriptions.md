@@ -5,8 +5,8 @@ SPDX-License-Identifier: MIT
 
 # Subscriptions and Monitored Items Service Set
 
-[Lazy complex type delivery](LazyComplexTypes.md) determines whether structured values reach the application
-materialized or as retained envelopes, including on the first notification.
+[Lazy complex type delivery](ComplexTypes.md#lazy-complex-types-in-the-client) determines whether structured
+values reach the application materialized or as retained envelopes, including on the first notification.
 
 The OPC UA Subscription and MonitoredItems service sets (Part 4 §5.13
 and §5.14) are exposed through three layered client APIs in this

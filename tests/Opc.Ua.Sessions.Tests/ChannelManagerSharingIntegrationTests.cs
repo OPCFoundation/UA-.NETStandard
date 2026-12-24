@@ -256,6 +256,33 @@ namespace Opc.Ua.Sessions.Tests
 
         [Test]
         [CancelAfter(120_000)]
+        public async Task LazyManagedCallsUseLiveRequestSettingsAsync(CancellationToken ct)
+        {
+            ConfiguredEndpoint endpoint = await GetEndpointAsync(SecurityPolicies.None).ConfigureAwait(false);
+            await using ManagedSessionType session = await new ManagedSessionBuilder(ClientFixture.Config, Telemetry)
+                .UseEndpoint(endpoint)
+                .WithLazyComplexTypes(ComplexTypeDelivery.Explicit)
+                .ConnectAsync(ct).ConfigureAwait(false);
+            await AssertReadServerStatusAsync(session, ct).ConfigureAwait(false);
+            Session application = session.InnerSession.GetApplicationClient(session);
+            session.DefaultTimeoutHint = 27_000;
+            session.ReturnDiagnostics = DiagnosticsMasks.ServiceSymbolicId;
+            session.ActivityTraceFlags = ClientTraceFlags.Traces;
+            session.OperationLimits.MaxNodesPerRead = 1;
+            session.OperationLimits.MaxNodesPerMethodCall = 2;
+            session.OperationLimits.MaxMonitoredItemsPerCall = 3;
+            await AssertReadServerStatusAsync(session, ct).ConfigureAwait(false);
+            Assert.That(session.InnerSession.GetApplicationClient(session), Is.SameAs(application));
+            Assert.That(application.OperationLimits.MaxNodesPerRead, Is.EqualTo(1));
+            Assert.That(application.OperationLimits.MaxNodesPerMethodCall, Is.EqualTo(2));
+            Assert.That(application.OperationLimits.MaxMonitoredItemsPerCall, Is.EqualTo(3));
+            Assert.That(application.DefaultTimeoutHint, Is.EqualTo(session.DefaultTimeoutHint));
+            Assert.That(application.ReturnDiagnostics, Is.EqualTo(session.ReturnDiagnostics));
+            Assert.That(application.ActivityTraceFlags, Is.EqualTo(session.ActivityTraceFlags));
+        }
+
+        [Test]
+        [CancelAfter(120_000)]
         public async Task TwoManagedSessionsShareOneManagedChannelAsync(
             CancellationToken ct)
         {

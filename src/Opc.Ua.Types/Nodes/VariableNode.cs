@@ -10,7 +10,10 @@ namespace Opc.Ua
     /// Variable node
     /// </summary>
     [DataContract(Namespace = Namespaces.OpcUaXsd)]
-    public class VariableNode : InstanceNode, IVariable
+    public class VariableNode :
+        InstanceNode,
+        IVariable,
+        IVisitableEncodeable
     {
         /// <summary>
         /// Creates a node from another node (copies attributes - not references).
@@ -129,6 +132,12 @@ namespace Opc.Ua
 
         /// <inheritdoc/>
         public override ExpandedNodeId XmlEncodingId => ObjectIds.VariableNode_Encoding_DefaultXml;
+
+        /// <inheritdoc/>
+        void IVisitableEncodeable.VisitFields(IEncodeableVisitor visitor)
+        {
+            Value = visitor.VisitVariant(nameof(Value), Value);
+        }
 
         /// <inheritdoc/>
         public override void Encode(IEncoder encoder)

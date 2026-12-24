@@ -71,6 +71,72 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
         }
 
         [Test]
+        public async Task CompletedMonitoringModeChangeIsNotReplayedAfterDeliveryFailureAsync()
+        {
+            var services = new Mock<IMonitoredItemServiceSetClientMethods>(MockBehavior.Strict);
+            m_context.MonitoredItemServiceSet = services.Object;
+            services.Setup(service => service.CreateMonitoredItemsAsync(
+                It.IsAny<RequestHeader>(), It.IsAny<uint>(), It.IsAny<TimestampsToReturn>(),
+                It.IsAny<ArrayOf<MonitoredItemCreateRequest>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new CreateMonitoredItemsResponse
+                {
+                    Results = [new MonitoredItemCreateResult { MonitoredItemId = 123 }]
+                });
+            var failure = new ComplexTypeDeliveryException(
+                new SetMonitoringModeResponse { Results = [StatusCodes.Good] },
+                ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError));
+            services.Setup(service => service.SetMonitoringModeAsync(
+                null, It.IsAny<uint>(), MonitoringMode.Sampling, It.Is<ArrayOf<uint>>(ids => ids[0] == 123),
+                It.IsAny<CancellationToken>())).Throws(failure);
+            await using var manager = new MonitoredItemManager(m_context, m_telemetry);
+            OptionsMonitor<MonitoredItemOptions> options = OptionsFactory.Create<MonitoredItemOptions>(
+                o => o with { MonitoringMode = MonitoringMode.Reporting });
+            Assert.That(manager.TryAdd("Item", options, out IMonitoredItem? item), Is.True);
+            await manager.ApplyChangesAsync(false, false, default);
+            options.Configure(o => o with { MonitoringMode = MonitoringMode.Sampling });
+            await manager.ApplyChangesAsync(false, false, default);
+            await manager.ApplyChangesAsync(false, false, default);
+            Assert.That(item!.CurrentMonitoringMode, Is.EqualTo(MonitoringMode.Sampling));
+            Assert.That(m_context.DeliveryFailure, Is.SameAs(failure));
+            Assert.That(manager.HasPendingChanges, Is.False);
+            services.Verify(service => service.SetMonitoringModeAsync(
+                null, It.IsAny<uint>(), MonitoringMode.Sampling, It.IsAny<ArrayOf<uint>>(),
+                It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [Test]
+        public async Task CompletedDeleteIsNotRequeuedAfterHeaderConversionFailureAsync()
+        {
+            var services = new Mock<IMonitoredItemServiceSetClientMethods>(MockBehavior.Strict);
+            m_context.MonitoredItemServiceSet = services.Object;
+            services.Setup(service => service.CreateMonitoredItemsAsync(
+                It.IsAny<RequestHeader>(), It.IsAny<uint>(), It.IsAny<TimestampsToReturn>(),
+                It.IsAny<ArrayOf<MonitoredItemCreateRequest>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new CreateMonitoredItemsResponse
+                {
+                    Results = [new MonitoredItemCreateResult { MonitoredItemId = 123 }]
+                });
+            var failure = new ComplexTypeDeliveryException(
+                new DeleteMonitoredItemsResponse { Results = [StatusCodes.Good] },
+                ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError));
+            services.Setup(service => service.DeleteMonitoredItemsAsync(
+                It.IsAny<RequestHeader>(), It.IsAny<uint>(), It.IsAny<ArrayOf<uint>>(), It.IsAny<CancellationToken>()))
+                .Throws(failure);
+            await using var manager = new MonitoredItemManager(m_context, m_telemetry);
+            Assert.That(manager.TryAdd("Item", OptionsFactory.Create<MonitoredItemOptions>(),
+                out IMonitoredItem? item), Is.True);
+            await manager.ApplyChangesAsync(false, false, default);
+            Assert.That(manager.TryRemove(item!.ClientHandle), Is.True);
+            await manager.ApplyChangesAsync(false, false, default);
+            await manager.ApplyChangesAsync(false, false, default);
+            Assert.That(m_context.DeliveryFailure, Is.SameAs(failure));
+            Assert.That(manager.HasPendingChanges, Is.False);
+            services.Verify(service => service.DeleteMonitoredItemsAsync(
+                It.IsAny<RequestHeader>(), It.IsAny<uint>(), It.Is<ArrayOf<uint>>(ids => ids[0] == 123),
+                It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [Test]
         public async Task TryAddItemSucceedsAsync()
         {
             // Arrange

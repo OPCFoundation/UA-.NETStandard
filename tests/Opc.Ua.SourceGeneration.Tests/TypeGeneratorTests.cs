@@ -789,6 +789,155 @@ namespace TestApp.Incremental
         }
 
         [Test]
+        public void DerivedVisitorIncludesFieldsFromAnotherNamespace()
+        {
+            RunGenerator(kVisitorParent + "\n" + kVisitorChild, out Compilation compilation);
+            AssertVisitedFields(Emit(compilation), visitParent: true);
+        }
+
+        /// <summary>
+        /// The consumer sees only the producer's metadata, not its syntax or generated sources.
+        /// </summary>
+        [TestCase(false, false, TestName = "DerivedVisitorIncludesFieldsFromReferencedDataType")]
+        [TestCase(true, false, TestName = "DerivedVisitorIncludesFieldsFromReferencedModel")]
+        [TestCase(false, true, TestName = "DerivedVisitorSkipsInaccessibleLegacyTraversal")]
+        [TestCase(true, true, TestName = "DerivedVisitorHandlesReferencedModelWithoutTraversal")]
+        public void DerivedVisitorUsesReferencedBase(bool model, bool legacy)
+        {
+            var options = new CSharpParseOptions(LanguageVersion.Preview);
+            CSharpParseOptions parentOptions = legacy
+                ? options.WithPreprocessorSymbols("OPCUA_OMIT_APPLICATION_VALUE_VISITORS")
+                : options;
+            CSharpCompilation producer = OptimizationLevel.Release.CreateCompilation()
+                .AddSyntaxTrees(CSharpSyntaxTree.ParseText(CompilerUtils.OpcUa, parentOptions));
+            GeneratorDriver driver = CSharpGeneratorDriver.Create(new ModelSourceGenerator())
+                .WithUpdatedParseOptions(parentOptions);
+            if (model)
+            {
+                driver = driver.AddAdditionalTexts([EmbeddedText.Create("Parent.xml", kVisitorModel)])
+                    .WithUpdatedAnalyzerConfigOptions(new AnalyzerOptionsProvider(new Dictionary<string, string>
+                    {
+                        ["build_property.ModelSourceGeneratorOmitFluentApi"] = "true",
+                        ["build_property.ModelSourceGeneratorOmitEventRecords"] = "true"
+                    }));
+            }
+            else
+            {
+                producer = producer.AddSyntaxTrees(CSharpSyntaxTree.ParseText(kVisitorParent, parentOptions));
+            }
+            driver.RunGeneratorsAndUpdateCompilation(
+                producer, out Compilation parent, out ImmutableArray<Diagnostic> diagnostics);
+            Assert.That(diagnostics, Is.Empty);
+            byte[] image = Emit(parent);
+
+            CSharpCompilation consumer = OptimizationLevel.Release.CreateCompilation()
+                .AddReferences(MetadataReference.CreateFromImage(image))
+                .AddSyntaxTrees(CSharpSyntaxTree.ParseText(kVisitorChild, options));
+            CSharpGeneratorDriver.Create(new ModelSourceGenerator())
+                .WithUpdatedParseOptions(options)
+                .RunGeneratorsAndUpdateCompilation(consumer, out Compilation child, out diagnostics);
+            Assert.That(diagnostics, Is.Empty);
+
+            var parentAssembly = Assembly.Load(image);
+            Assembly? ResolveParent(object? sender, ResolveEventArgs args) =>
+                new AssemblyName(args.Name).Name == parent.AssemblyName ? parentAssembly : null;
+            AppDomain.CurrentDomain.AssemblyResolve += ResolveParent;
+            try
+            {
+                AssertVisitedFields(Emit(child), visitParent: !legacy);
+            }
+            finally
+            {
+                AppDomain.CurrentDomain.AssemblyResolve -= ResolveParent;
+            }
+        }
+
+        private static byte[] Emit(Compilation compilation)
+        {
+            using var stream = new MemoryStream();
+            EmitResult result = compilation.Emit(stream);
+            result.Check(TestContext.Out, out int errors, out _);
+            Assert.That(result.Success, Is.True, $"Emit produced {errors} errors");
+            return stream.ToArray();
+        }
+
+        private static void AssertVisitedFields(byte[] image, bool visitParent)
+        {
+            Type type = Assembly.Load(image).GetType("ChildModel.Child", throwOnError: true)!;
+            var instance = (IVisitableEncodeable)Activator.CreateInstance(type)!;
+            var visitor = new FieldNumberVisitor();
+            instance.VisitFields(visitor);
+            var inherited = (Variant)type.GetProperty("Inherited")!.GetValue(instance)!;
+            if (visitParent)
+            {
+                Assert.That(inherited, Is.EqualTo(Variant.From(1)));
+            }
+            else
+            {
+                Assert.That(inherited.IsNull, Is.True);
+            }
+            Assert.That(type.GetProperty("Declared")!.GetValue(instance),
+                Is.EqualTo(Variant.From(visitParent ? 2 : 1)));
+        }
+
+        private sealed class FieldNumberVisitor : IEncodeableVisitor
+        {
+            public Variant VisitVariant(string fieldName, Variant value) => Variant.From(++m_count);
+            public DataValue VisitDataValue(string fieldName, in DataValue value) => throw new NotSupportedException();
+            public ExtensionObject VisitExtensionObject(string fieldName, ExtensionObject value) =>
+                throw new NotSupportedException();
+            public void VisitEncodeable(string fieldName, IEncodeable value) => throw new NotSupportedException();
+
+            private int m_count;
+        }
+
+        private const string kVisitorParent = """
+            namespace ParentModel
+            {
+                using Opc.Ua;
+
+                [DataType(Namespace = "urn:parent", DataTypeId = "i=1000")]
+                public partial class Parent
+                {
+                    public partial Variant Inherited { get; init; }
+            #if OPCUA_OMIT_APPLICATION_VALUE_VISITORS
+                    private protected void VisitParentFields(IEncodeableVisitor visitor) { }
+                    protected void VisitParentFields(string visitor) { }
+            #endif
+                }
+            }
+            """;
+
+        private const string kVisitorChild = """
+            namespace ChildModel
+            {
+                using Opc.Ua;
+
+                [DataType(Namespace = "urn:child", DataTypeId = "i=1001")]
+                public sealed partial class Child : ParentModel.Parent
+                {
+                    public Variant Declared { get; set; }
+                }
+            }
+            """;
+
+        private const string kVisitorModel = """
+            <?xml version="1.0" encoding="utf-8" ?>
+            <opc:ModelDesign xmlns:opc="http://opcfoundation.org/UA/ModelDesign.xsd"
+                xmlns:ua="http://opcfoundation.org/UA/" xmlns="urn:parent" TargetNamespace="urn:parent">
+              <opc:Namespaces>
+                <opc:Namespace Name="ParentModel" Prefix="ParentModel">urn:parent</opc:Namespace>
+                <opc:Namespace Name="OpcUa" Prefix="Opc.Ua"
+                    XmlNamespace="http://opcfoundation.org/UA/2008/02/Types.xsd"
+                    >http://opcfoundation.org/UA/</opc:Namespace>
+              </opc:Namespaces>
+              <opc:DataType SymbolicName="Parent" BaseType="ua:Structure">
+                <opc:Fields><opc:Field Name="Inherited" DataType="ua:BaseDataType" /></opc:Fields>
+              </opc:DataType>
+            </opc:ModelDesign>
+            """;
+
+        [Test]
         public void DerivedClassCloneKeepsInheritedFields()
         {
             // Repro from GH issue #4352: Clone() on a derived [DataType]

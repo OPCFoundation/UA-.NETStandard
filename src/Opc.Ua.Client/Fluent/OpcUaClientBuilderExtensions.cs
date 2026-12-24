@@ -1066,9 +1066,8 @@ namespace Microsoft.Extensions.DependencyInjection
             var builder = new ManagedSessionBuilder(options.Configuration!, telemetry);
             ApplyManagedSessionOptions(sp, builder, sessionOptions);
             configure(builder);
-            builder.Build().LazyComplexTypes?.Validate(sessionOptions.LoadComplexTypes);
-
-            ManagedSession session = await builder.ConnectAsync(ct).ConfigureAwait(false);
+            ManagedSession session = await builder.ConnectCoreAsync(sessionOptions.LoadComplexTypes, ct)
+                .ConfigureAwait(false);
             try
             {
                 if (sessionOptions.LoadComplexTypes)

@@ -13,6 +13,27 @@ namespace Opc.Ua.Client
     internal static class MonitoredItemDelivery
     {
         /// <summary>
+        /// Returns the server's deletion statuses even if a response header could not be delivered.
+        /// </summary>
+        internal static async ValueTask<(DeleteMonitoredItemsResponse Response, ComplexTypeDeliveryException? Error)>
+            DeleteAsync(
+                IMonitoredItemServiceSetClientMethods services,
+                uint id,
+                ArrayOf<uint> monitoredItemIds,
+                CancellationToken ct)
+        {
+            try
+            {
+                return (await services.DeleteMonitoredItemsAsync(null, id, monitoredItemIds, ct)
+                    .ConfigureAwait(false), null);
+            }
+            catch (ComplexTypeDeliveryException ex) when (ex.Response is DeleteMonitoredItemsResponse received)
+            {
+                return (received, ex);
+            }
+        }
+
+        /// <summary>
         /// Retains issued identifiers and revised settings even when a filter failed to decode.
         /// </summary>
         internal static async ValueTask<(CreateMonitoredItemsResponse Response, ComplexTypeDeliveryException? Error)>

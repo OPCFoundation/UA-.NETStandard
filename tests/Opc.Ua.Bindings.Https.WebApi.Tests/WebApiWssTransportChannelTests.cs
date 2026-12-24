@@ -24,6 +24,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
 using Opc.Ua.Client.WebApi;
+using Opc.Ua.Tests;
 
 namespace Opc.Ua.Bindings.Https.WebApi.Tests
 {
@@ -361,26 +362,22 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             };
             using WebApiWssTransportChannel channel = await OpenChannelAsync().ConfigureAwait(false);
             using var cancellation = new CancellationTokenSource();
-            int retiredDecodes = 0;
+            var retiredFactory = new TestResponseContextFactory();
             var reused = new ReadRequest { RequestHeader = new RequestHeader { RequestHandle = 101 } };
             try
             {
                 Task<IServiceResponse> first = ResponsePolicyChannel.SendAsync(
-                    channel, reused,
-                    context =>
-                    {
-                        Interlocked.Increment(ref retiredDecodes);
-                        return context;
-                    }, cancellation.Token).AsTask();
+                    channel, reused, retiredFactory, cancellation.Token).AsTask();
                 await firstReceived.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
                 cancellation.Cancel();
                 await Assert.CatchAsync<OperationCanceledException>(
                     async () => await first.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false));
                 Task<IServiceResponse> normal = channel.SendRequestAsync(reused).AsTask();
+                var limitedFactory = new TestResponseContextFactory(maxArrayLength: 1);
                 Task<IServiceResponse> limited = ResponsePolicyChannel.SendAsync(
                     channel,
                     new ReadRequest { RequestHeader = new RequestHeader { RequestHandle = 202 } },
-                    static context => new ServiceMessageContext(context, context.Telemetry) { MaxArrayLength = 1 },
+                    limitedFactory,
                     CancellationToken.None).AsTask();
 
                 await Assert.ThatAsync(
@@ -391,7 +388,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 var response = (ReadResponse)await normal.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
                 Assert.That(response.ResponseHeader.RequestHandle, Is.EqualTo(101));
                 Assert.That(response.Results[1].WrappedValue, Is.EqualTo(new Variant(202)));
-                Assert.That(retiredDecodes, Is.Zero);
+                Assert.That(retiredFactory.CreateCount, Is.Zero);
+                Assert.That(limitedFactory.CreateCount, Is.EqualTo(1));
             }
             finally
             {

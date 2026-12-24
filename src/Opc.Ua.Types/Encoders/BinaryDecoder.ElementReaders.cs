@@ -20,11 +20,14 @@ namespace Opc.Ua
             /// The minimum number of bytes a single element takes on the
             /// wire, 0 when an element can be empty.
             /// </summary>
+            /// <value>The lower bound in bytes used to validate the array length before allocation.</value>
             int MinElementSize { get; }
 
             /// <summary>
             /// Reads a single element.
             /// </summary>
+            /// <param name="decoder">The binary decoder positioned at the next array element.</param>
+            /// <returns>The decoded element at the current position.</returns>
             T Read(BinaryDecoder decoder);
         }
 
