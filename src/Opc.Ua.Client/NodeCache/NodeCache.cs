@@ -260,6 +260,11 @@ namespace Opc.Ua.Client
             }
         }
 
+        /// <summary>
+        /// Cancels the underlying shared value fetch when the cache owner stops, not when one waiter leaves.
+        /// </summary>
+        internal CancellationToken ValueFetchLifetime { get; init; }
+
         /// <inheritdoc/>
         public ValueTask<DataValue> GetValueAsync(NodeId nodeId, CancellationToken ct)
         {
@@ -271,9 +276,10 @@ namespace Opc.Ua.Client
             {
                 ct.ThrowIfCancellationRequested();
                 INodeCacheContext context = m_context;
+                CancellationToken lifetime = ValueFetchLifetime;
                 return new ValueTask<DataValue>(m_values.GetOrAddAsync(
                     nodeId,
-                    async key => await context.FetchValueAsync(null, key, CancellationToken.None)
+                    async key => await context.FetchValueAsync(null, key, lifetime)
                         .ConfigureAwait(false)).AsTask().WaitAsync(ct));
             }
         }

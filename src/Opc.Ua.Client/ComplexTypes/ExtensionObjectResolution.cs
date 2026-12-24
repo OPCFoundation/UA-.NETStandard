@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
@@ -42,11 +43,23 @@ namespace Opc.Ua.Client
         public static void RequireTypedValue(Variant value)
         {
             if ((value.TryGetValue(out ExtensionObject scalar) && scalar.CapturePolicy != null) ||
-                (value.TryGetValue(out ArrayOf<ExtensionObject> items) &&
-                items.Contains(static item => item.CapturePolicy != null)))
+                (value.TryGetValue(out ArrayOf<ExtensionObject> items) && ContainsCaptured(items.Span)) ||
+                (value.TryGetValue(out MatrixOf<ExtensionObject> matrix) && ContainsCaptured(matrix.Span)))
             {
                 throw new ServiceResultException(StatusCodes.BadNotSupported,
                     "Read the ExtensionObject and call ResolveAsync to request a typed value in Explicit mode.");
+            }
+
+            static bool ContainsCaptured(ReadOnlySpan<ExtensionObject> bodies)
+            {
+                foreach (ExtensionObject body in bodies)
+                {
+                    if (body.CapturePolicy != null)
+                    {
+                        return true;
+                    }
+                }
+                return false;
             }
         }
 

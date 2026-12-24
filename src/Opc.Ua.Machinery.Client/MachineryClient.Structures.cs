@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using Opc.Ua.Client;
 using Opc.Ua.Machinery.Jobs;
 using V2 = Opc.Ua.ISA95.JobControl.V2;
 
@@ -61,6 +62,7 @@ namespace Opc.Ua.Machinery.Client
             }
             try
             {
+                ExtensionObjectResolution.RequireTypedValue(value);
                 if (HasType(value, BuiltInType.ExtensionObject) &&
                     extension.TryGetValue(out IEncodeable? decoded, Session.MessageContext) &&
                     decoded is T typed)

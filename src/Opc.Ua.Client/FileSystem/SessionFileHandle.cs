@@ -95,7 +95,7 @@ namespace Opc.Ua.Client.FileSystem
             NodeId stateMachine = NodeId.Null;
             if (StatusCode.IsGood(result.StatusCode))
             {
-                if (result.OutputArguments.Count != 1 ||
+                if (result.OutputArguments.Count == 0 ||
                     !result.OutputArguments[0].TryGetValue(out stateMachine))
                 {
                     throw new ServiceResultException(
@@ -115,19 +115,20 @@ namespace Opc.Ua.Client.FileSystem
             {
                 result = await proxy.CallWithResultAsync(method, [Variant.From(m_handle)], ct).ConfigureAwait(false);
             }
-            catch (ComplexTypeDeliveryException ex) when (ex.TryGetCompletedCall(out _))
+            catch (ComplexTypeDeliveryException ex) when (ex.TryGetCallResult(out CallMethodResult? received))
             {
-                // The handle has been consumed even though the response could not be delivered.
-                m_closed = true;
-                IsCommitted = ReferenceEquals(proxy, m_transfer);
+                RecordTerminalResult(received);
                 throw;
             }
-            if (StatusCode.IsGood(result.StatusCode))
-            {
-                m_closed = true;
-                IsCommitted = ReferenceEquals(proxy, m_transfer);
-            }
+            RecordTerminalResult(result);
             return result;
+
+            void RecordTerminalResult(CallMethodResult outcome)
+            {
+                // An Uncertain result does not establish a commit, but is not safe to replay.
+                m_closed = StatusCode.IsNotBad(outcome.StatusCode);
+                IsCommitted = StatusCode.IsGood(outcome.StatusCode) && ReferenceEquals(proxy, m_transfer);
+            }
         }
 
         /// <inheritdoc/>

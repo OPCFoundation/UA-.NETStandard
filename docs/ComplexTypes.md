@@ -605,6 +605,28 @@ inspecting its fields. For already registered structures use `--scenario read --
 Retaining many small bodies can cost more than decoding known structures. Measure the savings from avoiding
 discovery of unused types separately from the cost of each read.
 
+#### Example: one server-defined Vector
+
+These are client medians from five alternating Release runs on Windows, .NET 10, against the same
+local reference server built from `master` (`65f923e9f`). Each run used a 5-second warmup and a
+12-second measurement window. Fresh sessions include connect, one read and disposal. Warm reads
+reuse a session. CPU is process time; bytes are managed allocations, not retained memory.
+
+| Delivery | Fresh CPU (ms) | Fresh bytes | Warm CPU (us) | Warm bytes |
+|---|---:|---:|---:|---:|
+| Full on master | 16.08 | 3,976,806 | 63.29 | 1,904 |
+| Full with this change | 15.69 | 3,974,005 | 62.64 | 1,912 |
+| Materialized | 7.57 | 691,779 | 73.17 | 4,783 |
+| Explicit, receive without resolving | 5.67 | 281,886 | 67.75 | 2,192 |
+| Explicit, resolve every read | 7.19 | 686,524 | 69.36 | 4,807 |
+
+Materialized allocated 83% less on the first cycle, but about 2.5 times as much per warm read as
+full loading. For this one value the allocation advantage disappears after roughly 1,140 more typed
+reads. Receiving the encoded payload without resolving it cut first-cycle allocations by 93% relative
+to full loading. The median warm working set was 86-90 MiB across modes, so the allocation
+reduction did not translate into a comparable reduction in resident memory. Timing varied between
+rounds. Use the workload and your expected session lifetime to decide which mode to deploy.
+
 ### Implementation map
 
 1. `SessionServiceGeneration` generates the `Session` forwarding methods and `ComplexTypeServiceAdapter`

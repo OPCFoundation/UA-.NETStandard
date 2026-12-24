@@ -222,8 +222,7 @@ namespace Opc.Ua.Client
                 }
                 return (total, result);
             }
-            catch (Exception ex) when (!closing || ex is not ComplexTypeDeliveryException delivery ||
-                !delivery.TryGetCompletedCall(out _))
+            catch (Exception ex) when (NeedsClose(closing, ex))
             {
                 await file.CloseAfterFailureAsync(handle).ConfigureAwait(false);
                 throw;
@@ -288,12 +287,19 @@ namespace Opc.Ua.Client
                 await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
                 return total;
             }
-            catch (Exception ex) when (!closing || ex is not ComplexTypeDeliveryException delivery ||
-                !delivery.TryGetCompletedCall(out _))
+            catch (Exception ex) when (NeedsClose(closing, ex))
             {
                 await file.CloseAfterFailureAsync(handle).ConfigureAwait(false);
                 throw;
             }
+        }
+
+        /// <summary>
+        /// A received non-Bad terminal result is not a reason to issue a second Close.
+        /// </summary>
+        internal static bool NeedsClose(bool closing, Exception error)
+        {
+            return !closing || error is not ComplexTypeDeliveryException delivery || !delivery.TryGetCallResult(out _);
         }
 
         /// <summary>

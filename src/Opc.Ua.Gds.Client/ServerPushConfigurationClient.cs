@@ -545,8 +545,20 @@ namespace Opc.Ua.Gds.Client
                     : maxTrustListSize;
                 int chunkSize = m_options.FileTransferChunkSize;
 
-                uint fileHandle = await trustListClient.OpenWithMasksAsync((uint)masks, ct)
-                    .ConfigureAwait(false);
+                uint fileHandle;
+                try
+                {
+                    fileHandle = await trustListClient.OpenWithMasksAsync((uint)masks, ct).ConfigureAwait(false);
+                }
+                catch (ComplexTypeDeliveryException ex) when (ex.TryGetCallResult(out CallMethodResult? result))
+                {
+                    if (result.OutputArguments.Count > 0 && result.OutputArguments[0].TryGetValue(out uint handle))
+                    {
+                        await FileTypeStreamExtensions.CloseUndeliveredHandleAsync(
+                            trustListClient.Session, trustListClient.ObjectId, handle, ex).ConfigureAwait(false);
+                    }
+                    throw;
+                }
                 if (m_requestContext != null)
                 {
                     return await TrustListFileTransferHelper.ReadAndCloseAsync(

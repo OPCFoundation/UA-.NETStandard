@@ -94,9 +94,9 @@ namespace Opc.Ua.Client.FileSystem
                     m_completionStateMachine = await m_transferProxy.CloseAndCommitAsync(m_handle, ct)
                         .ConfigureAwait(false);
                 }
-                catch (ComplexTypeDeliveryException ex) when (ex.TryGetCompletedCall(out CallMethodResult? result))
+                catch (ComplexTypeDeliveryException ex) when (ex.TryGetCallResult(out CallMethodResult? result))
                 {
-                    if (result.OutputArguments.Count == 1)
+                    if (result.OutputArguments.Count > 0)
                     {
                         result.OutputArguments[0].TryGetValue(out m_completionStateMachine);
                     }

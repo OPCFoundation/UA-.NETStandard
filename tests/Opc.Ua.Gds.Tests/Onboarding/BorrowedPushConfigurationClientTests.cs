@@ -233,6 +233,39 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             Assert.That(decoded.IssuerCertificates.IsEmpty, Is.True);
         }
 
+        [Test]
+        public async Task FailedOpenWithMasksDeliveryClosesIssuedHandleAsync()
+        {
+            await using var fixture = new SessionRequestContextTestContext(
+                securityMode: MessageSecurityMode.SignAndEncrypt);
+            var failure = new ComplexTypeDeliveryException(
+                new CallResponse { Results = [new CallMethodResult { OutputArguments = [Variant.From(42u)] }] },
+                ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError));
+            var calls = new List<CallMethodRequest>();
+            fixture.Handler = (request, _) =>
+            {
+                if (request is BrowseRequest)
+                {
+                    return new ValueTask<IServiceResponse>(Respond(request));
+                }
+                CallMethodRequest method = ((CallRequest)request).MethodsToCall[0];
+                calls.Add(method);
+                if (method.MethodId == Ua.MethodIds.TrustListType_OpenWithMasks)
+                {
+                    throw failure;
+                }
+                return new ValueTask<IServiceResponse>(new CallResponse { Results = [new CallMethodResult()] });
+            };
+            await using ServerPushConfigurationClient client = await ServerPushConfigurationClient.CaptureAsync(
+                new ApplicationConfiguration(fixture.Telemetry), fixture.ManagedSession).ConfigureAwait(false);
+            ComplexTypeDeliveryException? thrown = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                async () => await client.ReadTrustListAsync().ConfigureAwait(false)).ConfigureAwait(false);
+            Assert.That(thrown, Is.SameAs(failure));
+            Assert.That(calls, Has.Count.EqualTo(2));
+            Assert.That(calls[1].MethodId, Is.EqualTo(Ua.MethodIds.FileType_Close));
+            Assert.That(calls[1].InputArguments[0], Is.EqualTo(Variant.From(42u)));
+        }
+
         /// <summary>
         /// Failed transfers close the same handle independently of cancellation and retain both failures.
         /// </summary>

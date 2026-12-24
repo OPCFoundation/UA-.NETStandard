@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
+using Opc.Ua.Client;
 using MachineryBrowseNames = Opc.Ua.Machinery.BrowseNames;
 using PadimBrowseNames = Opc.Ua.PADIM.BrowseNames;
 using ProcessValueBrowseNames = Opc.Ua.Machinery.ProcessValues.BrowseNames;
@@ -354,6 +355,7 @@ namespace Opc.Ua.Machinery.Client
             {
                 return DecodeStructure<EUInformation>(value, values.EvidenceOf(name)[0]);
             }
+            ExtensionObjectResolution.RequireTypedValue(value);
             bool valid = value.TryGetStructure<EUInformation>(Session.MessageContext, out EUInformation? units);
             values.RequireType(name, valid);
             return valid ? units : null;
@@ -368,6 +370,7 @@ namespace Opc.Ua.Machinery.Client
             {
                 return DecodeStructure<Range>(value, values.EvidenceOf(name)[0]);
             }
+            ExtensionObjectResolution.RequireTypedValue(value);
             bool valid = value.TryGetStructure<Range>(Session.MessageContext, out Range? range);
             values.RequireType(name, valid);
             return valid ? range : null;

@@ -336,14 +336,20 @@ namespace Opc.Ua.Client.Tests.FileSystem
             Assert.That(fixture.Requests, Is.Empty);
         }
 
-        [TestCase(true)]
-        [TestCase(false)]
-        public async Task CompletedCloseIsNotRepeatedWhenDeliveryFailsAsync(bool commit)
+        [Test]
+        public async Task CompletedCloseIsNotRepeatedWhenDeliveryFailsAsync(
+            [Values] bool commit, [Values] bool uncertain)
         {
             await using var fixture = new SessionRequestContextTestContext();
             NodeId methodId = commit ? MethodIds.TemporaryFileTransferType_CloseAndCommit : MethodIds.FileType_Close;
             var failure = new ComplexTypeDeliveryException(
-                new CallResponse { Results = [new CallMethodResult { StatusCode = StatusCodes.Good }] },
+                new CallResponse
+                {
+                    Results = [new CallMethodResult
+                    {
+                        StatusCode = uncertain ? StatusCodes.Uncertain : StatusCodes.Good
+                    }]
+                },
                 ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError));
             Script(fixture, overrideResult: (method, _) => method.MethodId == methodId ? throw failure : null);
             await using SessionRequestContext context =
@@ -363,7 +369,7 @@ namespace Opc.Ua.Client.Tests.FileSystem
                         await handle.CloseAsync().ConfigureAwait(false);
                     }
                 }).ConfigureAwait(false);
-                Assert.That(handle.IsCommitted, Is.EqualTo(commit));
+                Assert.That(handle.IsCommitted, Is.EqualTo(commit && !uncertain));
             }
             Assert.That(Methods(fixture),
                 Is.EqualTo([MethodIds.TemporaryFileTransferType_GenerateFileForWrite, methodId]));

@@ -438,6 +438,37 @@ namespace Opc.Ua.Client.Tests.FileSystem
             AssertCleanupLogged(cleanup);
         }
 
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task UncertainCloseIsNotRepeatedOnLocalDeliveryFailureAsync(bool upload)
+        {
+            using var stream = new MemoryStream();
+            m_reads.Enqueue(ByteString.Empty);
+            var error = new ComplexTypeDeliveryException(
+                new CallResponse { Results = [new CallMethodResult { StatusCode = StatusCodes.Uncertain }] },
+                ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError));
+            m_beforeCall = (request, _) =>
+            {
+                if (request.MethodId == MethodIds.FileType_Close)
+                {
+                    throw error;
+                }
+            };
+            ComplexTypeDeliveryException? thrown = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(async () =>
+            {
+                if (upload)
+                {
+                    await m_file.UploadFromAsync(stream, 8).ConfigureAwait(false);
+                }
+                else
+                {
+                    await m_file.DownloadToStreamAsync(stream, 8).ConfigureAwait(false);
+                }
+            }).ConfigureAwait(false);
+            Assert.That(thrown, Is.SameAs(error));
+            Assert.That(m_calls.Count(c => c.Request.MethodId == MethodIds.FileType_Close), Is.EqualTo(1));
+        }
+
         [Test]
         public async Task DownloadToStreamAsyncClosesHandleAfterDestinationWriteFailure()
         {

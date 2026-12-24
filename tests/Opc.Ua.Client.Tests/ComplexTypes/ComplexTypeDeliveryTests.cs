@@ -45,6 +45,21 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         }
 
         [Test]
+        public async Task TypedHelperRejectsCapturedBodyInsideMatrixAsync()
+        {
+            await using SessionMock session = SessionMock.Create();
+            session.SetConnected();
+            await using var owner = new ComplexTypeCoordinator(session, s_explicit, TimeProvider.System);
+            ExtensionObject raw = Capture(owner, new BuildInfo { ProductName = "matrix" });
+            MatrixOf<ExtensionObject> matrix = new ExtensionObject[,] { { default, raw } };
+            Variant value = Variant.From(matrix);
+            Assert.That(() => ExtensionObjectResolution.RequireTypedValue(value),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported));
+            Assert.That(value.GetExtensionObjectMatrix().Span[1].TryGetAsBinary(out _), Is.True);
+        }
+
+        [Test]
         public async Task ExplicitControlReadPreservesTransparentRedundancyMembersAsync()
         {
             await using SessionMock session = SessionMock.Create();

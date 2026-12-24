@@ -844,7 +844,7 @@ namespace Opc.Ua.Gds.Client
                 throw new ServiceResultException(StatusCodes.BadNodeIdUnknown);
             }
             var file = new FileTypeClient(session, trustListId, m_telemetry);
-            uint handle = await file.OpenAsync((byte)OpenFileMode.Read, ct).ConfigureAwait(false);
+            uint handle = await file.OpenOwnedAsync((byte)OpenFileMode.Read, ct).ConfigureAwait(false);
             return await TrustListFileTransferHelper.ReadAndCloseAsync(
                 file, handle, session.MessageContext, m_maximumTrustListSize, 4096, ct).ConfigureAwait(false);
         }

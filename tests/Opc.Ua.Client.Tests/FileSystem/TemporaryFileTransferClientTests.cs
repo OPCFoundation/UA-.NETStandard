@@ -40,12 +40,14 @@ namespace Opc.Ua.Client.Tests.FileSystem
             Assert.That(completion, Is.EqualTo(new NodeId(99)));
         }
 
-        [Test]
-        public async Task CommitHeaderFailureDoesNotCloseOrRepeatSuccessfulCommitAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task CommitHeaderFailureDoesNotCloseOrRepeatSuccessfulCommitAsync(bool uncertain)
         {
             using var harness = TempTransferHarness.Create();
             UaTemporaryWriteFile temp = await harness.GenerateForWriteAsync().ConfigureAwait(false);
             harness.FailDeliveryFor = Methods.TemporaryFileTransferType_CloseAndCommit;
+            harness.FailedDeliveryStatus = uncertain ? StatusCodes.Uncertain : StatusCodes.Good;
             await using (temp.ConfigureAwait(false))
             {
                 await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
@@ -389,7 +391,7 @@ namespace Opc.Ua.Client.Tests.FileSystem
                 m_handlers[Methods.TemporaryFileTransferType_CloseAndCommit] = _ =>
                 {
                     CloseAndCommitCount++;
-                    return [new Variant(new NodeId(99))];
+                    return [new Variant(new NodeId(99)), new Variant(42)];
                 };
             }
         }
