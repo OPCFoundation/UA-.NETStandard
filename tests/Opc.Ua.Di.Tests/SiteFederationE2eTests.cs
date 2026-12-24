@@ -471,8 +471,11 @@ namespace Opc.Ua.Di.Tests
             {
                 if (File.Exists(path))
                 {
-                    string layer = File.ReadAllText(path);
-                    if (layer.Contains(Property, StringComparison.Ordinal))
+                    using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                    using var reader = new StreamReader(stream);
+                    string layer = await reader.ReadToEndAsync().ConfigureAwait(false);
+                    if (layer.Contains(Property, StringComparison.Ordinal) &&
+                        layer.AsSpan().TrimEnd() is [.., '}'])
                     {
                         return layer;
                     }
