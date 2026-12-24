@@ -82,7 +82,7 @@ namespace Opc.Ua.Vision.Intent.Tests
                 Height = TestVisionCell.ImageHeight
             };
             await feedback!.SubmitDetectionsAsync(
-                VisionFeedbackPurposeEnum.Reconciliation,
+                VisionFeedbackPurposeEnum.Trigger,
                 detections,
                 frameReference,
                 ByteString.Empty).ConfigureAwait(false);

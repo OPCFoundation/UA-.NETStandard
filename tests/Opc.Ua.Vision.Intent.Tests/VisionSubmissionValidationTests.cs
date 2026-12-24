@@ -17,10 +17,8 @@ namespace Opc.Ua.Vision.Intent.Tests
     /// are refused with a status a client can act on. An empty detection
     /// set is accepted, because "the bin is empty" is a correct
     /// observation. An empty correction is accepted, because that is the
-    /// false-positive retraction — the client-side <see cref="VisionFeedbackClient"/>
-    /// helper guards that case, so the test bypasses the helper and
-    /// invokes the wrapped <see cref="VisionFeedbackTypeClient"/> proxy
-    /// directly to prove the Server itself accepts it.
+    /// false-positive retraction — the test relates it to a retained result
+    /// and sends it through the same client helper as a normal caller.
     /// </summary>
     [TestFixture]
     [Category("Vision")]
@@ -57,7 +55,7 @@ namespace Opc.Ua.Vision.Intent.Tests
 
             ServiceResultException error = (await Assert.ThrowsAsync<ServiceResultException>(
                 async () => await feedback.SubmitDetectionsAsync(
-                    VisionFeedbackPurposeEnum.Reconciliation,
+                    VisionFeedbackPurposeEnum.Trigger,
                     new[] { detection }.ToArrayOf(),
                     BuildFrameReference(),
                     ByteString.Empty).ConfigureAwait(false)))!;
@@ -77,7 +75,7 @@ namespace Opc.Ua.Vision.Intent.Tests
 
             ServiceResultException error = (await Assert.ThrowsAsync<ServiceResultException>(
                 async () => await feedback.SubmitDetectionsAsync(
-                    VisionFeedbackPurposeEnum.Reconciliation,
+                    VisionFeedbackPurposeEnum.Trigger,
                     new[] { detection }.ToArrayOf(),
                     BuildFrameReference(),
                     ByteString.Empty).ConfigureAwait(false)))!;
@@ -104,7 +102,7 @@ namespace Opc.Ua.Vision.Intent.Tests
 
             ServiceResultException error = (await Assert.ThrowsAsync<ServiceResultException>(
                 async () => await feedback.SubmitDetectionsAsync(
-                    VisionFeedbackPurposeEnum.Reconciliation,
+                    VisionFeedbackPurposeEnum.Trigger,
                     new[] { detection }.ToArrayOf(),
                     BuildFrameReference(),
                     ByteString.Empty).ConfigureAwait(false)))!;
@@ -130,7 +128,7 @@ namespace Opc.Ua.Vision.Intent.Tests
 
             ServiceResultException error = (await Assert.ThrowsAsync<ServiceResultException>(
                 async () => await feedback.SubmitDetectionsAsync(
-                    VisionFeedbackPurposeEnum.Reconciliation,
+                    VisionFeedbackPurposeEnum.Trigger,
                     new[] { detection }.ToArrayOf(),
                     BuildFrameReference(),
                     ByteString.Empty).ConfigureAwait(false)))!;
@@ -149,7 +147,7 @@ namespace Opc.Ua.Vision.Intent.Tests
 
             await Assert.DoesNotThrowAsync(
                 async () => await feedback.SubmitDetectionsAsync(
-                    VisionFeedbackPurposeEnum.Reconciliation,
+                    VisionFeedbackPurposeEnum.Trigger,
                     [],
                     BuildFrameReference(),
                     ByteString.Empty,
@@ -171,18 +169,13 @@ namespace Opc.Ua.Vision.Intent.Tests
         [Test]
         public async Task SubmitCorrectionAcceptsAnEmptySetWhenRetractAllIsSet()
         {
-            // The client helper VisionFeedbackClient.SubmitCorrectionAsync
-            // guards this case client-side to keep the fluent API safe by
-            // default; we bypass it to prove the Server itself accepts an
-            // empty correction, because that is the design's false-positive
-            // retraction case.
             await using VisionIntentClientContext context = await m_fixture
                 .ConnectAsync("val-empty-correction").ConfigureAwait(false);
             NodeId pipelineNodeId = await ResolveSinglePipelineAsync(context).ConfigureAwait(false);
             VisionPipelineClient pipeline = context.Vision.Pipeline(pipelineNodeId);
             VisionFeedbackClient feedback = (await pipeline.OpenFeedbackAsync().ConfigureAwait(false))!;
             await feedback.SubmitDetectionsAsync(
-                VisionFeedbackPurposeEnum.Reconciliation,
+                VisionFeedbackPurposeEnum.Trigger,
                 new[] { BuildBaseline() }.ToArrayOf(),
                 BuildFrameReference(),
                 ByteString.Empty).ConfigureAwait(false);
@@ -198,7 +191,7 @@ namespace Opc.Ua.Vision.Intent.Tests
             await Assert.DoesNotThrowAsync(
                 async () => await feedback.SubmitCorrectionAsync(
                     published.ResultId!,
-                    VisionFeedbackPurposeEnum.Reconciliation,
+                    VisionFeedbackPurposeEnum.GroundTruthLabel,
                     [],
                     [],
                     LocalizedText.From("The previously published detection was a false positive."),
