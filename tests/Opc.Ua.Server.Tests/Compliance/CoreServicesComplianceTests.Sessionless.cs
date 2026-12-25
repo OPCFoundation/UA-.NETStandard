@@ -35,6 +35,43 @@ namespace Opc.Ua.Server.Tests.Compliance
         }
 
         /// <summary>
+        /// A session-less Read of a node restricted to authenticated users sees
+        /// the identity from the WSS bearer offer, but not a plain upstream identity.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task SessionlessReadUsesWssBearerIdentityForNodePermissionsAsync(bool validatedBearer)
+        {
+            var endpoint = new EndpointDescription
+            {
+                EndpointUrl = "opc.wss://localhost:4843/",
+                SecurityMode = MessageSecurityMode.None,
+                SecurityPolicyUri = SecurityPolicies.None,
+                TransportProfileUri = Profiles.WssOpenApiTransport,
+                UserIdentityTokens = [new UserTokenPolicy(UserTokenType.Anonymous)]
+            };
+            var identity = new UserIdentity("test.jwt.value"u8, Profiles.JwtUserToken);
+            var channel = new SecureChannelContext("sessionless-wss", endpoint, RequestEncoding.Json)
+            {
+                UpstreamIdentity = identity,
+                WssBearerIdentity = validatedBearer ? identity : null
+            };
+            await WithSessionlessAsync(async header =>
+            {
+                ReadResponse read = await m_server.ReadAsync(
+                    channel, header, 0, TimestampsToReturn.Both,
+                    [new ReadValueId
+                    {
+                        NodeId = N("AccessRights_RolePermissions_AuthenticatedUser"),
+                        AttributeId = Attributes.Value
+                    }],
+                    RequestLifetime.None).ConfigureAwait(false);
+                Assert.That(read.Results[0].StatusCode, Is.EqualTo(
+                    validatedBearer ? StatusCodes.Good : StatusCodes.BadUserAccessDenied));
+            }).ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// The services of the View, Attribute, Method and Node Management service
         /// sets are invoked without a session.
         /// </summary>
