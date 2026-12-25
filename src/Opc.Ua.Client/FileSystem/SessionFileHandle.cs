@@ -115,12 +115,7 @@ namespace Opc.Ua.Client.FileSystem
             {
                 result = await proxy.CallWithResultAsync(method, [Variant.From(m_handle)], ct).ConfigureAwait(false);
             }
-            catch (ComplexTypeDeliveryException ex) when (ex.TryGetCallResult(out CallMethodResult? received))
-            {
-                RecordTerminalResult(received);
-                throw;
-            }
-            catch (MethodOutputException ex) when (ex.TryGetCallResult(out CallMethodResult? received))
+            catch (Exception ex) when (FileTypeStreamExtensions.TryGetReceivedCall(ex, out CallMethodResult? received))
             {
                 RecordTerminalResult(received);
                 throw;

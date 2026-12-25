@@ -2148,6 +2148,7 @@ namespace Opc.Ua.Client.Subscriptions
             // read once: the handlers of this message saw the same setting.
             bool recycle = PoolNotifications;
             bool shouldAcknowledge = message.NotificationData.Count != 0;
+            bool waitForTransfer = false;
             uint sequenceNumber = message.SequenceNumber;
             ServiceResult? error = null;
             if (shouldAcknowledge && m_delivery != null)
@@ -2158,19 +2159,25 @@ namespace Opc.Ua.Client.Subscriptions
                 {
                     return;
                 }
-                if (error != null && error.StatusCode == StatusCodes.BadInvalidState &&
-                    publishStateMask != PublishState.Republish &&
-                    (transferred?.Contains(sequenceNumber) == true ||
-                    (Volatile.Read(ref m_transfer) is { } pending && pending.Generation == MessageGeneration &&
-                    pending.Available.Contains(sequenceNumber))))
+                if (error != null && (error.StatusCode == StatusCodes.BadInvalidState ||
+                    error.StatusCode == StatusCodes.BadSessionIdInvalid))
                 {
-                    // The original can belong to a retired session. Republish binds the same data
-                    // to the replacement before we open the acknowledgement lifetime.
-                    if (await TryRepublishAsync(sequenceNumber, sequenceNumber, ct).ConfigureAwait(false))
+                    TransferRecovery? pending = Volatile.Read(ref m_transfer);
+                    bool advertised = transferred?.Contains(sequenceNumber) == true ||
+                        (pending != null && pending.Generation == MessageGeneration &&
+                        pending.Available.Contains(sequenceNumber));
+                    if (advertised && publishStateMask != PublishState.Republish &&
+                        await TryRepublishAsync(sequenceNumber, sequenceNumber, ct).ConfigureAwait(false))
                     {
                         return;
                     }
-                    m_notDispatched.Remove(sequenceNumber);
+                    // Discovery can be cancelled by retirement before transfer posts its marker.
+                    // Leave the sequence eligible for retransmission instead of acknowledging it.
+                    waitForTransfer = advertised || error.StatusCode == StatusCodes.BadSessionIdInvalid;
+                    if (waitForTransfer)
+                    {
+                        RememberNotDispatched(sequenceNumber);
+                    }
                 }
             }
             try
@@ -2186,10 +2193,13 @@ namespace Opc.Ua.Client.Subscriptions
                 }
                 else
                 {
-                    AckQueue.TrackAcknowledgement(this, MessageGeneration, message.SequenceNumber);
+                    if (!waitForTransfer)
+                    {
+                        AckQueue.TrackAcknowledgement(this, MessageGeneration, message.SequenceNumber);
+                    }
                     if (error != null)
                     {
-                        var handle = new AcknowledgementHandle(
+                        AcknowledgementHandle handle = waitForTransfer ? default : new AcknowledgementHandle(
                             GetAcknowledgementScope(MessageGeneration), message.SequenceNumber);
                         await DispatchCallbackAsync(() =>
                         {
@@ -2257,7 +2267,7 @@ namespace Opc.Ua.Client.Subscriptions
             // dedup gate has already advanced, so the message would only be
             // reachable via an explicit Republish and discarded as a duplicate
             // - it just pins the entry until the queue overflows.
-            if (shouldAcknowledge)
+            if (shouldAcknowledge && !waitForTransfer)
             {
                 try
                 {

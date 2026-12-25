@@ -1977,9 +1977,11 @@ namespace Opc.Ua.Client.Subscriptions
                 It.IsAny<CancellationToken>()), retired ? Times.Once() : Times.Never());
         }
 
-        [Test]
+        [TestCase(false)]
+        [TestCase(true)]
         [CancelAfter(10_000)]
-        public async Task TransferRepublishesRetiredOriginalDrainedBeforeMarkerAsync(CancellationToken ct)
+        public async Task TransferRepublishesRetiredOriginalDrainedBeforeMarkerAsync(
+            bool discoveryRetired, CancellationToken ct)
         {
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1993,7 +1995,8 @@ namespace Opc.Ua.Client.Subscriptions
                 }
                 if (ReferenceEquals(message, original))
                 {
-                    throw new ServiceResultException(StatusCodes.BadInvalidState);
+                    throw new ServiceResultException(
+                        discoveryRetired ? StatusCodes.BadSessionIdInvalid : StatusCodes.BadInvalidState);
                 }
                 return message;
             });

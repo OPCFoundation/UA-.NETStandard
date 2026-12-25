@@ -256,6 +256,18 @@ namespace Opc.Ua.AI.Client
             CancellationToken cancellationToken,
             ISessionClient? typedSession = null)
         {
+            CallResponse response = await CallForResponseAsync(
+                objectId, methodBrowseName, inputArguments, typedSession, cancellationToken).ConfigureAwait(false);
+            return response.Results[0].OutputArguments;
+        }
+
+        /// <summary>
+        /// Retains the instance method response until the caller has projected its typed outputs.
+        /// </summary>
+        internal async ValueTask<CallResponse> CallForResponseAsync(
+            NodeId objectId, string methodBrowseName, ArrayOf<Variant> inputArguments,
+            ISessionClient? typedSession, CancellationToken cancellationToken)
+        {
             if (typedSession != null && !ReferenceEquals(typedSession, TypedOutputSession))
             {
                 throw new ServiceResultException(StatusCodes.BadInvalidState);
@@ -275,8 +287,9 @@ namespace Opc.Ua.AI.Client
         {
             NodeId methodId = await ResolveChildAsync(
                 objectId, methodBrowseName, namespaceIndex, cancellationToken).ConfigureAwait(false);
-            return await CallResolvedAsync(
+            CallResponse response = await CallResolvedAsync(
                 objectId, methodId, inputArguments, cancellationToken).ConfigureAwait(false);
+            return response.Results[0].OutputArguments;
         }
 
         public async ValueTask WriteFileAsync(
@@ -623,7 +636,7 @@ namespace Opc.Ua.AI.Client
             return nulls.ToArrayOf();
         }
 
-        private async ValueTask<ArrayOf<Variant>> CallResolvedAsync(
+        private async ValueTask<CallResponse> CallResolvedAsync(
             NodeId objectId,
             NodeId methodId,
             ArrayOf<Variant> inputArguments,
@@ -651,7 +664,7 @@ namespace Opc.Ua.AI.Client
             {
                 throw new ServiceResultException(result.StatusCode);
             }
-            return result.OutputArguments;
+            return response;
         }
 
         private static BrowsePath CreateBrowsePath(

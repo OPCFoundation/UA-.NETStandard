@@ -134,6 +134,26 @@ namespace Opc.Ua.Client.Tests.FileSystem
         }
 
         [Test]
+        public async Task ConfirmedWriteAdvancesCursorDespiteInvalidDiagnosticsAsync()
+        {
+            var failure = new MethodOutputException(
+                new CallResponse { Results = [new CallMethodResult { StatusCode = StatusCodes.Good }] },
+                new ServiceResultException(StatusCodes.BadUnexpectedError));
+            m_session.OnWrite((_, _) => throw failure);
+            m_session.OnClose(_ => throw new ServiceResultException(StatusCodes.BadNotFound));
+            UaFileStream stream = NewStream(UaFileMode.Write, length: 0);
+            await using (stream.ConfigureAwait(false))
+            {
+                MethodOutputException? thrown = await Assert.ThrowsAsync<MethodOutputException>(
+                    () => stream.WriteAsync([1, 2, 3], 0, 3, CancellationToken.None)).ConfigureAwait(false);
+                Assert.That(thrown, Is.SameAs(failure));
+                Assert.That(stream.Position, Is.EqualTo(3));
+                Assert.That(stream.Length, Is.EqualTo(3));
+            }
+            Assert.That(failure.CleanupResult!.StatusCode, Is.EqualTo(StatusCodes.BadNotFound));
+        }
+
+        [Test]
         public async Task ConfirmedWriteAdvancesCursorDespiteHeaderFailureAsync()
         {
             var failure = new ComplexTypeDeliveryException(

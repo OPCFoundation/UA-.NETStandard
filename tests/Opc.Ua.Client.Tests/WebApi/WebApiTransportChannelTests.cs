@@ -551,6 +551,10 @@ namespace Opc.Ua.Client.Tests.WebApi
             var file = new FileTypeClient(client, new NodeId(100), channel.MessageContext.Telemetry);
             uint handle = await file.OpenOwnedAsync(6, new NodeId(101), new NodeId(102)).ConfigureAwait(false);
             Assert.That(handle, Is.EqualTo(42u));
+            if (client is DerivedSessionClient custom)
+            {
+                Assert.That(custom.Headers, Is.EqualTo(1));
+            }
             Assert.That(calls, Is.EqualTo(1));
             Assert.That(client.Connected, Is.True);
         }
@@ -1024,7 +1028,16 @@ namespace Opc.Ua.Client.Tests.WebApi
         }
 
         private sealed class DerivedSessionClient(ITransportChannel channel)
-            : SessionClient(channel, channel.MessageContext.Telemetry);
+            : SessionClient(channel, channel.MessageContext.Telemetry)
+        {
+            public int Headers { get; private set; }
+
+            protected override void UpdateRequestHeader(IServiceRequest request, bool useDefaults)
+            {
+                Headers++;
+                base.UpdateRequestHeader(request, useDefaults);
+            }
+        }
 
         private sealed class StubHandler : HttpMessageHandler
         {

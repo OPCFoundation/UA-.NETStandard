@@ -158,7 +158,13 @@ namespace Opc.Ua
                     throw;
                 }
             }
-            if (channel is ITransportChannelBindingProvider)
+            var lease = channel as ManagedTransportChannelLease;
+            ChannelEntry? entry = lease?.Entry;
+            int swap = lease?.SwapCount ?? 0;
+            long reconnect = entry?.ReconnectGeneration ?? 0;
+            ITransportChannel transport = entry == null ? channel :
+                entry.Underlying ?? throw TransportChannelBinding.InvalidBinding();
+            if (transport is ITransportChannelBindingProvider)
             {
                 ISessionClient bound = await CreateBindingAsync(ct).ConfigureAwait(false);
                 if (bound.TransportChannel is TransportChannelBinding binding)
@@ -167,7 +173,7 @@ namespace Opc.Ua
                 }
                 return bound;
             }
-            IServiceMessageContext context = channel.MessageContext;
+            IServiceMessageContext context = transport.MessageContext;
             long incarnation;
             NodeId sessionId;
             NodeId token;
@@ -201,11 +207,14 @@ namespace Opc.Ua
                         throw TransportChannelBinding.InvalidBinding();
                     }
                 }
-                if (!IsChannelCurrent(source, generation) || !ReferenceEquals(source.MessageContext, context))
+                if (!IsChannelCurrent(source, generation) || !ReferenceEquals(transport.MessageContext, context) ||
+                    (lease != null && (!lease.IsActive || !ReferenceEquals(lease.Entry, entry) ||
+                    lease.SwapCount != swap || entry!.ReconnectGeneration != reconnect ||
+                    entry.State != ChannelState.Ready || !ReferenceEquals(entry.Underlying, transport))))
                 {
                     throw TransportChannelBinding.InvalidBinding();
                 }
-                return ServiceDispatch(source, request, ct);
+                return ServiceDispatch(transport, request, ct);
             }
         }
 

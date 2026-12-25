@@ -72,7 +72,12 @@ namespace Opc.Ua.Client
             }
             try
             {
-                return await OpenOnCapturedClientAsync(file, mode, openId, closeId, allowAdditionalOutputs, ct)
+                return await WithHandleOwnerAsync(file.Session, owner =>
+                {
+                    FileTypeClient proxy = file.Session is IActiveSessionSource
+                        ? new FileTypeClient(owner, file.ObjectId, file.Telemetry) : file;
+                    return OpenOnOwnerAsync(owner, proxy, mode, openId, closeId, allowAdditionalOutputs, ct);
+                }, ct)
                     .ConfigureAwait(false);
             }
             catch (ComplexTypeDeliveryException ex) when (ex.TryGetCallResult(out CallMethodResult? result))
@@ -86,18 +91,23 @@ namespace Opc.Ua.Client
             }
         }
 
-        private static async ValueTask<uint> OpenOnCapturedClientAsync(
-            FileTypeClient file, byte mode, NodeId openId, NodeId closeId, bool allowAdditionalOutputs,
-            CancellationToken ct)
+        /// <summary>
+        /// Pins the owner for handle acquisition and any compensating operation before returning the handle.
+        /// </summary>
+        /// <typeparam name="T">The result of acquiring the handle.</typeparam>
+        internal static async ValueTask<T> WithHandleOwnerAsync<T>(
+            ISessionClient original, Func<ISessionClient, ValueTask<T>> operation, CancellationToken ct)
         {
-            ISessionClient source = file.Session is IActiveSessionSource facade
+            ISessionClient source = original is IActiveSessionSource facade
                 ? facade.Current ?? throw new ServiceResultException(StatusCodes.BadInvalidState)
-                : file.Session;
+                : original;
             Session? live = source is ManagedSession managedSource ? managedSource.InnerSession : source as Session;
-            if (live is { LazyComplexTypes: null, TransportChannel: IManagedTransportChannel
-                and not ManagedTransportChannelLease })
+            if (live?.LazyComplexTypes == null &&
+                (live?.TransportChannel is IManagedTransportChannel and not ManagedTransportChannelLease ||
+                (source is SessionClient and not ISessionBinding && source.GetType() != typeof(SessionClient) &&
+                source.GetType() != typeof(SessionClientBatched) && source.GetType() != typeof(Session))))
             {
-                // A custom managed transport has no physical lease to capture. Keep legacy dispatch.
+                // A replacement client cannot reproduce custom Call or request-header overrides.
                 return await SendAsync(source).ConfigureAwait(false);
             }
             // Request contexts support every stack transport and preserve responses received
@@ -133,15 +143,43 @@ namespace Opc.Ua.Client
             };
             return await SendAsync(binding ?? source).ConfigureAwait(false);
 
-            ValueTask<uint> SendAsync(ISessionClient owner)
+            ValueTask<T> SendAsync(ISessionClient owner)
             {
-                if (file.Session is IActiveSessionSource active && !ReferenceEquals(source, active.Current))
+                if (original is IActiveSessionSource active && !ReferenceEquals(source, active.Current))
                 {
                     throw new ServiceResultException(StatusCodes.BadInvalidState);
                 }
-                FileTypeClient proxy = file.Session is IActiveSessionSource
-                    ? new FileTypeClient(owner, file.ObjectId, file.Telemetry) : file;
-                return OpenOnOwnerAsync(owner, proxy, mode, openId, closeId, allowAdditionalOutputs, ct);
+                return operation(owner);
+            }
+        }
+
+        /// <summary>
+        /// Retrieves a completed non-Bad method result for either kind of local failure.
+        /// </summary>
+        internal static bool TryGetReceivedCall(Exception error,
+            [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out CallMethodResult? result)
+        {
+            result = null;
+            return error switch
+            {
+                ComplexTypeDeliveryException delivery => delivery.TryGetCallResult(out result),
+                MethodOutputException projection => projection.TryGetCallResult(out result),
+                _ => false
+            };
+        }
+
+        /// <summary>
+        /// Attaches cleanup evidence without replacing the original failure.
+        /// </summary>
+        internal static void RecordCleanup(Exception error, ServiceResult result)
+        {
+            if (error is ComplexTypeDeliveryException delivery)
+            {
+                delivery.CleanupResult = result;
+            }
+            else if (error is MethodOutputException projection)
+            {
+                projection.CleanupResult = result;
             }
         }
 
@@ -200,12 +238,13 @@ namespace Opc.Ua.Client
         /// Attempts one Close on the original generation only, without masking the delivery exception.
         /// </summary>
         internal static async ValueTask CloseUndeliveredHandleAsync(
-            ISessionClient session, NodeId fileId, uint handle, ComplexTypeDeliveryException error,
+            ISessionClient session, NodeId fileId, uint handle, Exception error,
             NodeId closeId = default)
         {
             try
             {
-                ISessionClient client = error.Origin?.GetOwner().GetCleanupClient() ?? session;
+                ISessionClient client = (error as ComplexTypeDeliveryException)?.Origin?.GetOwner()
+                    .GetCleanupClient() ?? session;
                 var file = new FileTypeClient(client, fileId, client.MessageContext.Telemetry);
                 StatusCode status;
                 if (closeId.IsNull)
@@ -220,11 +259,11 @@ namespace Opc.Ua.Client
                         closeId, [Variant.From(handle)], CancellationToken.None).ConfigureAwait(false);
                     status = result.StatusCode;
                 }
-                error.CleanupResult = new ServiceResult(status);
+                RecordCleanup(error, new ServiceResult(status));
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                error.CleanupResult = new ServiceResult(ex);
+                RecordCleanup(error, new ServiceResult(ex));
             }
         }
 
@@ -428,12 +467,7 @@ namespace Opc.Ua.Client
             {
                 throw new ArgumentNullException(nameof(error));
             }
-            return !closing || error switch
-            {
-                ComplexTypeDeliveryException delivery => !delivery.TryGetCallResult(out _),
-                MethodOutputException projection => !projection.TryGetCallResult(out _),
-                _ => true
-            };
+            return !closing || !TryGetReceivedCall(error, out _);
         }
 
         /// <summary>

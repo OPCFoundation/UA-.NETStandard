@@ -265,6 +265,26 @@ namespace Opc.Ua.AI.Tests
         }
 
         [Test]
+        public async Task ResolvedInvokeRetainsIncompatibleUsageAndDoesNotReplayAsync()
+        {
+            var harness = new AISessionHarness();
+            NodeId method = new(4100u, 3);
+            SetupFirstResolutionMissingThenPresent(
+                harness, method, harness.DeploymentNodeId, BrowseNames.Invoke, harness.AINamespaceIndex);
+            CallMethodResult completed = CallResult(StatusCodes.Good,
+                [Variant.Null, Variant.Null, Variant.Null, Variant.FromStructure(new BuildInfo())]);
+            List<CallMethodRequest> calls = SetupCallResults(
+                harness, CallResult(StatusCodes.BadMethodInvalid), completed);
+            MethodOutputException? failure = await Assert.ThrowsAsync<MethodOutputException>(async () =>
+                await harness.Client.Deployment(harness.DeploymentNodeId)
+                    .InvokeAsync(ByteString.Empty, "application/json", [], 10).ConfigureAwait(false))
+                .ConfigureAwait(false);
+            Assert.That(failure!.Response.Results[0], Is.SameAs(completed));
+            Assert.That(calls, Has.Count.EqualTo(2));
+            Assert.That(calls[1].MethodId, Is.EqualTo(method));
+        }
+
+        [Test]
         public async Task InvokeAsyncWhenTypeMethodIsRejectedUsesResolvedInstanceMethodAsync()
         {
             var harness = new AISessionHarness();

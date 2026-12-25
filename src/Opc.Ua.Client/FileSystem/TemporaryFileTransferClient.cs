@@ -239,36 +239,34 @@ namespace Opc.Ua.Client.FileSystem
             return new UaTemporaryWriteFile(Proxy, fileProxy, fileNodeId, handle, Options.ChunkSize);
         }
 
-        private async ValueTask<(NodeId, uint, NodeId)> GenerateAsync(
+        private ValueTask<(NodeId, uint, NodeId)> GenerateAsync(
             Variant options, bool read, CancellationToken ct)
         {
+            return FileTypeStreamExtensions.WithHandleOwnerAsync(Session,
+                owner => GenerateOnOwnerAsync(owner, options, read, ct), ct);
+        }
+
+        private async ValueTask<(NodeId, uint, NodeId)> GenerateOnOwnerAsync(
+            ISessionClient owner, Variant options, bool read, CancellationToken ct)
+        {
+            TemporaryFileTransferTypeClient proxy = ReferenceEquals(owner, Session)
+                ? Proxy : new TemporaryFileTransferTypeClient(owner, ObjectId, Proxy.Telemetry);
             try
             {
                 if (read)
                 {
-                    return await Proxy.GenerateFileForReadAsync(options, ct).ConfigureAwait(false);
+                    return await proxy.GenerateFileForReadAsync(options, ct).ConfigureAwait(false);
                 }
-                (NodeId file, uint handle) = await Proxy.GenerateFileForWriteAsync(options, ct).ConfigureAwait(false);
+                (NodeId file, uint handle) = await proxy.GenerateFileForWriteAsync(options, ct).ConfigureAwait(false);
                 return (file, handle, default);
             }
-            catch (MethodOutputException ex) when (ex.TryGetCallResult(out CallMethodResult? result))
+            catch (Exception ex) when (FileTypeStreamExtensions.TryGetReceivedCall(ex, out CallMethodResult? result))
             {
                 if (result.OutputArguments.Count >= 2 &&
                     result.OutputArguments[0].TryGetValue(out NodeId id) && !id.IsNull &&
                     result.OutputArguments[1].TryGetValue(out uint handle))
                 {
-                    var file = new FileTypeClient(Session, id, Session.MessageContext.Telemetry);
-                    await file.CloseAfterFailureAsync(handle).ConfigureAwait(false);
-                }
-                throw;
-            }
-            catch (ComplexTypeDeliveryException ex) when (ex.TryGetCallResult(out CallMethodResult? result))
-            {
-                if (result.OutputArguments.Count >= 2 &&
-                    result.OutputArguments[0].TryGetValue(out NodeId id) && !id.IsNull &&
-                    result.OutputArguments[1].TryGetValue(out uint handle))
-                {
-                    await FileTypeStreamExtensions.CloseUndeliveredHandleAsync(Session, id, handle, ex)
+                    await FileTypeStreamExtensions.CloseUndeliveredHandleAsync(owner, id, handle, ex)
                         .ConfigureAwait(false);
                 }
                 throw;

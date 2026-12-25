@@ -32,6 +32,11 @@ namespace Opc.Ua
         public CallResponse Response { get; }
 
         /// <summary>
+        /// Gets the outcome of releasing a resource returned by the completed method, when applicable.
+        /// </summary>
+        public ServiceResult? CleanupResult { get; internal set; }
+
+        /// <summary>
         /// Gets the non-Bad result when a single method completed before local projection failed.
         /// </summary>
         internal bool TryGetCallResult([NotNullWhen(true)] out CallMethodResult? result)
