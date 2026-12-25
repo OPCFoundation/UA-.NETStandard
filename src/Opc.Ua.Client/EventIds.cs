@@ -56,6 +56,12 @@ namespace Opc.Ua
         /// <summary>Part 22 discovery continuation cleanup diagnostics.</summary>
         public const int NetworkModelClient = 600;
 
+        /// <summary>Model change decoding diagnostics beyond the original block.</summary>
+        public const int ModelChangeTrackerContinued = 630;
+
+        /// <summary>Session delivery diagnostics beyond the original block.</summary>
+        public const int SessionContinued = 640;
+
         /// <summary>Application value delivery diagnostics. Keep the existing refresh IDs stable.</summary>
         public const int SubscriptionServiceDelivery = 620;
 

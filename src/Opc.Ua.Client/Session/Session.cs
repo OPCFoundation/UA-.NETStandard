@@ -2766,10 +2766,7 @@ namespace Opc.Ua.Client
 
             m_SubscriptionsChanged?.Invoke(this, EventArgs.Empty);
 
-            if (deliveryError != null)
-            {
-                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(deliveryError).Throw();
-            }
+            deliveryError?.Rethrow();
             return true;
         }
 

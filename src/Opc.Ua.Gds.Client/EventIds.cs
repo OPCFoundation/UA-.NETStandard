@@ -21,5 +21,8 @@ namespace Opc.Ua
         public const int GlobalDiscoveryServerClient = 10;
         public const int PullDcaConnection = 30;
         public const int ServerPushConfigurationClient = 20;
+
+        /// <summary>Push configuration delivery diagnostics beyond the original block.</summary>
+        public const int ServerPushConfigurationClientContinued = 40;
     }
 }

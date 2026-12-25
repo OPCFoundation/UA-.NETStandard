@@ -253,11 +253,10 @@ namespace Opc.Ua.AI.Client
             NodeId objectId,
             string methodBrowseName,
             ArrayOf<Variant> inputArguments,
-            CancellationToken cancellationToken,
-            ISessionClient? typedSession = null)
+            CancellationToken cancellationToken)
         {
             CallResponse response = await CallForResponseAsync(
-                objectId, methodBrowseName, inputArguments, typedSession, cancellationToken).ConfigureAwait(false);
+                objectId, methodBrowseName, inputArguments, null, cancellationToken).ConfigureAwait(false);
             return response.Results[0].OutputArguments;
         }
 

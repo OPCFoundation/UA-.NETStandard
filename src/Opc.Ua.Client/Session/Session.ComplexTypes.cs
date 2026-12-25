@@ -351,7 +351,7 @@ namespace Opc.Ua.Client
         /// <summary>
         /// Reports the failed physical message without logging its payload.
         /// </summary>
-        [LoggerMessage(EventId = ClientEventIds.Session + 75, Level = LogLevel.Error,
+        [LoggerMessage(EventId = ClientEventIds.SessionContinued + 0, Level = LogLevel.Error,
             Message = "Subscription {SubscriptionId} message {SequenceNumber} failed local delivery: {StatusCode}.")]
         public static partial void ComplexDeliveryFailed(
             this ILogger logger, uint subscriptionId, uint sequenceNumber, StatusCode statusCode);
@@ -359,7 +359,7 @@ namespace Opc.Ua.Client
         /// <summary>
         /// A failure observer must not interrupt protocol processing.
         /// </summary>
-        [LoggerMessage(EventId = ClientEventIds.Session + 76, Level = LogLevel.Error,
+        [LoggerMessage(EventId = ClientEventIds.SessionContinued + 1, Level = LogLevel.Error,
             Message = "The local delivery error handler failed.")]
         public static partial void ComplexDeliveryObserverFailed(this ILogger logger, Exception exception);
     }

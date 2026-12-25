@@ -139,10 +139,7 @@ namespace Opc.Ua.Client.FileSystem
                 fileNodeId.IsNull ||
                 !generated[1].TryGetValue(out uint handle))
             {
-                if (deliveryError != null)
-                {
-                    ExceptionDispatchInfo.Capture(deliveryError).Throw();
-                }
+                deliveryError?.Rethrow();
                 _ = GetBoundedReadOutputs(generatedResponse, 1);
                 throw new ServiceResultException(
                     StatusCodes.BadUnexpectedError,
@@ -154,10 +151,7 @@ namespace Opc.Ua.Client.FileSystem
             long copied = 0;
             try
             {
-                if (deliveryError != null)
-                {
-                    ExceptionDispatchInfo.Capture(deliveryError).Throw();
-                }
+                deliveryError?.Rethrow();
                 ct.ThrowIfCancellationRequested();
                 _ = GetBoundedReadOutputs(generatedResponse, 1);
                 if (generated.Count != 3 ||

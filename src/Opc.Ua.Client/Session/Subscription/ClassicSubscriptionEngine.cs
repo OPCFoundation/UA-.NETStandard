@@ -1968,6 +1968,22 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
+        /// Returns a transfer reservation to the normal acknowledgement policy only for the original claim.
+        /// </summary>
+        internal AcknowledgementScope? CompleteTransferredDelivery(
+            Subscription subscription, long claim, uint subscriptionId, uint sequenceNumber)
+        {
+            lock (m_acknowledgementsToSendLock)
+            {
+                if (!ReferenceEquals(subscription, FindSubscription(subscriptionId)) || subscription.IdClaim != claim)
+                {
+                    return null;
+                }
+                return AddAcknowledgementToSend(m_acknowledgementsToSend, subscriptionId, sequenceNumber);
+            }
+        }
+
+        /// <summary>
         /// Drops every queued acknowledgement targeting the given
         /// <paramref name="subscriptionId"/>. Used by the
         /// recovery-on-unsolicited-transfer path to prevent

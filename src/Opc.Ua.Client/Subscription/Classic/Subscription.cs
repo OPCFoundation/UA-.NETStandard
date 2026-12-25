@@ -1987,7 +1987,7 @@ namespace Opc.Ua.Client
             ArrayOf<uint> acknowledgements;
             try
             {
-                acknowledgements = ProcessTransferredSequenceNumbers(availableSequenceNumbers);
+                acknowledgements = ProcessTransferredSequenceNumbers(session, availableSequenceNumbers);
                 if (sourceDetached && releasedAcknowledgements.Count != 0)
                 {
                     if (session is Session targetSession)
@@ -2484,11 +2484,11 @@ namespace Opc.Ua.Client
                 LinkedListNode<IncomingMessage>? next = node.Next;
 
                 // can only pull off processed or expired or missing messages.
-                if (!entry.Processed &&
+                if (entry.Materializing || (!entry.Processed &&
                     (entry.Delivery != null || !entry.Republished ||
                         (entry.RepublishStatus == StatusCodes.Good &&
                             m_timeProvider.GetElapsedTime(entry.MonotonicTimestamp)
-                                .TotalMilliseconds <= kRepublishMessageExpiredTimeout)))
+                                .TotalMilliseconds <= kRepublishMessageExpiredTimeout))))
                 {
                     break;
                 }
@@ -2870,9 +2870,10 @@ namespace Opc.Ua.Client
         /// If <see cref="RepublishAfterTransfer"/> is set to <c>true</c>, sequence numbers
         /// are queued for republish, otherwise ack may be sent.
         /// </remarks>
+        /// <param name="target">The session that now owns the retransmission queue.</param>
         /// <param name="availableSequenceNumbers">The list of available sequence
         /// numbers on the server.</param>
-        private ArrayOf<uint> ProcessTransferredSequenceNumbers(ArrayOf<uint> availableSequenceNumbers)
+        private ArrayOf<uint> ProcessTransferredSequenceNumbers(ISession target, ArrayOf<uint> availableSequenceNumbers)
         {
             lock (m_cache)
             {
@@ -2880,6 +2881,19 @@ namespace Opc.Ua.Client
                 m_lastSequenceNumberProcessed = 0;
                 m_resyncLastSequenceNumberProcessed = true;
                 ArrayOf<uint> acknowledgements = availableSequenceNumbers;
+                Dictionary<uint, IncomingMessage>? undelivered = null;
+                if (m_incomingMessages != null)
+                {
+                    foreach (IncomingMessage entry in m_incomingMessages)
+                    {
+                        if (entry.Delivery != null && (entry.Materializing || entry.Message != null) &&
+                            entry.Claim == IdClaim)
+                        {
+                            entry.RepublishOwner = null;
+                            (undelivered ??= [])[entry.SequenceNumber] = entry;
+                        }
+                    }
+                }
 
                 if (!availableSequenceNumbers.IsEmpty && RepublishAfterTransfer)
                 {
@@ -2961,6 +2975,20 @@ namespace Opc.Ua.Client
                         republishMessages,
                         m_lastSequenceNumberProcessed,
                         Session?.SessionId);
+                    // The worker already owns these slots. Do not schedule a second dispatch or let
+                    // the new session acknowledge the only remaining copy before conversion completes.
+                    if (undelivered != null)
+                    {
+                        availableSequenceNumberList.RemoveAll(sequence =>
+                        {
+                            if (!undelivered.TryGetValue(sequence, out IncomingMessage? entry))
+                            {
+                                return false;
+                            }
+                            entry.RepublishOwner = target;
+                            return true;
+                        });
+                    }
                     acknowledgements = availableSequenceNumberList.ToArrayOf();
                 }
 
@@ -3526,6 +3554,7 @@ namespace Opc.Ua.Client
                             }
 
                             ii.Value.Processed = true;
+                            ii.Value.Materializing = ii.Value.Delivery != null;
 
                             // The entry stays queued until the messages before it
                             // are resolved. It only needs its sequence number for
@@ -3626,6 +3655,7 @@ namespace Opc.Ua.Client
                         {
                             if (ct.IsCancellationRequested || m_disposed)
                             {
+                                AbandonMaterialization(entry);
                                 ReleaseUndeliveredMessage(received);
                                 continue;
                             }
@@ -3633,13 +3663,13 @@ namespace Opc.Ua.Client
                             {
                                 (message, failure) = await NotificationDelivery.PrepareAsync(delivery, received, ct)
                                     .ConfigureAwait(false);
-                                if (failure is NotificationConversionError { GenerationRetired: true } &&
-                                    session != null && ReferenceEquals(session, Session) &&
-                                    entry.Claim == IdClaim && !IsIdClaimSuperseded && Id == subscriptionId)
+                                if (failure != null &&
+                                    (failure is NotificationConversionError { GenerationRetired: true } ||
+                                    entry.RepublishOwner != null || Volatile.Read(ref m_transfersInProgress) != 0))
                                 {
                                     // Do not enqueue through the gap-recovery path: this entry already owns
                                     // the ordered delivery slot and the original acknowledgement scope.
-                                    NotificationMessage? replacement = await RecoverExpiredCaptureAsync(
+                                    (NotificationMessage? replacement, delivery) = await RecoverExpiredCaptureAsync(
                                         session, subscriptionId, entry, delivery, ct)
                                         .ConfigureAwait(false);
                                     if (replacement != null)
@@ -3652,12 +3682,16 @@ namespace Opc.Ua.Client
                             }
                             catch (OperationCanceledException) when (ct.IsCancellationRequested)
                             {
+                                AbandonMaterialization(entry);
                                 continue;
                             }
+                            ISession? republishOwner;
                             lock (m_cache)
                             {
+                                entry.Materializing = false;
+                                republishOwner = entry.RepublishOwner;
+                                entry.RepublishOwner = null;
                                 // A live transfer changes the session, not the server subscription's claim.
-                                // The source still owns this message's decoder and acknowledgement scope.
                                 if (ct.IsCancellationRequested || m_disposed || entry.Claim != IdClaim ||
                                     IsIdClaimSuperseded || Id != subscriptionId)
                                 {
@@ -3668,6 +3702,12 @@ namespace Opc.Ua.Client
                                     m_messagesHandedOut |= entry.NotifySession;
                                     messagesEvicted |= CacheMessage(message);
                                 }
+                            }
+                            if (republishOwner is Session { SubscriptionEngine: ClassicSubscriptionEngine engine } &&
+                                ReferenceEquals(republishOwner, Session))
+                            {
+                                acknowledgementScope = engine.CompleteTransferredDelivery(
+                                    this, entry.Claim, subscriptionId, entry.SequenceNumber);
                             }
                             if (failure != null)
                             {
@@ -3844,9 +3884,19 @@ namespace Opc.Ua.Client
             return orderedGap;
         }
 
-        private async ValueTask<NotificationMessage?> RecoverExpiredCaptureAsync(
-            ISession session, uint subscriptionId, IncomingMessage entry, INotificationDelivery delivery,
-            CancellationToken ct)
+        private void AbandonMaterialization(IncomingMessage entry)
+        {
+            lock (m_cache)
+            {
+                entry.Materializing = false;
+                entry.RepublishOwner = null;
+            }
+        }
+
+        private async ValueTask<(NotificationMessage? Message, INotificationDelivery Delivery)>
+            RecoverExpiredCaptureAsync(
+                ISession? session, uint subscriptionId, IncomingMessage entry, INotificationDelivery delivery,
+                CancellationToken ct)
         {
             uint sequenceNumber = entry.SequenceNumber;
             try
@@ -3854,8 +3904,21 @@ namespace Opc.Ua.Client
                 // The ordered worker owns the slot, not the cache lock or the Publish receiver.
                 // Reconnect may retire the decoder while discovery is still in flight.
                 long started = m_timeProvider.GetTimestamp();
-                while (session.Reconnecting)
+                while (true)
                 {
+                    if (Volatile.Read(ref m_transfersInProgress) == 0)
+                    {
+                        ISession? owner = entry.RepublishOwner ?? session;
+                        if (owner == null)
+                        {
+                            return (null, delivery);
+                        }
+                        if (!IsRecovering(owner))
+                        {
+                            session = owner;
+                            break;
+                        }
+                    }
                     if (m_timeProvider.GetElapsedTime(started).TotalMilliseconds >= kRepublishMessageExpiredTimeout)
                     {
                         throw new ServiceResultException(StatusCodes.BadTimeout);
@@ -3865,7 +3928,13 @@ namespace Opc.Ua.Client
                 if (ct.IsCancellationRequested || m_disposed || !ReferenceEquals(session, Session) ||
                     entry.Claim != IdClaim || IsIdClaimSuperseded || Id != subscriptionId)
                 {
-                    return null;
+                    return (null, delivery);
+                }
+                if (session is Session target && ReferenceEquals(target, entry.RepublishOwner))
+                {
+                    // A transferred body must not be decoded through the previous session's type cache.
+                    delivery = target.GetNotificationDelivery() ??
+                        throw new ServiceResultException(StatusCodes.BadNotSupported);
                 }
                 RepublishResponse response = await SubscriptionServiceDelivery.Control(session)
                     .RepublishAsync(null, subscriptionId, sequenceNumber, ct).ConfigureAwait(false);
@@ -3883,14 +3952,27 @@ namespace Opc.Ua.Client
                 {
                     throw new ServiceResultException(error);
                 }
-                return message;
+                return (message, delivery);
             }
             catch (Exception ex) when (!ct.IsCancellationRequested && ex is not OutOfMemoryException)
             {
                 // Acknowledgement may already have evicted the server's copy. Report the original failure.
                 m_logger.ErrorWhileProcessingIncomingMessageSequenceNumber(
-                    ex, sequenceNumber, subscriptionId, session.SessionId);
-                return null;
+                    ex, sequenceNumber, subscriptionId, session?.SessionId);
+                return (null, delivery);
+            }
+
+            static bool IsRecovering(ISession owner)
+            {
+                if (owner.Reconnecting || owner is Session { ChannelRecoveryInProgress: true })
+                {
+                    return true;
+                }
+                IManagedTransportChannel? channel = owner is Session physical
+                    ? physical.ManagedChannel
+                    : owner.TransportChannel as IManagedTransportChannel;
+                return channel?.State is ChannelState.TransportReconnecting
+                    or ChannelState.TransportConnectedSessionReactivating;
             }
         }
 
@@ -4834,6 +4916,8 @@ namespace Opc.Ua.Client
             public int TransferGeneration;
             public AcknowledgementScope? AcknowledgementScope;
             public INotificationDelivery? Delivery;
+            public bool Materializing;
+            public volatile ISession? RepublishOwner;
             public bool NotifySession;
             public long Claim;
         }

@@ -680,7 +680,7 @@ namespace Opc.Ua.Client.ModelChange
         /// <summary>
         /// Reports fallback to full invalidation when a retained control record cannot be read.
         /// </summary>
-        [LoggerMessage(EventId = ClientEventIds.ModelChangeTracker + 5, Level = LogLevel.Warning,
+        [LoggerMessage(EventId = ClientEventIds.ModelChangeTrackerContinued + 0, Level = LogLevel.Warning,
             Message = "Could not decode a model change ({StatusCode}); invalidating the entire node cache.")]
         public static partial void ModelChangeRecordDecodeFailed(this ILogger logger, StatusCode statusCode);
     }

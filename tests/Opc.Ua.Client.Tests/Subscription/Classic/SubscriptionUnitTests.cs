@@ -156,12 +156,13 @@ namespace Opc.Ua.Client.Tests
         /// <summary>
         /// Classic dispatch recovers a stale decoder in its original ordered slot, without losing the ack scope.
         /// </summary>
-        [TestCase(false, false)]
-        [TestCase(true, false)]
-        [TestCase(true, true)]
+        [TestCase(false, false, false)]
+        [TestCase(true, false, false)]
+        [TestCase(true, true, false)]
+        [TestCase(true, true, true)]
         [CancelAfter(10_000)]
         public async Task ClassicRecoversExpiredCaptureBeforeNextNotificationAsync(
-            bool available, bool reconnecting, CancellationToken ct)
+            bool available, bool reconnecting, bool managed, CancellationToken ct)
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             var completed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -183,7 +184,17 @@ namespace Opc.Ua.Client.Tests
             await subscription.CreateAsync(ct).ConfigureAwait(false);
             var waiting = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var reactivated = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            if (reconnecting)
+            if (managed)
+            {
+                var channel = new Mock<IManagedTransportChannel>();
+                channel.SetupGet(c => c.State).Returns(() =>
+                {
+                    waiting.TrySetResult(true);
+                    return reactivated.Task.IsCompleted ? ChannelState.Ready : ChannelState.TransportReconnecting;
+                });
+                Mock.Get(session).SetupGet(s => s.TransportChannel).Returns(channel.Object);
+            }
+            else if (reconnecting)
             {
                 Mock.Get(session).SetupGet(s => s.Reconnecting).Returns(() =>
                 {
@@ -243,6 +254,82 @@ namespace Opc.Ua.Client.Tests
             {
                 Assert.That(errors.Single().Acknowledgement, Is.EqualTo(new AcknowledgementHandle(scope, 1)));
             }
+        }
+
+        /// <summary>
+        /// A transfer reserves the server copy while the old decoder is in flight. Only the new session
+        /// may recover it, and its replacement must reach the callback before the next original.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [CancelAfter(10_000)]
+        public async Task ClassicTransferKeepsInFlightDeliverySlotAsync(bool retire, CancellationToken ct)
+        {
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var completed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var received = new ConcurrentQueue<uint>();
+            ISession source = BuildSessionMock();
+            using var subscription = new Subscription(NUnitTelemetryContext.Create())
+            {
+                Session = source,
+                RepublishAfterTransfer = true,
+                NotificationMessageHandler = new NotificationMessageCallback(message =>
+                {
+                    received.Enqueue(message.Acknowledgement.SequenceNumber);
+                    if (message.Acknowledgement.SequenceNumber == 2)
+                    {
+                        completed.TrySetResult(true);
+                    }
+                })
+            };
+            await subscription.CreateAsync(ct).ConfigureAwait(false);
+            Mock.Get(source).Setup(s => s.RemoveTransferredSubscription(subscription)).Returns(true);
+            ISession target = BuildSessionMock(setup: mock =>
+            {
+                mock.SetupGet(s => s.Subscriptions).Returns([]);
+                mock.Setup(s => s.AddSubscription(subscription)).Callback(() => subscription.Session = mock.Object)
+                    .Returns(true);
+                mock.Setup(s => s.RepublishAsync(null, subscription.Id, 1, It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(new RepublishResponse { NotificationMessage = BuildDataMessage(1) });
+            });
+            NotificationMessage original = BuildDataMessage(1);
+            var delivery = new FakeNotificationDelivery(async (message, token) =>
+            {
+                if (ReferenceEquals(message, original))
+                {
+                    entered.TrySetResult(true);
+                    await release.Task.WaitAsync(token).ConfigureAwait(false);
+                    if (retire)
+                    {
+                        throw new ServiceResultException(new NotificationConversionError(
+                            new ServiceResultException(StatusCodes.BadInvalidState), [], generationRetired: true));
+                    }
+                }
+                return message;
+            });
+            AcknowledgementScope scope = subscription.GetAcknowledgementScope();
+            subscription.SaveMessageInCache([1], original, scope, delivery);
+            await entered.Task.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                subscription.SaveMessageInCache([1, 2], BuildDataMessage(2), scope, delivery);
+                (bool moved, ArrayOf<uint> acknowledgements) = await subscription.TransferWithAcknowledgementsAsync(
+                    target, subscription.Id, [1, 2], false, ct).ConfigureAwait(false);
+                Assert.That(moved, Is.True);
+                Assert.That(acknowledgements.Count, Is.Zero);
+                Assert.That(received, Is.Empty);
+            }
+            finally
+            {
+                release.TrySetResult(true);
+            }
+            await completed.Task.WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(received, Is.EqualTo(new uint[] { 1, 2 }));
+            Mock.Get(source).Verify(s => s.RepublishAsync(null, subscription.Id, 1, It.IsAny<CancellationToken>()),
+                Times.Never);
+            Mock.Get(target).Verify(s => s.RepublishAsync(null, subscription.Id, 1, It.IsAny<CancellationToken>()),
+                retire ? Times.Once() : Times.Never());
         }
 
         /// <summary>
