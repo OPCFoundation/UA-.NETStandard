@@ -69,11 +69,66 @@ namespace Opc.Ua.Bindings.WebApi
         }
 
         /// <summary>
+        /// Lets middleware short-circuit an upgrade without leaking output from a handler that continues.
+        /// </summary>
+        internal static async Task<bool> HandleRequestAsync(
+            HttpContext context, IAuthenticationHandlerProvider provider, string scheme)
+        {
+            var responses = new WssValidationResponses(context);
+            var body = new MemoryStream();
+            try
+            {
+                ScratchResponse scratch;
+                using (new ResponseScope(context))
+                {
+                    scratch = responses.Begin(body);
+                    IAuthenticationHandler? handler = await provider.GetHandlerAsync(context, scheme)
+                        .ConfigureAwait(false);
+                    if (handler is not IAuthenticationRequestHandler requestHandler)
+                    {
+                        throw new InvalidOperationException("The registered request handler is unavailable.");
+                    }
+                    if (!await requestHandler.HandleRequestAsync().ConfigureAwait(false))
+                    {
+                        return false;
+                    }
+                    await scratch.BodyFeature.CompleteAsync().ConfigureAwait(false);
+                }
+
+                await responses.PublishHeadersAsync(context.Response, [scratch]).ConfigureAwait(false);
+                context.Response.StatusCode = scratch.StatusCode;
+                if (body.Length != 0)
+                {
+                    body.Position = 0;
+                    await body.CopyToAsync(context.Response.Body, context.RequestAborted).ConfigureAwait(false);
+                }
+                return true;
+            }
+            finally
+            {
+                if (responses.m_completions.Count != 0)
+                {
+                    context.Response.OnCompleted(async () =>
+                    {
+                        using (body)
+                        {
+                            await responses.CompleteAsync().ConfigureAwait(false);
+                        }
+                    });
+                }
+                else
+                {
+                    body.Dispose();
+                }
+            }
+        }
+
+        /// <summary>
         /// Starts a fresh scratch response without losing cleanup from earlier attempts.
         /// </summary>
-        internal ScratchResponse Begin()
+        internal ScratchResponse Begin(Stream? body = null)
         {
-            var response = new ScratchResponse(this, tokenContext.Features);
+            var response = new ScratchResponse(this, tokenContext.Features, body ?? Stream.Null);
             Select(response);
             return response;
         }
@@ -84,7 +139,7 @@ namespace Opc.Ua.Bindings.WebApi
         internal void Select(ScratchResponse response)
         {
             SelectFeatures(tokenContext, response.Features);
-            SelectResponse(tokenContext, response, new StreamResponseBodyFeature(Stream.Null), response);
+            SelectResponse(tokenContext, response, response.BodyFeature, response);
         }
 
         /// <summary>
@@ -129,10 +184,11 @@ namespace Opc.Ua.Bindings.WebApi
         /// <summary>
         /// Prepares and publishes headers from accepted attempts, leaving the upgrade framing to Kestrel.
         /// </summary>
-        internal async Task PublishHeadersAsync(
+        internal async Task<bool> PublishHeadersAsync(
             HttpResponse response,
             IEnumerable<ScratchResponse> accepted,
-            Func<IDisposable>? enterIsolation = null)
+            Func<IDisposable>? enterIsolation = null,
+            Func<bool>? isCurrent = null)
         {
             var seen = new HashSet<ScratchResponse>();
             ScratchResponse[] selected = accepted.Where(seen.Add).ToArray();
@@ -170,12 +226,18 @@ namespace Opc.Ua.Bindings.WebApi
                     headers.Add(header);
                 }
             }
+            // OnStarting may have awaited work across the credential deadline.
+            if (isCurrent?.Invoke() == false)
+            {
+                return false;
+            }
             if (headers.Count == 0 && cookies.Count == 0)
             {
-                return;
+                return true;
             }
 
             KeyValuePair<string, StringValues>[] original = [.. response.Headers];
+            bool published = false;
             try
             {
                 foreach (KeyValuePair<string, StringValues> header in headers)
@@ -194,16 +256,20 @@ namespace Opc.Ua.Bindings.WebApi
                 {
                     write(response);
                 }
+                published = isCurrent?.Invoke() != false;
+                return published;
             }
-            catch (Exception) when (!response.HasStarted && !response.Headers.IsReadOnly)
+            finally
             {
-                // A policy callback may fail after earlier cookies have already been appended.
-                response.Headers.Clear();
-                foreach (KeyValuePair<string, StringValues> header in original)
+                // A cookie policy can fail or cross the deadline after appending earlier cookies.
+                if (!published && !response.HasStarted && !response.Headers.IsReadOnly)
                 {
-                    response.Headers[header.Key] = header.Value;
+                    response.Headers.Clear();
+                    foreach (KeyValuePair<string, StringValues> header in original)
+                    {
+                        response.Headers[header.Key] = header.Value;
+                    }
                 }
-                throw;
             }
         }
 
@@ -357,9 +423,14 @@ namespace Opc.Ua.Bindings.WebApi
         /// <summary>
         /// A scratch response with real callback registration and isolated headers.
         /// </summary>
-        internal sealed class ScratchResponse(WssValidationResponses owner, IFeatureCollection features) :
+        internal sealed class ScratchResponse(WssValidationResponses owner, IFeatureCollection features, Stream body) :
             HttpResponseFeature, IResponseCookiesFeature, IResponseCookies
         {
+            /// <summary>
+            /// The body sink for this attempt. Only terminal request handlers retain a body.
+            /// </summary>
+            internal IHttpResponseBodyFeature BodyFeature { get; } = new StreamResponseBodyFeature(body);
+
             /// <summary>
             /// The request state of the attempt that registered the response callbacks.
             /// </summary>

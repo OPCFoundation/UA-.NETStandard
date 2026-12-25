@@ -3,7 +3,6 @@
 
 #if NET8_0_OR_GREATER
 using System;
-using System.Collections.Generic;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Opc.Ua.Bindings;
@@ -35,8 +34,7 @@ namespace Opc.Ua.Bindings.WebApi
             {
                 throw new InvalidOperationException("Capture WSS request metadata before authentication.");
             }
-            if (!context.Items.TryGetValue(name, out object? value) ||
-                !WssRequestItemsSnapshot.CanShare(new KeyValuePair<object, object?>(name, value)))
+            if (!context.Items.TryGetValue(name, out object? value) || !WssRequestItemsSnapshot.IsImmutable(value))
             {
                 throw new InvalidOperationException("The WSS metadata item must exist and have an immutable value.");
             }

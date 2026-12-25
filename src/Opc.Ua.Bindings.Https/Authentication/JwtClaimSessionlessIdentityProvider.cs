@@ -236,6 +236,7 @@ namespace Opc.Ua.Bindings.WebApi
         private bool HasConsistentIssuer(ClaimsPrincipal principal)
         {
             string? issuer = principal.FindFirst("iss")?.Value;
+            string? authority = issuer;
             foreach (ClaimsIdentity identity in principal.Identities)
             {
                 string? identityIssuer = identity.FindFirst("iss")?.Value;
@@ -246,14 +247,20 @@ namespace Opc.Ua.Bindings.WebApi
                     {
                         return false;
                     }
-                    if (string.Equals(claim.Type, m_options.RolesClaim, StringComparison.OrdinalIgnoreCase) ||
+                    if (string.Equals(claim.Type, m_options.SubjectClaim, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(claim.Type, ClaimTypes.NameIdentifier, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(claim.Type, identity.NameClaimType, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(claim.Type, m_options.ScopeClaim, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(claim.Type, m_options.RolesClaim, StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(claim.Type, ClaimTypes.Role, StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(claim.Type, "groups", StringComparison.OrdinalIgnoreCase))
                     {
-                        string? assertingIssuer = claim.Issuer == ClaimsIdentity.DefaultIssuer
-                            ? identityIssuer
+                        // Locally constructed claims can inherit only their own identity's issuer.
+                        string assertingIssuer = claim.Issuer == ClaimsIdentity.DefaultIssuer
+                            ? identityIssuer ?? ClaimsIdentity.DefaultIssuer
                             : claim.Issuer;
-                        if (issuer != null && !string.Equals(assertingIssuer, issuer, StringComparison.Ordinal))
+                        authority ??= assertingIssuer;
+                        if (!string.Equals(assertingIssuer, authority, StringComparison.Ordinal))
                         {
                             return false;
                         }

@@ -497,7 +497,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             context.Connection.ClientCertificate = clientCert;
             context.TraceIdentifier = "trace-123";
             context.Items["correlation"] = "corr-123";
-            WssRequestItemsSnapshot.Capture(context);
+            WssRequestItemsSnapshot.GetOrCreate(context);
+            context.CaptureWssPreAuthenticationItem("correlation");
 
             IAuthenticationService authService = requestScope.ServiceProvider.GetRequiredService<IAuthenticationService>();
             AuthenticateResult preAuth = await authService
@@ -660,7 +661,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             context.Connection.ClientCertificate = clientCert;
             context.Items["correlation"] = "corr-123";
             context.Items["header-only"] = "preserve on rejection";
-            WssRequestItemsSnapshot.Capture(context);
+            WssRequestItemsSnapshot.GetOrCreate(context);
+            context.CaptureWssPreAuthenticationItem("correlation");
 
             IAuthenticationService authService = requestScope.ServiceProvider.GetRequiredService<IAuthenticationService>();
             AuthenticateResult preAuth = await authService
@@ -948,7 +950,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             context.Items["identity"] = "alice";
             context.Items["header-only"] = "remove on success";
             context.Items["unrelated"] = "preserve";
-            WssRequestItemsSnapshot.Capture(context);
+            WssRequestItemsSnapshot.GetOrCreate(context);
+            context.CaptureWssPreAuthenticationItem("unrelated");
 
             IAuthenticationService authService = requestScope.ServiceProvider.GetRequiredService<IAuthenticationService>();
             AuthenticateResult preAuth = await authService
@@ -999,7 +1002,9 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 ["mutable"] = mutableMetadata
             });
             context.Items = originalItems;
-            WssRequestItemsSnapshot.Capture(context);
+            WssRequestItemsSnapshot.GetOrCreate(context);
+            context.CaptureWssPreAuthenticationItem("correlation");
+            Assert.Throws<InvalidOperationException>(() => context.CaptureWssPreAuthenticationItem("mutable"));
             mutableMetadata.Add("header-mutation");
             context.Items = new ReadOnlyDictionary<object, object?>(new Dictionary<object, object?>(originalItems)
             {
@@ -1348,7 +1353,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
             HttpContext request = CreateContext(scope.ServiceProvider, token);
             request.Items["original"] = true;
-            WssRequestItemsSnapshot.Capture(request);
+            WssRequestItemsSnapshot.GetOrCreate(request);
+            request.CaptureWssPreAuthenticationItem("original");
 
             bool accepted = await WebApiHttpsStartupContributor
                 .ValidateWssBearerTokenAsync(request, token).ConfigureAwait(false);
@@ -1506,7 +1512,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             Assert.That(refused, Is.True);
             Assert.That(dispatched, Is.False);
             Assert.That(request.Items.ContainsKey("grant"), Is.False);
-            await request.Features.Get<ValidatedWssBearerToken>()!.PublishHeadersAsync!().ConfigureAwait(false);
+            await request.Features.Get<ValidatedWssBearerToken>()!.TryPublishHeadersAsync!(static () => true)
+                .ConfigureAwait(false);
             Assert.That(request.Response.Headers.ContainsKey("X-Grant"), Is.False);
         }
 
@@ -1550,7 +1557,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             response.Begin();
             Assert.That(await WebApiHttpsStartupContributor.ValidateWssBearerTokenAsync(request, token)
                 .ConfigureAwait(false), Is.True);
-            await request.Features.Get<ValidatedWssBearerToken>()!.PublishHeadersAsync!().ConfigureAwait(false);
+            await request.Features.Get<ValidatedWssBearerToken>()!.TryPublishHeadersAsync!(static () => true)
+                .ConfigureAwait(false);
             await response.CompleteAsync().ConfigureAwait(false);
             Assert.That(checks, Has.Count.EqualTo(2).And.All.True);
             Assert.That(request.Response.Headers.ContainsKey("X-Other"), Is.False);
@@ -1895,7 +1903,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 Assert.That(HasOriginalMetadata(request), Is.True);
                 Assert.That(accepted, Is.True);
             });
-            await request.Features.Get<ValidatedWssBearerToken>()!.PublishHeadersAsync!().ConfigureAwait(false);
+            await request.Features.Get<ValidatedWssBearerToken>()!.TryPublishHeadersAsync!(static () => true)
+                .ConfigureAwait(false);
             Assert.That(request.Response.Headers["X-Origin"].ToString(), Is.EqualTo("/verified:scheme"));
         }
 
@@ -1905,7 +1914,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             var request = new DefaultHttpContext();
             request.User.AddIdentity(new ClaimsIdentity("header"));
             request.Items["grant"] = true;
-            WssRequestItemsSnapshot.Capture(request);
+            WssRequestItemsSnapshot.GetOrCreate(request);
             Assert.That(request.Features.Get<WssRequestItemsSnapshot>()!.Items.ContainsKey("grant"), Is.False);
             Assert.Throws<InvalidOperationException>(() => request.CaptureWssPreAuthenticationItem("grant"));
         }
@@ -1980,7 +1989,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 .ValidateWssBearerTokenAsync(request, token).ConfigureAwait(false);
 
             Assert.That(accepted, Is.True);
-            await request.Features.Get<ValidatedWssBearerToken>()!.PublishHeadersAsync!().ConfigureAwait(false);
+            await request.Features.Get<ValidatedWssBearerToken>()!.TryPublishHeadersAsync!(static () => true)
+                .ConfigureAwait(false);
             Assert.That(request.Response.Headers.ContainsKey("X-Other"), Is.False);
             Assert.That(request.Items.ContainsKey("grant"), Is.False);
             Assert.That(results, Has.Count.EqualTo(2));
@@ -2347,7 +2357,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             using IServiceScope requestScope = rootProvider.CreateScope();
             HttpContext context = CreateContext(requestScope.ServiceProvider, token);
             context.Items["obsolete"] = true;
-            WssRequestItemsSnapshot.Capture(context);
+            WssRequestItemsSnapshot.GetOrCreate(context);
+            context.CaptureWssPreAuthenticationItem("obsolete");
 
             bool ok = await WebApiHttpsStartupContributor
                 .ValidateWssBearerTokenAsync(context, token).ConfigureAwait(false);
@@ -2539,7 +2550,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             using IServiceScope requestScope = rootProvider.CreateScope();
             HttpContext context = CreateContext(requestScope.ServiceProvider, token);
             context.Items["obsolete"] = true;
-            WssRequestItemsSnapshot.Capture(context);
+            WssRequestItemsSnapshot.GetOrCreate(context);
+            context.CaptureWssPreAuthenticationItem("obsolete");
 
             bool ok = await WebApiHttpsStartupContributor
                 .ValidateWssBearerTokenAsync(context, token).ConfigureAwait(false);
@@ -2698,7 +2710,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             using IServiceScope requestScope = rootProvider.CreateScope();
             HttpContext context = CreateContext(requestScope.ServiceProvider, token);
             context.Items["unrelated"] = "preserve";
-            WssRequestItemsSnapshot.Capture(context);
+            WssRequestItemsSnapshot.GetOrCreate(context);
+            context.CaptureWssPreAuthenticationItem("unrelated");
             context.User = new ClaimsPrincipal(
                 new ClaimsIdentity([new Claim(ClaimTypes.Name, "original")], "Original"));
             ClaimsPrincipal originalUser = context.User;

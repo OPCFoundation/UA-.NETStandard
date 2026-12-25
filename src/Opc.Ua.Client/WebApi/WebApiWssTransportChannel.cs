@@ -595,10 +595,10 @@ namespace Opc.Ua.Client.WebApi
                     {
                         await Socket.ConnectAsync(endpointUrl, opening.Token).ConfigureAwait(false);
                     }
-                    catch (WebSocketException ex) when (ex.WebSocketErrorCode == WebSocketError.UnsupportedProtocol)
+                    catch (WebSocketException ex) when (IsSubProtocolError(ex, bearerProtocol))
                     {
-                        // The framework exception may contain the offered bearer credential.
-                        throw BadNotConnected();
+                        // Do not retain the framework exception: it can include the offered credential.
+                        throw SubProtocolNegotiationFailed();
                     }
                     opening.Token.ThrowIfCancellationRequested();
                     string? selected = Socket.SubProtocol;
@@ -608,7 +608,7 @@ namespace Opc.Ua.Client.WebApi
                         string.Equals(selected, bearerProtocol, StringComparison.Ordinal);
                     if (!selectedBase && !selectedBearer)
                     {
-                        throw BadNotConnected();
+                        throw SubProtocolNegotiationFailed();
                     }
                     Opened.TrySetResult(true);
                 }
@@ -1099,6 +1099,33 @@ namespace Opc.Ua.Client.WebApi
                 throw new ObjectDisposedException(nameof(WebApiWssTransportChannel));
             }
         }
+
+        /// <summary>
+        /// Identifies protocol errors even when .NET Framework only reports the offer in the message.
+        /// </summary>
+        internal static bool IsSubProtocolError(WebSocketException error, string? bearerProtocol)
+        {
+            if (error.WebSocketErrorCode == WebSocketError.UnsupportedProtocol)
+            {
+                return true;
+            }
+            if (!string.IsNullOrEmpty(bearerProtocol))
+            {
+                for (Exception? current = error; current != null; current = current.InnerException)
+                {
+                    if (current.Message.IndexOf(bearerProtocol, StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private static ServiceResultException SubProtocolNegotiationFailed() =>
+            ServiceResultException.Create(
+                StatusCodes.BadNotConnected,
+                "WSS OpenAPI subprotocol negotiation failed. The server must select an offered subprotocol.");
 
         private static ServiceResultException BadNotConnected()
         {

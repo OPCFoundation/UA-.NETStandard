@@ -474,7 +474,9 @@ uses the replacements:
   Built-in JWT bearer handlers need no changes. If the listener uses a
   custom `IHttpContextAccessor`, implement or register `IWssRequestContextIsolation`
   so callbacks can see the isolated request. Otherwise the listener refuses
-  bearer upgrades. In isolated callbacks, use `ITlsHandshakeFeature.NegotiatedCipherSuite`;
+  bearer upgrades. To pass trusted items to validation, call
+  `CaptureWssPreAuthenticationItem` before authentication; request items
+  are not imported automatically. In isolated callbacks, use `ITlsHandshakeFeature.NegotiatedCipherSuite`;
   the obsolete algorithm and strength properties throw `NotSupportedException`.
   See [Web API](WebApi.md).
 - **WSS OpenAPI protocol selection.** The client now fails with

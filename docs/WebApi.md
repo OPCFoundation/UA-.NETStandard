@@ -217,10 +217,11 @@ defines the bearer-prefix offer as a companion to `opcua+openapi`. When
 both are offered and OpenAPI is selected, the listener validates the
 companion token regardless of offer order, but returns only
 `opcua+openapi` in `Sec-WebSocket-Protocol`. An empty companion token is
-rejected rather than falling back to the plain offer.
+challenged without authenticating it or falling back to the plain offer.
 
 The built-in client requires the server to select an offered protocol.
-An upgrade with no selection fails with `BadNotConnected`. With a token,
+An upgrade with no selection or an unoffered selection fails with a
+token-free `BadNotConnected` negotiation error. With a token,
 the client requires the token-bearing protocol by default, so an older
 listener cannot select plain OpenAPI and silently skip bearer authentication.
 Opt in to dual offers only for a listener known to validate companion tokens:
@@ -256,7 +257,8 @@ cannot satisfy the policy. Built-in JWT handlers verify the exact token
 even when Bearer forwards to another built-in JWT scheme or
 `JwtBearerOptions.SaveToken` is disabled. Both implicit Bearer and
 explicitly named schemes use the configured policy evaluator and
-challenge or forbid handlers (401 or 403 by default).
+challenge or forbid handlers (401 or 403 by default). An implicit policy
+without a Bearer scheme still invokes the host's configured challenge.
 
 **Custom bearer handlers** must implement `IWssBearerTokenHandler` and
 report the validated token as `access_token` in the ticket. Register the
@@ -284,8 +286,9 @@ obsolete algorithm and strength properties.
 
 Capture metadata before calling any authentication service, including
 challenge, forbid, sign-in and sign-out. These operations can invoke handlers
-without assigning `HttpContext.User`. The listener keeps metadata captured
-before the first call but does not accept items added by those handlers.
+without assigning `HttpContext.User`. The listener only imports items
+explicitly captured with `CaptureWssPreAuthenticationItem` before the first
+call. It does not infer trust from an item's type or when it was added.
 Only a verified forwarding result contributes nested items. On success,
 the listener publishes that baseline and the verified item updates
 and removals from the final policy's schemes. Policy retries reuse
@@ -309,7 +312,9 @@ context.CaptureWssPreAuthenticationItem("tenant");
 
 For companion upgrades, the listener discards response headers, cookies
 and `OnStarting` callbacks from preliminary header authentication when
-middleware continues to the listener. Cleanup callbacks still run.
+middleware continues to the listener. Registered `IAuthenticationRequestHandler`
+schemes can still terminate the request and send their own response.
+Cleanup callbacks run in either case.
 If an authorization policy stops the request before companion validation,
 its challenge or forbid is sent to the client. During companion
 validation, nested authentication queries are allowed but challenge,
@@ -318,7 +323,8 @@ uses the real response.
 
 Accepted callback response headers reach the handshake only after
 admission, credential expiry and OPC UA identity checks pass. The listener
-preserves list-valued headers such as `Vary` from middleware and accepted
+rechecks expiry after `OnStarting` and before committing the handshake.
+It preserves list-valued headers such as `Vary` from middleware and accepted
 schemes. It replays surviving `Response.Cookies` operations through the
 original response's cookie policy with the real request as the ambient
 context, in the order left by `Set-Cookie` edits and `OnStarting` callbacks.
@@ -355,8 +361,8 @@ With [session-less invocation](SessionlessInvocation.md) enabled and
 requests without their own authentication token. The default mapper exposes
 the authenticated issuer, roles and groups through `IIdentityClaims` for
 the server's `Role` and `GroupId` mapping rules. The mapper ignores
-unauthenticated identities and rejects conflicting issuers rather than
-assigning one issuer's roles to another. The subject, scopes and
+unauthenticated identities and checks that subject, name, scope, role and
+group claims have a consistent authority, even without `iss`. The subject, scopes and
 roles remain available through the JWT projection helpers on
 `OperationContext.UserIdentity` after role mapping. Only validated WSS
 bearer offers use `ClaimTypes.NameIdentifier` as the fallback for a

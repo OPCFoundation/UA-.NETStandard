@@ -103,6 +103,43 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
         }
 
         [Test]
+        public void WssRejectsMixedClaimAuthorities(
+            [Values("sub", ClaimTypes.NameIdentifier, "name", "scope", "groups", "roles")] string claimType,
+            [Values] bool explicitIssuer)
+        {
+            DefaultHttpContext context = BuildContext(SampleJwt, claims:
+            [
+                new Claim("roles", "reader", ClaimValueTypes.String, "authority-a"),
+                new Claim(claimType, "member", ClaimValueTypes.String, "authority-b")
+            ]);
+            if (explicitIssuer)
+            {
+                ((ClaimsIdentity)context.User.Identity!).AddClaim(new Claim("iss", "authority-a"));
+            }
+            context.Features.Set(new ValidatedWssBearerToken(null));
+
+            Assert.That(DefaultSessionlessIdentityProvider.Instance.Resolve(context), Is.Null);
+        }
+
+        [Test]
+        public void WssAcceptsConsistentCustomClaimsWithoutAnIssuerClaim()
+        {
+            var provider = new JwtClaimSessionlessIdentityProvider(
+                new JwtClaimSessionlessIdentityProviderOptions { SubjectClaim = "login", RolesClaim = "access" });
+            DefaultHttpContext context = BuildContext(SampleJwt, claims:
+            [
+                new Claim("login", "member", ClaimValueTypes.String, "authority-a"),
+                new Claim("access", "reader", ClaimValueTypes.String, "authority-a")
+            ]);
+            context.Features.Set(new ValidatedWssBearerToken(null));
+            Assert.That(JwtClaimSessionlessIdentityProvider.GetSubject(provider.Resolve(context)),
+                Is.EqualTo("member"));
+            context.User.AddIdentity(new ClaimsIdentity(
+                [new Claim("login", "another", ClaimValueTypes.String, "authority-b")], "other"));
+            Assert.That(provider.Resolve(context), Is.Null);
+        }
+
+        [Test]
         public void UnauthenticatedReturnsAnonymousWhenConfigured()
         {
             var provider = new JwtClaimSessionlessIdentityProvider(

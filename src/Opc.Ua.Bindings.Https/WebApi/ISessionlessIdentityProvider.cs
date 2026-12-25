@@ -90,9 +90,9 @@ namespace Opc.Ua.Bindings.WebApi
     internal sealed record ValidatedWssBearerToken(DateTimeOffset? ExpiresAt)
     {
         /// <summary>
-        /// Publishes accepted callback headers after the listener completes its final checks.
+        /// Runs accepted callbacks and publishes their headers only while the credential is valid.
         /// </summary>
-        internal Func<Task>? PublishHeadersAsync { get; init; }
+        internal Func<Func<bool>, Task<bool>>? TryPublishHeadersAsync { get; init; }
 
         /// <summary>
         /// Restores the original middleware state on rejection or after the WebSocket closes.

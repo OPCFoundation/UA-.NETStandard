@@ -201,6 +201,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
         [TestCase(true, false, "/omit-protocol")]
         [TestCase(true, true, "/omit-protocol")]
         [TestCase(true, false, "/unoffered-protocol")]
+        [TestCase(true, true, "/unoffered-protocol")]
         public async Task OpenAsyncRequiresASelectedProtocolAsync(bool bearer, bool dualOffer, string path)
         {
             var options = new WebApiClientOptions
@@ -216,6 +217,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 async () => await channel.OpenAsync(endpoint, settings, CancellationToken.None).ConfigureAwait(false));
 
             Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadNotConnected));
+            Assert.That(error.Message, Does.Contain("subprotocol").IgnoreCase);
+            Assert.That(error.ToString(), Does.Not.Contain("test.jwt.value"));
         }
 
         private TransportChannelSettings CreateSettings(ICertificateValidatorEx? certificateValidator)

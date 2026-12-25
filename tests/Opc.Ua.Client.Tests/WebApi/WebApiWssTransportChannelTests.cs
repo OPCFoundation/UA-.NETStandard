@@ -3,6 +3,7 @@
 
 using System;
 using System.Net.Security;
+using System.Net.WebSockets;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -25,6 +26,19 @@ namespace Opc.Ua.Client.Tests.WebApi
             Assert.That(
                 () => new WebApiWssTransportChannel(null!),
                 Throws.TypeOf<ArgumentNullException>());
+        }
+
+        [Test]
+        public void RecognizesLegacyProtocolErrorsWithoutMaskingUnrelatedFailures()
+        {
+            const string offer = Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + "test.offer";
+            var legacy = new WebSocketException($"Server selected a protocol not in the offered list: {offer}");
+            var wrapped = new WebSocketException("Connection failed.", legacy);
+            var unrelated = new WebSocketException(WebSocketError.ConnectionClosedPrematurely);
+
+            Assert.That(WebApiWssTransportChannel.IsSubProtocolError(legacy, offer), Is.True);
+            Assert.That(WebApiWssTransportChannel.IsSubProtocolError(wrapped, offer), Is.True);
+            Assert.That(WebApiWssTransportChannel.IsSubProtocolError(unrelated, offer), Is.False);
         }
 
         [Test]

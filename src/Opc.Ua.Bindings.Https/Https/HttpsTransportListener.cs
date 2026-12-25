@@ -1721,7 +1721,8 @@ namespace Opc.Ua.Bindings
             if (context.WebSockets.IsWebSocketRequest &&
                 IsOpenApiBearerProtocol(SelectWebSocketSubProtocol(context)))
             {
-                WssRequestItemsSnapshot.Capture(context);
+                // Items of unknown origin may already include grants from a startup filter.
+                WssRequestItemsSnapshot.GetOrCreate(context);
             }
 #endif
             CompleteHttpHandshake(context);
@@ -3331,13 +3332,18 @@ namespace Opc.Ua.Bindings
                 credentialExpiry = validatedExpiry;
             }
 #endif
-            if (credentialExpiry is DateTimeOffset expiry && expiry <= TimeProvider.GetUtcNow())
+            bool IsCurrent() => credentialExpiry == null || credentialExpiry.Value > TimeProvider.GetUtcNow();
+            Task RejectExpiredAsync()
             {
-                m_logger.OpenApiCredentialExpired(expiry);
-                await WriteResponseAsync(
+                m_logger.OpenApiCredentialExpired(credentialExpiry!.Value);
+                return WriteResponseAsync(
                     context.Response,
                     "HTTPSLISTENER - the credential of the opcua+openapi upgrade has expired.",
-                    HttpStatusCode.Unauthorized).ConfigureAwait(false);
+                    HttpStatusCode.Unauthorized);
+            }
+            if (!IsCurrent())
+            {
+                await RejectExpiredAsync().ConfigureAwait(false);
                 return;
             }
 
@@ -3370,11 +3376,12 @@ namespace Opc.Ua.Bindings
             }
 
 #if NET8_0_OR_GREATER
-            if (context.Features.Get<WebApi.ValidatedWssBearerToken>()?.PublishHeadersAsync is { } publishHeaders)
+            if (context.Features.Get<WebApi.ValidatedWssBearerToken>()?.TryPublishHeadersAsync is { } publishHeaders)
             {
+                bool published;
                 try
                 {
-                    await publishHeaders().ConfigureAwait(false);
+                    published = await publishHeaders(IsCurrent).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
@@ -3383,6 +3390,11 @@ namespace Opc.Ua.Bindings
                         context.Response,
                         "HTTPSLISTENER - could not prepare the OpenAPI upgrade response.",
                         HttpStatusCode.InternalServerError).ConfigureAwait(false);
+                    return;
+                }
+                if (!published)
+                {
+                    await RejectExpiredAsync().ConfigureAwait(false);
                     return;
                 }
             }
