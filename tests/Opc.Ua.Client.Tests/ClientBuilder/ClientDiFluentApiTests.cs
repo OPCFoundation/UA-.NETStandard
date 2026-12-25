@@ -178,6 +178,9 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
             Assert.That(new ManagedSessionOptions().LoadComplexTypes, Is.False);
         }
 
+        /// <summary>
+        /// An eager client rejects a lazy session factory before connection cancellation can hide the conflict.
+        /// </summary>
         [Test]
         public async Task EagerDiLoadingRejectsLazySessionFactoryBeforeConnectingAsync()
         {

@@ -381,6 +381,9 @@ namespace Opc.Ua.Client.Tests.WebApi
             Assert.That(sent, Is.Zero);
         }
 
+        /// <summary>
+        /// A compact JSON range can be forwarded unchanged alongside an edited copy without altering the original.
+        /// </summary>
         [TestCase(null)]
         [TestCase(ComplexTypeDelivery.Materialized)]
         [TestCase(ComplexTypeDelivery.Explicit)]
@@ -441,6 +444,9 @@ namespace Opc.Ua.Client.Tests.WebApi
             Assert.That(original.TryGetAsJson(out _), Is.EqualTo(delivery == ComplexTypeDelivery.Explicit));
         }
 
+        /// <summary>
+        /// A retained JSON value from an incompatible profile prevents dispatch of even the first write batch.
+        /// </summary>
         [TestCase(WebApiEncoding.Compact, WebApiEncoding.Verbose)]
         [TestCase(WebApiEncoding.Verbose, WebApiEncoding.Compact)]
         public async Task ExplicitRelayRejectsDifferentJsonProfilesBeforeFirstBatchAsync(
@@ -508,6 +514,9 @@ namespace Opc.Ua.Client.Tests.WebApi
             Assert.That(header.RequestHandle, Is.Zero);
         }
 
+        /// <summary>
+        /// Cloning onto an unsupported channel fails before a second subscription engine is created.
+        /// </summary>
         [Test]
         public async Task UnsupportedCloneChannelIsRejectedBeforeEngineConstructionAsync()
         {
@@ -524,6 +533,9 @@ namespace Opc.Ua.Client.Tests.WebApi
             unsupported.VerifyNoOtherCalls();
         }
 
+        /// <summary>
+        /// A bare session client can open an instance file once while preserving any request header override.
+        /// </summary>
         [TestCase(false)]
         [TestCase(true)]
         public async Task BareClientOpensInstanceFileWithoutTransportBindingAsync(bool derived)
@@ -559,6 +571,9 @@ namespace Opc.Ua.Client.Tests.WebApi
             Assert.That(client.Connected, Is.True);
         }
 
+        /// <summary>
+        /// A malformed Open result retains its handle but cleanup cannot send Close to a replacement session.
+        /// </summary>
         [TestCase(false)]
         [TestCase(true)]
         public async Task BareClientDoesNotCloseAnUndeliveredHandleOnAReplacementSessionAsync(bool derived)
@@ -595,6 +610,9 @@ namespace Opc.Ua.Client.Tests.WebApi
             Assert.That(client.Connected, Is.True);
         }
 
+        /// <summary>
+        /// The session updates its namespace table in one request despite an unknown response header type.
+        /// </summary>
         [Test]
         public async Task InternalNamespaceReadBypassesHeaderDiscoveryAsync()
         {
@@ -625,6 +643,9 @@ namespace Opc.Ua.Client.Tests.WebApi
             Assert.That(calls, Is.EqualTo(1));
         }
 
+        /// <summary>
+        /// Unlike public calls, engine transfer and handle recovery skip discovery of unknown header types.
+        /// </summary>
         [Test]
         public async Task EngineTransferDoesNotDiscoverResponseHeaderTypesAsync()
         {
@@ -661,6 +682,9 @@ namespace Opc.Ua.Client.Tests.WebApi
                 CancellationToken.None).ConfigureAwait(false), Throws.TypeOf<ComplexTypeDeliveryException>());
         }
 
+        /// <summary>
+        /// Orphan cleanup accepts the deletion result without resolving the unknown header required by a public call.
+        /// </summary>
         [Test]
         public async Task OrphanCleanupDoesNotDiscoverResponseHeaderTypesAsync()
         {
@@ -772,6 +796,9 @@ namespace Opc.Ua.Client.Tests.WebApi
             Assert.That(requests, Is.EqualTo(2));
         }
 
+        /// <summary>
+        /// Reusing the session token cannot authorize a second method batch after the delivery generation changes.
+        /// </summary>
         [TestCase(ComplexTypeDelivery.Explicit)]
         [TestCase(ComplexTypeDelivery.Materialized)]
         public async Task CallBatchStopsWhenGenerationChangesWithSameTokenAsync(ComplexTypeDelivery delivery)
@@ -803,6 +830,9 @@ namespace Opc.Ua.Client.Tests.WebApi
             }
         }
 
+        /// <summary>
+        /// A failed header conversion exposes both successful and failed deletion statuses from the received batches.
+        /// </summary>
         [Test]
         public async Task BatchedDeletionReportsAllReceivedStatusesOnHeaderFailureAsync()
         {
@@ -834,6 +864,9 @@ namespace Opc.Ua.Client.Tests.WebApi
             Assert.That(error.Paths[0], Does.Contain("AdditionalHeader"));
         }
 
+        /// <summary>
+        /// A short history release response attaches BadUnexpectedError to the original delivery failure.
+        /// </summary>
         [Test]
         public async Task TruncatedHistoryCleanupDoesNotReportSuccessAsync()
         {
@@ -868,6 +901,9 @@ namespace Opc.Ua.Client.Tests.WebApi
             Assert.That(error!.CleanupResult!.StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
         }
 
+        /// <summary>
+        /// An incomplete BrowseNext release response counts as failed cleanup, not a successful release.
+        /// </summary>
         [Test]
         public async Task TruncatedBrowseCleanupDoesNotReportSuccessAsync()
         {
@@ -891,6 +927,9 @@ namespace Opc.Ua.Client.Tests.WebApi
             Assert.That(error!.CleanupResult!.StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
         }
 
+        /// <summary>
+        /// A browse header failure releases every batch's continuation points and reports any release failure.
+        /// </summary>
         [TestCase(false, false)]
         [TestCase(true, false)]
         [TestCase(false, true)]
@@ -947,6 +986,9 @@ namespace Opc.Ua.Client.Tests.WebApi
             Assert.That(header.RequestHandle, Is.Zero);
         }
 
+        /// <summary>
+        /// Creates an event notification whose field carries an unregistered JSON body.
+        /// </summary>
         private static NotificationMessage CreateNotificationWithUnknownField()
         {
             var unknown = new ExtensionObject(new ExpandedNodeId(999999u), """{"Payload":42}""");
@@ -960,6 +1002,10 @@ namespace Opc.Ua.Client.Tests.WebApi
             };
         }
 
+        /// <summary>
+        /// Decodes an outgoing Web API request so the test handler can inspect its wire values.
+        /// </summary>
+        /// <typeparam name="T">The service request type expected by the handler.</typeparam>
         private static async Task<T> DecodeRequestAsync<T>(
             HttpRequestMessage request,
             IServiceMessageContext context,
@@ -974,6 +1020,9 @@ namespace Opc.Ua.Client.Tests.WebApi
             return await WebApiBodyCodec.DecodeBodyAsync<T>(stream, context, ct: ct).ConfigureAwait(false);
         }
 
+        /// <summary>
+        /// Wraps a UTF-8 JSON service body in a successful HTTP response.
+        /// </summary>
         private static HttpResponseMessage JsonResponse(string body)
         {
             return new HttpResponseMessage(HttpStatusCode.OK)
@@ -982,6 +1031,9 @@ namespace Opc.Ua.Client.Tests.WebApi
             };
         }
 
+        /// <summary>
+        /// Creates a session on the test channel with the requested delivery mode and subscription engine factory.
+        /// </summary>
         private static Session CreateSession(
             WebApiTransportChannel channel,
             ComplexTypeDelivery? delivery,
@@ -1019,6 +1071,9 @@ namespace Opc.Ua.Client.Tests.WebApi
             };
         }
 
+        /// <summary>
+        /// Opens the Web API channel using the test handler and the selected JSON encoding profile.
+        /// </summary>
         private static async Task<WebApiTransportChannel> OpenChannelAsync(
             HttpMessageHandler handler, WebApiEncoding encoding = WebApiEncoding.Compact)
         {
@@ -1032,15 +1087,27 @@ namespace Opc.Ua.Client.Tests.WebApi
             return channel;
         }
 
+        /// <summary>
+        /// Tracks request header updates to verify that file operations respect session client overrides.
+        /// </summary>
         private sealed class DerivedSessionClient : SessionClient
         {
+            /// <summary>
+            /// Initializes the client with the supplied transport and its telemetry context.
+            /// </summary>
             public DerivedSessionClient(ITransportChannel channel)
                 : base(channel, channel.MessageContext.Telemetry)
             {
             }
 
+            /// <summary>
+            /// Gets the number of requests that passed through the header override.
+            /// </summary>
             public int Headers { get; private set; }
 
+            /// <summary>
+            /// Counts each invocation before applying the standard request header settings.
+            /// </summary>
             protected override void UpdateRequestHeader(IServiceRequest request, bool useDefaults)
             {
                 Headers++;

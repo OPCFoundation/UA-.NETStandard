@@ -63,6 +63,9 @@ namespace Opc.Ua.Client.Tests.FileSystem
             m_file = new FileTypeClient(m_session.Object, new NodeId("bounded-file", 2), telemetry.Object);
         }
 
+        /// <summary>
+        /// An Open response that cannot be delivered still releases its handle through the matching Close method.
+        /// </summary>
         [TestCase(true)]
         [TestCase(false)]
         public async Task OpenFailureClosesUndeliveredHandleWithMatchingMethodAsync(bool instance)
@@ -95,6 +98,9 @@ namespace Opc.Ua.Client.Tests.FileSystem
             Assert.That(failure.CleanupResult!.StatusCode, Is.EqualTo(StatusCodes.Good));
         }
 
+        /// <summary>
+        /// Malformed Open diagnostics trigger cleanup on the original session binding before it is disposed.
+        /// </summary>
         [TestCase(false)]
         [TestCase(true)]
         public async Task OpenAndMalformedResponseCleanupUseTheSameBindingAsync(bool instance)
@@ -124,6 +130,9 @@ namespace Opc.Ua.Client.Tests.FileSystem
             m_session.Verify(s => s.Dispose(), Times.Once);
         }
 
+        /// <summary>
+        /// A channel change prevents an unbound client from closing a handle on the replacement channel.
+        /// </summary>
         [Test]
         public async Task UnboundOpenDoesNotSendCleanupThroughReplacementChannelAsync()
         {
@@ -145,6 +154,9 @@ namespace Opc.Ua.Client.Tests.FileSystem
                 It.IsAny<CancellationToken>()), Times.Once);
         }
 
+        /// <summary>
+        /// After the standard Open is rejected, the client caches the instance method and tolerates extra outputs.
+        /// </summary>
         [Test]
         public async Task OwnedOpenCachesFallbackAndAcceptsAdditionalOutputsAsync()
         {
@@ -175,6 +187,9 @@ namespace Opc.Ua.Client.Tests.FileSystem
                 It.IsAny<CancellationToken>()), Times.Exactly(3));
         }
 
+        /// <summary>
+        /// Cleanup retries the issued handle with the instance method only after the standard Close is rejected.
+        /// </summary>
         [Test]
         public async Task UndeliveredHandleCloseFallsBackOnlyAfterMethodRejectionAsync()
         {
@@ -520,6 +535,9 @@ namespace Opc.Ua.Client.Tests.FileSystem
             AssertCleanupLogged(cleanup);
         }
 
+        /// <summary>
+        /// Upload and download cleanup propagate an uncertain Close delivery error without repeating the call.
+        /// </summary>
         [TestCase(true)]
         [TestCase(false)]
         public async Task UncertainCloseIsNotRepeatedOnLocalDeliveryFailureAsync(bool upload)

@@ -292,32 +292,6 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Shares append-only URI prefixes between captured values. Published slots are never
-        /// overwritten, and a reassignment detaches the buffer before the new mapping is visible.
-        /// </summary>
-        internal ArrayOf<string> CapturePrefix(out long epoch)
-        {
-            lock (m_syncRoot)
-            {
-                epoch = m_storage.MappingEpoch;
-                int count = m_strings.Count;
-                if (m_storage.Prefix.Length < count)
-                {
-                    int capacity = Math.Max(count, Math.Min(ushort.MaxValue, m_storage.Prefix.Length * 2));
-                    m_storage.Prefix = new string[capacity];
-                    m_storage.PrefixLength = 0;
-                }
-                int start = m_storage.PrefixLength;
-                if (start < count)
-                {
-                    m_strings.CopyTo(start, m_storage.Prefix, start, count - start);
-                    m_storage.PrefixLength = count;
-                }
-                return new ArrayOf<string>(new ReadOnlyMemory<string>(m_storage.Prefix, 0, count));
-            }
-        }
-
-        /// <summary>
         /// Returns the number of entries in the table.
         /// </summary>
         public int Count
@@ -342,6 +316,32 @@ namespace Opc.Ua
         public ushort[]? CreateMapping(StringTable source, bool updateTable)
         {
             return CreateMapping(source, updateTable, preserveLocalServerIndex: false);
+        }
+
+        /// <summary>
+        /// Shares append-only URI prefixes between captured values. Published slots are never
+        /// overwritten, and a reassignment detaches the buffer before the new mapping is visible.
+        /// </summary>
+        internal ArrayOf<string> CapturePrefix(out long epoch)
+        {
+            lock (m_syncRoot)
+            {
+                epoch = m_storage.MappingEpoch;
+                int count = m_strings.Count;
+                if (m_storage.Prefix.Length < count)
+                {
+                    int capacity = Math.Max(count, Math.Min(ushort.MaxValue, m_storage.Prefix.Length * 2));
+                    m_storage.Prefix = new string[capacity];
+                    m_storage.PrefixLength = 0;
+                }
+                int start = m_storage.PrefixLength;
+                if (start < count)
+                {
+                    m_strings.CopyTo(start, m_storage.Prefix, start, count - start);
+                    m_storage.PrefixLength = count;
+                }
+                return new ArrayOf<string>(new ReadOnlyMemory<string>(m_storage.Prefix, 0, count));
+            }
         }
 
         /// <summary>

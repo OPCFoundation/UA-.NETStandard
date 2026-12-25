@@ -135,11 +135,6 @@ namespace Opc.Ua.Client
             }
         }
 
-        private void OnComplexTypeModelChanged(object? sender, ModelChangedEventArgs e)
-        {
-            m_session?.InvalidateTypeMetadata();
-        }
-
         /// <summary>
         /// Disables address-space model change tracking. The tracker is
         /// stopped and its dedicated subscription is disposed.
@@ -162,6 +157,11 @@ namespace Opc.Ua.Client
             {
                 await tracker.StopTrackingAsync(ct).ConfigureAwait(false);
             }
+        }
+
+        private void OnComplexTypeModelChanged(object? sender, ModelChangedEventArgs e)
+        {
+            m_session?.InvalidateTypeMetadata();
         }
 
         /// <summary>

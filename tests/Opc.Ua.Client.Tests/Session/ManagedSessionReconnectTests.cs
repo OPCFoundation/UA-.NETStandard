@@ -27,6 +27,9 @@ namespace Opc.Ua.Client.Tests.ManagedSession
     [NonParallelizable]
     public sealed class ManagedSessionReconnectTests
     {
+        /// <summary>
+        /// Recovery delivers an unchanged snapshot even if the client cannot decode the resend response.
+        /// </summary>
         [TestCase(false, false)]
         [TestCase(true, false)]
         [TestCase(true, true)]

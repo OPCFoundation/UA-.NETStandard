@@ -99,18 +99,6 @@ namespace Opc.Ua
         internal bool PreserveCompletedResponse { get; set; }
 
         /// <summary>
-        /// Borrows the same dispatch and validation for one handle owner without changing concurrent callers.
-        /// </summary>
-        internal TransportChannelBinding CaptureForOwnedCall()
-        {
-            ThrowIfInvalid();
-            return new TransportChannelBinding(this, () => IsCurrent, m_send)
-            {
-                PreserveCompletedResponse = true
-            };
-        }
-
-        /// <summary>
         /// Gets whether all captured owners remain current, latching invalidation permanently.
         /// </summary>
         internal bool IsCurrent
@@ -175,6 +163,18 @@ namespace Opc.Ua
         public void Dispose()
         {
             Interlocked.Exchange(ref m_invalidated, 1);
+        }
+
+        /// <summary>
+        /// Borrows the same dispatch and validation for one handle owner without changing concurrent callers.
+        /// </summary>
+        internal TransportChannelBinding CaptureForOwnedCall()
+        {
+            ThrowIfInvalid();
+            return new TransportChannelBinding(this, () => IsCurrent, m_send)
+            {
+                PreserveCompletedResponse = true
+            };
         }
 
         /// <summary>

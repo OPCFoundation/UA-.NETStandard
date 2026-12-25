@@ -45,6 +45,24 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
+        /// Takes ownership of a point until BrowseNext succeeds. After a received response the
+        /// delivery adapter already owns any revised point, even if the server reused the token.
+        /// </summary>
+        internal static async ValueTask<(ResponseHeader, ByteString, ArrayOf<ReferenceDescription>)>
+            AdvanceBrowseAsync(this ISessionClient session, ByteString point, ILogger logger, CancellationToken ct)
+        {
+            try
+            {
+                return await session.BrowseNextAsync(null, false, point, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not ComplexTypeDeliveryException { AnsweredBrowsePoints: > 0 })
+            {
+                await session.ReleaseContinuationPointAsync(point, logger).ConfigureAwait(false);
+                throw;
+            }
+        }
+
+        /// <summary>
         /// Owns continuation points for one lazy enumeration.
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
@@ -93,24 +111,6 @@ namespace Opc.Ua.Client
             finally
             {
                 await session.ReleaseContinuationPointAsync(continuation, logger).ConfigureAwait(false);
-            }
-        }
-
-        /// <summary>
-        /// Takes ownership of a point until BrowseNext succeeds. After a received response the
-        /// delivery adapter already owns any revised point, even if the server reused the token.
-        /// </summary>
-        internal static async ValueTask<(ResponseHeader, ByteString, ArrayOf<ReferenceDescription>)>
-            AdvanceBrowseAsync(this ISessionClient session, ByteString point, ILogger logger, CancellationToken ct)
-        {
-            try
-            {
-                return await session.BrowseNextAsync(null, false, point, ct).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not ComplexTypeDeliveryException { AnsweredBrowsePoints: > 0 })
-            {
-                await session.ReleaseContinuationPointAsync(point, logger).ConfigureAwait(false);
-                throw;
             }
         }
     }

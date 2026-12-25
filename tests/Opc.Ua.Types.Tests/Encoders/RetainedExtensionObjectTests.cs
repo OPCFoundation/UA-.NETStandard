@@ -20,6 +20,9 @@ namespace Opc.Ua.Types.Tests.Encoders
     [Parallelizable(ParallelScope.All)]
     public sealed class RetainedExtensionObjectTests
     {
+        /// <summary>
+        /// Capture keeps the same bytes regardless of codec registration, and each decode yields a fresh copy.
+        /// </summary>
         [TestCase(EncodingType.Binary)]
         [TestCase(EncodingType.Json)]
         [TestCase(EncodingType.Xml)]
@@ -73,6 +76,9 @@ namespace Opc.Ua.Types.Tests.Encoders
                 () => Encode(encoding, eager, e => e.WriteExtensionObject("F", known)));
         }
 
+        /// <summary>
+        /// Variant-only capture covers scalar, array and matrix elements while ordinary typed fields decode eagerly.
+        /// </summary>
         [TestCase(EncodingType.Binary)]
         [TestCase(EncodingType.Json)]
         [TestCase(EncodingType.Xml)]
@@ -107,6 +113,9 @@ namespace Opc.Ua.Types.Tests.Encoders
             Assert.That(matrix.ToArrayOf()[1].CapturePolicy, Is.SameAs(selected));
         }
 
+        /// <summary>
+        /// Re-encoding a resolved instance uses its edits while forwarding the original retains the source value.
+        /// </summary>
         [Test]
         public void ExplicitConversionUsesTheEditedInstance(
             [Values] EncodingType source,
@@ -135,6 +144,9 @@ namespace Opc.Ua.Types.Tests.Encoders
             Assert.That(unchanged!.Name, Is.EqualTo("retained"));
         }
 
+        /// <summary>
+        /// A typed field with no registered codec fails decoding instead of silently yielding a default value.
+        /// </summary>
         [TestCase(EncodingType.Binary)]
         [TestCase(EncodingType.Json)]
         [TestCase(EncodingType.Xml)]
@@ -152,6 +164,9 @@ namespace Opc.Ua.Types.Tests.Encoders
             Assert.That(failure!.StatusCode, Is.EqualTo(StatusCodes.BadDecodingError));
         }
 
+        /// <summary>
+        /// JSON preserves the data type ID and embedded binary or XML encoding and rejects opaque binary forwarding.
+        /// </summary>
         [TestCase(EncodingType.Binary)]
         [TestCase(EncodingType.Xml)]
         public void JsonWrappedOpaqueBodyKeepsDataTypeId(EncodingType format)
@@ -175,6 +190,9 @@ namespace Opc.Ua.Types.Tests.Encoders
                 () => Encode(EncodingType.Binary, context, e => e.WriteExtensionObject("F", body)));
         }
 
+        /// <summary>
+        /// Deferred JSON decoding uses the captured case-matching rules even after the caller changes its options.
+        /// </summary>
         [Test]
         public void JsonCaptureKeepsTheOriginalDecoderOptions()
         {
@@ -192,6 +210,9 @@ namespace Opc.Ua.Types.Tests.Encoders
             Assert.That(((Argument)value!).Name, Is.EqualTo("captured"));
         }
 
+        /// <summary>
+        /// A binary or XML body decodes with its own codec and retains the enclosing format when forwarded.
+        /// </summary>
         [TestCase(EncodingType.Binary)]
         [TestCase(EncodingType.Xml)]
         [TestCase(EncodingType.Xml, true)]
@@ -215,6 +236,9 @@ namespace Opc.Ua.Types.Tests.Encoders
             Assert.That(Read(envelope, context, forwarded, parser), Is.EqualTo(captured));
         }
 
+        /// <summary>
+        /// An XML body can resolve by data type ID without an XML encoding ID.
+        /// </summary>
         [Test]
         public void NativeXmlAlsoAcceptsADataTypeIdentifier()
         {
@@ -229,6 +253,9 @@ namespace Opc.Ua.Types.Tests.Encoders
             Assert.That(argument.IsEqual(result), Is.True);
         }
 
+        /// <summary>
+        /// Capture distinguishes a null extension object from a bodyless value that carries a type ID.
+        /// </summary>
         [TestCase(EncodingType.Binary)]
         [TestCase(EncodingType.Json)]
         [TestCase(EncodingType.Xml)]
@@ -284,6 +311,9 @@ namespace Opc.Ua.Types.Tests.Encoders
             Assert.That(instance.IsEqual(value), Is.True);
         }
 
+        /// <summary>
+        /// Typed matrix replay preserves dimensions and null elements but rejects an incompatible element type.
+        /// </summary>
         [TestCase(EncodingType.Binary)]
         [TestCase(EncodingType.Json)]
         public void RetainedTypedMatrixDecodesKnownElementsOrRejectsMismatch(EncodingType encoding)
@@ -313,6 +343,9 @@ namespace Opc.Ua.Types.Tests.Encoders
                     .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadDecodingError));
         }
 
+        /// <summary>
+        /// Decoding inline matrix elements consumes the enclosing capture budget rather than starting a new one.
+        /// </summary>
         [Test]
         public void InlineTypedMatrixUsesTheEnclosingBodyBudget()
         {
@@ -339,6 +372,9 @@ namespace Opc.Ua.Types.Tests.Encoders
                     .EqualTo(StatusCodes.BadEncodingLimitsExceeded));
         }
 
+        /// <summary>
+        /// Inline decoding rejects a codec that captures a nested body without exposing it to traversal.
+        /// </summary>
         [Test]
         public void InlineUnvisitableCodecCannotHideItsOwnNestedCapture()
         {
@@ -355,6 +391,9 @@ namespace Opc.Ua.Types.Tests.Encoders
                     .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported));
         }
 
+        /// <summary>
+        /// A parent without traversal support cannot conceal an unresolved child and remains available as raw JSON.
+        /// </summary>
         [Test]
         public void UnvisitableParentCannotHideANestedCapture()
         {
@@ -370,6 +409,9 @@ namespace Opc.Ua.Types.Tests.Encoders
             Assert.That(parent.TryGetAsJson(out _), Is.True);
         }
 
+        /// <summary>
+        /// Deferred decoding maps nested indexes using the original table and rejects forwarding without translation.
+        /// </summary>
         [Test]
         public void NestedIndexesUseTheOriginalMappingAndPreventOpaqueRebasing()
         {
@@ -395,6 +437,9 @@ namespace Opc.Ua.Types.Tests.Encoders
                 () => Encode(EncodingType.Binary, context, e => e.WriteExtensionObject("F", retained)));
         }
 
+        /// <summary>
+        /// A captured slice owns its bytes and cannot be decoded or forwarded with a different type ID.
+        /// </summary>
         [Test]
         public void BoundSliceOwnsBytesAndCannotBeRelabeled()
         {
@@ -418,6 +463,9 @@ namespace Opc.Ua.Types.Tests.Encoders
                 () => Encode(EncodingType.Binary, context, e => e.WriteExtensionObject("F", changed)));
         }
 
+        /// <summary>
+        /// Deferred binary decoding enforces the original string limit and rejects bytes beyond the decoded body.
+        /// </summary>
         [Test]
         public void LateBinaryDecodeHonoursOriginalLimitsAndBodyExtent()
         {
@@ -439,6 +487,9 @@ namespace Opc.Ua.Types.Tests.Encoders
             Assert.That(trailing.WithCapturePolicy(new Policy()).TryDecodeRetained(context, out _), Is.False);
         }
 
+        /// <summary>
+        /// Concurrent decodes return independent objects while charging the shared response budget only once.
+        /// </summary>
         [Test]
         public async Task BinaryReplayDoesNotChargeTheResponseForTheSameBodyTwiceAsync()
         {
@@ -470,6 +521,9 @@ namespace Opc.Ua.Types.Tests.Encoders
             }
         }
 
+        /// <summary>
+        /// Rewinding a notification preserves its capture policy and releasing it leaves retained event fields usable.
+        /// </summary>
         [Test]
         public void DeferredNotificationRetainsItsOriginAfterRewindAndRelease()
         {
@@ -498,16 +552,25 @@ namespace Opc.Ua.Types.Tests.Encoders
             Assert.That(CreateArgument().IsEqual(decoded), Is.True);
         }
 
+        /// <summary>
+        /// Creates a fresh message context with the standard codecs for the current test.
+        /// </summary>
         private static ServiceMessageContext CreateContext()
         {
             return ServiceMessageContext.Create(NUnitTelemetryContext.Create());
         }
 
+        /// <summary>
+        /// Creates the scalar Double argument used to compare captured, edited and forwarded values.
+        /// </summary>
         private static Argument CreateArgument()
         {
             return new Argument { Name = "retained", DataType = DataTypeIds.Double, ValueRank = ValueRanks.Scalar };
         }
 
+        /// <summary>
+        /// Encodes the supplied fields as binary bytes or UTF-8 JSON or XML using the test context.
+        /// </summary>
         private static byte[] Encode(EncodingType encoding, ServiceMessageContext context, Action<IEncoder> write)
         {
             if (encoding == EncodingType.Binary)
@@ -525,6 +588,9 @@ namespace Opc.Ua.Types.Tests.Encoders
             return Encoding.UTF8.GetBytes(encoder.CloseAndReturnText()!);
         }
 
+        /// <summary>
+        /// Reads the test extension object from its named field and disposes the enclosing decoder.
+        /// </summary>
         private static ExtensionObject Read(
             EncodingType encoding,
             ServiceMessageContext context,
@@ -535,6 +601,9 @@ namespace Opc.Ua.Types.Tests.Encoders
             return decoder.ReadExtensionObject("F");
         }
 
+        /// <summary>
+        /// Opens the selected decoder and positions either XML reader inside the document root.
+        /// </summary>
         private static IDecoder Open(EncodingType encoding, ServiceMessageContext context, byte[] wire, bool parser)
         {
             if (encoding == EncodingType.Binary)
@@ -559,16 +628,43 @@ namespace Opc.Ua.Types.Tests.Encoders
             return stream;
         }
 
+        /// <summary>
+        /// Selects bodies for capture and records or rejects attempts to forward them.
+        /// </summary>
         private sealed class Policy : IExtensionObjectCapturePolicy
         {
+            /// <summary>
+            /// Gets a value indicating whether capture is restricted to extension objects inside Variants.
+            /// </summary>
             public bool VariantsOnly { get; init; }
+            /// <summary>
+            /// Gets the policy to attach to matching bodies instead of this selector.
+            /// </summary>
             public Policy? Selected { get; init; }
+            /// <summary>
+            /// Gets or sets whether forwarding must fail with an encoding error.
+            /// </summary>
             public bool RejectWrites { get; set; }
+            /// <summary>
+            /// Gets the number of forwarding attempts accepted by the policy.
+            /// </summary>
             public int Writes { get; private set; }
+            /// <summary>
+            /// Gets the field name supplied on the most recent capture decision.
+            /// </summary>
             public string? LastField { get; private set; }
+            /// <summary>
+            /// Gets the type identifier from the last accepted forwarding attempt.
+            /// </summary>
             public ExpandedNodeId WrittenId { get; private set; }
+            /// <summary>
+            /// Gets the body encoding from the last accepted forwarding attempt.
+            /// </summary>
             public ExtensionObjectEncoding WrittenEncoding { get; private set; }
 
+            /// <summary>
+            /// Records the field and selects a capture policy when the Variant restriction permits it.
+            /// </summary>
             public bool TrySelect(
                 IServiceMessageContext context,
                 ExpandedNodeId typeId,
@@ -586,6 +682,9 @@ namespace Opc.Ua.Types.Tests.Encoders
                 return true;
             }
 
+            /// <summary>
+            /// Rejects disallowed forwarding or records the accepted body's type identifier and encoding.
+            /// </summary>
             public void ValidateForwarding(
                 ExpandedNodeId typeId,
                 ExtensionObjectEncoding bodyEncoding,

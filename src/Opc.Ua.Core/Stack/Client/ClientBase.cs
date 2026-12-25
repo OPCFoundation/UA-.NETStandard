@@ -36,20 +36,6 @@ namespace Opc.Ua
             InitializeChannel(channel);
         }
 
-        /// <summary>
-        /// Per-client dispatch, defaulting to a direct send on the current transport.
-        /// </summary>
-        internal Func<ITransportChannel, IServiceRequest, CancellationToken, ValueTask<IServiceResponse>>
-            ServiceDispatch { get; set; } = static (channel, request, ct) => channel.SendRequestAsync(request, ct);
-
-        /// <summary>
-        /// Sends one generated service request through this client's dispatch policy.
-        /// </summary>
-        protected ValueTask<IServiceResponse> SendServiceRequestAsync(IServiceRequest request, CancellationToken ct)
-        {
-            return ServiceDispatch(TransportChannel, request, ct);
-        }
-
         /// <inheritdoc/>
         public ClientTraceFlags ActivityTraceFlags { get; set; }
 
@@ -184,6 +170,12 @@ namespace Opc.Ua
 
         /// <inheritdoc/>
         public int DefaultTimeoutHint { get; set; }
+
+        /// <summary>
+        /// Per-client dispatch, defaulting to a direct send on the current transport.
+        /// </summary>
+        internal Func<ITransportChannel, IServiceRequest, CancellationToken, ValueTask<IServiceResponse>>
+            ServiceDispatch { get; set; } = static (channel, request, ct) => channel.SendRequestAsync(request, ct);
 
         /// <inheritdoc/>
         /// <param name="ct">The cancellation token supplied by the caller.</param>
@@ -787,6 +779,14 @@ namespace Opc.Ua
             }
 
             return ServiceResult.Good;
+        }
+
+        /// <summary>
+        /// Sends one generated service request through this client's dispatch policy.
+        /// </summary>
+        protected ValueTask<IServiceResponse> SendServiceRequestAsync(IServiceRequest request, CancellationToken ct)
+        {
+            return ServiceDispatch(TransportChannel, request, ct);
         }
 
         /// <summary>

@@ -702,40 +702,6 @@ namespace Opc.Ua.Client.ComplexTypes
             return dictionaryToLoad;
         }
 
-        private static ServiceResultException DictionaryLimitExceeded()
-        {
-            return new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,
-                "The legacy data type dictionaries exceed the type discovery limit.");
-        }
-
-        private async Task<IDictionary<NodeId, byte[]>> ReadBoundedDictionariesAsync(
-            ArrayOf<NodeId> ids, int remaining, CancellationToken ct)
-        {
-            // Imports need the complete set of schemas. Stop at the first excess declaration
-            // before retaining another schema or constructing the schema object graph.
-            var schemas = new Dictionary<NodeId, byte[]>();
-            for (int i = 0; i < ids.Count; i++)
-            {
-                ct.ThrowIfCancellationRequested();
-                byte[] bytes = await ReadDictionaryAsync(ids[i], ct).ConfigureAwait(false);
-                int length = Array.IndexOf<byte>(bytes, 0);
-                using var stream = new MemoryStream(bytes, 0, length < 0 ? bytes.Length : length, writable: false);
-                using var reader = XmlReader.Create(stream, CoreUtils.DefaultXmlReaderSettings());
-                while (reader.Read())
-                {
-                    ct.ThrowIfCancellationRequested();
-                    if (reader.NodeType == XmlNodeType.Element && reader.Depth == 1 &&
-                        reader.LocalName is "StructuredType" or "EnumeratedType" or "OpaqueType" &&
-                        --remaining < 0)
-                    {
-                        throw DictionaryLimitExceeded();
-                    }
-                }
-                schemas.Add(ids[i], bytes);
-            }
-            return schemas;
-        }
-
         /// <summary>
         /// Reads the contents of a data dictionary directly from the server.
         /// </summary>
@@ -884,6 +850,40 @@ namespace Opc.Ua.Client.ComplexTypes
                 }
                 return result;
             }
+        }
+
+        private static ServiceResultException DictionaryLimitExceeded()
+        {
+            return new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,
+                "The legacy data type dictionaries exceed the type discovery limit.");
+        }
+
+        private async Task<IDictionary<NodeId, byte[]>> ReadBoundedDictionariesAsync(
+            ArrayOf<NodeId> ids, int remaining, CancellationToken ct)
+        {
+            // Imports need the complete set of schemas. Stop at the first excess declaration
+            // before retaining another schema or constructing the schema object graph.
+            var schemas = new Dictionary<NodeId, byte[]>();
+            for (int i = 0; i < ids.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                byte[] bytes = await ReadDictionaryAsync(ids[i], ct).ConfigureAwait(false);
+                int length = Array.IndexOf<byte>(bytes, 0);
+                using var stream = new MemoryStream(bytes, 0, length < 0 ? bytes.Length : length, writable: false);
+                using var reader = XmlReader.Create(stream, CoreUtils.DefaultXmlReaderSettings());
+                while (reader.Read())
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (reader.NodeType == XmlNodeType.Element && reader.Depth == 1 &&
+                        reader.LocalName is "StructuredType" or "EnumeratedType" or "OpaqueType" &&
+                        --remaining < 0)
+                    {
+                        throw DictionaryLimitExceeded();
+                    }
+                }
+                schemas.Add(ids[i], bytes);
+            }
+            return schemas;
         }
 
         /// <summary>

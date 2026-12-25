@@ -49,6 +49,9 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
                 Throws.TypeOf<ServiceResultException>()).ConfigureAwait(false);
         }
 
+        /// <summary>
+        /// An appended dependency namespace becomes visible during discovery without invalidating the borrowed context.
+        /// </summary>
         [Test]
         public async Task MetadataBorrowSurvivesAnAppendDuringDiscoveryAsync()
         {
@@ -350,8 +353,14 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             model.Owner.Channel.Verify(c => c.CloseAsync(It.IsAny<CancellationToken>()), Times.Never);
         }
 
+        /// <summary>
+        /// Models two structures with a shared dependency and exposes discovery timing and traffic to the tests.
+        /// </summary>
         private sealed class Model : IAsyncDisposable
         {
+            /// <summary>
+            /// Configures the mock namespace, optional application codec and discovery gate for the cache.
+            /// </summary>
             public Model(LazyComplexTypeOptions options, bool pause = false, bool pinAlias = false)
             {
                 Owner.SetConnected();
@@ -396,22 +405,64 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
                 }, Clock);
             }
 
+            /// <summary>
+            /// Gets the connected session that owns the namespace table and serves discovery requests.
+            /// </summary>
             public SessionMock Owner { get; } = SessionMock.Create();
+            /// <summary>
+            /// Gets the clock used to advance expiry and discovery deadlines deterministically.
+            /// </summary>
             public FakeTimeProvider Clock { get; } = new();
+            /// <summary>
+            /// Gets the cache backed by the model's discovery requests.
+            /// </summary>
             public LazyTypeCache Cache { get; }
+            /// <summary>
+            /// Gets or sets the coordinator associated with borrowed metadata requests.
+            /// </summary>
             public ComplexTypeCoordinator? MetadataOwner { get; set; }
+            /// <summary>
+            /// Gets or sets a separate namespace index for the shared dependency and its encoding aliases.
+            /// </summary>
             public ushort? DependencyNamespace { get; set; }
+            /// <summary>
+            /// Gets the most recent request context borrowed for discovery.
+            /// </summary>
             public SessionRequestContext? Borrowed { get; private set; }
+            /// <summary>
+            /// Gets the variables whose DataType attributes were requested, in request order.
+            /// </summary>
             public List<NodeId> VariableReads { get; } = [];
+            /// <summary>
+            /// Gets the number of batched requests for variable data types.
+            /// </summary>
             public int ReadBatches { get; private set; }
+            /// <summary>
+            /// Gets the number of Value attribute reads, which metadata prefetch must avoid.
+            /// </summary>
             public int ValueReads { get; private set; }
+            /// <summary>
+            /// Gets the number of inverse HasEncoding lookups used to find data type owners.
+            /// </summary>
             public int InverseBrowses { get; private set; }
+            /// <summary>
+            /// Gets the number of type builders created for discovery.
+            /// </summary>
             public int Builds { get; private set; }
+            /// <summary>
+            /// Signals that discovery has borrowed a request context and reached the test gate.
+            /// </summary>
             public TaskCompletionSource<bool> Started { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+            /// <summary>
+            /// Allows a paused discovery operation to use its borrowed context.
+            /// </summary>
             public TaskCompletionSource<bool> Release { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+            /// <summary>
+            /// Unblocks discovery before disposing the cache and its owning session.
+            /// </summary>
             public async ValueTask DisposeAsync()
             {
                 Release.TrySetResult(true);
@@ -419,21 +470,36 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
                 await Owner.DisposeAsync().ConfigureAwait(false);
             }
 
+            /// <summary>
+            /// Creates an identifier in the model namespace or the selected dependency namespace.
+            /// </summary>
             public NodeId Id(uint number) => new(number,
                 number is 3 or 103 or 203 ? DependencyNamespace ?? m_ns : m_ns);
 
+            /// <summary>
+            /// Expands a model identifier against the session's current namespace table.
+            /// </summary>
             public ExpandedNodeId Expand(uint number) => NodeId.ToExpandedNodeId(Id(number), Owner.NamespaceUris);
 
+            /// <summary>
+            /// Requests a type or encoding alias and returns the resulting decoder context.
+            /// </summary>
             public ValueTask<IServiceMessageContext> LoadAsync(uint id, EncodingType encoding = EncodingType.Json)
             {
                 return Cache.EnsureAsync([Id(id)], encoding, CancellationToken.None);
             }
 
+            /// <summary>
+            /// Returns the current decoder context without asking the cache to load another type.
+            /// </summary>
             public ValueTask<IServiceMessageContext> SnapshotAsync()
             {
                 return Cache.EnsureAsync([], EncodingType.Json, CancellationToken.None);
             }
 
+            /// <summary>
+            /// Borrows a metadata context and waits for the test to release discovery.
+            /// </summary>
             private async ValueTask<SessionRequestContext> CaptureAsync(CancellationToken ct)
             {
                 ct.ThrowIfCancellationRequested();
@@ -443,6 +509,9 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
                 return Borrowed;
             }
 
+            /// <summary>
+            /// Returns simulated type, encoding and inverse owner references while counting owner lookups.
+            /// </summary>
             private BrowseResult Browse(BrowseDescription request)
             {
                 request.NodeId.TryGetValue(out uint number);
@@ -481,6 +550,9 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
                 };
             }
 
+            /// <summary>
+            /// Creates a forward HasEncoding reference for a named wire encoding.
+            /// </summary>
             private ReferenceDescription Encoding(uint id, string name)
             {
                 return new ReferenceDescription
@@ -493,6 +565,9 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
                 };
             }
 
+            /// <summary>
+            /// Supplies mock variable and structure metadata, including the dependency shared by the two root types.
+            /// </summary>
             private DataValue Read(ReadValueId item)
             {
                 item.NodeId.TryGetValue(out uint number);
@@ -531,9 +606,15 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
                 };
             }
 
+            /// <summary>
+            /// Default namespace index for the model's types, encodings and variables.
+            /// </summary>
             private readonly ushort m_ns;
         }
 
+        /// <summary>
+        /// Baseline cache settings for materialized delivery.
+        /// </summary>
         private static readonly LazyComplexTypeOptions s_options = new()
         {
             Delivery = ComplexTypeDelivery.Materialized

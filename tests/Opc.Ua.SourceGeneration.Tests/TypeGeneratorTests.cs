@@ -788,6 +788,9 @@ namespace TestApp.Incremental
                 $"Final incremental compilation produced {errors} errors");
         }
 
+        /// <summary>
+        /// A generated visitor processes inherited fields before declared fields across namespace boundaries.
+        /// </summary>
         [Test]
         public void DerivedVisitorIncludesFieldsFromAnotherNamespace()
         {
@@ -852,6 +855,9 @@ namespace TestApp.Incremental
             }
         }
 
+        /// <summary>
+        /// Emits a test assembly in memory and reports compiler diagnostics if generation fails.
+        /// </summary>
         private static byte[] Emit(Compilation compilation)
         {
             using var stream = new MemoryStream();
@@ -861,6 +867,9 @@ namespace TestApp.Incremental
             return stream.ToArray();
         }
 
+        /// <summary>
+        /// Checks that traversal visits the accessible parent field first and always updates the child's field.
+        /// </summary>
         private static void AssertVisitedFields(byte[] image, bool visitParent)
         {
             Type type = Assembly.Load(image).GetType("ChildModel.Child", throwOnError: true)!;
@@ -880,17 +889,38 @@ namespace TestApp.Incremental
                 Is.EqualTo(Variant.From(visitParent ? 2 : 1)));
         }
 
+        /// <summary>
+        /// Numbers Variant fields in visit order to expose missed or repeated visits across inheritance boundaries.
+        /// </summary>
         private sealed class FieldNumberVisitor : IEncodeableVisitor
         {
+            /// <summary>
+            /// Replaces a Variant with its one-based position in the traversal.
+            /// </summary>
             public Variant VisitVariant(string fieldName, Variant value) => Variant.From(++m_count);
+            /// <summary>
+            /// Rejects unexpected DataValue fields in the Variant-only inheritance model.
+            /// </summary>
             public DataValue VisitDataValue(string fieldName, in DataValue value) => throw new NotSupportedException();
+            /// <summary>
+            /// Rejects unexpected extension objects in the Variant-only inheritance model.
+            /// </summary>
             public ExtensionObject VisitExtensionObject(string fieldName, ExtensionObject value) =>
                 throw new NotSupportedException();
+            /// <summary>
+            /// Rejects unexpected nested structures in the Variant-only inheritance model.
+            /// </summary>
             public void VisitEncodeable(string fieldName, IEncodeable value) => throw new NotSupportedException();
 
+            /// <summary>
+            /// Number of Variant fields visited so far.
+            /// </summary>
             private int m_count;
         }
 
+        /// <summary>
+        /// Source-defined parent with an init-only field and optional legacy traversal overloads.
+        /// </summary>
         private const string kVisitorParent = """
             namespace ParentModel
             {
@@ -908,6 +938,9 @@ namespace TestApp.Incremental
             }
             """;
 
+        /// <summary>
+        /// Source-defined child in a separate namespace that adds a writable Variant field.
+        /// </summary>
         private const string kVisitorChild = """
             namespace ChildModel
             {
@@ -921,6 +954,9 @@ namespace TestApp.Incremental
             }
             """;
 
+        /// <summary>
+        /// Model design used to generate the referenced parent instead of supplying it as C# source.
+        /// </summary>
         private const string kVisitorModel = """
             <?xml version="1.0" encoding="utf-8" ?>
             <opc:ModelDesign xmlns:opc="http://opcfoundation.org/UA/ModelDesign.xsd"

@@ -82,6 +82,9 @@ namespace Opc.Ua.Schema.Tests
             });
         }
 
+        /// <summary>
+        /// Loading a structure discovers its enumeration and binary alias without scanning dictionaries or subtypes.
+        /// </summary>
         [Test]
         public async Task ExactLoadClassifiesColdEnumBeforeItsParentAsync()
         {
@@ -101,6 +104,9 @@ namespace Opc.Ua.Schema.Tests
             Assert.That(resolver.StructureDiscoveryCount, Is.Zero);
         }
 
+        /// <summary>
+        /// Exact discovery follows inline dependencies but leaves subtype envelopes opaque and source metadata intact.
+        /// </summary>
         [Test]
         public async Task ExactLoadBuildsInlineDependenciesButNotSubtypeEnvelopesAsync()
         {
@@ -150,6 +156,9 @@ namespace Opc.Ua.Schema.Tests
             Assert.That(system.GetDefinedTypes(), Has.Count.EqualTo(3));
         }
 
+        /// <summary>
+        /// Cold dependencies count toward the load limit, while a cached enumeration keeps its field identifier.
+        /// </summary>
         [Test]
         public async Task ExactLoadBoundsColdDependenciesAndRetainsWarmFieldIdsAsync()
         {
@@ -173,6 +182,9 @@ namespace Opc.Ua.Schema.Tests
             Assert.That(structure.Fields[1].DataType, Is.EqualTo(TestIds.EnumNodeId));
         }
 
+        /// <summary>
+        /// Missing or cyclic definitions fail the batch without registering even the valid enumeration.
+        /// </summary>
         [TestCase(false)]
         [TestCase(true)]
         public async Task ExactLoadDoesNotCommitMissingOrCyclicDefinitionsAsync(bool cycle)
@@ -198,6 +210,9 @@ namespace Opc.Ua.Schema.Tests
             Assert.That(resolver.DictionaryLoadCount, Is.Zero);
         }
 
+        /// <summary>
+        /// A modern parent can be built after its missing child is resolved from a single legacy dictionary load.
+        /// </summary>
         [Test]
         public async Task DemandLoadRetriesModernParentAfterDictionaryDependencyAsync()
         {
@@ -223,6 +238,9 @@ namespace Opc.Ua.Schema.Tests
             Assert.That(system.GetDataTypeDefinitionsForDataType(parent).Keys, Is.EquivalentTo([parent, child]));
         }
 
+        /// <summary>
+        /// A dictionary that exceeds the type limit fails before any requested structure is registered.
+        /// </summary>
         [Test]
         public async Task DemandDictionaryLimitRejectsBeforePublishingAsync()
         {
@@ -246,6 +264,9 @@ namespace Opc.Ua.Schema.Tests
             Assert.That(resolver.Factory.ContainsEncodeableType(TestIds.StructureType), Is.False);
         }
 
+        /// <summary>
+        /// Invalid root identifiers fail with BadNodeIdInvalid and cancellation stops discovery before it starts.
+        /// </summary>
         [Test]
         public async Task ExactLoadRejectsInvalidIdentifiersBeforeDiscoveryAsync()
         {
@@ -272,6 +293,9 @@ namespace Opc.Ua.Schema.Tests
                 Throws.InstanceOf<OperationCanceledException>());
         }
 
+        /// <summary>
+        /// Invalidation during a load rejects the entire batch without registering the discovered types.
+        /// </summary>
         [Test]
         public async Task ExactLoadDiscardsInvalidatedBatchAsync()
         {
@@ -1195,6 +1219,9 @@ namespace Opc.Ua.Schema.Tests
             Assert.That(xmlDictionary.GetSchema(NodeId.Null), Does.Contain("c20000"));
         }
 
+        /// <summary>
+        /// Creates a resolver with concrete structure, enumeration and option set nodes for targeted discovery.
+        /// </summary>
         private static TestComplexTypeResolver CreateExactResolver()
         {
             var resolver = new TestComplexTypeResolver();

@@ -191,6 +191,9 @@ namespace Opc.Ua.AI.Tests
             Assert.That(fallback, Is.Null);
         }
 
+        /// <summary>
+        /// The generated proxy reports an incompatible usage output with the original result and calls Invoke once.
+        /// </summary>
         [Test]
         public async Task GeneratedInvokePreservesCompletedResponseWhenUsageCannotBeProjectedAsync()
         {
@@ -264,6 +267,9 @@ namespace Opc.Ua.AI.Tests
                 });
         }
 
+        /// <summary>
+        /// After resolving the method ID, a usage conversion error exposes the completed call without replaying it.
+        /// </summary>
         [Test]
         public async Task ResolvedInvokeRetainsIncompatibleUsageAndDoesNotReplayAsync()
         {

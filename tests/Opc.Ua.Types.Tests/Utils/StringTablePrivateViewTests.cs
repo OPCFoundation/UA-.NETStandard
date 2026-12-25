@@ -15,6 +15,9 @@ namespace Opc.Ua.Types.Tests.Utils
     [Parallelizable]
     public sealed class StringTablePrivateViewTests
     {
+        /// <summary>
+        /// Appends share the existing prefix, while reassignment changes the version and preserves earlier snapshots.
+        /// </summary>
         [Test]
         public void CapturePrefixesShareStorageUntilReassignment()
         {

@@ -183,6 +183,9 @@ namespace Opc.Ua.Client.Tests.AliasNames
             Assert.That(harness.CallRequests[0].InputArguments.Count, Is.EqualTo(2));
         }
 
+        /// <summary>
+        /// A local delivery error retains the successful alias result and does not trigger another AddAliases call.
+        /// </summary>
         [Test]
         public async Task AddAliasesPreservesCompletedResultOnLocalFailureAsync()
         {

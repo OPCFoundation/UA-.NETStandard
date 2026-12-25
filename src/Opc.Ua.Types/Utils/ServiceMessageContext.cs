@@ -23,6 +23,17 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Create a copy of the provided context
+        /// </summary>
+        /// <param name="context"></param>
+        /// <param name="telemetry">The telemetry context to use to create
+        /// obvservability instruments</param>
+        public ServiceMessageContext(IServiceMessageContext context, ITelemetryContext telemetry)
+            : this(context, telemetry, shareMappings: false)
+        {
+        }
+
+        /// <summary>
         /// Creates a per-message context over existing mappings without first allocating empty tables.
         /// </summary>
         internal ServiceMessageContext(ITelemetryContext telemetry, IEncodeableFactory factory,
@@ -37,17 +48,6 @@ namespace Opc.Ua
             MaxMessageSize = DefaultEncodingLimits.MaxMessageSize;
             MaxEncodingNestingLevels = DefaultEncodingLimits.MaxEncodingNestingLevels;
             MaxDecoderRecoveries = DefaultEncodingLimits.MaxDecoderRecoveries;
-        }
-
-        /// <summary>
-        /// Create a copy of the provided context
-        /// </summary>
-        /// <param name="context"></param>
-        /// <param name="telemetry">The telemetry context to use to create
-        /// obvservability instruments</param>
-        public ServiceMessageContext(IServiceMessageContext context, ITelemetryContext telemetry)
-            : this(context, telemetry, shareMappings: false)
-        {
         }
 
         /// <summary>
@@ -121,31 +121,6 @@ namespace Opc.Ua
         /// </summary>
         public bool RecycleNotificationBodies { get; set; }
 
-        /// <summary>
-        /// The policy for application bodies of this message, never a session or an ambient default.
-        /// </summary>
-        internal IExtensionObjectCapturePolicy? ExtensionObjectCapturePolicy { get; set; }
-
-        /// <summary>
-        /// Gets the negotiated JSON wire shape for channels supporting multiple profiles.
-        /// </summary>
-        internal JsonEncoderOptions? JsonEncodingProfile { get; init; }
-
-        /// <summary>
-        /// Whether typed-only fields are being read as part of an explicit conversion.
-        /// </summary>
-        internal bool IsRetainedDecode { get; init; }
-
-        /// <summary>
-        /// Records nested opaque fields on the private context of one retained-body decode.
-        /// </summary>
-        internal int CapturedNestedBodies { get; set; }
-
-        /// <summary>
-        /// Shares the body limit across typed inline decoding and the subsequent visitor pass.
-        /// </summary>
-        internal CapturedBodyBudget? CaptureBudget { get; init; }
-
         /// <inheritdoc/>
         /// <remarks>
         /// Read without a lock: every encoder and decoder of a server reads it, from
@@ -212,6 +187,31 @@ namespace Opc.Ua
                 field = value;
             }
         }
+
+        /// <summary>
+        /// The policy for application bodies of this message, never a session or an ambient default.
+        /// </summary>
+        internal IExtensionObjectCapturePolicy? ExtensionObjectCapturePolicy { get; set; }
+
+        /// <summary>
+        /// Gets the negotiated JSON wire shape for channels supporting multiple profiles.
+        /// </summary>
+        internal JsonEncoderOptions? JsonEncodingProfile { get; init; }
+
+        /// <summary>
+        /// Whether typed-only fields are being read as part of an explicit conversion.
+        /// </summary>
+        internal bool IsRetainedDecode { get; init; }
+
+        /// <summary>
+        /// Records nested opaque fields on the private context of one retained-body decode.
+        /// </summary>
+        internal int CapturedNestedBodies { get; set; }
+
+        /// <summary>
+        /// Shares the body limit across typed inline decoding and the subsequent visitor pass.
+        /// </summary>
+        internal CapturedBodyBudget? CaptureBudget { get; init; }
 
         /// <summary>
         /// Gets the monotonic version of the namespace/server table holders.

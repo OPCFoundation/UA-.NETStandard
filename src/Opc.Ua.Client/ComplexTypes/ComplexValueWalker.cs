@@ -23,6 +23,9 @@ namespace Opc.Ua.Client
             Budget = new CapturedBodyBudget(owner.Options.MaxBodiesPerDelivery);
         }
 
+        /// <inheritdoc/>
+        public bool InspectOnly => m_replacements == null;
+
         /// <summary>
         /// Gets the next frontier of application bodies.
         /// </summary>
@@ -33,40 +36,13 @@ namespace Opc.Ua.Client
         /// </summary>
         internal List<string> Paths { get; } = [];
 
+        /// <inheritdoc/>
+        public int ElementIndex { get; set; } = -1;
+
         /// <summary>
         /// Gets the aggregate allowance shared with decoders of typed inline fields.
         /// </summary>
         internal CapturedBodyBudget Budget { get; }
-
-        /// <inheritdoc/>
-        public int ElementIndex { get; set; } = -1;
-
-        /// <inheritdoc/>
-        public bool InspectOnly => m_replacements == null;
-
-        /// <summary>
-        /// Visits the unit and either collects or installs the current frontier.
-        /// </summary>
-        internal void Walk(IEncodeable root, ExtensionObject[]? replacements = null)
-        {
-            m_replacements = replacements;
-            m_position = 0;
-            ElementIndex = -1;
-            if (replacements == null)
-            {
-                Bodies.Clear();
-                Paths.Clear();
-            }
-            VisitEncodeable(root.GetType().Name, root);
-            if (InspectOnly)
-            {
-                Budget.CompleteInspection(Bodies.Count);
-            }
-            if (replacements != null && m_position != replacements.Length)
-            {
-                throw new ServiceResultException(StatusCodes.BadDecodingError, "The application value graph changed.");
-            }
-        }
 
         /// <inheritdoc/>
         public void VisitEncodeable(string fieldName, IEncodeable value)
@@ -218,6 +194,30 @@ namespace Opc.Ua.Client
             finally
             {
                 m_path.RemoveAt(m_path.Count - 1);
+            }
+        }
+
+        /// <summary>
+        /// Visits the unit and either collects or installs the current frontier.
+        /// </summary>
+        internal void Walk(IEncodeable root, ExtensionObject[]? replacements = null)
+        {
+            m_replacements = replacements;
+            m_position = 0;
+            ElementIndex = -1;
+            if (replacements == null)
+            {
+                Bodies.Clear();
+                Paths.Clear();
+            }
+            VisitEncodeable(root.GetType().Name, root);
+            if (InspectOnly)
+            {
+                Budget.CompleteInspection(Bodies.Count);
+            }
+            if (replacements != null && m_position != replacements.Length)
+            {
+                throw new ServiceResultException(StatusCodes.BadDecodingError, "The application value graph changed.");
             }
         }
 

@@ -39,28 +39,6 @@ namespace Opc.Ua.Client
             return Create(source, source.Factory);
         }
 
-        /// <summary>
-        /// Uses a private type registry but keeps URI additions visible to the originating session.
-        /// </summary>
-        internal ServiceMessageContext Create(IServiceMessageContext source, IEncodeableFactory factory)
-        {
-            // Keep the transport's live tables for JSON namespace additions. Only
-            // the decoder settings and policy belong to this individual response.
-            return new ServiceMessageContext(source.Telemetry, factory, source.NamespaceUris, source.ServerUris)
-            {
-                JsonEncodingProfile = m_jsonProfile,
-                MaxArrayLength = source.MaxArrayLength,
-                MaxStringLength = source.MaxStringLength,
-                MaxByteStringLength = source.MaxByteStringLength,
-                MaxMessageSize = source.MaxMessageSize,
-                MaxDecoderRecoveries = source.MaxDecoderRecoveries,
-                MaxEncodingNestingLevels = source.MaxEncodingNestingLevels,
-                DeferNotificationBodies = source is ServiceMessageContext { DeferNotificationBodies: true },
-                RecycleNotificationBodies = source is ServiceMessageContext { RecycleNotificationBodies: true },
-                ExtensionObjectCapturePolicy = this
-            };
-        }
-
         /// <inheritdoc/>
         public bool TrySelect(
             IServiceMessageContext context,
@@ -115,6 +93,28 @@ namespace Opc.Ua.Client
             {
                 ValidateJsonProfile(json.Options);
             }
+        }
+
+        /// <summary>
+        /// Uses a private type registry but keeps URI additions visible to the originating session.
+        /// </summary>
+        internal ServiceMessageContext Create(IServiceMessageContext source, IEncodeableFactory factory)
+        {
+            // Keep the transport's live tables for JSON namespace additions. Only
+            // the decoder settings and policy belong to this individual response.
+            return new ServiceMessageContext(source.Telemetry, factory, source.NamespaceUris, source.ServerUris)
+            {
+                JsonEncodingProfile = m_jsonProfile,
+                MaxArrayLength = source.MaxArrayLength,
+                MaxStringLength = source.MaxStringLength,
+                MaxByteStringLength = source.MaxByteStringLength,
+                MaxMessageSize = source.MaxMessageSize,
+                MaxDecoderRecoveries = source.MaxDecoderRecoveries,
+                MaxEncodingNestingLevels = source.MaxEncodingNestingLevels,
+                DeferNotificationBodies = source is ServiceMessageContext { DeferNotificationBodies: true },
+                RecycleNotificationBodies = source is ServiceMessageContext { RecycleNotificationBodies: true },
+                ExtensionObjectCapturePolicy = this
+            };
         }
 
         /// <summary>
@@ -179,17 +179,6 @@ namespace Opc.Ua.Client
             return owner;
         }
 
-        private static bool Matches(StringTable table, WeakReference<StringTable> source, long epoch,
-            ArrayOf<string> captured)
-        {
-            if (source.TryGetTarget(out StringTable? original) && ReferenceEquals(table, original) &&
-                table.MappingEpoch == epoch && table.Count >= captured.Count)
-            {
-                return true;
-            }
-            return Matches(table, captured);
-        }
-
         /// <summary>
         /// Checks that every captured index still identifies the same URI.
         /// </summary>
@@ -207,6 +196,17 @@ namespace Opc.Ua.Client
                 }
             }
             return true;
+        }
+
+        private static bool Matches(StringTable table, WeakReference<StringTable> source, long epoch,
+            ArrayOf<string> captured)
+        {
+            if (source.TryGetTarget(out StringTable? original) && ReferenceEquals(table, original) &&
+                table.MappingEpoch == epoch && table.Count >= captured.Count)
+            {
+                return true;
+            }
+            return Matches(table, captured);
         }
 
         private readonly WeakReference<ComplexTypeCoordinator> m_owner;

@@ -84,6 +84,9 @@ namespace Opc.Ua.Client.Tests.UserManagement
             Assert.That(users.Count, Is.Zero);
         }
 
+        /// <summary>
+        /// Unresolved user records cause a typed listing to fail rather than returning an apparently empty list.
+        /// </summary>
         [Test]
         public async Task ExplicitUsersCannotBeMistakenForAnEmptyListAsync()
         {

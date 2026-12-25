@@ -28,10 +28,13 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             m_resolve = resolve;
         }
 
+        /// <inheritdoc/>
         public override double Operations => m_completed;
 
+        /// <inheritdoc/>
         public override string OperationName => m_warmSession == null ? "session + first read" : "read";
 
+        /// <inheritdoc/>
         public override Task SetupAsync()
         {
             if (m_warmSession != null)
@@ -41,6 +44,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             return CycleAsync();
         }
 
+        /// <inheritdoc/>
         public override async Task RunAsync(CancellationToken ct)
         {
             // Finish the last cycle so cancellation cannot mask a failed read or discovery.
@@ -55,12 +59,14 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             }
         }
 
+        /// <inheritdoc/>
         public override void ResetStats()
         {
             Interlocked.Increment(ref m_epoch);
             Interlocked.Exchange(ref m_operations, 0);
         }
 
+        /// <inheritdoc/>
         public override string Report(double seconds)
         {
             return FormattableString.Invariant($"mode={m_mode} resolve={m_resolve} operations={m_completed} ") +

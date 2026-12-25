@@ -49,6 +49,9 @@ namespace Opc.Ua.WotCon.Tests.Client
             m_document = new ThingDescriptionFileTypeClient(m_session.Object, m_versionId, telemetry);
         }
 
+        /// <summary>
+        /// Bulk document loading and validation reject explicit delivery before issuing a method call.
+        /// </summary>
         [Test]
         public async Task ExplicitBulkRefreshAndDocumentValidationRejectBeforeDispatchAsync()
         {
@@ -72,6 +75,9 @@ namespace Opc.Ua.WotCon.Tests.Client
                 It.IsAny<CancellationToken>()), Times.Never);
         }
 
+        /// <summary>
+        /// Registry refresh fails locally when the session cannot provide typed method outputs.
+        /// </summary>
         [Test]
         public async Task RefreshRejectsExplicitSessionBeforeDispatchAsync()
         {

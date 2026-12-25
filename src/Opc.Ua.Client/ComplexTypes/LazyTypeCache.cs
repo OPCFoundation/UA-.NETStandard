@@ -68,14 +68,6 @@ namespace Opc.Ua.Client
         internal bool RegistrationsCurrent => ReferenceEquals(m_source.Factory, m_registrationSource) &&
             m_registrationSource.Revision == m_registrationRevision;
 
-        /// <summary>
-        /// Counts actual metadata sends rather than a logical batch or a request to prefetch.
-        /// </summary>
-        internal void RecordMetadataRequest()
-        {
-            Interlocked.Increment(ref m_requests);
-        }
-
         /// <inheritdoc/>
         public async ValueTask DisposeAsync()
         {
@@ -93,6 +85,14 @@ namespace Opc.Ua.Client
                     m_stop.Dispose();
                 }
             }
+        }
+
+        /// <summary>
+        /// Counts actual metadata sends rather than a logical batch or a request to prefetch.
+        /// </summary>
+        internal void RecordMetadataRequest()
+        {
+            Interlocked.Increment(ref m_requests);
         }
 
         /// <summary>

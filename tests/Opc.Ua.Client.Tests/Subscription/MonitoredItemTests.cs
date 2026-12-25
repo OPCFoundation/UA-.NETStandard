@@ -348,6 +348,9 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
             Assert.That(result, Is.False);
         }
 
+        /// <summary>
+        /// A failed monitoring mode change stays pending without resubmitting an accepted queue size change.
+        /// </summary>
         [Test]
         public void CompletedModificationIsNotRetriedWithPendingMonitoringMode()
         {

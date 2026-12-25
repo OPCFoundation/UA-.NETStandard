@@ -30,13 +30,28 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
     [NonParallelizable]
     public sealed class ComplexTypeModeMatrixTests
     {
+        /// <summary>
+        /// Selects when the client discovers and decodes server-defined structures.
+        /// </summary>
         public enum Mode
         {
+            /// <summary>
+            /// Load the complete type system before reading values.
+            /// </summary>
             Full,
+            /// <summary>
+            /// Discover types on demand and return decoded values from the read.
+            /// </summary>
             Materialized,
+            /// <summary>
+            /// Keep each body in its wire format until the caller resolves it.
+            /// </summary>
             Explicit
         }
 
+        /// <summary>
+        /// Starts the in-memory reference server and configures the client for its anonymous binary endpoint.
+        /// </summary>
         [OneTimeSetUp]
         public async Task StartAsync()
         {
@@ -65,6 +80,9 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             m_client.Config.TransportQuotas!.MaxMessageSize = 4 * 1024 * 1024;
         }
 
+        /// <summary>
+        /// Disposes the client, stops the reference server and removes the fixture certificate stores.
+        /// </summary>
         [OneTimeTearDown]
         public async Task StopAsync()
         {
@@ -79,6 +97,9 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             }
         }
 
+        /// <summary>
+        /// Reading a parent alone resolves all nested vector types without a separate read to prime the cache.
+        /// </summary>
         [TestCase(Mode.Full)]
         [TestCase(Mode.Materialized)]
         [TestCase(Mode.Explicit)]
@@ -91,6 +112,9 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                     Variant.FromStructure(Nested())));
         }
 
+        /// <summary>
+        /// Batched scalar and array reads preserve vector coordinates, union selectors and optional field masks.
+        /// </summary>
         [TestCase(Mode.Full)]
         [TestCase(Mode.Materialized)]
         [TestCase(Mode.Explicit)]
@@ -132,6 +156,9 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                     Variant.FromStructure(optionals)));
         }
 
+        /// <summary>
+        /// Fields declared as Structure or BaseDataType resolve the concrete types carried by their wire bodies.
+        /// </summary>
         [TestCase(Mode.Full)]
         [TestCase(Mode.Materialized)]
         [TestCase(Mode.Explicit)]
@@ -144,6 +171,9 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                 new(Nodes.Data_Static_Array_StructureValue, DataTypeIds.Structure, Heterogeneous("first")));
         }
 
+        /// <summary>
+        /// Builds a mixed structure array containing both a nested structure and a matrix of vector types.
+        /// </summary>
         private static Variant Heterogeneous(string first)
         {
             // These types are not named by the enclosing Structure and BaseDataType fields.
@@ -168,6 +198,9 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             return Variant.FromStructure(models);
         }
 
+        /// <summary>
+        /// Enumeration values and empty structure arrays retain their types and ranks after a binary round trip.
+        /// </summary>
         [TestCase(Mode.Full)]
         [TestCase(Mode.Materialized)]
         [TestCase(Mode.Explicit)]
@@ -184,6 +217,9 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                     Variant.FromStructure(ArrayOf<TestData.Vector>.Empty)));
         }
 
+        /// <summary>
+        /// The server's feature bits decode by name and a change to the redundancy bit survives re-encoding.
+        /// </summary>
         [TestCase(Mode.Full)]
         [TestCase(Mode.Materialized)]
         [TestCase(Mode.Explicit)]
@@ -197,16 +233,28 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             return ReadTwiceAsync(mode, ct, new Sample(s_features, s_optionSetType, Variant.FromStructure(features)));
         }
 
+        /// <summary>
+        /// Creates the reference option set with a selectable high byte and the server's valid-bit mask.
+        /// </summary>
         private static ReferenceFeaturesOptionSet Features(byte high) => new()
         {
             Value = ByteString.From(0x05, high),
             ValidBits = ByteString.From(0xFF, 0x03)
         };
 
+        /// <summary>
+        /// Creates the vector used to check fractional and negative coordinates.
+        /// </summary>
         private static TestData.Vector FirstVector() => new() { X = 1.25, Y = -2.5, Z = 8 };
 
+        /// <summary>
+        /// Creates a distinct vector with a zero coordinate to check array order and default values.
+        /// </summary>
         private static TestData.Vector SecondVector() => new() { X = -9, Y = 0, Z = 3.5 };
 
+        /// <summary>
+        /// Selects the active coordinate of a union, including the case with no active field.
+        /// </summary>
         private static VectorUnion Union(uint selector) => new()
         {
             SwitchField = (VectorUnionFields)selector,
@@ -215,6 +263,9 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             Z = 9.75
         };
 
+        /// <summary>
+        /// Applies a presence mask to distinguish absent coordinates from present zero values.
+        /// </summary>
         private static VectorWithOptionalFields Optional(uint mask) => new()
         {
             EncodingMask = mask,
@@ -223,6 +274,9 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             Z = 0
         };
 
+        /// <summary>
+        /// Builds scalar and array fields for each member of the vector family.
+        /// </summary>
         private static MultipleVectors Nested() => new()
         {
             Vector = FirstVector(),
@@ -233,6 +287,9 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             VectorWithOptionalFieldsArray = [Optional(7), Optional(0), Optional(5)]
         };
 
+        /// <summary>
+        /// Pairs a server variable and its declared type with the value expected on both reads.
+        /// </summary>
         private sealed record Sample(ExpandedNodeId Id, ExpandedNodeId DataType, Variant Expected);
 
         /// <summary>
@@ -315,6 +372,9 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             }
         }
 
+        /// <summary>
+        /// Supplies unsupported definitions, denied access and a type limit for dictionary fallback tests.
+        /// </summary>
         private static IEnumerable<TestCaseData> DictionaryCases()
         {
             yield return new TestCaseData(Mode.Materialized, StatusCodes.BadAttributeIdInvalid, 256);
@@ -323,6 +383,9 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             yield return new TestCaseData(Mode.Materialized, StatusCodes.BadAttributeIdInvalid, 1);
         }
 
+        /// <summary>
+        /// Opens a binary HTTPS channel through the in-memory handler instead of a network listener.
+        /// </summary>
         private async Task<HttpsTransportChannel> OpenChannelAsync(BinaryBridge bridge, CancellationToken ct)
         {
             ApplicationConfiguration config = m_client.Config;
@@ -349,6 +412,9 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             }
         }
 
+        /// <summary>
+        /// A newly registered vector codec handles the next read or explicit resolution without changing raw data.
+        /// </summary>
         [TestCase(ComplexTypeDelivery.Materialized)]
         [TestCase(ComplexTypeDelivery.Explicit)]
         [CancelAfter(60_000)]
@@ -385,6 +451,9 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             Assert.That(session.Factory.ContainsEncodeableType(ModelTypes.ScalarStructureDataType), Is.False);
         }
 
+        /// <summary>
+        /// Compares cold and warm reads and verifies that discovery never fetches application values again.
+        /// </summary>
         private async Task ReadTwiceAsync(Mode mode, CancellationToken ct, params Sample[] samples)
         {
             using var bridge = new BinaryBridge(m_host.Server, m_endpoint);
@@ -462,6 +531,9 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             }
         }
 
+        /// <summary>
+        /// Restores the original values and value sources of the variables replaced for a test.
+        /// </summary>
         private static void RestoreNodes(
             List<(BaseVariableState Node, Variant Value, VariableValueSource Source)> saved)
         {
@@ -472,6 +544,9 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             }
         }
 
+        /// <summary>
+        /// Installs deterministic values on matching server nodes and builds the corresponding read requests.
+        /// </summary>
         private ArrayOf<ReadValueId> PrepareNodes(NamespaceTable namespaces, Sample[] samples,
             List<(BaseVariableState Node, Variant Value, VariableValueSource Source)> saved)
         {
@@ -502,6 +577,9 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             return items.ToArrayOf();
         }
 
+        /// <summary>
+        /// Checks every result before resolution and verifies that edits leave the retained envelopes intact.
+        /// </summary>
         private async Task CheckResponseAsync(IServiceMessageContext client, Mode mode, Sample[] samples,
             ReadResponse response, bool cold, string pass, CancellationToken ct)
         {
@@ -552,6 +630,9 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             }
         }
 
+        /// <summary>
+        /// Checks whether the session factory exposes model types, including types outside the current batch.
+        /// </summary>
         private static void AssertFactory(ISession session, bool registered)
         {
             // Includes dependencies and types unrelated to the batch.
@@ -563,6 +644,9 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             }
         }
 
+        /// <summary>
+        /// Enumerates the structure bodies in a scalar or array, excluding integer enumerations.
+        /// </summary>
         private static ArrayOf<ExtensionObject> Bodies(Variant value)
         {
             if (value.TypeInfo.BuiltInType == BuiltInType.Int32)
@@ -578,6 +662,9 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             return array;
         }
 
+        /// <summary>
+        /// Returns the retained bytes after confirming that the client context cannot decode the body implicitly.
+        /// </summary>
         private static ByteString AssertOpaque(ExtensionObject body, IServiceMessageContext context, string path)
         {
             Assert.That(body.TryGetAsBinary(out ByteString bytes), Is.True, path);
@@ -586,6 +673,9 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             return bytes;
         }
 
+        /// <summary>
+        /// Compares original and edited fields with the generated models and checks both sides of a binary round trip.
+        /// </summary>
         private void CheckSample(IServiceMessageContext client, Mode mode, Sample sample, Variant actual,
             bool cold, string path)
         {
@@ -705,12 +795,18 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             }
         }
 
+        /// <summary>
+        /// Requires an already decoded body and identifies the failing field by its path.
+        /// </summary>
         private static IEncodeable Decoded(ExtensionObject body, string path)
         {
             Assert.That(body.TryGetValue(out IEncodeable? decoded), Is.True, path);
             return decoded!;
         }
 
+        /// <summary>
+        /// Recursively compares type identifiers, active fields and nested values with the expected model.
+        /// </summary>
         private static void AssertFields(IEncodeable actual, IEncodeable expected, string path)
         {
             Assert.That(actual.TypeId, Is.EqualTo(expected.TypeId), path);
@@ -842,39 +938,90 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             }
         }
 
+        /// <summary>
+        /// Isolated directory for the client and server certificate stores.
+        /// </summary>
         private readonly string m_pkiRoot = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        /// <summary>
+        /// Reference server fixture shared by the delivery modes.
+        /// </summary>
         private ServerFixture<InMemoryServer> m_host = null!;
+        /// <summary>
+        /// Client configuration used to open a fresh session for each case.
+        /// </summary>
         private ClientFixture m_client = null!;
+        /// <summary>
+        /// Telemetry shared by the server, client and in-memory transport.
+        /// </summary>
         private ITelemetryContext m_telemetry = null!;
+        /// <summary>
+        /// Anonymous binary endpoint advertised by the reference server.
+        /// </summary>
         private EndpointDescription m_endpoint = null!;
+        /// <summary>
+        /// Reference server variable containing the feature flags.
+        /// </summary>
         private static readonly ExpandedNodeId s_features =
             new("DataAccess_OptionSet_Features", ReferenceNamespaces.ReferenceServer);
+        /// <summary>
+        /// Data type identifier expected for the feature flags.
+        /// </summary>
         private static readonly ExpandedNodeId s_optionSetType =
             new("ReferenceFeaturesOptionSet", ReferenceNamespaces.ReferenceServer);
+        /// <summary>
+        /// Feature names in the order of their bit positions.
+        /// </summary>
         private static readonly string[] s_featureNames =
         [
             "Reading", "Writing", "Subscribing", "Browsing", "Calling",
             "History", "Events", "Alarms", "Diagnostics", "Redundancy"
         ];
+        /// <summary>
+        /// Features enabled in the server's original value.
+        /// </summary>
         private static readonly string[] s_setFeatures = ["Reading", "Subscribing", "Diagnostics"];
+        /// <summary>
+        /// Features expected after setting the redundancy bit.
+        /// </summary>
         private static readonly string[] s_editedFeatures = [.. s_setFeatures, "Redundancy"];
+        /// <summary>
+        /// Shape of the vector matrix nested in a Variant.
+        /// </summary>
         private static readonly int[] s_matrixDimensions = [2, 3];
+        /// <summary>
+        /// Coordinate names used to inspect dynamic vector fields.
+        /// </summary>
         private static readonly string[] s_coordinates = ["X", "Y", "Z"];
+        /// <summary>
+        /// Scalar and array fields expected in a multiple-vector structure.
+        /// </summary>
         private static readonly string[] s_nestedFields =
         [
             "Vector", "VectorUnion", "VectorWithOptionalFields",
             "VectorArray", "VectorUnionArray", "VectorWithOptionalFieldsArray"
         ];
 
+        /// <summary>
+        /// Exposes the real service dispatcher without opening a network listener.
+        /// </summary>
         private sealed class InMemoryServer : ReferenceServer
         {
+            /// <summary>
+            /// Creates a reference server using the fixture's telemetry context.
+            /// </summary>
             public InMemoryServer(ITelemetryContext telemetry)
                 : base(telemetry)
             {
             }
 
+            /// <summary>
+            /// Gets the dispatcher that handles binary requests from the in-memory channel.
+            /// </summary>
             public EndpointBase Endpoint { get; private set; } = null!;
 
+            /// <summary>
+            /// Creates the dispatcher and disposes the unused transport listener.
+            /// </summary>
             public override ValueTask CreateServiceHostEndpointAsync(
                 Uri endpointUri, List<EndpointDescription> endpoints, EndpointConfiguration endpointConfiguration,
                 ITransportListener listener, ICertificateValidatorEx certificateValidator,
@@ -886,24 +1033,57 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             }
         }
 
+        /// <summary>
+        /// Routes binary HTTPS requests to the in-memory server and counts value reads and discovery operations.
+        /// </summary>
         private sealed class BinaryBridge : HttpMessageHandler, IOpcUaHttpClientFactory
         {
+            /// <summary>
+            /// Associates the server endpoint with a single binary channel context.
+            /// </summary>
             public BinaryBridge(InMemoryServer server, EndpointDescription endpoint)
             {
                 m_server = server;
                 m_channel = new SecureChannelContext(Guid.NewGuid().ToString(), endpoint, RequestEncoding.Binary);
             }
 
+            /// <summary>
+            /// Gets the status substituted for DataTypeDefinition reads to exercise dictionary fallback.
+            /// </summary>
             public StatusCode DefinitionStatus { get; init; }
+            /// <summary>
+            /// Gets or sets the nodes counted as application reads, or an empty list to count all timestamped reads.
+            /// </summary>
             public ArrayOf<NodeId> ApplicationNodes { get; set; }
+            /// <summary>
+            /// Gets the number of browse requests for the OPC Binary Schema type system.
+            /// </summary>
             public int DictionaryBrowses => Volatile.Read(ref m_dictionaryBrowses);
+            /// <summary>
+            /// Gets the number of matching application read requests, regardless of batch size.
+            /// </summary>
             public int Reads => Volatile.Read(ref m_reads);
+            /// <summary>
+            /// Gets the combined number of Browse and BrowseNext requests.
+            /// </summary>
             public int Browses => Volatile.Read(ref m_browses);
+            /// <summary>
+            /// Gets a value indicating whether a CreateSession request reached the handler.
+            /// </summary>
             public bool SessionCreated { get; private set; }
+            /// <summary>
+            /// Gets the HTTP client created for the in-memory channel, if any.
+            /// </summary>
             public HttpClient? Client { get; private set; }
 
+            /// <summary>
+            /// Reuses one HTTP client so every request passes through this handler.
+            /// </summary>
             public HttpClient CreateClient(string name) => Client ??= new HttpClient(this, disposeHandler: false);
 
+            /// <summary>
+            /// Dispatches binary requests and optionally substitutes errors for DataTypeDefinition results.
+            /// </summary>
             protected override async Task<HttpResponseMessage> SendAsync(
                 HttpRequestMessage request, CancellationToken cancellationToken)
             {
@@ -952,6 +1132,9 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                 };
             }
 
+            /// <summary>
+            /// Releases the shared HTTP client when the handler is disposed.
+            /// </summary>
             protected override void Dispose(bool disposing)
             {
                 if (disposing)
@@ -961,10 +1144,25 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                 base.Dispose(disposing);
             }
 
+            /// <summary>
+            /// Server whose message context and dispatcher handle each request.
+            /// </summary>
             private readonly InMemoryServer m_server;
+            /// <summary>
+            /// Channel identity supplied to the service dispatcher across requests.
+            /// </summary>
             private readonly SecureChannelContext m_channel;
+            /// <summary>
+            /// Count of matching read requests received by the handler.
+            /// </summary>
             private int m_reads;
+            /// <summary>
+            /// Count of initial and continuation browse requests.
+            /// </summary>
             private int m_browses;
+            /// <summary>
+            /// Count of browse requests targeting the binary dictionary root.
+            /// </summary>
             private int m_dictionaryBrowses;
         }
     }

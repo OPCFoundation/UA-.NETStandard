@@ -1076,96 +1076,6 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
-        /// Finishes binding items and publishing before reporting local errors during recovery.
-        /// </summary>
-        /// <param name="ct">Cancels service operations.</param>
-        internal async Task CreateForRecoveryAsync(CancellationToken ct)
-        {
-            try
-            {
-                await CreateCoreAsync(recovering: true, ct).ConfigureAwait(false);
-            }
-            catch (ComplexTypeDeliveryException ex) when (Created &&
-                ex.Response is CreateSubscriptionResponse or CreateMonitoredItemsResponse or SetPublishingModeResponse)
-            {
-                m_logger.SubscriptionServiceDeliveryFailed(ex, Id, ex.StatusCode);
-            }
-        }
-
-        private async Task CreateCoreAsync(bool recovering, CancellationToken ct)
-        {
-            using Activity? activity = CachedActivitySource.StartActivity();
-            VerifySessionAndSubscriptionState(false);
-
-            // The subscription is not created, so a server id an item still
-            // carries (restored from storage, or left by a failed transfer)
-            // belongs to another server subscription. Reset it, otherwise the
-            // item is taken as created and never created on the new one.
-            ResetMonitoredItemServerIds(createdOnly: true);
-            lock (m_cache)
-            {
-                foreach (MonitoredItem item in m_monitoredItems.Values)
-                {
-                    item.ResolvedNodeId = NodeId.Null;
-                }
-            }
-
-            // create the subscription.
-            uint revisedMaxKeepAliveCount = KeepAliveCount;
-            uint revisedLifetimeCount = LifetimeCount;
-
-            AdjustCounts(Session.SessionTimeout, ref revisedMaxKeepAliveCount, ref revisedLifetimeCount);
-
-            (CreateSubscriptionResponse response, ComplexTypeDeliveryException? deliveryError) =
-                await SubscriptionServiceDelivery.ReceiveAsync(() => Session.CreateSubscriptionAsync(
-                    null, PublishingInterval, revisedLifetimeCount, revisedMaxKeepAliveCount,
-                    MaxNotificationsPerPublish, false, Priority, ct)).ConfigureAwait(false);
-
-            CreateSubscription(
-                response.SubscriptionId,
-                response.RevisedPublishingInterval,
-                response.RevisedMaxKeepAliveCount,
-                response.RevisedLifetimeCount);
-
-            if (deliveryError != null && !recovering)
-            {
-                CurrentPublishingEnabled = false;
-                ChangesCompleted();
-                deliveryError.Rethrow();
-            }
-            try
-            {
-                try
-                {
-                    await CreateItemsAsync(ct).ConfigureAwait(false);
-                }
-                catch (ComplexTypeDeliveryException ex) when (ex.Response is CreateMonitoredItemsResponse)
-                {
-                    // The items exist. Finish enabling publication before surfacing the failed filter result.
-                    deliveryError ??= ex;
-                }
-
-                // only enable publishing after CreateSubscription is called
-                // to avoid race conditions with subscription cleanup.
-                if (PublishingEnabled)
-                {
-                    await SetPublishingModeAsync(PublishingEnabled, ct).ConfigureAwait(false);
-                }
-            }
-            catch (Exception ex) when (ex is not ComplexTypeDeliveryException { Response: SetPublishingModeResponse })
-            {
-                if (Created)
-                {
-                    await DeleteAsync(silent: true, CancellationToken.None).ConfigureAwait(false);
-                }
-                throw;
-            }
-
-            ChangesCompleted();
-            deliveryError?.Rethrow();
-        }
-
-        /// <summary>
         /// Deletes a subscription on the server.
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
@@ -2560,32 +2470,6 @@ namespace Opc.Ua.Client
             return true;
         }
 
-        private static void ReleaseUndeliveredMessage(NotificationMessage message)
-        {
-            foreach (ExtensionObject body in message.NotificationData)
-            {
-                body.ReleaseDeferredBody();
-            }
-        }
-
-        private void ClearIncomingMessages()
-        {
-            lock (m_cache)
-            {
-                if (m_incomingMessages != null)
-                {
-                    foreach (IncomingMessage entry in m_incomingMessages)
-                    {
-                        if (entry.Delivery != null && entry.Message != null)
-                        {
-                            ReleaseUndeliveredMessage(entry.Message);
-                        }
-                    }
-                    m_incomingMessages.Clear();
-                }
-            }
-        }
-
         /// <summary>
         /// Removes the entries at the head of the incoming queue that are processed
         /// or whose recovery was given up. The caller holds the cache lock.
@@ -2929,32 +2813,6 @@ namespace Opc.Ua.Client
             }
         }
 
-        private async Task<ArrayOf<Variant>> CallControlAsync(
-            NodeId objectId, NodeId methodId, CancellationToken ct, params Variant[] args)
-        {
-            VerifySession();
-            ISession session = Session;
-            ArrayOf<CallMethodRequest> requests =
-                [new CallMethodRequest { ObjectId = objectId, MethodId = methodId, InputArguments = args }];
-            (CallResponse response, ComplexTypeDeliveryException? error) = await SubscriptionServiceDelivery
-                .ReceiveAsync(() => SubscriptionServiceDelivery.Control(session).CallAsync(null, requests, ct))
-                .ConfigureAwait(false);
-            if (error != null)
-            {
-                m_logger.SubscriptionServiceDeliveryFailed(error, TransferId, error.StatusCode);
-            }
-            ClientBase.ValidateResponse(response.Results, requests);
-            ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, requests);
-            CallMethodResult result = response.Results[0];
-            if (StatusCode.IsBad(result.StatusCode) ||
-                (objectId == ObjectTypeIds.ConditionType && StatusCode.IsUncertain(result.StatusCode)))
-            {
-                throw new ServiceResultException(ClientBase.GetResult(
-                    result.StatusCode, 0, response.DiagnosticInfos, response.ResponseHeader));
-            }
-            return result.OutputArguments;
-        }
-
         /// <summary>
         /// Set the subscription to durable.
         /// </summary>
@@ -2986,6 +2844,23 @@ namespace Opc.Ua.Client
             }
 
             return (false, revisedLifetimeInHours);
+        }
+
+        /// <summary>
+        /// Finishes binding items and publishing before reporting local errors during recovery.
+        /// </summary>
+        /// <param name="ct">Cancels service operations.</param>
+        internal async Task CreateForRecoveryAsync(CancellationToken ct)
+        {
+            try
+            {
+                await CreateCoreAsync(recovering: true, ct).ConfigureAwait(false);
+            }
+            catch (ComplexTypeDeliveryException ex) when (Created &&
+                ex.Response is CreateSubscriptionResponse or CreateMonitoredItemsResponse or SetPublishingModeResponse)
+            {
+                m_logger.SubscriptionServiceDeliveryFailed(ex, Id, ex.StatusCode);
+            }
         }
 
         /// <summary>
@@ -3594,21 +3469,6 @@ namespace Opc.Ua.Client
                     Id);
                 lifetimeCount = minLifeTimeCount;
             }
-        }
-
-        private bool CacheMessage(NotificationMessage message)
-        {
-            Debug.Assert(m_cache.IsHeldByCurrentThread);
-            m_messageCache.AddLast(message);
-            bool evicted = false;
-            // LastNotification needs the newest message even when MaxMessageCount is zero.
-            while (m_messageCache.Count > 1 && m_messageCache.Count > MaxMessageCount)
-            {
-                EvictMessage(m_messageCache.First!.Value);
-                evicted = true;
-                m_messageCache.RemoveFirst();
-            }
-            return evicted;
         }
 
         /// <summary>
@@ -4426,6 +4286,146 @@ namespace Opc.Ua.Client
         internal void MarkMessagesHandedOut()
         {
             Volatile.Write(ref m_messagesHandedOut, true);
+        }
+
+        private async Task CreateCoreAsync(bool recovering, CancellationToken ct)
+        {
+            using Activity? activity = CachedActivitySource.StartActivity();
+            VerifySessionAndSubscriptionState(false);
+
+            // The subscription is not created, so a server id an item still
+            // carries (restored from storage, or left by a failed transfer)
+            // belongs to another server subscription. Reset it, otherwise the
+            // item is taken as created and never created on the new one.
+            ResetMonitoredItemServerIds(createdOnly: true);
+            lock (m_cache)
+            {
+                foreach (MonitoredItem item in m_monitoredItems.Values)
+                {
+                    item.ResolvedNodeId = NodeId.Null;
+                }
+            }
+
+            // create the subscription.
+            uint revisedMaxKeepAliveCount = KeepAliveCount;
+            uint revisedLifetimeCount = LifetimeCount;
+
+            AdjustCounts(Session.SessionTimeout, ref revisedMaxKeepAliveCount, ref revisedLifetimeCount);
+
+            (CreateSubscriptionResponse response, ComplexTypeDeliveryException? deliveryError) =
+                await SubscriptionServiceDelivery.ReceiveAsync(() => Session.CreateSubscriptionAsync(
+                    null, PublishingInterval, revisedLifetimeCount, revisedMaxKeepAliveCount,
+                    MaxNotificationsPerPublish, false, Priority, ct)).ConfigureAwait(false);
+
+            CreateSubscription(
+                response.SubscriptionId,
+                response.RevisedPublishingInterval,
+                response.RevisedMaxKeepAliveCount,
+                response.RevisedLifetimeCount);
+
+            if (deliveryError != null && !recovering)
+            {
+                CurrentPublishingEnabled = false;
+                ChangesCompleted();
+                deliveryError.Rethrow();
+            }
+            try
+            {
+                try
+                {
+                    await CreateItemsAsync(ct).ConfigureAwait(false);
+                }
+                catch (ComplexTypeDeliveryException ex) when (ex.Response is CreateMonitoredItemsResponse)
+                {
+                    // The items exist. Finish enabling publication before surfacing the failed filter result.
+                    deliveryError ??= ex;
+                }
+
+                // only enable publishing after CreateSubscription is called
+                // to avoid race conditions with subscription cleanup.
+                if (PublishingEnabled)
+                {
+                    await SetPublishingModeAsync(PublishingEnabled, ct).ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex) when (ex is not ComplexTypeDeliveryException { Response: SetPublishingModeResponse })
+            {
+                if (Created)
+                {
+                    await DeleteAsync(silent: true, CancellationToken.None).ConfigureAwait(false);
+                }
+                throw;
+            }
+
+            ChangesCompleted();
+            deliveryError?.Rethrow();
+        }
+
+        private static void ReleaseUndeliveredMessage(NotificationMessage message)
+        {
+            foreach (ExtensionObject body in message.NotificationData)
+            {
+                body.ReleaseDeferredBody();
+            }
+        }
+
+        private void ClearIncomingMessages()
+        {
+            lock (m_cache)
+            {
+                if (m_incomingMessages != null)
+                {
+                    foreach (IncomingMessage entry in m_incomingMessages)
+                    {
+                        if (entry.Delivery != null && entry.Message != null)
+                        {
+                            ReleaseUndeliveredMessage(entry.Message);
+                        }
+                    }
+                    m_incomingMessages.Clear();
+                }
+            }
+        }
+
+        private async Task<ArrayOf<Variant>> CallControlAsync(
+            NodeId objectId, NodeId methodId, CancellationToken ct, params Variant[] args)
+        {
+            VerifySession();
+            ISession session = Session;
+            ArrayOf<CallMethodRequest> requests =
+                [new CallMethodRequest { ObjectId = objectId, MethodId = methodId, InputArguments = args }];
+            (CallResponse response, ComplexTypeDeliveryException? error) = await SubscriptionServiceDelivery
+                .ReceiveAsync(() => SubscriptionServiceDelivery.Control(session).CallAsync(null, requests, ct))
+                .ConfigureAwait(false);
+            if (error != null)
+            {
+                m_logger.SubscriptionServiceDeliveryFailed(error, TransferId, error.StatusCode);
+            }
+            ClientBase.ValidateResponse(response.Results, requests);
+            ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, requests);
+            CallMethodResult result = response.Results[0];
+            if (StatusCode.IsBad(result.StatusCode) ||
+                (objectId == ObjectTypeIds.ConditionType && StatusCode.IsUncertain(result.StatusCode)))
+            {
+                throw new ServiceResultException(ClientBase.GetResult(
+                    result.StatusCode, 0, response.DiagnosticInfos, response.ResponseHeader));
+            }
+            return result.OutputArguments;
+        }
+
+        private bool CacheMessage(NotificationMessage message)
+        {
+            Debug.Assert(m_cache.IsHeldByCurrentThread);
+            m_messageCache.AddLast(message);
+            bool evicted = false;
+            // LastNotification needs the newest message even when MaxMessageCount is zero.
+            while (m_messageCache.Count > 1 && m_messageCache.Count > MaxMessageCount)
+            {
+                EvictMessage(m_messageCache.First!.Value);
+                evicted = true;
+                m_messageCache.RemoveFirst();
+            }
+            return evicted;
         }
 
         /// <summary>

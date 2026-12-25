@@ -130,6 +130,9 @@ namespace Opc.Ua.Client.Subscriptions
             }
         }
 
+        /// <summary>
+        /// Cancellation on receipt leaves the allocated ID and revised publishing interval available to the client.
+        /// </summary>
         [Test]
         public async Task CancellationAtReceiptKeepsAllocatedSubscriptionAsync()
         {
@@ -157,6 +160,9 @@ namespace Opc.Ua.Client.Subscriptions
             m_mockSubscriptionServices.Verify();
         }
 
+        /// <summary>
+        /// After a delivery error the client keeps the assigned ID and does not create a second subscription.
+        /// </summary>
         [Test]
         public async Task PostReceiptFailureDoesNotRepeatSubscriptionCreationAsync()
         {
@@ -197,6 +203,9 @@ namespace Opc.Ua.Client.Subscriptions
             m_mockSubscriptionServices.VerifyNoOtherCalls();
         }
 
+        /// <summary>
+        /// A completed modification keeps revised settings so only a failed publishing mode change needs a retry.
+        /// </summary>
         [TestCase(false)]
         [TestCase(true)]
         public async Task PostReceiptFailureKeepsRevisedSubscriptionSettingsAsync(bool failFirstModeChange)
@@ -1249,6 +1258,9 @@ namespace Opc.Ua.Client.Subscriptions
             }
         }
 
+        /// <summary>
+        /// The server's revised durable lifetime remains available when response header delivery reports an error.
+        /// </summary>
         [Test]
         public async Task DurableControlRetainsRevisedLifetimeAfterHeaderFailureAsync()
         {

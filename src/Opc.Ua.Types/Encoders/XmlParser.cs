@@ -965,56 +965,6 @@ namespace Opc.Ua
             return ReadExtensionObject(fieldName, inVariant: false);
         }
 
-        private ExtensionObject ReadExtensionObject(
-            string? fieldName,
-            bool inVariant,
-            string? containingField = null,
-            bool typed = false)
-        {
-            if (!BeginField(fieldName, true))
-            {
-                return ExtensionObject.Null;
-            }
-
-            PushNamespace(Namespaces.OpcUaXsd);
-
-            // read local type id.
-            NodeId typeId = ReadNodeId("TypeId");
-
-            // convert to absolute type id.
-            var absoluteId = NodeId.ToExpandedNodeId(typeId, Context.NamespaceUris);
-
-            if (!typeId.IsNull && absoluteId.IsNull)
-            {
-                m_logger.CannotDeserializeExtensionObject(typeId);
-            }
-
-            // read body.
-            if (!BeginField("Body", true))
-            {
-                // read end of extension object. The field element is in the
-                // namespace of the enclosing structure, not in Types.xsd, so
-                // the namespace pushed for TypeId/Body is popped first.
-                PopNamespace();
-                EndField(fieldName);
-
-                return new ExtensionObject(absoluteId);
-            }
-
-            // read the body.
-            ExtensionObject result = ReadExtensionObjectBody(
-                absoluteId, containingField ?? fieldName, inVariant, typed);
-
-            // read end of body.
-            EndField("Body");
-            PopNamespace();
-
-            // read end of extension object.
-            EndField(fieldName);
-
-            return result;
-        }
-
         /// <inheritdoc/>
         public T ReadEncodeable<T>(string? fieldName) where T : IEncodeable, new()
         {
@@ -1704,28 +1654,6 @@ namespace Opc.Ua
             return ReadExtensionObjectArray(fieldName, inVariant: false);
         }
 
-        private ArrayOf<ExtensionObject> ReadExtensionObjectArray(string? fieldName, bool inVariant)
-        {
-            if (BeginField(fieldName, true, out bool isNil))
-            {
-                var values = new List<ExtensionObject>();
-                PushNamespace(Namespaces.OpcUaXsd);
-
-                while (MoveToElement("ExtensionObject"))
-                {
-                    CheckArrayLength(values.Count);
-                    values.Add(ReadExtensionObject("ExtensionObject", inVariant, fieldName));
-                }
-
-                PopNamespace();
-
-                EndField(fieldName);
-                return values.ToArrayOf();
-            }
-
-            return isNil ? default : [];
-        }
-
         /// <inheritdoc/>
         public ArrayOf<T> ReadEncodeableArrayAsExtensionObjects<T>(string? fieldName)
             where T : IEncodeable
@@ -2297,6 +2225,78 @@ namespace Opc.Ua
         public ExtensionObject ReadExtensionObjectBody(ExpandedNodeId typeId)
         {
             return ReadExtensionObjectBody(typeId, null, inVariant: false, typed: false);
+        }
+
+        private ExtensionObject ReadExtensionObject(
+            string? fieldName,
+            bool inVariant,
+            string? containingField = null,
+            bool typed = false)
+        {
+            if (!BeginField(fieldName, true))
+            {
+                return ExtensionObject.Null;
+            }
+
+            PushNamespace(Namespaces.OpcUaXsd);
+
+            // read local type id.
+            NodeId typeId = ReadNodeId("TypeId");
+
+            // convert to absolute type id.
+            var absoluteId = NodeId.ToExpandedNodeId(typeId, Context.NamespaceUris);
+
+            if (!typeId.IsNull && absoluteId.IsNull)
+            {
+                m_logger.CannotDeserializeExtensionObject(typeId);
+            }
+
+            // read body.
+            if (!BeginField("Body", true))
+            {
+                // read end of extension object. The field element is in the
+                // namespace of the enclosing structure, not in Types.xsd, so
+                // the namespace pushed for TypeId/Body is popped first.
+                PopNamespace();
+                EndField(fieldName);
+
+                return new ExtensionObject(absoluteId);
+            }
+
+            // read the body.
+            ExtensionObject result = ReadExtensionObjectBody(
+                absoluteId, containingField ?? fieldName, inVariant, typed);
+
+            // read end of body.
+            EndField("Body");
+            PopNamespace();
+
+            // read end of extension object.
+            EndField(fieldName);
+
+            return result;
+        }
+
+        private ArrayOf<ExtensionObject> ReadExtensionObjectArray(string? fieldName, bool inVariant)
+        {
+            if (BeginField(fieldName, true, out bool isNil))
+            {
+                var values = new List<ExtensionObject>();
+                PushNamespace(Namespaces.OpcUaXsd);
+
+                while (MoveToElement("ExtensionObject"))
+                {
+                    CheckArrayLength(values.Count);
+                    values.Add(ReadExtensionObject("ExtensionObject", inVariant, fieldName));
+                }
+
+                PopNamespace();
+
+                EndField(fieldName);
+                return values.ToArrayOf();
+            }
+
+            return isNil ? default : [];
         }
 
         private ExtensionObject ReadExtensionObjectBody(

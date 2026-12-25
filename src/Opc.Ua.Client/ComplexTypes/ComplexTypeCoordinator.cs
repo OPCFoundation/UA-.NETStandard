@@ -198,6 +198,23 @@ namespace Opc.Ua.Client
             }
         }
 
+        /// <summary>
+        /// Resolves a single envelope on explicit demand.
+        /// </summary>
+        internal async ValueTask<ExtensionObject> ResolveAsync(ExtensionObject raw, CancellationToken ct)
+        {
+            ThrowIfRetired();
+            var root = new CallMethodResult { OutputArguments = [Variant.From(raw)] };
+            await ConvertAsync(root, new ComplexValueWalker(this, relay: false), ct).ConfigureAwait(false);
+            ThrowIfRetired();
+            if (!root.OutputArguments[0].TryGetValue(out ExtensionObject typed) ||
+                !typed.TryGetValue(out IEncodeable? _))
+            {
+                throw new ServiceResultException(StatusCodes.BadDecodingError, "Cannot materialize this envelope.");
+            }
+            return typed;
+        }
+
         private void Prefetch(ArrayOf<MonitoredItemCreateRequest> requests)
         {
             var ids = new HashSet<NodeId>(NodeIdComparer.Default);
@@ -243,23 +260,6 @@ namespace Opc.Ua.Client
                 }
             }
             return true;
-        }
-
-        /// <summary>
-        /// Resolves a single envelope on explicit demand.
-        /// </summary>
-        internal async ValueTask<ExtensionObject> ResolveAsync(ExtensionObject raw, CancellationToken ct)
-        {
-            ThrowIfRetired();
-            var root = new CallMethodResult { OutputArguments = [Variant.From(raw)] };
-            await ConvertAsync(root, new ComplexValueWalker(this, relay: false), ct).ConfigureAwait(false);
-            ThrowIfRetired();
-            if (!root.OutputArguments[0].TryGetValue(out ExtensionObject typed) ||
-                !typed.TryGetValue(out IEncodeable? _))
-            {
-                throw new ServiceResultException(StatusCodes.BadDecodingError, "Cannot materialize this envelope.");
-            }
-            return typed;
         }
 
         private async ValueTask ConvertAsync(IEncodeable copy, ComplexValueWalker walker, CancellationToken ct)

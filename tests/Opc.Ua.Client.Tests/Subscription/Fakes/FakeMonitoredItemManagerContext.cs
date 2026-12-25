@@ -41,8 +41,14 @@ namespace Opc.Ua.Client.Subscriptions.Fakes
         /// </summary>
         public int RequestRecreateCalls { get; private set; }
 
+        /// <summary>
+        /// Gets the most recent local error reported after the server completed a monitored item operation.
+        /// </summary>
         public ComplexTypeDeliveryException? DeliveryFailure { get; private set; }
 
+        /// <summary>
+        /// Records the delivery failure so tests can inspect it separately from the server result.
+        /// </summary>
         public void ReportServiceDeliveryFailure(ComplexTypeDeliveryException error)
         {
             DeliveryFailure = error;

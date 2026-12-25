@@ -72,6 +72,9 @@ namespace Opc.Ua.Client.Tests
             Assert.That(calls, Is.EqualTo(2));
         }
 
+        /// <summary>
+        /// A cloned session forwards delivery failures to the original handlers only when handler copying is enabled.
+        /// </summary>
         [TestCase(true)]
         [TestCase(false)]
         public async Task CloneHonorsDeliveryFailureHandlerCopyOptionAsync(bool copyEventHandlers)

@@ -68,6 +68,9 @@ namespace Opc.Ua.Client.ComplexTypes.Tests.Hosting
             Assert.That(sp.GetService<IComplexTypeSystemFactory>(), Is.Not.Null);
         }
 
+        /// <summary>
+        /// Registering a managed client keeps the supplied lazy policy and leaves eager loading disabled.
+        /// </summary>
         [Test]
         public void AddManagedClientPreservesLazyDeliveryInsteadOfEnablingEagerLoading()
         {

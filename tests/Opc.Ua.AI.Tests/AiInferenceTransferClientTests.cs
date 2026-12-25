@@ -67,6 +67,9 @@ namespace Opc.Ua.AI.Tests
             });
         }
 
+        /// <summary>
+        /// A rejected Close neither masks the write error nor causes the client to reopen the request file.
+        /// </summary>
         [Test]
         public async Task WriteFailureSurvivesRejectedCloseWithoutReopeningAsync()
         {

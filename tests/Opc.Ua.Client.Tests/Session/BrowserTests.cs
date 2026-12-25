@@ -24,6 +24,9 @@ namespace Opc.Ua.Client.Tests
     [SetUICulture("en-us")]
     public sealed class BrowserTests
     {
+        /// <summary>
+        /// A failed BrowseNext delivery does not release a continuation point the server has already consumed.
+        /// </summary>
         [TestCase(false)]
         [TestCase(true)]
         public async Task DeliveryFailureAfterBrowseNextDoesNotReleaseTheConsumedPointAgainAsync(bool useIterator)
@@ -66,6 +69,9 @@ namespace Opc.Ua.Client.Tests
                 It.IsAny<CancellationToken>()), Times.Once);
         }
 
+        /// <summary>
+        /// When BrowseNext returns too few results, cleanup releases only the points without a matching result.
+        /// </summary>
         [TestCase(true)]
         [TestCase(false)]
         public async Task TruncatedBrowseNextReleasesOnlyUnansweredPointsAsync(bool stream)

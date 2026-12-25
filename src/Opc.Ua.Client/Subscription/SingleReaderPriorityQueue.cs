@@ -111,28 +111,6 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
-        /// Lets the sole reader take selected items from one snapshot without racing new writes.
-        /// </summary>
-        internal void RemoveWhere(Predicate<T> take)
-        {
-            lock (m_lock)
-            {
-                int count = m_count;
-                m_count = 0;
-                for (int i = 0; i < count; i++)
-                {
-                    T item = m_heap[i];
-                    if (!take(item))
-                    {
-                        // Push writes only at or below i, leaving the unread suffix intact.
-                        Push(item);
-                    }
-                }
-                Array.Clear(m_heap, m_count, count - m_count);
-            }
-        }
-
-        /// <summary>
         /// Wait until an item can be read. Returns false when the queue is
         /// complete and empty, and throws <see cref="OperationCanceledException"/>
         /// when <paramref name="ct"/> is cancelled.
@@ -182,6 +160,28 @@ namespace Opc.Ua.Client
             m_registration.Dispose();
             m_registration = default;
             m_cancellationToken = default;
+        }
+
+        /// <summary>
+        /// Lets the sole reader take selected items from one snapshot without racing new writes.
+        /// </summary>
+        internal void RemoveWhere(Predicate<T> take)
+        {
+            lock (m_lock)
+            {
+                int count = m_count;
+                m_count = 0;
+                for (int i = 0; i < count; i++)
+                {
+                    T item = m_heap[i];
+                    if (!take(item))
+                    {
+                        // Push writes only at or below i, leaving the unread suffix intact.
+                        Push(item);
+                    }
+                }
+                Array.Clear(m_heap, m_count, count - m_count);
+            }
         }
 
         /// <inheritdoc/>

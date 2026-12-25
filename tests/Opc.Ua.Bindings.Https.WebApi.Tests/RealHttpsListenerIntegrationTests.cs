@@ -215,6 +215,9 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             await channel.CloseAsync(deadline.Token).ConfigureAwait(false);
         }
 
+        /// <summary>
+        /// Builds the listener URL and client settings for the selected transport profile.
+        /// </summary>
         private (Uri Url, TransportChannelSettings Settings) CreateBindingSettings(string binding)
         {
             string profile = binding switch
@@ -252,6 +255,9 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             return (uri.Uri, settings);
         }
 
+        /// <summary>
+        /// Creates the transport channel that implements the requested binding.
+        /// </summary>
         private ITransportChannel CreateBindingChannel(string binding)
         {
             return binding switch
@@ -1070,6 +1076,9 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
         {
             public IServiceRequest? LastRequest { get; private set; }
             public SecureChannelContext? LastChannelContext { get; private set; }
+            /// <summary>
+            /// Gets or sets the string table returned in the response header to exercise decoder limits.
+            /// </summary>
             public ArrayOf<string> ResponseStrings { get; set; } = new();
             public uint NextFault { get; set; }
             public TimeSpan Delay { get; set; }

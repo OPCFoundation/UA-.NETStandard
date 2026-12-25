@@ -1928,6 +1928,9 @@ namespace Opc.Ua.Client.Subscriptions
             }
         }
 
+        /// <summary>
+        /// Transfer merges queued originals with advertised sequences in order and republishes only retired originals.
+        /// </summary>
         [TestCase(false, false)]
         [TestCase(true, false)]
         [TestCase(false, true)]
@@ -1977,6 +1980,9 @@ namespace Opc.Ua.Client.Subscriptions
                 It.IsAny<CancellationToken>()), retired ? Times.Once() : Times.Never());
         }
 
+        /// <summary>
+        /// Only a confirmed generation retirement defers acknowledgement for transfer and republish.
+        /// </summary>
         [TestCase(false)]
         [TestCase(true)]
         [CancelAfter(10_000)]
@@ -2013,6 +2019,9 @@ namespace Opc.Ua.Client.Subscriptions
                 It.IsAny<CancellationToken>()), retired ? Times.Once() : Times.Never());
         }
 
+        /// <summary>
+        /// A duplicate cannot acknowledge a retired original until recovery republishes the missing sequence once.
+        /// </summary>
         [TestCase(false, false)]
         [TestCase(true, false)]
         [TestCase(true, true)]
@@ -2059,18 +2068,23 @@ namespace Opc.Ua.Client.Subscriptions
                 It.IsAny<CancellationToken>()), Times.Once);
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
+        /// <summary>
+        /// Reactivation and transfer recover an interrupted sequence before delivering or acknowledging newer data.
+        /// </summary>
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        [TestCase(true, true)]
         [CancelAfter(10_000)]
         public async Task RecoveryCompletesInterruptedDeliveryBeforeDrainingNewerDataAsync(
-            bool reactivated, CancellationToken ct)
+            bool reactivated, bool viaKeepAlive, CancellationToken ct)
         {
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            NotificationMessage interrupted = BuildDataChangeMessage(2);
+            int attempts = 0;
             var policy = new FakeNotificationDelivery(async (message, token) =>
             {
-                if (ReferenceEquals(message, interrupted))
+                if (message.SequenceNumber == 2 && Interlocked.Increment(ref attempts) == 1)
                 {
                     entered.TrySetResult(true);
                     await release.Task.WaitAsync(token).ConfigureAwait(false);
@@ -2086,7 +2100,15 @@ namespace Opc.Ua.Client.Subscriptions
             await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
             await sut.OnPublishReceivedAsync(BuildDataChangeMessage(3), [], []).ConfigureAwait(false);
             await WaitForMissingCountAsync(sut, 1).ConfigureAwait(false);
-            await sut.OnPublishReceivedAsync(interrupted, [], []).ConfigureAwait(false);
+            if (viaKeepAlive)
+            {
+                await sut.OnPublishReceivedAsync(new NotificationMessage { SequenceNumber = 4 }, [2, 3], [])
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                await sut.OnPublishReceivedAsync(BuildDataChangeMessage(2), [], []).ConfigureAwait(false);
+            }
             await entered.Task.WaitAsync(ct).ConfigureAwait(false);
             try
             {
@@ -2096,7 +2118,7 @@ namespace Opc.Ua.Client.Subscriptions
                 }
                 else
                 {
-                    await sut.RecoverTransferredMessagesAsync([2], ct).ConfigureAwait(false);
+                    await sut.RecoverTransferredMessagesAsync([2, 3], ct).ConfigureAwait(false);
                 }
             }
             finally
@@ -2106,8 +2128,12 @@ namespace Opc.Ua.Client.Subscriptions
             await m_completion.WaitForQueuedAckAsync(3).WaitAsync(ct).ConfigureAwait(false);
             Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1, 2, 3 }));
             Assert.That(m_completion.QueuedAcks.Select(ack => ack.SequenceNumber), Is.EqualTo(new uint[] { 1, 2, 3 }));
+            Assert.That(Volatile.Read(ref attempts), Is.EqualTo(2));
         }
 
+        /// <summary>
+        /// Transfer republishes an original that failed while draining the queue ahead of the transfer marker.
+        /// </summary>
         [TestCase(false)]
         [TestCase(true)]
         [CancelAfter(10_000)]

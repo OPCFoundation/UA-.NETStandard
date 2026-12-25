@@ -110,6 +110,9 @@ namespace Opc.Ua.Client.Tests.FileSystem
             }
         }
 
+        /// <summary>
+        /// A second delivery failure during disposal adds cleanup information to the original write exception.
+        /// </summary>
         [Test]
         public async Task CloseDeliveryFailureDoesNotReplaceCompletedWriteFailureAsync()
         {
@@ -133,6 +136,9 @@ namespace Opc.Ua.Client.Tests.FileSystem
             Assert.That(write.CleanupResult!.StatusCode, Is.EqualTo(close.StatusCode));
         }
 
+        /// <summary>
+        /// Invalid diagnostics do not undo the confirmed byte count, and a later close error remains secondary.
+        /// </summary>
         [Test]
         public async Task ConfirmedWriteAdvancesCursorDespiteInvalidDiagnosticsAsync()
         {
@@ -153,6 +159,9 @@ namespace Opc.Ua.Client.Tests.FileSystem
             Assert.That(failure.CleanupResult!.StatusCode, Is.EqualTo(StatusCodes.BadNotFound));
         }
 
+        /// <summary>
+        /// A subsequent write resumes after the confirmed chunk even if its response header could not be decoded.
+        /// </summary>
         [Test]
         public async Task ConfirmedWriteAdvancesCursorDespiteHeaderFailureAsync()
         {

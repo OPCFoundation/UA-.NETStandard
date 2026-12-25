@@ -127,6 +127,9 @@ namespace Opc.Ua.Client.Tests
                 null, nodeId, It.IsAny<CancellationToken>()), Times.Once);
         }
 
+        /// <summary>
+        /// Cancellation of discovery interrupts the in-flight read of enumeration metadata.
+        /// </summary>
         [Test]
         public async Task DiscoveryDeadlineCancelsPrivateEnumMetadataReadAsync()
         {

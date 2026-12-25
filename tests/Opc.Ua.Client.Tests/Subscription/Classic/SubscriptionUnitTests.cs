@@ -241,6 +241,9 @@ namespace Opc.Ua.Client.Tests
             Assert.That(rental.TryGetValue(out EventNotificationList? _), Is.False);
         }
 
+        /// <summary>
+        /// A creation response with an unreadable header still supplies the subscription ID and publishing state.
+        /// </summary>
         [Test]
         public async Task ClassicCreationPreservesIdWhenResponseHeaderCannotBeDeliveredAsync()
         {
@@ -332,6 +335,9 @@ namespace Opc.Ua.Client.Tests
             Assert.That((await subscription.CreateItemsAsync(ct).ConfigureAwait(false)).Count, Is.Zero);
         }
 
+        /// <summary>
+        /// A completed deletion clears the subscription and signals observers once before reporting the header error.
+        /// </summary>
         [TestCase(false)]
         [TestCase(true)]
         public async Task ClassicDeleteNotifiesObserversBeforeReportingHeaderFailureAsync(bool uncertain)
@@ -354,6 +360,9 @@ namespace Opc.Ua.Client.Tests
             Assert.That(changes, Is.EqualTo(new[] { SubscriptionChangeMask.Deleted }));
         }
 
+        /// <summary>
+        /// Applying a removal and addition for the same link follows the server's batch order after a header failure.
+        /// </summary>
         [TestCase(0u, true)]
         [TestCase(1u, false)]
         public async Task ClassicTriggeringMatchesRemovalOrderWithinWireBatchesAsync(uint limit, bool linked)
@@ -385,6 +394,9 @@ namespace Opc.Ua.Client.Tests
             Assert.That(item.TriggeringItemId, Is.EqualTo(linked ? trigger.Status.Id : 0u));
         }
 
+        /// <summary>
+        /// A header failure preserves accepted link changes while leaving rejected additions and removals unapplied.
+        /// </summary>
         [Test]
         public async Task ClassicTriggeringPreservesOnlyAcceptedLinksAfterHeaderFailureAsync()
         {
@@ -428,6 +440,9 @@ namespace Opc.Ua.Client.Tests
             }
         }
 
+        /// <summary>
+        /// A confirmed item deletion clears its pending change before the caller receives the delivery failure.
+        /// </summary>
         [Test]
         public async Task ClassicDeletePreservesResultBeforeReportingHeaderFailureAsync()
         {

@@ -261,23 +261,6 @@ namespace Opc.Ua.AI.Client
             return response.Results[0].OutputArguments;
         }
 
-        /// <summary>
-        /// Retains the instance method response until the caller has projected its typed outputs.
-        /// </summary>
-        internal async ValueTask<CallResponse> CallForResponseAsync(
-            NodeId objectId, string methodBrowseName, ArrayOf<Variant> inputArguments,
-            ISessionClient? typedSession, CancellationToken cancellationToken)
-        {
-            if (typedSession != null && !ReferenceEquals(typedSession, TypedOutputSession))
-            {
-                throw new ServiceResultException(StatusCodes.BadInvalidState);
-            }
-            NodeId methodId = await ResolveChildAsync(
-                objectId, methodBrowseName, cancellationToken).ConfigureAwait(false);
-            return await CallResolvedAsync(
-                objectId, methodId, inputArguments, cancellationToken, typedSession).ConfigureAwait(false);
-        }
-
         public async ValueTask<ArrayOf<Variant>> CallInNamespaceAsync(
             NodeId objectId,
             string methodBrowseName,
@@ -336,23 +319,6 @@ namespace Opc.Ua.AI.Client
                 throw;
             }
             await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
-        }
-
-        private async ValueTask<(FileTypeClient Proxy, uint Handle, NodeId CloseId)> OpenInstanceFileAsync(
-            NodeId file, byte mode, CancellationToken ct)
-        {
-            NodeId open = await ResolveChildAsync(file, global::Opc.Ua.BrowseNames.Open, 0, ct)
-                .ConfigureAwait(false);
-            NodeId close = await ResolveChildAsync(file, global::Opc.Ua.BrowseNames.Close, 0, ct)
-                .ConfigureAwait(false);
-            if (open.IsNull || close.IsNull)
-            {
-                throw new ServiceResultException(StatusCodes.BadMethodInvalid);
-            }
-            var proxy = new FileTypeClient(Session, file, Telemetry);
-            uint handle = await proxy.OpenOwnedAsync(mode, open, close, allowAdditionalOutputs: true, ct)
-                .ConfigureAwait(false);
-            return (proxy, handle, close);
         }
 
         private async ValueTask WriteFileAsync(
@@ -546,23 +512,6 @@ namespace Opc.Ua.AI.Client
             await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
         }
 
-        /// <summary>
-        /// Reads an optional array without treating an explicitly captured value as an absent field.
-        /// </summary>
-        /// <typeparam name="T">The expected structure type.</typeparam>
-        internal static ArrayOf<T> ReadStructureArray<T>(
-            ArrayOf<NodeId> nodes, ArrayOf<DataValue> values, IServiceMessageContext context, ref int cursor, int index)
-            where T : class, IEncodeable
-        {
-            if (nodes[index].IsNull)
-            {
-                return ArrayOf<T>.Empty;
-            }
-            Variant value = values[cursor++].WrappedValue;
-            ExtensionObjectResolution.RequireTypedValue(value);
-            return value.TryGetValue(out ArrayOf<T> array, context) ? array : ArrayOf<T>.Empty;
-        }
-
         public static string? ReadString(DataValue value)
         {
             return value.WrappedValue.TryGetValue(out string? text) ? text : null;
@@ -624,6 +573,57 @@ namespace Opc.Ua.AI.Client
             }
             nodeId = NodeId.Null;
             return false;
+        }
+
+        /// <summary>
+        /// Retains the instance method response until the caller has projected its typed outputs.
+        /// </summary>
+        internal async ValueTask<CallResponse> CallForResponseAsync(
+            NodeId objectId, string methodBrowseName, ArrayOf<Variant> inputArguments,
+            ISessionClient? typedSession, CancellationToken cancellationToken)
+        {
+            if (typedSession != null && !ReferenceEquals(typedSession, TypedOutputSession))
+            {
+                throw new ServiceResultException(StatusCodes.BadInvalidState);
+            }
+            NodeId methodId = await ResolveChildAsync(
+                objectId, methodBrowseName, cancellationToken).ConfigureAwait(false);
+            return await CallResolvedAsync(
+                objectId, methodId, inputArguments, cancellationToken, typedSession).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Reads an optional array without treating an explicitly captured value as an absent field.
+        /// </summary>
+        /// <typeparam name="T">The expected structure type.</typeparam>
+        internal static ArrayOf<T> ReadStructureArray<T>(
+            ArrayOf<NodeId> nodes, ArrayOf<DataValue> values, IServiceMessageContext context, ref int cursor, int index)
+            where T : class, IEncodeable
+        {
+            if (nodes[index].IsNull)
+            {
+                return ArrayOf<T>.Empty;
+            }
+            Variant value = values[cursor++].WrappedValue;
+            ExtensionObjectResolution.RequireTypedValue(value);
+            return value.TryGetValue(out ArrayOf<T> array, context) ? array : ArrayOf<T>.Empty;
+        }
+
+        private async ValueTask<(FileTypeClient Proxy, uint Handle, NodeId CloseId)> OpenInstanceFileAsync(
+            NodeId file, byte mode, CancellationToken ct)
+        {
+            NodeId open = await ResolveChildAsync(file, global::Opc.Ua.BrowseNames.Open, 0, ct)
+                .ConfigureAwait(false);
+            NodeId close = await ResolveChildAsync(file, global::Opc.Ua.BrowseNames.Close, 0, ct)
+                .ConfigureAwait(false);
+            if (open.IsNull || close.IsNull)
+            {
+                throw new ServiceResultException(StatusCodes.BadMethodInvalid);
+            }
+            var proxy = new FileTypeClient(Session, file, Telemetry);
+            uint handle = await proxy.OpenOwnedAsync(mode, open, close, allowAdditionalOutputs: true, ct)
+                .ConfigureAwait(false);
+            return (proxy, handle, close);
         }
 
         private static ArrayOf<NodeId> CreateNullNodes(int count)

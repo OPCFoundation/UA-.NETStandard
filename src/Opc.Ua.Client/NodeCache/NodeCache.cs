@@ -159,6 +159,11 @@ namespace Opc.Ua.Client
         /// </summary>
         internal Func<NodeId, Task>? BeforeFetchClaimForTest { get; set; }
 
+        /// <summary>
+        /// Cancels the underlying shared value fetch when the cache owner stops, not when one waiter leaves.
+        /// </summary>
+        internal CancellationToken ValueFetchLifetime { get; init; }
+
         /// <inheritdoc/>
         public async ValueTask<INode> GetNodeAsync(NodeId nodeId, CancellationToken ct)
         {
@@ -259,11 +264,6 @@ namespace Opc.Ua.Client
                 }
             }
         }
-
-        /// <summary>
-        /// Cancels the underlying shared value fetch when the cache owner stops, not when one waiter leaves.
-        /// </summary>
-        internal CancellationToken ValueFetchLifetime { get; init; }
 
         /// <inheritdoc/>
         public ValueTask<DataValue> GetValueAsync(NodeId nodeId, CancellationToken ct)
@@ -419,41 +419,6 @@ namespace Opc.Ua.Client
                 }
                 return await GetNodesAsync(targetIds.ToArrayOf(), ct).ConfigureAwait(false);
             }
-        }
-
-        /// <summary>
-        /// Selects reference targets and enforces the caller's limit before fetching target attributes.
-        /// </summary>
-        internal async ValueTask<ArrayOf<INode>> GetBoundedReferencesAsync(
-            ArrayOf<NodeId> sources, NodeId referenceType, bool isInverse, int maximum,
-            Func<ReferenceDescription, bool>? include, CancellationToken ct)
-        {
-            Dictionary<NodeId, ArrayOf<ReferenceDescription>> bySource = await GetReferenceSetsAsync(sources, ct)
-                .ConfigureAwait(false);
-            var targets = new List<NodeId>();
-            foreach (NodeId source in sources)
-            {
-                foreach (ReferenceDescription reference in bySource[source])
-                {
-                    if (reference.IsForward == isInverse || reference.ReferenceTypeId != referenceType ||
-                        (include != null && !include(reference)))
-                    {
-                        continue;
-                    }
-                    NodeId target = ToNodeId(reference.NodeId);
-                    if (target.IsNull)
-                    {
-                        continue;
-                    }
-                    if (targets.Count == maximum)
-                    {
-                        throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,
-                            "Too many reference targets for the configured discovery limit.");
-                    }
-                    targets.Add(target);
-                }
-            }
-            return await GetNodesAsync(targets.ToArrayOf(), ct).ConfigureAwait(false);
         }
 
         /// <inheritdoc/>
@@ -1234,6 +1199,41 @@ namespace Opc.Ua.Client
                 return ToNodeId(dataTypes[0].NodeId);
             }
             return NodeId.Null;
+        }
+
+        /// <summary>
+        /// Selects reference targets and enforces the caller's limit before fetching target attributes.
+        /// </summary>
+        internal async ValueTask<ArrayOf<INode>> GetBoundedReferencesAsync(
+            ArrayOf<NodeId> sources, NodeId referenceType, bool isInverse, int maximum,
+            Func<ReferenceDescription, bool>? include, CancellationToken ct)
+        {
+            Dictionary<NodeId, ArrayOf<ReferenceDescription>> bySource = await GetReferenceSetsAsync(sources, ct)
+                .ConfigureAwait(false);
+            var targets = new List<NodeId>();
+            foreach (NodeId source in sources)
+            {
+                foreach (ReferenceDescription reference in bySource[source])
+                {
+                    if (reference.IsForward == isInverse || reference.ReferenceTypeId != referenceType ||
+                        (include != null && !include(reference)))
+                    {
+                        continue;
+                    }
+                    NodeId target = ToNodeId(reference.NodeId);
+                    if (target.IsNull)
+                    {
+                        continue;
+                    }
+                    if (targets.Count == maximum)
+                    {
+                        throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,
+                            "Too many reference targets for the configured discovery limit.");
+                    }
+                    targets.Add(target);
+                }
+            }
+            return await GetNodesAsync(targets.ToArrayOf(), ct).ConfigureAwait(false);
         }
 
         /// <summary>

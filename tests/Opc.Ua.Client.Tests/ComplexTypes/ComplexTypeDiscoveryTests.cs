@@ -21,6 +21,9 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
     [Category("Client")]
     public sealed class ComplexTypeDiscoveryTests
     {
+        /// <summary>
+        /// Legacy discovery rejects an oversized set of enumeration subtypes before fetching their attributes.
+        /// </summary>
         [Test]
         public async Task LegacyLimitRejectsEnumTargetsBeforeReadingAttributesAsync()
         {
@@ -513,6 +516,9 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             return new NodeId("Binary" + type.IdentifierAsString, type.NamespaceIndex);
         }
 
+        /// <summary>
+        /// Builds an inverse HasEncoding reference from a wire encoding to its owning data type.
+        /// </summary>
         private static ReferenceDescription Owner(ExpandedNodeId id)
         {
             return new ReferenceDescription

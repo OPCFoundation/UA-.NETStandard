@@ -448,83 +448,6 @@ namespace Opc.Ua.Client.WebApi
             return SendRequestCoreAsync(request, responseContextFactory, ct);
         }
 
-        private async ValueTask<IServiceResponse> SendRequestCoreAsync(
-            IServiceRequest request,
-            IResponseContextFactory? responseContextFactory,
-            CancellationToken ct)
-        {
-            if (request == null)
-            {
-                throw new ArgumentNullException(nameof(request));
-            }
-            ThrowIfDisposed();
-            Connection connection;
-            lock (m_connectionLock)
-            {
-                connection = m_connection ?? throw BadNotConnected();
-            }
-            ChannelQuotas quotas = connection.Quotas;
-            IServiceRequest wireRequest = CoreUtils.Clone(request) ??
-                throw new ServiceResultException(
-                    StatusCodes.BadEncodingError, "The service request could not be cloned.");
-            PendingRequest pending = connection.Register(wireRequest, responseContextFactory);
-            try
-            {
-                byte[] requestBytes;
-                using (var memory = new MemoryStream())
-                {
-                    using (var encoder = new JsonEncoder(memory, quotas.MessageContext, JsonEncoderOptions.Compact))
-                    {
-                        encoder.EncodeMessage(wireRequest, wireRequest.TypeId);
-                    }
-                    requestBytes = memory.ToArray();
-                }
-
-                using CancellationTokenSource timeout = m_timeProvider.CreateCancellationTokenSource(
-                    OperationTimeout > 0 ? TimeSpan.FromMilliseconds(OperationTimeout) : Timeout.InfiniteTimeSpan);
-                using var requestCancellation = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
-                CancellationToken requestToken = requestCancellation.Token;
-                using CancellationTokenRegistration registration = requestToken.Register(
-                    () => pending.Completion.TrySetCanceled(requestToken));
-                try
-                {
-                    await connection.SendAsync(requestBytes, responseContextFactory, requestToken)
-                        .ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (requestToken.IsCancellationRequested)
-                {
-                    pending.Completion.TrySetCanceled(requestToken);
-                }
-                catch (ServiceResultException ex) when (ex.StatusCode == StatusCodes.BadInvalidState)
-                {
-                    throw;
-                }
-                catch (Exception exception) when (
-                    exception is ServiceResultException or WebSocketException or IOException or
-                        ObjectDisposedException or OperationCanceledException)
-                {
-                    connection.Stop(new ServiceResultException(
-                        StatusCodes.BadConnectionClosed, "The WebSocket send failed.", exception));
-                }
-                try
-                {
-                    return await pending.Completion.Task.ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (
-                    timeout.IsCancellationRequested && !ct.IsCancellationRequested)
-                {
-                    throw ServiceResultException.Create(
-                        StatusCodes.BadRequestTimeout,
-                        "WSS OpenAPI request timed out after {0} ms.",
-                        OperationTimeout);
-                }
-            }
-            finally
-            {
-                connection.Remove(pending);
-            }
-        }
-
         /// <summary>
         /// Decoder options applied to every inbound response. Clients
         /// typically don't know all server namespace URIs up front, so
@@ -690,32 +613,6 @@ namespace Opc.Ua.Client.WebApi
                 throw failure;
             }
 
-            private PendingRequest? MatchResponse(byte[] bytes)
-            {
-                uint wireHandle = RequestHandleReader.FromJsonResponse(
-                    bytes, Quotas.MessageContext.MaxEncodingNestingLevels);
-                lock (m_lock)
-                {
-                    if (m_pending.TryGetValue(wireHandle, out PendingRequest? pending))
-                    {
-                        return pending.Completion.Task.IsCompleted ? null : pending;
-                    }
-                    if (wireHandle > kUnknownCancelTargetHandle && wireHandle <= m_lastRequestHandle)
-                    {
-                        return null;
-                    }
-                }
-
-                // Distinguish a malformed envelope from an unsolicited response without
-                // activating any service or application fields for an unissued handle.
-                using var decoder = new JsonDecoder(
-                    new System.Buffers.ReadOnlySequence<byte>(bytes), Quotas.MessageContext);
-                NodeId typeId = decoder.ReadNodeId("UaTypeId");
-                throw new ServiceResultException(Quotas.MessageContext.Factory.TryGetEncodeableType(typeId, out _)
-                    ? StatusCodes.BadUnknownResponse
-                    : StatusCodes.BadDecodingError);
-            }
-
             public bool Remove(PendingRequest pending)
             {
                 lock (m_lock)
@@ -866,6 +763,32 @@ namespace Opc.Ua.Client.WebApi
                 {
                     DisposeResources();
                 }
+            }
+
+            private PendingRequest? MatchResponse(byte[] bytes)
+            {
+                uint wireHandle = RequestHandleReader.FromJsonResponse(
+                    bytes, Quotas.MessageContext.MaxEncodingNestingLevels);
+                lock (m_lock)
+                {
+                    if (m_pending.TryGetValue(wireHandle, out PendingRequest? pending))
+                    {
+                        return pending.Completion.Task.IsCompleted ? null : pending;
+                    }
+                    if (wireHandle > kUnknownCancelTargetHandle && wireHandle <= m_lastRequestHandle)
+                    {
+                        return null;
+                    }
+                }
+
+                // Distinguish a malformed envelope from an unsolicited response without
+                // activating any service or application fields for an unissued handle.
+                using var decoder = new JsonDecoder(
+                    new System.Buffers.ReadOnlySequence<byte>(bytes), Quotas.MessageContext);
+                NodeId typeId = decoder.ReadNodeId("UaTypeId");
+                throw new ServiceResultException(Quotas.MessageContext.Factory.TryGetEncodeableType(typeId, out _)
+                    ? StatusCodes.BadUnknownResponse
+                    : StatusCodes.BadDecodingError);
             }
 
             private bool TryBeginOperation()
@@ -1175,6 +1098,83 @@ namespace Opc.Ua.Client.WebApi
                 }
             }
             return false;
+        }
+
+        private async ValueTask<IServiceResponse> SendRequestCoreAsync(
+            IServiceRequest request,
+            IResponseContextFactory? responseContextFactory,
+            CancellationToken ct)
+        {
+            if (request == null)
+            {
+                throw new ArgumentNullException(nameof(request));
+            }
+            ThrowIfDisposed();
+            Connection connection;
+            lock (m_connectionLock)
+            {
+                connection = m_connection ?? throw BadNotConnected();
+            }
+            ChannelQuotas quotas = connection.Quotas;
+            IServiceRequest wireRequest = CoreUtils.Clone(request) ??
+                throw new ServiceResultException(
+                    StatusCodes.BadEncodingError, "The service request could not be cloned.");
+            PendingRequest pending = connection.Register(wireRequest, responseContextFactory);
+            try
+            {
+                byte[] requestBytes;
+                using (var memory = new MemoryStream())
+                {
+                    using (var encoder = new JsonEncoder(memory, quotas.MessageContext, JsonEncoderOptions.Compact))
+                    {
+                        encoder.EncodeMessage(wireRequest, wireRequest.TypeId);
+                    }
+                    requestBytes = memory.ToArray();
+                }
+
+                using CancellationTokenSource timeout = m_timeProvider.CreateCancellationTokenSource(
+                    OperationTimeout > 0 ? TimeSpan.FromMilliseconds(OperationTimeout) : Timeout.InfiniteTimeSpan);
+                using var requestCancellation = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
+                CancellationToken requestToken = requestCancellation.Token;
+                using CancellationTokenRegistration registration = requestToken.Register(
+                    () => pending.Completion.TrySetCanceled(requestToken));
+                try
+                {
+                    await connection.SendAsync(requestBytes, responseContextFactory, requestToken)
+                        .ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (requestToken.IsCancellationRequested)
+                {
+                    pending.Completion.TrySetCanceled(requestToken);
+                }
+                catch (ServiceResultException ex) when (ex.StatusCode == StatusCodes.BadInvalidState)
+                {
+                    throw;
+                }
+                catch (Exception exception) when (
+                    exception is ServiceResultException or WebSocketException or IOException or
+                        ObjectDisposedException or OperationCanceledException)
+                {
+                    connection.Stop(new ServiceResultException(
+                        StatusCodes.BadConnectionClosed, "The WebSocket send failed.", exception));
+                }
+                try
+                {
+                    return await pending.Completion.Task.ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (
+                    timeout.IsCancellationRequested && !ct.IsCancellationRequested)
+                {
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadRequestTimeout,
+                        "WSS OpenAPI request timed out after {0} ms.",
+                        OperationTimeout);
+                }
+            }
+            finally
+            {
+                connection.Remove(pending);
+            }
         }
 
         private static ServiceResultException SubProtocolNegotiationFailed() =>

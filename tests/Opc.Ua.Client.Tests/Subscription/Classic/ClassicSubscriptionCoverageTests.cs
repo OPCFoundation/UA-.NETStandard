@@ -554,6 +554,9 @@ namespace Opc.Ua.Client.Tests
                 It.IsAny<CancellationToken>()), Times.Exactly(2));
         }
 
+        /// <summary>
+        /// A completed modification updates the sampling interval and notifies observers before surfacing the error.
+        /// </summary>
         [Test]
         public async Task ModifyNotifiesObserversBeforeReportingLocalDeliveryFailureAsync()
         {
@@ -580,6 +583,9 @@ namespace Opc.Ua.Client.Tests
             Assert.That(item.AttributesModified, Is.False);
         }
 
+        /// <summary>
+        /// Durable, resend and refresh calls use their successful method results despite local header failures.
+        /// </summary>
         [Test]
         public async Task ControlCallsKeepSuccessfulResultsWhenHeaderDeliveryFailsAsync()
         {
@@ -969,6 +975,9 @@ namespace Opc.Ua.Client.Tests
             Assert.That(created.Status.Id, Is.EqualTo(77u));
         }
 
+        /// <summary>
+        /// A timeout from GetMonitoredItems fails the transfer rather than recreating the subscription.
+        /// </summary>
         [Test]
         public async Task ReceivedGetMonitoredItemsTimeoutPreventsDestructiveRecreationAsync()
         {

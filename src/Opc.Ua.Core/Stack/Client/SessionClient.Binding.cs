@@ -26,6 +26,12 @@ namespace Opc.Ua
         internal bool IsNativeBinding => this is BoundSessionClient;
 
         /// <summary>
+        /// A bound client invokes generated services directly, without an enclosing session batch.
+        /// </summary>
+        internal Func<ITransportChannel, IServiceRequest, CancellationToken, ValueTask<IServiceResponse>>?
+            BindingDispatch { get; set; }
+
+        /// <summary>
         /// Captures a client for the current authenticated binding.
         /// </summary>
         /// <inheritdoc/>
@@ -246,12 +252,6 @@ namespace Opc.Ua
                 return ServiceDispatch(transport, request, ct);
             }
         }
-
-        /// <summary>
-        /// A bound client invokes generated services directly, without an enclosing session batch.
-        /// </summary>
-        internal Func<ITransportChannel, IServiceRequest, CancellationToken, ValueTask<IServiceResponse>>?
-            BindingDispatch { get; set; }
 
         private readonly Lock m_sessionBindingGate = new();
         private long m_sessionIncarnation;

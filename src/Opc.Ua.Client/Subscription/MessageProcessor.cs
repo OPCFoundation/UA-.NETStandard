@@ -806,7 +806,8 @@ namespace Opc.Ua.Client.Subscriptions
                     // for its original.
                     await RepublishConsecutiveAsync(curSeqNum, incoming.AvailableSequenceNumbers, ct)
                         .ConfigureAwait(false);
-                    if (GetNextSequenceNumber(LastDataSequenceNumberProcessed) != curSeqNum)
+                    if (Volatile.Read(ref m_transfer) != null ||
+                        GetNextSequenceNumber(LastDataSequenceNumberProcessed) != curSeqNum)
                     {
                         BufferDataMessage(incoming);
                         return;
@@ -873,7 +874,8 @@ namespace Opc.Ua.Client.Subscriptions
             }
             foreach (uint seq in SortAscendingWrapAware(candidates.ToArray()))
             {
-                if (seq != GetNextSequenceNumber(LastDataSequenceNumberProcessed))
+                if (Volatile.Read(ref m_transfer) != null ||
+                    seq != GetNextSequenceNumber(LastDataSequenceNumberProcessed))
                 {
                     break;
                 }
@@ -902,12 +904,16 @@ namespace Opc.Ua.Client.Subscriptions
             uint[] available = GetKnownAvailableSequenceNumbers();
             foreach (uint seq in SortAscendingWrapAware(available))
             {
+                if (Volatile.Read(ref m_transfer) != null)
+                {
+                    return;
+                }
                 if (IsNewerSequenceNumber(oldest, seq))
                 {
                     await TryRepublishAsync(seq, oldest, ct).ConfigureAwait(false);
                 }
             }
-            if (TryTakePending(oldest, out IncomingMessage pending))
+            if (Volatile.Read(ref m_transfer) == null && TryTakePending(oldest, out IncomingMessage pending))
             {
                 await DispatchDataMessageAsync(pending, ct).ConfigureAwait(false);
             }
@@ -1249,6 +1255,10 @@ namespace Opc.Ua.Client.Subscriptions
             }
             foreach (uint seq in SortAscendingWrapAware(candidates.ToArray()))
             {
+                if (Volatile.Read(ref m_transfer) != null)
+                {
+                    return;
+                }
                 uint next = GetNextSequenceNumber(LastDataSequenceNumberProcessed);
                 if (seq != next)
                 {
@@ -1262,9 +1272,17 @@ namespace Opc.Ua.Client.Subscriptions
                 if (!await TryRepublishAsync(seq, gapEnd, ct)
                     .ConfigureAwait(false))
                 {
+                    if (Volatile.Read(ref m_transfer) != null)
+                    {
+                        return;
+                    }
                     RecordSkippedSequenceNumbers(seq, GetNextSequenceNumber(seq));
                 }
                 LastDataSequenceNumberProcessed = seq;
+            }
+            if (Volatile.Read(ref m_transfer) != null)
+            {
+                return;
             }
             uint firstSkipped = GetNextSequenceNumber(LastDataSequenceNumberProcessed);
             if (firstSkipped != gapEnd)
@@ -1620,7 +1638,8 @@ namespace Opc.Ua.Client.Subscriptions
             uint[] ordered = SortAscendingWrapAware(candidates.ToArray());
             foreach (uint seq in ordered)
             {
-                if (seq != GetNextSequenceNumber(LastDataSequenceNumberProcessed))
+                if (Volatile.Read(ref m_transfer) != null ||
+                    seq != GetNextSequenceNumber(LastDataSequenceNumberProcessed))
                 {
                     break;
                 }
@@ -2092,7 +2111,7 @@ namespace Opc.Ua.Client.Subscriptions
                         PublishState.Republish,
                         republish.ResponseHeader.StringTable.ToArray() ?? [],
                         ct).ConfigureAwait(false);
-                    return true;
+                    return m_retiredSequences?.Contains(missing) != true;
                 }
                 Logger.SubscriptionRepublishingMessageSequenceNumberSeqNumber(
                     Id,

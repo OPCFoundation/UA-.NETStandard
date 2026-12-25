@@ -44,6 +44,9 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
             Assert.That(opts.SubscriptionEngineFactory, Is.Null);
         }
 
+        /// <summary>
+        /// The builder rejects zero cache and timeout limits and cannot combine lazy delivery with eager loading.
+        /// </summary>
         [Test]
         public void LazyDeliveryRejectsConflictingModesAndInvalidLimits()
         {
@@ -58,6 +61,9 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
                 Throws.ArgumentException);
         }
 
+        /// <summary>
+        /// Conflicting delivery modes on the builder and session factory fail before an endpoint is required.
+        /// </summary>
         [Test]
         public async Task ConflictingFactorySettingsFailBeforeEndpointSelectionAsync()
         {

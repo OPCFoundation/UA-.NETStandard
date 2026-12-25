@@ -772,6 +772,9 @@ namespace Opc.Ua.Client.Tests
                 Is.Zero);
         }
 
+        /// <summary>
+        /// A successful transfer retains its ID on the target session without a retry after header conversion fails.
+        /// </summary>
         [Test]
         public async Task CompletedTransferSurvivesHeaderConversionFailureAsync()
         {

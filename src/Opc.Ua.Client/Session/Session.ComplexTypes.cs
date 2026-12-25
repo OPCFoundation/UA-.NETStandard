@@ -35,17 +35,6 @@ namespace Opc.Ua.Client
         internal ISessionClient ControlServices =>
             m_serviceAdapter == null ? this : GetBatchClient(GetComplexTypes());
 
-        private static ITransportChannel ValidateSessionChannel(
-            ITransportChannel channel, LazyComplexTypeOptions? options)
-        {
-            if (channel == null)
-            {
-                throw new ArgumentNullException(nameof(channel));
-            }
-            options?.ValidateChannel(channel);
-            return channel;
-        }
-
         /// <summary>
         /// Attaches immutable configuration to a newly created session.
         /// </summary>
@@ -188,23 +177,6 @@ namespace Opc.Ua.Client
             }
         }
 
-        private void RetireApplicationClient()
-        {
-            if (m_applicationClient != null)
-            {
-                TrackRetirement(m_applicationClient.DisposeAsync());
-                m_applicationClient = null;
-            }
-        }
-
-        private void TrackRetirement(ValueTask disposal)
-        {
-            Task retired = disposal.AsTask();
-            m_retiredTypes = m_retiredTypes.Status == TaskStatus.RanToCompletion
-                ? retired
-                : Task.WhenAll(m_retiredTypes, retired);
-        }
-
         /// <summary>
         /// Receives Publish on the internal pump. Ordered dispatch owns application delivery.
         /// </summary>
@@ -250,13 +222,6 @@ namespace Opc.Ua.Client
             }
         }
 
-        private Task DisposeComplexTypesAsync()
-        {
-            RetireComplexTypes();
-            ComplexTypeDeliveryFailed = null;
-            return m_retiredTypes;
-        }
-
         /// <summary>
         /// Returns the coordinator for the current generation, never a retired worker.
         /// </summary>
@@ -281,6 +246,41 @@ namespace Opc.Ua.Client
                     m_lazyOptions ?? throw new ServiceResultException(StatusCodes.BadInvalidState),
                     m_timeProvider);
             }
+        }
+
+        private static ITransportChannel ValidateSessionChannel(
+            ITransportChannel channel, LazyComplexTypeOptions? options)
+        {
+            if (channel == null)
+            {
+                throw new ArgumentNullException(nameof(channel));
+            }
+            options?.ValidateChannel(channel);
+            return channel;
+        }
+
+        private void RetireApplicationClient()
+        {
+            if (m_applicationClient != null)
+            {
+                TrackRetirement(m_applicationClient.DisposeAsync());
+                m_applicationClient = null;
+            }
+        }
+
+        private void TrackRetirement(ValueTask disposal)
+        {
+            Task retired = disposal.AsTask();
+            m_retiredTypes = m_retiredTypes.Status == TaskStatus.RanToCompletion
+                ? retired
+                : Task.WhenAll(m_retiredTypes, retired);
+        }
+
+        private Task DisposeComplexTypesAsync()
+        {
+            RetireComplexTypes();
+            ComplexTypeDeliveryFailed = null;
+            return m_retiredTypes;
         }
 
         /// <summary>

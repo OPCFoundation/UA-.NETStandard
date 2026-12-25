@@ -2861,6 +2861,9 @@ namespace Opc.Ua.Client.Subscriptions
             }
         }
 
+        /// <summary>
+        /// Transfer uses the received sequence numbers instead of recreating the subscription after a header error.
+        /// </summary>
         [Test]
         public async Task TransferHeaderFailurePreservesSuccessfulTransferAndSequenceNumbersAsync()
         {

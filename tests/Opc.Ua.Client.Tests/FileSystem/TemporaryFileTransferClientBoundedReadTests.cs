@@ -22,9 +22,15 @@ namespace Opc.Ua.Client.Tests.FileSystem
     [Parallelizable(ParallelScope.All)]
     public sealed class TemporaryFileTransferClientBoundedReadTests
     {
+        /// <summary>
+        /// Supplies good, uncertain and bad generation results that include a file handle.
+        /// </summary>
         private static IEnumerable<StatusCode> GenerationStatuses =>
             [StatusCodes.Good, StatusCodes.Uncertain, StatusCodes.BadUnexpectedError];
 
+        /// <summary>
+        /// If delivery fails after file generation, the client closes the handle without copying any bytes.
+        /// </summary>
         [TestCaseSource(nameof(GenerationStatuses))]
         public async Task DeliveryFailureAfterGenerationClosesWithoutReadingAsync(StatusCode status)
         {

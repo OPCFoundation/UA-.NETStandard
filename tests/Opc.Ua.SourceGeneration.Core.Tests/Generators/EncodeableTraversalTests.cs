@@ -195,12 +195,27 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Assert.That(original[0].WrappedValue, Is.EqualTo(Variant.From(9)));
         }
 
+        /// <summary>
+        /// Records field order and values during traversal and optionally replaces the visited data.
+        /// </summary>
         private sealed class Visitor : IEncodeableVisitor
         {
+            /// <summary>
+            /// Gets a value indicating whether traversal replaces integer values and extension objects.
+            /// </summary>
             public bool Replace { get; init; }
+            /// <summary>
+            /// Gets field names in traversal order, including repeated array and matrix elements.
+            /// </summary>
             public List<string> Fields { get; } = [];
+            /// <summary>
+            /// Gets the integer values seen before any replacements were applied.
+            /// </summary>
             public List<int> Values { get; } = [];
 
+            /// <summary>
+            /// Records the integer field and optionally adds ten to distinguish a replacement from its original.
+            /// </summary>
             public Variant VisitVariant(string fieldName, Variant value)
             {
                 Fields.Add(fieldName);
@@ -208,17 +223,26 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                 return Replace ? Variant.From(value.GetInt32() + 10) : value;
             }
 
+            /// <summary>
+            /// Visits the wrapped Variant while preserving the other components of the data value.
+            /// </summary>
             public DataValue VisitDataValue(string fieldName, in DataValue value)
             {
                 return value.WithWrappedValue(VisitVariant(fieldName, value.WrappedValue));
             }
 
+            /// <summary>
+            /// Records the field and optionally substitutes an extension object with a recognizable type ID.
+            /// </summary>
             public ExtensionObject VisitExtensionObject(string fieldName, ExtensionObject value)
             {
                 Fields.Add(fieldName);
                 return Replace ? new ExtensionObject(new ExpandedNodeId(77)) : value;
             }
 
+            /// <summary>
+            /// Records the enclosing field before recursively visiting the nested object's fields.
+            /// </summary>
             public void VisitEncodeable(string fieldName, IEncodeable value)
             {
                 Fields.Add(fieldName);
@@ -226,16 +250,37 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             }
         }
 
+        /// <summary>
+        /// Expected traversal order for the inherited, active and nested packet fields.
+        /// </summary>
         private static readonly string[] s_packetFields =
         [
             "Header", "Selection", "Active", "One", "Data", "Many", "Data", "Grid", "Data", "Bodies", "Bodies"
         ];
+        /// <summary>
+        /// Integer values expected on the first traversal of the sample packet.
+        /// </summary>
         private static readonly int[] s_originalValues = [1, 2, 3, 4];
+        /// <summary>
+        /// Integer values expected after the replacing visitor has updated each active field.
+        /// </summary>
         private static readonly int[] s_updatedValues = [11, 12, 13, 14];
+        /// <summary>
+        /// Dimensions that distinguish the empty matrix from a missing field.
+        /// </summary>
         private static readonly int[] s_emptyDimensions = [0, 3];
+        /// <summary>
+        /// Shape the visitor must preserve when replacing extension object elements.
+        /// </summary>
         private static readonly int[] s_bodyDimensions = [1, 2, 1];
+        /// <summary>
+        /// Serialized names of the inherited and declared fields on the source-defined type.
+        /// </summary>
         private static readonly string[] s_sourceFields = ["wire-name", "samples"];
 
+        /// <summary>
+        /// Model with optional fields, a union and nested value types in scalar, array and matrix form.
+        /// </summary>
         private const string kModel =
             """
             <?xml version="1.0" encoding="utf-8" ?>
@@ -276,6 +321,9 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             </opc:ModelDesign>
             """;
 
+        /// <summary>
+        /// Packet initializer with deliberately populated inactive fields to detect unintended visits.
+        /// </summary>
         private const string kSetup =
             """
             using Opc.Ua;

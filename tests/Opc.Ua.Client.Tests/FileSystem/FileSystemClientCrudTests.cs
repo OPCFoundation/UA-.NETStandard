@@ -180,6 +180,9 @@ namespace Opc.Ua.Client.Tests.FileSystem
                     .ConfigureAwait(false));
         }
 
+        /// <summary>
+        /// A successful delete evicts the cached file even when the caller receives the original delivery error.
+        /// </summary>
         [Test]
         public async Task CompletedDeleteInvalidatesCacheWithoutTranslatingLocalFailureAsync()
         {

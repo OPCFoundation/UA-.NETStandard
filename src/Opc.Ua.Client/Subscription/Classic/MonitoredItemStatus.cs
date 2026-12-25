@@ -21,6 +21,12 @@ namespace Opc.Ua.Client
         /// </summary>
         public bool Created => Id != 0;
 
+        /// <inheritdoc/>
+        public ExtensionObject RawFilterResult { get; private set; }
+
+        /// <inheritdoc/>
+        public ComplexTypeDeliveryException? FilterResultError { get; internal set; }
+
         /// <summary>
         /// Whether a create request has been sent to the server but not yet completed.
         /// This flag is used to prevent duplicate creation requests in multi-threaded scenarios.
@@ -76,12 +82,6 @@ namespace Opc.Ua.Client
         /// The result of applying the filter
         /// </summary>
         public MonitoringFilterResult? FilterResult { get; private set; }
-
-        /// <inheritdoc/>
-        public ExtensionObject RawFilterResult { get; private set; }
-
-        /// <inheritdoc/>
-        public ComplexTypeDeliveryException? FilterResultError { get; internal set; }
 
         /// <summary>
         /// The length of the queue used to buffer values.
@@ -235,14 +235,6 @@ namespace Opc.Ua.Client
             }
         }
 
-        private void SetFilterResult(ExtensionObject result)
-        {
-            FilterResultError = null;
-            FilterResult = result.TryGetValue(out MonitoringFilterResult? filterResult)
-                ? CoreUtils.Clone(filterResult) : null;
-            RawFilterResult = FilterResult == null ? result : default;
-        }
-
         /// <summary>
         /// Updates the object with the results of a delete item request.
         /// </summary>
@@ -264,6 +256,14 @@ namespace Opc.Ua.Client
         internal void SetError(ServiceResult error)
         {
             Error = error;
+        }
+
+        private void SetFilterResult(ExtensionObject result)
+        {
+            FilterResultError = null;
+            FilterResult = result.TryGetValue(out MonitoringFilterResult? filterResult)
+                ? CoreUtils.Clone(filterResult) : null;
+            RawFilterResult = FilterResult == null ? result : default;
         }
     }
 }

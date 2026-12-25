@@ -23,6 +23,9 @@ namespace Opc.Ua.Scales.Tests
     [Category("Scales")]
     public sealed class ScalesClientTests
     {
+        /// <summary>
+        /// Explicit delivery rejects weight registration before the client sends a state-changing method call.
+        /// </summary>
         [Test]
         public async Task ExplicitRegisterWeightRejectsBeforeMutationAsync()
         {

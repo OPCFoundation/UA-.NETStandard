@@ -63,6 +63,9 @@ namespace Opc.Ua.WotCon.Tests.Client
             m_file = new WoTAssetFileTypeClient(m_session.Object, new NodeId("td-file", 1), telemetry);
         }
 
+        /// <summary>
+        /// Header conversion failure closes an undelivered Open handle but does not close a handle consumed by commit.
+        /// </summary>
         [TestCase(true)]
         [TestCase(false)]
         public async Task LocalHeaderFailureReleasesOnlyAnUnreturnedOpenAsync(bool opening)

@@ -116,12 +116,6 @@ namespace Opc.Ua.Client.FileSystem
             }
         }
 
-        private ValueTask TerminateAsync()
-        {
-            m_terminated = true;
-            return m_inner.MarkDisposedWithoutClosingAsync();
-        }
-
         /// <inheritdoc/>
         public async ValueTask DisposeAsync()
         {
@@ -135,6 +129,12 @@ namespace Opc.Ua.Client.FileSystem
         {
             Dispose(disposing: true);
             GC.SuppressFinalize(this);
+        }
+
+        private ValueTask TerminateAsync()
+        {
+            m_terminated = true;
+            return m_inner.MarkDisposedWithoutClosingAsync();
         }
 
         /// <summary>

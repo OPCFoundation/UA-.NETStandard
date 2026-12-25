@@ -373,65 +373,6 @@ namespace Opc.Ua.Client.WebApi
             return SendRequestCoreAsync(request, responseContextFactory, ct);
         }
 
-        private async ValueTask<IServiceResponse> SendRequestCoreAsync(
-            IServiceRequest request,
-            IResponseContextFactory? responseContextFactory,
-            CancellationToken ct)
-        {
-            if (request == null)
-            {
-                throw new ArgumentNullException(nameof(request));
-            }
-            ThrowIfDisposed();
-            WebApiClient client = m_client ?? throw BadNotConnected();
-
-            // Apply the OperationTimeout like every other channel does and map
-            // HTTP transport failures onto ServiceResultExceptions (mirrors
-            // HttpsTransportChannel): the session keep-alive, the managed
-            // channel lease and the publish worker only recognise those.
-            int operationTimeout = OperationTimeout;
-            using CancellationTokenSource? timeoutCts = operationTimeout > 0
-                ? m_timeProvider.CreateCancellationTokenSource(
-                    TimeSpan.FromMilliseconds(operationTimeout))
-                : null;
-            using CancellationTokenSource? linkedCts = timeoutCts != null
-                ? CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token)
-                : null;
-            try
-            {
-                return await DispatchAsync(client, request, responseContextFactory, linkedCts?.Token ?? ct)
-                    .ConfigureAwait(false);
-            }
-            catch (HttpRequestException hre)
-            {
-                m_logger.WebApiRequestFailed(hre, nameof(WebApiTransportChannel));
-                throw ServiceResultException.Create(
-                    MapRequestFailure(hre),
-                    hre,
-                    "Error sending Web API request: {0}",
-                    hre.InnerException?.Message ?? hre.Message);
-            }
-            catch (OperationCanceledException oce) when (!ct.IsCancellationRequested)
-            {
-                // Either the OperationTimeout or the HttpClient/RequestTimeout
-                // fired - the caller did not cancel.
-                m_logger.WebApiRequestTimedOut(oce, nameof(WebApiTransportChannel), operationTimeout);
-                throw ServiceResultException.Create(
-                    StatusCodes.BadRequestTimeout,
-                    "Web API request timed out (OperationTimeout {0} ms).",
-                    operationTimeout);
-            }
-            catch (IOException ioe)
-            {
-                m_logger.WebApiRequestFailed(ioe, nameof(WebApiTransportChannel));
-                throw ServiceResultException.Create(
-                    StatusCodes.BadNotConnected,
-                    ioe,
-                    "Error reading Web API response: {0}",
-                    ioe.Message);
-            }
-        }
-
         private static StatusCode MapRequestFailure(HttpRequestException exception)
         {
             // Throttling (HTTP 429/503) never gets here: WebApiClient already
@@ -505,6 +446,65 @@ namespace Opc.Ua.Client.WebApi
             m_settings?.ServerCertificate?.Dispose();
             m_settings?.ClientCertificate?.Dispose();
             m_settings?.ClientCertificateChain?.Dispose();
+        }
+
+        private async ValueTask<IServiceResponse> SendRequestCoreAsync(
+            IServiceRequest request,
+            IResponseContextFactory? responseContextFactory,
+            CancellationToken ct)
+        {
+            if (request == null)
+            {
+                throw new ArgumentNullException(nameof(request));
+            }
+            ThrowIfDisposed();
+            WebApiClient client = m_client ?? throw BadNotConnected();
+
+            // Apply the OperationTimeout like every other channel does and map
+            // HTTP transport failures onto ServiceResultExceptions (mirrors
+            // HttpsTransportChannel): the session keep-alive, the managed
+            // channel lease and the publish worker only recognise those.
+            int operationTimeout = OperationTimeout;
+            using CancellationTokenSource? timeoutCts = operationTimeout > 0
+                ? m_timeProvider.CreateCancellationTokenSource(
+                    TimeSpan.FromMilliseconds(operationTimeout))
+                : null;
+            using CancellationTokenSource? linkedCts = timeoutCts != null
+                ? CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token)
+                : null;
+            try
+            {
+                return await DispatchAsync(client, request, responseContextFactory, linkedCts?.Token ?? ct)
+                    .ConfigureAwait(false);
+            }
+            catch (HttpRequestException hre)
+            {
+                m_logger.WebApiRequestFailed(hre, nameof(WebApiTransportChannel));
+                throw ServiceResultException.Create(
+                    MapRequestFailure(hre),
+                    hre,
+                    "Error sending Web API request: {0}",
+                    hre.InnerException?.Message ?? hre.Message);
+            }
+            catch (OperationCanceledException oce) when (!ct.IsCancellationRequested)
+            {
+                // Either the OperationTimeout or the HttpClient/RequestTimeout
+                // fired - the caller did not cancel.
+                m_logger.WebApiRequestTimedOut(oce, nameof(WebApiTransportChannel), operationTimeout);
+                throw ServiceResultException.Create(
+                    StatusCodes.BadRequestTimeout,
+                    "Web API request timed out (OperationTimeout {0} ms).",
+                    operationTimeout);
+            }
+            catch (IOException ioe)
+            {
+                m_logger.WebApiRequestFailed(ioe, nameof(WebApiTransportChannel));
+                throw ServiceResultException.Create(
+                    StatusCodes.BadNotConnected,
+                    ioe,
+                    "Error reading Web API response: {0}",
+                    ioe.Message);
+            }
         }
 
         private WebApiClientOptions BuildClientOptions(TransportChannelSettings settings)

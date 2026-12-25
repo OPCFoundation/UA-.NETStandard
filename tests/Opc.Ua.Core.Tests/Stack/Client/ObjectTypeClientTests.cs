@@ -132,6 +132,9 @@ namespace Opc.Ua.Core.Tests.Stack.Client
                 null, It.IsAny<ArrayOf<BrowsePath>>(), It.IsAny<CancellationToken>()), Times.Once());
         }
 
+        /// <summary>
+        /// A typed method forwards both input arguments in order rather than nesting them in another array.
+        /// </summary>
         [Test]
         public async Task TypedMethodCallPreservesArgumentCardinalityAsync()
         {
@@ -388,6 +391,9 @@ namespace Opc.Ua.Core.Tests.Stack.Client
                 return CallMethodAsync(methodId, ct, args);
             }
 
+            /// <summary>
+            /// Invokes the test method through the typed output guard with the supplied input arguments.
+            /// </summary>
             public ValueTask<ArrayOf<Variant>> CallTypedAsync(ArrayOf<Variant> args)
             {
                 return CallMethodAsync(EnsureTypedOutputsSupported(), new NodeId(2000), "urn:test", "Method",

@@ -870,6 +870,9 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             Assert.That(pool.DuplicateReturns, Is.Zero);
         }
 
+        /// <summary>
+        /// A generation retired at dispatch fails with BadInvalidState before the transport starts a send.
+        /// </summary>
         [Test]
         public async Task RetiredGenerationCannotSubmitAWriteAsync()
         {

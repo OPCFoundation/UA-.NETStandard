@@ -42,6 +42,9 @@ namespace Opc.Ua.Client.Tests
             Assert.That(factory.ReturnDiagnostics, Is.EqualTo(DiagnosticsMasks.None));
         }
 
+        /// <summary>
+        /// Invalid options prevent channel creation, while an unsupported channel is disposed exactly once.
+        /// </summary>
         [TestCase(true)]
         [TestCase(false)]
         public async Task FailedLazyCreationDoesNotLeakAChannelAsync(bool invalidOptions)
@@ -79,16 +82,28 @@ namespace Opc.Ua.Client.Tests
             }
         }
 
+        /// <summary>
+        /// Tracks channel allocation so tests can distinguish option validation from transport rejection.
+        /// </summary>
         private sealed class ChannelFactory : DefaultSessionFactory
         {
+            /// <summary>
+            /// Supplies a controlled transport for the session creation attempt.
+            /// </summary>
             public ChannelFactory(ITelemetryContext telemetry, ITransportChannel channel)
                 : base(telemetry)
             {
                 m_channel = channel;
             }
 
+            /// <summary>
+            /// Gets a value indicating whether session creation requested a transport.
+            /// </summary>
             public bool Requested { get; private set; }
 
+            /// <summary>
+            /// Records the allocation request and returns the supplied transport without opening a connection.
+            /// </summary>
             public override Task<ITransportChannel> CreateChannelAsync(
                 ApplicationConfiguration configuration,
                 ITransportWaitingConnection? connection,
@@ -101,6 +116,9 @@ namespace Opc.Ua.Client.Tests
                 return Task.FromResult(m_channel);
             }
 
+            /// <summary>
+            /// Transport whose disposal the test observes after session creation fails.
+            /// </summary>
             private readonly ITransportChannel m_channel;
         }
 

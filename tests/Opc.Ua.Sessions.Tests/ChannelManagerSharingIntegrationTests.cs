@@ -255,6 +255,9 @@ namespace Opc.Ua.Sessions.Tests
             }
         }
 
+        /// <summary>
+        /// A managed client honors explicit delivery selected by the returned session and can resolve its raw values.
+        /// </summary>
         [Test]
         [CancelAfter(120_000)]
         public async Task ManagedClientAdoptsPolicyFromReturnedSessionAsync(CancellationToken ct)
@@ -273,6 +276,9 @@ namespace Opc.Ua.Sessions.Tests
             Assert.That(resolved.TryGetValue(out BuildInfo? _), Is.True);
         }
 
+        /// <summary>
+        /// Invalidating type metadata refreshes decoded values without retiring the borrowed request context.
+        /// </summary>
         [Test]
         [CancelAfter(120_000)]
         public async Task MetadataInvalidationKeepsBorrowedDispatchUsableAsync(CancellationToken ct)
@@ -295,6 +301,9 @@ namespace Opc.Ua.Sessions.Tests
             Assert.That(context.Invalidated.IsCompleted, Is.False);
         }
 
+        /// <summary>
+        /// A conflict with the returned session's delivery policy fails after a single connection attempt.
+        /// </summary>
         [Test]
         [CancelAfter(120_000)]
         public async Task ForwardedPolicyConflictDoesNotRetryTheConnectionAsync(CancellationToken ct)
@@ -314,6 +323,9 @@ namespace Opc.Ua.Sessions.Tests
             Assert.That(factory.Created, Is.EqualTo(1));
         }
 
+        /// <summary>
+        /// Managed reads update keep-alive activity and reuse a client that tracks changes to limits and diagnostics.
+        /// </summary>
         [Test]
         [CancelAfter(120_000)]
         public async Task LazyManagedCallsUseLiveRequestSettingsAsync(CancellationToken ct)
@@ -484,15 +496,27 @@ namespace Opc.Ua.Sessions.Tests
             }
         }
 
+        /// <summary>
+        /// Creates sessions with an explicit delivery policy supplied only at session construction time.
+        /// </summary>
         private sealed class ForwardingSessionFactory : DefaultSessionFactory
         {
+            /// <summary>
+            /// Initializes the forwarding factory with the shared channel fixture's telemetry.
+            /// </summary>
             public ForwardingSessionFactory(ITelemetryContext telemetry)
                 : base(telemetry)
             {
             }
 
+            /// <summary>
+            /// Gets the number of session creation attempts, including attempts rejected by the managed client.
+            /// </summary>
             public int Created { get; private set; }
 
+            /// <summary>
+            /// Counts the attempt and creates a session that retains application bodies for explicit resolution.
+            /// </summary>
             public override ISession Create(
                 ITransportChannel channel,
                 ApplicationConfiguration configuration,

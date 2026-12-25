@@ -462,18 +462,6 @@ namespace Opc.Ua.Client.Subscriptions
             return SaturatingTimeSpan.FromHours(revised);
         }
 
-        private async ValueTask<CallResponse> CallControlAsync(
-            ArrayOf<CallMethodRequest> requests, CancellationToken ct)
-        {
-            (CallResponse response, ComplexTypeDeliveryException? error) = await SubscriptionServiceDelivery
-                .ReceiveAsync(() => m_context.MethodServiceSet.CallAsync(null, requests, ct)).ConfigureAwait(false);
-            if (error != null)
-            {
-                ReportServiceDeliveryFailure(error);
-            }
-            return response;
-        }
-
         /// <inheritdoc/>
         public async ValueTask<TimeSpan> SetAsDurableAsync(
             Func<TimeSpan?> lifetime,
@@ -1560,20 +1548,6 @@ namespace Opc.Ua.Client.Subscriptions
             OnSubscriptionDeleteCompleted();
         }
 
-        private async ValueTask<DeleteSubscriptionsResponse> ReceiveDeleteAsync(
-            ArrayOf<uint> subscriptionIds, CancellationToken ct)
-        {
-            (DeleteSubscriptionsResponse response, ComplexTypeDeliveryException? error) =
-                await SubscriptionServiceDelivery.ReceiveAsync(() =>
-                    m_context.SubscriptionServiceSet.DeleteSubscriptionsAsync(null, subscriptionIds, ct))
-                    .ConfigureAwait(false);
-            if (error != null)
-            {
-                ReportServiceDeliveryFailure(error);
-            }
-            return response;
-        }
-
         /// <summary>
         /// Creates a subscription on the server and adds all monitored items.
         /// </summary>
@@ -1729,12 +1703,6 @@ namespace Opc.Ua.Client.Subscriptions
             ReportServiceDeliveryFailure(error);
         }
 
-        private void ReportServiceDeliveryFailure(ComplexTypeDeliveryException error)
-        {
-            Logger.SubscriptionServiceDeliveryFailed(error, Id, error.StatusCode);
-            OnSubscriptionStateChanged(SubscriptionState.Error);
-        }
-
         /// <summary>
         /// Update the subscription with the given revised settings.
         /// </summary>
@@ -1834,6 +1802,38 @@ namespace Opc.Ua.Client.Subscriptions
                 SubscriptionState.Created : SubscriptionState.Modified;
             m_monitoredItems.OnSubscriptionStateChange(state, CurrentPublishingInterval);
             OnSubscriptionStateChanged(state);
+        }
+
+        private async ValueTask<CallResponse> CallControlAsync(
+            ArrayOf<CallMethodRequest> requests, CancellationToken ct)
+        {
+            (CallResponse response, ComplexTypeDeliveryException? error) = await SubscriptionServiceDelivery
+                .ReceiveAsync(() => m_context.MethodServiceSet.CallAsync(null, requests, ct)).ConfigureAwait(false);
+            if (error != null)
+            {
+                ReportServiceDeliveryFailure(error);
+            }
+            return response;
+        }
+
+        private async ValueTask<DeleteSubscriptionsResponse> ReceiveDeleteAsync(
+            ArrayOf<uint> subscriptionIds, CancellationToken ct)
+        {
+            (DeleteSubscriptionsResponse response, ComplexTypeDeliveryException? error) =
+                await SubscriptionServiceDelivery.ReceiveAsync(() =>
+                    m_context.SubscriptionServiceSet.DeleteSubscriptionsAsync(null, subscriptionIds, ct))
+                    .ConfigureAwait(false);
+            if (error != null)
+            {
+                ReportServiceDeliveryFailure(error);
+            }
+            return response;
+        }
+
+        private void ReportServiceDeliveryFailure(ComplexTypeDeliveryException error)
+        {
+            Logger.SubscriptionServiceDeliveryFailed(error, Id, error.StatusCode);
+            OnSubscriptionStateChanged(SubscriptionState.Error);
         }
 
         /// <summary>

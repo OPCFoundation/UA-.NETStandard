@@ -59,6 +59,9 @@ namespace Opc.Ua.Di.Tests
             Assert.That(stream.CanRead, Is.True);
         }
 
+        /// <summary>
+        /// An uncertain or malformed Open response still releases the issued handle without sending payload bytes.
+        /// </summary>
         [TestCase("method")]
         [TestCase("service")]
         [TestCase("extra")]
@@ -148,6 +151,9 @@ namespace Opc.Ua.Di.Tests
         }
 
         private static readonly byte[] s_payload = [1, 3, 5, 7, 9];
+        /// <summary>
+        /// Expected method sequence when the update file is generated but Open cannot be accepted.
+        /// </summary>
         private static readonly string[] s_rejectedOpenMethods = ["GenerateFileForWrite", "Open", "Close"];
         private static readonly string[] s_canceledMethods = ["GenerateFileForWrite", "Open", "Write", "Close"];
 
@@ -280,6 +286,9 @@ namespace Opc.Ua.Di.Tests
             public NodeId CompletionId { get; init; }
             public string? HeaderFailure { get; init; }
             public string? InvalidCommit { get; init; }
+            /// <summary>
+            /// Gets the simulated status, diagnostic or output problem applied to the Open response.
+            /// </summary>
             public string? OpenProblem { get; init; }
             public bool TranslationFailure { get; init; }
             public CancellationTokenSource? CancelOnWrite { get; init; }

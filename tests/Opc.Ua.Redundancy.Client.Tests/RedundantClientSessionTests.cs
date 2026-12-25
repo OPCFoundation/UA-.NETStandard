@@ -39,6 +39,9 @@ namespace Opc.Ua.Client.Redundancy.Tests
             m_telemetry = NUnitTelemetryContext.Create();
         }
 
+        /// <summary>
+        /// Typed output support follows the current leader rather than the session active when the proxy was created.
+        /// </summary>
         [Test]
         public async Task TypedProxyGuardFollowsTheActiveLeaderAsync()
         {
@@ -58,6 +61,9 @@ namespace Opc.Ua.Client.Redundancy.Tests
             Assert.That(proxy.CheckOutputs, Throws.Nothing);
         }
 
+        /// <summary>
+        /// Method fallback stops before dispatch if leadership passes to a session that requires explicit resolution.
+        /// </summary>
         [Test]
         public async Task TypedFallbackCannotSwitchToExplicitLeaderAsync()
         {
@@ -104,18 +110,30 @@ namespace Opc.Ua.Client.Redundancy.Tests
                 It.IsAny<CancellationToken>()), Times.Never);
         }
 
+        /// <summary>
+        /// Exposes the typed output guard and method fallback through a proxy bound to the redundant session.
+        /// </summary>
         private sealed class TypedProxy : ObjectTypeClient
         {
+            /// <summary>
+            /// Binds the test proxy to the Server object through the supplied session.
+            /// </summary>
             public TypedProxy(ISession session, ITelemetryContext telemetry)
                 : base(session, ObjectIds.Server, telemetry)
             {
             }
 
+            /// <summary>
+            /// Checks typed output support against the session currently serving the proxy.
+            /// </summary>
             public void CheckOutputs()
             {
                 EnsureTypedOutputsSupported();
             }
 
+            /// <summary>
+            /// Calls ReadStructure through the typed guard so the test can switch leaders during method fallback.
+            /// </summary>
             public ValueTask<ArrayOf<Variant>> InvokeAsync()
             {
                 return CallMethodAsync(EnsureTypedOutputsSupported(), new NodeId(1234), Namespaces.OpcUa,

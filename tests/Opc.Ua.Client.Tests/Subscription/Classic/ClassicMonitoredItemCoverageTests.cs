@@ -364,6 +364,9 @@ namespace Opc.Ua.Client.Tests
             });
         }
 
+        /// <summary>
+        /// A rejected filter keeps the raw result from each create or modify attempt alongside the server error.
+        /// </summary>
         [Test]
         public void RejectedFilterKeepsCreateAndModifyDiagnostics()
         {

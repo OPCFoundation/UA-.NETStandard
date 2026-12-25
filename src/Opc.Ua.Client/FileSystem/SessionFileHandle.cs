@@ -106,6 +106,16 @@ namespace Opc.Ua.Client.FileSystem
             return (stateMachine, result);
         }
 
+        /// <inheritdoc/>
+        public async ValueTask DisposeAsync()
+        {
+            if (!m_closed)
+            {
+                m_closed = true;
+                await m_file.CloseAfterFailureAsync(m_handle).ConfigureAwait(false);
+            }
+        }
+
         private async ValueTask<CallMethodResult> CloseCoreAsync(
             ObjectTypeClient proxy, ExpandedNodeId method, CancellationToken ct)
         {
@@ -128,16 +138,6 @@ namespace Opc.Ua.Client.FileSystem
                 // An Uncertain result does not establish a commit, but is not safe to replay.
                 m_closed = StatusCode.IsNotBad(outcome.StatusCode);
                 IsCommitted = StatusCode.IsGood(outcome.StatusCode) && ReferenceEquals(proxy, m_transfer);
-            }
-        }
-
-        /// <inheritdoc/>
-        public async ValueTask DisposeAsync()
-        {
-            if (!m_closed)
-            {
-                m_closed = true;
-                await m_file.CloseAfterFailureAsync(m_handle).ConfigureAwait(false);
             }
         }
 

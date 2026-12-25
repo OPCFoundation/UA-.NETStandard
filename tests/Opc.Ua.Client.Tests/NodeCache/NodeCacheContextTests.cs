@@ -443,6 +443,9 @@ namespace Opc.Ua.Client.Tests
             Assert.That(result.Errors.ToList(), Is.All.EqualTo(ServiceResult.Good));
         }
 
+        /// <summary>
+        /// Fetching a node with unresolved role permissions fails instead of caching null permission entries.
+        /// </summary>
         [TestCase(Attributes.RolePermissions)]
         [TestCase(Attributes.UserRolePermissions)]
         public async Task CapturedPermissionsAreNotProjectedAsNullEntriesAsync(uint attributeId)

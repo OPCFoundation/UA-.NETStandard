@@ -70,6 +70,9 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                 It.IsAny<ArrayOf<MonitoredItemCreateRequest>>(), It.IsAny<CancellationToken>()), Times.Once);
         }
 
+        /// <summary>
+        /// A local call failure is reported separately while the received handles synchronize transferred items.
+        /// </summary>
         [Test]
         public async Task TransferUsesReceivedHandlesAfterLocalCallFailureAsync()
         {
@@ -94,6 +97,9 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
             Assert.That(m_context.DeliveryFailure, Is.SameAs(failure));
         }
 
+        /// <summary>
+        /// A confirmed mode change takes effect and leaves no retry pending after a delivery failure.
+        /// </summary>
         [Test]
         public async Task CompletedMonitoringModeChangeIsNotReplayedAfterDeliveryFailureAsync()
         {
@@ -128,6 +134,9 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                 It.IsAny<CancellationToken>()), Times.Once);
         }
 
+        /// <summary>
+        /// The manager reports a header error without scheduling a second deletion for an already removed item.
+        /// </summary>
         [Test]
         public async Task CompletedDeleteIsNotRequeuedAfterHeaderConversionFailureAsync()
         {

@@ -336,6 +336,9 @@ namespace Opc.Ua.Client.Tests.FileSystem
             Assert.That(fixture.Requests, Is.Empty);
         }
 
+        /// <summary>
+        /// Invalid diagnostics preserve the completed commit and prevent disposal from closing the handle again.
+        /// </summary>
         [Test]
         public async Task InvalidCommitDiagnosticsDoNotCloseAConsumedHandleAsync()
         {
@@ -365,6 +368,9 @@ namespace Opc.Ua.Client.Tests.FileSystem
             ]));
         }
 
+        /// <summary>
+        /// A received Close or CloseAndCommit consumes the handle, but only a good commit marks it committed.
+        /// </summary>
         [Test]
         public async Task CompletedCloseIsNotRepeatedWhenDeliveryFailsAsync(
             [Values] bool commit, [Values] bool uncertain)

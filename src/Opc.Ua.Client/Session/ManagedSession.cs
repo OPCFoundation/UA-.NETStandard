@@ -130,6 +130,11 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
+        /// Reports failure to materialize an entire notification without replacing the Publish outcome.
+        /// </summary>
+        public event EventHandler<ComplexTypeDeliveryFailedEventArgs>? ComplexTypeDeliveryFailed;
+
+        /// <summary>
         /// Creates a new <see cref="ManagedSession"/> that is connected
         /// to the specified endpoint.
         /// </summary>
@@ -1058,11 +1063,6 @@ namespace Opc.Ua.Client
         /// <see cref="IManagedTransportChannel"/> supplied by a channel manager.
         /// </summary>
         public event Action<ManagedSession, ChannelStateChange>? ChannelStateChanged;
-
-        /// <summary>
-        /// Reports failure to materialize an entire notification without replacing the Publish outcome.
-        /// </summary>
-        public event EventHandler<ComplexTypeDeliveryFailedEventArgs>? ComplexTypeDeliveryFailed;
 
         /// <inheritdoc/>
         public async Task ReconnectAsync(
@@ -3562,11 +3562,6 @@ namespace Opc.Ua.Client
             m_publishError?.Invoke(this, e);
         }
 
-        private void OnComplexTypeDeliveryFailed(object? sender, ComplexTypeDeliveryFailedEventArgs e)
-        {
-            ComplexTypeDeliveryFailed?.Invoke(this, e);
-        }
-
         private void OnInnerSubscriptionsChanged(object? sender, EventArgs e)
         {
             m_subscriptionsChanged?.Invoke(this, e);
@@ -4002,6 +3997,11 @@ namespace Opc.Ua.Client
         internal ValueTask AbandonServerSessionAsync()
         {
             return DisposeCoreAsync(retainServerSession: true);
+        }
+
+        private void OnComplexTypeDeliveryFailed(object? sender, ComplexTypeDeliveryFailedEventArgs e)
+        {
+            ComplexTypeDeliveryFailed?.Invoke(this, e);
         }
 
         private sealed class DelayState : IDisposable

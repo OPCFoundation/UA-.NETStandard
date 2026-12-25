@@ -233,6 +233,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             Assert.That(decoded.IssuerCertificates.IsEmpty, Is.True);
         }
 
+        /// <summary>
+        /// A local delivery or diagnostics failure after OpenWithMasks closes the issued handle exactly once.
+        /// </summary>
         [TestCase(false)]
         [TestCase(true)]
         public async Task FailedOpenWithMasksDeliveryClosesIssuedHandleAsync(bool invalidDiagnostics)

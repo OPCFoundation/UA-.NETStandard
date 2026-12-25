@@ -466,6 +466,9 @@ namespace Opc.Ua.Client.Tests.ModelChange
                 Is.EqualTo(1));
         }
 
+        /// <summary>
+        /// The tracker invalidates the affected node and refreshes namespaces without replacing the raw event data.
+        /// </summary>
         [Test]
         public async Task ExplicitModelChangeInvalidatesTheAffectedNodeWithoutChangingTheEvent()
         {
@@ -496,6 +499,9 @@ namespace Opc.Ua.Client.Tests.ModelChange
             Assert.That(changes.GetExtensionObjectArray()[0].TryGetAsBinary(out _), Is.True);
         }
 
+        /// <summary>
+        /// An unreadable change forces a full cache clear and a namespace refresh.
+        /// </summary>
         [Test]
         public async Task UnreadableChangeEntryInvalidatesTheEntireCache()
         {

@@ -306,6 +306,9 @@ namespace Opc.Ua.Client.Tests.ManagedSession
                 It.IsAny<CancellationToken>()), Times.Never);
         }
 
+        /// <summary>
+        /// Failover extracts the active session's subscription IDs from diagnostics captured in explicit mode.
+        /// </summary>
         [Test]
         public async Task ExplicitDiagnosticsDoNotSilentlySkipActiveSubscriptionsAsync()
         {

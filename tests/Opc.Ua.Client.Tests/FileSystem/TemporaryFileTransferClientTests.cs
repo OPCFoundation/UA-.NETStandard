@@ -40,6 +40,9 @@ namespace Opc.Ua.Client.Tests.FileSystem
             Assert.That(completion, Is.EqualTo(new NodeId(99)));
         }
 
+        /// <summary>
+        /// After a header failure, a second commit returns the received completion ID without another server call.
+        /// </summary>
         [TestCase(false)]
         [TestCase(true)]
         public async Task CommitHeaderFailureDoesNotCloseOrRepeatSuccessfulCommitAsync(bool uncertain)
@@ -58,6 +61,9 @@ namespace Opc.Ua.Client.Tests.FileSystem
             Assert.That(harness.CloseCount, Is.Zero);
         }
 
+        /// <summary>
+        /// Missing completion output disables the stream and repeated commits return the original projection error.
+        /// </summary>
         [Test]
         public async Task MissingGeneratedCompletionDoesNotRepeatTheCommitAsync()
         {
@@ -78,6 +84,9 @@ namespace Opc.Ua.Client.Tests.FileSystem
             Assert.That(harness.CloseCount, Is.Zero);
         }
 
+        /// <summary>
+        /// A failed Close adds cleanup details to the original write error instead of replacing it.
+        /// </summary>
         [Test]
         public async Task TemporaryCloseFailurePreservesWriteOutcomeAsync()
         {
@@ -106,6 +115,9 @@ namespace Opc.Ua.Client.Tests.FileSystem
             Assert.That(harness.CloseCount, Is.EqualTo(1));
         }
 
+        /// <summary>
+        /// Without a completion ID, a second commit preserves the first delivery error instead of reporting success.
+        /// </summary>
         [Test]
         public async Task MissingCompletionIdCannotBecomeASuccessfulSecondCommitAsync()
         {
@@ -126,6 +138,9 @@ namespace Opc.Ua.Client.Tests.FileSystem
             Assert.That(harness.CloseCount, Is.Zero);
         }
 
+        /// <summary>
+        /// A failed generation response closes the issued handle once and attaches the cleanup status to the error.
+        /// </summary>
         [Test]
         public async Task GenerationHeaderFailureClosesTheUnreturnedHandleAsync(
             [Values] bool read, [Values] bool uncertain)
@@ -153,6 +168,9 @@ namespace Opc.Ua.Client.Tests.FileSystem
             Assert.That(harness.CloseAndCommitCount, Is.Zero);
         }
 
+        /// <summary>
+        /// A Close delivery error leaves the temporary stream unwritable and further disposal sends no requests.
+        /// </summary>
         [Test]
         public async Task CloseHeaderFailureStillDisablesTemporaryStreamAsync()
         {
@@ -349,9 +367,21 @@ namespace Opc.Ua.Client.Tests.FileSystem
 
             public int CloseAndCommitCount { get; private set; }
             public int CloseCount { get; private set; }
+            /// <summary>
+            /// Gets or sets the method ID whose completed response triggers a local delivery failure.
+            /// </summary>
             public uint? FailDeliveryFor { get; set; }
+            /// <summary>
+            /// Gets or sets the method result status preserved in the delivery exception.
+            /// </summary>
             public StatusCode FailedDeliveryStatus { get; set; } = StatusCodes.Good;
+            /// <summary>
+            /// Gets or sets the result returned when cleanup closes a temporary file.
+            /// </summary>
             public StatusCode CloseStatus { get; set; } = StatusCodes.Good;
+            /// <summary>
+            /// Gets or sets whether CloseAndCommit omits its completion ID.
+            /// </summary>
             public bool MissingCompletion { get; set; }
 
             public static TempTransferHarness Create()

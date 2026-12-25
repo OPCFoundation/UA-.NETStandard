@@ -772,6 +772,9 @@ namespace Opc.Ua.Scales.Tests
             Assert.That(sources, Has.Count.EqualTo(m_composed ? 2 : 1));
         }
 
+        /// <summary>
+        /// Typed reads of weight and engineering units reject unresolved values instead of returning defaults.
+        /// </summary>
         [Test]
         public async Task ExplicitWeightAndUnitReadsRejectCapturedStructuresAsync()
         {

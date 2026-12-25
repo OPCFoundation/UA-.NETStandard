@@ -45,6 +45,9 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             }
         }
 
+        /// <summary>
+        /// A malformed output leaves the completed method status, other outputs and original bytes available.
+        /// </summary>
         [Test]
         public async Task MaterializedCallKeepsCompletedResultsWhenARegisteredBodyIsMalformedAsync()
         {
@@ -74,6 +77,9 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             Assert.That(received.Results[0].OutputArguments[1].GetExtensionObject().TryGetAsBinary(out _), Is.True);
         }
 
+        /// <summary>
+        /// Typed projection rejects an unresolved matrix element while a raw matrix read preserves shape and bytes.
+        /// </summary>
         [Test]
         public async Task TypedHelperRejectsCapturedBodyInsideMatrixAsync()
         {
@@ -95,6 +101,9 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             Assert.That(received.Span[1].TryGetAsBinary(out _), Is.True);
         }
 
+        /// <summary>
+        /// Inspecting a request for relay leaves the caller's nested structure instances in place.
+        /// </summary>
         [Test]
         public async Task InspectionKeepsCallerOwnedStructureReferencesAsync()
         {
@@ -111,6 +120,9 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             Assert.That(after, Is.SameAs(before));
         }
 
+        /// <summary>
+        /// Transparent redundancy reads the peer URI and service level without replacing the captured server record.
+        /// </summary>
         [Test]
         public async Task ExplicitControlReadPreservesTransparentRedundancyMembersAsync()
         {
@@ -155,6 +167,9 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             Assert.That(raw.TryGetAsJson(out _), Is.True);
         }
 
+        /// <summary>
+        /// Continuation point release and cancellation return their original responses without type discovery.
+        /// </summary>
         [Test]
         public async Task BoundReleaseAndCancelBypassConversionAsync()
         {
@@ -181,6 +196,9 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
                 .ConfigureAwait(false), Is.SameAs(cancelled));
         }
 
+        /// <summary>
+        /// Capture policies are shared until a namespace is appended, and remapping an index retires the owner.
+        /// </summary>
         [Test]
         public async Task AppendedUrisShareOneCapturePolicyUntilTheNextAppendAsync()
         {
@@ -201,6 +219,9 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             Assert.That(owner.IsCurrent, Is.False);
         }
 
+        /// <summary>
+        /// Resolving a JSON body adds its previously unseen namespace to the session without replacing the raw body.
+        /// </summary>
         [Test]
         public async Task LateJsonNamespaceIsVisibleToTheSessionAsync()
         {
@@ -220,6 +241,9 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             Assert.That(raw.TryGetAsJson(out _), Is.True);
         }
 
+        /// <summary>
+        /// A write fails before changing the input when the destination maps a nested index to a different URI.
+        /// </summary>
         [Test]
         public async Task MaterializedWriteRejectsDifferentMeaningsForAnEmbeddedIndexAsync()
         {
@@ -239,6 +263,9 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             Assert.That(request.NodesToWrite[0].Value.WrappedValue.GetExtensionObject().TryGetAsBinary(out _), Is.True);
         }
 
+        /// <summary>
+        /// Publish and Republish failures identify the undecodable notification and retain the received response.
+        /// </summary>
         [TestCase(false)]
         [TestCase(true)]
         public async Task PublicNotificationRejectsAnUndecodableDeferredBodyAsync(bool republish)
@@ -270,6 +297,9 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             Assert.That(message.NotificationData[0].Encoding, Is.EqualTo(ExtensionObjectEncoding.None));
         }
 
+        /// <summary>
+        /// Configuring explicit delivery on an unsupported transport fails before any request is sent.
+        /// </summary>
         [Test]
         public async Task UnsupportedTransportFailsBeforeSendingAsync()
         {
@@ -278,6 +308,9 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
                 .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported));
         }
 
+        /// <summary>
+        /// A retired coordinator rejects late delivery with BadInvalidState and preserves the received response.
+        /// </summary>
         [TestCase(ComplexTypeDelivery.Explicit)]
         [TestCase(ComplexTypeDelivery.Materialized)]
         public async Task RetiredGenerationCannotDeliverAnOutstandingResponseAsync(ComplexTypeDelivery delivery)
@@ -295,6 +328,9 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
         }
 
+        /// <summary>
+        /// Materialization resolves nested node values and definitions on a copy, leaving the source body raw.
+        /// </summary>
         [TestCase(NodeClass.Variable)]
         [TestCase(NodeClass.VariableType)]
         [TestCase(NodeClass.DataType)]
@@ -417,6 +453,9 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
                 out ByteString _), Is.True);
         }
 
+        /// <summary>
+        /// Round-trips a structure through a binary Variant to capture it with the coordinator's response policy.
+        /// </summary>
         private static ExtensionObject Capture(ComplexTypeCoordinator owner, IEncodeable instance)
         {
             using var encoder = new BinaryEncoder(owner.Source);
@@ -425,7 +464,13 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
             return decoder.ReadVariant(null).GetExtensionObject();
         }
 
+        /// <summary>
+        /// Delivery settings that retain wire bodies for caller-controlled resolution.
+        /// </summary>
         private static readonly LazyComplexTypeOptions s_explicit = new() { Delivery = ComplexTypeDelivery.Explicit };
+        /// <summary>
+        /// Delivery settings that resolve bodies before returning a response.
+        /// </summary>
         private static readonly LazyComplexTypeOptions s_materialized =
             new() { Delivery = ComplexTypeDelivery.Materialized };
     }

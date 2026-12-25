@@ -33,6 +33,9 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             m_telemetry = NUnitTelemetryContext.Create();
         }
 
+        /// <summary>
+        /// A nested JSON response yields its handle only when the configured depth permits reading the header.
+        /// </summary>
         [Test]
         public void ResponseHandleHonorsTheConfiguredJsonDepth()
         {

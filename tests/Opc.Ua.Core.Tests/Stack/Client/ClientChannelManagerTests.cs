@@ -26,6 +26,9 @@ namespace Opc.Ua.Core.Tests.Stack.Client
     {
         private static readonly ICertificateFactory s_factory = DefaultCertificateFactory.Instance;
 
+        /// <summary>
+        /// A failed generation check at physical dispatch prevents a managed request from reaching the transport.
+        /// </summary>
         [Test]
         public async Task DispatchRejectsRetiredGenerationAtThePhysicalChannelAsync()
         {

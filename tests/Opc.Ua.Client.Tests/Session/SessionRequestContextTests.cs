@@ -151,6 +151,9 @@ namespace Opc.Ua.Client.Tests.SessionContexts
                 Is.EqualTo(NodeId.Parse("s=original-token")));
         }
 
+        /// <summary>
+        /// Batched requests accept appended namespaces but stop dispatching when an existing index changes meaning.
+        /// </summary>
         [Test]
         public async Task InternalBatchesAllowNamespaceAppendsButNotRemappingAsync()
         {

@@ -262,6 +262,9 @@ namespace Opc.Ua.Client.Tests
             Assert.That(ex.ParamName, Is.EqualTo("endpoint"));
         }
 
+        /// <summary>
+        /// Invalid lazy type limits fail validation before the factory can wait for a reverse connection.
+        /// </summary>
         [Test]
         public async Task InvalidPolicyFailsBeforeWaitingForReverseConnectionAsync()
         {

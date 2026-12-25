@@ -315,6 +315,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             fixture.AssertSingleUpdateAndConfirmation();
         }
 
+        /// <summary>
+        /// An uncertain update retains its version and item results but cannot trigger confirmation or a retry.
+        /// </summary>
         [Test]
         public async Task UncertainUpdateCannotBecomeAppliedWhenHeaderDeliveryFailsAsync()
         {
