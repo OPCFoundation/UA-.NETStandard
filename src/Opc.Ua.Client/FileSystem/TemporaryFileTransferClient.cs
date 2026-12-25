@@ -251,6 +251,17 @@ namespace Opc.Ua.Client.FileSystem
                 (NodeId file, uint handle) = await Proxy.GenerateFileForWriteAsync(options, ct).ConfigureAwait(false);
                 return (file, handle, default);
             }
+            catch (MethodOutputException ex) when (ex.TryGetCallResult(out CallMethodResult? result))
+            {
+                if (result.OutputArguments.Count >= 2 &&
+                    result.OutputArguments[0].TryGetValue(out NodeId id) && !id.IsNull &&
+                    result.OutputArguments[1].TryGetValue(out uint handle))
+                {
+                    var file = new FileTypeClient(Session, id, Session.MessageContext.Telemetry);
+                    await file.CloseAfterFailureAsync(handle).ConfigureAwait(false);
+                }
+                throw;
+            }
             catch (ComplexTypeDeliveryException ex) when (ex.TryGetCallResult(out CallMethodResult? result))
             {
                 if (result.OutputArguments.Count >= 2 &&

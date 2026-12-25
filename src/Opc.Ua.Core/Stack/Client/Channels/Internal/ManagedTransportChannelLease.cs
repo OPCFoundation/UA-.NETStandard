@@ -336,6 +336,12 @@ namespace Opc.Ua
             ValueTask<IServiceResponse> pending = responseContextFactory == null
                 ? transport.SendRequestAsync(request, ct)
                 : ResponsePolicyChannel.SendAsync(transport, request, responseContextFactory, ct);
+            if (responseContextFactory != null && !IsIdempotentRequest(request))
+            {
+                // The transport already owns cancellation. A second race here can discard an
+                // accepted mutation before the delivery layer sees its result or issued handles.
+                return pending;
+            }
             return ct.CanBeCanceled ? AwaitCancellableAsync(pending.AsTask(), ct) : pending;
 
             static async ValueTask<IServiceResponse> AwaitCancellableAsync(

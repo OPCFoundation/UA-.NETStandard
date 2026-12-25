@@ -48,8 +48,7 @@ namespace Opc.Ua.Client
             {
                 throw new ServiceResultException(response.ResponseHeader.ServiceResult);
             }
-            ClientBase.ValidateResponse(response.Results, requests);
-            ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, requests);
+            ObjectTypeClient.ValidateCallResponse(response, requests);
             return response.Results[0];
         }
     }

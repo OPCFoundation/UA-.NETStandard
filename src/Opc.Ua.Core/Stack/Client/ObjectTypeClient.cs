@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Concurrent;
+using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -29,6 +30,15 @@ namespace Opc.Ua
         /// Gets the response received before projecting the method's output arguments.
         /// </summary>
         public CallResponse Response { get; }
+
+        /// <summary>
+        /// Gets the non-Bad result when a single method completed before local projection failed.
+        /// </summary>
+        internal bool TryGetCallResult([NotNullWhen(true)] out CallMethodResult? result)
+        {
+            result = Response.Results.Count == 1 ? Response.Results[0] : null;
+            return result != null && StatusCode.IsNotBad(result.StatusCode);
+        }
     }
 
     /// <summary>
@@ -449,10 +459,25 @@ namespace Opc.Ua
             {
                 return response;
             }
-            ClientBase.ValidateResponse(response.Results, requests);
-            ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, requests);
-
+            ValidateCallResponse(response, requests);
             return response;
+        }
+
+        /// <summary>
+        /// Preserves a completed method when only the diagnostic array is malformed.
+        /// </summary>
+        internal static void ValidateCallResponse(CallResponse response, ArrayOf<CallMethodRequest> requests)
+        {
+            ClientBase.ValidateResponse(response.Results, requests);
+            try
+            {
+                ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, requests);
+            }
+            catch (ServiceResultException ex) when (response.Results.Count == 1 &&
+                StatusCode.IsNotBad(response.Results[0].StatusCode))
+            {
+                throw new MethodOutputException(response, ex);
+            }
         }
 
         /// <summary>

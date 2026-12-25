@@ -2158,8 +2158,11 @@ namespace Opc.Ua.Client.Subscriptions
                 {
                     return;
                 }
-                if (error != null && error.StatusCode == StatusCodes.BadInvalidState && transferred != null &&
-                    transferred.Contains(sequenceNumber))
+                if (error != null && error.StatusCode == StatusCodes.BadInvalidState &&
+                    publishStateMask != PublishState.Republish &&
+                    (transferred?.Contains(sequenceNumber) == true ||
+                    (Volatile.Read(ref m_transfer) is { } pending && pending.Generation == MessageGeneration &&
+                    pending.Available.Contains(sequenceNumber))))
                 {
                     // The original can belong to a retired session. Republish binds the same data
                     // to the replacement before we open the acknowledgement lifetime.

@@ -59,6 +59,54 @@ namespace Opc.Ua.Client.Tests.FileSystem
         }
 
         [Test]
+        public async Task MissingGeneratedCompletionDoesNotRepeatTheCommitAsync()
+        {
+            using var harness = TempTransferHarness.Create();
+            harness.MissingCompletion = true;
+            UaTemporaryWriteFile temp = await harness.GenerateForWriteAsync().ConfigureAwait(false);
+            await using (temp.ConfigureAwait(false))
+            {
+                MethodOutputException? first = await Assert.ThrowsAsync<MethodOutputException>(
+                    async () => await temp.CommitAsync().ConfigureAwait(false)).ConfigureAwait(false);
+                MethodOutputException? second = await Assert.ThrowsAsync<MethodOutputException>(
+                    async () => await temp.CommitAsync().ConfigureAwait(false)).ConfigureAwait(false);
+                Assert.That(second, Is.SameAs(first));
+                Assert.That(first!.Response.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(temp.Stream.CanWrite, Is.False);
+            }
+            Assert.That(harness.CloseAndCommitCount, Is.EqualTo(1));
+            Assert.That(harness.CloseCount, Is.Zero);
+        }
+
+        [Test]
+        public async Task TemporaryCloseFailurePreservesWriteOutcomeAsync()
+        {
+            using var harness = TempTransferHarness.Create();
+            UaTemporaryWriteFile temp = await harness.GenerateForWriteAsync().ConfigureAwait(false);
+            harness.FailDeliveryFor = Methods.FileType_Write;
+            ComplexTypeDeliveryException? primary = null;
+            ComplexTypeDeliveryException? thrown = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(async () =>
+            {
+                await using (temp.ConfigureAwait(false))
+                {
+                    try
+                    {
+                        await harness.WriteSomeBytesAsync(temp).ConfigureAwait(false);
+                    }
+                    catch (ComplexTypeDeliveryException ex)
+                    {
+                        primary = ex;
+                        harness.FailDeliveryFor = Methods.FileType_Close;
+                        throw;
+                    }
+                }
+            }).ConfigureAwait(false);
+            Assert.That(thrown, Is.SameAs(primary));
+            Assert.That(thrown!.CleanupResult!.StatusCode, Is.EqualTo(StatusCodes.BadDecodingError));
+            Assert.That(harness.CloseCount, Is.EqualTo(1));
+        }
+
+        [Test]
         public async Task MissingCompletionIdCannotBecomeASuccessfulSecondCommitAsync()
         {
             using var harness = TempTransferHarness.Create();

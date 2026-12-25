@@ -120,6 +120,11 @@ namespace Opc.Ua.Client.FileSystem
                 RecordTerminalResult(received);
                 throw;
             }
+            catch (MethodOutputException ex) when (ex.TryGetCallResult(out CallMethodResult? received))
+            {
+                RecordTerminalResult(received);
+                throw;
+            }
             RecordTerminalResult(result);
             return result;
 

@@ -48,8 +48,18 @@ namespace Opc.Ua.Client
         /// Uses the specified Open and Close instance methods, or the generated proxy for null identifiers.
         /// A successfully returned handle belongs to the caller.
         /// </summary>
-        public static async ValueTask<uint> OpenOwnedAsync(
+        public static ValueTask<uint> OpenOwnedAsync(
             this FileTypeClient file, byte mode, NodeId openId, NodeId closeId, CancellationToken ct = default)
+        {
+            return file.OpenOwnedAsync(mode, openId, closeId, allowAdditionalOutputs: false, ct);
+        }
+
+        /// <summary>
+        /// Opens an instance method that optionally returns companion-specific outputs after the handle.
+        /// </summary>
+        public static async ValueTask<uint> OpenOwnedAsync(
+            this FileTypeClient file, byte mode, NodeId openId, NodeId closeId, bool allowAdditionalOutputs,
+            CancellationToken ct = default)
         {
             if (file is null)
             {
@@ -62,7 +72,8 @@ namespace Opc.Ua.Client
             }
             try
             {
-                return await OpenOnCapturedClientAsync(file, mode, openId, closeId, ct).ConfigureAwait(false);
+                return await OpenOnCapturedClientAsync(file, mode, openId, closeId, allowAdditionalOutputs, ct)
+                    .ConfigureAwait(false);
             }
             catch (ComplexTypeDeliveryException ex) when (ex.TryGetCallResult(out CallMethodResult? result))
             {
@@ -76,7 +87,8 @@ namespace Opc.Ua.Client
         }
 
         private static async ValueTask<uint> OpenOnCapturedClientAsync(
-            FileTypeClient file, byte mode, NodeId openId, NodeId closeId, CancellationToken ct)
+            FileTypeClient file, byte mode, NodeId openId, NodeId closeId, bool allowAdditionalOutputs,
+            CancellationToken ct)
         {
             ISessionClient source = file.Session is IActiveSessionSource facade
                 ? facade.Current ?? throw new ServiceResultException(StatusCodes.BadInvalidState)
@@ -114,9 +126,7 @@ namespace Opc.Ua.Client
             using ISessionClient? binding = source switch
             {
                 Session => null,
-                SessionClient bare when bare is ISessionBinding || bare.GetType() == typeof(SessionClient) ||
-                    bare.GetType() == typeof(SessionClientBatched) =>
-                    await bare.CaptureDispatchAsync(ct).ConfigureAwait(false),
+                SessionClient bare => await bare.CaptureDispatchAsync(ct).ConfigureAwait(false),
                 ISessionBinding => null,
                 ISessionBindingProvider provider => await provider.CreateBindingAsync(ct).ConfigureAwait(false),
                 _ => null
@@ -131,12 +141,13 @@ namespace Opc.Ua.Client
                 }
                 FileTypeClient proxy = file.Session is IActiveSessionSource
                     ? new FileTypeClient(owner, file.ObjectId, file.Telemetry) : file;
-                return OpenOnOwnerAsync(owner, proxy, mode, openId, closeId, ct);
+                return OpenOnOwnerAsync(owner, proxy, mode, openId, closeId, allowAdditionalOutputs, ct);
             }
         }
 
         private static async ValueTask<uint> OpenOnOwnerAsync(
-            ISessionClient client, FileTypeClient file, byte mode, NodeId openId, NodeId closeId, CancellationToken ct)
+            ISessionClient client, FileTypeClient file, byte mode, NodeId openId, NodeId closeId,
+            bool allowAdditionalOutputs, CancellationToken ct)
         {
             ArrayOf<CallMethodRequest> requests = [new CallMethodRequest
             {
@@ -166,7 +177,7 @@ namespace Opc.Ua.Client
                     throw ServiceResultException.Create(result.StatusCode, 0, response.DiagnosticInfos,
                         response.ResponseHeader.StringTable);
                 }
-                if (!openId.IsNull && (!issued || result.OutputArguments.Count != 1))
+                if (!openId.IsNull && (!issued || (!allowAdditionalOutputs && result.OutputArguments.Count != 1)))
                 {
                     throw new ServiceResultException(StatusCodes.BadDecodingError, "Open must return one handle.");
                 }
@@ -417,7 +428,12 @@ namespace Opc.Ua.Client
             {
                 throw new ArgumentNullException(nameof(error));
             }
-            return !closing || error is not ComplexTypeDeliveryException delivery || !delivery.TryGetCallResult(out _);
+            return !closing || error switch
+            {
+                ComplexTypeDeliveryException delivery => !delivery.TryGetCallResult(out _),
+                MethodOutputException projection => !projection.TryGetCallResult(out _),
+                _ => true
+            };
         }
 
         /// <summary>

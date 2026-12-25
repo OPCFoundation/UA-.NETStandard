@@ -337,6 +337,35 @@ namespace Opc.Ua.Client.Tests.FileSystem
         }
 
         [Test]
+        public async Task InvalidCommitDiagnosticsDoNotCloseAConsumedHandleAsync()
+        {
+            await using var fixture = new SessionRequestContextTestContext();
+            Script(fixture);
+            await using SessionRequestContext context =
+                await SessionRequestContext.CaptureAsync(fixture.ManagedSession).ConfigureAwait(false);
+            var transfer = new TemporaryFileTransferClient(context.Session, s_transfer);
+            SessionFileHandle handle = await transfer.GenerateFileForWriteAsync(context).ConfigureAwait(false);
+            var completed = new CallResponse
+            {
+                Results = [new CallMethodResult { OutputArguments = [Variant.From(new NodeId(42))] }],
+                DiagnosticInfos = [new DiagnosticInfo(), new DiagnosticInfo()]
+            };
+            fixture.Handler = (_, _) => new ValueTask<IServiceResponse>(completed);
+            await using (handle.ConfigureAwait(false))
+            {
+                MethodOutputException? error = await Assert.ThrowsAsync<MethodOutputException>(
+                    async () => await handle.CommitAsync().ConfigureAwait(false)).ConfigureAwait(false);
+                Assert.That(error!.Response, Is.SameAs(completed));
+                Assert.That(handle.IsCommitted, Is.True);
+            }
+            Assert.That(Methods(fixture), Is.EqualTo(
+            [
+                MethodIds.TemporaryFileTransferType_GenerateFileForWrite,
+                MethodIds.TemporaryFileTransferType_CloseAndCommit
+            ]));
+        }
+
+        [Test]
         public async Task CompletedCloseIsNotRepeatedWhenDeliveryFailsAsync(
             [Values] bool commit, [Values] bool uncertain)
         {

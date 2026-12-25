@@ -102,11 +102,20 @@ namespace Opc.Ua.Client.Tests
             }
             SetupResponse(response);
 
-            ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
+            ServiceResultException exception = (await Assert.CatchAsync<ServiceResultException>(
                 async () => await m_client.CallWithResultAsync(
                     new ExpandedNodeId(91u, kNamespace), []).ConfigureAwait(false)))!;
 
             Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
+            if (shape == "extra-diagnostic")
+            {
+                Assert.That(exception, Is.TypeOf<MethodOutputException>());
+                Assert.That(((MethodOutputException)exception).Response, Is.SameAs(response));
+            }
+            else
+            {
+                Assert.That(exception, Is.TypeOf<ServiceResultException>());
+            }
             VerifyOneCallAndNoFallback();
         }
 

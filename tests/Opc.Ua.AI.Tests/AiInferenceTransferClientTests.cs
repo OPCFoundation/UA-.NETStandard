@@ -241,7 +241,7 @@ namespace Opc.Ua.AI.Tests
                 }
                 if (request.MethodId == instanceOpen)
                 {
-                    return CallResult(StatusCodes.Good, [Variant.From((uint)41)]);
+                    return CallResult(StatusCodes.Good, [Variant.From((uint)41), Variant.From("extra")]);
                 }
                 if (request.MethodId == instanceWrite)
                 {

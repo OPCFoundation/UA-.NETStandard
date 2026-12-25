@@ -27,11 +27,10 @@ namespace Opc.Ua.Client.FileSystem
             int chunkSize)
         {
             m_transferProxy = transferProxy ?? throw new ArgumentNullException(nameof(transferProxy));
-            m_fileProxy = fileProxy ?? throw new ArgumentNullException(nameof(fileProxy));
             FileNodeId = fileNodeId;
             m_handle = handle;
             m_inner = new UaFileStream(
-                fileProxy,
+                fileProxy ?? throw new ArgumentNullException(nameof(fileProxy)),
                 handle,
                 UaFileMode.Write,
                 initialLength: 0,
@@ -96,6 +95,12 @@ namespace Opc.Ua.Client.FileSystem
                 {
                     m_completionStateMachine = await m_transferProxy.CloseAndCommitAsync(m_handle, ct)
                         .ConfigureAwait(false);
+                }
+                catch (MethodOutputException ex) when (ex.TryGetCallResult(out _))
+                {
+                    m_commitError = ExceptionDispatchInfo.Capture(ex);
+                    await TerminateAsync().ConfigureAwait(false);
+                    throw;
                 }
                 catch (ComplexTypeDeliveryException ex) when (ex.TryGetCallResult(out CallMethodResult? result))
                 {
@@ -162,17 +167,8 @@ namespace Opc.Ua.Client.FileSystem
                 {
                     return;
                 }
-                await TerminateAsync().ConfigureAwait(false);
-                try
-                {
-                    await m_fileProxy.CloseAsync(m_handle, CancellationToken.None)
-                        .ConfigureAwait(false);
-                }
-                catch (ServiceResultException)
-                {
-                    // Best-effort: the server may roll back internally
-                    // or the session may already be torn down.
-                }
+                m_terminated = true;
+                await m_inner.DisposeAsync().ConfigureAwait(false);
             }
             finally
             {
@@ -203,14 +199,7 @@ namespace Opc.Ua.Client.FileSystem
         }
 
         private readonly TemporaryFileTransferTypeClient m_transferProxy;
-        private readonly FileTypeClient m_fileProxy;
-        // CA2213: m_inner is intentionally NOT disposed via the standard
-        // IDisposable pattern; ownership of the underlying server handle
-        // belongs to UaTemporaryWriteFile.CommitAsync / DisposeAsync.
-        // CA1816: see DisposeAsync below.
-#pragma warning disable CA2213
         private readonly UaFileStream m_inner;
-#pragma warning restore CA2213
         private readonly uint m_handle;
         // CA2213: the gate outlives every terminal call by design. A commit or
         // dispose that passed the m_terminated check and is already waiting is

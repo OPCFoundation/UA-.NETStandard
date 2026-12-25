@@ -524,8 +524,9 @@ namespace Opc.Ua.Client.Tests.WebApi
             unsupported.VerifyNoOtherCalls();
         }
 
-        [Test]
-        public async Task BareClientOpensInstanceFileWithoutTransportBindingAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task BareClientOpensInstanceFileWithoutTransportBindingAsync(bool derived)
         {
             int calls = 0;
             var response = new CallResponse
@@ -543,7 +544,9 @@ namespace Opc.Ua.Client.Tests.WebApi
                 });
             });
             using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
-            using var client = new SessionClient(channel, channel.MessageContext.Telemetry);
+            using SessionClient client = derived
+                ? new DerivedSessionClient(channel)
+                : new SessionClient(channel, channel.MessageContext.Telemetry);
             client.SessionCreated(new NodeId(1), new NodeId(2));
             var file = new FileTypeClient(client, new NodeId(100), channel.MessageContext.Telemetry);
             uint handle = await file.OpenOwnedAsync(6, new NodeId(101), new NodeId(102)).ConfigureAwait(false);
@@ -1019,6 +1022,9 @@ namespace Opc.Ua.Client.Tests.WebApi
                 CancellationToken.None).ConfigureAwait(false);
             return channel;
         }
+
+        private sealed class DerivedSessionClient(ITransportChannel channel)
+            : SessionClient(channel, channel.MessageContext.Telemetry);
 
         private sealed class StubHandler : HttpMessageHandler
         {

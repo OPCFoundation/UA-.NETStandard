@@ -739,11 +739,11 @@ namespace Opc.Ua.SourceGeneration
                 context.Out.WriteLine("#endif");
             }
 
-            if (typed)
+            if (outputs.Length != 0)
             {
                 context.Out.WriteLine("#if !OPCUA_OMIT_APPLICATION_VALUE_VISITORS");
                 context.Out.WriteLine("    var _completedCall = await base.CallMethodForProjectionAsync(");
-                context.Out.WriteLine("        _typedSession,");
+                context.Out.WriteLine("        {0},", typed ? "_typedSession" : "Session");
                 context.Out.WriteLine("#else");
             }
             if (withStatus)
@@ -761,7 +761,7 @@ namespace Opc.Ua.SourceGeneration
                 context.Out.WriteLine(
                     "    _ = await CallMethodAsync(");
             }
-            if (typed)
+            if (outputs.Length != 0)
             {
                 context.Out.WriteLine("#endif");
             }
@@ -780,7 +780,7 @@ namespace Opc.Ua.SourceGeneration
             }
             context.Out.WriteLine(").ConfigureAwait(false);");
 
-            if (typed)
+            if (outputs.Length != 0)
             {
                 context.Out.WriteLine("#if !OPCUA_OMIT_APPLICATION_VALUE_VISITORS");
                 context.Out.WriteLine("    var _outputArguments = _completedCall.Results[0].OutputArguments;");
@@ -803,7 +803,7 @@ namespace Opc.Ua.SourceGeneration
                 withStatus,
                 statusLocal);
 
-            if (typed)
+            if (outputs.Length != 0)
             {
                 context.Out.WriteLine("#if !OPCUA_OMIT_APPLICATION_VALUE_VISITORS");
                 context.Out.WriteLine("    }");
