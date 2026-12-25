@@ -294,6 +294,92 @@ namespace Opc.Ua.Lds.Tests
                 Is.EqualTo(new[] { last, last }));
         }
 
+#if NET8_0_OR_GREATER
+        [Test]
+        public async Task UnchangedRefreshDoesNotSerializeOtherRegistrationsAsync()
+        {
+            using RegisteredServerStore store = CreateStore();
+            RegisteredServer small = NewServer("urn:test:small", 0);
+            RegisteredServer large = NewServer("urn:test:large", 1);
+            large.ProductUri = new string('x', 512 * 1024);
+            await store.RegisterAsync(small, null).ConfigureAwait(false);
+            await store.RegisterAsync(large, null).ConfigureAwait(false);
+            await store.RegisterAsync(small, null).ConfigureAwait(false);
+
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            await store.RegisterAsync(small, null).ConfigureAwait(false);
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+            Assert.That(allocated, Is.LessThan(128 * 1024));
+        }
+#endif
+
+        [TestCase("product")]
+        [TestCase("name")]
+        [TestCase("locale")]
+        [TestCase("type")]
+        [TestCase("gateway")]
+        [TestCase("url")]
+        [TestCase("mdns-name")]
+        [TestCase("capability")]
+        [TestCase("mdns-configuration")]
+        public async Task ChangedRefreshIsSavedImmediatelyAsync(string field)
+        {
+            using RegisteredServerStore store = CreateStore();
+            RegisteredServer server = NewServer("urn:test:server", 0);
+            var mdns = new MdnsDiscoveryConfiguration
+            {
+                MdnsServerName = "Original",
+                ServerCapabilities = ["DA"]
+            };
+            await store.RegisterAsync(server, field == "mdns-configuration" ? null : mdns).ConfigureAwait(false);
+            string original = File.ReadAllText(m_storePath);
+
+            switch (field)
+            {
+                case "product":
+                    server.ProductUri = "urn:test:changed";
+                    break;
+                case "name":
+                    server.ServerNames =
+                        [new LocalizedText("en-US", "Changed"), new LocalizedText("de-DE", "Der Server 0")];
+                    break;
+                case "locale":
+                    server.ServerNames =
+                        [new LocalizedText("fr-FR", "Server 0"), new LocalizedText("de-DE", "Der Server 0")];
+                    break;
+                case "type":
+                    server.ServerType = ApplicationType.ClientAndServer;
+                    break;
+                case "gateway":
+                    server.GatewayServerUri = "urn:test:changed";
+                    break;
+                case "url":
+                    server.DiscoveryUrls = ["opc.tcp://localhost:49999"];
+                    break;
+                case "mdns-name":
+                    mdns.MdnsServerName = "Changed";
+                    break;
+                case "capability":
+                    mdns.ServerCapabilities = ["HD"];
+                    break;
+            }
+
+            await store.RegisterAsync(server, mdns).ConfigureAwait(false);
+            Assert.That(File.ReadAllText(m_storePath), Is.Not.EqualTo(original));
+            using RegisteredServerStore restarted = CreateStore();
+            RegistrationEntry saved = restarted.Snapshot().Single();
+            Assert.That(saved.ProductUri, Is.EqualTo(server.ProductUri));
+            Assert.That(saved.ServerNames.Select(n => (n.Locale, n.Text)),
+                Is.EqualTo(server.ServerNames.ToArray()!.Select(n => (n.Locale, n.Text))));
+            Assert.That(saved.ServerType, Is.EqualTo(server.ServerType));
+            Assert.That(saved.GatewayServerUri, Is.EqualTo(server.GatewayServerUri));
+            Assert.That(saved.DiscoveryUrls, Is.EqualTo(server.DiscoveryUrls.ToArray()));
+            Assert.That(saved.HasMdnsConfiguration, Is.True);
+            Assert.That(saved.MdnsServerName, Is.EqualTo(mdns.MdnsServerName));
+            Assert.That(saved.ServerCapabilities, Is.EqualTo(mdns.ServerCapabilities.ToArray()));
+        }
+
         [Description("Without a persistence path the store stays in memory only.")]
         [Test]
         public async Task StoreWithoutPathWritesNothingAsync()

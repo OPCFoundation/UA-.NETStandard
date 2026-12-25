@@ -47,6 +47,7 @@ namespace Opc.Ua.Lds.Server
 
         /// <summary>Content of the persistence file, to write only when it changes.</summary>
         private byte[] m_persisted = [];
+        private bool m_persistFailed;
 
         /// <summary>
         /// A refreshed registration is saved when its saved time is a tenth of the
@@ -255,32 +256,46 @@ namespace Opc.Ua.Lds.Server
                     return null;
                 }
 
-                if (!m_byUri.TryGetValue(uri, out RegistrationEntry? entry))
+                bool changed = !m_byUri.TryGetValue(uri, out RegistrationEntry? entry);
+                if (changed)
                 {
                     entry = new RegistrationEntry { ServerUri = uri };
                     m_byUri[uri] = entry;
                 }
 
-                entry.ProductUri = server.ProductUri;
-                entry.ServerNames = server.ServerNames.IsNull
+                List<LocalizedText> names = server.ServerNames.IsNull
                     ? []
                     : server.ServerNames.ToList();
-                entry.ServerType = server.ServerType;
-                entry.GatewayServerUri = server.GatewayServerUri;
-                entry.DiscoveryUrls = server.DiscoveryUrls.IsNull
+                List<string> urls = server.DiscoveryUrls.IsNull
                     ? []
                     : server.DiscoveryUrls.ToList();
+                changed |= entry!.ProductUri != server.ProductUri ||
+                    !SameNames(entry.ServerNames, names) ||
+                    entry.ServerType != server.ServerType ||
+                    entry.GatewayServerUri != server.GatewayServerUri ||
+                    !entry.DiscoveryUrls.SequenceEqual(urls) ||
+                    entry.SemaphoreFilePath != semaphoreFilePath;
+
+                entry.ProductUri = server.ProductUri;
+                entry.ServerNames = names;
+                entry.ServerType = server.ServerType;
+                entry.GatewayServerUri = server.GatewayServerUri;
+                entry.DiscoveryUrls = urls;
                 entry.SemaphoreFilePath = semaphoreFilePath;
                 entry.IsOnline = true;
                 entry.LastSeenUtc = m_timeProvider.GetUtcNow().UtcDateTime;
 
                 if (mdnsConfig != null)
                 {
-                    entry.HasMdnsConfiguration = true;
-                    entry.MdnsServerName = mdnsConfig.MdnsServerName;
-                    entry.ServerCapabilities = mdnsConfig.ServerCapabilities.IsNull
+                    List<string> capabilities = mdnsConfig.ServerCapabilities.IsNull
                         ? []
                         : mdnsConfig.ServerCapabilities.ToList();
+                    changed |= !entry.HasMdnsConfiguration ||
+                        entry.MdnsServerName != mdnsConfig.MdnsServerName ||
+                        !entry.ServerCapabilities.SequenceEqual(capabilities);
+                    entry.HasMdnsConfiguration = true;
+                    entry.MdnsServerName = mdnsConfig.MdnsServerName;
+                    entry.ServerCapabilities = capabilities;
 
                     UpdateNetworkRecordsCore(entry);
                 }
@@ -290,8 +305,11 @@ namespace Opc.Ua.Lds.Server
                     UpdateNetworkRecordsCore(entry);
                 }
 
-                SaveRefreshesCore(RegistrationLifetime.Ticks / kRefreshSavesPerLifetime);
-                PersistCore();
+                changed |= SaveRefreshesCore(RegistrationLifetime.Ticks / kRefreshSavesPerLifetime);
+                if (changed || m_persistFailed)
+                {
+                    PersistCore();
+                }
                 return Clone(entry);
             }
             finally
@@ -652,19 +670,39 @@ namespace Opc.Ua.Lds.Server
         /// writes for servers that only refresh their registration; an LDS that is not
         /// stopped orderly can lose this part of a registration's lifetime.
         /// </summary>
-        private void SaveRefreshesCore(long minimumTicks)
+        private bool SaveRefreshesCore(long minimumTicks)
         {
             if (m_persistencePath == null ||
                 !m_byUri.Values.Any(e =>
                     Math.Abs((e.LastSeenUtc - e.SavedLastSeenUtc).Ticks) >= minimumTicks))
             {
-                return;
+                return false;
             }
 
+            bool changed = false;
             foreach (RegistrationEntry entry in m_byUri.Values)
             {
+                changed |= string.IsNullOrEmpty(entry.SemaphoreFilePath) &&
+                    entry.SavedLastSeenUtc != entry.LastSeenUtc;
                 entry.SavedLastSeenUtc = entry.LastSeenUtc;
             }
+            return changed;
+        }
+
+        private static bool SameNames(IList<LocalizedText> left, List<LocalizedText> right)
+        {
+            if (left.Count != right.Count)
+            {
+                return false;
+            }
+            for (int i = 0; i < left.Count; i++)
+            {
+                if (left[i].Locale != right[i].Locale || left[i].Text != right[i].Text)
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         /// <summary>
@@ -681,6 +719,7 @@ namespace Opc.Ua.Lds.Server
             byte[] content = SerializePersistentRegistrations();
             if (content.AsSpan().SequenceEqual(m_persisted))
             {
+                m_persistFailed = false;
                 return;
             }
 
@@ -695,9 +734,11 @@ namespace Opc.Ua.Lds.Server
                 }
                 m_fileSystem.Replace(stagedPath, m_persistencePath);
                 m_persisted = content;
+                m_persistFailed = false;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                m_persistFailed = true;
                 m_logger.LdsSaveRegistrationsFailed(ex, m_persistencePath);
             }
         }

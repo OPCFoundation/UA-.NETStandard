@@ -206,7 +206,7 @@ namespace Opc.Ua.Lds.Tests
             Assert.That(saved, Is.Null);
 
             fail = false;
-            store.Prune(DateTime.UtcNow);
+            await store.RegisterAsync(server, null).ConfigureAwait(false);
             Assert.That(Encoding.UTF8.GetString(saved!), Does.Contain("urn:test:server"));
 
             await store.RegisterAsync(server, null).ConfigureAwait(false);
