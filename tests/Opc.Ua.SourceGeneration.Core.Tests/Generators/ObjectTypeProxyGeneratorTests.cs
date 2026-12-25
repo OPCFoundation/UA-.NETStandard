@@ -475,7 +475,8 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                 Assert.That(content, Does.Contain("global::Test.MyStruct _payload;"));
                 Assert.That(content, Does.Contain("base.EnsureTypedOutputsSupported();"));
                 Assert.That(content.IndexOf("base.EnsureTypedOutputsSupported();", StringComparison.Ordinal),
-                    Is.LessThan(content.IndexOf("await CallMethodAsync(", StringComparison.Ordinal)));
+                    Is.LessThan(content.IndexOf("await base.CallMethodForProjectionAsync(", StringComparison.Ordinal)));
+                Assert.That(content, Does.Contain("throw new global::Opc.Ua.MethodOutputException("));
                 Assert.That(
                     content,
                     Does.Contain("TryGetValue(out _payload, _typedSession.MessageContext)"));

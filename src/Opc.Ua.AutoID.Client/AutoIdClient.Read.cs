@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Opc.Ua.Client;
 
 namespace Opc.Ua.AutoID.Client
 {
@@ -139,6 +140,8 @@ namespace Opc.Ua.AutoID.Client
             DataValue deviceLocation = Value(BrowseNames.DeviceLocation, false);
             DataValue antennas = Value(BrowseNames.AntennaNames, false);
             DataValue status = Value(BrowseNames.DeviceStatus, true);
+            ExtensionObjectResolution.RequireTypedValue(deviceLocation.WrappedValue);
+            ExtensionObjectResolution.RequireTypedValue(antennas.WrappedValue);
             Location? locationValue = null;
 #pragma warning disable CS8600 // The generic structure accessor declares its out value as possibly null.
             if (deviceLocation.WrappedValue.TryGetValue(out Location decodedLocation, Session.MessageContext) &&
@@ -295,6 +298,10 @@ namespace Opc.Ua.AutoID.Client
             DataValue lastData = Value(1);
             DataValue lastTimestamp = Value(2);
             DataValue deviceLocation = Value(3);
+            if (StatusCode.IsNotBad(deviceLocation.StatusCode))
+            {
+                ExtensionObjectResolution.RequireTypedValue(deviceLocation.WrappedValue);
+            }
             Location? locationValue = null;
 #pragma warning disable CS8600 // The generic structure accessor declares its out value as possibly null.
             if (StatusCode.IsNotBad(deviceLocation.StatusCode) &&

@@ -739,7 +739,13 @@ namespace Opc.Ua.SourceGeneration
                 context.Out.WriteLine("#endif");
             }
 
-            // Invoke the inherited CallMethodAsync helper with boxed inputs.
+            if (typed)
+            {
+                context.Out.WriteLine("#if !OPCUA_OMIT_APPLICATION_VALUE_VISITORS");
+                context.Out.WriteLine("    var _completedCall = await base.CallMethodForProjectionAsync(");
+                context.Out.WriteLine("        _typedSession,");
+                context.Out.WriteLine("#else");
+            }
             if (withStatus)
             {
                 context.Out.WriteLine(
@@ -757,8 +763,6 @@ namespace Opc.Ua.SourceGeneration
             }
             if (typed)
             {
-                context.Out.WriteLine("#if !OPCUA_OMIT_APPLICATION_VALUE_VISITORS");
-                context.Out.WriteLine("        _typedSession,");
                 context.Out.WriteLine("#endif");
             }
             context.Out.WriteLine(
@@ -776,6 +780,18 @@ namespace Opc.Ua.SourceGeneration
             }
             context.Out.WriteLine(").ConfigureAwait(false);");
 
+            if (typed)
+            {
+                context.Out.WriteLine("#if !OPCUA_OMIT_APPLICATION_VALUE_VISITORS");
+                context.Out.WriteLine("    var _outputArguments = _completedCall.Results[0].OutputArguments;");
+                if (withStatus)
+                {
+                    context.Out.WriteLine("    var {0} = _completedCall.Results[0].StatusCode;", statusLocal);
+                }
+                context.Out.WriteLine("    try");
+                context.Out.WriteLine("    {");
+                context.Out.WriteLine("#endif");
+            }
             // Unpack the output arguments and produce the typed return value.
             EmitOutputUnpacking(
                 context,
@@ -787,6 +803,18 @@ namespace Opc.Ua.SourceGeneration
                 withStatus,
                 statusLocal);
 
+            if (typed)
+            {
+                context.Out.WriteLine("#if !OPCUA_OMIT_APPLICATION_VALUE_VISITORS");
+                context.Out.WriteLine("    }");
+                context.Out.WriteLine("    catch (global::System.Exception _projectionError)");
+                context.Out.WriteLine("        when (_projectionError is not global::System.OutOfMemoryException)");
+                context.Out.WriteLine("    {");
+                context.Out.WriteLine("        throw new global::Opc.Ua.MethodOutputException(");
+                context.Out.WriteLine("            _completedCall, _projectionError);");
+                context.Out.WriteLine("    }");
+                context.Out.WriteLine("#endif");
+            }
             context.Out.WriteLine("}");
         }
 
@@ -1155,6 +1183,8 @@ namespace Opc.Ua.SourceGeneration
             "outputArguments",
             "_outputArguments",
             "_typedSession",
+            "_completedCall",
+            "_projectionError",
             "results",
             "serviceResult",
             "ServiceResult");

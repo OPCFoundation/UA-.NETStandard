@@ -192,6 +192,32 @@ namespace Opc.Ua.AI.Tests
         }
 
         [Test]
+        public async Task GeneratedInvokePreservesCompletedResponseWhenUsageCannotBeProjectedAsync()
+        {
+            var harness = new AISessionHarness();
+            var proxy = new DeploymentTypeClient(harness.Session.Object, harness.DeploymentNodeId, harness.Telemetry);
+            CallMethodResult result = CallResult(StatusCodes.GoodResultsMayBeIncomplete,
+            [
+                Variant.From(ByteString.From([1, 2, 3])),
+                Variant.From("application/json"),
+                Variant.From(new NodeId(4001u, 3)),
+                Variant.FromStructure(new BuildInfo()),
+                Variant.From(0),
+                Variant.Null,
+                Variant.From(0.25),
+                Variant.From(true),
+                Variant.From(new NodeId(4002u, 3))
+            ]);
+            List<CallMethodRequest> calls = SetupCallResults(harness, result);
+            MethodOutputException? error = await Assert.ThrowsAsync<MethodOutputException>(
+                async () => await proxy.InvokeAsync(ByteString.Empty, string.Empty, "application/json", [], 5.0,
+                    CancellationToken.None).ConfigureAwait(false)).ConfigureAwait(false);
+            Assert.That(error!.Response.Results[0], Is.SameAs(result));
+            Assert.That(error.Response.Results[0].StatusCode, Is.EqualTo(StatusCodes.GoodResultsMayBeIncomplete));
+            Assert.That(calls, Has.Count.EqualTo(1));
+        }
+
+        [Test]
         public async Task InvokeAsyncWhenTypeMethodSucceedsReturnsAllOutputsAsync()
         {
             var harness = new AISessionHarness();

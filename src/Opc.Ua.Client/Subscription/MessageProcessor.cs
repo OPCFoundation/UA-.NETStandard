@@ -1773,6 +1773,7 @@ namespace Opc.Ua.Client.Subscriptions
         private async ValueTask RecoverTransferredMessagesCoreAsync(
             IReadOnlyList<uint> availableSequenceNumbers, long generation, CancellationToken ct)
         {
+            Dictionary<uint, IncomingMessage>? originals = null;
             await m_messageDispatchGate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
@@ -1790,6 +1791,19 @@ namespace Opc.Ua.Client.Subscriptions
                 uint[] advertised = SortAscendingWrapAware(availableSequenceNumbers);
                 uint newestAdvertised = advertised[advertised.Length - 1];
                 var sequenceNumbers = new HashSet<uint>(advertised);
+                if (m_delivery != null && m_messages.Count != 0)
+                {
+                    // The priority marker can overtake originals queued while a codec was loading.
+                    // Keep their admission reservations until dispatch or return them to the queue.
+                    originals = [];
+                    m_messages.RemoveWhere(item => !item.IsTransfer && item.Generation == generation &&
+                        item.Message.NotificationData.Count != 0 &&
+                        IsNewerSequenceNumber(item.Message.SequenceNumber, previousDataSequenceNumber) &&
+                        !IsNewerSequenceNumber(item.Message.SequenceNumber, newestAdvertised) &&
+                        !m_pendingMessages.ContainsKey(item.Message.SequenceNumber) &&
+                        originals.TryAdd(item.Message.SequenceNumber, item));
+                    sequenceNumbers.UnionWith(originals.Keys);
+                }
                 foreach (uint sequenceNumber in m_pendingMessages.Keys)
                 {
                     if (!IsNewerSequenceNumber(sequenceNumber, newestAdvertised))
@@ -1797,7 +1811,7 @@ namespace Opc.Ua.Client.Subscriptions
                         sequenceNumbers.Add(sequenceNumber);
                     }
                 }
-                uint[] ordered = sequenceNumbers.Count == advertised.Length
+                uint[] ordered = sequenceNumbers.Count == advertised.Length && sequenceNumbers.SetEquals(advertised)
                     ? advertised
                     : SortAscendingWrapAware(sequenceNumbers.ToArray());
                 Logger.SubscriptionRecoveringTransferredMessages(Id, ordered.Length);
@@ -1839,6 +1853,18 @@ namespace Opc.Ua.Client.Subscriptions
                         // deliver it a second time.
                         await DispatchDataMessageAsync(pending, ct).ConfigureAwait(false);
                     }
+                    else if (originals != null && originals.Remove(sequenceNumber, out IncomingMessage queued))
+                    {
+                        try
+                        {
+                            await DispatchDataMessageAsync(queued, ct).ConfigureAwait(false);
+                        }
+                        finally
+                        {
+                            ReleaseQueuedBytes(queued.Size);
+                            m_messageCapacity.Release();
+                        }
+                    }
                     else if (!await TryRepublishAsync(
                             sequenceNumber,
                             sequenceNumber,
@@ -1875,6 +1901,18 @@ namespace Opc.Ua.Client.Subscriptions
             }
             finally
             {
+                if (originals != null)
+                {
+                    foreach (IncomingMessage queued in originals.Values)
+                    {
+                        if (!m_messages.TryWrite(queued))
+                        {
+                            ReleaseDeferredBodies(queued.Message);
+                            ReleaseQueuedBytes(queued.Size);
+                            m_messageCapacity.Release();
+                        }
+                    }
+                }
                 m_messageDispatchGate.Release();
             }
         }

@@ -122,12 +122,6 @@ namespace Opc.Ua.Client
                 {
                     throw new ServiceResultException(StatusCodes.BadInvalidState);
                 }
-                if (openId.IsNull)
-                {
-                    FileTypeClient proxy = ReferenceEquals(owner, file.Session)
-                        ? file : new FileTypeClient(owner, file.ObjectId, file.Telemetry);
-                    return proxy.OpenAsync(mode, ct);
-                }
                 return OpenOnOwnerAsync(owner, file, mode, openId, closeId, ct);
             }
         }
@@ -138,10 +132,21 @@ namespace Opc.Ua.Client
             ArrayOf<CallMethodRequest> requests = [new CallMethodRequest
             {
                 ObjectId = file.ObjectId,
-                MethodId = openId,
+                MethodId = openId.IsNull ? MethodIds.FileType_Open : openId,
                 InputArguments = [Variant.From(mode)]
             }];
             CallResponse response = await client.CallAsync(null, requests, ct).ConfigureAwait(false);
+            if (openId.IsNull && StatusCode.IsNotBad(response.ResponseHeader.ServiceResult) &&
+                response.Results.Count == 1 && response.Results[0].StatusCode == StatusCodes.BadMethodInvalid)
+            {
+                ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, requests);
+                NodeId instance = await file.ResolveChildNodeIdAsync(client, Namespaces.OpcUa, BrowseNames.Open, ct)
+                    .ConfigureAwait(false);
+                if (!instance.IsNull && instance != MethodIds.FileType_Open)
+                {
+                    return await OpenOnOwnerAsync(client, file, mode, instance, closeId, ct).ConfigureAwait(false);
+                }
+            }
             CallMethodResult? result = response.Results.Count != 0 ? response.Results[0] : null;
             uint handle = 0;
             bool issued = result != null && StatusCode.IsNotBad(result.StatusCode) &&
@@ -154,7 +159,8 @@ namespace Opc.Ua.Client
                 }
                 ClientBase.ValidateResponse(response.Results, requests);
                 ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, requests);
-                if (StatusCode.IsNotGood(result!.StatusCode))
+                if (StatusCode.IsBad(result!.StatusCode) ||
+                    (!closeId.IsNull && StatusCode.IsNotGood(result.StatusCode)))
                 {
                     throw new ServiceResultException(result.StatusCode);
                 }

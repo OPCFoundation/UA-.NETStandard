@@ -9,6 +9,29 @@ using System.Threading.Tasks;
 namespace Opc.Ua
 {
     /// <summary>
+    /// A method completed on the server, but the generated client could not project its outputs.
+    /// Inspect the response rather than retrying the method.
+    /// </summary>
+    public sealed class MethodOutputException : ServiceResultException
+    {
+        /// <summary>
+        /// Retains the complete call result and the original conversion error.
+        /// </summary>
+        public MethodOutputException(CallResponse response, Exception cause)
+            : base(StatusCodes.BadUnexpectedError,
+                "The method completed, but its outputs could not be converted.",
+                cause ?? throw new ArgumentNullException(nameof(cause)))
+        {
+            Response = response ?? throw new ArgumentNullException(nameof(response));
+        }
+
+        /// <summary>
+        /// Gets the response received before projecting the method's output arguments.
+        /// </summary>
+        public CallResponse Response { get; }
+    }
+
+    /// <summary>
     /// Describes the application value contract of an opted-in client to generated proxies.
     /// </summary>
     public interface IApplicationValueDelivery
@@ -225,6 +248,22 @@ namespace Opc.Ua
             CancellationToken ct,
             params ArrayOf<Variant> args)
         {
+            CallResponse response = await CallMethodForProjectionAsync(
+                session, methodId, methodNamespaceUri, methodBrowseName, ct, args).ConfigureAwait(false);
+            return (response.Results[0].StatusCode, response.Results[0].OutputArguments);
+        }
+
+        /// <summary>
+        /// Retains the response through projection so the caller can inspect a completed method on failure.
+        /// </summary>
+        protected async ValueTask<CallResponse> CallMethodForProjectionAsync(
+            ISessionClient session,
+            NodeId methodId,
+            string methodNamespaceUri,
+            string methodBrowseName,
+            CancellationToken ct,
+            params ArrayOf<Variant> args)
+        {
             if (session == null)
             {
                 throw new ArgumentNullException(nameof(session));
@@ -267,8 +306,8 @@ namespace Opc.Ua
                 }
             }
 
-            ArrayOf<Variant> outputArguments = ThrowOrGetOutputArguments(response);
-            return (response.Results[0].StatusCode, outputArguments);
+            ThrowOrGetOutputArguments(response);
+            return response;
         }
 
         /// <summary>
@@ -294,7 +333,10 @@ namespace Opc.Ua
             return ResolveChildNodeIdAsync(Session, namespaceUri, browseName, ct);
         }
 
-        private async ValueTask<NodeId> ResolveChildNodeIdAsync(
+        /// <summary>
+        /// Resolves an instance method through the same client that sent the declaration call.
+        /// </summary>
+        internal async ValueTask<NodeId> ResolveChildNodeIdAsync(
             ISessionClient session, string namespaceUri, string browseName, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();

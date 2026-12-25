@@ -559,6 +559,14 @@ namespace Opc.Ua.SourceGeneration
                 public interface ISessionClient : IClientBase
                 {
                 }
+                public sealed class CallResponse
+                {
+                    public (StatusCode StatusCode, ArrayOf<Variant> OutputArguments)[] Results => [];
+                }
+                public sealed class MethodOutputException : System.Exception
+                {
+                    public MethodOutputException(CallResponse response, System.Exception cause) : base(null, cause) { }
+                }
                 public abstract class ObjectTypeClient
                 {
                     protected ObjectTypeClient(
@@ -574,6 +582,9 @@ namespace Opc.Ua.SourceGeneration
                     public NodeId ObjectId { get; }
                     protected ITelemetryContext Telemetry { get; }
                     protected ISessionClient EnsureTypedOutputsSupported() => Session;
+                    protected ValueTask<CallResponse> CallMethodForProjectionAsync(
+                        ISessionClient session, NodeId methodId, string methodNamespaceUri, string methodBrowseName,
+                        CancellationToken ct, params Variant[] args) => default;
                     protected ValueTask<ArrayOf<Variant>> CallMethodAsync(
                         ISessionClient session, NodeId methodId, string methodNamespaceUri, string methodBrowseName,
                         CancellationToken ct, params Variant[] args) => default;
@@ -1388,6 +1399,14 @@ namespace Opc.Ua.SourceGeneration
                 public interface ISessionClient : IClientBase
                 {
                 }
+                public sealed class CallResponse
+                {
+                    public (StatusCode StatusCode, ArrayOf<Variant> OutputArguments)[] Results => [];
+                }
+                public sealed class MethodOutputException : System.Exception
+                {
+                    public MethodOutputException(CallResponse response, System.Exception cause) : base(null, cause) { }
+                }
                 public abstract class ObjectTypeClient
                 {
                     protected ObjectTypeClient(
@@ -1401,6 +1420,9 @@ namespace Opc.Ua.SourceGeneration
                     public NodeId ObjectId { get; }
                     protected ITelemetryContext Telemetry { get; }
                     protected ISessionClient EnsureTypedOutputsSupported() => Session;
+                    protected System.Threading.Tasks.ValueTask<CallResponse> CallMethodForProjectionAsync(
+                        ISessionClient session, NodeId methodId, string methodNamespaceUri, string methodBrowseName,
+                        System.Threading.CancellationToken ct, params Variant[] args) => default;
                     protected System.Threading.Tasks.ValueTask<ArrayOf<Variant>> CallMethodAsync(
                         ISessionClient session, NodeId methodId, string methodNamespaceUri, string methodBrowseName,
                         System.Threading.CancellationToken ct, params Variant[] args) => default;

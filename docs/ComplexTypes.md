@@ -514,6 +514,9 @@ If a generated method has a typed structure output, new
 proxies reject it before sending in Explicit mode. Use `CallAsync` with `Variant` arguments and resolve only the
 outputs you need. Older generated proxies do not have this preflight check. Typed helpers such as
 `ListUsersAsync` reject a captured structure with `BadNotSupported` instead of reporting an empty list.
+If a generated proxy cannot convert a completed method's outputs to its declared CLR types,
+`MethodOutputException.Response` retains the `CallResponse`, including the status and output arguments.
+Inspect those results instead of retrying a method that may already have changed server state.
 When writing a typed helper, call `ExtensionObjectResolution.RequireTypedValue(value)` before treating a
 failed structure lookup as an absent value. If the operation changes server state before returning a typed
 result, first select the target with `ObjectTypeClient.RequireTypedOutputs(session)` and use that target

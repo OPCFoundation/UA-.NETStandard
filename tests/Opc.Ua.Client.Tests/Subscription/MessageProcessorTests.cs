@@ -1928,6 +1928,42 @@ namespace Opc.Ua.Client.Subscriptions
             }
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        [CancelAfter(10_000)]
+        public async Task TransferRecoveryMergesOriginalWaitingInIngressAsync(bool duplicate, CancellationToken ct)
+        {
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var policy = new FakeNotificationDelivery(async (message, token) =>
+            {
+                if (message.SequenceNumber == 1)
+                {
+                    entered.TrySetResult(true);
+                    await release.Task.WaitAsync(token).ConfigureAwait(false);
+                }
+                return message;
+            });
+            SetupRepublish();
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                delivery: policy) { Id = 50 };
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
+            await entered.Task.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                await sut.OnPublishReceivedAsync(BuildDataChangeMessage(2), [], []).ConfigureAwait(false);
+                await sut.RecoverTransferredMessagesAsync(duplicate ? [3, 3] : [3], ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                release.TrySetResult(true);
+            }
+            await m_completion.WaitForQueuedAckAsync(3).WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1, 2, 3 }));
+            m_mockServices.Verify(c => c.RepublishAsync(It.IsAny<RequestHeader>(), 50, 2,
+                It.IsAny<CancellationToken>()), Times.Never);
+        }
+
         [Test]
         public async Task TransferRecoveryDeliversBufferedOriginalBeforeLaterAdvertisedMessageAsync()
         {
