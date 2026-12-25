@@ -316,11 +316,7 @@ namespace Opc.Ua.Client
 
             protected override void Dispose(bool disposing)
             {
-                if (!Disposed)
-                {
-                    ReleaseChannel();
-                    DisposeClientResources();
-                }
+                DisposeBorrowedClient();
                 base.Dispose(disposing);
             }
 

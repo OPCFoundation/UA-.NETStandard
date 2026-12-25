@@ -222,9 +222,10 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         /// <summary>
         /// A stale response decoder or a remapped namespace can be recovered without waiting for another activation.
         /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task LiveNotificationDeliveryRecognizesAnExpiredDecoderAsync(bool remap)
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public async Task LiveNotificationDeliveryRecognizesAnExpiredDecoderAsync(bool remap, bool replaced)
         {
             await using SessionMock session = SessionMock.Create();
             session.SetConnected();
@@ -245,6 +246,10 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
                 string[] mappings = target.Source.NamespaceUris.ToArray();
                 mappings[index] = "urn:replacement";
                 target.Source.NamespaceUris.Update(mappings);
+                if (replaced)
+                {
+                    await target.DisposeAsync().ConfigureAwait(false);
+                }
             }
             else
             {

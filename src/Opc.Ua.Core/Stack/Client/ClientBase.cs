@@ -255,6 +255,18 @@ namespace Opc.Ua
             }
         }
 
+        /// <summary>
+        /// Disposes a non-owning client without closing the owner's transport channel.
+        /// </summary>
+        internal void DisposeBorrowedClient()
+        {
+            if (!Disposed)
+            {
+                ReleaseChannel();
+                DisposeClientResources();
+            }
+        }
+
         private ITransportChannel? ExchangeChannel(ITransportChannel? replacement)
         {
             lock (m_bindingGate)

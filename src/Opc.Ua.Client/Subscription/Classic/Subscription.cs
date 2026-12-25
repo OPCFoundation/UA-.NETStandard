@@ -3633,6 +3633,22 @@ namespace Opc.Ua.Client
                             {
                                 (message, failure) = await NotificationDelivery.PrepareAsync(delivery, received, ct)
                                     .ConfigureAwait(false);
+                                if (failure is NotificationConversionError { CanRepublishNow: true } &&
+                                    session != null && ReferenceEquals(session, Session) &&
+                                    entry.Claim == IdClaim && !IsIdClaimSuperseded && Id == subscriptionId)
+                                {
+                                    // Do not enqueue through the gap-recovery path: this entry already owns
+                                    // the ordered delivery slot and the original acknowledgement scope.
+                                    NotificationMessage? replacement = await RecoverExpiredCaptureAsync(
+                                        session, subscriptionId, received.SequenceNumber, delivery, ct)
+                                        .ConfigureAwait(false);
+                                    if (replacement != null)
+                                    {
+                                        message = replacement;
+                                        failure = null;
+                                        entry.IsRepublishResponse = true;
+                                    }
+                                }
                             }
                             catch (OperationCanceledException) when (ct.IsCancellationRequested)
                             {
@@ -3826,6 +3842,39 @@ namespace Opc.Ua.Client
                 Interlocked.Decrement(ref m_outstandingMessageWorkers);
             }
             return orderedGap;
+        }
+
+        private async ValueTask<NotificationMessage?> RecoverExpiredCaptureAsync(
+            ISession session, uint subscriptionId, uint sequenceNumber, INotificationDelivery delivery,
+            CancellationToken ct)
+        {
+            try
+            {
+                RepublishResponse response = await SubscriptionServiceDelivery.Control(session)
+                    .RepublishAsync(null, subscriptionId, sequenceNumber, ct).ConfigureAwait(false);
+                NotificationMessage copy = response.NotificationMessage;
+                if (StatusCode.IsNotGood(response.ResponseHeader.ServiceResult) ||
+                    copy.SequenceNumber != sequenceNumber || copy.NotificationData.Count == 0)
+                {
+                    ReleaseUndeliveredMessage(copy);
+                    throw new ServiceResultException(StatusCodes.BadMessageNotAvailable);
+                }
+                copy.StringTable = response.ResponseHeader.StringTable;
+                (NotificationMessage message, ServiceResult? error) = await NotificationDelivery.PrepareAsync(
+                    delivery, copy, ct).ConfigureAwait(false);
+                if (error != null)
+                {
+                    throw new ServiceResultException(error);
+                }
+                return message;
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested && ex is not OutOfMemoryException)
+            {
+                // Acknowledgement may already have evicted the server's copy. Report the original failure.
+                m_logger.ErrorWhileProcessingIncomingMessageSequenceNumber(
+                    ex, sequenceNumber, subscriptionId, session.SessionId);
+                return null;
+            }
         }
 
         /// <summary>

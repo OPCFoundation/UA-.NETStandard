@@ -200,7 +200,8 @@ namespace Opc.Ua.Client
                 throw new ServiceResultException(new NotificationConversionError(
                     ex, walker == null ? [] : [.. walker.Paths], retired)
                 {
-                    CanRepublishNow = retired && IsBindingCurrent && !m_session.Reconnecting
+                    CanRepublishNow = retired && m_session.Connected && !m_session.Reconnecting &&
+                        !m_session.Closing && ReferenceEquals(m_session.NullableTransportChannel, m_channel)
                 });
             }
         }

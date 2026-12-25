@@ -56,13 +56,13 @@ namespace Opc.Ua
         /// <summary>Part 22 discovery continuation cleanup diagnostics.</summary>
         public const int NetworkModelClient = 600;
 
+        /// <summary>Application value delivery diagnostics. Keep the existing refresh IDs stable.</summary>
+        public const int SubscriptionServiceDelivery = 620;
+
         /// <summary>
         /// Best-effort subscription value recovery diagnostics.
         /// </summary>
         public const int SubscriptionValueRefresh = 610;
-
-        /// <summary>Application value resolution and delivery diagnostics.</summary>
-        public const int SubscriptionServiceDelivery = 620;
 
         /// <summary>
         /// The <see cref="Microsoft.Extensions.Logging.ILogger"/> category name that

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Runtime.Serialization;
 using Opc.Ua.Types;
 
@@ -97,6 +98,10 @@ namespace Opc.Ua
         /// <inheritdoc/>
         void IVisitableEncodeable.VisitFields(IEncodeableVisitor visitor)
         {
+            if (visitor is null)
+            {
+                throw new ArgumentNullException(nameof(visitor));
+            }
             Value = visitor.VisitVariant(nameof(Value), Value);
         }
 

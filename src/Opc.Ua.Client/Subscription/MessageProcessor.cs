@@ -539,9 +539,7 @@ namespace Opc.Ua.Client.Subscriptions
                         {
                             try
                             {
-                                await RecoverTransferredMessagesCoreAsync(
-                                    transfer.Available, transfer.Generation, ct, transfer.Attempt)
-                                    .ConfigureAwait(false);
+                                await RecoverTransferredMessagesCoreAsync(transfer, ct).ConfigureAwait(false);
                             }
                             catch (Exception ex) when (
                                 !ct.IsCancellationRequested && ex is not OutOfMemoryException)
@@ -1845,8 +1843,8 @@ namespace Opc.Ua.Client.Subscriptions
                 }
                 return;
             }
-            await RecoverTransferredMessagesCoreAsync(availableSequenceNumbers, MessageGeneration, ct)
-                .ConfigureAwait(false);
+            await RecoverTransferredMessagesCoreAsync(
+                new TransferRecovery(availableSequenceNumbers, MessageGeneration), ct).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -1867,9 +1865,9 @@ namespace Opc.Ua.Client.Subscriptions
             }
         }
 
-        private async ValueTask RecoverTransferredMessagesCoreAsync(
-            IReadOnlyList<uint>? availableSequenceNumbers, long generation, CancellationToken ct, int attempt = 0)
+        private async ValueTask RecoverTransferredMessagesCoreAsync(TransferRecovery transfer, CancellationToken ct)
         {
+            (IReadOnlyList<uint>? availableSequenceNumbers, long generation, int attempt) = transfer;
             Dictionary<uint, IncomingMessage>? originals = null;
             await m_messageDispatchGate.WaitAsync(ct).ConfigureAwait(false);
             try

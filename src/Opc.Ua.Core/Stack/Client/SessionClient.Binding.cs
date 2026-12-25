@@ -265,11 +265,7 @@ namespace Opc.Ua
 
             protected override void Dispose(bool disposing)
             {
-                if (!Disposed)
-                {
-                    ReleaseChannel();
-                    DisposeClientResources();
-                }
+                DisposeBorrowedClient();
                 base.Dispose(disposing);
             }
         }
@@ -332,8 +328,7 @@ namespace Opc.Ua
                 {
                     m_binding.Dispose();
                     base.SessionCreated(default, default);
-                    ReleaseChannel();
-                    DisposeClientResources();
+                    DisposeBorrowedClient();
                 }
                 base.Dispose(disposing);
             }

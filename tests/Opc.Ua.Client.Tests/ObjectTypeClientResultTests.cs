@@ -107,7 +107,7 @@ namespace Opc.Ua.Client.Tests
                     new ExpandedNodeId(91u, kNamespace), []).ConfigureAwait(false)))!;
 
             Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
-            if (shape == "extra-diagnostic")
+            if (shape is "extra-diagnostic" or "extra-result")
             {
                 Assert.That(exception, Is.TypeOf<MethodOutputException>());
                 Assert.That(((MethodOutputException)exception).Response, Is.SameAs(response));

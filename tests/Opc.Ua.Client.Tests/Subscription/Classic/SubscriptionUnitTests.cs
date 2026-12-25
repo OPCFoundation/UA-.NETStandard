@@ -154,6 +154,77 @@ namespace Opc.Ua.Client.Tests
         }
 
         /// <summary>
+        /// Classic dispatch recovers a stale decoder in its original ordered slot, without losing the ack scope.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [CancelAfter(10_000)]
+        public async Task ClassicRecoversExpiredCaptureBeforeNextNotificationAsync(bool available, CancellationToken ct)
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var completed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var callbacks = new ConcurrentQueue<SubscriptionNotificationMessage>();
+            var errors = new ConcurrentQueue<ComplexTypeDeliveryFailedEventArgs>();
+            ISession session = BuildSessionMock();
+            using var subscription = new Subscription(telemetry, new() { PublishingEnabled = true })
+            {
+                Session = session,
+                NotificationMessageHandler = new NotificationMessageCallback(message =>
+                {
+                    callbacks.Enqueue(message);
+                    if (message.Acknowledgement.SequenceNumber == 2)
+                    {
+                        completed.TrySetResult(true);
+                    }
+                })
+            };
+            await subscription.CreateAsync(ct).ConfigureAwait(false);
+            var original = BuildDataMessage(1);
+            var delivery = new FakeNotificationDelivery((message, _) =>
+            {
+                if (ReferenceEquals(message, original))
+                {
+                    throw new ServiceResultException(new NotificationConversionError(
+                        new ServiceResultException(StatusCodes.BadInvalidState), [], generationRetired: true)
+                    {
+                        CanRepublishNow = true
+                    });
+                }
+                return new ValueTask<NotificationMessage>(message);
+            })
+            {
+                Failed = errors.Enqueue
+            };
+            Mock.Get(session).Setup(s => s.RepublishAsync(null, subscription.Id, 1, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new RepublishResponse
+                {
+                    ResponseHeader = new ResponseHeader
+                    {
+                        ServiceResult = available ? StatusCodes.Good : StatusCodes.BadMessageNotAvailable
+                    },
+                    NotificationMessage = BuildDataMessage(1)
+                });
+            AcknowledgementScope scope = subscription.GetAcknowledgementScope();
+            subscription.SaveMessageInCache([1], original, scope, delivery);
+            subscription.SaveMessageInCache([1, 2], BuildDataMessage(2), scope, delivery);
+            await completed.Task.WaitAsync(ct).ConfigureAwait(false);
+            Mock.Get(session).Verify(s => s.RepublishAsync(null, subscription.Id, 1, It.IsAny<CancellationToken>()),
+                Times.Once);
+            Assert.That(callbacks.Select(m => m.Acknowledgement.SequenceNumber),
+                Is.EqualTo(available ? new uint[] { 1, 2 } : [2]));
+            Assert.That(errors, Has.Count.EqualTo(available ? 0 : 1));
+            if (available)
+            {
+                Assert.That(callbacks.First().MoreNotifications, Is.Null);
+                Assert.That(callbacks.First().Acknowledgement, Is.EqualTo(new AcknowledgementHandle(scope, 1)));
+            }
+            else
+            {
+                Assert.That(errors.Single().Acknowledgement, Is.EqualTo(new AcknowledgementHandle(scope, 1)));
+            }
+        }
+
+        /// <summary>
         /// A creation response with an unreadable header still supplies the subscription ID and publishing state.
         /// </summary>
         [Test]
