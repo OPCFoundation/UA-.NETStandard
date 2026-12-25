@@ -44,6 +44,17 @@ namespace Opc.Ua.Client
             m_serviceAdapter == null ? this : GetBatchClient(GetComplexTypes());
 
         /// <summary>
+        /// Wakes ordered readers if a reactivation marker arrived before the managed owner became ready.
+        /// </summary>
+        internal void ResumeNotificationRecovery()
+        {
+            if (RequiresMaterializedNotifications && !NotificationRecoveryInProgress)
+            {
+                ValueRefreshManager?.RecoverRetiredNotifications();
+            }
+        }
+
+        /// <summary>
         /// Attaches immutable configuration to a newly created session.
         /// </summary>
         internal void ConfigureComplexTypes(LazyComplexTypeOptions? options, ManagedSession? managedOwner = null)

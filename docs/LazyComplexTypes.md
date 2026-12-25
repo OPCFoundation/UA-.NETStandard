@@ -61,8 +61,10 @@ can request a fresh copy without waiting for another activation. The classic wor
 in the original delivery slot. With
 `RepublishAfterTransfer`, a live transfer reserves advertised copies until local conversion finishes.
 If the old decoder fails, the new Materialized session requests and decodes the replacement before
-the worker delivers later values. Buffered successors also wait for earlier gaps. The target engine
-queues the acknowledgement for the same subscription lifetime. In V2, if a transfer Republish fails
+the worker delivers later values. Buffered successors also wait for earlier gaps. After three
+unsuccessful Republish attempts on a gap blocking Materialized delivery, the classic worker signals
+`MessagesLost` and advances. The target engine queues the acknowledgement for the same subscription
+lifetime. In V2, if a transfer Republish fails
 transiently, the next Publish or keep-alive lets the worker retry before newer data. The retry limit
 is three attempts per sequence, including sequences for which no original arrived. If recovery fails,
 the worker moves on without delivering the missing value out of order. The failure observer receives

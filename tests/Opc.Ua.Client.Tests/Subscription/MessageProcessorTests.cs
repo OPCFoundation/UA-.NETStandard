@@ -2048,6 +2048,51 @@ namespace Opc.Ua.Client.Subscriptions
         }
 
         /// <summary>
+        /// Responses already queued during managed backoff cannot spend the replacement session's retry budget.
+        /// </summary>
+        [Test]
+        [CancelAfter(10_000)]
+        public async Task ManagedBackoffDefersRepublishUntilReadyAsync(CancellationToken ct)
+        {
+            NotificationMessage original = BuildDataChangeMessage(2);
+            var failed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var delivery = new FakeNotificationDelivery((message, _) =>
+            {
+                if (ReferenceEquals(message, original))
+                {
+                    throw new ServiceResultException(new NotificationConversionError(
+                        new ServiceResultException(StatusCodes.BadInvalidState), [], generationRetired: true));
+                }
+                return new ValueTask<NotificationMessage>(message);
+            })
+            {
+                Failed = _ => failed.TrySetResult(true)
+            };
+            SetupRepublish();
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                new FakeTimeProvider(), delivery) { Id = 50 };
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            delivery.NotificationRecoveryInProgress = true;
+            await sut.OnPublishReceivedAsync(original, [2], []).ConfigureAwait(false);
+            await failed.Task.WaitAsync(ct).ConfigureAwait(false);
+            await sut.RecoverTransferredMessagesAsync([2, 3], ct).ConfigureAwait(false);
+            for (uint sequence = 3; sequence <= 6; sequence++)
+            {
+                await sut.OnPublishReceivedAsync(BuildDataChangeMessage(sequence), [2, sequence], [])
+                    .ConfigureAwait(false);
+            }
+            await WaitForKeepAliveBarrierAsync(sut, 7).ConfigureAwait(false);
+            VerifyNoRepublish();
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1 }));
+            delivery.NotificationRecoveryInProgress = false;
+            sut.RecoverAfterReactivation();
+            await m_completion.WaitForQueuedAckAsync(6).WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1, 2, 3, 4, 5, 6 }));
+            m_mockServices.Verify(s => s.RepublishAsync(null, 50, 2, It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        /// <summary>
         /// A transient Republish failure cannot let an advertised successor overtake a retired original.
         /// </summary>
         [TestCase(false, 1)]

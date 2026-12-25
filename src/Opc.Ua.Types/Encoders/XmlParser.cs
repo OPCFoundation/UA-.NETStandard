@@ -2326,7 +2326,7 @@ namespace Opc.Ua
                 bodyChild != null)
             {
                 return XmlDecoder.ExtensionObjectCapture.Create(
-                    typeId, policy, this, m_nestingLevel, m_namespaceMappings, m_serverMappings,
+                    typeId, policy, new(this, m_nestingLevel, m_namespaceMappings, m_serverMappings),
                     binary ? ReadBinaryBody() : default, binary ? default : ReadXmlBody(bodyChild));
             }
             if (bodyChild == null)

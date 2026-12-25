@@ -826,6 +826,45 @@ namespace Opc.Ua
     }
 
     /// <summary>
+    /// Stack-only inputs for a retained body. A capture can copy the limits and mappings
+    /// but cannot store this view of the active reader.
+    /// </summary>
+    internal readonly ref struct ExtensionObjectCaptureState
+    {
+        /// <summary>
+        /// Records the position and mappings at the start of the encoded body.
+        /// </summary>
+        internal ExtensionObjectCaptureState(
+            IDecoder? decoder, uint nestingLevel, ushort[]? namespaceMappings, ushort[]? serverMappings)
+        {
+            Decoder = decoder;
+            NestingLevel = nestingLevel;
+            NamespaceMappings = namespaceMappings;
+            ServerMappings = serverMappings;
+        }
+
+        /// <summary>
+        /// Gets the reader supplying the envelope encoding and quota settings.
+        /// </summary>
+        internal IDecoder? Decoder { get; }
+
+        /// <summary>
+        /// Gets the nesting depth outside the body.
+        /// </summary>
+        internal uint NestingLevel { get; }
+
+        /// <summary>
+        /// Gets the namespace mapping in effect at the body.
+        /// </summary>
+        internal ushort[]? NamespaceMappings { get; }
+
+        /// <summary>
+        /// Gets the server mapping in effect at the body.
+        /// </summary>
+        internal ushort[]? ServerMappings { get; }
+    }
+
+    /// <summary>
     /// Shares the wire identity, mapping and quota checks across body codecs. Never
     /// retain the decoder, its mutable message context or its factory.
     /// </summary>
@@ -836,19 +875,18 @@ namespace Opc.Ua
         /// rather than editing them, so the capture can keep the original mappings.
         /// </summary>
         protected ExtensionObjectCaptureBase(
-            ExtensionObject raw, int length, IExtensionObjectCapturePolicy policy, IDecoder? decoder,
-            uint nestingLevel, ushort[]? namespaceMappings, ushort[]? serverMappings)
+            ExtensionObject raw, int length, IExtensionObjectCapturePolicy policy, ExtensionObjectCaptureState state)
         {
             Raw = raw;
             m_length = length;
             Policy = policy;
-            EnvelopeEncoding = decoder?.EncodingType;
-            NestingLevel = nestingLevel;
-            NamespaceMappings = namespaceMappings;
-            ServerMappings = serverMappings;
-            if (decoder != null)
+            EnvelopeEncoding = state.Decoder?.EncodingType;
+            NestingLevel = state.NestingLevel;
+            NamespaceMappings = state.NamespaceMappings;
+            ServerMappings = state.ServerMappings;
+            if (state.Decoder != null)
             {
-                IServiceMessageContext context = decoder.Context;
+                IServiceMessageContext context = state.Decoder.Context;
                 m_maxStringLength = context.MaxStringLength;
                 m_maxArrayLength = context.MaxArrayLength;
                 m_maxByteStringLength = context.MaxByteStringLength;

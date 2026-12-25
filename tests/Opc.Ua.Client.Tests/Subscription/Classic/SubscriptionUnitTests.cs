@@ -349,6 +349,48 @@ namespace Opc.Ua.Client.Tests
         }
 
         /// <summary>
+        /// A quiet server that advertises an unrecoverable gap cannot stall ordered delivery indefinitely.
+        /// </summary>
+        [Test]
+        [CancelAfter(30_000)]
+        public async Task ClassicOrderedGapExpiresAfterRepeatedRepublishTimeoutsAsync(CancellationToken ct)
+        {
+            var received = new ConcurrentQueue<uint>();
+            var completed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var lost = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            ISession session = BuildSessionMock();
+            using var subscription = new Subscription(NUnitTelemetryContext.Create())
+            {
+                Session = session,
+                NotificationMessageHandler = new NotificationMessageCallback(message =>
+                {
+                    received.Enqueue(message.Acknowledgement.SequenceNumber);
+                    if (message.Acknowledgement.SequenceNumber == 3)
+                    {
+                        completed.TrySetResult(true);
+                    }
+                })
+            };
+            subscription.PublishStatusChanged += (_, args) =>
+            {
+                if ((args.Status & PublishStateChangedMask.MessagesLost) != 0)
+                {
+                    lost.TrySetResult(true);
+                }
+            };
+            await subscription.CreateAsync(ct).ConfigureAwait(false);
+            Mock.Get(session).Setup(s => s.RepublishAsync(subscription.Id, 2, It.IsAny<CancellationToken>()))
+                .ReturnsAsync((false, new ServiceResult(StatusCodes.BadTimeout)));
+            var delivery = new FakeNotificationDelivery((message, _) => new ValueTask<NotificationMessage>(message));
+            subscription.SaveMessageInCache([1], BuildDataMessage(1), null, delivery);
+            subscription.SaveMessageInCache([1, 2, 3], BuildDataMessage(3), null, delivery);
+            await Task.WhenAll(lost.Task, completed.Task).WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(received, Is.EqualTo(new uint[] { 1, 3 }));
+            Mock.Get(session).Verify(s => s.RepublishAsync(subscription.Id, 2, It.IsAny<CancellationToken>()),
+                Times.Exactly(3));
+        }
+
+        /// <summary>
         /// An in-flight original transferred to the V2 bridge is acknowledged by its new owner after delivery.
         /// </summary>
         [Test]

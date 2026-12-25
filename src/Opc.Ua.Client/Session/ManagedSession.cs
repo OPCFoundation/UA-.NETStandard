@@ -3456,6 +3456,7 @@ namespace Opc.Ua.Client
                     if (change.PreviousState == ChannelState.TransportConnectedSessionReactivating)
                     {
                         Interlocked.Increment(ref m_channelSessionReactivations);
+                        m_session?.ResumeNotificationRecovery();
                     }
                     Interlocked.Exchange(ref m_channelReconnectInProgress, 0);
                     if (m_session?.ChannelRecoveryInProgress != true)
@@ -3577,6 +3578,10 @@ namespace Opc.Ua.Client
             if (e.NewState != ConnectionState.Connected)
             {
                 m_session?.RetireComplexTypes();
+            }
+            else
+            {
+                m_session?.ResumeNotificationRecovery();
             }
             ConnectionStateChanged?.Invoke(this, e);
         }

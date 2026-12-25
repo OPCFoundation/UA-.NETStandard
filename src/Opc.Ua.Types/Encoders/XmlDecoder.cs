@@ -3420,7 +3420,7 @@ namespace Opc.Ua
                 this, typeId, fieldName, inVariant, typed, out IExtensionObjectCapturePolicy? policy))
             {
                 return ExtensionObjectCapture.Create(
-                    typeId, policy, this, m_nestingLevel, m_namespaceMappings, m_serverMappings,
+                    typeId, policy, new(this, m_nestingLevel, m_namespaceMappings, m_serverMappings),
                     binary ? ReadBinaryBody() : default, binary ? default : ReadXmlBody());
             }
             if (binary)
@@ -3667,12 +3667,11 @@ namespace Opc.Ua
             /// </summary>
             internal ExtensionObjectCapture(
                 ExpandedNodeId typeId, XmlElement xml, IExtensionObjectCapturePolicy policy,
-                IDecoder? decoder = null, uint nestingLevel = 0,
-                ushort[]? namespaceMappings = null, ushort[]? serverMappings = null)
+                ExtensionObjectCaptureState state = default)
                 : base(new ExtensionObject(typeId, xml), Encoding.UTF8.GetByteCount(xml.OuterXml ?? string.Empty),
-                    policy, decoder, nestingLevel, namespaceMappings, serverMappings)
+                    policy, state)
             {
-                m_options = (decoder as XmlDecoder)?.Options ?? XmlDecoderOptions.Default;
+                m_options = (state.Decoder as XmlDecoder)?.Options ?? XmlDecoderOptions.Default;
             }
 
             /// <inheritdoc/>
@@ -3686,14 +3685,12 @@ namespace Opc.Ua
             /// even for null bytes, but retains the XML envelope's decoder state.
             /// </summary>
             internal static ExtensionObject Create(
-                ExpandedNodeId typeId, IExtensionObjectCapturePolicy policy, IDecoder decoder, uint nestingLevel,
-                ushort[]? namespaceMappings, ushort[]? serverMappings, ByteString bytes, XmlElement xml)
+                ExpandedNodeId typeId, IExtensionObjectCapturePolicy policy, ExtensionObjectCaptureState state,
+                ByteString bytes, XmlElement xml)
             {
                 return ExtensionObject.FromCapture(!xml.IsNull
-                    ? new ExtensionObjectCapture(
-                        typeId, xml, policy, decoder, nestingLevel, namespaceMappings, serverMappings)
-                    : new BinaryDecoder.ExtensionObjectCapture(
-                        typeId, bytes, policy, decoder, nestingLevel, namespaceMappings, serverMappings));
+                    ? new ExtensionObjectCapture(typeId, xml, policy, state)
+                    : new BinaryDecoder.ExtensionObjectCapture(typeId, bytes, policy, state));
             }
 
             /// <summary>

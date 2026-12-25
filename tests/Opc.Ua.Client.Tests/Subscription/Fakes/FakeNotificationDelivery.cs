@@ -26,6 +26,9 @@ namespace Opc.Ua.Client.Subscriptions.Fakes
         /// </summary>
         public bool RequiresMaterializedNotifications { get; init; } = true;
 
+        /// <inheritdoc/>
+        public bool NotificationRecoveryInProgress { get; set; }
+
         /// <summary>
         /// Gets the callback that observes a conversion failure and its acknowledgement handle.
         /// </summary>

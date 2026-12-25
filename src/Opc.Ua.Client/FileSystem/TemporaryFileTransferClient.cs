@@ -211,7 +211,7 @@ namespace Opc.Ua.Client.FileSystem
         private ValueTask<(NodeId, uint)> GenerateAsync(
             Variant options, bool read, CancellationToken ct)
         {
-            return FileTypeStreamExtensions.WithHandleOwnerAsync(Session,
+            return SessionRequestContext.WithHandleOwnerAsync(Session,
                 (owner, isCurrent) => GenerateOnOwnerAsync(owner, isCurrent, options, read, ct), ct);
         }
 

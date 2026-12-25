@@ -3315,8 +3315,8 @@ namespace Opc.Ua
                             "Cannot retain a binary ExtensionObject without a known length.");
                     }
                     return ExtensionObject.FromCapture(new ExtensionObjectCapture(
-                        extension.TypeId, bytes, policy, this, m_nestingLevel,
-                        m_namespaceMappings, m_serverMappings, ShareEncodeableCount()));
+                        extension.TypeId, bytes, policy,
+                        new(this, m_nestingLevel, m_namespaceMappings, m_serverMappings), ShareEncodeableCount()));
                 }
 
                 XmlElement xml = ReadXmlElement(null);
@@ -3325,7 +3325,7 @@ namespace Opc.Ua
                     throw new ServiceResultException(StatusCodes.BadDecodingError, "Missing XML body.");
                 }
                 return ExtensionObject.FromCapture(new XmlDecoder.ExtensionObjectCapture(
-                    extension.TypeId, xml, policy, this, m_nestingLevel, m_namespaceMappings, m_serverMappings));
+                    extension.TypeId, xml, policy, new(this, m_nestingLevel, m_namespaceMappings, m_serverMappings)));
             }
 
             // check for known type.
@@ -4336,11 +4336,8 @@ namespace Opc.Ua
             /// </summary>
             internal ExtensionObjectCapture(
                 ExpandedNodeId typeId, ByteString bytes, IExtensionObjectCapturePolicy policy,
-                IDecoder? decoder = null, uint nestingLevel = 0,
-                ushort[]? namespaceMappings = null, ushort[]? serverMappings = null,
-                DecoderRecoveries? recoveries = null)
-                : base(new ExtensionObject(typeId, bytes), bytes.Length, policy, decoder,
-                    nestingLevel, namespaceMappings, serverMappings)
+                ExtensionObjectCaptureState state = default, DecoderRecoveries? recoveries = null)
+                : base(new ExtensionObject(typeId, bytes), bytes.Length, policy, state)
             {
                 m_recoveries = recoveries;
             }

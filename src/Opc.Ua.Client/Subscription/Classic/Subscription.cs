@@ -3856,23 +3856,33 @@ namespace Opc.Ua.Client
                             ct);
                     }
 
-                    await Task.WhenAll(tasks).ConfigureAwait(false);
+                    (bool, ServiceResult)[] results = await Task.WhenAll(tasks).ConfigureAwait(false);
 
+                    bool expired = false;
                     lock (m_cache)
                     {
                         for (int ii = 0; ii < count; ii++)
                         {
-                            bool success = false;
-                            ServiceResult serviceResult = StatusCodes.BadMessageNotAvailable;
-                            if (tasks[ii].IsCompleted)
+                            (bool success, ServiceResult serviceResult) = results[ii];
+                            IncomingMessage missing = messagesToRepublish[ii];
+                            missing.Republished = success;
+                            missing.RepublishStatus = serviceResult.StatusCode;
+                            if (!success && orderedGap && missing.Message == null &&
+                                ++missing.RepublishFailures >=
+                                    Subscriptions.MessageProcessor.kMaxConsecutiveRepublishFailures)
                             {
-#pragma warning disable CA1849 // Call async methods when in an async method
-                                (success, serviceResult) = tasks[ii].Result.ToTuple();
-#pragma warning restore CA1849 // Call async methods when in an async method
+                                // A server can continue advertising a message it never returns. Let the
+                                // next ordered pass retire this placeholder and release its successors.
+                                missing.Republished = true;
+                                missing.RepublishStatus = StatusCodes.BadMessageNotAvailable;
+                                expired = true;
                             }
-                            messagesToRepublish[ii].Republished = success;
-                            messagesToRepublish[ii].RepublishStatus = serviceResult.StatusCode;
                         }
+                    }
+                    if (expired)
+                    {
+                        m_messageWorkerEvent.Set();
+                        PublishingStateChanged(callback, PublishStateChangedMask.MessagesLost);
                     }
                 }
             }
@@ -4929,6 +4939,7 @@ namespace Opc.Ua.Client
             public NotificationMessage? Message;
             public bool Processed;
             public bool Republished;
+            public int RepublishFailures;
 
             /// <summary>Whether the message arrived via Republish, not merely a requested retry.</summary>
             public bool IsRepublishResponse;

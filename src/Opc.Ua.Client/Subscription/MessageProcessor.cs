@@ -102,7 +102,8 @@ namespace Opc.Ua.Client.Subscriptions
             m_messageWorkerTask = ProcessReceivedMessagesAsync(m_cts.Token);
         }
 
-        private bool RecoveryPending => m_retiredSequence != 0 || Volatile.Read(ref m_transfer) != null;
+        private bool RecoveryPending =>
+            m_retiredSequence != 0 || m_retryTransfer != null || Volatile.Read(ref m_transfer) != null;
 
         /// <inheritdoc/>
         public ValueTask DisposeAsync()
@@ -699,6 +700,7 @@ namespace Opc.Ua.Client.Subscriptions
             uint curSeqNum = incoming.Message.SequenceNumber;
             uint retired = m_retiredSequence;
             if (retired != 0 && m_retryTransfer == null && Volatile.Read(ref m_transfer) == null &&
+                m_delivery?.NotificationRecoveryInProgress != true &&
                 incoming.AvailableSequenceNumbers.Contains(retired) &&
                 await TryRepublishAsync(retired, retired, ct).ConfigureAwait(false))
             {
@@ -1876,6 +1878,21 @@ namespace Opc.Ua.Client.Subscriptions
                 {
                     return;
                 }
+                if (m_delivery?.NotificationRecoveryInProgress == true)
+                {
+                    // A marker can precede the managed owner's Connected transition. Do not
+                    // spend any of the retry budget on Publish responses queued before it.
+                    if (transfer.Available != null || m_retryTransfer == null)
+                    {
+                        m_retryTransfer = transfer;
+                    }
+                    return;
+                }
+                if (availableSequenceNumbers == null && m_retryTransfer is { Available: not null } deferred)
+                {
+                    availableSequenceNumbers = deferred.Available;
+                    attempt = deferred.Attempt;
+                }
                 m_retryTransfer = null;
                 if (m_delivery != null && attempt == 0)
                 {
@@ -2336,7 +2353,7 @@ namespace Opc.Ua.Client.Subscriptions
                     }
                     bool republish = recovery == OriginalRecovery.Republish ||
                         (recovery == OriginalRecovery.Reactivated && retired);
-                    if (republish && pending == null)
+                    if (republish && pending == null && !m_delivery.NotificationRecoveryInProgress)
                     {
                         if (await TryRepublishAsync(sequenceNumber, sequenceNumber, ct).ConfigureAwait(false))
                         {

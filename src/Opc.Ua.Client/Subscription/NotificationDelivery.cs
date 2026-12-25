@@ -20,6 +20,11 @@ namespace Opc.Ua.Client
         bool RequiresMaterializedNotifications { get; }
 
         /// <summary>
+        /// A replacement decoder cannot be acquired until the session and its channel are ready.
+        /// </summary>
+        bool NotificationRecoveryInProgress { get; }
+
+        /// <summary>
         /// Converts the entire message without modifying the received values.
         /// </summary>
         /// <param name="message">The received notification with its deferred bodies detached.</param>

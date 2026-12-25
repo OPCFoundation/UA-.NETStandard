@@ -4578,11 +4578,11 @@ namespace Opc.Ua
             {
                 case 1 when TryGetByteStringFromElement(uaBody, out ByteString bytes) && !bytes.IsNull:
                     return ExtensionObject.FromCapture(new BinaryDecoder.ExtensionObjectCapture(
-                        typeId, bytes, policy, this, NestingLevel, m_namespaceMappings, m_serverMappings,
+                        typeId, bytes, policy, new(this, NestingLevel, m_namespaceMappings, m_serverMappings),
                         ShareBinaryRecoveries()));
                 case 2 when TryGetXmlElementFromElement(uaBody, out XmlElement xml) && !xml.IsEmpty:
                     return ExtensionObject.FromCapture(new XmlDecoder.ExtensionObjectCapture(
-                        typeId, xml, policy, this, NestingLevel, m_namespaceMappings, m_serverMappings));
+                        typeId, xml, policy, new(this, NestingLevel, m_namespaceMappings, m_serverMappings)));
                 case 0 or 3:
                     // A compact default instance can contain only UaTypeId. A cold cache
                     // cannot distinguish it from a bodyless envelope before discovery.
@@ -4924,8 +4924,8 @@ namespace Opc.Ua
             /// </summary>
             internal ExtensionObjectCapture(
                 ExpandedNodeId typeId, string json, IExtensionObjectCapturePolicy policy, JsonDecoder? decoder = null)
-                : base(new ExtensionObject(typeId, json), Encoding.UTF8.GetByteCount(json), policy, decoder,
-                    decoder?.NestingLevel ?? 0, decoder?.m_namespaceMappings, decoder?.m_serverMappings)
+                : base(new ExtensionObject(typeId, json), Encoding.UTF8.GetByteCount(json), policy,
+                    new(decoder, decoder?.NestingLevel ?? 0, decoder?.m_namespaceMappings, decoder?.m_serverMappings))
             {
                 m_options = decoder == null ? null : decoder.m_options with { };
                 m_recoveries = decoder?.ShareBinaryRecoveries();

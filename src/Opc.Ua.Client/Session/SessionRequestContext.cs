@@ -230,6 +230,103 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
+        /// Pins the owner for handle acquisition and any compensating operation before returning the handle.
+        /// </summary>
+        /// <typeparam name="T">The result of acquiring the handle.</typeparam>
+        internal static async ValueTask<T> WithHandleOwnerAsync<T>(
+            ISessionClient original, Func<ISessionClient, Func<bool>?, ValueTask<T>> operation, CancellationToken ct)
+        {
+            ISessionClient source = original is IActiveSessionSource facade
+                ? facade.Current ?? throw new ServiceResultException(StatusCodes.BadInvalidState)
+                : original;
+            Session? live = source is ManagedSession managedSource ? managedSource.InnerSession : source as Session;
+            SessionClient? concrete = live ?? source as SessionClient;
+            if (concrete != null && live?.LazyComplexTypes == null &&
+                (live?.TransportChannel is IManagedTransportChannel and not ManagedTransportChannelLease ||
+                (concrete is not ISessionBinding && concrete.GetType() != typeof(SessionClient) &&
+                concrete.GetType() != typeof(SessionClientBatched) && concrete.GetType() != typeof(Session))))
+            {
+                // A replacement client cannot reproduce custom Call or request-header overrides.
+                if (source is ManagedSession manager && live != null)
+                {
+                    return await manager.CallCustomHandleOwnerAsync<T>(live, SendAsync, ct).ConfigureAwait(false);
+                }
+                return await SendUnboundAsync().ConfigureAwait(false);
+            }
+            // Reuse an existing request context rather than nesting one.
+            if (source is Session { IsGenerationBound: false } session)
+            {
+                SessionRequestContext context = session.CreateRequestContext(owner: null);
+                try
+                {
+                    return await SendAsync(context.Session, () => !context.Invalidated.IsCompleted)
+                        .ConfigureAwait(false);
+                }
+                finally
+                {
+                    await context.DisposeAsync().ConfigureAwait(false);
+                }
+            }
+            if (source is ManagedSession managed)
+            {
+                SessionRequestContext context = await CaptureAsync(managed, ct).ConfigureAwait(false);
+                await using (context.ConfigureAwait(false))
+                {
+                    return await SendAsync(context.Session, () => !context.Invalidated.IsCompleted)
+                        .ConfigureAwait(false);
+                }
+            }
+            if (source is ISessionBinding existing && source is not SessionClient { IsNativeBinding: true })
+            {
+                return await SendAsync(source, () => existing.IsCurrent).ConfigureAwait(false);
+            }
+            ISessionClient? binding;
+            try
+            {
+                binding = source switch
+                {
+                    Client.Session => null,
+                    SessionClient bare => await bare.CaptureDispatchAsync(ct).ConfigureAwait(false),
+                    ISessionBindingProvider provider => await provider.CreateBindingAsync(ct).ConfigureAwait(false),
+                    _ => null
+                };
+            }
+            catch (ServiceResultException ex) when (ex.StatusCode == StatusCodes.BadNotSupported)
+            {
+                // Only acquisition is optional. Never retry a method after it may have been sent.
+                ct.ThrowIfCancellationRequested();
+                return await SendUnboundAsync().ConfigureAwait(false);
+            }
+            using (binding)
+            {
+                return binding != null ? await SendAsync(binding).ConfigureAwait(false) :
+                    await SendUnboundAsync().ConfigureAwait(false);
+            }
+
+            ValueTask<T> SendUnboundAsync()
+            {
+                if (concrete != null)
+                {
+                    return SendAsync(source, concrete.CaptureDispatchValidation());
+                }
+                NodeId id = source.SessionId;
+                ITransportChannel channel = source.TransportChannel;
+                return SendAsync(source, () => source.SessionId == id &&
+                    ReferenceEquals(source.TransportChannel, channel));
+            }
+
+            ValueTask<T> SendAsync(ISessionClient owner, Func<bool>? isCurrent = null)
+            {
+                if ((original is IActiveSessionSource active && !ReferenceEquals(source, active.Current)) ||
+                    (isCurrent != null && !isCurrent()))
+                {
+                    throw new ServiceResultException(StatusCodes.BadInvalidState);
+                }
+                return operation(owner, isCurrent);
+            }
+        }
+
+        /// <summary>
         /// Validates and begins a single send while the owner's service gate and session identity guard are held.
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>

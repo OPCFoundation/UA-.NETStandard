@@ -131,6 +131,9 @@ namespace Opc.Ua.Client
             public bool RequiresMaterializedNotifications => m_session.RequiresMaterializedNotifications;
 
             /// <inheritdoc/>
+            public bool NotificationRecoveryInProgress => m_session.NotificationRecoveryInProgress;
+
+            /// <inheritdoc/>
             public ValueTask<NotificationMessage> MaterializeNotificationAsync(
                 NotificationMessage message, CancellationToken ct)
             {

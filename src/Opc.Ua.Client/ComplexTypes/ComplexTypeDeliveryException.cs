@@ -27,7 +27,7 @@ namespace Opc.Ua.Client
                 StatusCodes.BadDecodingError;
             Response = response;
             Paths = paths;
-            Origin = origin;
+            m_origin = origin;
         }
 
         /// <summary>
@@ -51,9 +51,9 @@ namespace Opc.Ua.Client
         public ServiceResult? CleanupResult { get; internal set; }
 
         /// <summary>
-        /// Gets the non-owning origin to which cleanup of any returned resources must be pinned.
+        /// Gets the cleanup client for the issuing generation, never a replacement session.
         /// </summary>
-        internal ComplexValueOrigin? Origin { get; }
+        internal ISessionClient? CleanupClient => m_origin?.GetOwner().GetCleanupClient();
 
         /// <summary>
         /// Gets the number of input points consumed before the adapter took over the revised points.
@@ -76,6 +76,8 @@ namespace Opc.Ua.Client
         {
             CleanupResult = result;
         }
+
+        private readonly ComplexValueOrigin? m_origin;
     }
 
     /// <summary>

@@ -183,10 +183,9 @@ namespace Opc.Ua.Client.FileSystem
             using var cleanup = new CancellationTokenSource(s_boundedReadCleanupTimeout);
             try
             {
-                if (deliveryError?.Origin is ComplexValueOrigin origin)
+                if (deliveryError?.CleanupClient is ISessionClient pinned)
                 {
                     // The operation may have completed during a recreate with the same public session ID.
-                    ISessionClient pinned = origin.GetOwner().GetCleanupClient();
                     file = new FileTypeClient(pinned, fileNodeId, telemetry);
                     sessionId = pinned.SessionId;
                 }
