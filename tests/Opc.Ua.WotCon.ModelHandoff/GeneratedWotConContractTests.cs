@@ -29,8 +29,8 @@ namespace Opc.Ua.WotCon.ModelHandoff
         [Test]
         public void CurrentAllocationMatchesTheNodeSetAndReservedIdentifiers()
         {
-            XElement model = XElement.Load(Input("Opc.Ua.WoTCon.NodeSet2.xml"));
-            var allocation = ReadAllocation("Opc.Ua.WoTCon.NodeIds.csv").ToDictionary(row => row.Id);
+            XElement model = XElement.Load(Input("Opc.Ua.WotCon.NodeSet2.xml"));
+            var allocation = ReadAllocation("Opc.Ua.WotCon.NodeSet2.csv").ToDictionary(row => row.Id);
             Dictionary<uint, string> declarations = model.Elements().Where(e => e.Attribute("NodeId") != null)
                 .ToDictionary(e => ModelId(Attr(e, "NodeId")), e => e.Name.LocalName[2..]);
 
@@ -364,7 +364,7 @@ namespace Opc.Ua.WotCon.ModelHandoff
 
         private static Dictionary<uint, XElement> SourceNodes()
         {
-            return XElement.Load(Input("Opc.Ua.WoTCon.NodeSet2.xml")).Elements()
+            return XElement.Load(Input("Opc.Ua.WotCon.NodeSet2.xml")).Elements()
                 .Where(e => e.Attribute("NodeId") != null).ToDictionary(e => ModelId(Attr(e, "NodeId")));
         }
 
@@ -388,7 +388,7 @@ namespace Opc.Ua.WotCon.ModelHandoff
 
         private static string Input(string file)
         {
-            return Path.Combine(TestContext.CurrentContext.TestDirectory, file);
+            return Path.Combine(TestContext.CurrentContext.TestDirectory, "Models", file);
         }
 
         private static NodeId RemapId(string id, ushort wot, ushort cloud)

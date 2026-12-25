@@ -12,8 +12,8 @@
     <PackageReference Include="NUnit3TestAdapter" />
     <ProjectReference Include="..\..\src\Opc.Ua.WotCon\Opc.Ua.WotCon.csproj" />
     <Content Include="..\..\src\Opc.Ua.WotCon\Design\Opc.Ua.WotCon.NodeSet2.xml"
-             Link="Opc.Ua.WoTCon.NodeSet2.xml" CopyToOutputDirectory="PreserveNewest" />
+             Link="Models\Opc.Ua.WotCon.NodeSet2.xml" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\src\Opc.Ua.WotCon\Design\Opc.Ua.WotCon.NodeSet2.csv"
-             Link="Opc.Ua.WoTCon.NodeIds.csv" CopyToOutputDirectory="PreserveNewest" />
+             Link="Models\Opc.Ua.WotCon.NodeSet2.csv" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
