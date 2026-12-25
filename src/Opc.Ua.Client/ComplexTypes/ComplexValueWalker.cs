@@ -26,6 +26,9 @@ namespace Opc.Ua.Client
         /// <inheritdoc/>
         public bool InspectOnly => m_replacements == null;
 
+        /// <inheritdoc/>
+        public int ElementIndex { get; set; } = -1;
+
         /// <summary>
         /// Gets the next frontier of application bodies.
         /// </summary>
@@ -35,9 +38,6 @@ namespace Opc.Ua.Client
         /// Gets the corresponding field paths in the logical unit.
         /// </summary>
         internal List<string> Paths { get; } = [];
-
-        /// <inheritdoc/>
-        public int ElementIndex { get; set; } = -1;
 
         /// <summary>
         /// Gets the aggregate allowance shared with decoders of typed inline fields.

@@ -1451,92 +1451,6 @@ namespace Opc.Ua
             WriteExtensionObjectCore(value);
         }
 
-        private void WriteExtensionObjectCore(ExtensionObject value)
-        {
-            if (value.IsNull)
-            {
-                m_writer.WriteNullValue();
-                return;
-            }
-            value.TryGetValue(out IEncodeable? encodeable);
-
-            // UaTypeId is the DataType id also for an opaque Binary or XML body (5.4.2.16
-            // Table 40); its DataTypeEncoding id is mapped through the factory. For a type
-            // the factory does not know the encoding id it was received with is written:
-            // the context has no type system to map it, and a peer decoding the body back
-            // needs exactly that encoding id.
-            ExpandedNodeId typeId = value.CapturePolicy == null
-                ? encodeable?.TypeId ?? GetOpaqueBodyDataTypeId(value)
-                : value.TypeId;
-            bool hasTypeId = CanWriteUaTypeId(typeId);
-
-            // A TypeId that cannot be written as a JSON NodeId (a server index, or no
-            // identifier) is omitted. It is only unencodable when there is no body either,
-            // because then the envelope would collapse to {} and the type identity would be
-            // lost entirely.
-            if (!hasTypeId && !typeId.IsNull &&
-                (value.CapturePolicy != null ||
-                    (value.Encoding == ExtensionObjectEncoding.None && encodeable == null)))
-            {
-                throw ServiceResultException.Create(
-                    StatusCodes.BadEncodingError,
-                    "Cannot encode an ExtensionObject with a TypeId that cannot be represented as a JSON NodeId.");
-            }
-
-            StartObject();
-
-            // An ExtensionObject is the abstract Structure, so RawData keeps its
-            // UaTypeId (5.4.1).
-            if (hasTypeId)
-            {
-                WriteUaTypeId(typeId);
-            }
-            switch (value.Encoding)
-            {
-                case ExtensionObjectEncoding.Json:
-                    if (!value.TryGetAsJson(out string? rawJson))
-                    {
-                        break;
-                    }
-                    // Write inline without object curly braces
-                    rawJson = rawJson.Trim();
-                    if (rawJson.Length > 1 && rawJson[0] == '{' && rawJson[^1] == '}')
-                    {
-                        WriteJsonExtensionObjectBody(rawJson, hasTypeId);
-                        break;
-                    }
-                    if (rawJson.Length == 0)
-                    {
-                        // No body at all.
-                        break;
-                    }
-                    // A non object body cannot be inlined into the envelope.
-                    // Silently dropping it produced an ExtensionObject whose
-                    // body was gone without any error.
-                    throw ServiceResultException.Create(
-                        StatusCodes.BadEncodingError,
-                        "ExtensionObject JSON body must be a JSON object.");
-                case ExtensionObjectEncoding.Binary:
-                    WriteByte(JsonProperties.UaEncoding, (byte)ExtensionObjectEncoding.Binary);
-                    WriteByteString(
-                        JsonProperties.UaBody,
-                        value.TryGetAsBinary(out ByteString b) ? b : default);
-                    break;
-                case ExtensionObjectEncoding.Xml:
-                    WriteByte(JsonProperties.UaEncoding, (byte)ExtensionObjectEncoding.Xml);
-                    WriteXmlElement(
-                        JsonProperties.UaBody,
-                        value.TryGetAsXml(out XmlElement x) ? x : default);
-                    break;
-                default:
-                    // Encode inline into the current object or do nothing here
-                    encodeable?.Encode(this);
-                    break;
-            }
-
-            EndObject();
-        }
-
         /// <summary>
         /// Returns the DataType id of an ExtensionObject that is not decoded, which
         /// carries the DataTypeEncoding id of its Binary or XML body (or the DataType
@@ -2733,6 +2647,92 @@ namespace Opc.Ua
         internal void EndObject()
         {
             m_writer.WriteEndObject();
+        }
+
+        private void WriteExtensionObjectCore(ExtensionObject value)
+        {
+            if (value.IsNull)
+            {
+                m_writer.WriteNullValue();
+                return;
+            }
+            value.TryGetValue(out IEncodeable? encodeable);
+
+            // UaTypeId is the DataType id also for an opaque Binary or XML body (5.4.2.16
+            // Table 40); its DataTypeEncoding id is mapped through the factory. For a type
+            // the factory does not know the encoding id it was received with is written:
+            // the context has no type system to map it, and a peer decoding the body back
+            // needs exactly that encoding id.
+            ExpandedNodeId typeId = value.CapturePolicy == null
+                ? encodeable?.TypeId ?? GetOpaqueBodyDataTypeId(value)
+                : value.TypeId;
+            bool hasTypeId = CanWriteUaTypeId(typeId);
+
+            // A TypeId that cannot be written as a JSON NodeId (a server index, or no
+            // identifier) is omitted. It is only unencodable when there is no body either,
+            // because then the envelope would collapse to {} and the type identity would be
+            // lost entirely.
+            if (!hasTypeId && !typeId.IsNull &&
+                (value.CapturePolicy != null ||
+                    (value.Encoding == ExtensionObjectEncoding.None && encodeable == null)))
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadEncodingError,
+                    "Cannot encode an ExtensionObject with a TypeId that cannot be represented as a JSON NodeId.");
+            }
+
+            StartObject();
+
+            // An ExtensionObject is the abstract Structure, so RawData keeps its
+            // UaTypeId (5.4.1).
+            if (hasTypeId)
+            {
+                WriteUaTypeId(typeId);
+            }
+            switch (value.Encoding)
+            {
+                case ExtensionObjectEncoding.Json:
+                    if (!value.TryGetAsJson(out string? rawJson))
+                    {
+                        break;
+                    }
+                    // Write inline without object curly braces
+                    rawJson = rawJson.Trim();
+                    if (rawJson.Length > 1 && rawJson[0] == '{' && rawJson[^1] == '}')
+                    {
+                        WriteJsonExtensionObjectBody(rawJson, hasTypeId);
+                        break;
+                    }
+                    if (rawJson.Length == 0)
+                    {
+                        // No body at all.
+                        break;
+                    }
+                    // A non object body cannot be inlined into the envelope.
+                    // Silently dropping it produced an ExtensionObject whose
+                    // body was gone without any error.
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadEncodingError,
+                        "ExtensionObject JSON body must be a JSON object.");
+                case ExtensionObjectEncoding.Binary:
+                    WriteByte(JsonProperties.UaEncoding, (byte)ExtensionObjectEncoding.Binary);
+                    WriteByteString(
+                        JsonProperties.UaBody,
+                        value.TryGetAsBinary(out ByteString b) ? b : default);
+                    break;
+                case ExtensionObjectEncoding.Xml:
+                    WriteByte(JsonProperties.UaEncoding, (byte)ExtensionObjectEncoding.Xml);
+                    WriteXmlElement(
+                        JsonProperties.UaBody,
+                        value.TryGetAsXml(out XmlElement x) ? x : default);
+                    break;
+                default:
+                    // Encode inline into the current object or do nothing here
+                    encodeable?.Encode(this);
+                    break;
+            }
+
+            EndObject();
         }
 
         /// <summary>

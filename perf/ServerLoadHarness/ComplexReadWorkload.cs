@@ -28,13 +28,19 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             m_resolve = resolve;
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Gets the number of cycles completed inside the measurement window.
+        /// </summary>
         public override double Operations => m_completed;
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Identifies whether the reported cost includes opening and closing a session.
+        /// </summary>
         public override string OperationName => m_warmSession == null ? "session + first read" : "read";
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Resolves the test node and checks a complete read before measurement.
+        /// </summary>
         public override Task SetupAsync()
         {
             if (m_warmSession != null)
@@ -44,7 +50,9 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             return CycleAsync();
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Counts successful cycles without interrupting the last conversion at the window boundary.
+        /// </summary>
         public override async Task RunAsync(CancellationToken ct)
         {
             // Finish the last cycle so cancellation cannot mask a failed read or discovery.
@@ -59,14 +67,18 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             }
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Excludes warmup cycles, including a read that straddles the measurement boundary.
+        /// </summary>
         public override void ResetStats()
         {
             Interlocked.Increment(ref m_epoch);
             Interlocked.Exchange(ref m_operations, 0);
         }
 
-        /// <inheritdoc/>
+        /// <summary>
+        /// Reports the selected delivery mode, throughput and elapsed time per completed cycle.
+        /// </summary>
         public override string Report(double seconds)
         {
             return FormattableString.Invariant($"mode={m_mode} resolve={m_resolve} operations={m_completed} ") +

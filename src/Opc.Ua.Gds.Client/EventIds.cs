@@ -22,7 +22,7 @@ namespace Opc.Ua
         public const int PullDcaConnection = 30;
         public const int ServerPushConfigurationClient = 20;
 
-        /// <summary>Additional push-client diagnostics beyond the original block.</summary>
-        public const int ServerPushConfigurationClientContinued = 40;
+        /// <summary>Local delivery failures after a completed push operation.</summary>
+        public const int ServerPushConfigurationDelivery = 40;
     }
 }

@@ -964,11 +964,6 @@ namespace Opc.Ua.Client
             }
         }
 
-        private static void RemoveAnsweredPoints(List<ByteString> points, ComplexTypeDeliveryException error)
-        {
-            points.RemoveRange(0, Math.Min(error.AnsweredBrowsePoints, points.Count));
-        }
-
         /// <summary>
         /// Fetches the next batch of references.
         /// </summary>
@@ -1114,6 +1109,11 @@ namespace Opc.Ua.Client
                     StatusCodes.BadNoData,
                     "The server kept returning a continuation point without references.");
             }
+        }
+
+        private static void RemoveAnsweredPoints(List<ByteString> points, ComplexTypeDeliveryException error)
+        {
+            points.RemoveRange(0, Math.Min(error.AnsweredBrowsePoints, points.Count));
         }
 
         /// <summary>

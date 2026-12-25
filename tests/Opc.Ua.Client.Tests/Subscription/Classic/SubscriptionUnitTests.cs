@@ -66,94 +66,6 @@ namespace Opc.Ua.Client.Tests
             }
         }
 
-        private static Task AwaitForRepublishTimeout(CancellationToken ct)
-        {
-            return Task.Delay(Subscription.RepublishMessageTimeout + 100, ct);
-        }
-
-        private static ISession BuildSessionMock(Func<uint, uint, bool>? republishHandler = null, Action<Mock<ISession>>? setup = null)
-        {
-            uint subscriptionIdSeed = 0u;
-
-            var session = new Mock<ISession>();
-            if (republishHandler is not null)
-            {
-                session
-                    .Setup(x => x.RepublishAsync(It.IsAny<uint>(), It.IsAny<uint>(), It.IsAny<CancellationToken>()))
-                    .ReturnsAsync<uint, uint, CancellationToken, ISession, (bool, ServiceResult)>((
-                        subscriptionId,
-                        sequenceNumber,
-                        ct) =>
-                    {
-                        if (subscriptionId > subscriptionIdSeed)
-                        {
-                            return (true, StatusCodes.BadSubscriptionIdInvalid);
-                        }
-                        if (republishHandler(subscriptionId, sequenceNumber))
-                        {
-                            return (true, ServiceResult.Good);
-                        }
-                        return (true, StatusCodes.BadMessageNotAvailable);
-                    });
-            }
-            session
-                .Setup(x => x
-                    .CreateSubscriptionAsync(
-                        It.IsAny<RequestHeader>(),
-                        It.IsAny<double>(),
-                        It.IsAny<uint>(),
-                        It.IsAny<uint>(),
-                        It.IsAny<uint>(),
-                        It.IsAny<bool>(),
-                        It.IsAny<byte>(),
-                        It.IsAny<CancellationToken>()
-                    )
-                )
-                .ReturnsAsync<
-                    RequestHeader,
-                    double,
-                    uint,
-                    uint,
-                    uint,
-                    bool,
-                    byte,
-                    CancellationToken,
-                    ISession,
-                    CreateSubscriptionResponse
-                    >((
-                        requestHeader,
-                        requestedPublishingInterval,
-                        requestedLifetimeCount,
-                        requestedMaxKeepAliveCount,
-                        maxNotificationsPerPublish,
-                        publishingEnabled,
-                        priority,
-                        ct
-                      ) => new() { SubscriptionId = ++subscriptionIdSeed });
-            session
-                .Setup(x => x.SetPublishingModeAsync(
-                    It.IsAny<RequestHeader>(),
-                    It.IsAny<bool>(),
-                    It.IsAny<ArrayOf<uint>>(),
-                    It.IsAny<CancellationToken>()))
-                .ReturnsAsync<
-                    RequestHeader,
-                    bool,
-                    ArrayOf<uint>,
-                    CancellationToken,
-                    ISession,
-                    SetPublishingModeResponse
-                    >((requestHeader, publishingEnabled, subscriptionIds, ct) => new()
-                    {
-                        Results = [.. subscriptionIds.ConvertAll(id => id > subscriptionIdSeed ?
-                            StatusCodes.BadSubscriptionIdInvalid :
-                            StatusCodes.Good)],
-                        DiagnosticInfos = [.. subscriptionIds.ConvertAll(_ => new DiagnosticInfo())]
-                    });
-            setup?.Invoke(session);
-            return session.Object;
-        }
-
         /// <summary>
         /// The session notification and classic caches must wait for conversion, including
         /// deferred and republished messages. A failed message must not reach either.
@@ -467,6 +379,96 @@ namespace Opc.Ua.Client.Tests
             Mock.Get(session).Verify(service => service.DeleteMonitoredItemsAsync(
                 It.IsAny<RequestHeader>(), It.IsAny<uint>(), It.IsAny<ArrayOf<uint>>(),
                 It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        private static Task AwaitForRepublishTimeout(CancellationToken ct)
+        {
+            return Task.Delay(Subscription.RepublishMessageTimeout + 100, ct);
+        }
+
+        private static ISession BuildSessionMock(
+            Func<uint, uint, bool>? republishHandler = null,
+            Action<Mock<ISession>>? setup = null)
+        {
+            uint subscriptionIdSeed = 0u;
+
+            var session = new Mock<ISession>();
+            if (republishHandler is not null)
+            {
+                session
+                    .Setup(x => x.RepublishAsync(It.IsAny<uint>(), It.IsAny<uint>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync<uint, uint, CancellationToken, ISession, (bool, ServiceResult)>((
+                        subscriptionId,
+                        sequenceNumber,
+                        ct) =>
+                    {
+                        if (subscriptionId > subscriptionIdSeed)
+                        {
+                            return (true, StatusCodes.BadSubscriptionIdInvalid);
+                        }
+                        if (republishHandler(subscriptionId, sequenceNumber))
+                        {
+                            return (true, ServiceResult.Good);
+                        }
+                        return (true, StatusCodes.BadMessageNotAvailable);
+                    });
+            }
+            session
+                .Setup(x => x
+                    .CreateSubscriptionAsync(
+                        It.IsAny<RequestHeader>(),
+                        It.IsAny<double>(),
+                        It.IsAny<uint>(),
+                        It.IsAny<uint>(),
+                        It.IsAny<uint>(),
+                        It.IsAny<bool>(),
+                        It.IsAny<byte>(),
+                        It.IsAny<CancellationToken>()
+                    )
+                )
+                .ReturnsAsync<
+                    RequestHeader,
+                    double,
+                    uint,
+                    uint,
+                    uint,
+                    bool,
+                    byte,
+                    CancellationToken,
+                    ISession,
+                    CreateSubscriptionResponse
+                    >((
+                        requestHeader,
+                        requestedPublishingInterval,
+                        requestedLifetimeCount,
+                        requestedMaxKeepAliveCount,
+                        maxNotificationsPerPublish,
+                        publishingEnabled,
+                        priority,
+                        ct
+                      ) => new() { SubscriptionId = ++subscriptionIdSeed });
+            session
+                .Setup(x => x.SetPublishingModeAsync(
+                    It.IsAny<RequestHeader>(),
+                    It.IsAny<bool>(),
+                    It.IsAny<ArrayOf<uint>>(),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync<
+                    RequestHeader,
+                    bool,
+                    ArrayOf<uint>,
+                    CancellationToken,
+                    ISession,
+                    SetPublishingModeResponse
+                    >((requestHeader, publishingEnabled, subscriptionIds, ct) => new()
+                    {
+                        Results = [.. subscriptionIds.ConvertAll(id => id > subscriptionIdSeed ?
+                            StatusCodes.BadSubscriptionIdInvalid :
+                            StatusCodes.Good)],
+                        DiagnosticInfos = [.. subscriptionIds.ConvertAll(_ => new DiagnosticInfo())]
+                    });
+            setup?.Invoke(session);
+            return session.Object;
         }
 
         private static NotificationMessage[] BuildMessages(int count)

@@ -60,6 +60,9 @@ namespace Opc.Ua.Client
         /// </summary>
         internal int AnsweredBrowsePoints => Response is BrowseNextResponse next ? next.Results.Count : 0;
 
+        /// <inheritdoc/>
+        CallResponse? IReceivedCallFailure.Call => Response as CallResponse;
+
         /// <summary>
         /// Propagates the local error after applying the received operation results.
         /// </summary>
@@ -67,9 +70,6 @@ namespace Opc.Ua.Client
         {
             ExceptionDispatchInfo.Capture(this).Throw();
         }
-
-        /// <inheritdoc/>
-        CallResponse? IReceivedCallFailure.Call => Response as CallResponse;
 
         /// <inheritdoc/>
         void IReceivedCallFailure.RecordCleanup(ServiceResult result)

@@ -321,43 +321,6 @@ namespace Opc.Ua.AI.Client
             await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
         }
 
-        private async ValueTask WriteFileAsync(
-            NodeId file,
-            ByteString content,
-            int chunkSize,
-            CancellationToken cancellationToken)
-        {
-            ValidateChunkSize(chunkSize);
-            const byte writeEraseExisting = 6;
-            (FileTypeClient proxy, uint handle, NodeId close) = await OpenInstanceFileAsync(
-                file, writeEraseExisting, cancellationToken).ConfigureAwait(false);
-            try
-            {
-                ReadOnlyMemory<byte> bytes = content.IsNull
-                    ? ReadOnlyMemory<byte>.Empty
-                    : content.Span.ToArray();
-                for (int offset = 0; offset < bytes.Length; offset += chunkSize)
-                {
-                    int take = Math.Min(chunkSize, bytes.Length - offset);
-                    await CallInNamespaceAsync(
-                        file,
-                        global::Opc.Ua.BrowseNames.Write,
-                        0,
-                        [
-                            Variant.From(handle),
-                            Variant.From(ByteString.From(bytes.Slice(offset, take).ToArray()))
-                        ],
-                        cancellationToken).ConfigureAwait(false);
-                }
-            }
-            catch
-            {
-                await proxy.CloseAfterFailureAsync(handle, close).ConfigureAwait(false);
-                throw;
-            }
-            await CallResolvedAsync(file, close, [Variant.From(handle)], CancellationToken.None).ConfigureAwait(false);
-        }
-
         public async ValueTask WriteFileAsync(
             FileTypeClient file,
             Stream content,
@@ -607,6 +570,43 @@ namespace Opc.Ua.AI.Client
             Variant value = values[cursor++].WrappedValue;
             ExtensionObjectResolution.RequireTypedValue(value);
             return value.TryGetValue(out ArrayOf<T> array, context) ? array : ArrayOf<T>.Empty;
+        }
+
+        private async ValueTask WriteFileAsync(
+            NodeId file,
+            ByteString content,
+            int chunkSize,
+            CancellationToken cancellationToken)
+        {
+            ValidateChunkSize(chunkSize);
+            const byte writeEraseExisting = 6;
+            (FileTypeClient proxy, uint handle, NodeId close) = await OpenInstanceFileAsync(
+                file, writeEraseExisting, cancellationToken).ConfigureAwait(false);
+            try
+            {
+                ReadOnlyMemory<byte> bytes = content.IsNull
+                    ? ReadOnlyMemory<byte>.Empty
+                    : content.Span.ToArray();
+                for (int offset = 0; offset < bytes.Length; offset += chunkSize)
+                {
+                    int take = Math.Min(chunkSize, bytes.Length - offset);
+                    await CallInNamespaceAsync(
+                        file,
+                        global::Opc.Ua.BrowseNames.Write,
+                        0,
+                        [
+                            Variant.From(handle),
+                            Variant.From(ByteString.From(bytes.Slice(offset, take).ToArray()))
+                        ],
+                        cancellationToken).ConfigureAwait(false);
+                }
+            }
+            catch
+            {
+                await proxy.CloseAfterFailureAsync(handle, close).ConfigureAwait(false);
+                throw;
+            }
+            await CallResolvedAsync(file, close, [Variant.From(handle)], CancellationToken.None).ConfigureAwait(false);
         }
 
         private async ValueTask<(FileTypeClient Proxy, uint Handle, NodeId CloseId)> OpenInstanceFileAsync(

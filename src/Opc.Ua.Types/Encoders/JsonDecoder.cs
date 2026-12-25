@@ -130,6 +130,8 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public IServiceMessageContext Context { get; }
 
+        private uint NestingLevel => m_outerDepth + (uint)m_stack.Count;
+
         /// <inheritdoc/>
         public void Dispose()
         {
@@ -2088,41 +2090,6 @@ namespace Opc.Ua
                     value = ExtensionObject.Null;
                     return false;
             }
-        }
-
-        private ExtensionObject ReadOpaqueBody(
-            IExtensionObjectCapturePolicy policy,
-            ExpandedNodeId typeId,
-            byte encoding,
-            JsonElement element,
-            JsonElement uaBody)
-        {
-            // UaTypeId is the DataType id, including for binary and XML. Mapping
-            // it to an encoding id here would require activating the type.
-            switch (encoding)
-            {
-                case 1 when TryGetByteStringFromElement(uaBody, out ByteString bytes) && !bytes.IsNull:
-                    return ExtensionObject.FromCapture(new BinaryEncoder.ExtensionObjectCapture(
-                        typeId, bytes, policy, this, NestingLevel, m_namespaceMappings, m_serverMappings,
-                        ShareBinaryRecoveries()));
-                case 2 when TryGetXmlElementFromElement(uaBody, out XmlElement xml) && !xml.IsEmpty:
-                    return ExtensionObject.FromCapture(new XmlDecoder.ExtensionObjectCapture(
-                        typeId, xml, policy, this, NestingLevel, m_namespaceMappings, m_serverMappings));
-                case 0 or 3:
-                    // A compact default instance can contain only UaTypeId. A cold cache
-                    // cannot distinguish it from a bodyless envelope before discovery.
-                    return ExtensionObject.FromCapture(
-                        new ExtensionObjectCapture(typeId, element.GetRawText(), policy, this));
-                default:
-                    throw new ServiceResultException(StatusCodes.BadDecodingError, "Invalid opaque JSON UaBody.");
-            }
-        }
-
-        private DecoderRecoveries ShareBinaryRecoveries()
-        {
-            m_binaryBodyRecoveries ??= new DecoderRecoveries();
-            m_binaryBodyRecoveries.RaiseEncodeableLimit(BinaryDecoder.GetEncodeableLimit(Context, m_inputLength));
-            return m_binaryBodyRecoveries;
         }
 
         /// <summary>
@@ -4598,6 +4565,41 @@ namespace Opc.Ua
             }
         }
 
+        private ExtensionObject ReadOpaqueBody(
+            IExtensionObjectCapturePolicy policy,
+            ExpandedNodeId typeId,
+            byte encoding,
+            JsonElement element,
+            JsonElement uaBody)
+        {
+            // UaTypeId is the DataType id, including for binary and XML. Mapping
+            // it to an encoding id here would require activating the type.
+            switch (encoding)
+            {
+                case 1 when TryGetByteStringFromElement(uaBody, out ByteString bytes) && !bytes.IsNull:
+                    return ExtensionObject.FromCapture(new BinaryEncoder.ExtensionObjectCapture(
+                        typeId, bytes, policy, this, NestingLevel, m_namespaceMappings, m_serverMappings,
+                        ShareBinaryRecoveries()));
+                case 2 when TryGetXmlElementFromElement(uaBody, out XmlElement xml) && !xml.IsEmpty:
+                    return ExtensionObject.FromCapture(new XmlDecoder.ExtensionObjectCapture(
+                        typeId, xml, policy, this, NestingLevel, m_namespaceMappings, m_serverMappings));
+                case 0 or 3:
+                    // A compact default instance can contain only UaTypeId. A cold cache
+                    // cannot distinguish it from a bodyless envelope before discovery.
+                    return ExtensionObject.FromCapture(
+                        new ExtensionObjectCapture(typeId, element.GetRawText(), policy, this));
+                default:
+                    throw new ServiceResultException(StatusCodes.BadDecodingError, "Invalid opaque JSON UaBody.");
+            }
+        }
+
+        private DecoderRecoveries ShareBinaryRecoveries()
+        {
+            m_binaryBodyRecoveries ??= new DecoderRecoveries();
+            m_binaryBodyRecoveries.RaiseEncodeableLimit(BinaryDecoder.GetEncodeableLimit(Context, m_inputLength));
+            return m_binaryBodyRecoveries;
+        }
+
         /// <summary>
         /// Validates the NamespaceUris and ServerUris a peer sent with a
         /// message before they become mapping tables. An empty or null entry,
@@ -4897,8 +4899,6 @@ namespace Opc.Ua
                         "Invalid json document.", ex);
             }
         }
-
-        private uint NestingLevel => m_outerDepth + (uint)m_stack.Count;
 
         private readonly ILogger m_logger;
         private uint m_outerDepth;

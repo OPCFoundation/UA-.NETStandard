@@ -350,12 +350,12 @@ namespace Opc.Ua.Client
     /// <summary>
     /// Local delivery events are distinct from server Publish failures.
     /// </summary>
-    internal static partial class ComplexTypeDeliveryLog
+    internal static partial class SubscriptionValueResolutionLog
     {
         /// <summary>
         /// Reports the failed physical message without logging its payload.
         /// </summary>
-        [LoggerMessage(EventId = ClientEventIds.ComplexTypeDelivery, Level = LogLevel.Error,
+        [LoggerMessage(EventId = ClientEventIds.SubscriptionValueResolution, Level = LogLevel.Error,
             Message = "Subscription {SubscriptionId} message {SequenceNumber} failed local delivery: {StatusCode}.")]
         internal static partial void ComplexDeliveryFailed(
             this ILogger logger, uint subscriptionId, uint sequenceNumber, StatusCode statusCode);
@@ -363,14 +363,14 @@ namespace Opc.Ua.Client
         /// <summary>
         /// A failure observer must not interrupt protocol processing.
         /// </summary>
-        [LoggerMessage(EventId = ClientEventIds.ComplexTypeDelivery + 1, Level = LogLevel.Error,
+        [LoggerMessage(EventId = ClientEventIds.SubscriptionValueResolution + 1, Level = LogLevel.Error,
             Message = "The local delivery error handler failed.")]
         internal static partial void ComplexDeliveryObserverFailed(this ILogger logger, Exception exception);
 
         /// <summary>
         /// Distinguishes a local delivery failure from a failed wire operation.
         /// </summary>
-        [LoggerMessage(EventId = ClientEventIds.ComplexTypeDelivery + 2, Level = LogLevel.Error,
+        [LoggerMessage(EventId = ClientEventIds.SubscriptionValueResolution + 2, Level = LogLevel.Error,
             Message = "Subscription {SubscriptionId}: server responded but local delivery failed: {StatusCode}.")]
         internal static partial void SubscriptionServiceDeliveryFailed(
             this ILogger logger,
@@ -381,7 +381,7 @@ namespace Opc.Ua.Client
         /// <summary>
         /// Reports fallback to full invalidation when a retained control record cannot be read.
         /// </summary>
-        [LoggerMessage(EventId = ClientEventIds.ComplexTypeDelivery + 3, Level = LogLevel.Warning,
+        [LoggerMessage(EventId = ClientEventIds.SubscriptionValueResolution + 3, Level = LogLevel.Warning,
             Message = "Could not decode a model change ({StatusCode}); invalidating the entire node cache.")]
         internal static partial void ModelChangeRecordDecodeFailed(this ILogger logger, StatusCode statusCode);
     }

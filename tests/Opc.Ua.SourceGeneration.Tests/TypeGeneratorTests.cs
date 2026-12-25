@@ -855,124 +855,6 @@ namespace TestApp.Incremental
             }
         }
 
-        /// <summary>
-        /// Emits a test assembly in memory and reports compiler diagnostics if generation fails.
-        /// </summary>
-        private static byte[] Emit(Compilation compilation)
-        {
-            using var stream = new MemoryStream();
-            EmitResult result = compilation.Emit(stream);
-            result.Check(TestContext.Out, out int errors, out _);
-            Assert.That(result.Success, Is.True, $"Emit produced {errors} errors");
-            return stream.ToArray();
-        }
-
-        /// <summary>
-        /// Checks that traversal visits the accessible parent field first and always updates the child's field.
-        /// </summary>
-        private static void AssertVisitedFields(byte[] image, bool visitParent)
-        {
-            Type type = Assembly.Load(image).GetType("ChildModel.Child", throwOnError: true)!;
-            var instance = (IVisitableEncodeable)Activator.CreateInstance(type)!;
-            var visitor = new FieldNumberVisitor();
-            instance.VisitFields(visitor);
-            var inherited = (Variant)type.GetProperty("Inherited")!.GetValue(instance)!;
-            if (visitParent)
-            {
-                Assert.That(inherited, Is.EqualTo(Variant.From(1)));
-            }
-            else
-            {
-                Assert.That(inherited.IsNull, Is.True);
-            }
-            Assert.That(type.GetProperty("Declared")!.GetValue(instance),
-                Is.EqualTo(Variant.From(visitParent ? 2 : 1)));
-        }
-
-        /// <summary>
-        /// Numbers Variant fields in visit order to expose missed or repeated visits across inheritance boundaries.
-        /// </summary>
-        private sealed class FieldNumberVisitor : IEncodeableVisitor
-        {
-            /// <summary>
-            /// Replaces a Variant with its one-based position in the traversal.
-            /// </summary>
-            public Variant VisitVariant(string fieldName, Variant value) => Variant.From(++m_count);
-            /// <summary>
-            /// Rejects unexpected DataValue fields in the Variant-only inheritance model.
-            /// </summary>
-            public DataValue VisitDataValue(string fieldName, in DataValue value) => throw new NotSupportedException();
-            /// <summary>
-            /// Rejects unexpected extension objects in the Variant-only inheritance model.
-            /// </summary>
-            public ExtensionObject VisitExtensionObject(string fieldName, ExtensionObject value) =>
-                throw new NotSupportedException();
-            /// <summary>
-            /// Rejects unexpected nested structures in the Variant-only inheritance model.
-            /// </summary>
-            public void VisitEncodeable(string fieldName, IEncodeable value) => throw new NotSupportedException();
-
-            /// <summary>
-            /// Number of Variant fields visited so far.
-            /// </summary>
-            private int m_count;
-        }
-
-        /// <summary>
-        /// Source-defined parent with an init-only field and optional legacy traversal overloads.
-        /// </summary>
-        private const string kVisitorParent = """
-            namespace ParentModel
-            {
-                using Opc.Ua;
-
-                [DataType(Namespace = "urn:parent", DataTypeId = "i=1000")]
-                public partial class Parent
-                {
-                    public partial Variant Inherited { get; init; }
-            #if OPCUA_OMIT_APPLICATION_VALUE_VISITORS
-                    private protected void VisitParentFields(IEncodeableVisitor visitor) { }
-                    protected void VisitParentFields(string visitor) { }
-            #endif
-                }
-            }
-            """;
-
-        /// <summary>
-        /// Source-defined child in a separate namespace that adds a writable Variant field.
-        /// </summary>
-        private const string kVisitorChild = """
-            namespace ChildModel
-            {
-                using Opc.Ua;
-
-                [DataType(Namespace = "urn:child", DataTypeId = "i=1001")]
-                public sealed partial class Child : ParentModel.Parent
-                {
-                    public Variant Declared { get; set; }
-                }
-            }
-            """;
-
-        /// <summary>
-        /// Model design used to generate the referenced parent instead of supplying it as C# source.
-        /// </summary>
-        private const string kVisitorModel = """
-            <?xml version="1.0" encoding="utf-8" ?>
-            <opc:ModelDesign xmlns:opc="http://opcfoundation.org/UA/ModelDesign.xsd"
-                xmlns:ua="http://opcfoundation.org/UA/" xmlns="urn:parent" TargetNamespace="urn:parent">
-              <opc:Namespaces>
-                <opc:Namespace Name="ParentModel" Prefix="ParentModel">urn:parent</opc:Namespace>
-                <opc:Namespace Name="OpcUa" Prefix="Opc.Ua"
-                    XmlNamespace="http://opcfoundation.org/UA/2008/02/Types.xsd"
-                    >http://opcfoundation.org/UA/</opc:Namespace>
-              </opc:Namespaces>
-              <opc:DataType SymbolicName="Parent" BaseType="ua:Structure">
-                <opc:Fields><opc:Field Name="Inherited" DataType="ua:BaseDataType" /></opc:Fields>
-              </opc:DataType>
-            </opc:ModelDesign>
-            """;
-
         [Test]
         public void DerivedClassCloneKeepsInheritedFields()
         {
@@ -1487,5 +1369,123 @@ namespace TestApp.InitDefaults
             Assert.That(generated, Does.Contain("private int __Port;"));
             Assert.That(generated, Does.Contain("private bool __Enabled;"));
         }
+
+        /// <summary>
+        /// Emits a test assembly in memory and reports compiler diagnostics if generation fails.
+        /// </summary>
+        private static byte[] Emit(Compilation compilation)
+        {
+            using var stream = new MemoryStream();
+            EmitResult result = compilation.Emit(stream);
+            result.Check(TestContext.Out, out int errors, out _);
+            Assert.That(result.Success, Is.True, $"Emit produced {errors} errors");
+            return stream.ToArray();
+        }
+
+        /// <summary>
+        /// Checks that traversal visits the accessible parent field first and always updates the child's field.
+        /// </summary>
+        private static void AssertVisitedFields(byte[] image, bool visitParent)
+        {
+            Type type = Assembly.Load(image).GetType("ChildModel.Child", throwOnError: true)!;
+            var instance = (IVisitableEncodeable)Activator.CreateInstance(type)!;
+            var visitor = new FieldNumberVisitor();
+            instance.VisitFields(visitor);
+            var inherited = (Variant)type.GetProperty("Inherited")!.GetValue(instance)!;
+            if (visitParent)
+            {
+                Assert.That(inherited, Is.EqualTo(Variant.From(1)));
+            }
+            else
+            {
+                Assert.That(inherited.IsNull, Is.True);
+            }
+            Assert.That(type.GetProperty("Declared")!.GetValue(instance),
+                Is.EqualTo(Variant.From(visitParent ? 2 : 1)));
+        }
+
+        /// <summary>
+        /// Numbers Variant fields in visit order to expose missed or repeated visits across inheritance boundaries.
+        /// </summary>
+        private sealed class FieldNumberVisitor : IEncodeableVisitor
+        {
+            /// <summary>
+            /// Replaces a Variant with its one-based position in the traversal.
+            /// </summary>
+            public Variant VisitVariant(string fieldName, Variant value) => Variant.From(++m_count);
+            /// <summary>
+            /// Rejects unexpected DataValue fields in the Variant-only inheritance model.
+            /// </summary>
+            public DataValue VisitDataValue(string fieldName, in DataValue value) => throw new NotSupportedException();
+            /// <summary>
+            /// Rejects unexpected extension objects in the Variant-only inheritance model.
+            /// </summary>
+            public ExtensionObject VisitExtensionObject(string fieldName, ExtensionObject value) =>
+                throw new NotSupportedException();
+            /// <summary>
+            /// Rejects unexpected nested structures in the Variant-only inheritance model.
+            /// </summary>
+            public void VisitEncodeable(string fieldName, IEncodeable value) => throw new NotSupportedException();
+
+            /// <summary>
+            /// Number of Variant fields visited so far.
+            /// </summary>
+            private int m_count;
+        }
+
+        /// <summary>
+        /// Source-defined parent with an init-only field and optional legacy traversal overloads.
+        /// </summary>
+        private const string kVisitorParent = """
+            namespace ParentModel
+            {
+                using Opc.Ua;
+
+                [DataType(Namespace = "urn:parent", DataTypeId = "i=1000")]
+                public partial class Parent
+                {
+                    public partial Variant Inherited { get; init; }
+            #if OPCUA_OMIT_APPLICATION_VALUE_VISITORS
+                    private protected void VisitParentFields(IEncodeableVisitor visitor) { }
+                    protected void VisitParentFields(string visitor) { }
+            #endif
+                }
+            }
+            """;
+
+        /// <summary>
+        /// Source-defined child in a separate namespace that adds a writable Variant field.
+        /// </summary>
+        private const string kVisitorChild = """
+            namespace ChildModel
+            {
+                using Opc.Ua;
+
+                [DataType(Namespace = "urn:child", DataTypeId = "i=1001")]
+                public sealed partial class Child : ParentModel.Parent
+                {
+                    public Variant Declared { get; set; }
+                }
+            }
+            """;
+
+        /// <summary>
+        /// Model design used to generate the referenced parent instead of supplying it as C# source.
+        /// </summary>
+        private const string kVisitorModel = """
+            <?xml version="1.0" encoding="utf-8" ?>
+            <opc:ModelDesign xmlns:opc="http://opcfoundation.org/UA/ModelDesign.xsd"
+                xmlns:ua="http://opcfoundation.org/UA/" xmlns="urn:parent" TargetNamespace="urn:parent">
+              <opc:Namespaces>
+                <opc:Namespace Name="ParentModel" Prefix="ParentModel">urn:parent</opc:Namespace>
+                <opc:Namespace Name="OpcUa" Prefix="Opc.Ua"
+                    XmlNamespace="http://opcfoundation.org/UA/2008/02/Types.xsd"
+                    >http://opcfoundation.org/UA/</opc:Namespace>
+              </opc:Namespaces>
+              <opc:DataType SymbolicName="Parent" BaseType="ua:Structure">
+                <opc:Fields><opc:Field Name="Inherited" DataType="ua:BaseDataType" /></opc:Fields>
+              </opc:DataType>
+            </opc:ModelDesign>
+            """;
     }
 }

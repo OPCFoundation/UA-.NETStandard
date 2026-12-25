@@ -24,23 +24,6 @@ namespace Opc.Ua.Scales.Tests
     public sealed class ScalesClientTests
     {
         /// <summary>
-        /// Explicit delivery rejects weight registration before the client sends a state-changing method call.
-        /// </summary>
-        [Test]
-        public async Task ExplicitRegisterWeightRejectsBeforeMutationAsync()
-        {
-            Mock<ISession> session = CreateSessionWithNodeCache().Session;
-            session.As<IApplicationValueDelivery>().SetupGet(s => s.TypedOutputSession).Returns((ISessionClient?)null);
-            var client = new ScalesClient(session.Object, NUnitTelemetryContext.Create());
-            await Assert.ThatAsync(() => client.RegisterWeightAsync(new NodeId(12)).AsTask(),
-                Throws.TypeOf<ServiceResultException>()
-                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported))
-                .ConfigureAwait(false);
-            session.Verify(s => s.CallAsync(It.IsAny<RequestHeader>(), It.IsAny<ArrayOf<CallMethodRequest>>(),
-                It.IsAny<CancellationToken>()), Times.Never);
-        }
-
-        /// <summary>
         /// Source and expected status codes for malformed counter reads.
         /// </summary>
         private static TestCaseData[] MalformedTipCounterCases =>
@@ -58,6 +41,23 @@ namespace Opc.Ua.Scales.Tests
             new(StatusCodes.Uncertain, true),
             new(StatusCodes.BadNoCommunication, false)
         ];
+
+        /// <summary>
+        /// Explicit delivery rejects weight registration before the client sends a state-changing method call.
+        /// </summary>
+        [Test]
+        public async Task ExplicitRegisterWeightRejectsBeforeMutationAsync()
+        {
+            Mock<ISession> session = CreateSessionWithNodeCache().Session;
+            session.As<IApplicationValueDelivery>().SetupGet(s => s.TypedOutputSession).Returns((ISessionClient?)null);
+            var client = new ScalesClient(session.Object, NUnitTelemetryContext.Create());
+            await Assert.ThatAsync(() => client.RegisterWeightAsync(new NodeId(12)).AsTask(),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported))
+                .ConfigureAwait(false);
+            session.Verify(s => s.CallAsync(It.IsAny<RequestHeader>(), It.IsAny<ArrayOf<CallMethodRequest>>(),
+                It.IsAny<CancellationToken>()), Times.Never);
+        }
 
         [Test]
         public async Task BrowseOfANodeWithABadStatusYieldsNothingAsync()

@@ -294,14 +294,6 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// A successful replay shares the response recovery budget but not its consumed encodeable count.
-        /// </summary>
-        internal DecoderRecoveries ForDecode(bool replay)
-        {
-            return replay ? new DecoderRecoveries(this) : this;
-        }
-
-        /// <summary>
         /// Takes one recovery from the budget, false when it is used up. Bodies of one
         /// response can be read concurrently, so checking and counting are one step.
         /// </summary>
@@ -382,6 +374,14 @@ namespace Opc.Ua
         public void ReleaseEncodeables(long count)
         {
             Interlocked.Add(ref m_encodeableCount, -count);
+        }
+
+        /// <summary>
+        /// A successful replay shares the response recovery budget but not its consumed encodeable count.
+        /// </summary>
+        internal DecoderRecoveries ForDecode(bool replay)
+        {
+            return replay ? new DecoderRecoveries(this) : this;
         }
 
         private readonly DecoderRecoveries? m_response;

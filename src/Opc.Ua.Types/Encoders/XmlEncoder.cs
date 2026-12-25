@@ -2224,6 +2224,18 @@ namespace Opc.Ua
             WriteExtensionObjectBodyCore(extensionObject);
         }
 
+        /// <summary>
+        /// Maps NodeSet tables with their implicit local server at index zero.
+        /// </summary>
+        /// <param name="namespaceUris">The namespace URIs.</param>
+        /// <param name="serverUris">The server URIs.</param>
+        internal void SetNodeSetMappingTables(NamespaceTable namespaceUris, StringTable serverUris)
+        {
+            SetMappingTables(namespaceUris, null);
+            m_serverMappings = serverUris.CreateMapping(
+                Context.ServerUris, false, preserveLocalServerIndex: true);
+        }
+
         private void WriteExtensionObjectBodyCore(ExtensionObject extensionObject)
         {
             // nothing to do for null bodies.
@@ -2274,18 +2286,6 @@ namespace Opc.Ua
                             extensionObject));
                 }
             }
-        }
-
-        /// <summary>
-        /// Maps NodeSet tables with their implicit local server at index zero.
-        /// </summary>
-        /// <param name="namespaceUris">The namespace URIs.</param>
-        /// <param name="serverUris">The server URIs.</param>
-        internal void SetNodeSetMappingTables(NamespaceTable namespaceUris, StringTable serverUris)
-        {
-            SetMappingTables(namespaceUris, null);
-            m_serverMappings = serverUris.CreateMapping(
-                Context.ServerUris, false, preserveLocalServerIndex: true);
         }
 
         /// <summary>

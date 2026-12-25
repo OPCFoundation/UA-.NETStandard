@@ -215,62 +215,6 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             await channel.CloseAsync(deadline.Token).ConfigureAwait(false);
         }
 
-        /// <summary>
-        /// Builds the listener URL and client settings for the selected transport profile.
-        /// </summary>
-        private (Uri Url, TransportChannelSettings Settings) CreateBindingSettings(string binding)
-        {
-            string profile = binding switch
-            {
-                "https-json" => Profiles.HttpsJsonTransport,
-                "wss-binary" => Profiles.UaWssTransport,
-                "wss-json" => Profiles.UaWssJsonTransport,
-                "webapi-https" => Profiles.HttpsOpenApiTransport,
-                "webapi-wss" => Profiles.WssOpenApiTransport,
-                _ => Profiles.HttpsBinaryTransport
-            };
-            var uri = new UriBuilder(m_listener!.EndpointUrl)
-            {
-                Host = "127.0.0.1",
-                Scheme = binding.Contains("wss", StringComparison.Ordinal) ? "wss" : "https"
-            };
-            using CertificateEntry entry = m_certificateRegistry!
-                .AcquireApplicationCertificateBySecurityPolicy(SecurityPolicies.None)!;
-            var messageContext = ServiceMessageContext.Create(m_telemetry);
-            var settings = new TransportChannelSettings
-            {
-                Description = new EndpointDescription
-                {
-                    EndpointUrl = uri.Uri.AbsoluteUri,
-                    SecurityMode = MessageSecurityMode.None,
-                    SecurityPolicyUri = SecurityPolicies.None,
-                    TransportProfileUri = profile,
-                    ServerCertificate = entry.Certificate.RawData.ToByteString()
-                },
-                Configuration = EndpointConfiguration.Create(),
-                CertificateValidator = new AcceptAllCertificateValidator(),
-                Factory = messageContext.Factory,
-                NamespaceUris = messageContext.NamespaceUris
-            };
-            return (uri.Uri, settings);
-        }
-
-        /// <summary>
-        /// Creates the transport channel that implements the requested binding.
-        /// </summary>
-        private ITransportChannel CreateBindingChannel(string binding)
-        {
-            return binding switch
-            {
-                "https-binary" or "https-json" => new HttpsTransportChannel(Utils.UriSchemeHttps, m_telemetry!),
-                "wss-binary" => new WssTransportChannel(m_telemetry!),
-                "wss-json" => new WssJsonTransportChannel(m_telemetry!),
-                "webapi-https" => new WebApiTransportChannel(m_telemetry!),
-                "webapi-wss" => new WebApiWssTransportChannel(m_telemetry!),
-                _ => throw new ArgumentOutOfRangeException(nameof(binding))
-            };
-        }
-
         [Test]
         public async Task PublishLongPollAwaitsServerResponse()
         {
@@ -745,6 +689,62 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                     new Uri("ws://unused.invalid"), settings, CancellationToken.None).ConfigureAwait(false)))!;
             Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
             Assert.That(ReferenceEquals(channel.EndpointDescription, original), Is.True);
+        }
+
+        /// <summary>
+        /// Builds the listener URL and client settings for the selected transport profile.
+        /// </summary>
+        private (Uri Url, TransportChannelSettings Settings) CreateBindingSettings(string binding)
+        {
+            string profile = binding switch
+            {
+                "https-json" => Profiles.HttpsJsonTransport,
+                "wss-binary" => Profiles.UaWssTransport,
+                "wss-json" => Profiles.UaWssJsonTransport,
+                "webapi-https" => Profiles.HttpsOpenApiTransport,
+                "webapi-wss" => Profiles.WssOpenApiTransport,
+                _ => Profiles.HttpsBinaryTransport
+            };
+            var uri = new UriBuilder(m_listener!.EndpointUrl)
+            {
+                Host = "127.0.0.1",
+                Scheme = binding.Contains("wss", StringComparison.Ordinal) ? "wss" : "https"
+            };
+            using CertificateEntry entry = m_certificateRegistry!
+                .AcquireApplicationCertificateBySecurityPolicy(SecurityPolicies.None)!;
+            var messageContext = ServiceMessageContext.Create(m_telemetry);
+            var settings = new TransportChannelSettings
+            {
+                Description = new EndpointDescription
+                {
+                    EndpointUrl = uri.Uri.AbsoluteUri,
+                    SecurityMode = MessageSecurityMode.None,
+                    SecurityPolicyUri = SecurityPolicies.None,
+                    TransportProfileUri = profile,
+                    ServerCertificate = entry.Certificate.RawData.ToByteString()
+                },
+                Configuration = EndpointConfiguration.Create(),
+                CertificateValidator = new AcceptAllCertificateValidator(),
+                Factory = messageContext.Factory,
+                NamespaceUris = messageContext.NamespaceUris
+            };
+            return (uri.Uri, settings);
+        }
+
+        /// <summary>
+        /// Creates the transport channel that implements the requested binding.
+        /// </summary>
+        private ITransportChannel CreateBindingChannel(string binding)
+        {
+            return binding switch
+            {
+                "https-binary" or "https-json" => new HttpsTransportChannel(Utils.UriSchemeHttps, m_telemetry!),
+                "wss-binary" => new WssTransportChannel(m_telemetry!),
+                "wss-json" => new WssJsonTransportChannel(m_telemetry!),
+                "webapi-https" => new WebApiTransportChannel(m_telemetry!),
+                "webapi-wss" => new WebApiWssTransportChannel(m_telemetry!),
+                _ => throw new ArgumentOutOfRangeException(nameof(binding))
+            };
         }
 
         private static int GetPendingWebSocketRequestCount(WebApiWssTransportChannel channel)

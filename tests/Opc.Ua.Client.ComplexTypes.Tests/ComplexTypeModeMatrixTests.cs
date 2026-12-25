@@ -172,33 +172,6 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
         }
 
         /// <summary>
-        /// Builds a mixed structure array containing both a nested structure and a matrix of vector types.
-        /// </summary>
-        private static Variant Heterogeneous(string first)
-        {
-            // These types are not named by the enclosing Structure and BaseDataType fields.
-            // Discovery has to follow the actual wire bodies, not just the parent's schema.
-            ArrayOf<IEncodeable> cells = [FirstVector(), Union(2), Optional(5), SecondVector(), Optional(0), Union(3)];
-            ArrayOf<IEncodeable> models =
-            [
-                new ScalarStructureDataType
-                {
-                    BooleanValue = true, ByteValue = 255, Int32Value = -1, StringValue = first,
-                    GuidValue = new Uuid("fc9c0261-2a44-4225-8103-6512bb36c1a0"), VariantValue = Variant.From(123),
-                    EnumerationValue = 2, StructureValue = new ExtensionObject(Nested())
-                },
-                new ArrayValueDataType { Int32Value = [3, -2, 3], StringValue = ["b", string.Empty, "a"] },
-                new ScalarStructureDataType
-                {
-                    BooleanValue = false, ByteValue = 7, Int32Value = 0, StringValue = "last",
-                    GuidValue = new Uuid("5b1261b5-16a7-4cdb-b12b-7b39d2a372fc"),
-                    VariantValue = Variant.FromStructure(cells.ToMatrix([2, 3]))
-                }
-            ];
-            return Variant.FromStructure(models);
-        }
-
-        /// <summary>
         /// Enumeration values and empty structure arrays retain their types and ranks after a binary round trip.
         /// </summary>
         [TestCase(Mode.Full)]
@@ -232,65 +205,6 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                 new ExpandedNodeId("ReferenceFeaturesOptionSet_DefaultBinary", ReferenceNamespaces.ReferenceServer)));
             return ReadTwiceAsync(mode, ct, new Sample(s_features, s_optionSetType, Variant.FromStructure(features)));
         }
-
-        /// <summary>
-        /// Creates the reference option set with a selectable high byte and the server's valid-bit mask.
-        /// </summary>
-        private static ReferenceFeaturesOptionSet Features(byte high) => new()
-        {
-            Value = ByteString.From(0x05, high),
-            ValidBits = ByteString.From(0xFF, 0x03)
-        };
-
-        /// <summary>
-        /// Creates the vector used to check fractional and negative coordinates.
-        /// </summary>
-        private static TestData.Vector FirstVector() => new() { X = 1.25, Y = -2.5, Z = 8 };
-
-        /// <summary>
-        /// Creates a distinct vector with a zero coordinate to check array order and default values.
-        /// </summary>
-        private static TestData.Vector SecondVector() => new() { X = -9, Y = 0, Z = 3.5 };
-
-        /// <summary>
-        /// Selects the active coordinate of a union, including the case with no active field.
-        /// </summary>
-        private static VectorUnion Union(uint selector) => new()
-        {
-            SwitchField = (VectorUnionFields)selector,
-            X = -4.5,
-            Y = 0,
-            Z = 9.75
-        };
-
-        /// <summary>
-        /// Applies a presence mask to distinguish absent coordinates from present zero values.
-        /// </summary>
-        private static VectorWithOptionalFields Optional(uint mask) => new()
-        {
-            EncodingMask = mask,
-            X = -11.25,
-            Y = 6.5,
-            Z = 0
-        };
-
-        /// <summary>
-        /// Builds scalar and array fields for each member of the vector family.
-        /// </summary>
-        private static MultipleVectors Nested() => new()
-        {
-            Vector = FirstVector(),
-            VectorUnion = Union(3),
-            VectorWithOptionalFields = Optional(5),
-            VectorArray = [SecondVector(), FirstVector()],
-            VectorUnionArray = [Union(2), Union(0), Union(3), Union(1)],
-            VectorWithOptionalFieldsArray = [Optional(7), Optional(0), Optional(5)]
-        };
-
-        /// <summary>
-        /// Pairs a server variable and its declared type with the value expected on both reads.
-        /// </summary>
-        private sealed record Sample(ExpandedNodeId Id, ExpandedNodeId DataType, Variant Expected);
 
         /// <summary>
         /// Mimic a pre-1.04 server while using its real BinarySchema dictionary and encodings.
@@ -373,6 +287,131 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
         }
 
         /// <summary>
+        /// A newly registered vector codec handles the next read or explicit resolution without changing raw data.
+        /// </summary>
+        [TestCase(ComplexTypeDelivery.Materialized)]
+        [TestCase(ComplexTypeDelivery.Explicit)]
+        [CancelAfter(60_000)]
+        public async Task ApplicationCodecRegisteredAfterBootstrapTakesPrecedenceAsync(
+            ComplexTypeDelivery delivery, CancellationToken ct)
+        {
+            using var bridge = new BinaryBridge(m_host.Server, m_endpoint);
+            using HttpsTransportChannel channel = await OpenChannelAsync(bridge, ct).ConfigureAwait(false);
+            var factory = new DefaultSessionFactory(m_telemetry)
+            {
+                LazyComplexTypes = new LazyComplexTypeOptions { Delivery = delivery }
+            };
+            await using ISession session = factory.Create(channel, m_client.Config,
+                new ConfiguredEndpoint(null, m_endpoint, channel.EndpointConfiguration));
+            await session.OpenAsync(delivery.ToString(), 60_000, new UserIdentity(), default, false, ct)
+                .ConfigureAwait(false);
+            NodeId id = ExpandedNodeId.ToNodeId(Nodes.Data_Static_Structure_VectorStructure, session.NamespaceUris);
+            DataValue first = await session.ReadValueAsync(id, ct).ConfigureAwait(false);
+            ExtensionObject body = first.WrappedValue.GetExtensionObject();
+            Assert.That(body.TryGetValue(out TestData.Vector? _), Is.False);
+            session.Factory.Builder.AddEncodeableType<TestData.Vector>().Commit();
+            Assert.That(session.Factory.ContainsEncodeableType(ModelTypes.Vector), Is.True);
+            if (delivery == ComplexTypeDelivery.Explicit)
+            {
+                ExtensionObject typed = await body.ResolveAsync(ct).ConfigureAwait(false);
+                Assert.That(typed.TryGetValue(out TestData.Vector? _), Is.True);
+                Assert.That(body.TryGetAsBinary(out _), Is.True);
+            }
+            else
+            {
+                DataValue second = await session.ReadValueAsync(id, ct).ConfigureAwait(false);
+                Assert.That(second.WrappedValue.TryGetStructure<TestData.Vector>(out TestData.Vector? _), Is.True);
+            }
+            Assert.That(session.Factory.ContainsEncodeableType(ModelTypes.ScalarStructureDataType), Is.False);
+        }
+
+        /// <summary>
+        /// Builds a mixed structure array containing both a nested structure and a matrix of vector types.
+        /// </summary>
+        private static Variant Heterogeneous(string first)
+        {
+            // These types are not named by the enclosing Structure and BaseDataType fields.
+            // Discovery has to follow the actual wire bodies, not just the parent's schema.
+            ArrayOf<IEncodeable> cells = [FirstVector(), Union(2), Optional(5), SecondVector(), Optional(0), Union(3)];
+            ArrayOf<IEncodeable> models =
+            [
+                new ScalarStructureDataType
+                {
+                    BooleanValue = true, ByteValue = 255, Int32Value = -1, StringValue = first,
+                    GuidValue = new Uuid("fc9c0261-2a44-4225-8103-6512bb36c1a0"), VariantValue = Variant.From(123),
+                    EnumerationValue = 2, StructureValue = new ExtensionObject(Nested())
+                },
+                new ArrayValueDataType { Int32Value = [3, -2, 3], StringValue = ["b", string.Empty, "a"] },
+                new ScalarStructureDataType
+                {
+                    BooleanValue = false, ByteValue = 7, Int32Value = 0, StringValue = "last",
+                    GuidValue = new Uuid("5b1261b5-16a7-4cdb-b12b-7b39d2a372fc"),
+                    VariantValue = Variant.FromStructure(cells.ToMatrix([2, 3]))
+                }
+            ];
+            return Variant.FromStructure(models);
+        }
+
+        /// <summary>
+        /// Creates the reference option set with a selectable high byte and the server's valid-bit mask.
+        /// </summary>
+        private static ReferenceFeaturesOptionSet Features(byte high) => new()
+        {
+            Value = ByteString.From(0x05, high),
+            ValidBits = ByteString.From(0xFF, 0x03)
+        };
+
+        /// <summary>
+        /// Creates the vector used to check fractional and negative coordinates.
+        /// </summary>
+        private static TestData.Vector FirstVector() => new() { X = 1.25, Y = -2.5, Z = 8 };
+
+        /// <summary>
+        /// Creates a distinct vector with a zero coordinate to check array order and default values.
+        /// </summary>
+        private static TestData.Vector SecondVector() => new() { X = -9, Y = 0, Z = 3.5 };
+
+        /// <summary>
+        /// Selects the active coordinate of a union, including the case with no active field.
+        /// </summary>
+        private static VectorUnion Union(uint selector) => new()
+        {
+            SwitchField = (VectorUnionFields)selector,
+            X = -4.5,
+            Y = 0,
+            Z = 9.75
+        };
+
+        /// <summary>
+        /// Applies a presence mask to distinguish absent coordinates from present zero values.
+        /// </summary>
+        private static VectorWithOptionalFields Optional(uint mask) => new()
+        {
+            EncodingMask = mask,
+            X = -11.25,
+            Y = 6.5,
+            Z = 0
+        };
+
+        /// <summary>
+        /// Builds scalar and array fields for each member of the vector family.
+        /// </summary>
+        private static MultipleVectors Nested() => new()
+        {
+            Vector = FirstVector(),
+            VectorUnion = Union(3),
+            VectorWithOptionalFields = Optional(5),
+            VectorArray = [SecondVector(), FirstVector()],
+            VectorUnionArray = [Union(2), Union(0), Union(3), Union(1)],
+            VectorWithOptionalFieldsArray = [Optional(7), Optional(0), Optional(5)]
+        };
+
+        /// <summary>
+        /// Pairs a server variable and its declared type with the value expected on both reads.
+        /// </summary>
+        private sealed record Sample(ExpandedNodeId Id, ExpandedNodeId DataType, Variant Expected);
+
+        /// <summary>
         /// Supplies unsupported definitions, denied access and a type limit for dictionary fallback tests.
         /// </summary>
         private static IEnumerable<TestCaseData> DictionaryCases()
@@ -410,45 +449,6 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                 channel.Dispose();
                 throw;
             }
-        }
-
-        /// <summary>
-        /// A newly registered vector codec handles the next read or explicit resolution without changing raw data.
-        /// </summary>
-        [TestCase(ComplexTypeDelivery.Materialized)]
-        [TestCase(ComplexTypeDelivery.Explicit)]
-        [CancelAfter(60_000)]
-        public async Task ApplicationCodecRegisteredAfterBootstrapTakesPrecedenceAsync(
-            ComplexTypeDelivery delivery, CancellationToken ct)
-        {
-            using var bridge = new BinaryBridge(m_host.Server, m_endpoint);
-            using HttpsTransportChannel channel = await OpenChannelAsync(bridge, ct).ConfigureAwait(false);
-            var factory = new DefaultSessionFactory(m_telemetry)
-            {
-                LazyComplexTypes = new LazyComplexTypeOptions { Delivery = delivery }
-            };
-            await using ISession session = factory.Create(channel, m_client.Config,
-                new ConfiguredEndpoint(null, m_endpoint, channel.EndpointConfiguration));
-            await session.OpenAsync(delivery.ToString(), 60_000, new UserIdentity(), default, false, ct)
-                .ConfigureAwait(false);
-            NodeId id = ExpandedNodeId.ToNodeId(Nodes.Data_Static_Structure_VectorStructure, session.NamespaceUris);
-            DataValue first = await session.ReadValueAsync(id, ct).ConfigureAwait(false);
-            ExtensionObject body = first.WrappedValue.GetExtensionObject();
-            Assert.That(body.TryGetValue(out TestData.Vector? _), Is.False);
-            session.Factory.Builder.AddEncodeableType<TestData.Vector>().Commit();
-            Assert.That(session.Factory.ContainsEncodeableType(ModelTypes.Vector), Is.True);
-            if (delivery == ComplexTypeDelivery.Explicit)
-            {
-                ExtensionObject typed = await body.ResolveAsync(ct).ConfigureAwait(false);
-                Assert.That(typed.TryGetValue(out TestData.Vector? _), Is.True);
-                Assert.That(body.TryGetAsBinary(out _), Is.True);
-            }
-            else
-            {
-                DataValue second = await session.ReadValueAsync(id, ct).ConfigureAwait(false);
-                Assert.That(second.WrappedValue.TryGetStructure<TestData.Vector>(out TestData.Vector? _), Is.True);
-            }
-            Assert.That(session.Factory.ContainsEncodeableType(ModelTypes.ScalarStructureDataType), Is.False);
         }
 
         /// <summary>

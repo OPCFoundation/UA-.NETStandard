@@ -72,6 +72,8 @@ namespace Opc.Ua.Client.Subscriptions
         /// </summary>
         protected bool PoolNotifications => AckQueue.PoolNotifications && m_delivery == null;
 
+        private bool RecoveryPending => m_awaitingReactivation || Volatile.Read(ref m_transfer) != null;
+
         /// <summary>
         /// Create subscription
         /// </summary>
@@ -546,7 +548,7 @@ namespace Opc.Ua.Client.Subscriptions
                         // Check the deadline after every response so a steady
                         // backlog of keep-alives or duplicates cannot hold
                         // buffered data past the gap recovery timeout.
-                        if (Volatile.Read(ref m_transfer) == null &&
+                        if (!RecoveryPending &&
                             (IsPendingBufferFull || IsGapDeadlineDue()))
                         {
                             await HandleGapDeadlineAsync(ct).ConfigureAwait(false);
@@ -560,7 +562,7 @@ namespace Opc.Ua.Client.Subscriptions
                         continue;
                     }
 
-                    if (!HasUnresolvedGap)
+                    if (RecoveryPending || !HasUnresolvedGap)
                     {
                         // Common path: await the queue's reusable waiter
                         // directly; only the gap race below needs a Task.
@@ -706,6 +708,11 @@ namespace Opc.Ua.Client.Subscriptions
             bool isKeepAlive = incoming.Message.NotificationData.Count == 0;
             const uint kBackwardThreshold = 1u << 31;
 
+            if (RecoveryPending && !isKeepAlive)
+            {
+                BufferUntilRecovery(incoming);
+                return;
+            }
             if (isKeepAlive)
             {
                 // Per OPC UA Part 4 §7.30, a keep-alive NotificationMessage
@@ -806,7 +813,7 @@ namespace Opc.Ua.Client.Subscriptions
                     // for its original.
                     await RepublishConsecutiveAsync(curSeqNum, incoming.AvailableSequenceNumbers, ct)
                         .ConfigureAwait(false);
-                    if (Volatile.Read(ref m_transfer) != null ||
+                    if (RecoveryPending ||
                         GetNextSequenceNumber(LastDataSequenceNumberProcessed) != curSeqNum)
                     {
                         BufferDataMessage(incoming);
@@ -874,7 +881,7 @@ namespace Opc.Ua.Client.Subscriptions
             }
             foreach (uint seq in SortAscendingWrapAware(candidates.ToArray()))
             {
-                if (Volatile.Read(ref m_transfer) != null ||
+                if (RecoveryPending ||
                     seq != GetNextSequenceNumber(LastDataSequenceNumberProcessed))
                 {
                     break;
@@ -904,16 +911,18 @@ namespace Opc.Ua.Client.Subscriptions
             uint[] available = GetKnownAvailableSequenceNumbers();
             foreach (uint seq in SortAscendingWrapAware(available))
             {
-                if (Volatile.Read(ref m_transfer) != null)
+                if (RecoveryPending)
                 {
                     return;
                 }
-                if (IsNewerSequenceNumber(oldest, seq))
+                if (IsNewerSequenceNumber(oldest, seq) &&
+                    await TryRepublishAsync(seq, oldest, ct).ConfigureAwait(false))
                 {
-                    await TryRepublishAsync(seq, oldest, ct).ConfigureAwait(false);
+                    LastDataSequenceNumberProcessed = seq;
+                    LastSequenceNumberProcessed = seq;
                 }
             }
-            if (Volatile.Read(ref m_transfer) == null && TryTakePending(oldest, out IncomingMessage pending))
+            if (!RecoveryPending && TryTakePending(oldest, out IncomingMessage pending))
             {
                 await DispatchDataMessageAsync(pending, ct).ConfigureAwait(false);
             }
@@ -1015,6 +1024,23 @@ namespace Opc.Ua.Client.Subscriptions
             }
         }
 
+        private void BufferUntilRecovery(IncomingMessage incoming)
+        {
+            if (m_retiredSequences?.Contains(incoming.Message.SequenceNumber) == true ||
+                !IsNewerSequenceNumber(incoming.Message.SequenceNumber, LastDataSequenceNumberProcessed))
+            {
+                ReleaseDeferredBodies(incoming.Message);
+            }
+            else if (IsPendingBufferFull)
+            {
+                OnMessageNotAdmitted(incoming.Message);
+            }
+            else
+            {
+                BufferDataMessage(incoming);
+            }
+        }
+
         private void BufferDataMessage(IncomingMessage incoming)
         {
             uint sequenceNumber = incoming.Message.SequenceNumber;
@@ -1065,7 +1091,7 @@ namespace Opc.Ua.Client.Subscriptions
         {
             RemoveStalePendingMessages();
             while (LastDataSequenceNumberProcessed != 0 &&
-                Volatile.Read(ref m_transfer) == null &&
+                !RecoveryPending &&
                 TryTakePending(
                     GetNextSequenceNumber(LastDataSequenceNumberProcessed),
                     out IncomingMessage pending))
@@ -1082,11 +1108,15 @@ namespace Opc.Ua.Client.Subscriptions
         /// </summary>
         private async Task HandleGapDeadlineAsync(CancellationToken ct)
         {
+            if (RecoveryPending)
+            {
+                return;
+            }
             if (IsReorderGraceExpired())
             {
                 await RecoverAfterReorderGraceAsync(ct).ConfigureAwait(false);
             }
-            if (IsPendingBufferFull || IsGapRecoveryExpired())
+            if (!RecoveryPending && (IsPendingBufferFull || IsGapRecoveryExpired()))
             {
                 await SkipExpiredGapAsync(ct).ConfigureAwait(false);
 
@@ -1255,7 +1285,7 @@ namespace Opc.Ua.Client.Subscriptions
             }
             foreach (uint seq in SortAscendingWrapAware(candidates.ToArray()))
             {
-                if (Volatile.Read(ref m_transfer) != null)
+                if (RecoveryPending)
                 {
                     return;
                 }
@@ -1272,7 +1302,7 @@ namespace Opc.Ua.Client.Subscriptions
                 if (!await TryRepublishAsync(seq, gapEnd, ct)
                     .ConfigureAwait(false))
                 {
-                    if (Volatile.Read(ref m_transfer) != null)
+                    if (RecoveryPending)
                     {
                         return;
                     }
@@ -1280,7 +1310,7 @@ namespace Opc.Ua.Client.Subscriptions
                 }
                 LastDataSequenceNumberProcessed = seq;
             }
-            if (Volatile.Read(ref m_transfer) != null)
+            if (RecoveryPending)
             {
                 return;
             }
@@ -1332,7 +1362,7 @@ namespace Opc.Ua.Client.Subscriptions
 
         private bool IsGapDeadlineDue()
         {
-            return IsReorderGraceExpired() || IsGapRecoveryExpired();
+            return !RecoveryPending && (IsReorderGraceExpired() || IsGapRecoveryExpired());
         }
 
         private bool IsGapRecoveryExpired()
@@ -1638,7 +1668,7 @@ namespace Opc.Ua.Client.Subscriptions
             uint[] ordered = SortAscendingWrapAware(candidates.ToArray());
             foreach (uint seq in ordered)
             {
-                if (Volatile.Read(ref m_transfer) != null ||
+                if (RecoveryPending ||
                     seq != GetNextSequenceNumber(LastDataSequenceNumberProcessed))
                 {
                     break;
@@ -1729,6 +1759,7 @@ namespace Opc.Ua.Client.Subscriptions
                 m_skippedSequenceNumberIndex = 0;
                 m_notDispatched.Clear();
                 m_retiredSequences?.Clear();
+                m_awaitingReactivation = false;
                 await initializeAsync(ct).ConfigureAwait(false);
             }
             finally
@@ -1787,7 +1818,7 @@ namespace Opc.Ua.Client.Subscriptions
             IReadOnlyList<uint> availableSequenceNumbers,
             CancellationToken ct)
         {
-            if (availableSequenceNumbers.Count == 0)
+            if (availableSequenceNumbers.Count == 0 && m_delivery == null)
             {
                 return;
             }
@@ -1800,7 +1831,7 @@ namespace Opc.Ua.Client.Subscriptions
                 ct.ThrowIfCancellationRequested();
                 var transfer = new TransferRecovery([.. availableSequenceNumbers], MessageGeneration);
                 if (Interlocked.Exchange(ref m_transfer, transfer) == null &&
-                    !m_messages.TryWrite(new IncomingMessage(new NotificationMessage(), [], [], default, 0, 0, true)))
+                    !m_messages.TryWrite(IncomingMessage.TransferMarker()))
                 {
                     Interlocked.Exchange(ref m_transfer, null);
                     throw new ChannelClosedException();
@@ -1823,7 +1854,7 @@ namespace Opc.Ua.Client.Subscriptions
             }
             var recovery = new TransferRecovery([], MessageGeneration);
             if (Interlocked.CompareExchange(ref m_transfer, recovery, null) == null &&
-                !m_messages.TryWrite(new IncomingMessage(new NotificationMessage(), [], [], default, 0, 0, true)))
+                !m_messages.TryWrite(IncomingMessage.TransferMarker()))
             {
                 Interlocked.CompareExchange(ref m_transfer, null, recovery);
             }
@@ -1840,10 +1871,12 @@ namespace Opc.Ua.Client.Subscriptions
                 {
                     return;
                 }
+                m_awaitingReactivation = false;
                 if (availableSequenceNumbers.Count == 0)
                 {
                     if (m_retiredSequences is not { Count: > 0 } retired)
                     {
+                        await DrainPendingMessagesAsync(ct).ConfigureAwait(false);
                         return;
                     }
                     availableSequenceNumbers = [.. retired];
@@ -2246,6 +2279,7 @@ namespace Opc.Ua.Client.Subscriptions
                     waitForTransfer = advertised || error is NotificationConversionError { GenerationRetired: true };
                     if (waitForTransfer)
                     {
+                        m_awaitingReactivation = error is NotificationConversionError { GenerationRetired: true };
                         m_retiredSequences ??= [];
                         if (m_retiredSequences.Count >= kMaxNotDispatched)
                         {
@@ -2279,6 +2313,10 @@ namespace Opc.Ua.Client.Subscriptions
                     if (!waitForTransfer)
                     {
                         m_retiredSequences?.Remove(sequenceNumber);
+                        if (m_retiredSequences is not { Count: > 0 })
+                        {
+                            m_awaitingReactivation = false;
+                        }
                         AckQueue.TrackAcknowledgement(this, MessageGeneration, message.SequenceNumber);
                     }
                     if (error != null)
@@ -2541,6 +2579,14 @@ namespace Opc.Ua.Client.Subscriptions
             int Size,
             bool IsTransfer = false)
         {
+            /// <summary>
+            /// Wakes the partition reader without consuming an incoming message reservation.
+            /// </summary>
+            public static IncomingMessage TransferMarker()
+            {
+                return new IncomingMessage(new NotificationMessage(), [], [], default, 0, 0, IsTransfer: true);
+            }
+
             public static int Compare(IncomingMessage message, IncomingMessage other)
             {
                 if (message.IsTransfer || other.IsTransfer)
@@ -2628,6 +2674,7 @@ namespace Opc.Ua.Client.Subscriptions
         private readonly ISubscriptionServiceSetClientMethods m_services;
         private readonly INotificationDelivery? m_delivery;
         private TransferRecovery? m_transfer;
+        private bool m_awaitingReactivation;
         private Func<Task>? m_cancelDelivery;
         private TaskCompletionSource<bool>? m_deliveryCompleted;
         // CA2213: fields are disposed in DisposeAsync(bool) — suppressed

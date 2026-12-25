@@ -109,10 +109,7 @@ namespace Opc.Ua.Client
             HashSet<Task<Outcome>>? waits = null;
             lock (m_gate)
             {
-                CheckGeneration();
-                ExpireRoots();
-                RefreshTables();
-                initial = m_image;
+                initial = PrepareImage();
                 HashSet<ExpandedNodeId>? missing = null;
                 HashSet<Key>? overlaps = null;
                 foreach (ExpandedNodeId id in ids)
@@ -213,10 +210,8 @@ namespace Opc.Ua.Client
         {
             lock (m_gate)
             {
-                CheckGeneration();
-                ExpireRoots();
-                RefreshTables();
-                if (!TryUse(new Key(Normalize(id, m_image.NamespaceUris), encoding)))
+                Image image = PrepareImage();
+                if (!TryUse(new Key(Normalize(id, image.NamespaceUris), encoding)))
                 {
                     return null;
                 }
@@ -469,10 +464,7 @@ namespace Opc.Ua.Client
             Image initial;
             lock (m_gate)
             {
-                CheckGeneration();
-                ExpireRoots();
-                RefreshTables();
-                initial = m_image;
+                initial = PrepareImage();
                 // An earlier batch may have registered the same type under a different wire id.
                 ids = ids.Filter(id => !(batch == null && initial.Factory.ContainsEnumeratedType(id)) &&
                     !TryUse(new Key(id, encoding)));
@@ -523,6 +515,14 @@ namespace Opc.Ua.Client
         {
             TimeSpan remaining = m_options.ResolutionTimeout - m_clock.GetElapsedTime(started);
             return remaining > TimeSpan.Zero ? remaining : throw DeadlineExceeded();
+        }
+
+        private Image PrepareImage()
+        {
+            CheckGeneration();
+            ExpireRoots();
+            RefreshTables();
+            return m_image;
         }
 
         private void CheckGeneration()

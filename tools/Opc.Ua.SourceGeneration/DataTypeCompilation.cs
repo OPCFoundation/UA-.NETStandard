@@ -647,26 +647,6 @@ namespace Opc.Ua.SourceGeneration
             }, symbol);
         }
 
-        private static bool HasAccessibleBaseVisitor(Compilation compilation, INamedTypeSymbol derived)
-        {
-            // Older generators emitted private protected helpers or only the explicit
-            // interface implementation. Calling the latter on this would re-enter the derived visitor.
-            INamedTypeSymbol parent = derived.BaseType;
-            return parent.GetMembers($"Visit{parent.Name}Fields").Any(member =>
-                member is IMethodSymbol
-                {
-                    MethodKind: MethodKind.Ordinary,
-                    IsStatic: false,
-                    IsAbstract: false,
-                    Arity: 0,
-                    ReturnsVoid: true,
-                    Parameters: [{ RefKind: RefKind.None } parameter]
-                } method &&
-                SymbolEqualityComparer.Default.Equals(
-                    parameter.Type, compilation.GetTypeByMetadataName("Opc.Ua.IEncodeableVisitor")) &&
-                compilation.IsSymbolAccessibleWithin(method, derived));
-        }
-
         /// <summary>
         /// Resolves the activator of an encodeable base type that exposes the
         /// base type's data type definition: the <c>{Name}Activator</c>
@@ -1021,6 +1001,26 @@ namespace Opc.Ua.SourceGeneration
         internal static string FormatNodeIdLiteral(uint identifier)
         {
             return $"new global::Opc.Ua.NodeId({identifier}u)";
+        }
+
+        private static bool HasAccessibleBaseVisitor(Compilation compilation, INamedTypeSymbol derived)
+        {
+            // Older generators emitted private protected helpers or only the explicit
+            // interface implementation. Calling the latter on this would re-enter the derived visitor.
+            INamedTypeSymbol parent = derived.BaseType;
+            return parent.GetMembers($"Visit{parent.Name}Fields").Any(member =>
+                member is IMethodSymbol
+                {
+                    MethodKind: MethodKind.Ordinary,
+                    IsStatic: false,
+                    IsAbstract: false,
+                    Arity: 0,
+                    ReturnsVoid: true,
+                    Parameters: [{ RefKind: RefKind.None } parameter]
+                } method &&
+                SymbolEqualityComparer.Default.Equals(
+                    parameter.Type, compilation.GetTypeByMetadataName("Opc.Ua.IEncodeableVisitor")) &&
+                compilation.IsSymbolAccessibleWithin(method, derived));
         }
 
         /// <summary>

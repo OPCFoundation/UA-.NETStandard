@@ -2168,29 +2168,6 @@ namespace Opc.Ua.Client.Subscriptions
             }
         }
 
-        private async ValueTask<TransferSubscriptionsResponse> ReceiveTransferAsync(
-            ArrayOf<uint> subscriptionIds, bool sendInitialValues, CancellationToken ct)
-        {
-            (TransferSubscriptionsResponse response, ComplexTypeDeliveryException? error) =
-                await SubscriptionServiceDelivery.ReceiveAsync(() => m_session.TransferSubscriptionsAsync(
-                    null, subscriptionIds, sendInitialValues, ct)).ConfigureAwait(false);
-            if (error != null)
-            {
-                foreach (uint id in subscriptionIds)
-                {
-                    if (GetById(id) is IMonitoredItemManagerContext context)
-                    {
-                        context.ReportServiceDeliveryFailure(error);
-                    }
-                    else
-                    {
-                        m_logger.SubscriptionServiceDeliveryFailed(error, id, error.StatusCode);
-                    }
-                }
-            }
-            return response;
-        }
-
         /// <summary>
         /// Get subscription with the specified id
         /// </summary>
@@ -2923,6 +2900,29 @@ namespace Opc.Ua.Client.Subscriptions
         internal AcknowledgementScope? GetSessionSubscriptionScope(uint subscriptionId)
         {
             return m_session.GetSessionSubscriptionScope(subscriptionId);
+        }
+
+        private async ValueTask<TransferSubscriptionsResponse> ReceiveTransferAsync(
+            ArrayOf<uint> subscriptionIds, bool sendInitialValues, CancellationToken ct)
+        {
+            (TransferSubscriptionsResponse response, ComplexTypeDeliveryException? error) =
+                await SubscriptionServiceDelivery.ReceiveAsync(() => m_session.TransferSubscriptionsAsync(
+                    null, subscriptionIds, sendInitialValues, ct)).ConfigureAwait(false);
+            if (error != null)
+            {
+                foreach (uint id in subscriptionIds)
+                {
+                    if (GetById(id) is IMonitoredItemManagerContext context)
+                    {
+                        context.ReportServiceDeliveryFailure(error);
+                    }
+                    else
+                    {
+                        m_logger.SubscriptionServiceDeliveryFailed(error, id, error.StatusCode);
+                    }
+                }
+            }
+            return response;
         }
 
         private void QueueSessionAcknowledgement(SessionAcknowledgement acknowledgement)

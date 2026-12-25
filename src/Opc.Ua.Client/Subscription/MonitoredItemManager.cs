@@ -1097,20 +1097,6 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
             }
         }
 
-        private async ValueTask<DeleteMonitoredItemsResponse> DeleteItemsAsync(
-            ArrayOf<uint> monitoredItemIds,
-            CancellationToken ct)
-        {
-            (DeleteMonitoredItemsResponse response, ComplexTypeDeliveryException? error) =
-                await MonitoredItemDelivery.DeleteAsync(m_context.MonitoredItemServiceSet, m_context.Id,
-                    monitoredItemIds, ct).ConfigureAwait(false);
-            if (error != null)
-            {
-                m_context.ReportServiceDeliveryFailure(error);
-            }
-            return response;
-        }
-
         private record struct MonitoredItemsHandles(bool Success,
             IReadOnlyList<(uint serverHandle, uint clientHandle)> Handles,
             StatusCode Status);
@@ -2162,6 +2148,20 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
         internal void EnableValueRefresh(SubscriptionValueRefresh refresh)
         {
             m_valueRefresh = refresh;
+        }
+
+        private async ValueTask<DeleteMonitoredItemsResponse> DeleteItemsAsync(
+            ArrayOf<uint> monitoredItemIds,
+            CancellationToken ct)
+        {
+            (DeleteMonitoredItemsResponse response, ComplexTypeDeliveryException? error) =
+                await MonitoredItemDelivery.DeleteAsync(m_context.MonitoredItemServiceSet, m_context.Id,
+                    monitoredItemIds, ct).ConfigureAwait(false);
+            if (error != null)
+            {
+                m_context.ReportServiceDeliveryFailure(error);
+            }
+            return response;
         }
 
         private void RecordValueRefreshTarget(MonitoredItem item, ReadValueId target)

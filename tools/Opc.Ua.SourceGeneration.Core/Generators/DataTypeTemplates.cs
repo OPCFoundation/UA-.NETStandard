@@ -68,49 +68,6 @@ namespace Opc.Ua.SourceGeneration
             """);
 
         /// <summary>
-        /// Template token for the additional partial declarations.
-        /// </summary>
-        internal const string ApplicationValueContainers = nameof(ApplicationValueContainers);
-
-        /// <summary>
-        /// Template token for the active fields of a structure.
-        /// </summary>
-        internal const string ApplicationValueFields = nameof(ApplicationValueFields);
-
-        /// <summary>
-        /// Separate from the wire contracts so older targets can omit the traversal API.
-        /// Keep assignments in the declaring type so derived types in other assemblies
-        /// can visit private and init-only fields through the protected helper.
-        /// </summary>
-        internal static readonly TemplateString ApplicationValueContainer = TemplateString.Parse(
-            $$"""
-            {{Tokens.AccessModifier}} partial {{Tokens.NodeClass}} {{Tokens.ClassName}} :
-                global::Opc.Ua.IVisitableEncodeable
-            {
-                /// <inheritdoc/>
-                void global::Opc.Ua.IVisitableEncodeable.VisitFields(
-                    global::Opc.Ua.IEncodeableVisitor visitor)
-                {
-                    if (visitor is null)
-                    {
-                        throw new global::System.ArgumentNullException(nameof(visitor));
-                    }
-                    Visit{{Tokens.ClassName}}Fields(visitor);
-                }
-
-                /// <summary>
-                /// Visits the inherited and declared fields of this type.
-                /// </summary>
-                {{Tokens.AccessorSymbol}} void Visit{{Tokens.ClassName}}Fields(
-                    global::Opc.Ua.IEncodeableVisitor visitor)
-                {
-                    {{Tokens.BaseClassName}}
-                    {{ApplicationValueFields}}
-                }
-            }
-            """);
-
-        /// <summary>
         /// Structure definition declaration
         /// </summary>
         public static readonly TemplateString StructureDefinition = TemplateString.Parse(
@@ -1680,6 +1637,49 @@ namespace Opc.Ua.SourceGeneration
             [global::System.Runtime.Serialization.EnumMember(Value = "{{Tokens.XmlIdentifier}}")]
             {{Tokens.EnumerationName}} = {{Tokens.Identifier}},
 
+            """);
+
+        /// <summary>
+        /// Template token for the additional partial declarations.
+        /// </summary>
+        internal const string ApplicationValueContainers = nameof(ApplicationValueContainers);
+
+        /// <summary>
+        /// Template token for the active fields of a structure.
+        /// </summary>
+        internal const string ApplicationValueFields = nameof(ApplicationValueFields);
+
+        /// <summary>
+        /// Separate from the wire contracts so older targets can omit the traversal API.
+        /// Keep assignments in the declaring type so derived types in other assemblies
+        /// can visit private and init-only fields through the protected helper.
+        /// </summary>
+        internal static readonly TemplateString ApplicationValueContainer = TemplateString.Parse(
+            $$"""
+            {{Tokens.AccessModifier}} partial {{Tokens.NodeClass}} {{Tokens.ClassName}} :
+                global::Opc.Ua.IVisitableEncodeable
+            {
+                /// <inheritdoc/>
+                void global::Opc.Ua.IVisitableEncodeable.VisitFields(
+                    global::Opc.Ua.IEncodeableVisitor visitor)
+                {
+                    if (visitor is null)
+                    {
+                        throw new global::System.ArgumentNullException(nameof(visitor));
+                    }
+                    Visit{{Tokens.ClassName}}Fields(visitor);
+                }
+
+                /// <summary>
+                /// Visits the inherited and declared fields of this type.
+                /// </summary>
+                {{Tokens.AccessorSymbol}} void Visit{{Tokens.ClassName}}Fields(
+                    global::Opc.Ua.IEncodeableVisitor visitor)
+                {
+                    {{Tokens.BaseClassName}}
+                    {{ApplicationValueFields}}
+                }
+            }
             """);
     }
 }

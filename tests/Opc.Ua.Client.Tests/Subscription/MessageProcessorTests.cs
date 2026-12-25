@@ -2069,6 +2069,87 @@ namespace Opc.Ua.Client.Subscriptions
         }
 
         /// <summary>
+        /// A retired sequence holds back its buffered successor even before the transfer result arrives.
+        /// </summary>
+        [Test]
+        [CancelAfter(10_000)]
+        public async Task RetiredDeliveryHoldsBackSuccessorUntilTransferIsPostedAsync(CancellationToken ct)
+        {
+            var reported = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            NotificationMessage interrupted = BuildDataChangeMessage(2);
+            var delivery = new FakeNotificationDelivery((message, _) =>
+            {
+                if (ReferenceEquals(message, interrupted))
+                {
+                    throw new ServiceResultException(new NotificationConversionError(
+                        new ServiceResultException(StatusCodes.BadInvalidState), [], generationRetired: true));
+                }
+                return new ValueTask<NotificationMessage>(message);
+            })
+            {
+                Failed = _ => reported.TrySetResult(true)
+            };
+            SetupRepublish();
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                new FakeTimeProvider(), delivery) { Id = 50 };
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(3), [], []).ConfigureAwait(false);
+            await WaitForMissingCountAsync(sut, 1).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(interrupted, [], []).ConfigureAwait(false);
+            await reported.Task.WaitAsync(ct).ConfigureAwait(false);
+            await WaitForKeepAliveBarrierAsync(sut, 4).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1 }));
+            await sut.RecoverTransferredMessagesAsync([2, 3], ct).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(3).WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1, 2, 3 }));
+            Assert.That(m_completion.QueuedAcks.Select(a => a.SequenceNumber), Is.EqualTo(new uint[] { 1, 2, 3 }));
+        }
+
+        /// <summary>
+        /// Transfer must not replay a predecessor already delivered during first-message gap recovery.
+        /// </summary>
+        [Test]
+        [CancelAfter(10_000)]
+        public async Task FirstGapRecoveryRetainsProgressAcrossInterruptedRepublishAsync(CancellationToken ct)
+        {
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int attempts = 0;
+            var delivery = new FakeNotificationDelivery(async (message, token) =>
+            {
+                if (message.SequenceNumber == 2 && Interlocked.Increment(ref attempts) == 1)
+                {
+                    entered.TrySetResult(true);
+                    await release.Task.WaitAsync(token).ConfigureAwait(false);
+                    throw new ServiceResultException(new NotificationConversionError(
+                        new ServiceResultException(StatusCodes.BadInvalidState), [], generationRetired: true));
+                }
+                return message;
+            });
+            SetupRepublish();
+            var clock = new FakeTimeProvider();
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                clock, delivery) { Id = 50 };
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(3), [1, 2, 3], []).ConfigureAwait(false);
+            await WaitForKeepAliveBarrierAsync(sut, 4).ConfigureAwait(false);
+            try
+            {
+                await AdvanceUntilAsync(clock, () => entered.Task.IsCompleted, TimeSpan.FromMilliseconds(100))
+                    .ConfigureAwait(false);
+                await sut.RecoverTransferredMessagesAsync([1, 2, 3], ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                release.TrySetResult(true);
+            }
+            await WaitForDataSeqNumberAsync(sut, 3).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1, 2, 3 }));
+            m_mockServices.Verify(c => c.RepublishAsync(It.IsAny<RequestHeader>(), 50, 1,
+                It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        /// <summary>
         /// Reactivation and transfer recover an interrupted sequence before delivering or acknowledging newer data.
         /// </summary>
         [TestCase(false, false)]

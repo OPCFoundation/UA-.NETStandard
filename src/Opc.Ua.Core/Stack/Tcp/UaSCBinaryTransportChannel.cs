@@ -390,23 +390,6 @@ namespace Opc.Ua.Bindings
             return SendRequestCoreAsync(request, responseContextFactory, ct);
         }
 
-        private ValueTask<IServiceResponse> SendRequestCoreAsync(
-            IServiceRequest request,
-            IResponseContextFactory? responseContextFactory,
-            CancellationToken ct)
-        {
-            // A UA-TCP server retry-after hint arrives on an Error message that faults the
-            // channel; it is captured out-of-band by OnInnerChannelStateChanged. This send
-            // path therefore stays a lean pass-through with no per-request try/catch (and no
-            // async state machine), keeping the hot path allocation- and overhead-free.
-            UaSCUaBinaryClientChannel? channel = m_channel;
-            if (channel != null)
-            {
-                return channel.SendRequestAsync(request, OperationTimeout, responseContextFactory, ct);
-            }
-            return SendRequestInternalAsync(request, responseContextFactory, ct);
-        }
-
         /// <summary>
         /// Wait under on the connection lock until connect or close completes
         /// and send or throw then.
@@ -684,6 +667,23 @@ namespace Opc.Ua.Bindings
         {
             long ticks = Interlocked.Exchange(ref m_serverRetryAfterHintTicks, 0);
             return ticks > 0 ? TimeSpan.FromTicks(ticks) : null;
+        }
+
+        private ValueTask<IServiceResponse> SendRequestCoreAsync(
+            IServiceRequest request,
+            IResponseContextFactory? responseContextFactory,
+            CancellationToken ct)
+        {
+            // A UA-TCP server retry-after hint arrives on an Error message that faults the
+            // channel; it is captured out-of-band by OnInnerChannelStateChanged. This send
+            // path therefore stays a lean pass-through with no per-request try/catch (and no
+            // async state machine), keeping the hot path allocation- and overhead-free.
+            UaSCUaBinaryClientChannel? channel = m_channel;
+            if (channel != null)
+            {
+                return channel.SendRequestAsync(request, OperationTimeout, responseContextFactory, ct);
+            }
+            return SendRequestInternalAsync(request, responseContextFactory, ct);
         }
 
         private void OnInnerChannelStateChanged(
