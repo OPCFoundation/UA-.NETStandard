@@ -669,6 +669,35 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         }
 
         /// <summary>
+        /// Reciprocal grouping of ordinary TDs does not impose projection activation order.
+        /// </summary>
+        [Test]
+        public async Task ReciprocalOrdinaryGroupingRemainsProjectable()
+        {
+            SnapshotFixture fixture = await Snapshot(
+                (WoTDocumentKindEnum.ThingDescription, "first", Group("first", "second")),
+                (WoTDocumentKindEnum.ThingDescription, "second", Group("second", "first"))).ConfigureAwait(false);
+            ImmutableArray<WotDependencyClosure> closures = await WotDependencyGraph.BuildClosuresAsync(
+                fixture.Snapshot, fixture.Snapshot.AllResources().ToArray(), 64,
+                fixture.ReadContent, CancellationToken.None).ConfigureAwait(false);
+            WotDependencyClosure closure = closures.Single();
+            Assert.That(closure.Dependencies, Has.Length.EqualTo(2));
+            Assert.That(closure.Dependencies.All(edge => edge.Resolved && edge.RefType == "ua:Organizes"), Is.True);
+            Assert.That(closure.IsProjectable, Is.True, string.Join("; ", closure.Diagnostics));
+
+            static byte[] Group(string name, string target)
+            {
+                return System.Text.Encoding.UTF8.GetBytes($$"""
+                    {
+                      "@context":["https://www.w3.org/2022/wot/td/v1.1",{"ua":"http://opcfoundation.org/UA/"}],
+                      "id":"urn:{{name}}","title":"{{name}}",
+                      "links":[{"rel":"ua:Organizes","href":"urn:{{target}}"}]
+                    }
+                    """);
+            }
+        }
+
+        /// <summary>
         /// Verifies that cycle diagnostics identify the cycle rather than listing every dependent resource.
         /// </summary>
         [Test]
