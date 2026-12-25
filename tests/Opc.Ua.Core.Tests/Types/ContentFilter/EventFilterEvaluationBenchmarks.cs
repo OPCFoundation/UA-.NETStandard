@@ -70,6 +70,28 @@ namespace Opc.Ua.Core.Tests.Types.ContentFilter
                     new LiteralOperand(Variant.From((ushort)500)),
                     new LiteralOperand(Variant.From((ushort)900))));
 
+            // operands that need an implicit conversion, which fails or succeeds.
+            m_equalsNotANumber = Filter(Element(
+                FilterOperator.Equals,
+                Attribute(BrowseNames.SourceName),
+                new LiteralOperand(Variant.From(12))));
+            m_equalsNodeIdString = Filter(Element(
+                FilterOperator.Equals,
+                Attribute(BrowseNames.EventType),
+                new LiteralOperand(Variant.From("i=2041"))));
+
+            var notANumber = new FilterOperand[1001];
+            notANumber[0] = Attribute(BrowseNames.Severity);
+            var numbers = new FilterOperand[1001];
+            numbers[0] = new LiteralOperand(Variant.From(new string('0', 10_000)));
+            for (int ii = 1; ii < numbers.Length; ii++)
+            {
+                notANumber[ii] = new LiteralOperand(Variant.From("x" + ii));
+                numbers[ii] = new LiteralOperand(Variant.From(ii));
+            }
+            m_inListNotANumber = Filter(Element(FilterOperator.InList, notANumber));
+            m_inListLongString = Filter(Element(FilterOperator.InList, numbers));
+
             m_int = new Variant(42);
             m_int2 = new Variant(42);
             m_string = new Variant("Temperature high on Boiler 7");
@@ -101,6 +123,34 @@ namespace Opc.Ua.Core.Tests.Types.ContentFilter
         public bool WhereEqualsOrInList()
         {
             return m_equalsOrInList.Evaluate(m_context, m_target);
+        }
+
+        [Benchmark]
+        [Test(ExpectedResult = false)]
+        public bool EqualsStringThatIsNotANumber()
+        {
+            return m_equalsNotANumber.Evaluate(m_context, m_target);
+        }
+
+        [Benchmark]
+        [Test(ExpectedResult = true)]
+        public bool EqualsNodeIdAndString()
+        {
+            return m_equalsNodeIdString.Evaluate(m_context, m_target);
+        }
+
+        [Benchmark]
+        [Test(ExpectedResult = false)]
+        public bool InListOfStringsThatAreNotNumbers()
+        {
+            return m_inListNotANumber.Evaluate(m_context, m_target);
+        }
+
+        [Benchmark]
+        [Test(ExpectedResult = false)]
+        public bool InListOfNumbersForLongString()
+        {
+            return m_inListLongString.Evaluate(m_context, m_target);
         }
 
         [Benchmark]
@@ -230,6 +280,10 @@ namespace Opc.Ua.Core.Tests.Types.ContentFilter
         private Ua.ContentFilter m_likeList = null!;
         private Ua.ContentFilter m_likePath = null!;
         private Ua.ContentFilter m_equalsOrInList = null!;
+        private Ua.ContentFilter m_equalsNotANumber = null!;
+        private Ua.ContentFilter m_equalsNodeIdString = null!;
+        private Ua.ContentFilter m_inListNotANumber = null!;
+        private Ua.ContentFilter m_inListLongString = null!;
         private Variant m_int;
         private Variant m_int2;
         private Variant m_string;
