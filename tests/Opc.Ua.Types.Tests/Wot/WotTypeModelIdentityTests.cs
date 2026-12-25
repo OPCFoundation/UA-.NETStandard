@@ -240,6 +240,130 @@ namespace Opc.Ua.Types.Tests.Wot
                 "resolved portable NodeId");
         }
 
+        /// <summary>
+        /// Recovers the same legacy type only when its namespace has exactly one direct owner.
+        /// </summary>
+        [Test]
+        public void SupplyingDirectOwnerRestoresLegacyTypeModelExport()
+        {
+            const string nodeId = "ns=2;i=1001";
+            UANodeSet source = CreateNodeSet(nodeId);
+            ModelTableEntry unrelated = source.Models![0];
+            ModelTableEntry owner = source.Models[1];
+            source.Models = null;
+            AssertOwnershipFailure("No direct owning Model");
+            source.Models = [unrelated];
+            AssertOwnershipFailure("No direct owning Model");
+            source.Models = [owner, new ModelTableEntry { ModelUri = Pump, Version = "alternate" }];
+            AssertOwnershipFailure("More than one direct owning Model");
+
+            source.Models = [owner];
+            WotConversionResult<WotDocument> result = WotNodeSetConverter.FromNodeSetTypeModel(source);
+            using WotDocument? document = result.Value;
+            Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
+            Assert.That(result.Diagnostics, Has.None.Matches<WotDiagnostic>(diagnostic =>
+                diagnostic?.Code == WotDiagnosticCode.InvalidTypeBinding));
+            Assert.That(document!.Kind, Is.EqualTo(WotDocumentKind.ThingModel));
+            Assert.That(document.Id, Is.EqualTo("urn:opcua:wot:model:urn%3Aexample%3Apump:i=1001"));
+            Assert.That(document.RootElement.GetProperty("uav:id").GetString(), Is.EqualTo("nsu=" + Pump + ";i=1001"));
+            Assert.That(document.RootElement.GetProperty("version").GetProperty("model").GetString(),
+                Is.EqualTo("release A"));
+
+            UANodeSet restored = WotNodeSetConverter.ToNodeSet(document);
+            Assert.That(restored.Models, Has.Length.EqualTo(1));
+            Assert.That(restored.Models![0].ModelUri, Is.EqualTo(Pump));
+            Assert.That(restored.Models[0].Version, Is.EqualTo("release A"));
+            Assert.That(restored.Models[0].ModelVersion, Is.EqualTo("1.2.3"));
+            Assert.That(restored.Models[0].PublicationDateSpecified, Is.False);
+
+            void AssertOwnershipFailure(string reason)
+            {
+                WotConversionResult<WotDocument> failure = WotNodeSetConverter.FromNodeSetTypeModel(source);
+                AssertNoModel(failure, reason);
+                Assert.That(failure.Diagnostics, Has.Some.Matches<WotDiagnostic>(diagnostic =>
+                    diagnostic?.Severity == WotDiagnosticSeverity.Error &&
+                    diagnostic.Code == WotDiagnosticCode.InvalidTypeBinding &&
+                    diagnostic.Location?.JsonPointer == "/id" && diagnostic.Location.NodeId == nodeId &&
+                    diagnostic.Message.Contains(Pump, StringComparison.Ordinal)));
+            }
+        }
+
+        /// <summary>
+        /// Moving a dependency with a matching URI cannot change the direct owner's identity or revision.
+        /// </summary>
+        [Test]
+        public void RequiredModelOrderDoesNotSelectTheTypeRevision()
+        {
+            UANodeSet source = CreateNodeSet("ns=2;i=1001");
+            ModelTableEntry dependency = source.Models![0];
+            dependency.RequiredModel =
+            [
+                new ModelTableEntry { ModelUri = Pump, Version = "old requirement" },
+                new ModelTableEntry { ModelUri = "urn:example:drive", Version = "drive revision" }
+            ];
+            using WotDocument before = Convert(source);
+            Array.Reverse(dependency.RequiredModel);
+            using WotDocument after = Convert(source);
+            Array.Reverse(source.Models);
+            Array.Reverse(source.NamespaceUris!);
+            source.Items![0].NodeId = "ns=1;i=1001";
+            source.Items[0].BrowseName = "2:Device";
+            using WotDocument reindexed = Convert(source);
+            foreach (WotDocument document in new[] { before, after, reindexed })
+            {
+                Assert.That(document.Id, Is.EqualTo("urn:opcua:wot:model:urn%3Aexample%3Apump:i=1001"));
+                Assert.That(document.RootElement.GetProperty("uav:id").GetString(),
+                    Is.EqualTo("nsu=" + Pump + ";i=1001"));
+                Assert.That(document.RootElement.GetProperty("version").GetProperty("model").GetString(),
+                    Is.EqualTo("release A"));
+            }
+        }
+
+        /// <summary>
+        /// Keeps the authored version object separate from all three native revision attributes.
+        /// </summary>
+        [Test]
+        public void AuthoredVersionPreservesIndependentNativeRevision()
+        {
+            UANodeSet source = CreateNodeSet("ns=2;i=1001");
+            ModelTableEntry owner = source.Models![1];
+            owner.Version = "factory build 86";
+            owner.ModelVersion = "8.6.4";
+            var published = new DateTime(2031, 7, 14, 9, 8, 7, 345, DateTimeKind.Utc);
+            owner.PublicationDate = published;
+            owner.PublicationDateSpecified = true;
+            using WotDocument initial = WotNodeSetConverter.FromNodeSet(source);
+            JsonObject root = JsonNode.Parse(initial.Utf8Json.Span)!.AsObject();
+            root["id"] = "urn:workshop:circulation";
+            root["version"] = new JsonObject
+            {
+                ["model"] = "  pilot series  ",
+                ["instance"] = "skid-29",
+                ["vendor:track"] = new JsonObject { ["stages"] = new JsonArray("trial", 3) }
+            };
+            using var authored = WotDocument.Parse(WotTestData.Utf8(root.ToJsonString()));
+            using WotDocument output = Convert(WotNodeSetConverter.ToNodeSet(authored));
+
+            Assert.That(output.Id, Is.EqualTo("urn:workshop:circulation"));
+            Assert.That(output.RootElement.GetProperty("uav:id").GetString(), Is.EqualTo("nsu=" + Pump + ";i=1001"));
+            Assert.That(JsonNode.DeepEquals(
+                JsonNode.Parse(output.RootElement.GetProperty("version").GetRawText()), root["version"]), Is.True);
+            var native = output.RootElement.GetProperty("uav:nodes").GetProperty("models")[1];
+            Assert.That(native.GetProperty("modelUri").GetString(), Is.EqualTo(Pump));
+            Assert.That(native.GetProperty("version").GetString(), Is.EqualTo("factory build 86"));
+            Assert.That(native.GetProperty("modelVersion").GetString(), Is.EqualTo("8.6.4"));
+            Assert.That(native.GetProperty("publicationDate").GetString(), Is.EqualTo("2031-07-14T09:08:07.345Z"));
+
+            UANodeSet restored = WotNodeSetConverter.ToNodeSet(output);
+            ModelTableEntry[] owners = Array.FindAll(restored.Models!, model => model.ModelUri == Pump);
+            Assert.That(owners, Has.Length.EqualTo(1));
+            Assert.That(owners[0].Version, Is.EqualTo("factory build 86"));
+            Assert.That(owners[0].ModelVersion, Is.EqualTo("8.6.4"));
+            Assert.That(owners[0].PublicationDateSpecified, Is.True);
+            Assert.That(owners[0].PublicationDate, Is.EqualTo(published));
+            Assert.That(owners[0].PublicationDate.Kind, Is.EqualTo(DateTimeKind.Utc));
+        }
+
         private static WotDocument Convert(UANodeSet source)
         {
             WotConversionResult<WotDocument> result =

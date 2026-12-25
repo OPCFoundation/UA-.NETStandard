@@ -155,6 +155,91 @@ namespace Opc.Ua.Types.Tests.Wot
                 diagnostic.Message?.Contains("No direct owning Model", StringComparison.Ordinal) == true), Is.True);
         }
 
+        /// <summary>
+        /// Exercises the set assembler with two independently authored IDs, not a generated second ID.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task TwoAuthoredClaimsOnOneIdRejectTheCompleteSetAsync(bool reverse)
+        {
+            const string pumpClaim = "urn:workshop:drive";
+            const string otherClaim = "urn:workshop:Drive";
+            UANodeSet source = CreateSource();
+            source.Items = [source.Items![0], source.Items[1]];
+            if (reverse)
+            {
+                Array.Reverse(source.Items);
+            }
+            WotConversionResult<WotDocumentSet> generated = await WotNodeSetConverter
+                .FromNodeSetDocumentsAsync(source, RootHref).ConfigureAwait(false);
+            using WotDocumentSet? templates = generated.Value;
+            Assert.That(generated.Success, Is.True, string.Join("; ", generated.Diagnostics));
+            Assert.That(templates!.Entries.Count, Is.EqualTo(2));
+
+            WotConversionResult<WotDocumentSet> distinct = await AssembleAsync(otherClaim).ConfigureAwait(false);
+            using WotDocumentSet? accepted = distinct.Value;
+            Assert.That(distinct.Success, Is.True, string.Join("; ", distinct.Diagnostics));
+            Assert.That(accepted!.Entries.Count, Is.EqualTo(2));
+            WotDocument pump = accepted.Entries[reverse ? 1 : 0].Document;
+            WotDocument other = accepted.Entries[reverse ? 0 : 1].Document;
+            Assert.That(pump.Id, Is.EqualTo(pumpClaim));
+            Assert.That(pump.RootElement.GetProperty("uav:id").GetString(), Is.EqualTo(PumpType));
+            Assert.That(ReadVersion(pump), Is.EqualTo("hydraulic"));
+            Assert.That(other.Id, Is.EqualTo(otherClaim));
+            Assert.That(other.RootElement.GetProperty("uav:id").GetString(), Is.EqualTo(OtherType));
+            Assert.That(ReadVersion(other), Is.EqualTo("electric"));
+
+            WotConversionResult<WotDocumentSet> conflict = await AssembleAsync(pumpClaim).ConfigureAwait(false);
+            using WotDocumentSet? rejected = conflict.Value;
+            Assert.That(conflict.Success, Is.False);
+            Assert.That(rejected, Is.Null);
+            Assert.That(conflict.Diagnostics, Has.Some.Matches<WotDiagnostic>(diagnostic =>
+                diagnostic?.Severity == WotDiagnosticSeverity.Error &&
+                diagnostic.Code == WotDiagnosticCode.ValidationError &&
+                diagnostic.Location?.JsonPointer == "/id" &&
+                diagnostic.Location.Reference == RootHref + "-device" &&
+                diagnostic.Location.NodeId == (reverse ? PumpType : OtherType) &&
+                diagnostic.Message.Contains(pumpClaim, StringComparison.Ordinal) &&
+                diagnostic.Message.Contains(PumpType, StringComparison.Ordinal) &&
+                diagnostic.Message.Contains(OtherType, StringComparison.Ordinal)),
+                string.Join("; ", conflict.Diagnostics));
+
+            async Task<WotConversionResult<WotDocumentSet>> AssembleAsync(string otherId)
+            {
+                using var authored = new WotDocumentSet(RootHref,
+                [
+                    WithClaim(templates.Entries[0], reverse ? otherId : pumpClaim, reverse ? "electric" : "hydraulic"),
+                    WithClaim(templates.Entries[1], reverse ? pumpClaim : otherId, reverse ? "hydraulic" : "electric")
+                ]);
+                WotConversionResult<UANodeSet> imported = await WotNodeSetConverter.ToNodeSetAsync(authored)
+                    .ConfigureAwait(false);
+                Assert.That(imported.Success, Is.True, string.Join("; ", imported.Diagnostics));
+                NodeSetComparisonResult comparison =
+                    WotNodeSetConverter.ComparePreservedDocumentSet(source, imported.Value!);
+                Assert.That(comparison.AreEquivalent, Is.True, string.Join("; ", comparison.Differences));
+
+                // Public export assigns all header residue to partition zero. Enter the real assembly
+                // step with both verified documents so neither claim is lost before conflict checking.
+                const string method = "AssembleTypeModelDocuments";
+                var assemble = typeof(WotNodeSetConverter).GetMethod(method,
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+                    ?? throw new MissingMethodException(nameof(WotNodeSetConverter), method);
+                return (WotConversionResult<WotDocumentSet>)assemble.Invoke(null,
+                [
+                    imported.Value, authored, new WotNodeSetConverterOptions(),
+                    new List<WotDiagnostic>(), System.Threading.CancellationToken.None
+                ])!;
+            }
+
+            static WotDocumentSetEntry WithClaim(WotDocumentSetEntry entry, string id, string revision)
+            {
+                var root = System.Text.Json.Nodes.JsonNode.Parse(entry.Document.Utf8Json.Span)!.AsObject();
+                root["id"] = id;
+                root["version"] = new System.Text.Json.Nodes.JsonObject { ["model"] = revision };
+                return new WotDocumentSetEntry(entry.Href, WotDocument.Parse(WotTestData.Utf8(root.ToJsonString())));
+            }
+        }
+
         private static string? ReadVersion(WotDocument document)
         {
             return document.RootElement.GetProperty("version").GetProperty("model").GetString();

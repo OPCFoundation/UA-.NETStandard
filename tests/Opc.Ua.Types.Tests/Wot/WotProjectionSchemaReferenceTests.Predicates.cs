@@ -341,5 +341,227 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(view.Properties.ContainsKey("Value"), Is.EqualTo(explicitIdentity));
             Assert.That(view.Properties, Has.Count.EqualTo(explicitIdentity ? 1 : 0));
         }
+
+        /// <summary>
+        /// Matches expanded identities, not prefix spelling, superclass hints or a subset of the requested types.
+        /// </summary>
+        [TestCase("tag:Sensor", null)]
+        [TestCase("tag:Sensor", "tag:Calibrated")]
+        [TestCase("tag:Calibrated", "tag:Sensor")]
+        [TestCase("tag:Unknown", null)]
+        public async Task PropertyPredicatesSelectExactExpandedTypeSetsAsync(string first, string? second)
+        {
+            JsonObject plan = SelectionPlan();
+            plan["uav:projects"]![0]!["uav:select"] = new JsonArray(new JsonObject
+            {
+                ["uav:affordanceKind"] = "property",
+                ["@type"] = second is null ? JsonValue.Create(first) : new JsonArray(first, second)
+            });
+
+            WotConversionResult<WotDocument> result = await ResolveAsync(plan, SelectionSource()).ConfigureAwait(false);
+            using WotDocument? view = result.Value;
+
+            Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
+            string[] expected = first == "tag:Unknown" ? [] : second is null ? ["speed", "pressure"] : ["speed"];
+            Assert.That(view.Required().Properties.Keys, Is.EquivalentTo(expected));
+            Assert.That(view.Actions, Is.Empty);
+            Assert.That(view.Events, Is.Empty);
+            foreach (string key in expected)
+            {
+                Assert.That(view.Properties[key].GetProperty("uav:resolvedFrom").GetString(),
+                    Is.EqualTo(SourceHref + "#/properties/" + key));
+            }
+        }
+
+        /// <summary>
+        /// Establishes the full input map before restricting events by kind, type, or an alternative property filter.
+        /// </summary>
+        [TestCase("all")]
+        [TestCase("kind")]
+        [TestCase("type")]
+        [TestCase("typed")]
+        [TestCase("combined")]
+        public async Task EventAndCombinedPredicatesKeepOnlyMatchingMembersAsync(string selection)
+        {
+            JsonObject plan = SelectionPlan();
+            JsonNode manifest = plan["uav:projects"]![0]!;
+            if (selection == "all")
+            {
+                manifest["uav:selectAll"] = true;
+            }
+            else
+            {
+                var events = new JsonObject();
+                if (selection != "type")
+                {
+                    events["uav:affordanceKind"] = "event";
+                }
+                if (selection != "kind")
+                {
+                    events["@type"] = "uav:eventType";
+                }
+                var filters = new JsonArray(events);
+                if (selection == "combined")
+                {
+                    filters.Insert(0, new JsonObject
+                    {
+                        ["uav:affordanceKind"] = "property",
+                        ["@type"] = new JsonArray("tag:Sensor", "tag:Calibrated")
+                    });
+                }
+                manifest["uav:select"] = filters;
+            }
+
+            WotConversionResult<WotDocument> result = await ResolveAsync(plan, SelectionSource()).ConfigureAwait(false);
+            using WotDocument? view = result.Value;
+            Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
+            string[] properties = selection switch
+            {
+                "all" => ["speed", "pressure", "offset", "optical", "foreign"],
+                "combined" => ["speed"],
+                _ => []
+            };
+            string[] actions = selection == "all" ? ["reset"] : [];
+            string[] eventNames = selection is "all" or "kind" ? ["tick", "limit", "pulse"] : ["tick", "limit"];
+            Assert.That(view.Required().Properties.Keys, Is.EquivalentTo(properties));
+            Assert.That(view.Actions.Keys, Is.EquivalentTo(actions));
+            Assert.That(view.Events.Keys, Is.EquivalentTo(eventNames));
+            foreach (string name in properties)
+            {
+                Assert.That(view.Properties[name].GetProperty("uav:resolvedFrom").GetString(),
+                    Is.EqualTo(SourceHref + "#/properties/" + name));
+            }
+            foreach (string name in eventNames)
+            {
+                JsonElement member = view.Events[name];
+                Assert.That(member.GetProperty("uav:resolvedFrom").GetString(),
+                    Is.EqualTo(SourceHref + "#/events/" + name));
+                Assert.That(member.TryGetProperty("@type", out JsonElement marker), Is.EqualTo(name != "pulse"));
+                if (name != "pulse")
+                {
+                    Assert.That(marker.GetString(), Is.EqualTo("uav:eventType"));
+                }
+                Assert.That(member.TryGetProperty("uav:conditionTypeId", out _), Is.EqualTo(name == "limit"));
+            }
+            JsonElement alarm = view.Events["limit"];
+            Assert.That(alarm.GetProperty("uav:conditionType").GetString(), Is.EqualTo("ua:LimitAlarmType"));
+            Assert.That(alarm.GetProperty("uav:conditionTypeId").GetString(), Is.EqualTo("i=2955"));
+            JsonElement occurrence = alarm.GetProperty("data").GetProperty("properties").GetProperty("EventId");
+            Assert.That(occurrence.GetProperty("uav:dataTypeId").GetString(), Is.EqualTo("i=15"));
+            Assert.That(occurrence.GetProperty("uav:valueRank").GetInt32(), Is.EqualTo(ValueRanks.Scalar));
+
+            if (selection == "typed")
+            {
+                WotConversionResult<UANodeSet> native = WotNodeSetConverter.ToNodeSetResult(view);
+                Assert.That(native.Success, Is.True, string.Join("; ", native.Diagnostics));
+                var bases = native.Value.Required().Items.Required().OfType<UAObjectType>().ToDictionary(
+                    type => QualifiedName.Parse(type.BrowseName.Required()).Name!,
+                    type => type.References.Required()
+                        .Single(r => !r.IsForward && r.ReferenceType == "HasSubtype").Value);
+                Assert.That(bases["tick"], Is.EqualTo("i=2041"));
+                Assert.That(bases["limit"], Is.EqualTo("i=2955"));
+            }
+        }
+
+        /// <summary>
+        /// An extra predicate cannot be silently discarded even when the remaining filters would match.
+        /// </summary>
+        [Test]
+        public async Task UnknownPredicateRejectsTheEntirePlanBeforeAcquisitionAsync()
+        {
+            JsonObject plan = SelectionPlan();
+            plan["uav:projects"]![0]!["uav:select"] = new JsonArray(
+                new JsonObject { ["uav:affordanceKind"] = "event" },
+                new JsonObject { ["@type"] = "tag:Sensor", ["uav:includeSubtypes"] = true });
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(plan.ToJsonString()));
+            var documents = new Mock<IWotThingResolver>(MockBehavior.Strict);
+
+            WotConversionResult<WotDocument> result = await new WotProjectionResolver(documents.Object)
+                .ResolveAsync(document).ConfigureAwait(false);
+            using WotDocument? view = result.Value;
+
+            Assert.That(result.Success, Is.False);
+            Assert.That(view, Is.Null);
+            WotDiagnostic error = result.Diagnostics.Single();
+            Assert.That(error.Severity, Is.EqualTo(WotDiagnosticSeverity.Error));
+            Assert.That(error.Code, Is.EqualTo(WotDiagnosticCode.ProjectionSelectorInvalid));
+            Assert.That(error.Location?.Reference, Is.EqualTo("p"));
+            Assert.That(error.Message, Does.Contain("uav:includeSubtypes"));
+            documents.VerifyNoOtherCalls();
+        }
+
+        private static JsonObject SelectionPlan()
+        {
+            JsonObject plan = Plan();
+            plan.Remove("properties");
+            plan["@context"] = DefinitionTimeContexts(new JsonObject
+            {
+                ["tag"] = "https://vocabulary.test/instruments/",
+                ["ua"] = "http://opcfoundation.org/UA/",
+                ["uav"] = "http://opcfoundation.org/UA/WoT-Binding/"
+            });
+            return plan;
+        }
+
+        private static JsonObject SelectionSource()
+        {
+            JsonObject source = Source();
+            source["@context"] = DefinitionTimeContexts(new JsonObject
+            {
+                ["tag"] = "https://vocabulary.test/unrelated/",
+                ["model"] = "https://vocabulary.test/instruments/",
+                ["rdfs"] = "http://www.w3.org/2000/01/rdf-schema#",
+                ["ua"] = "http://opcfoundation.org/UA/",
+                ["uav"] = "http://opcfoundation.org/UA/WoT-Binding/"
+            });
+            source["properties"] = new JsonObject
+            {
+                ["speed"] = new JsonObject
+                {
+                    ["@type"] = new JsonArray("model:Sensor", "model:Calibrated"), ["forms"] = Forms("speed")
+                },
+                ["pressure"] = new JsonObject { ["@type"] = "model:Sensor", ["forms"] = Forms("pressure") },
+                ["offset"] = new JsonObject { ["@type"] = "model:Calibrated", ["forms"] = Forms("offset") },
+                ["optical"] = new JsonObject
+                {
+                    ["@type"] = "model:OpticalSensor",
+                    ["rdfs:subClassOf"] = "model:Sensor",
+                    ["forms"] = Forms("optical")
+                },
+                ["foreign"] = new JsonObject { ["@type"] = "tag:Sensor", ["forms"] = Forms("foreign") }
+            };
+            source["actions"] = new JsonObject
+            {
+                ["reset"] = new JsonObject
+                {
+                    ["@type"] = new JsonArray("model:Sensor", "model:Calibrated"), ["forms"] = Forms("reset")
+                }
+            };
+            source["events"] = new JsonObject
+            {
+                ["tick"] = new JsonObject { ["@type"] = "uav:eventType", ["forms"] = Forms("tick") },
+                ["limit"] = new JsonObject
+                {
+                    ["@type"] = "uav:eventType",
+                    ["uav:conditionType"] = "ua:LimitAlarmType",
+                    ["uav:conditionTypeId"] = "i=2955",
+                    ["forms"] = Forms("limit"),
+                    ["data"] = new JsonObject
+                    {
+                        ["type"] = "object",
+                        ["properties"] = new JsonObject
+                        {
+                            ["EventId"] = new JsonObject
+                            {
+                                ["type"] = "string", ["contentEncoding"] = "base64",
+                                ["uav:dataTypeId"] = "i=15", ["uav:valueRank"] = -1
+                            }
+                        }
+                    }
+                },
+                ["pulse"] = new JsonObject { ["forms"] = Forms("pulse") }
+            };
+            return source;
+        }
     }
 }
