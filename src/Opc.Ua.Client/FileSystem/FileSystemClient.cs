@@ -1003,14 +1003,6 @@ namespace Opc.Ua.Client.FileSystem
             };
         }
 
-        private ValueTask<(ResponseHeader, ByteString, ArrayOf<ReferenceDescription>)> AdvancePageAsync(
-            ref ByteString continuation, CancellationToken ct)
-        {
-            ByteString current = continuation;
-            continuation = default;
-            return Session.AdvanceBrowseAsync(current, m_logger, ct);
-        }
-
         private async ValueTask<UaFileInfo> GetOrCreateFileAsync(string path, CancellationToken ct)
         {
             UaFileSystemInfo? existing = await GetInfoAsync(path, ct).ConfigureAwait(false);
@@ -1405,6 +1397,14 @@ namespace Opc.Ua.Client.FileSystem
             }
             combined[^1] = name;
             return combined;
+        }
+
+        private ValueTask<(ResponseHeader, ByteString, ArrayOf<ReferenceDescription>)> AdvancePageAsync(
+            ref ByteString continuation, CancellationToken ct)
+        {
+            ByteString current = continuation;
+            continuation = default;
+            return Session.AdvanceBrowseAsync(current, m_logger, ct);
         }
 
         private async ValueTask<(NodeId Id, QualifiedName Name)> CreateChildAsync(

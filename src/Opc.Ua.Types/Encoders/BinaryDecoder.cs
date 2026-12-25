@@ -3268,204 +3268,6 @@ namespace Opc.Ua
             ReadRawBytes(bytes, functionName);
         }
 
-        private ExtensionObject ReadExtensionObject(string? fieldName, bool inVariant, bool typed = false)
-        {
-            // read type id.
-            NodeId typeId = ReadNodeId(null);
-
-            // convert to absolute node id.
-            var extension = new ExtensionObject(
-                NodeId.ToExpandedNodeId(typeId, Context.NamespaceUris));
-
-            if (!typeId.IsNull && extension.TypeId.IsNull)
-            {
-                Logger.CannotDeserializeExtensionObject(typeId);
-            }
-
-            // read encoding.
-            byte encoding = SafeReadByte();
-
-            // nothing more to do for empty bodies.
-            if (encoding == (byte)ExtensionObjectEncoding.None)
-            {
-                return extension;
-            }
-
-            if (encoding is
-                not ((byte)ExtensionObjectEncoding.Binary) and
-                not ((byte)ExtensionObjectEncoding.Xml))
-            {
-                throw ServiceResultException.Create(
-                    StatusCodes.BadDecodingError,
-                    "Invalid encoding byte (0x{0:X2}) for ExtensionObject.",
-                    encoding);
-            }
-
-            if (ExtensionObjectCaptureBase.TrySelectPolicy(
-                this, extension.TypeId, fieldName, inVariant, typed, out IExtensionObjectCapturePolicy? policy))
-            {
-                CheckNestingLevel(m_nestingLevel);
-                if (encoding == (byte)ExtensionObjectEncoding.Binary)
-                {
-                    ByteString bytes = ReadByteString(Context.MaxByteStringLength);
-                    if (bytes.IsNull)
-                    {
-                        throw new ServiceResultException(
-                            StatusCodes.BadDecodingError,
-                            "Cannot retain a binary ExtensionObject without a known length.");
-                    }
-                    return ExtensionObject.FromCapture(new ExtensionObjectCapture(
-                        extension.TypeId, bytes, policy,
-                        new(this, m_nestingLevel, m_namespaceMappings, m_serverMappings), ShareEncodeableCount()));
-                }
-
-                XmlElement xml = ReadXmlElement(null);
-                if (xml.IsEmpty)
-                {
-                    throw new ServiceResultException(StatusCodes.BadDecodingError, "Missing XML body.");
-                }
-                return ExtensionObject.FromCapture(new XmlDecoder.ExtensionObjectCapture(
-                    extension.TypeId, xml, policy, new(this, m_nestingLevel, m_namespaceMappings, m_serverMappings)));
-            }
-
-            // check for known type.
-            if (!Context.Factory.TryGetEncodeableType(
-                extension.TypeId,
-                out IEncodeableType? activator))
-            {
-                Logger.ActivatorNotFound();
-                // Continue without registered type by reading the binary blob for later.
-            }
-
-            // check for XML bodies.
-            if (encoding == (byte)ExtensionObjectEncoding.Xml)
-            {
-                extension = new ExtensionObject(
-                    extension.TypeId,
-                    ReadXmlElement(null));
-
-                // attempt to decode a known type.
-                if (activator != null && !extension.IsNull)
-                {
-                    XmlElement element = extension.TryGetAsXml(out XmlElement xe) ? xe : default;
-                    using var xmlDecoder = new XmlDecoder(element, Context);
-                    xmlDecoder.InheritDecodingState(
-                        m_namespaceMappings,
-                        m_serverMappings,
-                        m_nestingLevel);
-                    try
-                    {
-                        // A body that does not parse as an element is malformed input.
-                        System.Xml.XmlElement xmlElement = element.AsXmlElement() ??
-                            throw ServiceResultException.Create(
-                                StatusCodes.BadDecodingError,
-                                "The XML body of ExtensionObject {0} is not an XML element.",
-                                extension.TypeId);
-                        xmlDecoder.PushNamespace(xmlElement.NamespaceURI);
-                        IEncodeable body = xmlDecoder.ReadEncodeable<IEncodeable>(
-                            xmlElement.LocalName,
-                            extension.TypeId);
-                        xmlDecoder.PopNamespace();
-
-                        // update body, preserve the wire encoding TypeId.
-                        extension = new ExtensionObject(extension.TypeId, body);
-
-                        xmlDecoder.Close();
-                    }
-                    catch (Exception e) when (
-                        e is not ServiceResultException sre ||
-                        sre.StatusCode != StatusCodes.BadEncodingLimitsExceeded)
-                    {
-                        // An encoding limit breach must not be downgraded into a
-                        // successful decode that keeps the over limit raw body.
-                        // Otherwise the policy of a binary body applies: a known
-                        // type in ns=0 must decode, other types are kept raw only
-                        // up to MaxDecoderRecoveries times and logged once, so a
-                        // message cannot flood the log with its own content.
-                        if (typeId.NamespaceIndex == 0 ||
-                            !ShareEncodeableCount().TryReserve(Context.MaxDecoderRecoveries))
-                        {
-                            if (e is ServiceResultException)
-                            {
-                                throw;
-                            }
-                            throw ServiceResultException.Create(
-                                StatusCodes.BadDecodingError,
-                                e,
-                                "Failed to decode encodeable type '{0}' encoded as Xml, NodeId='{1}'.",
-                                activator.XmlName,
-                                extension.TypeId);
-                        }
-
-                        if (m_recoveries!.TryLogFailure())
-                        {
-                            Logger.CouldNotDecodeKnownTypeXml(activator.XmlName, e.Message);
-                        }
-                    }
-                }
-
-                return extension;
-            }
-
-            // Get the length.
-            // Allow a length of -1 to support legacy devices that don't fill the length correctly
-            int length = SafeReadInt32();
-
-            // A notification body is only needed when it is dispatched: keep the bytes
-            // flat until then, so that messages waiting for dispatch cost the GC nothing.
-            // A forward-only stream cannot tell that the length is available up front.
-            if (activator != null &&
-                length > 0 &&
-                DeferredExtensionObjectBody.IsDeferred(Context, typeId) &&
-                m_namespaceMappings == null &&
-                m_serverMappings == null &&
-                (m_hasBuffer || BaseStream.CanSeek))
-            {
-                return ReadDeferredExtensionObject(extension.TypeId, activator, length);
-            }
-            if (!m_hasBuffer && !BaseStream.CanSeek)
-            {
-                if (length < 0)
-                {
-                    throw ServiceResultException.Create(
-                        StatusCodes.BadDecodingError,
-                        "An ExtensionObject on a forward-only stream must have a known body length.");
-                }
-                if (activator == null && Context.MaxByteStringLength > 0 && Context.MaxByteStringLength < length)
-                {
-                    throw ServiceResultException.Create(
-                        StatusCodes.BadEncodingLimitsExceeded,
-                        "MaxByteStringLength exceeded in ExtensionObject: {0} < {1}",
-                        Context.MaxByteStringLength,
-                        length);
-                }
-                if (activator != null && Context.MaxMessageSize > 0 && Context.MaxMessageSize < length)
-                {
-                    throw ServiceResultException.Create(
-                        StatusCodes.BadEncodingLimitsExceeded,
-                        "MaxMessageSize exceeded in ExtensionObject replay: {0} < {1}",
-                        Context.MaxMessageSize,
-                        length);
-                }
-
-                // Only this length-delimited body needs replay for recovery.
-                // Keep the enclosing stream forward-only and grow the body
-                // buffer with bytes actually read. Known structures retain
-                // field limits; opaque and recovered bodies retain the ByteString limit.
-                byte[] body = SafeReadStreamBytes(length, nameof(ReadExtensionObject));
-                using var bodyDecoder = new BinaryDecoder(body, Context);
-                bodyDecoder.InheritDecodingState(
-                    m_namespaceMappings,
-                    m_serverMappings,
-                    m_nestingLevel,
-                    body.Length,
-                    ShareEncodeableCount());
-                return bodyDecoder.ReadBinaryExtensionObject(typeId, extension, activator, length);
-            }
-
-            return ReadBinaryExtensionObject(typeId, extension, activator, length);
-        }
-
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private int SafeReadBufferBytes(Span<byte> bytes, string? functionName)
         {
@@ -4147,6 +3949,204 @@ namespace Opc.Ua
             int maxMessageSize = context.MaxMessageSize;
             long limit = maxMessageSize > 0 ? maxMessageSize : DefaultEncodingLimits.MaxMessageSize;
             return (int)Math.Min(Math.Max(limit, inputLength) + kEncodeableAllowance, int.MaxValue);
+        }
+
+        private ExtensionObject ReadExtensionObject(string? fieldName, bool inVariant, bool typed = false)
+        {
+            // read type id.
+            NodeId typeId = ReadNodeId(null);
+
+            // convert to absolute node id.
+            var extension = new ExtensionObject(
+                NodeId.ToExpandedNodeId(typeId, Context.NamespaceUris));
+
+            if (!typeId.IsNull && extension.TypeId.IsNull)
+            {
+                Logger.CannotDeserializeExtensionObject(typeId);
+            }
+
+            // read encoding.
+            byte encoding = SafeReadByte();
+
+            // nothing more to do for empty bodies.
+            if (encoding == (byte)ExtensionObjectEncoding.None)
+            {
+                return extension;
+            }
+
+            if (encoding is
+                not ((byte)ExtensionObjectEncoding.Binary) and
+                not ((byte)ExtensionObjectEncoding.Xml))
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadDecodingError,
+                    "Invalid encoding byte (0x{0:X2}) for ExtensionObject.",
+                    encoding);
+            }
+
+            if (ExtensionObjectCaptureBase.TrySelectPolicy(
+                this, extension.TypeId, fieldName, inVariant, typed, out IExtensionObjectCapturePolicy? policy))
+            {
+                CheckNestingLevel(m_nestingLevel);
+                if (encoding == (byte)ExtensionObjectEncoding.Binary)
+                {
+                    ByteString bytes = ReadByteString(Context.MaxByteStringLength);
+                    if (bytes.IsNull)
+                    {
+                        throw new ServiceResultException(
+                            StatusCodes.BadDecodingError,
+                            "Cannot retain a binary ExtensionObject without a known length.");
+                    }
+                    return ExtensionObject.FromCapture(new ExtensionObjectCapture(
+                        extension.TypeId, bytes, policy,
+                        new(this, m_nestingLevel, m_namespaceMappings, m_serverMappings), ShareEncodeableCount()));
+                }
+
+                XmlElement xml = ReadXmlElement(null);
+                if (xml.IsEmpty)
+                {
+                    throw new ServiceResultException(StatusCodes.BadDecodingError, "Missing XML body.");
+                }
+                return ExtensionObject.FromCapture(new XmlDecoder.ExtensionObjectCapture(
+                    extension.TypeId, xml, policy, new(this, m_nestingLevel, m_namespaceMappings, m_serverMappings)));
+            }
+
+            // check for known type.
+            if (!Context.Factory.TryGetEncodeableType(
+                extension.TypeId,
+                out IEncodeableType? activator))
+            {
+                Logger.ActivatorNotFound();
+                // Continue without registered type by reading the binary blob for later.
+            }
+
+            // check for XML bodies.
+            if (encoding == (byte)ExtensionObjectEncoding.Xml)
+            {
+                extension = new ExtensionObject(
+                    extension.TypeId,
+                    ReadXmlElement(null));
+
+                // attempt to decode a known type.
+                if (activator != null && !extension.IsNull)
+                {
+                    XmlElement element = extension.TryGetAsXml(out XmlElement xe) ? xe : default;
+                    using var xmlDecoder = new XmlDecoder(element, Context);
+                    xmlDecoder.InheritDecodingState(
+                        m_namespaceMappings,
+                        m_serverMappings,
+                        m_nestingLevel);
+                    try
+                    {
+                        // A body that does not parse as an element is malformed input.
+                        System.Xml.XmlElement xmlElement = element.AsXmlElement() ??
+                            throw ServiceResultException.Create(
+                                StatusCodes.BadDecodingError,
+                                "The XML body of ExtensionObject {0} is not an XML element.",
+                                extension.TypeId);
+                        xmlDecoder.PushNamespace(xmlElement.NamespaceURI);
+                        IEncodeable body = xmlDecoder.ReadEncodeable<IEncodeable>(
+                            xmlElement.LocalName,
+                            extension.TypeId);
+                        xmlDecoder.PopNamespace();
+
+                        // update body, preserve the wire encoding TypeId.
+                        extension = new ExtensionObject(extension.TypeId, body);
+
+                        xmlDecoder.Close();
+                    }
+                    catch (Exception e) when (
+                        e is not ServiceResultException sre ||
+                        sre.StatusCode != StatusCodes.BadEncodingLimitsExceeded)
+                    {
+                        // An encoding limit breach must not be downgraded into a
+                        // successful decode that keeps the over limit raw body.
+                        // Otherwise the policy of a binary body applies: a known
+                        // type in ns=0 must decode, other types are kept raw only
+                        // up to MaxDecoderRecoveries times and logged once, so a
+                        // message cannot flood the log with its own content.
+                        if (typeId.NamespaceIndex == 0 ||
+                            !ShareEncodeableCount().TryReserve(Context.MaxDecoderRecoveries))
+                        {
+                            if (e is ServiceResultException)
+                            {
+                                throw;
+                            }
+                            throw ServiceResultException.Create(
+                                StatusCodes.BadDecodingError,
+                                e,
+                                "Failed to decode encodeable type '{0}' encoded as Xml, NodeId='{1}'.",
+                                activator.XmlName,
+                                extension.TypeId);
+                        }
+
+                        if (m_recoveries!.TryLogFailure())
+                        {
+                            Logger.CouldNotDecodeKnownTypeXml(activator.XmlName, e.Message);
+                        }
+                    }
+                }
+
+                return extension;
+            }
+
+            // Get the length.
+            // Allow a length of -1 to support legacy devices that don't fill the length correctly
+            int length = SafeReadInt32();
+
+            // A notification body is only needed when it is dispatched: keep the bytes
+            // flat until then, so that messages waiting for dispatch cost the GC nothing.
+            // A forward-only stream cannot tell that the length is available up front.
+            if (activator != null &&
+                length > 0 &&
+                DeferredExtensionObjectBody.IsDeferred(Context, typeId) &&
+                m_namespaceMappings == null &&
+                m_serverMappings == null &&
+                (m_hasBuffer || BaseStream.CanSeek))
+            {
+                return ReadDeferredExtensionObject(extension.TypeId, activator, length);
+            }
+            if (!m_hasBuffer && !BaseStream.CanSeek)
+            {
+                if (length < 0)
+                {
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadDecodingError,
+                        "An ExtensionObject on a forward-only stream must have a known body length.");
+                }
+                if (activator == null && Context.MaxByteStringLength > 0 && Context.MaxByteStringLength < length)
+                {
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadEncodingLimitsExceeded,
+                        "MaxByteStringLength exceeded in ExtensionObject: {0} < {1}",
+                        Context.MaxByteStringLength,
+                        length);
+                }
+                if (activator != null && Context.MaxMessageSize > 0 && Context.MaxMessageSize < length)
+                {
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadEncodingLimitsExceeded,
+                        "MaxMessageSize exceeded in ExtensionObject replay: {0} < {1}",
+                        Context.MaxMessageSize,
+                        length);
+                }
+
+                // Only this length-delimited body needs replay for recovery.
+                // Keep the enclosing stream forward-only and grow the body
+                // buffer with bytes actually read. Known structures retain
+                // field limits; opaque and recovered bodies retain the ByteString limit.
+                byte[] body = SafeReadStreamBytes(length, nameof(ReadExtensionObject));
+                using var bodyDecoder = new BinaryDecoder(body, Context);
+                bodyDecoder.InheritDecodingState(
+                    m_namespaceMappings,
+                    m_serverMappings,
+                    m_nestingLevel,
+                    body.Length,
+                    ShareEncodeableCount());
+                return bodyDecoder.ReadBinaryExtensionObject(typeId, extension, activator, length);
+            }
+
+            return ReadBinaryExtensionObject(typeId, extension, activator, length);
         }
 
         /// <summary>

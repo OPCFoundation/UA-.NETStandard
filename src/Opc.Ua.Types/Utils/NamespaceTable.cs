@@ -88,11 +88,6 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Changes when an existing index is removed or assigned to a different URI, not on append.
-        /// </summary>
-        internal long MappingEpoch => Volatile.Read(ref m_storage.MappingEpoch);
-
-        /// <summary>
         /// Updates the table of namespace uris.
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="strings"/> is <c>null</c>.</exception>
@@ -287,6 +282,11 @@ namespace Opc.Ua
                 }
             }
         }
+
+        /// <summary>
+        /// Changes when an existing index is removed or assigned to a different URI, not on append.
+        /// </summary>
+        internal long MappingEpoch => Volatile.Read(ref m_storage.MappingEpoch);
 
         /// <summary>
         /// Creates a mapping between the URIs in a source table and the indexes in the current table.

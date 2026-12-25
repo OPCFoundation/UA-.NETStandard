@@ -1610,15 +1610,10 @@ namespace Opc.Ua.Client.Subscriptions
                     options.Priority,
                     options.MaxNotificationsPerPublish))
             {
-                (response, ComplexTypeDeliveryException? error) = await SubscriptionServiceDelivery.ReceiveAsync(
-                    () => m_context.SubscriptionServiceSet.ModifySubscriptionAsync(null, Id,
-                        options.PublishingInterval.TotalMilliseconds, revisedLifetimeCount,
-                        revisedMaxKeepAliveCount, options.MaxNotificationsPerPublish, options.Priority,
-                        ct)).ConfigureAwait(false);
-                if (error != null)
-                {
-                    ReportServiceDeliveryFailure(error);
-                }
+                response = await ReceiveAndReportAsync(() => m_context.SubscriptionServiceSet.ModifySubscriptionAsync(
+                    null, Id, options.PublishingInterval.TotalMilliseconds, revisedLifetimeCount,
+                    revisedMaxKeepAliveCount, options.MaxNotificationsPerPublish, options.Priority,
+                    ct)).ConfigureAwait(false);
 
                 RememberRequestedSettings(
                     options.PublishingInterval,
@@ -1656,14 +1651,9 @@ namespace Opc.Ua.Client.Subscriptions
             {
                 // modify the subscription.
                 ArrayOf<uint> subscriptionIds = new uint[] { Id };
-                (SetPublishingModeResponse response, ComplexTypeDeliveryException? error) =
-                    await SubscriptionServiceDelivery.ReceiveAsync(() =>
-                        m_context.SubscriptionServiceSet.SetPublishingModeAsync(
-                            null, options.PublishingEnabled, subscriptionIds, ct)).ConfigureAwait(false);
-                if (error != null)
-                {
-                    ReportServiceDeliveryFailure(error);
-                }
+                SetPublishingModeResponse response = await ReceiveAndReportAsync(() =>
+                    m_context.SubscriptionServiceSet.SetPublishingModeAsync(
+                        null, options.PublishingEnabled, subscriptionIds, ct)).ConfigureAwait(false);
 
                 // validate response.
                 ClientBase.ValidateResponse(response.Results, subscriptionIds);

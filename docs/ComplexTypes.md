@@ -595,7 +595,7 @@ fails rather than silently discarding a possible default instance. Eager decodin
 |---|---:|---|
 | `ResolutionTimeout` | 10 seconds | Deadline for discovery and nested conversion of a unit. |
 | `MaxPendingTypes` | 1,024 | Pending keys. Demand can displace speculative work. |
-| `MaxTypesPerLoad` | 256 | Counts warm dependencies and cold ancestors together. Also caps legacy dictionary entries. |
+| `MaxTypesPerLoad` | 256 | Counts dependencies and custom ancestors together. Also caps legacy dictionary entries. |
 | `MaxBodiesPerDelivery` | 65,536 | Maximum opaque bodies across all rounds of one conversion. |
 | `TypeIdleTimeout` | 5 minutes | Sliding expiry for roots not used again. |
 | `MaxCachedTypes` | `null` | Optional capacity. Set it to bound retained registrations independently of time. |

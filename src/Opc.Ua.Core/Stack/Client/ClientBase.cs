@@ -171,12 +171,6 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public int DefaultTimeoutHint { get; set; }
 
-        /// <summary>
-        /// Per-client dispatch, defaulting to a direct send on the current transport.
-        /// </summary>
-        internal Func<ITransportChannel, IServiceRequest, CancellationToken, ValueTask<IServiceResponse>>
-            ServiceDispatch { get; set; } = static (channel, request, ct) => channel.SendRequestAsync(request, ct);
-
         /// <inheritdoc/>
         /// <param name="ct">The cancellation token supplied by the caller.</param>
         public virtual async Task<StatusCode> CloseAsync(CancellationToken ct = default)
@@ -338,6 +332,12 @@ namespace Opc.Ua
                 }
             }
         }
+
+        /// <summary>
+        /// Per-client dispatch, defaulting to a direct send on the current transport.
+        /// </summary>
+        internal Func<ITransportChannel, IServiceRequest, CancellationToken, ValueTask<IServiceResponse>>
+            ServiceDispatch { get; set; } = static (channel, request, ct) => channel.SendRequestAsync(request, ct);
 
         /// <summary>
         /// Updates the header of a service request.

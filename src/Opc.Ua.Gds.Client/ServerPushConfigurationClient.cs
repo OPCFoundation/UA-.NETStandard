@@ -1442,13 +1442,6 @@ namespace Opc.Ua.Gds.Client
             return oldUser;
         }
 
-        private static CallMethodResult? GetConfigurationMethodResult(CallResponse response)
-        {
-            return response.ResponseHeader != null && StatusCode.IsGood(response.ResponseHeader.ServiceResult) &&
-                response.Results.Count == 1 && response.DiagnosticInfos.Count <= 1
-                ? response.Results[0] : null;
-        }
-
         /// <summary>
         /// Returns whether any per-target update result is not Good.
         /// </summary>
@@ -1808,6 +1801,13 @@ namespace Opc.Ua.Gds.Client
             {
                 m_lock.Release();
             }
+        }
+
+        private static CallMethodResult? GetConfigurationMethodResult(CallResponse response)
+        {
+            return response.ResponseHeader != null && StatusCode.IsGood(response.ResponseHeader.ServiceResult) &&
+                response.Results.Count == 1 && response.DiagnosticInfos.Count <= 1
+                ? response.Results[0] : null;
         }
 
         /// <summary>

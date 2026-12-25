@@ -1290,9 +1290,9 @@ namespace Opc.Ua
                 {
                     return superType;
                 }
-                if (chargeDiscovery != null && GetKnownFieldType(superType) == null)
+                if (chargeDiscovery != null && (superType.NamespaceIndex != 0 || GetKnownFieldType(superType) == null))
                 {
-                    // Classifying a cold ancestor costs discovery work even when its fields are not needed.
+                    // A registered custom codec does not supply the server's HasSubtype edge.
                     chargeDiscovery(superType);
                 }
             }

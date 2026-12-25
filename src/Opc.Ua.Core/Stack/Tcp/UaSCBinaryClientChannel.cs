@@ -408,111 +408,6 @@ namespace Opc.Ua.Bindings
         }
 
         /// <summary>
-        /// Binds the response decoder to this use of the wire request id.
-        /// </summary>
-#if NET6_0_OR_GREATER
-        [System.Runtime.CompilerServices.AsyncMethodBuilder(
-            typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
-#endif
-        internal async ValueTask<IServiceResponse> SendRequestAsync(
-            IServiceRequest request,
-            int timeout,
-            IResponseContextFactory? responseContextFactory,
-            CancellationToken ct)
-        {
-            if (request == null)
-            {
-                throw new ArgumentNullException(nameof(request));
-            }
-
-            if (timeout <= 0)
-            {
-                throw new ArgumentException("Timeout must be greater than zero.", nameof(timeout));
-            }
-
-            using Activity? activity = CachedActivitySource.StartRequestActivity(request);
-            WriteOperation? operation = null;
-            bool startWriter = false;
-
-            // a request that waits for the gate (another request or a response is being
-            // processed) must not block its thread: a blocking wait spins first, and with
-            // many concurrent requests on one channel the spinning took a fifth of the CPU.
-            try
-            {
-                using (await Gate.EnterAsync(ct).ConfigureAwait(false))
-                {
-                    responseContextFactory?.ValidateDispatch();
-                    // Queue the operation while connecting and it will be played once connected.
-                    if (State == TcpChannelState.Connecting)
-                    {
-                        operation = BeginOperationCore(
-                            timeout, null, null, pooled: false, responseContextFactory).Operation;
-                        QueueConnectOperation(operation, timeout, request);
-                    }
-                    else
-                    {
-                        if (State != TcpChannelState.Open)
-                        {
-                            throw new ServiceResultException(StatusCodes.BadConnectionClosed);
-                        }
-
-                        m_logger.UaSCClientLog5(ChannelId);
-
-                        if (m_reconnecting)
-                        {
-                            throw ServiceResultException.Create(
-                                StatusCodes.BadRequestInterrupted,
-                                "Attempting to reconnect to the server.");
-                        }
-
-                        // send request: the operation is reused once the response was
-                        // read here and the write reported its completion.
-                        operation = BeginPooledOperation(timeout, responseContextFactory).Operation;
-                        startWriter = SendRequest(operation, request);
-                    }
-                }
-            }
-            finally
-            {
-                // the writer sends on this thread once the gate is released: a queued
-                // writer would wake a pool worker that finds no work (see StartWriterInline)
-                if (startWriter)
-                {
-                    StartWriterInline();
-                }
-            }
-            IEncodeable? body;
-            try
-            {
-                try
-                {
-                    await operation.WaitForCompletionAsync(ct).ConfigureAwait(false);
-                }
-                finally
-                {
-                    OperationCompleted(operation);
-                }
-                body = operation.MessageBody;
-
-                // the operation is often promoted while it waits (a Publish waits for the
-                // publishing interval); a dead old operation that still referenced the
-                // response would keep it alive through every collection until a full one.
-                operation.MessageBody = null;
-            }
-            finally
-            {
-                ReleaseOperation(operation, WriteOperation.kWaitHold);
-            }
-            if (body is not IServiceResponse response)
-            {
-                throw ServiceResultException.Create(
-                    StatusCodes.BadUnknownResponse,
-                    "Server did not return a valid Service Response.");
-            }
-            return response;
-        }
-
-        /// <summary>
         /// Sends a Hello message.
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
@@ -2280,6 +2175,111 @@ namespace Opc.Ua.Bindings
             // handle the fatal error.
             ForceReconnectCore(error);
             return false;
+        }
+
+        /// <summary>
+        /// Binds the response decoder to this use of the wire request id.
+        /// </summary>
+#if NET6_0_OR_GREATER
+        [System.Runtime.CompilerServices.AsyncMethodBuilder(
+            typeof(System.Runtime.CompilerServices.PoolingAsyncValueTaskMethodBuilder<>))]
+#endif
+        internal async ValueTask<IServiceResponse> SendRequestAsync(
+            IServiceRequest request,
+            int timeout,
+            IResponseContextFactory? responseContextFactory,
+            CancellationToken ct)
+        {
+            if (request == null)
+            {
+                throw new ArgumentNullException(nameof(request));
+            }
+
+            if (timeout <= 0)
+            {
+                throw new ArgumentException("Timeout must be greater than zero.", nameof(timeout));
+            }
+
+            using Activity? activity = CachedActivitySource.StartRequestActivity(request);
+            WriteOperation? operation = null;
+            bool startWriter = false;
+
+            // a request that waits for the gate (another request or a response is being
+            // processed) must not block its thread: a blocking wait spins first, and with
+            // many concurrent requests on one channel the spinning took a fifth of the CPU.
+            try
+            {
+                using (await Gate.EnterAsync(ct).ConfigureAwait(false))
+                {
+                    responseContextFactory?.ValidateDispatch();
+                    // Queue the operation while connecting and it will be played once connected.
+                    if (State == TcpChannelState.Connecting)
+                    {
+                        operation = BeginOperationCore(
+                            timeout, null, null, pooled: false, responseContextFactory).Operation;
+                        QueueConnectOperation(operation, timeout, request);
+                    }
+                    else
+                    {
+                        if (State != TcpChannelState.Open)
+                        {
+                            throw new ServiceResultException(StatusCodes.BadConnectionClosed);
+                        }
+
+                        m_logger.UaSCClientLog5(ChannelId);
+
+                        if (m_reconnecting)
+                        {
+                            throw ServiceResultException.Create(
+                                StatusCodes.BadRequestInterrupted,
+                                "Attempting to reconnect to the server.");
+                        }
+
+                        // send request: the operation is reused once the response was
+                        // read here and the write reported its completion.
+                        operation = BeginPooledOperation(timeout, responseContextFactory).Operation;
+                        startWriter = SendRequest(operation, request);
+                    }
+                }
+            }
+            finally
+            {
+                // the writer sends on this thread once the gate is released: a queued
+                // writer would wake a pool worker that finds no work (see StartWriterInline)
+                if (startWriter)
+                {
+                    StartWriterInline();
+                }
+            }
+            IEncodeable? body;
+            try
+            {
+                try
+                {
+                    await operation.WaitForCompletionAsync(ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    OperationCompleted(operation);
+                }
+                body = operation.MessageBody;
+
+                // the operation is often promoted while it waits (a Publish waits for the
+                // publishing interval); a dead old operation that still referenced the
+                // response would keep it alive through every collection until a full one.
+                operation.MessageBody = null;
+            }
+            finally
+            {
+                ReleaseOperation(operation, WriteOperation.kWaitHold);
+            }
+            if (body is not IServiceResponse response)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadUnknownResponse,
+                    "Server did not return a valid Service Response.");
+            }
+            return response;
         }
 
         /// <summary>

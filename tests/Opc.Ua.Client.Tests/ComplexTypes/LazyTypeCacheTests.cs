@@ -161,14 +161,20 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         }
 
         /// <summary>
-        /// The limit covers the union of cold ancestors and cached field registrations.
+        /// The limit covers custom ancestors and cached field registrations, even with a warm ancestor codec.
         /// </summary>
-        [TestCase(2, false)]
-        [TestCase(3, true)]
-        public async Task WarmFieldAndColdAncestorShareOneBudgetAsync(int limit, bool fits)
+        [TestCase(2, false, false)]
+        [TestCase(2, true, false)]
+        [TestCase(3, false, true)]
+        [TestCase(3, true, true)]
+        public async Task WarmFieldAndAncestorShareOneBudgetAsync(int limit, bool warmAncestor, bool fits)
         {
             await using var model = new Model(s_options with { MaxTypesPerLoad = limit }) { DerivedRoot = true };
             await model.LoadAsync(3).ConfigureAwait(false);
+            if (warmAncestor)
+            {
+                await model.LoadAsync(7).ConfigureAwait(false);
+            }
             if (fits)
             {
                 await model.LoadAsync(1).ConfigureAwait(false);

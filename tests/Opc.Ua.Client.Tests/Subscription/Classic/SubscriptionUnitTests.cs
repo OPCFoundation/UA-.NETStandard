@@ -261,12 +261,14 @@ namespace Opc.Ua.Client.Tests
         /// A transfer reserves the server copy while the old decoder is in flight. Only the new session
         /// may recover it, and its replacement must reach the callback before the next original.
         /// </summary>
-        [TestCase(false, false)]
-        [TestCase(true, false)]
-        [TestCase(false, true)]
-        [TestCase(true, true)]
+        [TestCase(false, false, false)]
+        [TestCase(true, false, false)]
+        [TestCase(false, true, false)]
+        [TestCase(true, true, false)]
+        [TestCase(true, false, true)]
         [CancelAfter(10_000)]
-        public async Task ClassicTransferKeepsInFlightDeliverySlotAsync(bool retire, bool gap, CancellationToken ct)
+        public async Task ClassicTransferKeepsInFlightDeliverySlotAsync(
+            bool retire, bool gap, bool transferAgain, CancellationToken ct)
         {
             uint successor = gap ? 3u : 2u;
             ArrayOf<uint> available = gap ? [1, 2, 3] : [1, 2];
@@ -290,9 +292,25 @@ namespace Opc.Ua.Client.Tests
             };
             await subscription.CreateAsync(ct).ConfigureAwait(false);
             Mock.Get(source).Setup(s => s.RemoveTransferredSubscription(subscription)).Returns(true);
-            ISession target = BuildSessionMock(setup: mock =>
+            ISession target = CreateTarget();
+            ISession last = transferAgain ? CreateTarget() : target;
+            var republishing = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var timeout = new TaskCompletionSource<RepublishResponse>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            if (transferAgain)
+            {
+                Mock.Get(target).Setup(s => s.RepublishAsync(null, subscription.Id, 1, It.IsAny<CancellationToken>()))
+                    .Returns(() =>
+                    {
+                        republishing.TrySetResult(true);
+                        return new ValueTask<RepublishResponse>(timeout.Task);
+                    });
+            }
+
+            ISession CreateTarget() => BuildSessionMock(setup: mock =>
             {
                 mock.SetupGet(s => s.Subscriptions).Returns([]);
+                mock.Setup(s => s.RemoveTransferredSubscription(subscription)).Returns(true);
                 mock.Setup(s => s.AddSubscription(subscription)).Callback(() => subscription.Session = mock.Object)
                     .Returns(true);
                 mock.Setup(s => s.RepublishAsync(null, subscription.Id, 1, It.IsAny<CancellationToken>()))
@@ -338,8 +356,26 @@ namespace Opc.Ua.Client.Tests
             {
                 release.TrySetResult(true);
             }
+            if (transferAgain)
+            {
+                await republishing.Task.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    Assert.That(await subscription.TransferAsync(last, subscription.Id, available, ct)
+                        .ConfigureAwait(false), Is.True);
+                }
+                finally
+                {
+                    timeout.TrySetException(new ServiceResultException(StatusCodes.BadTimeout));
+                }
+            }
             await completed.Task.WaitAsync(ct).ConfigureAwait(false);
             Assert.That(received, Is.EqualTo(available.ToArray()));
+            if (transferAgain)
+            {
+                Mock.Get(last).Verify(s => s.RepublishAsync(null, subscription.Id, 1,
+                    It.IsAny<CancellationToken>()), Times.Once);
+            }
             Mock.Get(target).Verify(s => s.RepublishAsync(subscription.Id, 2, It.IsAny<CancellationToken>()),
                 gap ? Times.Once() : Times.Never());
             Mock.Get(source).Verify(s => s.RepublishAsync(null, subscription.Id, 1, It.IsAny<CancellationToken>()),

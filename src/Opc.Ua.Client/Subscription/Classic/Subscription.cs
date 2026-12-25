@@ -3671,22 +3671,19 @@ namespace Opc.Ua.Client
                         {
                             if (ct.IsCancellationRequested || m_disposed)
                             {
-                                AbandonMaterialization(entry);
+                                FinishMaterialization(entry);
                                 ReleaseUndeliveredMessage(received);
                                 continue;
                             }
+                            ISession? republishOwner;
                             try
                             {
                                 (message, failure) = await NotificationDelivery.PrepareAsync(delivery, received, ct)
                                     .ConfigureAwait(false);
-                                if (failure != null &&
-                                    (failure is NotificationConversionError { GenerationRetired: true } ||
-                                    entry.RepublishOwner != null || Volatile.Read(ref m_transfersInProgress) != 0))
+                                if (failure != null)
                                 {
-                                    // Do not enqueue through the gap-recovery path: this entry already owns
-                                    // the ordered delivery slot and the original acknowledgement scope.
-                                    (NotificationMessage? replacement, delivery) = await RecoverExpiredCaptureAsync(
-                                        session, subscriptionId, entry, delivery, ct)
+                                    (NotificationMessage? replacement, delivery, republishOwner) =
+                                        await RecoverExpiredCaptureAsync(session, subscriptionId, entry, failure, ct)
                                         .ConfigureAwait(false);
                                     if (replacement != null)
                                     {
@@ -3695,18 +3692,18 @@ namespace Opc.Ua.Client
                                         entry.IsRepublishResponse = true;
                                     }
                                 }
+                                else
+                                {
+                                    republishOwner = FinishMaterialization(entry);
+                                }
                             }
                             catch (OperationCanceledException) when (ct.IsCancellationRequested)
                             {
-                                AbandonMaterialization(entry);
+                                FinishMaterialization(entry);
                                 continue;
                             }
-                            ISession? republishOwner;
                             lock (m_cache)
                             {
-                                entry.Materializing = false;
-                                republishOwner = entry.RepublishOwner;
-                                entry.RepublishOwner = null;
                                 // A live transfer changes the session, not the server subscription's claim.
                                 if (ct.IsCancellationRequested || m_disposed || entry.Claim != IdClaim ||
                                     IsIdClaimSuperseded || Id != subscriptionId)
@@ -3916,117 +3913,6 @@ namespace Opc.Ua.Client
                 Interlocked.Decrement(ref m_outstandingMessageWorkers);
             }
             return orderedGap;
-        }
-
-        private AcknowledgementScope? CompleteTransferredDelivery(
-            Session target, uint subscriptionId, IncomingMessage entry)
-        {
-            if (target.SubscriptionEngine is ClassicSubscriptionEngine classic)
-            {
-                return classic.CompleteTransferredDelivery(this, entry.Claim, subscriptionId, entry.SequenceNumber);
-            }
-            if (target.SubscriptionEngine is DefaultSubscriptionEngine bridge)
-            {
-                AcknowledgementScope? scope = bridge.GetSessionSubscriptionScope(subscriptionId);
-                if (scope != null && ReferenceEquals(scope.Owner, this) && IdClaim == entry.Claim &&
-                    !IsIdClaimSuperseded)
-                {
-                    bridge.QueueSessionAcknowledgement(subscriptionId, entry.SequenceNumber, scope);
-                    return scope;
-                }
-            }
-            return null;
-        }
-
-        private void AbandonMaterialization(IncomingMessage entry)
-        {
-            lock (m_cache)
-            {
-                entry.Materializing = false;
-                entry.RepublishOwner = null;
-            }
-        }
-
-        private async ValueTask<(NotificationMessage? Message, INotificationDelivery Delivery)>
-            RecoverExpiredCaptureAsync(
-                ISession? session, uint subscriptionId, IncomingMessage entry, INotificationDelivery delivery,
-                CancellationToken ct)
-        {
-            uint sequenceNumber = entry.SequenceNumber;
-            try
-            {
-                // The ordered worker owns the slot, not the cache lock or the Publish receiver.
-                // Reconnect may retire the decoder while discovery is still in flight.
-                long started = m_timeProvider.GetTimestamp();
-                while (true)
-                {
-                    if (Volatile.Read(ref m_transfersInProgress) == 0)
-                    {
-                        ISession? owner = entry.RepublishOwner ?? session;
-                        if (owner == null)
-                        {
-                            return (null, delivery);
-                        }
-                        if (!IsRecovering(owner))
-                        {
-                            session = owner;
-                            break;
-                        }
-                    }
-                    if (m_timeProvider.GetElapsedTime(started).TotalMilliseconds >= kRepublishMessageExpiredTimeout)
-                    {
-                        throw new ServiceResultException(StatusCodes.BadTimeout);
-                    }
-                    await m_timeProvider.Delay(TimeSpan.FromMilliseconds(100), ct).ConfigureAwait(false);
-                }
-                if (ct.IsCancellationRequested || m_disposed || !ReferenceEquals(session, Session) ||
-                    entry.Claim != IdClaim || IsIdClaimSuperseded || Id != subscriptionId)
-                {
-                    return (null, delivery);
-                }
-                if (session is Session target && ReferenceEquals(target, entry.RepublishOwner))
-                {
-                    // A transferred body must not be decoded through the previous session's type cache.
-                    delivery = target.GetNotificationDelivery() ??
-                        throw new ServiceResultException(StatusCodes.BadNotSupported);
-                }
-                RepublishResponse response = await SubscriptionServiceDelivery.Control(session)
-                    .RepublishAsync(null, subscriptionId, sequenceNumber, ct).ConfigureAwait(false);
-                NotificationMessage copy = response.NotificationMessage;
-                if (StatusCode.IsNotGood(response.ResponseHeader.ServiceResult) ||
-                    copy.SequenceNumber != sequenceNumber || copy.NotificationData.Count == 0)
-                {
-                    ReleaseUndeliveredMessage(copy);
-                    throw new ServiceResultException(StatusCodes.BadMessageNotAvailable);
-                }
-                copy.StringTable = response.ResponseHeader.StringTable;
-                (NotificationMessage message, ServiceResult? error) = await NotificationDelivery.PrepareAsync(
-                    delivery, copy, ct).ConfigureAwait(false);
-                if (error != null)
-                {
-                    throw new ServiceResultException(error);
-                }
-                return (message, delivery);
-            }
-            catch (Exception ex) when (!ct.IsCancellationRequested && ex is not OutOfMemoryException)
-            {
-                // Acknowledgement may already have evicted the server's copy. Report the original failure.
-                m_logger.ErrorWhileProcessingIncomingMessageSequenceNumber(
-                    ex, sequenceNumber, subscriptionId, session?.SessionId);
-                return (null, delivery);
-            }
-
-            static bool IsRecovering(ISession owner)
-            {
-                if (owner is Session physical)
-                {
-                    return physical.NotificationRecoveryInProgress;
-                }
-                return owner.Reconnecting || owner.TransportChannel is IManagedTransportChannel
-                {
-                    State: ChannelState.TransportReconnecting or ChannelState.TransportConnectedSessionReactivating
-                };
-            }
         }
 
         /// <summary>
@@ -4487,6 +4373,157 @@ namespace Opc.Ua.Client
         internal void MarkMessagesHandedOut()
         {
             Volatile.Write(ref m_messagesHandedOut, true);
+        }
+
+        private AcknowledgementScope? CompleteTransferredDelivery(
+            Session target, uint subscriptionId, IncomingMessage entry)
+        {
+            if (target.SubscriptionEngine is ClassicSubscriptionEngine classic)
+            {
+                return classic.CompleteTransferredDelivery(this, entry.Claim, subscriptionId, entry.SequenceNumber);
+            }
+            if (target.SubscriptionEngine is DefaultSubscriptionEngine bridge)
+            {
+                AcknowledgementScope? scope = bridge.GetSessionSubscriptionScope(subscriptionId);
+                if (scope != null && ReferenceEquals(scope.Owner, this) && IdClaim == entry.Claim &&
+                    !IsIdClaimSuperseded)
+                {
+                    bridge.QueueSessionAcknowledgement(subscriptionId, entry.SequenceNumber, scope);
+                    return scope;
+                }
+            }
+            return null;
+        }
+
+        private ISession? FinishMaterialization(IncomingMessage entry)
+        {
+            lock (m_cache)
+            {
+                ISession? target = entry.RepublishOwner;
+                entry.Materializing = false;
+                entry.RepublishOwner = null;
+                return target;
+            }
+        }
+
+        private async ValueTask<(NotificationMessage? Message, INotificationDelivery Delivery, ISession? Owner)>
+            RecoverExpiredCaptureAsync(
+                ISession? source, uint subscriptionId, IncomingMessage entry, ServiceResult failure,
+                CancellationToken ct)
+        {
+            // Keep one ordered slot across transfers. An obsolete response cannot release the
+            // next owner's reservation, even if that owner has the same public session ID.
+            long started = m_timeProvider.GetTimestamp();
+            while (true)
+            {
+                int generation;
+                ISession? session;
+                lock (m_cache)
+                {
+                    generation = m_republishGeneration;
+                    session = entry.RepublishOwner ?? source;
+                    if (ct.IsCancellationRequested || m_disposed || entry.Claim != IdClaim ||
+                        IsIdClaimSuperseded || Id != subscriptionId ||
+                        (failure is not NotificationConversionError { GenerationRetired: true } &&
+                        entry.RepublishOwner == null && Volatile.Read(ref m_transfersInProgress) == 0))
+                    {
+                        return (null, entry.Delivery!, FinishMaterialization(entry));
+                    }
+                }
+                (NotificationMessage? replacement, INotificationDelivery delivery) =
+                    await RepublishForDeliveryAsync(session, subscriptionId, entry, started, ct).ConfigureAwait(false);
+                lock (m_cache)
+                {
+                    if (generation == m_republishGeneration)
+                    {
+                        return (replacement, delivery, FinishMaterialization(entry));
+                    }
+                    if (entry.RepublishOwner == null ||
+                        m_timeProvider.GetElapsedTime(started).TotalMilliseconds >= kRepublishMessageExpiredTimeout)
+                    {
+                        return (null, entry.Delivery!, FinishMaterialization(entry));
+                    }
+                }
+            }
+        }
+
+        private async ValueTask<(NotificationMessage? Message, INotificationDelivery Delivery)>
+            RepublishForDeliveryAsync(
+                ISession? session, uint subscriptionId, IncomingMessage entry, long started, CancellationToken ct)
+        {
+            INotificationDelivery delivery = entry.Delivery!;
+            uint sequenceNumber = entry.SequenceNumber;
+            try
+            {
+                // The ordered worker owns the slot, not the cache lock or the Publish receiver.
+                // Reconnect may retire the decoder while discovery is still in flight.
+                while (true)
+                {
+                    if (Volatile.Read(ref m_transfersInProgress) == 0)
+                    {
+                        if (session == null || !ReferenceEquals(session, Session))
+                        {
+                            return (null, delivery);
+                        }
+                        if (!IsRecovering(session))
+                        {
+                            break;
+                        }
+                    }
+                    if (m_timeProvider.GetElapsedTime(started).TotalMilliseconds >= kRepublishMessageExpiredTimeout)
+                    {
+                        throw new ServiceResultException(StatusCodes.BadTimeout);
+                    }
+                    await m_timeProvider.Delay(TimeSpan.FromMilliseconds(100), ct).ConfigureAwait(false);
+                }
+                if (ct.IsCancellationRequested || m_disposed || !ReferenceEquals(session, Session) ||
+                    entry.Claim != IdClaim || IsIdClaimSuperseded || Id != subscriptionId)
+                {
+                    return (null, delivery);
+                }
+                if (session is Session target && ReferenceEquals(target, entry.RepublishOwner))
+                {
+                    // A transferred body must not be decoded through the previous session's type cache.
+                    delivery = target.GetNotificationDelivery() ??
+                        throw new ServiceResultException(StatusCodes.BadNotSupported);
+                }
+                RepublishResponse response = await SubscriptionServiceDelivery.Control(session)
+                    .RepublishAsync(null, subscriptionId, sequenceNumber, ct).ConfigureAwait(false);
+                NotificationMessage copy = response.NotificationMessage;
+                if (StatusCode.IsNotGood(response.ResponseHeader.ServiceResult) ||
+                    copy.SequenceNumber != sequenceNumber || copy.NotificationData.Count == 0)
+                {
+                    ReleaseUndeliveredMessage(copy);
+                    throw new ServiceResultException(StatusCodes.BadMessageNotAvailable);
+                }
+                copy.StringTable = response.ResponseHeader.StringTable;
+                (NotificationMessage message, ServiceResult? error) = await NotificationDelivery.PrepareAsync(
+                    delivery, copy, ct).ConfigureAwait(false);
+                if (error != null)
+                {
+                    throw new ServiceResultException(error);
+                }
+                return (message, delivery);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested && ex is not OutOfMemoryException)
+            {
+                // Acknowledgement may already have evicted the server's copy. Report the original failure.
+                m_logger.ErrorWhileProcessingIncomingMessageSequenceNumber(
+                    ex, sequenceNumber, subscriptionId, session?.SessionId);
+                return (null, delivery);
+            }
+
+            static bool IsRecovering(ISession owner)
+            {
+                if (owner is Session physical)
+                {
+                    return physical.NotificationRecoveryInProgress;
+                }
+                return owner.Reconnecting || owner.TransportChannel is IManagedTransportChannel
+                {
+                    State: ChannelState.TransportReconnecting or ChannelState.TransportConnectedSessionReactivating
+                };
+            }
         }
 
         private async Task CreateCoreAsync(bool recovering, CancellationToken ct)

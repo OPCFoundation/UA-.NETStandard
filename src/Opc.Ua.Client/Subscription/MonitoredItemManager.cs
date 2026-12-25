@@ -2069,6 +2069,14 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
             FailOperation(op, op.TriggeringItem, StatusCodes.BadOperationAbandoned);
         }
 
+        /// <summary>
+        /// Installs optional tracking before the first monitored-item operation.
+        /// </summary>
+        internal void EnableValueRefresh(SubscriptionValueRefresh refresh)
+        {
+            m_valueRefresh = refresh;
+        }
+
         private async ValueTask<DeleteMonitoredItemsResponse> DeleteItemsAsync(
             ArrayOf<uint> monitoredItemIds,
             CancellationToken ct)
@@ -2155,14 +2163,6 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                 new(StringComparer.Ordinal);
 
         private int m_pendingTriggeringCount;
-
-        /// <summary>
-        /// Installs optional tracking before the first monitored-item operation.
-        /// </summary>
-        internal void EnableValueRefresh(SubscriptionValueRefresh refresh)
-        {
-            m_valueRefresh = refresh;
-        }
 
         private void RecordValueRefreshTarget(MonitoredItem item, ReadValueId target)
         {

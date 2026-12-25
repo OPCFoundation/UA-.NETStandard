@@ -6388,31 +6388,6 @@ namespace Opc.Ua.Client
             return true;
         }
 
-        private void RecordSuccessfulResponse()
-        {
-            if (StatusCode.IsGood(m_lastKeepAliveErrorStatusCode))
-            {
-                // Successful responses defer redundant keep-alive reads only while no error is latched.
-                // A latched error still needs an actual keep-alive response to clear it.
-                // The same response must also count as proof for the
-                // KeepAliveStopped freshness check, otherwise the timestamp goes
-                // stale while the keep alive read is perpetually deferred and the
-                // first pause in traffic reports a spurious BadNoCommunication on
-                // a perfectly healthy session.
-                // Only a latched keep alive error suppresses the refresh, not
-                // KeepAliveStopped itself: clearing the error stays the
-                // responsibility of an actual keep alive response, and
-                // OnKeepAlive has to still observe KeepAliveStopped to run its
-                // recovery branch. Guarding on KeepAliveStopped instead would
-                // also drop the evidence while the timestamp is merely stale and
-                // no error has been reported yet - the keep alive read is in
-                // flight, the worker is skipping while reconnecting, or its tick
-                // is late - which is the very case this refresh exists for.
-                UpdateLastKeepAliveTime();
-                DeferKeepAlive();
-            }
-        }
-
         /// <summary>
         /// Prepare a list of subscriptions to delete.
         /// </summary>
@@ -8031,6 +8006,31 @@ namespace Opc.Ua.Client
             if (scope != null)
             {
                 Volatile.Write(ref m_closingBackgroundWork, scope);
+            }
+        }
+
+        private void RecordSuccessfulResponse()
+        {
+            if (StatusCode.IsGood(m_lastKeepAliveErrorStatusCode))
+            {
+                // Successful responses defer redundant keep-alive reads only while no error is latched.
+                // A latched error still needs an actual keep-alive response to clear it.
+                // The same response must also count as proof for the
+                // KeepAliveStopped freshness check, otherwise the timestamp goes
+                // stale while the keep alive read is perpetually deferred and the
+                // first pause in traffic reports a spurious BadNoCommunication on
+                // a perfectly healthy session.
+                // Only a latched keep alive error suppresses the refresh, not
+                // KeepAliveStopped itself: clearing the error stays the
+                // responsibility of an actual keep alive response, and
+                // OnKeepAlive has to still observe KeepAliveStopped to run its
+                // recovery branch. Guarding on KeepAliveStopped instead would
+                // also drop the evidence while the timestamp is merely stale and
+                // no error has been reported yet - the keep alive read is in
+                // flight, the worker is skipping while reconnecting, or its tick
+                // is late - which is the very case this refresh exists for.
+                UpdateLastKeepAliveTime();
+                DeferKeepAlive();
             }
         }
 

@@ -159,11 +159,6 @@ namespace Opc.Ua.Client
         /// </summary>
         internal Func<NodeId, Task>? BeforeFetchClaimForTest { get; set; }
 
-        /// <summary>
-        /// Cancels the underlying shared value fetch when the cache owner stops, not when one waiter leaves.
-        /// </summary>
-        internal CancellationToken ValueFetchLifetime { get; init; }
-
         /// <inheritdoc/>
         public async ValueTask<INode> GetNodeAsync(NodeId nodeId, CancellationToken ct)
         {
@@ -688,6 +683,11 @@ namespace Opc.Ua.Client
         /// callers that expect <see cref="ITypeTable"/>.
         /// </summary>
         public ITypeTable TypeTree => this.AsTypeTable();
+
+        /// <summary>
+        /// Cancels the underlying shared value fetch when the cache owner stops, not when one waiter leaves.
+        /// </summary>
+        internal CancellationToken ValueFetchLifetime { get; init; }
 
         /// <inheritdoc/>
         public async ValueTask<bool> ExistsAsync(ExpandedNodeId nodeId, CancellationToken ct)
