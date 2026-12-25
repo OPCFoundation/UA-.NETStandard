@@ -146,7 +146,7 @@ namespace Opc.Ua
             CancellationToken ct,
             params Variant[] args)
         {
-            CallResponse response = await CallOnceAsync(Session, methodId, args, ct)
+            CallResponse response = await CallOnceAsync(Session, methodId, args, handleOwner: false, ct)
                 .ConfigureAwait(false);
             return ThrowOrGetOutputArguments(response);
         }
@@ -256,13 +256,25 @@ namespace Opc.Ua
         /// <summary>
         /// Retains the response through projection so the caller can inspect a completed method on failure.
         /// </summary>
-        protected async ValueTask<CallResponse> CallMethodForProjectionAsync(
+        protected ValueTask<CallResponse> CallMethodForProjectionAsync(
             ISessionClient session,
             NodeId methodId,
             string methodNamespaceUri,
             string methodBrowseName,
             CancellationToken ct,
             params ArrayOf<Variant> args)
+        {
+            return CallWithFallbackAsync(session, methodId, methodNamespaceUri, methodBrowseName, args,
+                handleOwner: false, ct);
+        }
+
+        /// <summary>
+        /// Shares method resolution with a handle owner. The owner must validate successful results
+        /// itself so that it can release an issued handle even if the diagnostic count is wrong.
+        /// </summary>
+        internal async ValueTask<CallResponse> CallWithFallbackAsync(
+            ISessionClient session, NodeId methodId, string methodNamespaceUri, string methodBrowseName,
+            ArrayOf<Variant> args, bool handleOwner, CancellationToken ct)
         {
             if (session == null)
             {
@@ -271,7 +283,7 @@ namespace Opc.Ua
             // Reuse a previously resolved instance MethodId if we already
             // had to fall back for this method against a non-conformant
             // server; otherwise start with the type-declaration MethodId.
-            bool useCache = ReferenceEquals(session, Session);
+            bool useCache = handleOwner || ReferenceEquals(session, Session);
             NodeId callMethodId = default;
             bool usedTypeMethodId = !useCache || !m_instanceMethodIdCache.TryGetValue(methodId, out callMethodId);
             if (usedTypeMethodId)
@@ -279,7 +291,7 @@ namespace Opc.Ua
                 callMethodId = methodId;
             }
 
-            CallResponse response = await CallOnceAsync(session, callMethodId, args, ct)
+            CallResponse response = await CallOnceAsync(session, callMethodId, args, handleOwner, ct)
                 .ConfigureAwait(false);
 
             // Interoperability fallback: a conformant server accepts the
@@ -301,7 +313,7 @@ namespace Opc.Ua
                     {
                         m_instanceMethodIdCache[methodId] = instanceMethodId;
                     }
-                    response = await CallOnceAsync(session, instanceMethodId, args, ct)
+                    response = await CallOnceAsync(session, instanceMethodId, args, handleOwner, ct)
                         .ConfigureAwait(false);
                 }
             }
@@ -333,10 +345,7 @@ namespace Opc.Ua
             return ResolveChildNodeIdAsync(Session, namespaceUri, browseName, ct);
         }
 
-        /// <summary>
-        /// Resolves an instance method through the same client that sent the declaration call.
-        /// </summary>
-        internal async ValueTask<NodeId> ResolveChildNodeIdAsync(
+        private async ValueTask<NodeId> ResolveChildNodeIdAsync(
             ISessionClient session, string namespaceUri, string browseName, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
@@ -405,10 +414,12 @@ namespace Opc.Ua
         /// <param name="methodId">The NodeId of the method to invoke.</param>
         /// <param name="ct">Cancellation token for the request.</param>
         /// <param name="args">The boxed input arguments.</param>
+        /// <param name="handleOwner">Defer successful response validation to the captured handle owner.</param>
         private async ValueTask<CallResponse> CallOnceAsync(
             ISessionClient session,
             NodeId methodId,
             ArrayOf<Variant> args,
+            bool handleOwner,
             CancellationToken ct)
         {
             var request = new CallMethodRequest
@@ -420,7 +431,8 @@ namespace Opc.Ua
 
             ArrayOf<CallMethodRequest> requests = [request];
 
-            if (!ReferenceEquals(session, Session) && !ReferenceEquals(session, EnsureTypedOutputsSupported()))
+            if (!handleOwner && !ReferenceEquals(session, Session) &&
+                !ReferenceEquals(session, EnsureTypedOutputsSupported()))
             {
                 throw new ServiceResultException(StatusCodes.BadInvalidState, "The selected session has changed.");
             }
@@ -432,6 +444,10 @@ namespace Opc.Ua
             if (StatusCode.IsBad(response.ResponseHeader.ServiceResult))
             {
                 throw new ServiceResultException(response.ResponseHeader.ServiceResult);
+            }
+            if (handleOwner && response.Results.Count != 0 && StatusCode.IsNotBad(response.Results[0].StatusCode))
+            {
+                return response;
             }
             ClientBase.ValidateResponse(response.Results, requests);
             ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, requests);

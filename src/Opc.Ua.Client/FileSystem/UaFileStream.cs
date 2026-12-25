@@ -307,6 +307,13 @@ namespace Opc.Ua.Client.FileSystem
                     await m_proxy.CloseAsync(Handle, CancellationToken.None)
                         .ConfigureAwait(false);
                 }
+                catch (Exception ex) when (m_deliveryFailure != null && ex is not OutOfMemoryException)
+                {
+                    // Await-using must not replace the operation outcome with its cleanup failure.
+                    m_deliveryFailure.CleanupResult = ex is ComplexTypeDeliveryException delivery
+                        ? new ServiceResult(delivery.StatusCode, delivery) : new ServiceResult(ex);
+                    m_deliveryFailure = null;
+                }
                 catch (ServiceResultException)
                 {
                     // Server may have already torn down the handle on
@@ -364,6 +371,7 @@ namespace Opc.Ua.Client.FileSystem
             try
             {
                 ThrowIfDisposed();
+                m_deliveryFailure = null;
                 await SyncServerPositionAsync(ct).ConfigureAwait(false);
 
                 int total = 0;
@@ -410,9 +418,10 @@ namespace Opc.Ua.Client.FileSystem
                 }
                 return total;
             }
-            catch
+            catch (Exception ex)
             {
                 // The server may have advanced its cursor before the reply was lost.
+                m_deliveryFailure = ex as ComplexTypeDeliveryException;
                 m_serverPosition = -1;
                 throw;
             }
@@ -443,6 +452,7 @@ namespace Opc.Ua.Client.FileSystem
             try
             {
                 ThrowIfDisposed();
+                m_deliveryFailure = null;
                 await SyncServerPositionAsync(ct).ConfigureAwait(false);
 
                 int written = 0;
@@ -461,12 +471,14 @@ namespace Opc.Ua.Client.FileSystem
             }
             catch (ComplexTypeDeliveryException ex) when (pendingWrite != 0 && ex.TryGetCompletedCall(out _))
             {
+                m_deliveryFailure = ex;
                 AdvanceAfterWrite(pendingWrite);
                 throw;
             }
-            catch
+            catch (Exception ex)
             {
                 // A failed call does not prove that the server left the cursor unchanged.
+                m_deliveryFailure = ex as ComplexTypeDeliveryException;
                 m_serverPosition = -1;
                 throw;
             }
@@ -575,6 +587,7 @@ namespace Opc.Ua.Client.FileSystem
         private long m_length;
         private long m_position;
         private long m_serverPosition;
+        private ComplexTypeDeliveryException? m_deliveryFailure;
         private bool m_disposed;
     }
 }

@@ -111,6 +111,29 @@ namespace Opc.Ua.Client.Tests.FileSystem
         }
 
         [Test]
+        public async Task CloseDeliveryFailureDoesNotReplaceCompletedWriteFailureAsync()
+        {
+            var write = new ComplexTypeDeliveryException(
+                new CallResponse { Results = [new CallMethodResult { StatusCode = StatusCodes.Good }] },
+                ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadNodeIdUnknown));
+            var close = new ComplexTypeDeliveryException(
+                new CallResponse { Results = [new CallMethodResult { StatusCode = StatusCodes.Good }] },
+                ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError));
+            m_session.OnWrite((_, _) => throw write);
+            m_session.OnClose(_ => throw close);
+            ComplexTypeDeliveryException? thrown = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(async () =>
+            {
+                UaFileStream stream = NewStream(UaFileMode.Write, length: 0);
+                await using (stream.ConfigureAwait(false))
+                {
+                    await stream.WriteAsync([1], 0, 1, CancellationToken.None).ConfigureAwait(false);
+                }
+            }).ConfigureAwait(false);
+            Assert.That(thrown, Is.SameAs(write));
+            Assert.That(write.CleanupResult!.StatusCode, Is.EqualTo(close.StatusCode));
+        }
+
+        [Test]
         public async Task ConfirmedWriteAdvancesCursorDespiteHeaderFailureAsync()
         {
             var failure = new ComplexTypeDeliveryException(

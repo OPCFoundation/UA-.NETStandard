@@ -1018,7 +1018,8 @@ namespace Opc.Ua.Client.Subscriptions
         /// </summary>
         private async ValueTask DispatchDataMessageAsync(
             IncomingMessage incoming,
-            CancellationToken ct)
+            CancellationToken ct,
+            IReadOnlyList<uint>? transferred = null)
         {
             uint sequenceNumber = incoming.Message.SequenceNumber;
             LastDataSequenceNumberProcessed = sequenceNumber;
@@ -1029,7 +1030,7 @@ namespace Opc.Ua.Client.Subscriptions
                 incoming.Message,
                 PublishState.None,
                 incoming.StringTable ?? [],
-                ct).ConfigureAwait(false);
+                ct, transferred).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -1851,13 +1852,13 @@ namespace Opc.Ua.Client.Subscriptions
                         // behind a gap. Deliver that copy instead of
                         // republishing it, so the gap timeout does not
                         // deliver it a second time.
-                        await DispatchDataMessageAsync(pending, ct).ConfigureAwait(false);
+                        await DispatchDataMessageAsync(pending, ct, availableSequenceNumbers).ConfigureAwait(false);
                     }
                     else if (originals != null && originals.Remove(sequenceNumber, out IncomingMessage queued))
                     {
                         try
                         {
-                            await DispatchDataMessageAsync(queued, ct).ConfigureAwait(false);
+                            await DispatchDataMessageAsync(queued, ct, availableSequenceNumbers).ConfigureAwait(false);
                         }
                         finally
                         {
@@ -2119,12 +2120,14 @@ namespace Opc.Ua.Client.Subscriptions
         /// <param name="stringTable">The string table of the publish or
         /// republish response the notification arrived in.</param>
         /// <param name="ct"></param>
+        /// <param name="transferred">Sequences available on the replacement session, for stale originals only.</param>
         /// <returns></returns>
         private async ValueTask OnNotificationReceivedAsync(
             NotificationMessage message,
             PublishState publishStateMask,
             IReadOnlyList<string> stringTable,
-            CancellationToken ct)
+            CancellationToken ct,
+            IReadOnlyList<uint>? transferred = null)
         {
             // Once the subscription or its manager shuts down, nothing more reaches the
             // application. The drain of the reorder buffer and the recovery loops dispatch
@@ -2154,6 +2157,17 @@ namespace Opc.Ua.Client.Subscriptions
                 if (m_cts.IsCancellationRequested || AckQueue.ShutdownToken.IsCancellationRequested || IsShuttingDown)
                 {
                     return;
+                }
+                if (error != null && error.StatusCode == StatusCodes.BadInvalidState && transferred != null &&
+                    transferred.Contains(sequenceNumber))
+                {
+                    // The original can belong to a retired session. Republish binds the same data
+                    // to the replacement before we open the acknowledgement lifetime.
+                    if (await TryRepublishAsync(sequenceNumber, sequenceNumber, ct).ConfigureAwait(false))
+                    {
+                        return;
+                    }
+                    m_notDispatched.Remove(sequenceNumber);
                 }
             }
             try

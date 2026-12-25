@@ -1928,13 +1928,17 @@ namespace Opc.Ua.Client.Subscriptions
             }
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
         [CancelAfter(10_000)]
-        public async Task TransferRecoveryMergesOriginalWaitingInIngressAsync(bool duplicate, CancellationToken ct)
+        public async Task TransferRecoveryMergesOriginalWaitingInIngressAsync(
+            bool duplicate, bool retired, CancellationToken ct)
         {
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            NotificationMessage original = BuildDataChangeMessage(2);
+            int failures = 0;
             var policy = new FakeNotificationDelivery(async (message, token) =>
             {
                 if (message.SequenceNumber == 1)
@@ -1942,8 +1946,15 @@ namespace Opc.Ua.Client.Subscriptions
                     entered.TrySetResult(true);
                     await release.Task.WaitAsync(token).ConfigureAwait(false);
                 }
+                if (retired && ReferenceEquals(message, original))
+                {
+                    throw new ServiceResultException(StatusCodes.BadInvalidState);
+                }
                 return message;
-            });
+            })
+            {
+                Failed = _ => Interlocked.Increment(ref failures)
+            };
             SetupRepublish();
             await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
                 delivery: policy) { Id = 50 };
@@ -1951,8 +1962,9 @@ namespace Opc.Ua.Client.Subscriptions
             await entered.Task.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                await sut.OnPublishReceivedAsync(BuildDataChangeMessage(2), [], []).ConfigureAwait(false);
-                await sut.RecoverTransferredMessagesAsync(duplicate ? [3, 3] : [3], ct).ConfigureAwait(false);
+                await sut.OnPublishReceivedAsync(original, [], []).ConfigureAwait(false);
+                uint[] available = retired ? [2, 3] : duplicate ? [3, 3] : [3];
+                await sut.RecoverTransferredMessagesAsync(available, ct).ConfigureAwait(false);
             }
             finally
             {
@@ -1960,8 +1972,9 @@ namespace Opc.Ua.Client.Subscriptions
             }
             await m_completion.WaitForQueuedAckAsync(3).WaitAsync(ct).ConfigureAwait(false);
             Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1, 2, 3 }));
+            Assert.That(Volatile.Read(ref failures), Is.Zero);
             m_mockServices.Verify(c => c.RepublishAsync(It.IsAny<RequestHeader>(), 50, 2,
-                It.IsAny<CancellationToken>()), Times.Never);
+                It.IsAny<CancellationToken>()), retired ? Times.Once() : Times.Never());
         }
 
         [Test]

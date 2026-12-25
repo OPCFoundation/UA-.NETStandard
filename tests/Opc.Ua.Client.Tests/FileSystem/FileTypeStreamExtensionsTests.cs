@@ -120,6 +120,36 @@ namespace Opc.Ua.Client.Tests.FileSystem
         }
 
         [Test]
+        public async Task OwnedOpenCachesFallbackAndAcceptsAdditionalOutputsAsync()
+        {
+            NodeId instance = new(502u);
+            m_session.Setup(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(),
+                    It.IsAny<CancellationToken>()))
+                .Returns<RequestHeader, ArrayOf<CallMethodRequest>, CancellationToken>((_, requests, _) =>
+                    new ValueTask<CallResponse>(new CallResponse
+                    {
+                        Results = [requests[0].MethodId == instance
+                            ? new CallMethodResult { OutputArguments = [Variant.From(kHandle), Variant.From(1u)] }
+                            : new CallMethodResult { StatusCode = StatusCodes.BadMethodInvalid }]
+                    }));
+            m_session.Setup(s => s.TranslateBrowsePathsToNodeIdsAsync(
+                null, It.IsAny<ArrayOf<BrowsePath>>(), It.IsAny<CancellationToken>())).ReturnsAsync(
+                    new TranslateBrowsePathsToNodeIdsResponse
+                    {
+                        Results = [new BrowsePathResult
+                        {
+                            Targets = [new BrowsePathTarget { TargetId = instance, RemainingPathIndex = uint.MaxValue }]
+                        }]
+                    });
+            Assert.That(await m_file.OpenOwnedAsync(6).ConfigureAwait(false), Is.EqualTo(kHandle));
+            Assert.That(await m_file.OpenOwnedAsync(6).ConfigureAwait(false), Is.EqualTo(kHandle));
+            m_session.Verify(s => s.TranslateBrowsePathsToNodeIdsAsync(
+                null, It.IsAny<ArrayOf<BrowsePath>>(), It.IsAny<CancellationToken>()), Times.Once);
+            m_session.Verify(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(),
+                It.IsAny<CancellationToken>()), Times.Exactly(3));
+        }
+
+        [Test]
         public async Task UndeliveredHandleCloseFallsBackOnlyAfterMethodRejectionAsync()
         {
             NodeId instanceClose = new(501u);

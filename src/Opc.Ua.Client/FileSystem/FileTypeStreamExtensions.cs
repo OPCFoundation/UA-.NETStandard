@@ -81,6 +81,13 @@ namespace Opc.Ua.Client
             ISessionClient source = file.Session is IActiveSessionSource facade
                 ? facade.Current ?? throw new ServiceResultException(StatusCodes.BadInvalidState)
                 : file.Session;
+            Session? live = source is ManagedSession managedSource ? managedSource.InnerSession : source as Session;
+            if (live is { LazyComplexTypes: null, TransportChannel: IManagedTransportChannel
+                and not ManagedTransportChannelLease })
+            {
+                // A custom managed transport has no physical lease to capture. Keep legacy dispatch.
+                return await SendAsync(source).ConfigureAwait(false);
+            }
             // Request contexts support every stack transport and preserve responses received
             // just before cancellation. Reuse an existing context rather than nesting one.
             if (source is Session { IsGenerationBound: false } session)
@@ -122,7 +129,9 @@ namespace Opc.Ua.Client
                 {
                     throw new ServiceResultException(StatusCodes.BadInvalidState);
                 }
-                return OpenOnOwnerAsync(owner, file, mode, openId, closeId, ct);
+                FileTypeClient proxy = file.Session is IActiveSessionSource
+                    ? new FileTypeClient(owner, file.ObjectId, file.Telemetry) : file;
+                return OpenOnOwnerAsync(owner, proxy, mode, openId, closeId, ct);
             }
         }
 
@@ -135,18 +144,10 @@ namespace Opc.Ua.Client
                 MethodId = openId.IsNull ? MethodIds.FileType_Open : openId,
                 InputArguments = [Variant.From(mode)]
             }];
-            CallResponse response = await client.CallAsync(null, requests, ct).ConfigureAwait(false);
-            if (openId.IsNull && StatusCode.IsNotBad(response.ResponseHeader.ServiceResult) &&
-                response.Results.Count == 1 && response.Results[0].StatusCode == StatusCodes.BadMethodInvalid)
-            {
-                ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, requests);
-                NodeId instance = await file.ResolveChildNodeIdAsync(client, Namespaces.OpcUa, BrowseNames.Open, ct)
-                    .ConfigureAwait(false);
-                if (!instance.IsNull && instance != MethodIds.FileType_Open)
-                {
-                    return await OpenOnOwnerAsync(client, file, mode, instance, closeId, ct).ConfigureAwait(false);
-                }
-            }
+            CallResponse response = openId.IsNull
+                ? await file.CallWithFallbackAsync(client, MethodIds.FileType_Open, Namespaces.OpcUa,
+                    BrowseNames.Open, requests[0].InputArguments, handleOwner: true, ct).ConfigureAwait(false)
+                : await client.CallAsync(null, requests, ct).ConfigureAwait(false);
             CallMethodResult? result = response.Results.Count != 0 ? response.Results[0] : null;
             uint handle = 0;
             bool issued = result != null && StatusCode.IsNotBad(result.StatusCode) &&
@@ -162,11 +163,17 @@ namespace Opc.Ua.Client
                 if (StatusCode.IsBad(result!.StatusCode) ||
                     (!closeId.IsNull && StatusCode.IsNotGood(result.StatusCode)))
                 {
-                    throw new ServiceResultException(result.StatusCode);
+                    throw ServiceResultException.Create(result.StatusCode, 0, response.DiagnosticInfos,
+                        response.ResponseHeader.StringTable);
                 }
-                if (!issued || result.OutputArguments.Count != 1)
+                if (!openId.IsNull && (!issued || result.OutputArguments.Count != 1))
                 {
                     throw new ServiceResultException(StatusCodes.BadDecodingError, "Open must return one handle.");
+                }
+                if (!issued)
+                {
+                    throw new MethodOutputException(response,
+                        new ServiceResultException(StatusCodes.BadDecodingError, "Open returned an invalid handle."));
                 }
                 return handle;
             }
