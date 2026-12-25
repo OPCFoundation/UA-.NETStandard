@@ -105,6 +105,8 @@ def validate(cases, entries):
         for test in tests:
             _, sha = test_location(test)
             require(sha == test["fileSha256"], f"{key}: {test['file']} changed; review the assertions")
+            for path, checksum in test.get("helpers", {}).items():
+                require(digest(source_text(path).encode()) == checksum, f"{key}: stale assertion helper {path}")
             require(test["proves"].strip(), f"{key}: describe the observable assertion")
             require(test["kind"] in {"model", "codec", "in-process", "session", "wire", "restart", "source"},
                     f"{key}: invalid evidence kind")
@@ -120,6 +122,7 @@ def validate(cases, entries):
             require(covered == observations(case), f"{key}: unproven results {observations(case) - covered}")
             require(entry.get("scenario", "").strip(), f"{key}: missing role, fixture and sequence review")
             require(roles and set(case.get("roles", [])) <= roles, f"{key}: missing role evidence")
+    require(expected, "The ledger has no test evidence")
     return expected
 
 

@@ -1,11 +1,15 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using System.Xml.Linq;
 using NUnit.Framework;
 using Opc.Ua.Client;
+using Opc.Ua.Tests;
 using Ua = Opc.Ua;
 
 namespace Opc.Ua.OpenUsd.Tests
@@ -125,6 +129,132 @@ namespace Opc.Ua.OpenUsd.Tests
             }
         }
 
+        /// <summary>
+        /// Compares both enumeration representations returned by the Server to the checked-in NodeSet.
+        /// </summary>
+        [Test]
+        [Category("CTT-OU-Namespace-05")]
+        public async Task EnumerationDefinitionsAndStringsAgreeWithTheBindingAsync()
+        {
+            await using var host = new StagedOpenUsdHost([]);
+            await host.StartAsync().ConfigureAwait(false);
+            await CompanionEnumContract.VerifyAsync(host.Session, ReadBinding(), 9, default).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Compares the hosted type surface with the declared inheritance and direct members of every Binding type.
+        /// </summary>
+        [Test]
+        [Category("CTT-OU-Namespace-04")]
+        public async Task HostedTypeDefinitionsMatchTheBindingAsync()
+        {
+            await using var host = new StagedOpenUsdHost([]);
+            await host.StartAsync().ConfigureAwait(false);
+            ISession session = host.Session;
+            XElement model = ReadBinding();
+            var members = model.Elements().ToLookup(n => (string?)n.Attribute("ParentNodeId"));
+            var aliases = model.Element(s_nodes + "Aliases")!.Elements()
+                .ToDictionary(n => n.Attribute("Alias")!.Value, n => n.Value, StringComparer.Ordinal);
+            XElement[] types = model.Elements().Where(n => n.Name == s_nodes + "UAObjectType" ||
+                n.Name == s_nodes + "UAVariableType").ToArray();
+            Assert.That(types, Is.Not.Empty);
+            foreach (XElement type in types)
+            {
+                string sourceId = type.Attribute("NodeId")!.Value;
+                NodeId id = ResolveId(session, sourceId);
+                string supertype = type.Element(s_nodes + "References")!.Elements().Single(
+                    r => (string?)r.Attribute("ReferenceType") == "HasSubtype" &&
+                        (bool?)r.Attribute("IsForward") == false).Value;
+                NodeId parent = ResolveId(session, supertype);
+                var subtypes = new List<ReferenceDescription>();
+                await foreach (ReferenceDescription subtype in session.EnumerateReferencesAsync(
+                    parent, Ua.ReferenceTypeIds.HasSubtype, includeSubtypes: false).ConfigureAwait(false))
+                {
+                    if (ExpandedNodeId.ToNodeId(subtype.NodeId, session.NamespaceUris) == id)
+                    {
+                        subtypes.Add(subtype);
+                    }
+                }
+                Assert.That(subtypes, Has.Count.EqualTo(1), sourceId);
+                Assert.That(subtypes[0].BrowseName, Is.EqualTo(ResolveName(session, type)), sourceId);
+                ReadResponse read = await session.ReadAsync(null, 0, TimestampsToReturn.Neither,
+                    [new ReadValueId { NodeId = id, AttributeId = Attributes.IsAbstract }], default)
+                    .ConfigureAwait(false);
+                Assert.That(read.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(read.Results[0].WrappedValue,
+                    Is.EqualTo(Variant.From((bool?)type.Attribute("IsAbstract") ?? false)), sourceId);
+                var children = new List<ReferenceDescription>();
+                await foreach (ReferenceDescription child in session.EnumerateReferencesAsync(
+                    id, Ua.ReferenceTypeIds.HierarchicalReferences).ConfigureAwait(false))
+                {
+                    children.Add(child);
+                }
+                foreach (XElement member in members[sourceId])
+                {
+                    NodeId childId = ResolveId(session, member.Attribute("NodeId")!.Value);
+                    QualifiedName name = ResolveName(session, member);
+                    ReferenceDescription target = children.Single(r =>
+                        ExpandedNodeId.ToNodeId(r.NodeId, session.NamespaceUris) == childId);
+                    Assert.That(target.BrowseName, Is.EqualTo(name), sourceId);
+                    Assert.That("UA" + target.NodeClass, Is.EqualTo(member.Name.LocalName), name.ToString());
+                    var rules = new List<NodeId>();
+                    await foreach (ReferenceDescription rule in session.EnumerateReferencesAsync(
+                        childId, Ua.ReferenceTypeIds.HasModellingRule, includeSubtypes: false).ConfigureAwait(false))
+                    {
+                        rules.Add(ExpandedNodeId.ToNodeId(rule.NodeId, session.NamespaceUris));
+                    }
+                    var expectedRules = member.Element(s_nodes + "References")!.Elements()
+                        .Where(r => (string?)r.Attribute("ReferenceType") == "HasModellingRule")
+                        .Select(r => ResolveId(session, r.Value));
+                    Assert.That(rules, Is.EquivalentTo(expectedRules), name.ToString());
+                    if (member.Attribute("DataType")?.Value is string dataType)
+                    {
+                        ReadResponse shape = await session.ReadAsync(null, 0, TimestampsToReturn.Neither,
+                            [
+                                new ReadValueId { NodeId = childId, AttributeId = Attributes.DataType },
+                                new ReadValueId { NodeId = childId, AttributeId = Attributes.ValueRank }
+                            ], default).ConfigureAwait(false);
+                        NodeId expected = ResolveId(session, aliases.TryGetValue(dataType, out string? alias)
+                            ? alias : dataType);
+                        Assert.That(shape.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+                        Assert.That(shape.Results[1].StatusCode, Is.EqualTo(StatusCodes.Good));
+                        Assert.That(shape.Results[0].WrappedValue, Is.EqualTo(Variant.From(expected)), name.ToString());
+                        Assert.That(shape.Results[1].WrappedValue,
+                            Is.EqualTo(Variant.From((int?)member.Attribute("ValueRank") ?? -1)), name.ToString());
+                    }
+                }
+            }
+        }
+
+        private static XElement ReadBinding()
+        {
+            return XElement.Load(System.IO.Path.Combine(
+                TestContext.CurrentContext.TestDirectory, "Models", "Opc.Ua.OpenUsd.NodeSet2.xml"));
+        }
+
+        private static NodeId ResolveId(ISession session, string value)
+        {
+            NodeId id = NodeId.Parse(value);
+            return id.WithNamespaceIndex(ResolveIndex(session, id.NamespaceIndex));
+        }
+
+        private static QualifiedName ResolveName(ISession session, XElement node)
+        {
+            QualifiedName name = QualifiedName.Parse(node.Attribute("BrowseName")!.Value);
+            return new QualifiedName(name.Name, ResolveIndex(session, name.NamespaceIndex));
+        }
+
+        private static ushort ResolveIndex(ISession session, ushort index)
+        {
+            return index switch
+            {
+                0 => 0,
+                1 => checked((ushort)session.NamespaceUris.GetIndex("http://opcfoundation.org/UA/xRegistry/")),
+                2 => checked((ushort)session.NamespaceUris.GetIndex("http://opcfoundation.org/UA/OpenUSD/")),
+                _ => throw new InvalidDataException($"Unexpected namespace index {index} in the Binding.")
+            };
+        }
+
         private static BrowsePath Path(params QualifiedName[] names)
         {
             return new BrowsePath
@@ -141,5 +271,7 @@ namespace Opc.Ua.OpenUsd.Tests
                 }
             };
         }
+
+        private static readonly XNamespace s_nodes = "http://opcfoundation.org/UA/2011/03/UANodeSet.xsd";
     }
 }

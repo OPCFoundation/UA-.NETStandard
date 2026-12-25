@@ -66,6 +66,7 @@
   <ItemGroup>
     <Compile Include="..\Opc.Ua.OpenUsd.ModelHandoff\GeneratedOpenUsdContractTests.cs"
              Link="GeneratedOpenUsdContractTests.cs" />
+    <Compile Include="..\Common\CompanionEnumContract.cs" Link="CompanionEnumContract.cs" />
     <Content Include="..\..\src\Opc.Ua.XRegistry\Opc.Ua.XRegistry.NodeSet2.xml"
              Link="Models\Opc.Ua.XRegistry.NodeSet2.xml" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\src\Opc.Ua.OpenUsd\Model\Opc.Ua.OpenUsd.NodeSet2.xml"
