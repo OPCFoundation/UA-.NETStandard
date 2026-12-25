@@ -29,10 +29,19 @@ namespace Opc.Ua.AI.Tests
         /// </summary>
         [Test]
         [Category("Integration")]
+        [Category("CTT-AiModelManagement-10")]
         public async Task LocalEvaluationPublishesOwnedNativeEvidenceAsync()
         {
             RequireStagedEvaluationModel();
             (LocalEvaluationExercise evaluation, string fixture, _) = CreateVerifiedLocalEvaluation();
+            using JsonDocument report = JsonDocument.Parse(fixture);
+            JsonElement informational = report.RootElement.GetProperty("runs").EnumerateArray()
+                .Single(run => run.GetProperty("id").GetString() == "informational")
+                .GetProperty("measurements").EnumerateArray().Single();
+            Assert.That(informational.GetProperty("name").GetString(), Is.EqualTo("median"));
+            Assert.That(informational.GetProperty("value").GetDouble(), Is.EqualTo(0.19));
+            Assert.That(informational.TryGetProperty("threshold", out _), Is.False);
+            Assert.That(informational.TryGetProperty("comparison", out _), Is.False);
             BackendModel model = evaluation.Model;
             AILocalDatasetPublication dataset = evaluation.Dataset
                 ?? throw new AssertionException("The verified evaluation requires the local Dataset.");

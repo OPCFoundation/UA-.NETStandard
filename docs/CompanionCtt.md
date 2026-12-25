@@ -11,7 +11,7 @@ An implementation mapping is not a run result. CI separately checks the exact pa
 
 | Specification | Total | Implemented | Partial | Blocked | Missing | Unreviewed |
 |---|---:|---:|---:|---:|---:|---:|
-| [OPC 12001-1 (ai-model-management)](CompanionCtt/ai-model-management.md) | 134 | 7 | 1 | 0 | 0 | 126 |
+| [OPC 12001-1 (ai-model-management)](CompanionCtt/ai-model-management.md) | 134 | 14 | 3 | 0 | 17 | 100 |
 | [OPC 12001-2 (robot-intent)](CompanionCtt/robot-intent.md) | 316 | 0 | 0 | 0 | 0 | 316 |
 | [OPC 12001-3 (vision)](CompanionCtt/vision.md) | 183 | 0 | 0 | 0 | 0 | 183 |
 | [OPC 12000-1 (openusd-binding)](CompanionCtt/openusd-binding.md) | 234 | 11 | 7 | 0 | 0 | 216 |
@@ -23,7 +23,7 @@ An implementation mapping is not a run result. CI separately checks the exact pa
 | [OPC 10101-2 (WoT-ModelMapping)](CompanionCtt/WoT-ModelMapping.md) | 110 | 0 | 0 | 1 | 0 | 109 |
 | [OPC 10101-3 (WoT-Projections)](CompanionCtt/WoT-Projections.md) | 50 | 0 | 0 | 1 | 0 | 49 |
 | [OPC 10101-4 (WoT-PubSubBinding)](CompanionCtt/WoT-PubSubBinding.md) | 36 | 0 | 0 | 7 | 0 | 29 |
-| **All** | **1533** | **19** | **12** | **13** | **0** | **1489** |
+| **All** | **1533** | **26** | **14** | **13** | **17** | **1463** |
 
 Partial tests have some assertion evidence. Blocked cases require an unavailable
 prerequisite. Missing cases have no sufficient test. Unreviewed cases have not yet been

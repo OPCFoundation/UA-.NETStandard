@@ -24,6 +24,7 @@ namespace Opc.Ua.AI.Tests
         [Category("Integration")]
         [Category("CTT-AiModelManagement-02")]
         [Category("CTT-AiModelManagement-03")]
+        [Category("CTT-AI-Learning-Capture-01")]
         public Task HostedAiDeclarationsAndMethodArgumentsMatchTheNodeSetAsync()
         {
             return WithReadOnlyAiSessionAsync(async (session, ct) =>
@@ -117,6 +118,7 @@ namespace Opc.Ua.AI.Tests
                 Assert.That(parents, Has.Count.EqualTo(23));
                 var seen = new HashSet<NodeId>();
                 int methods = 0;
+                int stateMachines = 0;
                 while (parents.TryDequeue(out XElement? parent))
                 {
                     string sourceId = parent.Attribute("NodeId")!.Value;
@@ -130,6 +132,16 @@ namespace Opc.Ua.AI.Tests
                         Resolve(sourceId), Ua.ReferenceTypeIds.HierarchicalReferences, ct: ct).ConfigureAwait(false))
                     {
                         members.Add(child);
+                    }
+                    if (parent.Name == m_nodes + "UAObjectType" &&
+                        parent.Element(m_nodes + "References")!.Elements()
+                            .Any(r => (string?)r.Attribute("ReferenceType") == "i=41"))
+                    {
+                        stateMachines++;
+                        await VerifyTargetsAsync(parent, "i=41", ct).ConfigureAwait(false);
+                        Assert.That(members.Where(m => m.NodeClass == NodeClass.Method)
+                            .Select(m => m.BrowseName.Name).Intersect(s_programControls, StringComparer.Ordinal),
+                            Is.Empty, sourceId);
                     }
                     if (method)
                     {
@@ -162,6 +174,7 @@ namespace Opc.Ua.AI.Tests
                     }
                 }
                 Assert.That(methods, Is.EqualTo(15));
+                Assert.That(stateMachines, Is.EqualTo(5));
                 Assert.That(seen, Has.Count.EqualTo(379));
             }
 
@@ -175,7 +188,9 @@ namespace Opc.Ua.AI.Tests
                 {
                     attributes.AddRange([Attributes.DataType, Attributes.ValueRank, Attributes.ArrayDimensions]);
                 }
-                if (argumentProperty)
+                bool number = name.NamespaceIndex == 0 &&
+                    name.Name is "StateNumber" or "TransitionNumber" or "MaxRecycleCount" or "Creatable";
+                if (argumentProperty || number)
                 {
                     attributes.Add(Attributes.Value);
                 }
@@ -214,25 +229,43 @@ namespace Opc.Ua.AI.Tests
                     {
                         VerifyArguments(member, read.Results[5].WrappedValue, label);
                     }
+                    else if (number)
+                    {
+                        XElement scalar = member.Element(m_nodes + "Value")!.Elements().Single();
+                        Variant expectedValue = name.Name == "Creatable"
+                            ? Variant.From(false)
+                            : Variant.From((uint)scalar);
+                        Assert.That(read.Results[5].WrappedValue, Is.EqualTo(expectedValue), label);
+                    }
                 }
-                await CheckTargetsAsync("HasModellingRule").ConfigureAwait(false);
+                await VerifyTargetsAsync(member, "HasModellingRule", ct).ConfigureAwait(false);
                 if (member.Name != m_nodes + "UAMethod")
                 {
-                    await CheckTargetsAsync("HasTypeDefinition").ConfigureAwait(false);
+                    await VerifyTargetsAsync(member, "HasTypeDefinition", ct).ConfigureAwait(false);
                 }
-
-                async Task CheckTargetsAsync(string relation)
+                foreach (string relation in s_stateReferences)
                 {
-                    NodeId[] expected = [.. member.Element(m_nodes + "References")!.Elements()
-                        .Where(r => (string?)r.Attribute("ReferenceType") == relation).Select(r => Resolve(r.Value))];
-                    var targets = new List<NodeId>();
-                    await foreach (ReferenceDescription reference in m_session.EnumerateReferencesAsync(
-                        id, Resolve(relation), includeSubtypes: false, ct: ct).ConfigureAwait(false))
+                    if (member.Element(m_nodes + "References")!.Elements().Any(r =>
+                        (string?)r.Attribute("ReferenceType") == relation && (bool?)r.Attribute("IsForward") != false))
                     {
-                        targets.Add(LocalDiscoveryTarget(reference.NodeId, m_session));
+                        await VerifyTargetsAsync(member, relation, ct).ConfigureAwait(false);
                     }
-                    Assert.That(targets, Is.EquivalentTo(expected), $"{label}/{relation}");
                 }
+            }
+
+            private async Task VerifyTargetsAsync(XElement member, string relation, CancellationToken ct)
+            {
+                NodeId id = Resolve(member.Attribute("NodeId")!.Value);
+                NodeId[] expected = [.. member.Element(m_nodes + "References")!.Elements()
+                    .Where(r => (string?)r.Attribute("ReferenceType") == relation &&
+                        (bool?)r.Attribute("IsForward") != false).Select(r => Resolve(r.Value))];
+                var targets = new List<NodeId>();
+                await foreach (ReferenceDescription reference in m_session.EnumerateReferencesAsync(
+                    id, Resolve(relation), includeSubtypes: false, ct: ct).ConfigureAwait(false))
+                {
+                    targets.Add(LocalDiscoveryTarget(reference.NodeId, m_session));
+                }
+                Assert.That(targets, Is.EquivalentTo(expected), $"{id}/{relation}");
             }
 
             private void VerifyArguments(XElement property, Variant value, string label)
@@ -263,6 +296,9 @@ namespace Opc.Ua.AI.Tests
             }
 
             private static readonly string[] s_directions = ["InputArguments", "OutputArguments"];
+            private static readonly string[] s_programControls = ["Start", "Suspend", "Resume", "Halt", "Reset"];
+            private static readonly string[] s_stateReferences =
+                ["HasSubStateMachine", "FromState", "ToState", "HasEffect", "HasCause"];
             private readonly ISession m_session;
             private readonly XNamespace m_nodes;
             private readonly XElement m_model;
