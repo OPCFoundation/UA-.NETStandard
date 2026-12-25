@@ -104,8 +104,7 @@ namespace Opc.Ua.OpenUsd.Tests
         [NonParallelizable]
         public void NativeStagesAgreeOnMeshTopologyDefaultsAndOrderedPathsAfterExport()
         {
-            const string input = """
-                #usda 1.0
+            const string input = "#usda 1.0\n" + """
                 (
                     defaultPrim = "Bench"
                     upAxis = "Z"
