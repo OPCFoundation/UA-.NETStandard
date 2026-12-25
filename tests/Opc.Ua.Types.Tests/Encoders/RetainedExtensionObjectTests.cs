@@ -291,7 +291,7 @@ namespace Opc.Ua.Types.Tests.Encoders
             ServiceMessageContext context = CreateContext();
             MatrixOf<ExtensionObject> items = new ExtensionObject[,]
             {
-                { new ExtensionObject(CreateArgument()), new ExtensionObject(CreateArgument()) }
+                { new ExtensionObject(CreateArgument()), new ExtensionObject(CreateArgument()), default }
             };
             byte[] wire = Encode(encoding, context, e =>
                 e.WriteInlineMatrixValue("M", Variant.From(items)));
@@ -307,9 +307,36 @@ namespace Opc.Ua.Types.Tests.Encoders
             MatrixOf<Argument> typed = raw.GetStructureMatrix<Argument>(context: decoder.Context);
             Assert.That(typed.Dimensions, Is.EqualTo(items.Dimensions));
             Assert.That(typed.Span[1].Name, Is.EqualTo(CreateArgument().Name));
+            Assert.That(typed.Span[2], Is.Null);
             Assert.That(() => raw.GetStructureMatrix<JsonAuditRegressionTests.Sample>(context: decoder.Context),
                 Throws.TypeOf<ServiceResultException>()
                     .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadDecodingError));
+        }
+
+        [Test]
+        public void InlineTypedMatrixUsesTheEnclosingBodyBudget()
+        {
+            ServiceMessageContext context = CreateContext();
+            MatrixOf<ExtensionObject> items = new ExtensionObject[,]
+            {
+                { new ExtensionObject(CreateArgument()), new ExtensionObject(CreateArgument()) }
+            };
+            byte[] wire = Encode(EncodingType.Binary, context, e =>
+                e.WriteInlineMatrixValue("M", Variant.From(items)));
+            var budget = new CapturedBodyBudget(2);
+            budget.Charge();
+            var replay = new ServiceMessageContext(context, context.Telemetry)
+            {
+                IsRetainedDecode = true,
+                CaptureBudget = budget,
+                ExtensionObjectCapturePolicy = new Policy()
+            };
+            using IDecoder decoder = Open(EncodingType.Binary, replay, wire, false);
+            Variant raw = decoder.ReadVariantValue("M", TypeInfo.Create(BuiltInType.ExtensionObject, 2));
+            Assert.That(() => raw.GetStructureMatrix<Argument>(context: replay),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo(StatusCodes.BadEncodingLimitsExceeded));
         }
 
         [Test]

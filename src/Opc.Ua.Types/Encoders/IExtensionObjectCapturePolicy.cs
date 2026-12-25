@@ -2,9 +2,69 @@
 // SPDX-License-Identifier: MIT
 
 using System.Diagnostics.CodeAnalysis;
+using Opc.Ua.Types;
 
 namespace Opc.Ua
 {
+    /// <summary>
+    /// Counts bodies across a single delivery and detects captures hidden from generated visitors.
+    /// </summary>
+    internal sealed class CapturedBodyBudget(int maximum)
+    {
+        /// <summary>
+        /// Records a nested body that must be decoded inline or exposed by the next visitor pass.
+        /// </summary>
+        internal void RecordNestedBody()
+        {
+            m_pending++;
+        }
+
+        /// <summary>
+        /// Counts an element consumed directly by a typed-only matrix field.
+        /// </summary>
+        internal void ConsumeInline()
+        {
+            if (m_pending > 0)
+            {
+                m_pending--;
+            }
+            Charge();
+        }
+
+        /// <summary>
+        /// Charges a body once, whether reached through an inline field or a visitor.
+        /// </summary>
+        internal void Charge()
+        {
+            if (++m_charged > maximum)
+            {
+                throw LimitExceeded();
+            }
+        }
+
+        /// <summary>
+        /// Ensures an inherited or handwritten field did not hide part of this delivery.
+        /// </summary>
+        internal void CompleteInspection(int exposed)
+        {
+            if (exposed < m_pending)
+            {
+                throw new ServiceResultException(StatusCodes.BadNotSupported,
+                    "The codec did not expose all captured fields. Regenerate the type and its base visitors.");
+            }
+            m_pending = 0;
+        }
+
+        private static ServiceResultException LimitExceeded()
+        {
+            return new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,
+                "Too many opaque bodies in this delivery.");
+        }
+
+        private int m_pending;
+        private int m_charged;
+    }
+
     /// <summary>
     /// Per-message decisions for opaque application values. The policy owns the origin
     /// mapping snapshot, not the decoder or the session that received the message.

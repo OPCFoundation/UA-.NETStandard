@@ -141,6 +141,11 @@ namespace Opc.Ua
         /// </summary>
         internal int CapturedNestedBodies { get; set; }
 
+        /// <summary>
+        /// Shares the body limit across typed inline decoding and the subsequent visitor pass.
+        /// </summary>
+        internal CapturedBodyBudget? CaptureBudget { get; init; }
+
         /// <inheritdoc/>
         /// <remarks>
         /// Read without a lock: every encoder and decoder of a server reads it, from

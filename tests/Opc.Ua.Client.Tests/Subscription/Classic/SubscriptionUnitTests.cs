@@ -354,6 +354,37 @@ namespace Opc.Ua.Client.Tests
             Assert.That(changes, Is.EqualTo(new[] { SubscriptionChangeMask.Deleted }));
         }
 
+        [TestCase(0u, true)]
+        [TestCase(1u, false)]
+        public async Task ClassicTriggeringMatchesRemovalOrderWithinWireBatchesAsync(uint limit, bool linked)
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var failure = new ComplexTypeDeliveryException(new SetTriggeringResponse
+            {
+                AddResults = [StatusCodes.Good],
+                RemoveResults = [StatusCodes.Good]
+            }, ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError));
+            ISession session = BuildSessionMock(setup: mock =>
+            {
+                mock.SetupGet(s => s.OperationLimits).Returns(new OperationLimits { MaxMonitoredItemsPerCall = limit });
+                mock.Setup(s => s.SetTriggeringAsync(It.IsAny<RequestHeader>(), It.IsAny<uint>(), It.IsAny<uint>(),
+                    It.IsAny<ArrayOf<uint>>(), It.IsAny<ArrayOf<uint>>(), It.IsAny<CancellationToken>()))
+                    .Throws(failure);
+            });
+            using var subscription = new Subscription(telemetry) { Session = session };
+            await subscription.CreateAsync().ConfigureAwait(false);
+            var trigger = new MonitoredItem(telemetry) { StartNodeId = new NodeId(11), ServerId = 11 };
+            var item = new MonitoredItem(telemetry) { StartNodeId = new NodeId(12), ServerId = 12 };
+            subscription.AddItem(trigger);
+            subscription.AddItem(item);
+            trigger.TriggeredItems = [item.ClientHandle];
+            item.TriggeringItemId = trigger.Status.Id;
+            await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                () => subscription.SetTriggeringAsync(trigger, [item], [item])).ConfigureAwait(false);
+            Assert.That(trigger.TriggeredItems.Contains(item.ClientHandle), Is.EqualTo(linked));
+            Assert.That(item.TriggeringItemId, Is.EqualTo(linked ? trigger.Status.Id : 0u));
+        }
+
         [Test]
         public async Task ClassicTriggeringPreservesOnlyAcceptedLinksAfterHeaderFailureAsync()
         {

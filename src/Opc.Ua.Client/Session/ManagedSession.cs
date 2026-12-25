@@ -496,6 +496,7 @@ namespace Opc.Ua.Client
             {
                 m_deferNotificationDecoding = deferNotificationDecoding,
                 m_lazyComplexTypes = lazyComplexTypes,
+                m_eagerComplexTypes = loadComplexTypes,
                 m_engineFactory = engineFactory,
                 m_securityPolicies = ResolveSecurityPolicies(sessionFactory),
                 m_reverseConnectManager = reverseConnectManager,
@@ -564,7 +565,7 @@ namespace Opc.Ua.Client
                     token,
                     modelChangeTracking,
                     loadComplexTypes,
-                    lazyComplexTypes).ConfigureAwait(false);
+                    managed.m_lazyComplexTypes).ConfigureAwait(false);
                 try
                 {
                     await InitializeAfterConnectAsync(
@@ -1832,7 +1833,11 @@ namespace Opc.Ua.Client
                         }
                     }
 
-                    session.ConfigureComplexTypes(m_lazyComplexTypes, this);
+                    // A forwarding factory may expose its policy only on the session it returns.
+                    LazyComplexTypeOptions? delivery = m_lazyComplexTypes ?? session.LazyComplexTypes;
+                    delivery?.Validate(m_eagerComplexTypes);
+                    session.ConfigureComplexTypes(delivery, this);
+                    m_lazyComplexTypes = delivery;
                     session.ConfigureChannelReconnectTimeout(m_channelReconnectTimeout, m_sessionTimeout);
                     WireSessionEvents(session);
                     m_publicationTarget = source;
@@ -4024,6 +4029,7 @@ namespace Opc.Ua.Client
         private IDisposable? m_ownedTransportResources;
         private readonly AsyncReaderWriterLock m_serviceLock = new();
         private LazyComplexTypeOptions? m_lazyComplexTypes;
+        private bool m_eagerComplexTypes;
         private readonly ApplicationConfiguration m_configuration;
         private readonly ConfiguredEndpoint m_configuredEndpoint;
         private readonly string? m_configuredRedundancyPeerUri;

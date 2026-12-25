@@ -316,7 +316,8 @@ namespace Opc.Ua
         /// </summary>
         internal bool TryDecodeRetained(
             IServiceMessageContext context,
-            [NotNullWhen(true)] out IEncodeable? value)
+            [NotNullWhen(true)] out IEncodeable? value,
+            CapturedBodyBudget? budget = null)
         {
             value = null;
             if (m_rawBody is IExtensionObjectCapture capture)
@@ -325,7 +326,7 @@ namespace Opc.Ua
                 {
                     return false;
                 }
-                value = capture.Decode(context);
+                value = capture.Decode(context, budget);
                 return value != null;
             }
 
@@ -789,12 +790,13 @@ namespace Opc.Ua
         /// Decodes a fresh instance using the supplied type registrations.
         /// </summary>
         /// <param name="context">The type factory, mapping tables and limits to use for this attempt.</param>
+        /// <param name="budget">The shared count of bodies in this logical delivery.</param>
         /// <returns>
         /// A new instance, or <see langword="null"/> if no codec is registered, the codec cannot create
         /// an instance, or the decoded type does not match the retained identifier.
         /// </returns>
         /// <exception cref="ServiceResultException">The body is malformed or exceeds the decoding limits.</exception>
-        IEncodeable? Decode(IServiceMessageContext context);
+        IEncodeable? Decode(IServiceMessageContext context, CapturedBodyBudget? budget);
 
         /// <summary>
         /// Checks the retained identity, mappings and size before dispatching a batch.
@@ -887,21 +889,21 @@ namespace Opc.Ua
         protected bool IsReplay => Volatile.Read(ref m_decoded);
 
         /// <inheritdoc/>
-        public IEncodeable? Decode(IServiceMessageContext context)
+        public IEncodeable? Decode(IServiceMessageContext context, CapturedBodyBudget? budget)
         {
             if (IsReplay)
             {
-                return DecodeCore(context);
+                return DecodeCore(context, budget);
             }
             // Concurrent callers receive separate instances, but only one first decode may
             // consume the response budget. Failed attempts still count against that budget.
             lock (LazyInitializer.EnsureInitialized(ref m_firstDecode, static () => new Lock()))
             {
-                return DecodeCore(context);
+                return DecodeCore(context, budget);
             }
         }
 
-        private IEncodeable? DecodeCore(IServiceMessageContext context)
+        private IEncodeable? DecodeCore(IServiceMessageContext context, CapturedBodyBudget? budget)
         {
             var bounded = new ServiceMessageContext(
                 context.Telemetry, context.Factory, context.NamespaceUris, context.ServerUris)
@@ -913,6 +915,7 @@ namespace Opc.Ua
                 MaxEncodingNestingLevels = Math.Min(m_maxNesting, context.MaxEncodingNestingLevels),
                 MaxDecoderRecoveries = Math.Min(m_maxRecoveries, context.MaxDecoderRecoveries),
                 ExtensionObjectCapturePolicy = Policy,
+                CaptureBudget = budget,
                 IsRetainedDecode = true
             };
             CheckSize(bounded);
@@ -1013,6 +1016,7 @@ namespace Opc.Ua
             if (context.IsRetainedDecode)
             {
                 context.CapturedNestedBodies++;
+                context.CaptureBudget?.RecordNestedBody();
             }
             return true;
         }

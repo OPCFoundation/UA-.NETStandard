@@ -108,9 +108,15 @@ namespace Opc.Ua.Client
                     return await SendAsync(context.Session).ConfigureAwait(false);
                 }
             }
-            using ISessionClient? binding = source is ISessionBindingProvider provider
-                and not ISessionBinding and not Session
-                ? await provider.CreateBindingAsync(ct).ConfigureAwait(false) : null;
+            using ISessionClient? binding = source switch
+            {
+                ISessionBinding or Session => null,
+                SessionClient bare when bare.GetType() == typeof(SessionClient) ||
+                    bare.GetType() == typeof(SessionClientBatched) =>
+                    await bare.CaptureDispatchAsync(ct).ConfigureAwait(false),
+                ISessionBindingProvider provider => await provider.CreateBindingAsync(ct).ConfigureAwait(false),
+                _ => null
+            };
             return await SendAsync(binding ?? source).ConfigureAwait(false);
 
             ValueTask<uint> SendAsync(ISessionClient owner)

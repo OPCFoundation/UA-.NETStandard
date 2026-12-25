@@ -525,6 +525,65 @@ namespace Opc.Ua.Client.Tests.WebApi
         }
 
         [Test]
+        public async Task BareClientOpensInstanceFileWithoutTransportBindingAsync()
+        {
+            int calls = 0;
+            var response = new CallResponse
+            {
+                Results = [new CallMethodResult { OutputArguments = [Variant.From(42u)] }]
+            };
+            byte[] body = WebApiBodyCodec.EncodeBody(response,
+                ServiceMessageContext.Create(NUnitTelemetryContext.Create()), JsonEncoderOptions.Compact);
+            using var handler = new StubHandler((_, _) =>
+            {
+                calls++;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(body)
+                });
+            });
+            using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
+            using var client = new SessionClient(channel, channel.MessageContext.Telemetry);
+            client.SessionCreated(new NodeId(1), new NodeId(2));
+            var file = new FileTypeClient(client, new NodeId(100), channel.MessageContext.Telemetry);
+            uint handle = await file.OpenOwnedAsync(6, new NodeId(101), new NodeId(102)).ConfigureAwait(false);
+            Assert.That(handle, Is.EqualTo(42u));
+            Assert.That(calls, Is.EqualTo(1));
+            Assert.That(client.Connected, Is.True);
+        }
+
+        [Test]
+        public async Task BareClientDoesNotCloseAnUndeliveredHandleOnAReplacementSessionAsync()
+        {
+            int calls = 0;
+            SessionClient? original = null;
+            byte[] body = WebApiBodyCodec.EncodeBody(new CallResponse
+            {
+                Results = [new CallMethodResult { OutputArguments = [Variant.From(42u), Variant.From(43u)] }]
+            }, ServiceMessageContext.Create(NUnitTelemetryContext.Create()), JsonEncoderOptions.Compact);
+            using var handler = new StubHandler((_, _) =>
+            {
+                calls++;
+                original!.SessionCreated(new NodeId(1), new NodeId(2));
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(body)
+                });
+            });
+            using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
+            using var client = new SessionClient(channel, channel.MessageContext.Telemetry);
+            original = client;
+            client.SessionCreated(new NodeId(1), new NodeId(2));
+            var file = new FileTypeClient(client, new NodeId(100), channel.MessageContext.Telemetry);
+            await Assert.ThatAsync(
+                async () => await file.OpenOwnedAsync(6, new NodeId(101), new NodeId(102)).ConfigureAwait(false),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadDecodingError));
+            Assert.That(calls, Is.EqualTo(1));
+            Assert.That(client.Connected, Is.True);
+        }
+
+        [Test]
         public async Task InternalNamespaceReadBypassesHeaderDiscoveryAsync()
         {
             var response = new ReadResponse

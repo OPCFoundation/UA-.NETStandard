@@ -1011,6 +1011,25 @@ namespace Opc.Ua
             }
         }
 
+        /// <summary>
+        /// Splits additions and removals in wire order. Both lists share one operation limit.
+        /// </summary>
+        internal static IEnumerable<(int AddStart, int AddEnd, int RemoveStart, int RemoveEnd)> TriggeringBatches(
+            int adds, int removes, uint operationLimit)
+        {
+            int limit = operationLimit == 0 ? int.MaxValue : (int)Math.Min(operationLimit, int.MaxValue);
+            int add = 0;
+            int remove = 0;
+            while (add < adds || remove < removes)
+            {
+                int addCount = Math.Min(limit, adds - add);
+                int removeCount = Math.Min(limit - addCount, removes - remove);
+                yield return (add, add + addCount, remove, remove + removeCount);
+                add += addCount;
+                remove += removeCount;
+            }
+        }
+
         /// <inheritdoc/>
         public override ValueTask<SetTriggeringResponse> SetTriggeringAsync(
             RequestHeader? requestHeader,
@@ -1065,27 +1084,10 @@ namespace Opc.Ua
                     out _,
                     linksToRemove.Count,
                     operationLimit);
-                foreach (ArrayOf<uint> batchLinksToAdd in linksToAdd
-                    .Batch((int)operationLimit))
+                foreach (var batch in TriggeringBatches(linksToAdd.Count, linksToRemove.Count, operationLimit))
                 {
-                    ArrayOf<uint> batchLinksToRemove;
-                    if (operationLimit == 0)
-                    {
-                        batchLinksToRemove = linksToRemove;
-                        linksToRemove = [];
-                    }
-                    else if (batchLinksToAdd.Count < operationLimit)
-                    {
-                        int removeCount = Math.Min(
-                            linksToRemove.Count,
-                            (int)operationLimit - batchLinksToAdd.Count);
-                        batchLinksToRemove = linksToRemove[..removeCount];
-                        linksToRemove = linksToRemove[batchLinksToRemove.Count..];
-                    }
-                    else
-                    {
-                        batchLinksToRemove = [];
-                    }
+                    ArrayOf<uint> batchLinksToAdd = linksToAdd[batch.AddStart..batch.AddEnd];
+                    ArrayOf<uint> batchLinksToRemove = linksToRemove[batch.RemoveStart..batch.RemoveEnd];
 
                     requestHeader.RequestHandle = 0;
                     response = await base.SetTriggeringAsync(
@@ -1121,49 +1123,6 @@ namespace Opc.Ua
                         batchRemoveResults,
                         batchRemoveDiagnosticInfos,
                         response.ResponseHeader.StringTable);
-                }
-
-                if (linksToRemove.Count > 0)
-                {
-                    foreach (ArrayOf<uint> batchLinksToRemove in linksToRemove
-                        .Batch((int)operationLimit))
-                    {
-                        requestHeader.RequestHandle = 0;
-                        var batchLinksToAdd = ArrayOf.Empty<uint>();
-                        response = await base.SetTriggeringAsync(
-                            requestHeader,
-                            subscriptionId,
-                            triggeringItemId,
-                            batchLinksToAdd,
-                            batchLinksToRemove,
-                            ct).ConfigureAwait(false);
-
-                        ArrayOf<StatusCode> batchAddResults = response.AddResults;
-                        ArrayOf<DiagnosticInfo> batchAddDiagnosticInfos = response.AddDiagnosticInfos;
-                        ArrayOf<StatusCode> batchRemoveResults = response.RemoveResults;
-                        ArrayOf<DiagnosticInfo> batchRemoveDiagnosticInfos = response.RemoveDiagnosticInfos;
-
-                        ValidateResponse(batchAddResults, batchLinksToAdd);
-                        ValidateDiagnosticInfos(batchAddDiagnosticInfos, batchLinksToAdd);
-                        ValidateResponse(batchRemoveResults, batchLinksToRemove);
-                        ValidateDiagnosticInfos(batchRemoveDiagnosticInfos, batchLinksToRemove);
-
-                        AddResponses(
-                            ref addResults,
-                            ref addDiagnosticInfos,
-                            ref stringTable,
-                            batchAddResults,
-                            batchAddDiagnosticInfos,
-                            response.ResponseHeader.StringTable);
-
-                        AddResponses(
-                            ref removeResults,
-                            ref removeDiagnosticInfos,
-                            ref stringTable,
-                            batchRemoveResults,
-                            batchRemoveDiagnosticInfos,
-                            response.ResponseHeader.StringTable);
-                    }
                 }
 
                 ValidateResponse(response);

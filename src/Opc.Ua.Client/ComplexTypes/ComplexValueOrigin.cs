@@ -23,8 +23,8 @@ namespace Opc.Ua.Client
             m_jsonProfile = owner.JsonProfile;
             m_namespaceTable = new WeakReference<StringTable>(context.NamespaceUris);
             m_serverTable = new WeakReference<StringTable>(context.ServerUris);
-            m_namespaces = context.NamespaceUris.GetSnapshot(out m_namespaceVersion);
-            m_servers = context.ServerUris.GetSnapshot(out m_serverVersion);
+            m_namespaces = context.NamespaceUris.CapturePrefix(out m_namespaceEpoch);
+            m_servers = context.ServerUris.CapturePrefix(out m_serverEpoch);
         }
 
         /// <inheritdoc/>
@@ -148,8 +148,8 @@ namespace Opc.Ua.Client
         /// </summary>
         internal bool Matches(IServiceMessageContext context)
         {
-            return Matches(context.NamespaceUris, m_namespaceTable, m_namespaceVersion, m_namespaces) &&
-                Matches(context.ServerUris, m_serverTable, m_serverVersion, m_servers);
+            return Matches(context.NamespaceUris, m_namespaceTable, m_namespaceEpoch, m_namespaces) &&
+                Matches(context.ServerUris, m_serverTable, m_serverEpoch, m_servers);
         }
 
         /// <summary>
@@ -179,11 +179,11 @@ namespace Opc.Ua.Client
             return owner;
         }
 
-        private static bool Matches(StringTable table, WeakReference<StringTable> source, long version,
+        private static bool Matches(StringTable table, WeakReference<StringTable> source, long epoch,
             ArrayOf<string> captured)
         {
             if (source.TryGetTarget(out StringTable? original) && ReferenceEquals(table, original) &&
-                table.Version == version)
+                table.MappingEpoch == epoch && table.Count >= captured.Count)
             {
                 return true;
             }
@@ -214,8 +214,8 @@ namespace Opc.Ua.Client
         private ComplexValueOrigin? m_latest;
         private readonly WeakReference<StringTable> m_namespaceTable;
         private readonly WeakReference<StringTable> m_serverTable;
-        private readonly long m_namespaceVersion;
-        private readonly long m_serverVersion;
+        private readonly long m_namespaceEpoch;
+        private readonly long m_serverEpoch;
         private readonly ArrayOf<string> m_namespaces;
         private readonly ArrayOf<string> m_servers;
         private static readonly AdditionalParametersType s_parameters = new();

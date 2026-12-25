@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using NUnit.Framework;
 using Opc.Ua.Client;
 using Opc.Ua.Client.TestFramework;
+using Opc.Ua.Security.Certificates;
 using ManagedSessionType = Opc.Ua.Client.ManagedSession;
 
 // CA2000: integration-test disposables are released by helper cleanup paths.
@@ -256,6 +257,24 @@ namespace Opc.Ua.Sessions.Tests
 
         [Test]
         [CancelAfter(120_000)]
+        public async Task ManagedClientAdoptsPolicyFromReturnedSessionAsync(CancellationToken ct)
+        {
+            ConfiguredEndpoint endpoint = await GetEndpointAsync(SecurityPolicies.None).ConfigureAwait(false);
+            await using ManagedSessionType session = await new ManagedSessionBuilder(ClientFixture.Config, Telemetry)
+                .UseEndpoint(endpoint)
+                .UseSessionFactory(new ForwardingSessionFactory(Telemetry))
+                .ConnectAsync(ct).ConfigureAwait(false);
+            Assert.That(((IApplicationValueDelivery)session).TypedOutputSession, Is.Null);
+            DataValue value = await session.ReadValueAsync(VariableIds.Server_ServerStatus_BuildInfo, ct)
+                .ConfigureAwait(false);
+            ExtensionObject raw = value.WrappedValue.GetExtensionObject();
+            Assert.That(raw.TryGetAsBinary(out _), Is.True);
+            ExtensionObject resolved = await raw.ResolveAsync(ct).ConfigureAwait(false);
+            Assert.That(resolved.TryGetValue(out BuildInfo? _), Is.True);
+        }
+
+        [Test]
+        [CancelAfter(120_000)]
         public async Task LazyManagedCallsUseLiveRequestSettingsAsync(CancellationToken ct)
         {
             ConfiguredEndpoint endpoint = await GetEndpointAsync(SecurityPolicies.None).ConfigureAwait(false);
@@ -421,6 +440,23 @@ namespace Opc.Ua.Sessions.Tests
             {
                 await CloseAndDisposeAsync(second).ConfigureAwait(false);
                 await CloseAndDisposeAsync(first).ConfigureAwait(false);
+            }
+        }
+
+        private sealed class ForwardingSessionFactory(ITelemetryContext telemetry) : DefaultSessionFactory(telemetry)
+        {
+            public override ISession Create(
+                ITransportChannel channel,
+                ApplicationConfiguration configuration,
+                ConfiguredEndpoint endpoint,
+                Certificate? clientCertificate = null,
+                CertificateCollection? clientCertificateChain = null,
+                ArrayOf<EndpointDescription> availableEndpoints = default,
+                ArrayOf<string> discoveryProfileUris = default)
+            {
+                return new Session(new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit },
+                    channel, configuration, endpoint, clientCertificate, clientCertificateChain,
+                    availableEndpoints, discoveryProfileUris, SubscriptionEngineFactory);
             }
         }
     }

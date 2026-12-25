@@ -1072,6 +1072,7 @@ namespace Microsoft.Extensions.DependencyInjection
             {
                 if (sessionOptions.LoadComplexTypes)
                 {
+                    session.InnerSession.LazyComplexTypes?.Validate(eager: true);
                     IComplexTypeSystemFactory complexTypeSystemFactory =
                         sp.GetService<IComplexTypeSystemFactory>() ??
                         new DefaultComplexTypeSystemFactory(telemetry);

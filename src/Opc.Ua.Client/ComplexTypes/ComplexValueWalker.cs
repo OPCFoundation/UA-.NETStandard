@@ -20,6 +20,7 @@ namespace Opc.Ua.Client
         {
             m_owner = owner;
             m_relay = relay;
+            Budget = new CapturedBodyBudget(owner.Options.MaxBodiesPerDelivery);
         }
 
         /// <summary>
@@ -31,6 +32,11 @@ namespace Opc.Ua.Client
         /// Gets the corresponding field paths in the logical unit.
         /// </summary>
         internal List<string> Paths { get; } = [];
+
+        /// <summary>
+        /// Gets the aggregate allowance shared with decoders of typed inline fields.
+        /// </summary>
+        internal CapturedBodyBudget Budget { get; }
 
         /// <inheritdoc/>
         public int ElementIndex { get; set; } = -1;
@@ -52,6 +58,10 @@ namespace Opc.Ua.Client
                 Paths.Clear();
             }
             VisitEncodeable(root.GetType().Name, root);
+            if (InspectOnly)
+            {
+                Budget.CompleteInspection(Bodies.Count);
+            }
             if (replacements != null && m_position != replacements.Length)
             {
                 throw new ServiceResultException(StatusCodes.BadDecodingError, "The application value graph changed.");
@@ -122,11 +132,7 @@ namespace Opc.Ua.Client
                 return m_replacements[m_position++];
             }
             Paths.Add(FormatPath(fieldName));
-            if (++m_totalBodies > m_owner.Options.MaxBodiesPerDelivery)
-            {
-                throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,
-                    "Too many opaque bodies in this delivery.");
-            }
+            Budget.Charge();
             Bodies.Add(value);
             return value;
         }
@@ -141,7 +147,8 @@ namespace Opc.Ua.Client
             // Generated clones copy DataValue structs by value. Detach their mutable
             // payloads before the replacement pass writes into nested containers.
             Variant payload = value.WrappedValue;
-            if (!InspectOnly && payload.TypeInfo.BuiltInType is BuiltInType.ExtensionObject or BuiltInType.Variant)
+            if (!InspectOnly && payload.TypeInfo.BuiltInType is BuiltInType.ExtensionObject or BuiltInType.Variant &&
+                !(payload.TryGetValue(out ExtensionObject scalar) && scalar.CapturePolicy != null))
             {
                 payload = payload.Copy();
             }
@@ -227,7 +234,7 @@ namespace Opc.Ua.Client
 
         private string FormatPath(string fieldName)
         {
-            var path = new StringBuilder();
+            StringBuilder path = (m_pathBuilder ??= new StringBuilder(64)).Clear();
             foreach ((string name, int index) in m_path)
             {
                 path.Append(name);
@@ -248,8 +255,8 @@ namespace Opc.Ua.Client
         private readonly ComplexTypeCoordinator m_owner;
         private readonly bool m_relay;
         private readonly List<(string Name, int Index)> m_path = [];
+        private StringBuilder? m_pathBuilder;
         private ExtensionObject[]? m_replacements;
         private int m_position;
-        private int m_totalBodies;
     }
 }

@@ -144,6 +144,60 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Pins a bare client's session and channel for an instance Open and any compensating Close.
+        /// A transport without a native binding does not expose a public generation-bound client.
+        /// </summary>
+        internal async ValueTask<ISessionClient> CaptureDispatchAsync(CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            ITransportChannel channel = CaptureChannel(out long generation);
+            if (channel is ITransportChannelBindingProvider)
+            {
+                return await CreateBindingAsync(ct).ConfigureAwait(false);
+            }
+            IServiceMessageContext context = channel.MessageContext;
+            long incarnation;
+            NodeId sessionId;
+            NodeId token;
+            lock (m_sessionBindingGate)
+            {
+                incarnation = m_sessionIncarnation;
+                sessionId = SessionId;
+                token = AuthenticationToken;
+            }
+            if (sessionId.IsNull || token.IsNull)
+            {
+                throw new ServiceResultException(StatusCodes.BadSessionClosed);
+            }
+            var client = new DispatchClient(channel, context.Telemetry)
+            {
+                ServiceDispatch = SendAsync,
+                ReturnDiagnostics = ReturnDiagnostics,
+                DefaultTimeoutHint = DefaultTimeoutHint,
+                ActivityTraceFlags = ActivityTraceFlags
+            };
+            client.SessionCreated(sessionId, token);
+            return client;
+
+            ValueTask<IServiceResponse> SendAsync(
+                ITransportChannel source, IServiceRequest request, CancellationToken ct)
+            {
+                lock (m_sessionBindingGate)
+                {
+                    if (m_sessionIncarnation != incarnation)
+                    {
+                        throw TransportChannelBinding.InvalidBinding();
+                    }
+                }
+                if (!IsChannelCurrent(source, generation) || !ReferenceEquals(source.MessageContext, context))
+                {
+                    throw TransportChannelBinding.InvalidBinding();
+                }
+                return ServiceDispatch(source, request, ct);
+            }
+        }
+
+        /// <summary>
         /// A bound client invokes generated services directly, without an enclosing session batch.
         /// </summary>
         internal Func<ITransportChannel, IServiceRequest, CancellationToken, ValueTask<IServiceResponse>>?
@@ -151,6 +205,20 @@ namespace Opc.Ua
 
         private readonly Lock m_sessionBindingGate = new();
         private long m_sessionIncarnation;
+
+        private sealed class DispatchClient(ITransportChannel channel, ITelemetryContext telemetry)
+            : SessionClient(channel, telemetry)
+        {
+            protected override void Dispose(bool disposing)
+            {
+                if (!Disposed)
+                {
+                    ReleaseChannel();
+                    DisposeClientResources();
+                }
+                base.Dispose(disposing);
+            }
+        }
 
         private sealed class BoundSessionClient : SessionClient, ISessionBinding
         {

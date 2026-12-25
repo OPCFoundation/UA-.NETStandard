@@ -1786,44 +1786,52 @@ namespace Opc.Ua.Client
             }
 
             // Call the Session SetTriggering method
+            uint operationLimit = Session.OperationLimits?.MaxMonitoredItemsPerCall ?? 0;
+            ArrayOf<uint> additions = serverIdsToAdd;
+            ArrayOf<uint> removals = serverIdsToRemove;
             (SetTriggeringResponse response, ComplexTypeDeliveryException? error) =
                 await SubscriptionServiceDelivery.ReceiveAsync(() => Session.SetTriggeringAsync(
-                    null, Id, triggeringItem.Status.Id, serverIdsToAdd, serverIdsToRemove, ct)).ConfigureAwait(false);
+                    null, Id, triggeringItem.Status.Id, additions, removals, ct)).ConfigureAwait(false);
 
-            ClientBase.ValidateResponse(response.AddResults, serverIdsToAdd.ToArrayOf());
-            ClientBase.ValidateResponse(response.RemoveResults, serverIdsToRemove.ToArrayOf());
+            ClientBase.ValidateResponse(response.AddResults, additions);
+            ClientBase.ValidateResponse(response.RemoveResults, removals);
             // Update the triggering relationships for automatic restoration
             lock (m_cache)
             {
-                for (int i = 0; i < clientHandlesToAdd.Count; i++)
+                foreach (var batch in SessionClientBatched.TriggeringBatches(additions.Count, removals.Count,
+                    operationLimit))
                 {
-                    if (StatusCode.IsNotGood(response.AddResults[i]))
+                    // Part 4 5.13.5.2 applies removals before additions within each physical request.
+                    for (int i = batch.RemoveStart; i < batch.RemoveEnd; i++)
                     {
-                        continue;
+                        if (StatusCode.IsNotGood(response.RemoveResults[i]))
+                        {
+                            continue;
+                        }
+                        uint clientHandle = clientHandlesToRemove[i];
+                        triggeringItem.TriggeredItems = triggeringItem.TriggeredItems.RemoveItem(clientHandle);
+                        if (m_monitoredItems.TryGetValue(clientHandle, out MonitoredItem? triggeredItem) &&
+                            triggeredItem.TriggeringItemId == triggeringItem.Status.Id)
+                        {
+                            triggeredItem.TriggeringItemId = 0;
+                        }
                     }
-                    uint clientHandle = clientHandlesToAdd[i];
-                    if (!triggeringItem.TriggeredItems.Contains(clientHandle))
-                    {
-                        triggeringItem.TriggeredItems = triggeringItem.TriggeredItems.AddItem(clientHandle);
-                    }
-                    if (m_monitoredItems.TryGetValue(clientHandle, out MonitoredItem? triggeredItem))
-                    {
-                        triggeredItem.TriggeringItemId = triggeringItem.Status.Id;
-                    }
-                }
 
-                for (int i = 0; i < clientHandlesToRemove.Count; i++)
-                {
-                    if (StatusCode.IsNotGood(response.RemoveResults[i]))
+                    for (int i = batch.AddStart; i < batch.AddEnd; i++)
                     {
-                        continue;
-                    }
-                    uint clientHandle = clientHandlesToRemove[i];
-                    triggeringItem.TriggeredItems = triggeringItem.TriggeredItems.RemoveItem(clientHandle);
-                    if (m_monitoredItems.TryGetValue(clientHandle, out MonitoredItem? triggeredItem) &&
-                        triggeredItem.TriggeringItemId == triggeringItem.Status.Id)
-                    {
-                        triggeredItem.TriggeringItemId = 0;
+                        if (StatusCode.IsNotGood(response.AddResults[i]))
+                        {
+                            continue;
+                        }
+                        uint clientHandle = clientHandlesToAdd[i];
+                        if (!triggeringItem.TriggeredItems.Contains(clientHandle))
+                        {
+                            triggeringItem.TriggeredItems = triggeringItem.TriggeredItems.AddItem(clientHandle);
+                        }
+                        if (m_monitoredItems.TryGetValue(clientHandle, out MonitoredItem? triggeredItem))
+                        {
+                            triggeredItem.TriggeringItemId = triggeringItem.Status.Id;
+                        }
                     }
                 }
             }

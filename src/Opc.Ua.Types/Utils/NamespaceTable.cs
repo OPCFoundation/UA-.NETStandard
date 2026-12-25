@@ -123,6 +123,8 @@ namespace Opc.Ua
                     if (i >= updated.Count || !string.Equals(m_strings[i], updated[i], StringComparison.Ordinal))
                     {
                         Interlocked.Increment(ref m_storage.MappingEpoch);
+                        m_storage.Prefix = [];
+                        m_storage.PrefixLength = 0;
                         break;
                     }
                 }
@@ -286,6 +288,32 @@ namespace Opc.Ua
             {
                 version = m_version;
                 return [.. m_strings];
+            }
+        }
+
+        /// <summary>
+        /// Shares append-only URI prefixes between captured values. Published slots are never
+        /// overwritten, and a reassignment detaches the buffer before the new mapping is visible.
+        /// </summary>
+        internal ArrayOf<string> CapturePrefix(out long epoch)
+        {
+            lock (m_syncRoot)
+            {
+                epoch = m_storage.MappingEpoch;
+                int count = m_strings.Count;
+                if (m_storage.Prefix.Length < count)
+                {
+                    int capacity = Math.Max(count, Math.Min(ushort.MaxValue, m_storage.Prefix.Length * 2));
+                    m_storage.Prefix = new string[capacity];
+                    m_storage.PrefixLength = 0;
+                }
+                int start = m_storage.PrefixLength;
+                if (start < count)
+                {
+                    m_strings.CopyTo(start, m_storage.Prefix, start, count - start);
+                    m_storage.PrefixLength = count;
+                }
+                return new ArrayOf<string>(new ReadOnlyMemory<string>(m_storage.Prefix, 0, count));
             }
         }
 
@@ -522,6 +550,12 @@ namespace Opc.Ua
 
             /// <summary>Counts changes to existing mappings rather than additions.</summary>
             internal long MappingEpoch;
+
+            /// <summary>Append-only backing storage for captured URI prefixes.</summary>
+            internal string[] Prefix = [];
+
+            /// <summary>Number of immutable entries already published.</summary>
+            internal int PrefixLength;
 
             /// <summary>Reserves the captured namespace prefix during a decision.</summary>
             internal Publication? PublicationPending;

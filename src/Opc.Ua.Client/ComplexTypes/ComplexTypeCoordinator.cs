@@ -383,7 +383,7 @@ namespace Opc.Ua.Client
             {
                 image = owner.Origin.Create(owner.Source, image.Factory);
             }
-            if (!body.TryDecodeRetained(image, out IEncodeable? decoded))
+            if (!body.TryDecodeRetained(image, out IEncodeable? decoded, walker.Budget))
             {
                 throw new ServiceResultException(StatusCodes.BadDecodingError,
                     $"Could not decode application value at {walker.Paths[index]}.");

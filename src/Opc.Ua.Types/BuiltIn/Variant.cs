@@ -2023,18 +2023,28 @@ namespace Opc.Ua
         {
             // A generated subtype matrix has no raw slots. Decode its registered elements
             // only while resolving the enclosing body, never on an application's typed probe.
-            if (context is ServiceMessageContext { IsRetainedDecode: true } &&
+            if (context is ServiceMessageContext { IsRetainedDecode: true } replay &&
                 TryGetValue(out MatrixOf<ExtensionObject> bodies) && !bodies.IsNull)
             {
                 var elements = new T[bodies.Count];
                 for (int i = 0; i < elements.Length; i++)
                 {
                     ExtensionObject body = bodies.Span[i];
+                    if (body.IsNull && default(T) is null)
+                    {
+                        elements[i] = default!;
+                        continue;
+                    }
+                    if (body.CapturePolicy != null)
+                    {
+                        replay.CaptureBudget?.ConsumeInline();
+                    }
                     if (body.TryGetValue(out T? typed))
                     {
                         elements[i] = typed;
                     }
-                    else if (body.TryDecodeRetained(context, out IEncodeable? decoded) && decoded is T item)
+                    else if (body.TryDecodeRetained(context, out IEncodeable? decoded, replay.CaptureBudget) &&
+                        decoded is T item)
                     {
                         elements[i] = item;
                     }
