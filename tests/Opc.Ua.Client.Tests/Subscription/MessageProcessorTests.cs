@@ -2104,6 +2104,95 @@ namespace Opc.Ua.Client.Subscriptions
         }
 
         /// <summary>
+        /// A Publish decoded before reactivation can reach ingress after the activation marker has run.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [CancelAfter(10_000)]
+        public async Task LateRetiredPublishDoesNotWaitForAnotherActivationAsync(bool evicted, CancellationToken ct)
+        {
+            NotificationMessage late = BuildDataChangeMessage(2);
+            var delivery = new FakeNotificationDelivery((message, _) =>
+            {
+                if (ReferenceEquals(message, late))
+                {
+                    throw new ServiceResultException(new NotificationConversionError(
+                        new ServiceResultException(StatusCodes.BadInvalidState), [], generationRetired: true)
+                    {
+                        CanRepublishNow = true
+                    });
+                }
+                return new ValueTask<NotificationMessage>(message);
+            });
+            SetupRepublishFailingFirst(2, evicted ? 1 : 0, unavailable: true);
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                new FakeTimeProvider(), delivery) { Id = 50 };
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            sut.RecoverAfterReactivation();
+            await WaitForKeepAliveBarrierAsync(sut, 2).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(late, [], []).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(3), [3], []).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(3).WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(evicted ? new uint[] { 1, 3 } : [1, 2, 3]));
+            m_mockServices.Verify(c => c.RepublishAsync(It.IsAny<RequestHeader>(), 50, 2,
+                It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        /// <summary>
+        /// An advertised predecessor must finish before a successor gets its own full Republish retry budget.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [CancelAfter(10_000)]
+        public async Task TransferRetriesEachAdvertisedSequenceInOrderAsync(bool buffered, CancellationToken ct)
+        {
+            NotificationMessage original = BuildDataChangeMessage(3);
+            var delivery = new FakeNotificationDelivery((message, _) =>
+            {
+                if (ReferenceEquals(message, original))
+                {
+                    throw new ServiceResultException(new NotificationConversionError(
+                        new ServiceResultException(StatusCodes.BadInvalidState), [], generationRetired: true));
+                }
+                return new ValueTask<NotificationMessage>(message);
+            });
+            var attempts = new List<uint>();
+            m_mockServices.Setup(s => s.RepublishAsync(null, 50, It.IsAny<uint>(), It.IsAny<CancellationToken>()))
+                .Returns((RequestHeader _, uint _, uint sequence, CancellationToken _) =>
+                {
+                    attempts.Add(sequence);
+                    if (attempts.Count(n => n == sequence) <= (sequence == 2 ? 2 : 1))
+                    {
+                        throw new ServiceResultException(StatusCodes.BadTimeout);
+                    }
+                    return new ValueTask<RepublishResponse>(new RepublishResponse
+                    {
+                        NotificationMessage = BuildDataChangeMessage(sequence)
+                    });
+                });
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                new FakeTimeProvider(), delivery) { Id = 50 };
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            if (buffered)
+            {
+                await sut.OnPublishReceivedAsync(original, [], []).ConfigureAwait(false);
+                await WaitForMissingCountAsync(sut, 1).ConfigureAwait(false);
+            }
+            await sut.RecoverTransferredMessagesAsync([2, 3], ct).ConfigureAwait(false);
+            for (uint sequence = 4; sequence <= 6; sequence++)
+            {
+                await sut.OnPublishReceivedAsync(BuildDataChangeMessage(sequence), [sequence], [])
+                    .ConfigureAwait(false);
+            }
+            await m_completion.WaitForQueuedAckAsync(6).WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(attempts, Is.EqualTo(new uint[] { 2, 2, 2, 3, 3 }));
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1, 2, 3, 4, 5, 6 }));
+            Assert.That(m_completion.QueuedAcks.Select(ack => ack.SequenceNumber), Is.EqualTo(sut.DataSequenceNumbers));
+        }
+
+        /// <summary>
         /// Retrying a retired sequence at the start of a keep-alive also advances that keep-alive's gap cursor.
         /// </summary>
         [Test]
@@ -4046,7 +4135,7 @@ namespace Opc.Ua.Client.Subscriptions
             }
         }
 
-        private void SetupRepublishFailingFirst(uint failingSequenceNumber, int failures)
+        private void SetupRepublishFailingFirst(uint failingSequenceNumber, int failures, bool unavailable = false)
         {
             int remaining = failures;
             m_mockServices
@@ -4060,7 +4149,8 @@ namespace Opc.Ua.Client.Subscriptions
                     if (sequenceNumber == failingSequenceNumber &&
                         Interlocked.Decrement(ref remaining) >= 0)
                     {
-                        throw new ServiceResultException(StatusCodes.BadSecureChannelClosed);
+                        throw new ServiceResultException(unavailable
+                            ? StatusCodes.BadMessageNotAvailable : StatusCodes.BadSecureChannelClosed);
                     }
                     return new ValueTask<RepublishResponse>(new RepublishResponse
                     {

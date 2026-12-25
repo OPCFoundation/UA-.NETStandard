@@ -376,6 +376,10 @@ Close identifiers together. The caller owns any successfully returned handle. If
 fails, `FileTypeStreamExtensions.ShouldCloseAfterFailure(closing, error)` distinguishes a failed
 transfer from a received non-Bad terminal result. Do not retry Close or commit after that result.
 
+For a temporary read, generation, readiness polling and cleanup on a polling failure use the
+issuing session. A replacement session cannot close the old handle. This protection during
+acquisition does not make a returned stream portable across sessions.
+
 Use [`SessionRequestContext`](Sessions.md#generation-bound-client-requests) when
 retaining a remote file handle across calls. If the owning managed session
 recovers, the transfer fails rather than sending the old handle to its

@@ -101,9 +101,9 @@ namespace Opc.Ua.Client.Tests.FileSystem
         /// <summary>
         /// Malformed Open diagnostics trigger cleanup on the original session binding before it is disposed.
         /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task OpenAndMalformedResponseCleanupUseTheSameBindingAsync(bool instance)
+        [Test]
+        public async Task OpenAndMalformedResponseCleanupUseTheSameBindingAsync(
+            [Values] bool instance, [Values] bool surplus)
         {
             var owner = new Mock<ISessionClient>(MockBehavior.Strict);
             owner.As<ISessionBindingProvider>().Setup(p => p.CreateBindingAsync(It.IsAny<CancellationToken>()))
@@ -111,18 +111,20 @@ namespace Opc.Ua.Client.Tests.FileSystem
             m_session.Setup(s => s.Dispose());
             NodeId open = instance ? new NodeId(502u) : MethodIds.FileType_Open;
             NodeId close = instance ? new NodeId(503u) : MethodIds.FileType_Close;
+            var issued = new CallMethodResult { OutputArguments = [Variant.From(kHandle)] };
             m_session.Setup(s => s.CallAsync(null, It.Is<ArrayOf<CallMethodRequest>>(r => r[0].MethodId == open),
                 It.IsAny<CancellationToken>())).ReturnsAsync(new CallResponse
                 {
-                    Results = [new CallMethodResult { OutputArguments = [Variant.From(kHandle)] }],
-                    DiagnosticInfos = [new DiagnosticInfo(), new DiagnosticInfo()]
+                    Results = surplus ? [issued, new CallMethodResult()] : [issued],
+                    DiagnosticInfos = surplus ? [] : [new DiagnosticInfo(), new DiagnosticInfo()]
                 });
             var file = new FileTypeClient(owner.Object, m_file.ObjectId, m_file.Telemetry);
             MethodOutputException? failure = await Assert.ThrowsAsync<MethodOutputException>(
                 async () => await file.OpenOwnedAsync(6, instance ? open : default, instance ? close : default)
                     .ConfigureAwait(false)).ConfigureAwait(false);
             Assert.That(failure!.Response.Results[0].OutputArguments[0], Is.EqualTo(Variant.From(kHandle)));
-            Assert.That(failure.Response.DiagnosticInfos.Count, Is.EqualTo(2));
+            Assert.That(failure.Response.Results.Count, Is.EqualTo(surplus ? 2 : 1));
+            Assert.That(failure.Response.DiagnosticInfos.Count, Is.EqualTo(surplus ? 0 : 2));
             Assert.That(failure.CleanupResult!.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(m_calls, Has.Count.EqualTo(1));
             Assert.That(m_calls[0].Request.MethodId, Is.EqualTo(close));

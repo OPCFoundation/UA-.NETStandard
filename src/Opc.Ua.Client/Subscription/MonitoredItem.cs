@@ -1273,7 +1273,7 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
             private void Notify(ServiceResult error, bool final, ExtensionObject result)
             {
                 result.TryGetValue(out MonitoringFilterResult? filterResult);
-                if (ServiceResult.IsGood(error) || !result.IsNull)
+                if (ServiceResult.IsGood(error) || !result.IsNull || Item.FilterResultError != null)
                 {
                     Item.RawFilterResult = filterResult == null ? result : default;
                     if (!result.IsNull || Item.FilterResultError != null)

@@ -372,17 +372,17 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Preserves a completed method when only the diagnostic array is malformed.
+        /// Preserves a completed single method when the server returns surplus results or malformed diagnostics.
         /// </summary>
         internal static void ValidateCallResponse(CallResponse response, ArrayOf<CallMethodRequest> requests)
         {
-            ClientBase.ValidateResponse(response.Results, requests);
             try
             {
+                ClientBase.ValidateResponse(response.Results, requests);
                 ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, requests);
             }
-            catch (ServiceResultException ex) when (response.Results.Count == 1 &&
-                StatusCode.IsNotBad(response.Results[0].StatusCode))
+            catch (ServiceResultException ex) when (requests.Count == 1 && response.Results.Count > 0 &&
+                response.Results[0] is { } first && StatusCode.IsNotBad(first.StatusCode))
             {
                 throw new MethodOutputException(response, ex);
             }

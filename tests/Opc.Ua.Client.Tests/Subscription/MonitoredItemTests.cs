@@ -349,6 +349,39 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
         }
 
         /// <summary>
+        /// A local filter delivery error replaces the prior diagnostics even if the modification was rejected.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void RejectedModifyDeliveryFailureClearsPreviousFilterResult(bool raw)
+        {
+            m_options.Configure(o => o with { StartNodeId = new NodeId("test", 0) });
+            var item = new TestMonitoredItem(m_context, m_options, m_telemetry.CreateLogger("MonitoredItem"));
+            MonitoredItemOptions current = m_options.CurrentValue with { QueueSize = 1 };
+            var initial = new MonitoredItem.Change(item, current with { QueueSize = 2 }, current);
+            initial.SetModifyResult(initial.BindModifyRequest()!, new MonitoredItemModifyResult
+            {
+                RevisedQueueSize = 2,
+                FilterResult = raw
+                    ? new ExtensionObject(DataTypeIds.EventFilterResult, ByteString.From(1, 2))
+                    : new ExtensionObject(new EventFilterResult())
+            }, 0, [], new ResponseHeader());
+            Assert.That(item.RawFilterResult.IsNull, Is.EqualTo(!raw));
+            Assert.That(item.FilterResult == null, Is.EqualTo(raw));
+            var change = new MonitoredItem.Change(item, current with { QueueSize = 3 }, current);
+            var failure = new ComplexTypeDeliveryException(new ModifyMonitoredItemsResponse(),
+                ["Results[0].FilterResult"], new ServiceResultException(StatusCodes.BadDecodingError));
+            item.FilterResultError = failure;
+            change.SetModifyResult(change.BindModifyRequest()!, new MonitoredItemModifyResult
+            {
+                StatusCode = StatusCodes.BadFilterNotAllowed
+            }, 0, [], new ResponseHeader());
+            Assert.That(item.FilterResultError, Is.SameAs(failure));
+            Assert.That(item.RawFilterResult.IsNull, Is.True);
+            Assert.That(item.FilterResult, Is.Null);
+        }
+
+        /// <summary>
         /// A failed monitoring mode change stays pending without resubmitting an accepted queue size change.
         /// </summary>
         [Test]

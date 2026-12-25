@@ -220,6 +220,46 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         }
 
         /// <summary>
+        /// A stale response decoder or a remapped namespace can be recovered without waiting for another activation.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task LiveNotificationDeliveryRecognizesAnExpiredDecoderAsync(bool remap)
+        {
+            await using SessionMock session = SessionMock.Create();
+            session.SetConnected();
+            await using var source = new ComplexTypeCoordinator(session, s_materialized, TimeProvider.System);
+            await using var target = new ComplexTypeCoordinator(session, s_materialized, TimeProvider.System);
+            ExtensionObject raw = Capture(source, new BuildInfo { ProductName = "previous" });
+            var message = new NotificationMessage
+            {
+                SequenceNumber = 2,
+                NotificationData = [new ExtensionObject(new DataChangeNotification
+                {
+                    MonitoredItems = [new MonitoredItemNotification { Value = new DataValue(raw) }]
+                })]
+            };
+            if (remap)
+            {
+                int index = target.Source.NamespaceUris.GetIndexOrAppend("urn:previous");
+                string[] mappings = target.Source.NamespaceUris.ToArray();
+                mappings[index] = "urn:replacement";
+                target.Source.NamespaceUris.Update(mappings);
+            }
+            else
+            {
+                await source.DisposeAsync().ConfigureAwait(false);
+            }
+            ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await target.DeliverAsync(message, CancellationToken.None).ConfigureAwait(false))
+                .ConfigureAwait(false);
+            Assert.That(error!.Result, Is.TypeOf<NotificationConversionError>());
+            var failure = (NotificationConversionError)error.Result;
+            Assert.That(failure.GenerationRetired, Is.True);
+            Assert.That(failure.CanRepublishNow, Is.True);
+        }
+
+        /// <summary>
         /// Resolving a JSON body adds its previously unseen namespace to the session without replacing the raw body.
         /// </summary>
         [Test]

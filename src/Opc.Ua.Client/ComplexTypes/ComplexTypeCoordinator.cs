@@ -68,12 +68,14 @@ namespace Opc.Ua.Client
         /// <summary>
         /// Whether values still belong to the originating binding.
         /// </summary>
-        internal bool IsCurrent => Volatile.Read(ref m_retired) == 0 &&
-            ReferenceEquals(m_session.NullableTransportChannel, m_channel) &&
+        internal bool IsCurrent => IsBindingCurrent &&
             ReferenceEquals(m_channel.MessageContext, Source) &&
             m_channelMappingVersion == (Source as ServiceMessageContext)?.MappingVersion &&
             m_namespaceEpoch == Source.NamespaceUris.MappingEpoch && m_serverEpoch == Source.ServerUris.MappingEpoch &&
             m_origin.Matches(Source);
+
+        private bool IsBindingCurrent => Volatile.Read(ref m_retired) == 0 &&
+            ReferenceEquals(m_session.NullableTransportChannel, m_channel);
 
         /// <inheritdoc/>
         public ValueTask DisposeAsync()
@@ -192,9 +194,14 @@ namespace Opc.Ua.Client
             catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException) &&
                 original is NotificationMessage)
             {
-                throw new ServiceResultException(
-                    new NotificationConversionError(ex, walker == null ? [] : [.. walker.Paths],
-                        !IsCurrent || ex is ServiceResultException { Result: RetiredComplexValueOrigin }));
+                bool retired = !IsCurrent || ex is ServiceResultException { Result: RetiredComplexValueOrigin };
+                // A late Publish can have an older decoder than this delivery. Mapping replacement
+                // also invalidates a decoder without requiring a new authenticated session.
+                throw new ServiceResultException(new NotificationConversionError(
+                    ex, walker == null ? [] : [.. walker.Paths], retired)
+                {
+                    CanRepublishNow = retired && IsBindingCurrent && !m_session.Reconnecting
+                });
             }
         }
 

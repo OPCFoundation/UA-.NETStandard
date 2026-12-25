@@ -250,20 +250,30 @@ namespace Opc.Ua.Client.Tests.FileSystem
             await stream.DisposeAsync().ConfigureAwait(false);
         }
 
-        [Test]
-        public void GenerateForReadThrowsAndClosesHandleWhenStateMachineFails()
+        /// <summary>
+        /// The readiness failure only closes a handle if its issuing session still owns the channel.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void GenerateForReadThrowsAndClosesHandleWhenStateMachineFails(bool replaceSession)
         {
             using var harness = TempTransferHarness.Create();
             harness.UseCompletionStateMachine(
                 ObjectIds.FileTransferStateMachineType_ReadPrepare,
                 ObjectIds.FileTransferStateMachineType_Error);
+            if (replaceSession)
+            {
+                harness.SessionMock.SetupGet(session => session.SessionId)
+                    .Returns(() => new NodeId(harness.StateReads >= 2 ? 2u : 1u));
+            }
 
             Assert.That(
                 async () => await harness.Client
                     .GenerateFileForReadAsync(default, CancellationToken.None)
                     .ConfigureAwait(false),
                 Throws.TypeOf<System.IO.IOException>());
-            Assert.That(harness.CloseCount, Is.EqualTo(1));
+            Assert.That(harness.StateReads, Is.EqualTo(2));
+            Assert.That(harness.CloseCount, Is.EqualTo(replaceSession ? 0 : 1));
         }
 
         [Test]

@@ -337,7 +337,8 @@ namespace Opc.Ua.Client
                 SessionRequestContext context = session.CreateRequestContext(owner: null);
                 try
                 {
-                    return await SendAsync(context.Session).ConfigureAwait(false);
+                    return await SendAsync(context.Session, () => !context.Invalidated.IsCompleted)
+                        .ConfigureAwait(false);
                 }
                 finally
                 {
@@ -350,7 +351,8 @@ namespace Opc.Ua.Client
                     .ConfigureAwait(false);
                 await using (context.ConfigureAwait(false))
                 {
-                    return await SendAsync(context.Session).ConfigureAwait(false);
+                    return await SendAsync(context.Session, () => !context.Invalidated.IsCompleted)
+                        .ConfigureAwait(false);
                 }
             }
             if (source is ISessionBinding existing && source is not SessionClient { IsNativeBinding: true })
@@ -409,7 +411,8 @@ namespace Opc.Ua.Client
         internal static bool TryGetReceivedCall(Exception error,
             [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out CallMethodResult? result)
         {
-            result = error is IReceivedCallFailure { Call: { Results.Count: 1 } call }
+            // These operations issue exactly one method. A malformed surplus result does not undo the first.
+            result = error is IReceivedCallFailure { Call: { Results.Count: > 0 } call }
                 ? call.Results[0] : null;
             return result != null && StatusCode.IsNotBad(result.StatusCode);
         }

@@ -1028,8 +1028,7 @@ namespace Opc.Ua.Client.Subscriptions
 
         private void BufferUntilRecovery(IncomingMessage incoming)
         {
-            if (m_retiredSequence == incoming.Message.SequenceNumber ||
-                !IsNewerSequenceNumber(incoming.Message.SequenceNumber, LastDataSequenceNumberProcessed))
+            if (!IsNewerSequenceNumber(incoming.Message.SequenceNumber, LastDataSequenceNumberProcessed))
             {
                 ReleaseDeferredBodies(incoming.Message);
             }
@@ -1998,35 +1997,38 @@ namespace Opc.Ua.Client.Subscriptions
                             m_messageCapacity.Release();
                         }
                     }
-                    else if (!await TryRepublishAsync(
-                            sequenceNumber,
-                            sequenceNumber,
-                            ct)
-                            .ConfigureAwait(false) &&
-                        m_retiredSequence != sequenceNumber && !m_notDispatched.Contains(sequenceNumber))
+                    else if (!await TryRepublishAsync(sequenceNumber, sequenceNumber, ct).ConfigureAwait(false))
                     {
-                        // Not recovered and no longer remembered as such: moving
-                        // the gate past it would make a later recovery acknowledge
-                        // it as delivered. Stop here, the rest stays ahead of the
-                        // gate and is recovered later.
-                        break;
+                        if (m_delivery != null && m_lastRepublishFailure == RepublishFailure.Transient)
+                        {
+                            // Advertised-only predecessors have the same ordering requirement as originals.
+                            m_retiredSequence = sequenceNumber;
+                        }
+                        else if (m_retiredSequence != sequenceNumber && !m_notDispatched.Contains(sequenceNumber))
+                        {
+                            // Advancing past an unremembered failure could acknowledge it as delivered.
+                            break;
+                        }
                     }
                     if (m_retiredSequence == sequenceNumber)
                     {
-                        if (Volatile.Read(ref m_transfer) != null || !m_notDispatched.Remove(sequenceNumber))
+                        if (Volatile.Read(ref m_transfer) != null || m_lastRepublishFailure == RepublishFailure.None)
                         {
                             // The republished capture itself retired. Wait for the next activation.
                             break;
                         }
-                        if (m_recoveryRepublishFailures != 0 && attempt + 1 < kMaxConsecutiveRepublishFailures)
+                        m_notDispatched.Remove(sequenceNumber);
+                        int failures = advertisedIndex == 0 ? attempt + 1 : 1;
+                        if (m_lastRepublishFailure == RepublishFailure.Transient &&
+                            failures < kMaxConsecutiveRepublishFailures)
                         {
                             // Retry on the next Publish (including a keep-alive), never in the receive loop.
                             // Retain only the server's unprocessed tail; originals go back to their own queues.
                             m_retryTransfer = new TransferRecovery(
-                                advertised.AsSpan(advertisedIndex).ToArray(), generation, attempt + 1);
+                                advertised.AsSpan(advertisedIndex).ToArray(), generation, failures);
                             break;
                         }
-                        // Unavailable or out of retries: the failure observer already owns the original.
+                        // Unavailable or out of retries: the failure has already been reported.
                         // Do not replay it behind a newer callback on a later advertisement.
                         m_retiredSequence = 0;
                     }
@@ -2136,6 +2138,7 @@ namespace Opc.Ua.Client.Subscriptions
             uint curSeqNum,
             CancellationToken ct)
         {
+            m_lastRepublishFailure = RepublishFailure.None;
             if (m_recoveryRepublishCount >= kMaxRepublishPerRecovery ||
                 m_recoveryRepublishFailures >= kMaxConsecutiveRepublishFailures)
             {
@@ -2149,6 +2152,7 @@ namespace Opc.Ua.Client.Subscriptions
                         missing);
                     m_recoveryRepublishCount = int.MaxValue;
                 }
+                m_lastRepublishFailure = RepublishFailure.Limit;
                 RememberNotDispatched(missing);
                 return false;
             }
@@ -2234,8 +2238,10 @@ namespace Opc.Ua.Client.Subscriptions
         {
             if (status == StatusCodes.BadMessageNotAvailable)
             {
+                m_lastRepublishFailure = RepublishFailure.Unavailable;
                 return;
             }
+            m_lastRepublishFailure = RepublishFailure.Transient;
             m_recoveryRepublishFailures++;
         }
 
@@ -2321,6 +2327,15 @@ namespace Opc.Ua.Client.Subscriptions
                     // Only the active recovery walk may republish inline. A pending marker
                     // must run first, before the gap buffer advances beyond this sequence.
                     bool retired = error is NotificationConversionError { GenerationRetired: true };
+                    if (recovery == OriginalRecovery.None &&
+                        error is NotificationConversionError { CanRepublishNow: true })
+                    {
+                        // A response may reach ingress after its decoder's activation marker. Never
+                        // recursively republish a replacement which itself failed conversion.
+                        recovery = publishStateMask == PublishState.Republish
+                            ? OriginalRecovery.Unavailable
+                            : OriginalRecovery.Reactivated;
+                    }
                     bool republish = recovery == OriginalRecovery.Republish ||
                         (recovery == OriginalRecovery.Reactivated && retired);
                     if (republish && pending == null)
@@ -2329,9 +2344,10 @@ namespace Opc.Ua.Client.Subscriptions
                         {
                             return;
                         }
-                        if (recovery == OriginalRecovery.Reactivated && m_notDispatched.Remove(sequenceNumber))
+                        if (recovery == OriginalRecovery.Reactivated && m_lastRepublishFailure != RepublishFailure.None)
                         {
-                            republish = m_recoveryRepublishFailures != 0;
+                            m_notDispatched.Remove(sequenceNumber);
+                            republish = m_lastRepublishFailure == RepublishFailure.Transient;
                             if (republish)
                             {
                                 m_retryTransfer = new TransferRecovery([sequenceNumber], MessageGeneration, 1);
@@ -2617,6 +2633,14 @@ namespace Opc.Ua.Client.Subscriptions
             Unavailable
         }
 
+        private enum RepublishFailure
+        {
+            None,
+            Unavailable,
+            Transient,
+            Limit
+        }
+
         private sealed record TransferRecovery(IReadOnlyList<uint>? Available, long Generation, int Attempt = 0);
 
         /// <summary>
@@ -2797,6 +2821,7 @@ namespace Opc.Ua.Client.Subscriptions
         private long m_pendingBytes;
         private int m_recoveryRepublishCount;
         private int m_recoveryRepublishFailures;
+        private RepublishFailure m_lastRepublishFailure;
         private bool m_recoveryNotDispatchedPruned;
         private static readonly TimeSpan kGapRecoveryTimeout = TimeSpan.FromMilliseconds(2500);
 

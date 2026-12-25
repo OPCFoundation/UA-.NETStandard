@@ -91,22 +91,10 @@ namespace Opc.Ua.Client.FileSystem
             SessionRequestContext requestContext, Variant generateOptions = default, CancellationToken ct = default)
         {
             ValidateRequestContext(requestContext);
-            (NodeId fileId, uint handle, NodeId completion) = await GenerateAsync(generateOptions, true, ct)
+            (NodeId fileId, uint handle) = await GenerateAsync(generateOptions, true, ct)
                 .ConfigureAwait(false);
-            var file = new FileTypeClient(Session, fileId, Session.MessageContext.Telemetry);
-            try
-            {
-                if (!completion.IsNull)
-                {
-                    await WaitForReadTransferAsync(completion, ct).ConfigureAwait(false);
-                }
-                return new SessionFileHandle(requestContext, file, handle);
-            }
-            catch
-            {
-                await file.CloseAfterFailureAsync(handle).ConfigureAwait(false);
-                throw;
-            }
+            var file = new FileTypeClient(Session, fileId, Proxy.Telemetry);
+            return new SessionFileHandle(requestContext, file, handle);
         }
 
         /// <summary>
@@ -116,9 +104,9 @@ namespace Opc.Ua.Client.FileSystem
             SessionRequestContext requestContext, Variant generateOptions = default, CancellationToken ct = default)
         {
             ValidateRequestContext(requestContext);
-            (NodeId fileId, uint handle, _) = await GenerateAsync(generateOptions, false, ct)
+            (NodeId fileId, uint handle) = await GenerateAsync(generateOptions, false, ct)
                 .ConfigureAwait(false);
-            var file = new FileTypeClient(Session, fileId, Session.MessageContext.Telemetry);
+            var file = new FileTypeClient(Session, fileId, Proxy.Telemetry);
             return new SessionFileHandle(requestContext, file, handle, Proxy);
         }
 
@@ -193,34 +181,15 @@ namespace Opc.Ua.Client.FileSystem
             Variant generateOptions = default,
             CancellationToken ct = default)
         {
-            (NodeId fileNodeId, uint handle, NodeId completionStateMachine) =
-                await GenerateAsync(generateOptions, true, ct).ConfigureAwait(false);
-
-            var fileProxy = new FileTypeClient(
-                Session,
-                fileNodeId,
-                Session.MessageContext.Telemetry);
-
-            try
-            {
-                if (!completionStateMachine.IsNull)
-                {
-                    await WaitForReadTransferAsync(completionStateMachine, ct)
-                        .ConfigureAwait(false);
-                }
-                return new UaFileStream(
-                    fileProxy,
-                    handle,
-                    UaFileMode.Read,
-                    initialLength: 0,
-                    initialPosition: 0,
-                    chunkSize: Options.ChunkSize);
-            }
-            catch
-            {
-                await fileProxy.CloseAfterFailureAsync(handle).ConfigureAwait(false);
-                throw;
-            }
+            (NodeId fileNodeId, uint handle) = await GenerateAsync(generateOptions, true, ct).ConfigureAwait(false);
+            var fileProxy = new FileTypeClient(Session, fileNodeId, Proxy.Telemetry);
+            return new UaFileStream(
+                fileProxy,
+                handle,
+                UaFileMode.Read,
+                initialLength: 0,
+                initialPosition: 0,
+                chunkSize: Options.ChunkSize);
         }
 
         /// <summary>
@@ -234,19 +203,19 @@ namespace Opc.Ua.Client.FileSystem
         public async ValueTask<UaTemporaryWriteFile> GenerateFileForWriteAsync(
             Variant generateOptions = default, CancellationToken ct = default)
         {
-            (NodeId fileNodeId, uint handle, _) = await GenerateAsync(generateOptions, false, ct).ConfigureAwait(false);
-            var fileProxy = new FileTypeClient(Session, fileNodeId, Session.MessageContext.Telemetry);
+            (NodeId fileNodeId, uint handle) = await GenerateAsync(generateOptions, false, ct).ConfigureAwait(false);
+            var fileProxy = new FileTypeClient(Session, fileNodeId, Proxy.Telemetry);
             return new UaTemporaryWriteFile(Proxy, fileProxy, fileNodeId, handle, Options.ChunkSize);
         }
 
-        private ValueTask<(NodeId, uint, NodeId)> GenerateAsync(
+        private ValueTask<(NodeId, uint)> GenerateAsync(
             Variant options, bool read, CancellationToken ct)
         {
             return FileTypeStreamExtensions.WithHandleOwnerAsync(Session,
                 (owner, isCurrent) => GenerateOnOwnerAsync(owner, isCurrent, options, read, ct), ct);
         }
 
-        private async ValueTask<(NodeId, uint, NodeId)> GenerateOnOwnerAsync(
+        private async ValueTask<(NodeId, uint)> GenerateOnOwnerAsync(
             ISessionClient owner, Func<bool>? isCurrent, Variant options, bool read, CancellationToken ct)
         {
             TemporaryFileTransferTypeClient proxy = ReferenceEquals(owner, Session) && isCurrent == null
@@ -254,14 +223,20 @@ namespace Opc.Ua.Client.FileSystem
                 {
                     ValidateOwner = isCurrent
                 };
+            NodeId fileId;
+            uint issuedHandle;
+            NodeId completion = default;
             try
             {
                 if (read)
                 {
-                    return await proxy.GenerateFileForReadAsync(options, ct).ConfigureAwait(false);
+                    (fileId, issuedHandle, completion) = await proxy.GenerateFileForReadAsync(options, ct)
+                        .ConfigureAwait(false);
                 }
-                (NodeId file, uint handle) = await proxy.GenerateFileForWriteAsync(options, ct).ConfigureAwait(false);
-                return (file, handle, default);
+                else
+                {
+                    (fileId, issuedHandle) = await proxy.GenerateFileForWriteAsync(options, ct).ConfigureAwait(false);
+                }
             }
             catch (Exception ex) when (FileTypeStreamExtensions.TryGetReceivedCall(ex, out CallMethodResult? result))
             {
@@ -275,6 +250,32 @@ namespace Opc.Ua.Client.FileSystem
                 }
                 throw;
             }
+
+            // Keep the issuing binding alive until the handle can be returned. A failure in the
+            // readiness service is not a failed Generate response and must not be projected as one.
+            try
+            {
+                if (!completion.IsNull)
+                {
+                    await WaitForReadTransferAsync(owner, isCurrent, completion, ct).ConfigureAwait(false);
+                }
+                CheckOwner(isCurrent);
+                return (fileId, issuedHandle);
+            }
+            catch
+            {
+                var file = new FileTypeClient(owner, fileId, Proxy.Telemetry) { ValidateOwner = isCurrent };
+                await file.CloseAfterFailureAsync(issuedHandle).ConfigureAwait(false);
+                throw;
+            }
+        }
+
+        private static void CheckOwner(Func<bool>? isCurrent)
+        {
+            if (isCurrent != null && !isCurrent())
+            {
+                throw new ServiceResultException(StatusCodes.BadInvalidState, "The file transfer session changed.");
+            }
         }
 
         /// <summary>
@@ -282,7 +283,9 @@ namespace Opc.Ua.Client.FileSystem
         /// the asynchronous generation reaches <c>ReadTransfer</c>.
         /// </summary>
         /// <exception cref="IOException"></exception>
-        private async ValueTask WaitForReadTransferAsync(
+        private static async ValueTask WaitForReadTransferAsync(
+            ISessionClient owner,
+            Func<bool>? isCurrent,
             NodeId stateMachine,
             CancellationToken ct)
         {
@@ -313,7 +316,8 @@ namespace Opc.Ua.Client.FileSystem
                     }
                 }
             }.ToArrayOf();
-            TranslateBrowsePathsToNodeIdsResponse response = await Session
+            CheckOwner(isCurrent);
+            TranslateBrowsePathsToNodeIdsResponse response = await owner
                 .TranslateBrowsePathsToNodeIdsAsync(null, browsePaths, ct)
                 .ConfigureAwait(false);
             ClientBase.ValidateResponse(response.Results, browsePaths);
@@ -330,14 +334,15 @@ namespace Opc.Ua.Client.FileSystem
                 {
                     NodeId = ExpandedNodeId.ToNodeId(
                         result.Targets[0].TargetId,
-                        Session.MessageContext.NamespaceUris),
+                        owner.MessageContext.NamespaceUris),
                     AttributeId = Attributes.Value
                 }
             }.ToArrayOf();
             var delay = TimeSpan.FromMilliseconds(50);
             while (true)
             {
-                ReadResponse read = await Session.ReadAsync(
+                CheckOwner(isCurrent);
+                ReadResponse read = await owner.ReadAsync(
                     null,
                     0.0,
                     TimestampsToReturn.Neither,

@@ -102,6 +102,11 @@ namespace Opc.Ua.Client
         /// Whether transfer can recover this notification under a new authenticated generation.
         /// </summary>
         internal bool GenerationRetired { get; }
+
+        /// <summary>
+        /// The decoder's origin expired, but the dispatch session is live and needs no activation marker.
+        /// </summary>
+        internal bool CanRepublishNow { get; init; }
     }
 
     /// <summary>
