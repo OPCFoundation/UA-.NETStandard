@@ -108,8 +108,8 @@ namespace Opc.Ua.Robotics.Server.Tests
             AssertQuaternionEqual(expected, pose.Orientation.Span, 1e-12);
         }
 
-        [TestCase(Math.PI / 2.0)]
-        [TestCase(-Math.PI / 2.0)]
+        [TestCase(Math.PI / 2.0, TestName = nameof(PolePitchConversionDoesNotProduceDomainError) + "(North)")]
+        [TestCase(-Math.PI / 2.0, TestName = nameof(PolePitchConversionDoesNotProduceDomainError) + "(South)")]
         public void PolePitchConversionDoesNotProduceDomainError(double pitch)
         {
             Pose3DDataType pose = PoseMath.FromThreeDFrame(Frame(0.4, pitch, -0.8), "base");
