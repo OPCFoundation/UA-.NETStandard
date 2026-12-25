@@ -174,7 +174,7 @@ namespace Opc.Ua.Client
         {
             if (!m_owner.TryGetTarget(out ComplexTypeCoordinator? owner) || !owner.IsCurrent || !Matches(owner.Source))
             {
-                throw new ServiceResultException(StatusCodes.BadInvalidState, "The source generation has retired.");
+                throw new ServiceResultException(new RetiredComplexValueOrigin());
             }
             return owner;
         }

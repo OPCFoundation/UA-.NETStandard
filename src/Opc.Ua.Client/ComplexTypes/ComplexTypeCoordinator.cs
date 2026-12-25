@@ -193,7 +193,8 @@ namespace Opc.Ua.Client
                 original is NotificationMessage)
             {
                 throw new ServiceResultException(
-                    new NotificationConversionError(ex, walker == null ? [] : [.. walker.Paths]));
+                    new NotificationConversionError(ex, walker == null ? [] : [.. walker.Paths],
+                        !IsCurrent || ex is ServiceResultException { Result: RetiredComplexValueOrigin }));
             }
         }
 

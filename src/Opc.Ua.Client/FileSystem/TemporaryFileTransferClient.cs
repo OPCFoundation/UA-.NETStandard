@@ -243,11 +243,11 @@ namespace Opc.Ua.Client.FileSystem
             Variant options, bool read, CancellationToken ct)
         {
             return FileTypeStreamExtensions.WithHandleOwnerAsync(Session,
-                owner => GenerateOnOwnerAsync(owner, options, read, ct), ct);
+                (owner, isCurrent) => GenerateOnOwnerAsync(owner, isCurrent, options, read, ct), ct);
         }
 
         private async ValueTask<(NodeId, uint, NodeId)> GenerateOnOwnerAsync(
-            ISessionClient owner, Variant options, bool read, CancellationToken ct)
+            ISessionClient owner, Func<bool>? isCurrent, Variant options, bool read, CancellationToken ct)
         {
             TemporaryFileTransferTypeClient proxy = ReferenceEquals(owner, Session)
                 ? Proxy : new TemporaryFileTransferTypeClient(owner, ObjectId, Proxy.Telemetry);
@@ -266,7 +266,8 @@ namespace Opc.Ua.Client.FileSystem
                     result.OutputArguments[0].TryGetValue(out NodeId id) && !id.IsNull &&
                     result.OutputArguments[1].TryGetValue(out uint handle))
                 {
-                    await FileTypeStreamExtensions.CloseUndeliveredHandleAsync(owner, id, handle, ex)
+                    await FileTypeStreamExtensions.CloseUndeliveredHandleAsync(owner, id, handle, ex,
+                        isCurrent: isCurrent)
                         .ConfigureAwait(false);
                 }
                 throw;

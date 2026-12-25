@@ -1980,6 +1980,42 @@ namespace Opc.Ua.Client.Subscriptions
         [TestCase(false)]
         [TestCase(true)]
         [CancelAfter(10_000)]
+        public async Task OnlyAuthenticatedRetirementDefersAcknowledgementUntilTransferAsync(
+            bool retired, CancellationToken ct)
+        {
+            NotificationMessage original = BuildDataChangeMessage(1);
+            var failed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var policy = new FakeNotificationDelivery((message, _) =>
+            {
+                if (ReferenceEquals(message, original))
+                {
+                    var cause = new ServiceResultException(retired
+                        ? StatusCodes.BadInvalidState : StatusCodes.BadSessionIdInvalid);
+                    throw new ServiceResultException(new NotificationConversionError(cause, [], retired));
+                }
+                return new ValueTask<NotificationMessage>(message);
+            })
+            {
+                Failed = _ => failed.TrySetResult(true)
+            };
+            SetupRepublish();
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                delivery: policy) { Id = 50 };
+            await sut.OnPublishReceivedAsync(original, [], []).ConfigureAwait(false);
+            await failed.Task.WaitAsync(ct).ConfigureAwait(false);
+            if (retired)
+            {
+                await sut.RecoverTransferredMessagesAsync([1], ct).ConfigureAwait(false);
+            }
+            await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(retired ? new uint[] { 1 } : Array.Empty<uint>()));
+            m_mockServices.Verify(c => c.RepublishAsync(It.IsAny<RequestHeader>(), 50, 1,
+                It.IsAny<CancellationToken>()), retired ? Times.Once() : Times.Never());
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        [CancelAfter(10_000)]
         public async Task TransferRepublishesRetiredOriginalDrainedBeforeMarkerAsync(
             bool discoveryRetired, CancellationToken ct)
         {

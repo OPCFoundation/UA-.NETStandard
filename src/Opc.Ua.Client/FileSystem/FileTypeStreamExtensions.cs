@@ -57,7 +57,7 @@ namespace Opc.Ua.Client
         /// <summary>
         /// Opens an instance method that optionally returns companion-specific outputs after the handle.
         /// </summary>
-        public static async ValueTask<uint> OpenOwnedAsync(
+        public static ValueTask<uint> OpenOwnedAsync(
             this FileTypeClient file, byte mode, NodeId openId, NodeId closeId, bool allowAdditionalOutputs,
             CancellationToken ct = default)
         {
@@ -70,25 +70,25 @@ namespace Opc.Ua.Client
                 throw new ArgumentException("Specify both Open and Close method identifiers or neither.",
                     nameof(closeId));
             }
-            try
+            return WithHandleOwnerAsync<uint>(file.Session, async (owner, isCurrent) =>
             {
-                return await WithHandleOwnerAsync(file.Session, owner =>
+                try
                 {
                     FileTypeClient proxy = file.Session is IActiveSessionSource
                         ? new FileTypeClient(owner, file.ObjectId, file.Telemetry) : file;
-                    return OpenOnOwnerAsync(owner, proxy, mode, openId, closeId, allowAdditionalOutputs, ct);
-                }, ct)
-                    .ConfigureAwait(false);
-            }
-            catch (ComplexTypeDeliveryException ex) when (ex.TryGetCallResult(out CallMethodResult? result))
-            {
-                if (result.OutputArguments.Count > 0 && result.OutputArguments[0].TryGetValue(out uint handle))
-                {
-                    await CloseUndeliveredHandleAsync(file.Session, file.ObjectId, handle, ex, closeId)
+                    return await OpenOnOwnerAsync(owner, proxy, mode, openId, closeId, allowAdditionalOutputs, ct)
                         .ConfigureAwait(false);
                 }
-                throw;
-            }
+                catch (Exception ex) when (TryGetReceivedCall(ex, out CallMethodResult? result))
+                {
+                    if (result.OutputArguments.Count > 0 && result.OutputArguments[0].TryGetValue(out uint handle))
+                    {
+                        await CloseUndeliveredHandleAsync(owner, file.ObjectId, handle, ex, closeId, isCurrent)
+                            .ConfigureAwait(false);
+                    }
+                    throw;
+                }
+            }, ct);
         }
 
         /// <summary>
@@ -96,19 +96,20 @@ namespace Opc.Ua.Client
         /// </summary>
         /// <typeparam name="T">The result of acquiring the handle.</typeparam>
         internal static async ValueTask<T> WithHandleOwnerAsync<T>(
-            ISessionClient original, Func<ISessionClient, ValueTask<T>> operation, CancellationToken ct)
+            ISessionClient original, Func<ISessionClient, Func<bool>?, ValueTask<T>> operation, CancellationToken ct)
         {
             ISessionClient source = original is IActiveSessionSource facade
                 ? facade.Current ?? throw new ServiceResultException(StatusCodes.BadInvalidState)
                 : original;
             Session? live = source is ManagedSession managedSource ? managedSource.InnerSession : source as Session;
-            if (live?.LazyComplexTypes == null &&
+            SessionClient? concrete = live ?? source as SessionClient;
+            if (concrete != null && live?.LazyComplexTypes == null &&
                 (live?.TransportChannel is IManagedTransportChannel and not ManagedTransportChannelLease ||
-                (source is SessionClient and not ISessionBinding && source.GetType() != typeof(SessionClient) &&
-                source.GetType() != typeof(SessionClientBatched) && source.GetType() != typeof(Session))))
+                (concrete is not ISessionBinding && concrete.GetType() != typeof(SessionClient) &&
+                concrete.GetType() != typeof(SessionClientBatched) && concrete.GetType() != typeof(Session))))
             {
                 // A replacement client cannot reproduce custom Call or request-header overrides.
-                return await SendAsync(source).ConfigureAwait(false);
+                return await SendAsync(concrete, concrete.CaptureDispatchValidation()).ConfigureAwait(false);
             }
             // Request contexts support every stack transport and preserve responses received
             // just before cancellation. Reuse an existing context rather than nesting one.
@@ -133,23 +134,43 @@ namespace Opc.Ua.Client
                     return await SendAsync(context.Session).ConfigureAwait(false);
                 }
             }
-            using ISessionClient? binding = source switch
+            ISessionClient? binding;
+            try
             {
-                Session => null,
-                SessionClient bare => await bare.CaptureDispatchAsync(ct).ConfigureAwait(false),
-                ISessionBinding => null,
-                ISessionBindingProvider provider => await provider.CreateBindingAsync(ct).ConfigureAwait(false),
-                _ => null
-            };
-            return await SendAsync(binding ?? source).ConfigureAwait(false);
+                binding = source switch
+                {
+                    Session => null,
+                    SessionClient bare => await bare.CaptureDispatchAsync(ct).ConfigureAwait(false),
+                    ISessionBinding => null,
+                    ISessionBindingProvider provider => await provider.CreateBindingAsync(ct).ConfigureAwait(false),
+                    _ => null
+                };
+            }
+            catch (ServiceResultException ex) when (ex.StatusCode == StatusCodes.BadNotSupported)
+            {
+                // Only acquisition is optional. Never retry a method after it may have been sent.
+                ct.ThrowIfCancellationRequested();
+                if (concrete != null)
+                {
+                    return await SendAsync(concrete, concrete.CaptureDispatchValidation()).ConfigureAwait(false);
+                }
+                NodeId id = source.SessionId;
+                ITransportChannel channel = source.TransportChannel;
+                return await SendAsync(source, () => source.SessionId == id &&
+                    ReferenceEquals(source.TransportChannel, channel)).ConfigureAwait(false);
+            }
+            using (binding)
+            {
+                return await SendAsync(binding ?? source).ConfigureAwait(false);
+            }
 
-            ValueTask<T> SendAsync(ISessionClient owner)
+            ValueTask<T> SendAsync(ISessionClient owner, Func<bool>? isCurrent = null)
             {
                 if (original is IActiveSessionSource active && !ReferenceEquals(source, active.Current))
                 {
                     throw new ServiceResultException(StatusCodes.BadInvalidState);
                 }
-                return operation(owner);
+                return operation(owner, isCurrent);
             }
         }
 
@@ -197,6 +218,10 @@ namespace Opc.Ua.Client
                 ? await file.CallWithFallbackAsync(client, MethodIds.FileType_Open, Namespaces.OpcUa,
                     BrowseNames.Open, requests[0].InputArguments, handleOwner: true, ct).ConfigureAwait(false)
                 : await client.CallAsync(null, requests, ct).ConfigureAwait(false);
+            if (StatusCode.IsBad(response.ResponseHeader.ServiceResult))
+            {
+                throw new ServiceResultException(response.ResponseHeader.ServiceResult);
+            }
             CallMethodResult? result = response.Results.Count != 0 ? response.Results[0] : null;
             uint handle = 0;
             bool issued = result != null && StatusCode.IsNotBad(result.StatusCode) &&
@@ -215,7 +240,7 @@ namespace Opc.Ua.Client
                     throw ServiceResultException.Create(result.StatusCode, 0, response.DiagnosticInfos,
                         response.ResponseHeader.StringTable);
                 }
-                if (!openId.IsNull && (!issued || (!allowAdditionalOutputs && result.OutputArguments.Count != 1)))
+                if (!openId.IsNull && !allowAdditionalOutputs && result.OutputArguments.Count != 1)
                 {
                     throw new ServiceResultException(StatusCodes.BadDecodingError, "Open must return one handle.");
                 }
@@ -226,11 +251,10 @@ namespace Opc.Ua.Client
                 }
                 return handle;
             }
-            catch when (issued)
+            catch (ServiceResultException ex) when (result != null && StatusCode.IsNotBad(result.StatusCode) &&
+                ex is not MethodOutputException)
             {
-                var owner = new FileTypeClient(client, file.ObjectId, file.Telemetry);
-                await owner.CloseAfterFailureAsync(handle, closeId).ConfigureAwait(false);
-                throw;
+                throw new MethodOutputException(response, ex, ex.StatusCode);
             }
         }
 
@@ -239,10 +263,15 @@ namespace Opc.Ua.Client
         /// </summary>
         internal static async ValueTask CloseUndeliveredHandleAsync(
             ISessionClient session, NodeId fileId, uint handle, Exception error,
-            NodeId closeId = default)
+            NodeId closeId = default, Func<bool>? isCurrent = null)
         {
             try
             {
+                if (isCurrent != null && !isCurrent())
+                {
+                    RecordCleanup(error, new ServiceResult(StatusCodes.BadInvalidState));
+                    return;
+                }
                 ISessionClient client = (error as ComplexTypeDeliveryException)?.Origin?.GetOwner()
                     .GetCleanupClient() ?? session;
                 var file = new FileTypeClient(client, fileId, client.MessageContext.Telemetry);

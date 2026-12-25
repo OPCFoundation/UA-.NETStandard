@@ -559,8 +559,9 @@ namespace Opc.Ua.Client.Tests.WebApi
             Assert.That(client.Connected, Is.True);
         }
 
-        [Test]
-        public async Task BareClientDoesNotCloseAnUndeliveredHandleOnAReplacementSessionAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task BareClientDoesNotCloseAnUndeliveredHandleOnAReplacementSessionAsync(bool derived)
         {
             int calls = 0;
             SessionClient? original = null;
@@ -578,14 +579,18 @@ namespace Opc.Ua.Client.Tests.WebApi
                 });
             });
             using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
-            using var client = new SessionClient(channel, channel.MessageContext.Telemetry);
+            using SessionClient client = derived
+                ? new DerivedSessionClient(channel)
+                : new SessionClient(channel, channel.MessageContext.Telemetry);
             original = client;
             client.SessionCreated(new NodeId(1), new NodeId(2));
             var file = new FileTypeClient(client, new NodeId(100), channel.MessageContext.Telemetry);
-            await Assert.ThatAsync(
-                async () => await file.OpenOwnedAsync(6, new NodeId(101), new NodeId(102)).ConfigureAwait(false),
-                Throws.TypeOf<ServiceResultException>()
-                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadDecodingError));
+            MethodOutputException? failure = await Assert.ThrowsAsync<MethodOutputException>(
+                async () => await file.OpenOwnedAsync(6, new NodeId(101), new NodeId(102)).ConfigureAwait(false))
+                .ConfigureAwait(false);
+            Assert.That(failure!.StatusCode, Is.EqualTo(StatusCodes.BadDecodingError));
+            Assert.That(failure.Response.Results[0].OutputArguments[0], Is.EqualTo(Variant.From(42u)));
+            Assert.That(ServiceResult.IsBad(failure.CleanupResult), Is.True);
             Assert.That(calls, Is.EqualTo(1));
             Assert.That(client.Connected, Is.True);
         }

@@ -110,9 +110,12 @@ namespace Opc.Ua.Client.Tests.FileSystem
                     DiagnosticInfos = [new DiagnosticInfo(), new DiagnosticInfo()]
                 });
             var file = new FileTypeClient(owner.Object, m_file.ObjectId, m_file.Telemetry);
-            await Assert.ThrowsAsync<ServiceResultException>(
+            MethodOutputException? failure = await Assert.ThrowsAsync<MethodOutputException>(
                 async () => await file.OpenOwnedAsync(6, instance ? open : default, instance ? close : default)
                     .ConfigureAwait(false)).ConfigureAwait(false);
+            Assert.That(failure!.Response.Results[0].OutputArguments[0], Is.EqualTo(Variant.From(kHandle)));
+            Assert.That(failure.Response.DiagnosticInfos.Count, Is.EqualTo(2));
+            Assert.That(failure.CleanupResult!.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(m_calls, Has.Count.EqualTo(1));
             Assert.That(m_calls[0].Request.MethodId, Is.EqualTo(close));
             Assert.That(m_calls[0].Request.InputArguments[0], Is.EqualTo(Variant.From(kHandle)));

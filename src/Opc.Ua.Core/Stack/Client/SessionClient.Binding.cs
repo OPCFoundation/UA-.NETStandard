@@ -137,6 +137,30 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Captures identity independently of dispatch so a custom client's overrides can run unchanged.
+        /// </summary>
+        internal Func<bool> CaptureDispatchValidation()
+        {
+            ITransportChannel channel = CaptureChannel(out long generation);
+            long incarnation;
+            lock (m_sessionBindingGate)
+            {
+                incarnation = m_sessionIncarnation;
+            }
+            return () =>
+            {
+                lock (m_sessionBindingGate)
+                {
+                    if (incarnation != m_sessionIncarnation)
+                    {
+                        return false;
+                    }
+                }
+                return IsChannelCurrent(channel, generation);
+            };
+        }
+
+        /// <summary>
         /// Pins a client's session and channel for Open and any compensating Close.
         /// A transport without a native binding does not expose a public generation-bound client.
         /// </summary>

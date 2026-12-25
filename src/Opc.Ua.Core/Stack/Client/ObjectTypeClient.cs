@@ -19,7 +19,15 @@ namespace Opc.Ua
         /// Retains the complete call result and the original conversion error.
         /// </summary>
         public MethodOutputException(CallResponse response, Exception cause)
-            : base(StatusCodes.BadUnexpectedError,
+            : this(response, cause, StatusCodes.BadUnexpectedError)
+        {
+        }
+
+        /// <summary>
+        /// Preserves the existing status code of a local validation failure.
+        /// </summary>
+        internal MethodOutputException(CallResponse response, Exception cause, StatusCode statusCode)
+            : base(statusCode,
                 "The method completed, but its outputs could not be converted.",
                 cause ?? throw new ArgumentNullException(nameof(cause)))
         {

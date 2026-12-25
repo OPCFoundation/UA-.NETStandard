@@ -73,10 +73,11 @@ namespace Opc.Ua.Di.Tests
                 "diagnostics" => StatusCodes.BadUnexpectedError,
                 _ => StatusCodes.Uncertain
             };
-            await Assert.ThatAsync(
-                () => fixture.Client.UploadPackageWithResultAsync(stream).AsTask(),
-                Throws.TypeOf<ServiceResultException>().With.Property(nameof(ServiceResultException.StatusCode))
-                    .EqualTo(expected)).ConfigureAwait(false);
+            MethodOutputException? failure = await Assert.ThrowsAsync<MethodOutputException>(
+                () => fixture.Client.UploadPackageWithResultAsync(stream).AsTask()).ConfigureAwait(false);
+            Assert.That(failure!.StatusCode, Is.EqualTo(expected));
+            Assert.That(failure.Response.Results[0].OutputArguments.Count, Is.GreaterThanOrEqualTo(1));
+            Assert.That(failure.CleanupResult, Is.Not.Null);
             Assert.That(fixture.Methods, Is.EqualTo(s_rejectedOpenMethods));
             Assert.That(fixture.Payload, Is.Empty);
         }

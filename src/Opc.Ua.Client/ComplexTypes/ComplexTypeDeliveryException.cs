@@ -61,14 +61,6 @@ namespace Opc.Ua.Client
         internal int AnsweredBrowsePoints => Response is BrowseNextResponse next ? next.Results.Count : 0;
 
         /// <summary>
-        /// Retrieves the successful operation from a single-method Call whose local delivery failed.
-        /// </summary>
-        internal bool TryGetCompletedCall([NotNullWhen(true)] out CallMethodResult? result)
-        {
-            return TryGetCallResult(out result) && StatusCode.IsGood(result.StatusCode);
-        }
-
-        /// <summary>
         /// A method with an Uncertain result can still return outputs, including an owned file handle.
         /// </summary>
         internal bool TryGetCallResult([NotNullWhen(true)] out CallMethodResult? result)
@@ -81,14 +73,26 @@ namespace Opc.Ua.Client
     /// <summary>
     /// Carries conversion paths through the subscription engine's ordered error dispatch.
     /// </summary>
-    internal sealed class NotificationConversionError(Exception cause, ArrayOf<string> paths)
+    internal sealed class NotificationConversionError(
+        Exception cause, ArrayOf<string> paths, bool generationRetired = false)
         : ServiceResult(cause is ServiceResultException error ? error.StatusCode : StatusCodes.BadDecodingError, cause)
     {
         /// <summary>
         /// Gets the fields that could not be delivered.
         /// </summary>
         internal ArrayOf<string> Paths { get; } = paths;
+
+        /// <summary>
+        /// Whether transfer can recover this notification under a new authenticated generation.
+        /// </summary>
+        internal bool GenerationRetired { get; } = generationRetired;
     }
+
+    /// <summary>
+    /// Distinguishes a retired capture from a metadata-only cache reset on a live session.
+    /// </summary>
+    internal sealed class RetiredComplexValueOrigin()
+        : ServiceResult(StatusCodes.BadInvalidState, new LocalizedText("The source generation has retired."));
 
     /// <summary>
     /// An ordered notification could not be delivered as a complete set of typed values.

@@ -2159,7 +2159,8 @@ namespace Opc.Ua.Client.Subscriptions
                 {
                     return;
                 }
-                if (error != null && (error.StatusCode == StatusCodes.BadInvalidState ||
+                if (error != null && (error is NotificationConversionError { GenerationRetired: true } ||
+                    error.StatusCode == StatusCodes.BadInvalidState ||
                     error.StatusCode == StatusCodes.BadSessionIdInvalid))
                 {
                     TransferRecovery? pending = Volatile.Read(ref m_transfer);
@@ -2173,7 +2174,7 @@ namespace Opc.Ua.Client.Subscriptions
                     }
                     // Discovery can be cancelled by retirement before transfer posts its marker.
                     // Leave the sequence eligible for retransmission instead of acknowledging it.
-                    waitForTransfer = advertised || error.StatusCode == StatusCodes.BadSessionIdInvalid;
+                    waitForTransfer = advertised || error is NotificationConversionError { GenerationRetired: true };
                     if (waitForTransfer)
                     {
                         RememberNotDispatched(sequenceNumber);
