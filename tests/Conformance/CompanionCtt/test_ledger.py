@@ -70,7 +70,7 @@ class EvidenceTests(unittest.TestCase):
                 "project": "Opc.Ua.Types.Tests", "method": "Example.Fixture.Read",
                 "file": "tests/Example.cs", "fileSha256": "test", "kind": "session", "roles": ["Client"],
                 "observations": ["E1", "E2", "S55"], "proves": "Both reads return the same value.",
-                "lanes": ["linux-net11.0"], "variants": ["Read(True)", "Read(False)"],
+                "lanes": ["linux-net11.0", "windows-net11.0"], "variants": ["Read(True)", "Read(False)"],
             }],
         }}
 
@@ -82,7 +82,7 @@ class EvidenceTests(unittest.TestCase):
                 ledger.validate(self.cases, {})
             for key, value in [("fileSha256", "old"), ("observations", ["E1", "S55"]),
                                ("observations", ["E1", "E2"]), ("roles", ["Server"]),
-                               ("variants", ["Other(1)"]), ("lanes", [])]:
+                               ("variants", ["Other(1)"]), ("lanes", []), ("lanes", ["windows-net11.0"])]:
                 with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                     changed = copy.deepcopy(self.entries)
                     changed["A"]["tests"][0][key] = value
@@ -109,6 +109,35 @@ class EvidenceTests(unittest.TestCase):
         for state in ("unreviewed", "partial", "missing", "blocked"):
             with self.subTest(state=state), self.assertRaisesRegex(ValueError, "1 open"):
                 ledger.accept({**self.entries, "B": {"status": state}}, 2)
+
+    def test_unmapped_shard_still_requires_a_unique_current_receipt(self):
+        lane = "linux-net11.0"
+        shards = [lane + "-01-all", lane + "-02-all", "macos-net11.0-01-all"]
+        key = ("opc.ua.types.tests", "Example.Fixture", "Read(True)")
+        expected = {lane: {key}}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "Other.Tests"
+            path.mkdir()
+            (path / "other.trx").write_text("<TestRun/>", encoding="utf-8")
+            empty = ledger.receipt(Path(directory), lane, "sha", "run.1", expected, shards[1])
+        self.assertEqual(empty["tests"], [])
+        mapped = dict(empty, shard=shards[0], tests=[[*key, "Passed"]])
+        self.assertEqual(ledger.reconcile([mapped, empty], expected, "sha", "run.1", shards), 1)
+        for invalid in ([], [empty, empty], [dict(empty, shard=shards[2])], [dict(empty, run="run.2")],
+                        [dict(empty, shard=None)], [dict(empty, tests=[[*key[:2], "Read(False)", "Passed"]])]):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                ledger.reconcile([mapped, *invalid], expected, "sha", "run.1", shards)
+
+    def test_ambiguous_trx_display_cannot_satisfy_a_parameterized_case(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "example.trx"
+            path.write_text("""<TestRun>
+                <Results><UnitTestResult testName="Read(False)" outcome="Passed" testId="a"/></Results>
+                <TestDefinitions><UnitTest id="a"><TestMethod className="Example.Fixture"
+                    name="Read(True)" codeBase="Opc.Ua.Types.Tests.dll"/></UnitTest></TestDefinitions>
+                </TestRun>""", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "ambiguous variant"):
+                list(ledger.trx_results(path, set(ledger.test_keys(self.entries["A"]["tests"][0]))))
 
     def test_only_exact_current_passing_results_from_all_shards_count(self):
         test = self.entries["A"]["tests"][0]
