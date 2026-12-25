@@ -595,7 +595,7 @@ fails rather than silently discarding a possible default instance. Eager decodin
 |---|---:|---|
 | `ResolutionTimeout` | 10 seconds | Deadline for discovery and nested conversion of a unit. |
 | `MaxPendingTypes` | 1,024 | Pending keys. Demand can displace speculative work. |
-| `MaxTypesPerLoad` | 256 | Counts cold ancestors in the closure. Also caps legacy dictionary entries. |
+| `MaxTypesPerLoad` | 256 | Counts warm dependencies and cold ancestors together. Also caps legacy dictionary entries. |
 | `MaxBodiesPerDelivery` | 65,536 | Maximum opaque bodies across all rounds of one conversion. |
 | `TypeIdleTimeout` | 5 minutes | Sliding expiry for roots not used again. |
 | `MaxCachedTypes` | `null` | Optional capacity. Set it to bound retained registrations independently of time. |
@@ -628,30 +628,30 @@ reuse a session. CPU is process time; bytes are managed allocations, not retaine
 
 | Delivery | Fresh CPU (ms) | Fresh elapsed (ms) | Fresh bytes | Warm CPU (us) | Warm elapsed (us) | Warm bytes |
 |---|---:|---:|---:|---:|---:|---:|
-| Full on master | 15.32 | 14.82 | 3,978,275 | 58.69 | 60.24 | 1,904 |
-| Full with this change | 14.59 | 14.58 | 3,976,160 | 60.12 | 61.09 | 1,912 |
-| Materialized | 7.61 | 5.89 | 692,841 | 70.06 | 71.47 | 4,673 |
-| Explicit, receive without resolving | 5.32 | 4.15 | 281,754 | 64.85 | 64.01 | 2,200 |
-| Explicit, resolve every read | 7.28 | 5.55 | 693,062 | 69.75 | 68.31 | 4,616 |
+| Full on master | 15.35 | 14.92 | 3,973,442 | 65.35 | 62.73 | 1,904 |
+| Full with this change | 15.07 | 14.34 | 3,977,358 | 60.53 | 61.23 | 1,912 |
+| Materialized | 7.34 | 5.46 | 692,829 | 72.53 | 70.27 | 4,672 |
+| Explicit, receive without resolving | 5.44 | 4.18 | 281,844 | 67.60 | 63.57 | 2,200 |
+| Explicit, resolve every read | 7.29 | 5.60 | 692,335 | 71.33 | 69.81 | 4,616 |
 
 Materialized allocated 83% less on the first cycle, but about 2.5 times as much per warm read as
 full loading. For this one value the allocation advantage disappears after roughly 1,190 more typed
 reads. Receiving the encoded payload without resolving it cut first-cycle allocations by 93% relative
-to full loading. The median warm working set was 86-91 MiB across modes, so the allocation
+to full loading. The median warm working set was 86-90 MiB across modes, so the allocation
 reduction did not translate into a comparable reduction in resident memory.
 
-Across 50 measurement windows, 4,642,630 operations completed without errors. Compared with master,
-warm reads took 19% longer with Materialized and 13% longer with Explicit when resolving every read.
-Receiving only the encoded value took 6% longer and allocated 16% more. Full loading added 8 bytes
-per warm read (+0.42%). Its median warm elapsed time rose 1.4%, but the five paired changes ranged
-from -5% to +7%. Timing varies between rounds; use your own workload and expected session lifetime
+Across 50 measurement windows, 4,657,375 operations completed without errors. Compared with master,
+warm reads took 12% longer with Materialized and 11% longer with Explicit when resolving every read.
+Receiving only the encoded value took 1.3% longer and allocated 16% more. Full loading added 8 bytes
+per warm read (+0.42%). Its median warm elapsed time fell 2.4%, but the five paired changes ranged
+from -9% to +4%. Timing varies between rounds; use your own workload and expected session lifetime
 to decide which mode to deploy.
 
 For a client that mostly reads **already registered types**, prefer full or manual loading. With
 `--scenario read --node-type structure --nodes 10 --sessions 1`, ten `BuildInfo` values in one request
-allocated 2,119 bytes with full loading on both builds, 5,709 with Explicit and 15,469 with Materialized.
-Median client CPU per request was 67.36 microseconds on master, 67.21 on this branch with full loading,
-68.53 with Explicit and 79.86 with Materialized.
+allocated 2,119 bytes with full loading on both builds, 5,709 with Explicit and 15,464 with Materialized.
+Median client CPU per request was 67.93 microseconds on master, 67.51 on this branch with full loading,
+70.18 with Explicit and 81.18 with Materialized.
 Materialized retains the encoded bodies and decodes them after receipt to preserve the whole response
 if a codec fails. It shares one lookup for matching bodies but still creates separate application values.
 

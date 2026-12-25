@@ -492,13 +492,14 @@ namespace Opc.Ua
             ArrayOf<ExpandedNodeId> dataTypeIds,
             int maxTypesPerLoad,
             bool allowDictionaryFallback,
-            CancellationToken ct)
+            CancellationToken ct,
+            HashSet<NodeId>? discovery = null)
         {
             ct.ThrowIfCancellationRequested();
             NamespaceTable namespaces = m_complexTypeResolver.NamespaceUris;
             var pending = new HashSet<NodeId>();
             var required = new Dictionary<NodeId, bool>();
-            var discovered = new HashSet<NodeId>();
+            var discovered = discovery ?? new HashSet<NodeId>();
             foreach (ExpandedNodeId id in dataTypeIds)
             {
                 Include(GetLocalTypeId(id, namespaces), inline: true);

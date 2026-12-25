@@ -112,14 +112,7 @@ namespace Opc.Ua.AI.Client
                         Variant.From(timeout)
                     ],
                     target, cancellationToken).ConfigureAwait(false);
-                try
-                {
-                    return CreateInvokeResult(response.Results[0].OutputArguments, target.MessageContext);
-                }
-                catch (Exception error) when (error is not OutOfMemoryException)
-                {
-                    throw new MethodOutputException(response, error);
-                }
+                return ProjectOutput(response, target, CreateInvokeResult);
             }
         }
 
@@ -208,15 +201,21 @@ namespace Opc.Ua.AI.Client
                     BrowseNames.GetCapabilities,
                     ArrayOf<Variant>.Empty,
                     target, cancellationToken).ConfigureAwait(false);
-                try
-                {
-                    return GetStructureArray<CapabilityDataType>(
-                        response.Results[0].OutputArguments, 0, target.MessageContext);
-                }
-                catch (Exception error) when (error is not OutOfMemoryException)
-                {
-                    throw new MethodOutputException(response, error);
-                }
+                return ProjectOutput(response, target, static (outputs, context) =>
+                    GetStructureArray<CapabilityDataType>(outputs, 0, context));
+            }
+        }
+
+        private static T ProjectOutput<T>(CallResponse response, ISessionClient target,
+            Func<ArrayOf<Variant>, IServiceMessageContext, T> project)
+        {
+            try
+            {
+                return project(response.Results[0].OutputArguments, target.MessageContext);
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                throw new MethodOutputException(response, error);
             }
         }
 

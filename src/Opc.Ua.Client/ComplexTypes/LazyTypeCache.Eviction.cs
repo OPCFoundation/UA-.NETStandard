@@ -9,19 +9,9 @@ namespace Opc.Ua.Client
 {
     internal sealed partial class LazyTypeCache
     {
-        private void Publish(Image initial, Image candidate, ArrayOf<ExpandedNodeId> ids, CancellationToken ct)
+        private void Publish(
+            Image initial, Image candidate, ArrayOf<ExpandedNodeId> ids, int requestedCount, CancellationToken ct)
         {
-            var requested = new Dictionary<ExpandedNodeId, Registration>();
-            foreach (ExpandedNodeId id in ids)
-            {
-                Collect(candidate, id, requested);
-            }
-            if (requested.Count > m_options.MaxTypesPerLoad)
-            {
-                throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,
-                    "Too many types in the requested dependency closure.");
-            }
-
             // Do not modify recency until the replacement factory is complete. In particular,
             // an oversized root can serve its waiter without displacing useful warm entries.
             int limit = m_options.MaxCachedTypes ?? int.MaxValue;
@@ -50,7 +40,7 @@ namespace Opc.Ua.Client
                 {
                     continue;
                 }
-                if (requested.Count > limit && !Fits(candidate, root.Id, limit))
+                if (requestedCount > limit && !Fits(candidate, root.Id, limit))
                 {
                     continue;
                 }

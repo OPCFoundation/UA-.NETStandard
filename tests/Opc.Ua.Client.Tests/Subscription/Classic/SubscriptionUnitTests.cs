@@ -351,9 +351,10 @@ namespace Opc.Ua.Client.Tests
         /// <summary>
         /// A new Publish cannot expire a placeholder using the previous retry's failure status.
         /// </summary>
-        [Test]
+        [TestCase(false)]
+        [TestCase(true)]
         [CancelAfter(30_000)]
-        public async Task ClassicPublishDuringSecondRepublishKeepsTheGapAsync(CancellationToken ct)
+        public async Task ClassicPublishDuringRepublishRetryKeepsTheGapAsync(bool transfer, CancellationToken ct)
         {
             var retry = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -378,12 +379,16 @@ namespace Opc.Ua.Client.Tests
             Mock.Get(session).Setup(s => s.RepublishAsync(subscription.Id, 2, It.IsAny<CancellationToken>()))
                 .Returns(async (uint _, uint _, CancellationToken token) =>
                 {
-                    if (Interlocked.Increment(ref attempts) == 1)
+                    if (Interlocked.Increment(ref attempts) < (transfer ? 3 : 2))
                     {
                         return (false, new ServiceResult(StatusCodes.BadTimeout));
                     }
                     retry.TrySetResult(true);
                     await release.Task.WaitAsync(token).ConfigureAwait(false);
+                    if (transfer)
+                    {
+                        return (false, new ServiceResult(StatusCodes.BadTimeout));
+                    }
                     subscription.SaveRepublishedMessageInCache(BuildDataMessage(2), null, delivery);
                     return (true, ServiceResult.Good);
                 });
@@ -391,10 +396,29 @@ namespace Opc.Ua.Client.Tests
             subscription.SaveMessageInCache([1, 2, 3], BuildDataMessage(3), null, delivery);
             await retry.Task.WaitAsync(ct).ConfigureAwait(false);
             subscription.SaveMessageInCache([2, 3, 4], BuildDataMessage(4), null, delivery);
+            if (transfer)
+            {
+                subscription.RepublishAfterTransfer = true;
+                Mock.Get(session).Setup(s => s.RemoveTransferredSubscription(subscription)).Returns(true);
+                ISession target = BuildSessionMock(setup: mock =>
+                {
+                    mock.SetupGet(s => s.Subscriptions).Returns([]);
+                    mock.Setup(s => s.AddSubscription(subscription)).Callback(() => subscription.Session = mock.Object)
+                        .Returns(true);
+                    mock.Setup(s => s.RepublishAsync(subscription.Id, 2, It.IsAny<CancellationToken>()))
+                        .Returns(() =>
+                        {
+                            subscription.SaveRepublishedMessageInCache(BuildDataMessage(2), null, delivery);
+                            return Task.FromResult((true, ServiceResult.Good));
+                        });
+                });
+                Assert.That(await subscription.TransferAsync(target, subscription.Id, [2, 3, 4], ct)
+                    .ConfigureAwait(false), Is.True);
+            }
             release.TrySetResult(true);
             await completed.Task.WaitAsync(ct).ConfigureAwait(false);
             Assert.That(received, Is.EqualTo(new uint[] { 1, 2, 3, 4 }));
-            Assert.That(Volatile.Read(ref attempts), Is.EqualTo(2));
+            Assert.That(Volatile.Read(ref attempts), Is.EqualTo(transfer ? 3 : 2));
         }
 
         /// <summary>

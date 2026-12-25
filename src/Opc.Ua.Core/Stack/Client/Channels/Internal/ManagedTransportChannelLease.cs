@@ -312,6 +312,46 @@ namespace Opc.Ua
             }
         }
 
+        /// <inheritdoc/>
+        public ValueTask CloseAsync(CancellationToken ct = default)
+        {
+            // CloseAsync on the lease releases the lease; the
+            // underlying channel only closes when refcount→0. Used
+            // by ClientBase.CloseChannelAsync and equivalents.
+            return DisposeAsyncCore();
+        }
+
+        /// <summary>
+        /// Synchronous dispose. Releases the lease before returning, so it
+        /// no longer counts against the shared channel, and begins the
+        /// teardown of a channel left unused asynchronously on a
+        /// thread-pool thread. Callers that need to observe teardown
+        /// completion or surface failures MUST use
+        /// <see cref="CloseAsync(CancellationToken)"/>. The synchronous
+        /// path exists only for compatibility with the
+        /// <see cref="IDisposable"/> contract and the legacy
+        /// <c>using</c> statement, and never blocks on network I/O —
+        /// blocking would deadlock callers running under a synchronization
+        /// context (legacy ASP.NET, WPF, WinForms).
+        /// </summary>
+        public void Dispose()
+        {
+            // Mark the lease released immediately (preventing any further
+            // SendRequestAsync / ReconnectAsync calls) and drop it from the
+            // entry's refcount right away: a session failover disposes its
+            // old lease and reports completion right after, and must not
+            // leave the lease counted until a background task gets to it.
+            // Only the network I/O goes onto the thread pool, which
+            // decouples the synchronous caller from the TCP FIN handshake —
+            // see ChannelEntry.TearDownAsync — and avoids deadlocking
+            // callers running under a synchronization context.
+            if (Interlocked.Exchange(ref m_active, 0) == 0)
+            {
+                return;
+            }
+            Entry.ReleaseLease(this);
+        }
+
         internal async ValueTask ReconnectAsync(
             ITransportWaitingConnection? connection,
             IRetryBudget? budget,
@@ -388,46 +428,6 @@ namespace Opc.Ua
                 code == StatusCodes.BadCommunicationError ||
                 code == StatusCodes.BadTcpInternalError ||
                 code == StatusCodes.BadRequestInterrupted;
-        }
-
-        /// <inheritdoc/>
-        public ValueTask CloseAsync(CancellationToken ct = default)
-        {
-            // CloseAsync on the lease releases the lease; the
-            // underlying channel only closes when refcount→0. Used
-            // by ClientBase.CloseChannelAsync and equivalents.
-            return DisposeAsyncCore();
-        }
-
-        /// <summary>
-        /// Synchronous dispose. Releases the lease before returning, so it
-        /// no longer counts against the shared channel, and begins the
-        /// teardown of a channel left unused asynchronously on a
-        /// thread-pool thread. Callers that need to observe teardown
-        /// completion or surface failures MUST use
-        /// <see cref="CloseAsync(CancellationToken)"/>. The synchronous
-        /// path exists only for compatibility with the
-        /// <see cref="IDisposable"/> contract and the legacy
-        /// <c>using</c> statement, and never blocks on network I/O —
-        /// blocking would deadlock callers running under a synchronization
-        /// context (legacy ASP.NET, WPF, WinForms).
-        /// </summary>
-        public void Dispose()
-        {
-            // Mark the lease released immediately (preventing any further
-            // SendRequestAsync / ReconnectAsync calls) and drop it from the
-            // entry's refcount right away: a session failover disposes its
-            // old lease and reports completion right after, and must not
-            // leave the lease counted until a background task gets to it.
-            // Only the network I/O goes onto the thread pool, which
-            // decouples the synchronous caller from the TCP FIN handshake —
-            // see ChannelEntry.TearDownAsync — and avoids deadlocking
-            // callers running under a synchronization context.
-            if (Interlocked.Exchange(ref m_active, 0) == 0)
-            {
-                return;
-            }
-            Entry.ReleaseLease(this);
         }
 
         private async ValueTask DisposeAsyncCore()

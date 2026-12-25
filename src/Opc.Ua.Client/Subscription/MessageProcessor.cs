@@ -213,24 +213,6 @@ namespace Opc.Ua.Client.Subscriptions
         internal long NotAdmittedMessageCount => Interlocked.Read(ref m_notAdmittedCount);
 
         /// <summary>
-        /// Schedules recovery on the partition reader even when the session resumes without transfer.
-        /// An existing transfer marker already carries the server's authoritative availability list.
-        /// </summary>
-        internal void RecoverAfterReactivation()
-        {
-            if (m_delivery == null)
-            {
-                return;
-            }
-            var recovery = new TransferRecovery(null, MessageGeneration);
-            if (Interlocked.CompareExchange(ref m_transfer, recovery, null) == null &&
-                !m_messages.TryWrite(IncomingMessage.TransferMarker()))
-            {
-                Interlocked.CompareExchange(ref m_transfer, null, recovery);
-            }
-        }
-
-        /// <summary>
         /// A message is left on the server: it is neither queued nor acknowledged.
         /// The gap it leaves is recovered with Republish once the queue has room.
         /// </summary>
@@ -540,7 +522,7 @@ namespace Opc.Ua.Client.Subscriptions
                     {
                         TransferRecovery? transfer = incoming.IsTransfer
                             ? Interlocked.Exchange(ref m_transfer, null)
-                            : m_retryTransfer;
+                            : m_retryTransfer is { WaitForActivation: false } retry ? retry : null;
                         if (!incoming.IsTransfer)
                         {
                             // A retry must see this original too, not republish it and then acknowledge it twice.
@@ -2027,7 +2009,7 @@ namespace Opc.Ua.Client.Subscriptions
                     }
                     if (m_retiredSequence == sequenceNumber)
                     {
-                        if (RecoveryInterrupted() || m_lastRepublishFailure == RepublishFailure.None)
+                        if (RecoveryInterrupted(retired: m_lastRepublishFailure == RepublishFailure.None))
                         {
                             // The republished capture itself retired. Wait for the next activation.
                             break;
@@ -2053,20 +2035,23 @@ namespace Opc.Ua.Client.Subscriptions
                 await DrainPendingMessagesAsync(
                     ct, advanced: LastDataSequenceNumberProcessed != previousDataSequenceNumber).ConfigureAwait(false);
 
-                bool RecoveryInterrupted()
+                bool RecoveryInterrupted(bool retired = false)
                 {
                     TransferRecovery? next = Volatile.Read(ref m_transfer);
-                    if (next == null)
+                    if (next == null && !retired)
                     {
                         return false;
                     }
                     // A readiness signal has no authoritative list of its own. Preserve the remaining
                     // server entries, but never replay already delivered predecessors on the next pass.
-                    if (next.Available == null && advertisedIndex < advertised.Length)
+                    if (next?.Available == null && advertisedIndex < advertised.Length)
                     {
                         m_retryTransfer = new TransferRecovery(
                             advertised.AsSpan(advertisedIndex).ToArray(), generation,
-                            advertisedIndex == 0 ? attempt : 0);
+                            advertisedIndex == 0 ? attempt : 0)
+                        {
+                            WaitForActivation = retired
+                        };
                     }
                     return true;
                 }
@@ -2631,6 +2616,24 @@ namespace Opc.Ua.Client.Subscriptions
             }
         }
 
+        /// <summary>
+        /// Schedules recovery on the partition reader even when the session resumes without transfer.
+        /// An existing transfer marker already carries the server's authoritative availability list.
+        /// </summary>
+        internal void RecoverAfterReactivation()
+        {
+            if (m_delivery == null)
+            {
+                return;
+            }
+            var recovery = new TransferRecovery(null, MessageGeneration);
+            if (Interlocked.CompareExchange(ref m_transfer, recovery, null) == null &&
+                !m_messages.TryWrite(IncomingMessage.TransferMarker()))
+            {
+                Interlocked.CompareExchange(ref m_transfer, null, recovery);
+            }
+        }
+
         private async ValueTask DispatchCallbackAsync(Func<ValueTask> callback)
         {
             DispatchScope? previous = s_dispatchScope.Value;
@@ -2674,7 +2677,13 @@ namespace Opc.Ua.Client.Subscriptions
             Limit
         }
 
-        private sealed record TransferRecovery(IReadOnlyList<uint>? Available, long Generation, int Attempt = 0);
+        private sealed record TransferRecovery(IReadOnlyList<uint>? Available, long Generation, int Attempt = 0)
+        {
+            /// <summary>
+            /// A retired decoder needs a new activation, not a retry triggered by old ingress.
+            /// </summary>
+            public bool WaitForActivation { get; init; }
+        }
 
         /// <summary>
         /// A message received from the server cached until is processed or discarded.
@@ -2788,31 +2797,6 @@ namespace Opc.Ua.Client.Subscriptions
             }
         }
 
-        private static readonly AsyncLocal<DispatchScope?> s_dispatchScope = new();
-        private readonly ISubscriptionServiceSetClientMethods m_services;
-        private readonly INotificationDelivery? m_delivery;
-        private TransferRecovery? m_transfer;
-        private TransferRecovery? m_retryTransfer;
-        private int m_recoveryEpoch;
-        private bool m_reactivated;
-        private uint m_retiredSequence;
-        private Func<Task>? m_cancelDelivery;
-        private TaskCompletionSource<bool>? m_deliveryCompleted;
-        // CA2213: fields are disposed in DisposeAsync(bool) — suppressed
-        // because the analyzer does not track IAsyncDisposable disposal paths.
-#pragma warning disable CA2213
-        private readonly SemaphoreSlim m_messageDispatchGate = new(1, 1);
-        private readonly CancellationTokenSource m_cts = new();
-        private readonly SemaphoreSlim m_messageCapacity;
-        private readonly SingleReaderPriorityQueue<IncomingMessage> m_messages;
-#pragma warning restore CA2213
-        private long m_generation;
-        private AcknowledgementScope? m_acknowledgementScope;
-        private readonly Task m_messageWorkerTask;
-        private const int kIncomingMessageCapacity = 1024;
-        private const int kMaxPendingMessages = kIncomingMessageCapacity;
-        private const int kMaxNotDispatched = 1024;
-
         /// <summary>
         /// The most bytes the messages waiting in the ingress queue may retain.
         /// </summary>
@@ -2839,6 +2823,31 @@ namespace Opc.Ua.Client.Subscriptions
         /// for another reason than the server no longer holding the message.
         /// </summary>
         internal const int kMaxConsecutiveRepublishFailures = 3;
+
+        private static readonly AsyncLocal<DispatchScope?> s_dispatchScope = new();
+        private readonly ISubscriptionServiceSetClientMethods m_services;
+        private readonly INotificationDelivery? m_delivery;
+        private TransferRecovery? m_transfer;
+        private TransferRecovery? m_retryTransfer;
+        private int m_recoveryEpoch;
+        private bool m_reactivated;
+        private uint m_retiredSequence;
+        private Func<Task>? m_cancelDelivery;
+        private TaskCompletionSource<bool>? m_deliveryCompleted;
+        // CA2213: fields are disposed in DisposeAsync(bool) — suppressed
+        // because the analyzer does not track IAsyncDisposable disposal paths.
+#pragma warning disable CA2213
+        private readonly SemaphoreSlim m_messageDispatchGate = new(1, 1);
+        private readonly CancellationTokenSource m_cts = new();
+        private readonly SemaphoreSlim m_messageCapacity;
+        private readonly SingleReaderPriorityQueue<IncomingMessage> m_messages;
+#pragma warning restore CA2213
+        private long m_generation;
+        private AcknowledgementScope? m_acknowledgementScope;
+        private readonly Task m_messageWorkerTask;
+        private const int kIncomingMessageCapacity = 1024;
+        private const int kMaxPendingMessages = kIncomingMessageCapacity;
+        private const int kMaxNotDispatched = 1024;
 
         private const int kMessageOverhead = 256;
         private const int kArrayOverhead = 24;

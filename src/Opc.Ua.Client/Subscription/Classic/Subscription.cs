@@ -151,23 +151,6 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
-        /// Finishes binding items and publishing before reporting local errors during recovery.
-        /// </summary>
-        /// <param name="ct">Cancels service operations.</param>
-        internal async Task CreateForRecoveryAsync(CancellationToken ct)
-        {
-            try
-            {
-                await CreateCoreAsync(recovering: true, ct).ConfigureAwait(false);
-            }
-            catch (ComplexTypeDeliveryException ex) when (Created &&
-                ex.Response is CreateSubscriptionResponse or CreateMonitoredItemsResponse or SetPublishingModeResponse)
-            {
-                m_logger.SubscriptionServiceDeliveryFailed(ex, Id, ex.StatusCode);
-            }
-        }
-
-        /// <summary>
         /// Resets the state of the publish timer and associated message worker.
         /// </summary>
         private void ResetPublishTimerAndWorkerState()
@@ -2864,6 +2847,23 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
+        /// Finishes binding items and publishing before reporting local errors during recovery.
+        /// </summary>
+        /// <param name="ct">Cancels service operations.</param>
+        internal async Task CreateForRecoveryAsync(CancellationToken ct)
+        {
+            try
+            {
+                await CreateCoreAsync(recovering: true, ct).ConfigureAwait(false);
+            }
+            catch (ComplexTypeDeliveryException ex) when (Created &&
+                ex.Response is CreateSubscriptionResponse or CreateMonitoredItemsResponse or SetPublishingModeResponse)
+            {
+                m_logger.SubscriptionServiceDeliveryFailed(ex, Id, ex.StatusCode);
+            }
+        }
+
+        /// <summary>
         /// Updates the available sequence numbers and queues after transfer.
         /// </summary>
         /// <remarks>
@@ -2880,12 +2880,20 @@ namespace Opc.Ua.Client
                 // reset incoming state machine and clear cache
                 m_lastSequenceNumberProcessed = 0;
                 m_resyncLastSequenceNumberProcessed = true;
+                m_republishGeneration++;
                 ArrayOf<uint> acknowledgements = availableSequenceNumbers;
                 Dictionary<uint, IncomingMessage>? undelivered = null;
                 if (m_incomingMessages != null)
                 {
                     foreach (IncomingMessage entry in m_incomingMessages)
                     {
+                        if (entry.RepublishInProgress || entry.RepublishFailures != 0)
+                        {
+                            entry.RepublishInProgress = false;
+                            entry.Republished = false;
+                            entry.RepublishStatus = default;
+                            entry.RepublishFailures = 0;
+                        }
                         if (entry.Delivery != null && (entry.Materializing || entry.Message != null) &&
                             entry.Claim == IdClaim)
                         {
@@ -3511,6 +3519,7 @@ namespace Opc.Ua.Client
 
                 ISession? session = null;
                 uint subscriptionId = 0;
+                int republishGeneration;
                 PublishStateChangedEventHandler? callback = null;
 
                 // list of new messages to process.
@@ -3537,6 +3546,7 @@ namespace Opc.Ua.Client
                         RemoveResolvedIncomingMessages();
                     }
 
+                    republishGeneration = m_republishGeneration;
                     bool earlierGap = false;
                     for (LinkedListNode<IncomingMessage>? ii = m_incomingMessages.First;
                         ii != null;
@@ -3852,7 +3862,8 @@ namespace Opc.Ua.Client
                     bool expired = false;
                     try
                     {
-                        if (session != null && subscriptionId != 0)
+                        if (session != null && subscriptionId != 0 &&
+                            republishGeneration == Volatile.Read(ref m_republishGeneration))
                         {
                             var tasks = new Task<(bool, ServiceResult)>[count];
                             for (int ii = 0; ii < count; ii++)
@@ -3869,7 +3880,7 @@ namespace Opc.Ua.Client
                     {
                         lock (m_cache)
                         {
-                            for (int ii = 0; ii < count; ii++)
+                            for (int ii = 0; ii < count && republishGeneration == m_republishGeneration; ii++)
                             {
                                 IncomingMessage missing = messagesToRepublish[ii];
                                 missing.RepublishInProgress = false;
@@ -4887,6 +4898,7 @@ namespace Opc.Ua.Client
         private int m_recreateAfterTransferInProgress;
         private int m_transfersInProgress;
         private int m_transferGeneration;
+        private int m_republishGeneration;
         private readonly Lock m_cache = new();
         private readonly LinkedList<NotificationMessage> m_messageCache = new();
         private bool m_messagesHandedOut;

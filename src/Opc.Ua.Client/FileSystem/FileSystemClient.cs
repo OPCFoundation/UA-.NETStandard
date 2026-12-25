@@ -194,38 +194,6 @@ namespace Opc.Ua.Client.FileSystem
             }
         }
 
-        private async ValueTask<(NodeId Id, QualifiedName Name)> CreateChildAsync(
-            UaDirectoryInfo parent, string name, bool directory, CancellationToken ct)
-        {
-            ValidateLeafName(name);
-            NodeId id;
-            try
-            {
-                if (directory)
-                {
-                    id = await parent.Proxy.CreateDirectoryAsync(name, ct).ConfigureAwait(false);
-                }
-                else
-                {
-                    (id, _) = await parent.Proxy.CreateFileAsync(name, requestFileOpen: false, ct)
-                        .ConfigureAwait(false);
-                }
-            }
-            catch (Exception ex) when (ex is IReceivedCallFailure)
-            {
-                m_pathCache.InvalidateChildrenOf(parent.NodeId);
-                throw;
-            }
-            catch (ServiceResultException ex)
-            {
-                throw FileSystemErrors.Translate(ex, parent.FullPath + "/" + name, targetIsDirectory: directory);
-            }
-            m_pathCache.InvalidateChildrenOf(parent.NodeId);
-            QualifiedName actualName = await ReadBrowseNameAsync(id, ct).ConfigureAwait(false);
-            m_pathCache.Put(parent.NodeId, actualName, id);
-            return (id, actualName);
-        }
-
         private async ValueTask<UaFileSystemInfo?> TryGetInfoAsync(
             QualifiedName[] segments,
             StrongBox<bool>? usedCache,
@@ -1437,6 +1405,38 @@ namespace Opc.Ua.Client.FileSystem
             }
             combined[^1] = name;
             return combined;
+        }
+
+        private async ValueTask<(NodeId Id, QualifiedName Name)> CreateChildAsync(
+            UaDirectoryInfo parent, string name, bool directory, CancellationToken ct)
+        {
+            ValidateLeafName(name);
+            NodeId id;
+            try
+            {
+                if (directory)
+                {
+                    id = await parent.Proxy.CreateDirectoryAsync(name, ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    (id, _) = await parent.Proxy.CreateFileAsync(name, requestFileOpen: false, ct)
+                        .ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex) when (ex is IReceivedCallFailure)
+            {
+                m_pathCache.InvalidateChildrenOf(parent.NodeId);
+                throw;
+            }
+            catch (ServiceResultException ex)
+            {
+                throw FileSystemErrors.Translate(ex, parent.FullPath + "/" + name, targetIsDirectory: directory);
+            }
+            m_pathCache.InvalidateChildrenOf(parent.NodeId);
+            QualifiedName actualName = await ReadBrowseNameAsync(id, ct).ConfigureAwait(false);
+            m_pathCache.Put(parent.NodeId, actualName, id);
+            return (id, actualName);
         }
 
         private static InvalidOperationException DetachedFileError(

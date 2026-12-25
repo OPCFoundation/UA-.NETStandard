@@ -254,22 +254,9 @@ namespace Opc.Ua.Client
                 return await SendUnboundAsync().ConfigureAwait(false);
             }
             // Reuse an existing request context rather than nesting one.
-            if (source is Session { IsGenerationBound: false } session)
+            if (source is Session { IsGenerationBound: false } or ManagedSession)
             {
-                SessionRequestContext context = session.CreateRequestContext(owner: null);
-                try
-                {
-                    return await SendAsync(new CallOwner(context.Session, () => !context.Invalidated.IsCompleted))
-                        .ConfigureAwait(false);
-                }
-                finally
-                {
-                    await context.DisposeAsync().ConfigureAwait(false);
-                }
-            }
-            if (source is ManagedSession managed)
-            {
-                SessionRequestContext context = await CaptureAsync(managed, ct).ConfigureAwait(false);
+                SessionRequestContext context = await CaptureOwnerAsync((ISession)source, ct).ConfigureAwait(false);
                 await using (context.ConfigureAwait(false))
                 {
                     return await SendAsync(new CallOwner(context.Session, () => !context.Invalidated.IsCompleted))
@@ -301,6 +288,13 @@ namespace Opc.Ua.Client
             {
                 return binding != null ? await SendAsync(new CallOwner(binding)).ConfigureAwait(false) :
                     await SendUnboundAsync().ConfigureAwait(false);
+            }
+
+            static ValueTask<SessionRequestContext> CaptureOwnerAsync(ISession owner, CancellationToken token)
+            {
+                return owner is Session session
+                    ? new ValueTask<SessionRequestContext>(session.CreateRequestContext(owner: null))
+                    : CaptureAsync(owner, token);
             }
 
             ValueTask<T> SendUnboundAsync()

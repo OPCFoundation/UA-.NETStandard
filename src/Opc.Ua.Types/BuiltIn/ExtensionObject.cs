@@ -155,6 +155,11 @@ namespace Opc.Ua
         public ExpandedNodeId TypeId { get; }
 
         /// <summary>
+        /// Tests if the extension object is null.
+        /// </summary>
+        public bool IsNull => TypeId.IsNull && ResolvedBody == null;
+
+        /// <summary>
         /// The origin policy, if this body must stay raw until explicitly resolved.
         /// </summary>
         internal IExtensionObjectCapturePolicy? CapturePolicy => (m_rawBody as IExtensionObjectCapture)?.Policy;
@@ -163,6 +168,28 @@ namespace Opc.Ua
         /// The wire envelope, distinct from the encoding of an opaque JSON UaBody.
         /// </summary>
         internal EncodingType? RetainedEnvelopeEncoding => (m_rawBody as IExtensionObjectCapture)?.EnvelopeEncoding;
+
+        /// <summary>
+        /// Whether the body was kept as bytes to be decoded on first use.
+        /// </summary>
+        internal bool IsDeferred => m_rawBody is BinaryDecoder.DeferredExtensionObjectBody;
+
+        /// <summary>
+        /// The encoded length of a body kept as bytes to be decoded on first use,
+        /// or -1 when the body is not deferred.
+        /// </summary>
+        internal int DeferredBodyLength =>
+            m_rawBody is BinaryDecoder.DeferredExtensionObjectBody deferred ? deferred.Length : -1;
+
+        /// <summary>
+        /// The body, decoding a deferred one on first use.
+        /// </summary>
+        private object? ResolvedBody => m_rawBody switch
+        {
+            BinaryDecoder.DeferredExtensionObjectBody deferred => deferred.Value,
+            IExtensionObjectCapture capture => capture.Raw.m_rawBody,
+            _ => m_rawBody
+        };
 
         /// <inheritdoc/>
         public override int GetHashCode()
@@ -237,71 +264,6 @@ namespace Opc.Ua
             return CoreUtils.IsEqual(ResolvedBody!, value.ResolvedBody!);
         }
 
-        /// <summary>
-        /// Tests whether the two ExtensionObjects refer to the same data type.
-        /// </summary>
-        /// <remarks>
-        /// An <see cref="IEncodeable"/> body exposes three node ids that all identify
-        /// the same logical type: <see cref="IEncodeable.TypeId"/>,
-        /// <see cref="IEncodeable.BinaryEncodingId"/>, and
-        /// <see cref="IEncodeable.XmlEncodingId"/>. Depending on how an
-        /// <see cref="ExtensionObject"/> is constructed (binary decode, XML decode,
-        /// JSON decode, or directly from an <see cref="IEncodeable"/>), its
-        /// <see cref="TypeId"/> may carry any one of those ids. Two ExtensionObjects
-        /// wrapping the same encodeable should therefore compare equal regardless of
-        /// which of the three ids each side carries. When neither side has an
-        /// <see cref="IEncodeable"/> body, strict <see cref="TypeId"/> equality is
-        /// required.
-        /// </remarks>
-        private static bool TypeIdsAreEquivalent(ExtensionObject left, ExtensionObject right)
-        {
-            if (left.TypeId == right.TypeId)
-            {
-                return true;
-            }
-            if (right.ResolvedBody is IEncodeable rightEncodeable &&
-                TypeIdMatches(left.TypeId, rightEncodeable))
-            {
-                return true;
-            }
-            if (left.ResolvedBody is IEncodeable leftEncodeable &&
-                TypeIdMatches(right.TypeId, leftEncodeable))
-            {
-                return true;
-            }
-            return false;
-        }
-
-        /// <summary>
-        /// Tests whether the given <paramref name="typeId"/> equals the
-        /// <see cref="IEncodeable.TypeId"/>, <see cref="IEncodeable.BinaryEncodingId"/>,
-        /// or <see cref="IEncodeable.XmlEncodingId"/> of the given encodeable.
-        /// </summary>
-        private static bool TypeIdMatches(ExpandedNodeId typeId, IEncodeable encodeable)
-        {
-            return typeId == encodeable.TypeId ||
-                typeId == encodeable.BinaryEncodingId ||
-                typeId == encodeable.XmlEncodingId;
-        }
-
-        private bool TryDecodeValue(
-            IServiceMessageContext messageContext,
-            [NotNullWhen(true)] out IEncodeable? encodeable)
-        {
-            try
-            {
-                return TryDecodeRetained(messageContext, out encodeable);
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException)
-            {
-                // A retained body is one the eager decoder did not decode (an
-                // unknown type then, or a recovered failure), so it can make an
-                // encodeable's Decode throw anything; a Try API answers false.
-                encodeable = default;
-                return false;
-            }
-        }
-
         /// <inheritdoc/>
         public static bool operator ==(ExtensionObject left, ExtensionObject right)
         {
@@ -368,11 +330,6 @@ namespace Opc.Ua
                 CoreUtils.Format("Invalid format string: '{0}'.",
                 format));
         }
-
-        /// <summary>
-        /// Tests if the extension object is null.
-        /// </summary>
-        public bool IsNull => TypeId.IsNull && ResolvedBody == null;
 
         /// <summary>
         /// Try get encodeable from the extension object
@@ -631,28 +588,6 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Whether the body was kept as bytes to be decoded on first use.
-        /// </summary>
-        internal bool IsDeferred => m_rawBody is BinaryDecoder.DeferredExtensionObjectBody;
-
-        /// <summary>
-        /// The encoded length of a body kept as bytes to be decoded on first use,
-        /// or -1 when the body is not deferred.
-        /// </summary>
-        internal int DeferredBodyLength =>
-            m_rawBody is BinaryDecoder.DeferredExtensionObjectBody deferred ? deferred.Length : -1;
-
-        /// <summary>
-        /// The body, decoding a deferred one on first use.
-        /// </summary>
-        private object? ResolvedBody => m_rawBody switch
-        {
-            BinaryDecoder.DeferredExtensionObjectBody deferred => deferred.Value,
-            IExtensionObjectCapture capture => capture.Raw.m_rawBody,
-            _ => m_rawBody
-        };
-
-        /// <summary>
         /// Validates the retained identity and quotas before starting a batched request.
         /// </summary>
         internal void ValidateDestination(IServiceMessageContext context)
@@ -757,6 +692,71 @@ namespace Opc.Ua
                     TypeId, typeof(T).Name);
             }
             return default!;
+        }
+
+        /// <summary>
+        /// Tests whether the two ExtensionObjects refer to the same data type.
+        /// </summary>
+        /// <remarks>
+        /// An <see cref="IEncodeable"/> body exposes three node ids that all identify
+        /// the same logical type: <see cref="IEncodeable.TypeId"/>,
+        /// <see cref="IEncodeable.BinaryEncodingId"/>, and
+        /// <see cref="IEncodeable.XmlEncodingId"/>. Depending on how an
+        /// <see cref="ExtensionObject"/> is constructed (binary decode, XML decode,
+        /// JSON decode, or directly from an <see cref="IEncodeable"/>), its
+        /// <see cref="TypeId"/> may carry any one of those ids. Two ExtensionObjects
+        /// wrapping the same encodeable should therefore compare equal regardless of
+        /// which of the three ids each side carries. When neither side has an
+        /// <see cref="IEncodeable"/> body, strict <see cref="TypeId"/> equality is
+        /// required.
+        /// </remarks>
+        private static bool TypeIdsAreEquivalent(ExtensionObject left, ExtensionObject right)
+        {
+            if (left.TypeId == right.TypeId)
+            {
+                return true;
+            }
+            if (right.ResolvedBody is IEncodeable rightEncodeable &&
+                TypeIdMatches(left.TypeId, rightEncodeable))
+            {
+                return true;
+            }
+            if (left.ResolvedBody is IEncodeable leftEncodeable &&
+                TypeIdMatches(right.TypeId, leftEncodeable))
+            {
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Tests whether the given <paramref name="typeId"/> equals the
+        /// <see cref="IEncodeable.TypeId"/>, <see cref="IEncodeable.BinaryEncodingId"/>,
+        /// or <see cref="IEncodeable.XmlEncodingId"/> of the given encodeable.
+        /// </summary>
+        private static bool TypeIdMatches(ExpandedNodeId typeId, IEncodeable encodeable)
+        {
+            return typeId == encodeable.TypeId ||
+                typeId == encodeable.BinaryEncodingId ||
+                typeId == encodeable.XmlEncodingId;
+        }
+
+        private bool TryDecodeValue(
+            IServiceMessageContext messageContext,
+            [NotNullWhen(true)] out IEncodeable? encodeable)
+        {
+            try
+            {
+                return TryDecodeRetained(messageContext, out encodeable);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // A retained body is one the eager decoder did not decode (an
+                // unknown type then, or a recovered failure), so it can make an
+                // encodeable's Decode throw anything; a Try API answers false.
+                encodeable = default;
+                return false;
+            }
         }
 
         private readonly object? m_rawBody;

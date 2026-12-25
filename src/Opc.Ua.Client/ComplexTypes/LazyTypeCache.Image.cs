@@ -13,7 +13,7 @@ namespace Opc.Ua.Client
 {
     internal sealed partial class LazyTypeCache
     {
-        private async Task<Image> DiscoverAsync(
+        private async Task<(Image Image, int RequestedCount)> DiscoverAsync(
             Image initial,
             ISession session,
             ArrayOf<ExpandedNodeId> ids,
@@ -52,8 +52,9 @@ namespace Opc.Ua.Client
             }
 
             using var system = new ComplexTypeSystem(resolver, m_options.TypeBuilderFactory(), m_source.Telemetry);
+            var discovery = new HashSet<NodeId>();
             await system.LoadOnDemandAsync(owners, m_options.MaxTypesPerLoad,
-                allowDictionaryFallback: !speculative, ct).ConfigureAwait(false);
+                allowDictionaryFallback: !speculative, ct, discovery).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
 
             var aliases = new Dictionary<ExpandedNodeId, Registration>(initial.Aliases);
@@ -116,7 +117,24 @@ namespace Opc.Ua.Client
                     throw InvalidAlias();
                 }
             }
-            return new Image(m_source, candidate, aliases, count);
+            var image = new Image(m_source, candidate, aliases, count);
+            var requested = new Dictionary<ExpandedNodeId, Registration>();
+            foreach (ExpandedNodeId id in ids)
+            {
+                Collect(image, id, requested);
+            }
+            // A warm field can hide a subtree that was not visited by the schema loader.
+            // Union it with cold classification-only ancestors, which have no registration.
+            foreach (ExpandedNodeId id in requested.Keys)
+            {
+                if (discovery.Add(ComplexTypeSystem.GetLocalTypeId(id, session.NamespaceUris)) &&
+                    discovery.Count > m_options.MaxTypesPerLoad)
+                {
+                    throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,
+                        "Too many types in the requested dependency closure.");
+                }
+            }
+            return (image, requested.Count);
         }
 
         private static ArrayOf<ExpandedNodeId> Dependencies(

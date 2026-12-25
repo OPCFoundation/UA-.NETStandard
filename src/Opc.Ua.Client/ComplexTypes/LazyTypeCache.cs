@@ -473,13 +473,13 @@ namespace Opc.Ua.Client
                     return initial;
                 }
             }
-            Image candidate = await DiscoverAsync(initial, session, ids, encoding, batch == null, ct)
-                .ConfigureAwait(false);
+            (Image candidate, int requestedCount) = await DiscoverAsync(
+                initial, session, ids, encoding, batch == null, ct).ConfigureAwait(false);
             lock (m_gate)
             {
                 CheckGeneration();
                 ct.ThrowIfCancellationRequested();
-                Publish(initial, candidate, ids, ct);
+                Publish(initial, candidate, ids, requestedCount, ct);
                 // Keep the larger staging image only when this request itself exceeds the LRU.
                 foreach (ExpandedNodeId id in batch?.Ids ?? ids)
                 {

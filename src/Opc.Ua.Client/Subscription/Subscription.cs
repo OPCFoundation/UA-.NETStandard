@@ -1789,25 +1789,23 @@ namespace Opc.Ua.Client.Subscriptions
             OnSubscriptionStateChanged(state);
         }
 
-        private async ValueTask<CallResponse> CallControlAsync(
+        private ValueTask<CallResponse> CallControlAsync(
             ArrayOf<CallMethodRequest> requests, CancellationToken ct)
         {
-            (CallResponse response, ComplexTypeDeliveryException? error) = await SubscriptionServiceDelivery
-                .ReceiveAsync(() => m_context.MethodServiceSet.CallAsync(null, requests, ct)).ConfigureAwait(false);
-            if (error != null)
-            {
-                ReportServiceDeliveryFailure(error);
-            }
-            return response;
+            return ReceiveAndReportAsync(() => m_context.MethodServiceSet.CallAsync(null, requests, ct));
         }
 
-        private async ValueTask<DeleteSubscriptionsResponse> ReceiveDeleteAsync(
+        private ValueTask<DeleteSubscriptionsResponse> ReceiveDeleteAsync(
             ArrayOf<uint> subscriptionIds, CancellationToken ct)
         {
-            (DeleteSubscriptionsResponse response, ComplexTypeDeliveryException? error) =
-                await SubscriptionServiceDelivery.ReceiveAsync(() =>
-                    m_context.SubscriptionServiceSet.DeleteSubscriptionsAsync(null, subscriptionIds, ct))
-                    .ConfigureAwait(false);
+            return ReceiveAndReportAsync(() =>
+                m_context.SubscriptionServiceSet.DeleteSubscriptionsAsync(null, subscriptionIds, ct));
+        }
+
+        private async ValueTask<T> ReceiveAndReportAsync<T>(Func<ValueTask<T>> send) where T : class, IServiceResponse
+        {
+            (T response, ComplexTypeDeliveryException? error) = await SubscriptionServiceDelivery
+                .ReceiveAsync(send).ConfigureAwait(false);
             if (error != null)
             {
                 ReportServiceDeliveryFailure(error);
