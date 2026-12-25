@@ -1966,8 +1966,9 @@ Throws on a second `.AddLdsServer(...)`. The server is advertised as
 — intended for in-process tests where LDS-ME traffic must stay local.
 `ServerCapabilities` is additive — `LDS` is always included, plus
 `LDS-ME` when `EnableMulticast` is `true`.
-`RegistrationStorePath` is the file that keeps registrations with a semaphore
-file across a restart; it defaults to `registrations.json` in the PKI root.
+`RegistrationStorePath` is the file that keeps the registrations across a
+restart (see [LDS / LDS-ME](GDS.md#lds--lds-me-45)); it defaults to
+`registrations.json` in the PKI root.
 
 ## WoT Connectivity Server
 

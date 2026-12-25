@@ -60,7 +60,7 @@ namespace Opc.Ua.Lds.Server.Hosting
         public string PkiRoot { get; set; } = string.Empty;
 
         /// <summary>
-        /// File that keeps the registrations with a semaphore file across a restart
+        /// File that keeps the registrations across a restart
         /// (OPC 10000-4 §7.31). When empty, defaults to <c>registrations.json</c> in
         /// the PKI root. Ignored when a custom registration store is registered.
         /// </summary>

@@ -1042,7 +1042,19 @@ drops those whose semaphore file is gone. The hosted LDS keeps the file at
 `LdsServerOptions.RegistrationStorePath`, by default `registrations.json` in the
 PKI root. Without hosting, pass a `RegisteredServerStore` created with a
 persistence path to the `LdsServer` constructor; `new LdsServer(telemetry)` alone
-uses an in-memory store. All other registrations are never saved.
+uses an in-memory store.
+
+Registrations without a semaphore file are saved in the same file, so `FindServers`
+still returns them when the LDS restarts before the servers register again:
+
+- The time of the last register call is saved too. A restart does not extend the
+  10 minute lifetime, and expired registrations are dropped at start.
+- `FindServersOnNetwork` does not list a restored server until it registers again.
+- A refresh of an unchanged registration is saved when the saved time is at least a
+  minute old, and at an orderly stop. After a crash a registration can therefore expire
+  up to a minute early.
+- The file format is unchanged for semaphore registrations. An older version reads the
+  new file and ignores the registrations without a semaphore file.
 
 `RegisterServer2` answers an invalid `MdnsDiscoveryConfiguration` with
 `BadInvalidArgument` in `configurationResults` and does not apply it, while the
@@ -1064,6 +1076,7 @@ through a non-loopback interface must reconnect through loopback to use semaphor
 | RegisterServer2 | ✅ | `LdsServer.RegisterServer2Async` | `LocalDiscoveryTests.cs` |
 | Local semaphore path and peer validation | ✅ | `LdsServer.ValidateRegistration`, `RegisteredServerStore` | `RegistrationValidationTests.cs`, `SemaphorePathTests.cs` |
 | Semaphore registrations kept across a restart | ✅ | `RegisteredServerStore` | `SemaphorePersistenceTests.cs` |
+| Other registrations kept across a restart until they expire | ✅ | `RegisteredServerStore` | `LdsRestartTests.cs` |
 | FindServersOnNetwork | ✅ | `LdsServer.FindServersOnNetworkAsync` | `LocalDiscoveryTests.cs`, `LdsServerStaticTests.cs` |
 | LDS-ME capability | ✅ | `ComputeServerCapabilities` | `ServerCapabilitiesTests.cs`, `ServerCapabilityTests.cs` |
 | mDNS _opcua-tcp._tcp | ✅ | `MulticastDiscovery.OpcUaServiceType` | `LdsServerStaticTests.cs` |

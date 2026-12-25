@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Generic;
 using System.Text.Json.Serialization;
 
@@ -15,7 +16,7 @@ namespace Opc.Ua.Lds.Server
     }
 
     /// <summary>
-    /// A saved registration that has a semaphore file.
+    /// A saved registration.
     /// </summary>
     internal sealed class PersistentRegistration
     {
@@ -26,6 +27,13 @@ namespace Opc.Ua.Lds.Server
         public string? GatewayServerUri { get; set; }
         public List<string?>? DiscoveryUrls { get; set; }
         public string? SemaphoreFilePath { get; set; }
+
+        /// <summary>
+        /// Time of the last register call. Only set without a semaphore file, because the
+        /// registration otherwise lasts as long as that file.
+        /// </summary>
+        public DateTimeOffset? LastSeenUtc { get; set; }
+
         public bool HasMdnsConfiguration { get; set; }
         public string? MdnsServerName { get; set; }
         public List<string?>? ServerCapabilities { get; set; }
