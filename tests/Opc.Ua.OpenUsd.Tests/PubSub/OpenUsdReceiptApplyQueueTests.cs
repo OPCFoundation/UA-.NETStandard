@@ -349,5 +349,46 @@ namespace Opc.Ua.OpenUsd.Tests.PubSub
         private const string k_prim = "/Owned";
         private static readonly Variant s_publisher = new(25U);
         private static readonly TimeSpan k_receiveTimeout = TimeSpan.FromMilliseconds(250);
+
+        [Test]
+        [Category("CTT-OU-WoTPubSub-Events-03")]
+        public void EventGapAppliesOnlyTheValidSiblingAndRetirementDiscardsPendingEdits()
+        {
+            var fixture = new LocalFixture();
+            var eventType = new NodeId(72, 1);
+            var domain = new OccurrenceDomain(EventIdentityMode.LocalReEmission, "urn:fixture:machine");
+            var admission = new Admission(s_publisher, k_writer, 5, new EventSelection(domain, eventType, 0, 1, 2));
+            fixture.Install(admission, "events", Target(3, timeout: 0), Target(4, timeout: 0) with { Scale = 2 });
+            QueueFrame(fixture, admission, Event(7, 17, 12.0, 3.0));
+            Expect(fixture.Queue.ApplyNextAtEditBoundary(),
+                new FieldResult(3, FieldOutcome.Applied), new FieldResult(4, FieldOutcome.Applied));
+            AssertWritten(fixture, 3, new Variant(12.0));
+            AssertWritten(fixture, 4, new Variant(6.0));
+
+            DecodedFrame next = Event(9, 18, "not numeric", 4.5);
+            Receipt receipt = QueueFrame(fixture, admission, next);
+            Assert.That(receipt.Gap, Is.True);
+            Assert.That(receipt.Occurrence!.Value.Identity, Is.EqualTo(new OccurrenceIdentity(domain, ByteString.From(18))));
+            Assert.That(fixture.Sink.TotalWrites, Is.EqualTo(2));
+            Expect(fixture.Queue.ApplyNextAtEditBoundary(),
+                new FieldResult(3, FieldOutcome.ConversionRejected), new FieldResult(4, FieldOutcome.Applied));
+            AssertWritten(fixture, 3, new Variant(12.0));
+            AssertWritten(fixture, 4, new Variant(9.0));
+            fixture.Clock.Timestamp = 5000;
+            Assert.That(fixture.Queue.Receive(admission, next, 5000).Outcome, Is.EqualTo(Outcome.DuplicateDelivery));
+            Assert.That(fixture.Queue.ApplyNextAtEditBoundary().IsEmpty, Is.True);
+            AssertWritten(fixture, 4, new Variant(9.0));
+
+            QueueFrame(fixture, admission, Event(10, 19, 24.0, 15.0));
+            Assert.That(fixture.Queue.Retire(admission), Is.True);
+            Expect(fixture.Queue.ApplyNextAtEditBoundary(),
+                new FieldResult(3, FieldOutcome.Retired), new FieldResult(4, FieldOutcome.Retired));
+            Assert.That(fixture.Sink.TotalWrites, Is.EqualTo(3));
+            Assert.That(fixture.Authorizations, Has.Count.EqualTo(3));
+
+            DecodedFrame Event(uint sequence, byte id, Variant first, double second) =>
+                Key(sequence, Variant.From(ByteString.From(id)), Variant.From(eventType), Variant.Null, first, second)
+                    with { Kind = FrameKind.Event };
+        }
     }
 }
