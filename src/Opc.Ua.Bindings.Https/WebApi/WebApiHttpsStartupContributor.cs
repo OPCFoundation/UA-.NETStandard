@@ -648,20 +648,24 @@ namespace Opc.Ua.Bindings.WebApi
             AuthenticationProperties copy = original.Clone();
             foreach (KeyValuePair<string, object?> entry in original.Parameters)
             {
-                copy.Parameters[entry.Key] = entry.Value switch
-                {
-                    JwtProof proof => proof,
-                    List<string> values => new List<string>(values),
-                    string[] values => (string[])values.Clone(),
-                    byte[] bytes => (byte[])bytes.Clone(),
-                    StringValues values => new StringValues([.. values]),
-                    _ when WssRequestItemsSnapshot.IsImmutable(entry.Value) => entry.Value,
-                    _ => throw new InvalidOperationException(
-                        "A WSS authentication ticket contains a parameter that cannot be safely copied.")
-                };
+                copy.Parameters[entry.Key] = CopyAuthorizationValue(entry.Value);
             }
             return copy;
         }
+
+        private static object? CopyAuthorizationValue(object? value) => value switch
+        {
+            JwtProof proof => proof,
+            List<string> values => new List<string>(values),
+            HashSet<string> values => new HashSet<string>(values, values.Comparer),
+            Dictionary<string, string> values => new Dictionary<string, string>(values, values.Comparer),
+            string[] values => (string[])values.Clone(),
+            byte[] bytes => (byte[])bytes.Clone(),
+            StringValues values => new StringValues([.. values]),
+            _ when WssRequestItemsSnapshot.IsImmutable(value) => value,
+            _ => throw new InvalidOperationException(
+                "A WSS authentication value cannot be safely copied.")
+        };
 
         private static AuthenticationTicket CopyTicket(AuthenticationTicket ticket) =>
             new(new ClaimsPrincipal(ticket.Principal.Identities.Select(CloneIdentity)),
@@ -762,6 +766,7 @@ namespace Opc.Ua.Bindings.WebApi
                     .ConfigureAwait(false);
                 if (authorization.Succeeded)
                 {
+                    tracker.PublishResources(verified.Keys, tokenContext.Items);
                     return new AuthorizedWssAuthentication(
                         authentication.Ticket!,
                         tracker.GetPublishedTickets(verified),
@@ -1272,15 +1277,30 @@ namespace Opc.Ua.Bindings.WebApi
 
         private sealed class WssItemChanges
         {
-            private readonly Dictionary<object, object?> m_updates;
+            private readonly Dictionary<object, object?> m_updates = [];
+            private readonly Dictionary<Type, object>? m_resources;
             private readonly object[] m_removals;
 
             public WssItemChanges(
                 IDictionary<object, object?> before,
                 IDictionary<object, object?> after)
             {
-                m_updates = new Dictionary<object, object?>(after.Where(item =>
-                    !before.TryGetValue(item.Key, out object? value) || !ReferenceEquals(value, item.Value)));
+                foreach (KeyValuePair<object, object?> item in after)
+                {
+                    if (before.TryGetValue(item.Key, out object? value) && ReferenceEquals(value, item.Value))
+                    {
+                        continue;
+                    }
+                    // Scoped services cannot be copied. Keep them out of speculative policy
+                    // passes and release them to the identity mapper only after authorization.
+                    if (item.Key is Type type && item.Value is IDisposable or IAsyncDisposable &&
+                        type.IsInstanceOfType(item.Value))
+                    {
+                        (m_resources ??= [])[type] = item.Value;
+                        continue;
+                    }
+                    m_updates.Add(item.Key, CopyAuthorizationValue(item.Value));
+                }
                 m_removals = before.Keys.Where(key => !after.ContainsKey(key)).ToArray();
             }
 
@@ -1292,7 +1312,18 @@ namespace Opc.Ua.Bindings.WebApi
                 }
                 foreach (KeyValuePair<object, object?> item in m_updates)
                 {
-                    items[item.Key] = item.Value;
+                    items[item.Key] = CopyAuthorizationValue(item.Value);
+                }
+            }
+
+            public void PublishResources(IDictionary<object, object?> items)
+            {
+                if (m_resources != null)
+                {
+                    foreach (KeyValuePair<Type, object> resource in m_resources)
+                    {
+                        items[resource.Key] = resource.Value;
+                    }
                 }
             }
         }
@@ -1393,6 +1424,14 @@ namespace Opc.Ua.Bindings.WebApi
             public Dictionary<object, object?> CreateIsolatedItems() => new(initialItems);
 
             public WssValidationResponses.ScratchResponse BeginResponse() => responses.Begin();
+
+            public void PublishResources(IEnumerable<string> schemes, IDictionary<object, object?> items)
+            {
+                foreach (string scheme in schemes)
+                {
+                    m_attempts[scheme]?.Items.PublishResources(items);
+                }
+            }
 
             public DateTimeOffset? GetVerifiedExpiry(IEnumerable<string> schemes, DateTimeOffset? policyExpiry)
             {
@@ -1598,7 +1637,9 @@ namespace Opc.Ua.Bindings.WebApi
                 // Only the ticket actually returned through this path can contribute nested state.
                 Dictionary<object, object?> items = CreateIsolatedItems();
                 forwarded.Items.Apply(items);
+                forwarded.Items.PublishResources(items);
                 changes.Apply(items);
+                changes.PublishResources(items);
                 return new WssItemChanges(initialItems, items);
             }
 
@@ -1773,7 +1814,6 @@ namespace Opc.Ua.Bindings.WebApi
 
                 DefaultHttpContext isolated = CreateIsolatedTokenContext(context, context.RequestServices);
                 var request = isolated.Features.GetRequiredFeature<IHttpRequestFeature>();
-                request.RawTarget = m_request.RawTarget;
                 request.Body = m_request.Body;
                 m_features.Set(request);
                 m_features.Set<IQueryFeature>(null);
@@ -1823,8 +1863,9 @@ namespace Opc.Ua.Bindings.WebApi
             tokenContext.Request.Path = context.Request.Path;
             tokenContext.Request.QueryString = context.Request.QueryString;
 
-            tokenContext.Features.GetRequiredFeature<IHttpRequestFeature>().Headers =
-                CopyHeaders(context.Request.Headers);
+            IHttpRequestFeature request = tokenContext.Features.GetRequiredFeature<IHttpRequestFeature>();
+            request.RawTarget = context.Features.GetRequiredFeature<IHttpRequestFeature>().RawTarget;
+            request.Headers = CopyHeaders(context.Request.Headers);
 
             IHttpRequestIdentifierFeature? requestIdentifierFeature =
                 context.Features.Get<IHttpRequestIdentifierFeature>();

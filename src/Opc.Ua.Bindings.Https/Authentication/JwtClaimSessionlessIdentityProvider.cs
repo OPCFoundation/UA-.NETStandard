@@ -146,7 +146,8 @@ namespace Opc.Ua.Bindings.WebApi
             {
                 return m_options.ReturnAnonymousForUnauthenticated ? new UserIdentity() : null;
             }
-            if (bearer != null && !HasConsistentIssuer(source))
+            string? authority = bearer == null ? null : GetVerifiedAuthority(source);
+            if (bearer != null && authority == null)
             {
                 // IIdentityClaims has a single issuer. Never attribute a different identity's
                 // role to that issuer when evaluating an issuer-qualified mapping.
@@ -183,9 +184,9 @@ namespace Opc.Ua.Bindings.WebApi
             IReadOnlyList<string> roles = ExtractRoles(source, m_options.RolesClaim, splitValues: bearer == null)
                 .AsReadOnly();
             var issued = new UserIdentity(tokenBytes, Profiles.JwtUserToken);
-            IUserIdentity identity = bearer == null
+            IUserIdentity identity = authority == null
                 ? issued
-                : new WssJwtIdentity(issued, source, subject, roles, bearer.ExpiresAt);
+                : new WssJwtIdentity(issued, source, authority, subject, roles, bearer?.ExpiresAt);
             ProjectionContext.Attach(identity, subject, scopes, roles);
 
             if (m_options.TransformIdentity is { } transform)
@@ -233,20 +234,20 @@ namespace Opc.Ua.Bindings.WebApi
             return ProjectionContext.GetRoles(identity);
         }
 
-        private bool HasConsistentIssuer(ClaimsPrincipal principal)
+        private string? GetVerifiedAuthority(ClaimsPrincipal principal)
         {
-            string? issuer = principal.FindFirst("iss")?.Value;
-            string? authority = issuer;
+            string? authority = null;
             foreach (ClaimsIdentity identity in principal.Identities)
             {
                 foreach (Claim claim in identity.Claims)
                 {
-                    if (string.Equals(claim.Type, "iss", StringComparison.OrdinalIgnoreCase) &&
-                        !string.Equals(claim.Value, issuer, StringComparison.Ordinal))
+                    bool issuerClaim = string.Equals(claim.Type, "iss", StringComparison.OrdinalIgnoreCase);
+                    if (issuerClaim && !string.Equals(claim.Value, claim.Issuer, StringComparison.Ordinal))
                     {
-                        return false;
+                        return null;
                     }
-                    if (string.Equals(claim.Type, m_options.SubjectClaim, StringComparison.OrdinalIgnoreCase) ||
+                    if (issuerClaim ||
+                        string.Equals(claim.Type, m_options.SubjectClaim, StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(claim.Type, ClaimTypes.NameIdentifier, StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(claim.Type, identity.NameClaimType, StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(claim.Type, m_options.ScopeClaim, StringComparison.OrdinalIgnoreCase) ||
@@ -258,12 +259,14 @@ namespace Opc.Ua.Bindings.WebApi
                         authority ??= claim.Issuer;
                         if (!string.Equals(claim.Issuer, authority, StringComparison.Ordinal))
                         {
-                            return false;
+                            return null;
                         }
                     }
                 }
             }
-            return true;
+            return string.IsNullOrWhiteSpace(authority) || authority == ClaimsIdentity.DefaultIssuer
+                ? null
+                : authority;
         }
 
         private static byte[] ExtractRawBearerTokenBytes(HttpRequest request)
@@ -353,13 +356,14 @@ namespace Opc.Ua.Bindings.WebApi
             public WssJwtIdentity(
                 UserIdentity issued,
                 ClaimsPrincipal principal,
+                string authority,
                 string subject,
                 IReadOnlyList<string> roles,
                 DateTimeOffset? expiresAt)
             {
                 m_issued = issued;
                 Subject = subject;
-                Issuer = principal.FindFirst("iss")?.Value;
+                Issuer = authority;
                 Roles = roles;
                 Groups = Array.AsReadOnly(principal.FindAll("groups")
                     .Select(static claim => claim.Value)
@@ -374,6 +378,7 @@ namespace Opc.Ua.Bindings.WebApi
                     string[] values = group.Select(static claim => claim.Value).ToArray();
                     claims.Add(group.Key, values.Length == 1 ? values[0] : Array.AsReadOnly(values));
                 }
+                claims["iss"] = authority;
                 claims["sub"] = subject;
                 claims["roles"] = Roles;
                 claims["groups"] = Groups;

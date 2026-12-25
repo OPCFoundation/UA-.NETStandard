@@ -1792,6 +1792,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             var expectedAddress = IPAddress.Parse("fe80::1%3");
             bool HasOriginalMetadata(HttpContext context) =>
                 context.Request.Path == "/upgrade" &&
+                context.Features.GetRequiredFeature<IHttpRequestFeature>().RawTarget == "/%75pgrade?tenant=original" &&
                 context.Request.Query["tenant"] == "original" &&
                 context.Connection.RemoteIpAddress?.Equals(expectedAddress) == true &&
                 context.Connection.ClientCertificate?.Thumbprint == clientCert.Thumbprint &&
@@ -1831,6 +1832,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                         {
                             nestedTenant = context.Request.Headers["X-Tenant"];
                             nestedSawOriginal = HasOriginalMetadata(context);
+                            context.Features.GetRequiredFeature<IHttpRequestFeature>().RawTarget = "/changed";
                             context.Request.Path = "/rejected";
                             context.Request.QueryString = new QueryString("?tenant=rejected");
                             context.TraceIdentifier = "rejected";
@@ -1882,6 +1884,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
             HttpContext request = CreateContext(scope.ServiceProvider, token);
             request.Request.Path = "/upgrade";
+            request.Features.GetRequiredFeature<IHttpRequestFeature>().RawTarget = "/%75pgrade?tenant=original";
             request.Request.QueryString = new QueryString("?tenant=original");
             request.Connection.RemoteIpAddress = IPAddress.Parse("fe80::1%3");
             request.Connection.ClientCertificate = clientCert;
@@ -2516,6 +2519,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             bool requireMarker)
         {
             int retainedCalls = 0;
+            var permissions = new List<string> { "reader" };
             string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
             using ServiceProvider rootProvider = BuildServiceProviderWithBearerAuth(
                 configureServices: services =>
@@ -2530,6 +2534,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                                 {
                                     retainedCalls++;
                                     context.Items["marker"] = true;
+                                    context.Items["permissions"] = permissions;
                                     context.Items.Remove("obsolete");
                                 };
                             })
@@ -2560,6 +2565,11 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             {
                 Assert.That(ok, Is.EqualTo(requireMarker));
                 Assert.That(retainedCalls, Is.EqualTo(1));
+                Assert.That(permissions, Is.EqualTo(s_readerOnlyRoles));
+                if (ok)
+                {
+                    Assert.That(context.Items["permissions"], Is.EqualTo(s_readerOnlyRoles));
+                }
                 Assert.That(context.Items.ContainsKey("marker"), Is.EqualTo(requireMarker));
                 Assert.That(context.Items.ContainsKey("obsolete"), Is.EqualTo(!requireMarker));
                 Assert.That(context.Items.ContainsKey("dropped"), Is.False);
@@ -3256,10 +3266,16 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
                 AuthorizationPolicyBuilder policy;
                 if (accessor.HttpContext?.User.HasClaim(ClaimTypes.NameIdentifier, "retained") == true)
                 {
+                    if (accessor.HttpContext.Items.ContainsKey("dropped"))
+                    {
+                        ((List<string>)accessor.HttpContext.Items["permissions"]!).Add("writer");
+                    }
                     policy = new AuthorizationPolicyBuilder(Retained, Added).RequireAssertion(context =>
                         context.Resource is HttpContext request &&
                         (requireMarker
                             ? request.Items.ContainsKey("marker") &&
+                                request.Items["permissions"] is List<string> roles &&
+                                roles.SequenceEqual(s_readerOnlyRoles) &&
                                 !request.Items.ContainsKey("obsolete") &&
                                 !request.Items.ContainsKey("dropped")
                             : !request.Items.ContainsKey("marker")));

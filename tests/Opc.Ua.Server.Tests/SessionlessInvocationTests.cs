@@ -170,7 +170,6 @@ namespace Opc.Ua.Server.Tests
                 [
                     new ClaimsIdentity(
                     [
-                        new Claim("iss", issuer, ClaimValueTypes.String, issuer),
                         new Claim(ClaimTypes.NameIdentifier, "member", ClaimValueTypes.String, issuer),
                         new Claim("scope", "browse read", ClaimValueTypes.String, issuer),
                         new Claim(roleClaim, role, ClaimValueTypes.String, issuer),
@@ -206,6 +205,7 @@ namespace Opc.Ua.Server.Tests
 
             IUserIdentity user = context.UserIdentity;
             Assert.That(user, Is.InstanceOf<RoleBasedIdentity>());
+            Assert.That(context.ClientUserId, Is.EqualTo(issuer + "member"));
             Assert.That(user.GrantedRoleIds.Contains(ObjectIds.WellKnownRole_Engineer), Is.EqualTo(engineer));
             Assert.That(user.GrantedRoleIds.Contains(ObjectIds.WellKnownRole_Operator), Is.EqualTo(operatorRole));
             Assert.That(JwtClaimSessionlessIdentityProvider.GetSubject(user), Is.EqualTo("member"));

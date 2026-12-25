@@ -2717,7 +2717,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                     }
                 }
                 var principal = new ClaimsPrincipal(
-                    new ClaimsIdentity([new Claim(ClaimTypes.Name, "policy-user")], Scheme.Name));
+                    new ClaimsIdentity(
+                        [new Claim(ClaimTypes.Name, "policy-user", ClaimValueTypes.String, kJwtIssuer)], Scheme.Name));
                 var properties = new AuthenticationProperties
                 {
                     ExpiresUtc = Options.ValidatedExpiry == null ? DateTimeOffset.UtcNow.AddDays(1) : null

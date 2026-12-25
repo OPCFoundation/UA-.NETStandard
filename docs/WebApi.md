@@ -248,9 +248,11 @@ Bearer scheme succeed. Direct handler calls during validation follow the
 same isolation rules as `AuthenticateAsync`. Policy evaluators may enrich
 the verified identities they receive without changing stored scheme tickets.
 Each query gets independent ticket parameters.
-Use immutable scalar values, `List<string>`, `string[]`, `byte[]` or
-`StringValues` for parameters. The listener rejects other parameter
-types rather than sharing mutable objects across authentication paths.
+Use immutable scalar values, `List<string>`, `HashSet<string>`,
+`Dictionary<string, string>`, `string[]`, `byte[]` or `StringValues`
+for parameters and authorization items. The listener copies mutable
+values when recording contributions and again for each policy pass.
+It rejects other value types rather than sharing mutable authorization state.
 The listener resolves the policy for the resulting principal and refuses
 the upgrade if scheme selection cannot stabilize. A different credential
 cannot satisfy the policy. Built-in JWT handlers verify the exact token
@@ -274,10 +276,12 @@ listener's injected `IHttpContextAccessor` exposes
 the isolated request during callbacks; only the sub-protocol token's
 identity is used for authorization. Each attempt has its own DI scope,
 separate from authorization. Pass verified contributions through claims
-or `HttpContext.Items`, not shared scoped state. Scoped services published through
-`HttpContext.Items` on success remain available until the upgrade request
-completes. Each authentication scheme, including a nested query, starts
-with a fresh set of request features. Changes to the path, query, headers,
+or `HttpContext.Items`, not shared scoped state. Disposable services keyed
+by their type in `HttpContext.Items` are available to the identity mapper
+after authorization, not during policy evaluation. Their scopes live until
+the upgrade request completes. Each authentication scheme, including a nested
+query, starts with fresh request features including the original `RawTarget`.
+Changes to the path, query, headers,
 connection addresses or TLS client certificate do not affect the caller,
 another scheme or the authorization policy. The TLS handshake view does
 not expose the underlying connection or stream. Read the negotiated
@@ -366,7 +370,10 @@ the authenticated issuer, roles and groups through `IIdentityClaims` for
 the server's `Role` and `GroupId` mapping rules. The mapper ignores
 unauthenticated identities and checks that subject, name, scope, role and
 group claims have a consistent authority, even without `iss`. A locally
-added claim does not inherit the JWT issuer. The subject, scopes and
+added claim does not inherit the JWT issuer. Without `iss`, the mapper
+uses the common asserting authority for role mapping and `ClientUserId`.
+It rejects claims with no identifiable authority or only a local issuer.
+The subject, scopes and
 roles remain available through the JWT projection helpers on
 `OperationContext.UserIdentity` after role mapping. Only validated WSS
 bearer offers use `ClaimTypes.NameIdentifier` as the fallback for a

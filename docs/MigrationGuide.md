@@ -476,7 +476,10 @@ uses the replacements:
   so callbacks can see the isolated request. Otherwise the listener refuses
   bearer upgrades. To pass trusted items to validation, call
   `CaptureWssPreAuthenticationItem` before authentication; request items
-  are not imported automatically. In isolated callbacks, use `ITlsHandshakeFeature.NegotiatedCipherSuite`;
+  are not imported automatically. Custom handlers using the default
+  identity mapper must supply a consistent, non-local `Claim.Issuer`
+  for identity and permission claims, even without an `iss` claim.
+  In isolated callbacks, use `ITlsHandshakeFeature.NegotiatedCipherSuite`;
   the obsolete algorithm and strength properties throw `NotSupportedException`.
   See [Web API](WebApi.md).
 - **WSS OpenAPI protocol selection.** The client now fails with
