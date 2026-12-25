@@ -97,6 +97,12 @@ jobs:
     - name: Validate migration plugin
       shell: pwsh
       run: ./.azurepipelines/validate-migration-plugin.ps1
+    - name: Validate companion CTT inventory, test mappings and reports
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: |
+        python3 -B -m unittest discover -s tests/Conformance/CompanionCtt
+        python3 -B tests/Conformance/CompanionCtt/ledger.py ${BASE_SHA:+--base "$BASE_SHA"}
     - name: Resolve path relevance
       id: list
       shell: pwsh
@@ -243,6 +249,24 @@ jobs:
         coverage: ${{ matrix.entry.coverage }}
         # code-coverage below collects every artifact matching dotnet-results-*.
         artifact-name: dotnet-results-${{ matrix.entry.id }}
+    - name: Extract companion CTT evidence from this shard
+      if: matrix.entry.os != 'macos'
+      shell: pwsh
+      env:
+        CTT_PROFILE: ${{ matrix.entry.profile }}
+        CTT_SHARD: ${{ matrix.entry.id }}
+      run: |
+        python -B tests/Conformance/CompanionCtt/ledger.py --trx TestResults `
+          --lane $env:CTT_PROFILE --output "companion-ctt-$env:CTT_SHARD.json" `
+          --revision $env:GITHUB_SHA --run $env:GITHUB_RUN_ID
+    - name: Upload companion CTT evidence
+      if: matrix.entry.os != 'macos'
+      uses: actions/upload-artifact@v7
+      with:
+        name: companion-ctt-${{ matrix.entry.id }}
+        path: companion-ctt-${{ matrix.entry.id }}.json
+        if-no-files-found: error
+        overwrite: true
 
   macos-pkcs11-native-loader-diagnostics:
     needs: discover
@@ -726,6 +750,20 @@ jobs:
     - fuzz-replay
     - fuzz-drop
     steps:
+    - uses: actions/checkout@v7
+      if: needs.build-and-test.result == 'success'
+    - name: Collect companion CTT evidence
+      if: needs.build-and-test.result == 'success'
+      uses: actions/download-artifact@v8
+      with:
+        pattern: companion-ctt-*
+        path: ctt-receipts
+        merge-multiple: true
+    - name: Require the mapped test variants to have passed
+      if: needs.build-and-test.result == 'success'
+      run: |
+        python3 -B tests/Conformance/CompanionCtt/ledger.py --receipts ctt-receipts \
+          --revision "$GITHUB_SHA" --run "$GITHUB_RUN_ID"
     - name: Evaluate job results
       shell: pwsh
       env:

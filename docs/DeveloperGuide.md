@@ -706,6 +706,58 @@ and the weekly full-validation workflow.
 
 The only Azure Pipelines definition left on `master` is the manually queued, opt-in [`.azurepipelines/onefuzz.yml`](../.azurepipelines/onefuzz.yml), kept because submission to the internal OneFuzz service requires the Azure DevOps-only `onefuzz-task`; it has no push, PR or schedule trigger. The other PowerShell helpers that remain under [`.azurepipelines/`](../.azurepipelines) are used by the GitHub Actions workflows; the directory keeps its historical name so those paths stay stable. Branches that still carry their own `azure-pipelines.yml` (`master378`, the 1.x `release/*` lines and the frozen `release/2.0.0`) keep their Azure validation; see [Azure Pipelines on other branches](#azure-pipelines-on-other-branches).
 
+### Companion CTT evidence
+
+The [companion CTT ledger](CompanionCtt.md) tracks the authored `ctt-tests.md`
+procedures at the revisions listed in
+[`sources.json`](../tests/Conformance/CompanionCtt/sources.json). This is
+separate from the licensed reference-server CTT regression workflow.
+The ordinary check needs Python 3.10 or later, Git and the checkout. It does
+not access member repositories.
+
+```powershell
+$ctt = 'tests\Conformance\CompanionCtt'
+python -B -m unittest discover -s $ctt
+python -B "$ctt\ledger.py"
+```
+
+For an authorized source audit, place the exact original bytes of each
+`source/<part>/ctt-tests.md` in a local directory outside the checkout as
+`<part>.md`. Run `python -B "$ctt\catalog.py" $archive` to verify all source
+and index hashes. `--write` restores these indexes from the pinned inputs.
+Do not check in the original text, private test vectors, or runner logs.
+A new edition requires explicit review of the model pins, changed procedures
+and their evidence, not just a regenerated inventory.
+
+Review the fixture, preconditions, every action and observable result,
+conditional trials, roles and cleanup. Record the case in
+[`evidence.json`](../tests/Conformance/CompanionCtt/evidence.json). Use the
+numbered expected results (`E1`, `E2`, ...) or `E1` for a table's result
+cell, plus `S` and the source line for a separate control. Use the original
+test project, source path, fully qualified method, and exact NUnit display
+names for parameterized cases. Describe what is asserted. A structural
+check is only partial evidence for a procedure that requires a live server.
+Mark the case implemented only after verifying that the linked tests cover
+the whole scenario. Keep incomplete cases open with an owner and next action.
+The `fileSha256` value hashes the reviewed UTF-8 source after stripping the BOM
+and normalizing line endings to LF. Review the assertions again before
+updating a digest. Use `python -B "$ctt\ledger.py" --write` to regenerate
+the Markdown; changes to the report alone will fail validation.
+
+The PR workflow checks for lost evidence relative to its base, records
+the exact TRX variants for each required platform, and checks them together
+in the build-and-test summary. A missing, skipped or duplicate execution is
+not a pass. To replay a run, put the `companion-ctt-*` JSON artifacts from
+that run in a directory and supply its tested commit and run ID:
+
+```powershell
+python -B "$ctt\ledger.py" --receipts $directory --revision $testedSha --run $runId
+```
+
+Add `--strict` for final acceptance: every case must be implemented and
+all mapped tests must have passed. The interim regression check allows
+existing gaps but never treats them as automated coverage.
+
 ### What runs where
 
 One table describes the entire migrated workload: `$Profiles` and `$BuildProfiles` in [`.github/scripts/get-ci-matrix.ps1`](../.github/scripts/get-ci-matrix.ps1). Both workflows call that script, so a profile added there appears in both without editing any YAML.
