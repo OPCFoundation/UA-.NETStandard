@@ -1315,6 +1315,12 @@ is stated over names rather than over document order because `properties`,
 rule that ranked selections by member position would let two conforming
 consumers resolve identical bytes into different views.
 
+Registry activation orders projection plans by both `uav:projects` selections
+and `ua:Organizes` links to other plans. Two plans can resolve separately but
+form a cycle together. Refresh rejects that cycle at `DependencyResolution`
+without publishing a View or group occurrence. Ordinary grouping references
+between non-projection documents do not impose an activation order.
+
 Materialization produces a `View` Node that `Organizes` imported and locally
 materialized Nodes. The View graph itself owns only the View and any
 organizational Objects. The resource's `MaterializedNodeCount` also includes
