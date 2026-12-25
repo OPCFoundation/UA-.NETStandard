@@ -56,8 +56,9 @@ then deliver 3. It must account for both messages already buffered behind a gap 
 in the incoming queue. An empty transfer list means the server has no copies. Reactivation of the same
 session gives no list, so the worker can still try Republish for an interrupted message. A response
 decoded before reactivation can arrive afterwards. If only its decoder has expired, the live session
-can request a fresh copy without waiting for another activation. The classic engine tries once in
-the original delivery slot, preserving its acknowledgement handle. In V2, if a transfer Republish fails
+can request a fresh copy without waiting for another activation. The classic worker waits up to
+10 seconds for a reconnect in progress, then tries once in the original delivery slot, preserving
+its acknowledgement handle. In V2, if a transfer Republish fails
 transiently, the next Publish or keep-alive lets the worker retry before newer data. The retry limit
 is three attempts per sequence, including sequences for which no original arrived. If recovery fails,
 the worker moves on without delivering the missing value out of order. The failure observer receives

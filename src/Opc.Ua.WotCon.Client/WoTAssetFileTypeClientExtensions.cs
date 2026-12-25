@@ -56,31 +56,23 @@ namespace Opc.Ua.WotCon.Client
             {
                 throw new IOException("The source exceeds the configured transfer limit.");
             }
-            uint handle = await file.OpenOwnedAsync(WriteEraseMode, ct).ConfigureAwait(false);
-            bool committing = false;
-            try
+            long total = 0;
+            StatusCode status = default;
+            await UploadCoreAsync(file, async handle =>
             {
-                long total = await file.WriteStreamAsync(handle, source, maxBytes, chunkSize, ct).ConfigureAwait(false);
-                committing = true;
+                total = await file.WriteStreamAsync(handle, source, maxBytes, chunkSize, ct).ConfigureAwait(false);
+            }, ct, async handle =>
+            {
                 CallMethodResult commit = await file.CallWithResultAsync(
                     MethodIds.WoTAssetFileType_CloseAndUpdate, [Variant.From(handle)], ct).ConfigureAwait(false);
-                if (StatusCode.IsBad(commit.StatusCode))
+                status = commit.StatusCode;
+                if (StatusCode.IsBad(status))
                 {
-                    throw new ServiceResultException(commit.StatusCode);
+                    throw new ServiceResultException(status);
                 }
-                return (total, commit.StatusCode);
-            }
-            catch (Exception ex) when (FileTypeStreamExtensions.ShouldCloseAfterFailure(committing, ex))
-            {
-                await file.CloseAfterFailureAsync(handle).ConfigureAwait(false);
-                throw;
-            }
+            }).ConfigureAwait(false);
+            return (total, status);
         }
-
-        /// <summary>
-        /// Spec §6.3.10 only allows Read (1) and Write|EraseExisting (6).
-        /// </summary>
-        private const byte WriteEraseMode = 6;
 
         /// <summary>
         /// Uploads <paramref name="thingDescriptionJson"/> to the WoT
@@ -107,9 +99,7 @@ namespace Opc.Ua.WotCon.Client
             {
                 throw new ArgumentOutOfRangeException(nameof(chunkSize), "Chunk size must be positive.");
             }
-            uint handle = await file.OpenOwnedAsync(WriteEraseMode, ct).ConfigureAwait(false);
-            bool committing = false;
-            try
+            await UploadCoreAsync(file, async handle =>
             {
                 int offset = 0;
                 while (offset < thingDescriptionJson.Length)
@@ -120,14 +110,7 @@ namespace Opc.Ua.WotCon.Client
                     await file.WriteAsync(handle, chunk, ct).ConfigureAwait(false);
                     offset += take;
                 }
-                committing = true;
-                await file.CloseAndUpdateAsync(handle, ct).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (FileTypeStreamExtensions.ShouldCloseAfterFailure(committing, ex))
-            {
-                await file.CloseAfterFailureAsync(handle).ConfigureAwait(false);
-                throw;
-            }
+            }, ct).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -174,16 +157,31 @@ namespace Opc.Ua.WotCon.Client
             {
                 throw new ArgumentOutOfRangeException(nameof(chunkSize), "Chunk size must be positive.");
             }
-            uint handle = await file.OpenOwnedAsync(WriteEraseMode, ct).ConfigureAwait(false);
+            await UploadCoreAsync(file, handle => thingDescriptionJson.CopyStreamInChunksAsync(
+                chunkSize,
+                (chunk, token) => file.WriteAsync(handle, ByteString.From(chunk.Span), token),
+                ct), ct).ConfigureAwait(false);
+        }
+
+        private static async ValueTask UploadCoreAsync(
+            WoTAssetFileTypeClient file, Func<uint, ValueTask> write, CancellationToken ct,
+            Func<uint, ValueTask>? commit = null)
+        {
+            const byte writeEraseMode = 6;
+            uint handle = await file.OpenOwnedAsync(writeEraseMode, ct).ConfigureAwait(false);
             bool committing = false;
             try
             {
-                await thingDescriptionJson.CopyStreamInChunksAsync(
-                    chunkSize,
-                    (chunk, token) => file.WriteAsync(handle, ByteString.From(chunk), token),
-                    ct).ConfigureAwait(false);
+                await write(handle).ConfigureAwait(false);
                 committing = true;
-                await file.CloseAndUpdateAsync(handle, ct).ConfigureAwait(false);
+                if (commit == null)
+                {
+                    await file.CloseAndUpdateAsync(handle, ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    await commit(handle).ConfigureAwait(false);
+                }
             }
             catch (Exception ex) when (FileTypeStreamExtensions.ShouldCloseAfterFailure(committing, ex))
             {

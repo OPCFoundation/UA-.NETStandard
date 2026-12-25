@@ -3924,10 +3924,16 @@ namespace Opc.Ua.Client
                         "Session is already attempting to reconnect.");
                 }
 
-                RetireComplexTypes();
                 Reconnecting = true;
                 resetReconnect = true;
-                m_reconnectLock.Release();
+                try
+                {
+                    RetireComplexTypes();
+                }
+                finally
+                {
+                    m_reconnectLock.Release();
+                }
                 ValueRefreshManager?.BeginValueRecovery();
 
                 if (peerUri != null)
@@ -4857,9 +4863,9 @@ namespace Opc.Ua.Client
                         HasSessionClientCertificateChanged(entry.Certificate.RawData);
                     if (!recreateForCertificateChange)
                     {
-                        RetireComplexTypes();
                         Reconnecting = true;
                         resetReconnect = true;
+                        RetireComplexTypes();
                     }
                 }
                 finally

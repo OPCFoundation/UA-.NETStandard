@@ -156,10 +156,12 @@ namespace Opc.Ua.Client.Tests
         /// <summary>
         /// Classic dispatch recovers a stale decoder in its original ordered slot, without losing the ack scope.
         /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
         [CancelAfter(10_000)]
-        public async Task ClassicRecoversExpiredCaptureBeforeNextNotificationAsync(bool available, CancellationToken ct)
+        public async Task ClassicRecoversExpiredCaptureBeforeNextNotificationAsync(
+            bool available, bool reconnecting, CancellationToken ct)
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             var completed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -179,6 +181,16 @@ namespace Opc.Ua.Client.Tests
                 })
             };
             await subscription.CreateAsync(ct).ConfigureAwait(false);
+            var waiting = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var reactivated = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (reconnecting)
+            {
+                Mock.Get(session).SetupGet(s => s.Reconnecting).Returns(() =>
+                {
+                    waiting.TrySetResult(true);
+                    return !reactivated.Task.IsCompleted;
+                });
+            }
             var original = BuildDataMessage(1);
             var delivery = new FakeNotificationDelivery((message, _) =>
             {
@@ -187,7 +199,7 @@ namespace Opc.Ua.Client.Tests
                     throw new ServiceResultException(new NotificationConversionError(
                         new ServiceResultException(StatusCodes.BadInvalidState), [], generationRetired: true)
                     {
-                        CanRepublishNow = true
+                        CanRepublishNow = !reconnecting
                     });
                 }
                 return new ValueTask<NotificationMessage>(message);
@@ -207,6 +219,15 @@ namespace Opc.Ua.Client.Tests
             AcknowledgementScope scope = subscription.GetAcknowledgementScope();
             subscription.SaveMessageInCache([1], original, scope, delivery);
             subscription.SaveMessageInCache([1, 2], BuildDataMessage(2), scope, delivery);
+            if (reconnecting)
+            {
+                await waiting.Task.WaitAsync(ct).ConfigureAwait(false);
+                Mock.Get(session).Verify(s => s.RepublishAsync(null, subscription.Id, 1, It.IsAny<CancellationToken>()),
+                    Times.Never);
+                Assert.That(callbacks, Is.Empty);
+                Assert.That(errors, Is.Empty);
+                reactivated.SetResult(true);
+            }
             await completed.Task.WaitAsync(ct).ConfigureAwait(false);
             Mock.Get(session).Verify(s => s.RepublishAsync(null, subscription.Id, 1, It.IsAny<CancellationToken>()),
                 Times.Once);

@@ -318,8 +318,10 @@ namespace Opc.Ua.Sessions.Tests
                 .UseSessionFactory(factory)
                 .WithReconnectPolicy(p => p with { MaxRetries = 2, InitialDelay = TimeSpan.FromMilliseconds(10) })
                 .WithLoadComplexTypes();
-            await Assert.ThatAsync(() => builder.ConnectAsync(ct), Throws.ArgumentException.With.Message
-                .Contains("Eager and lazy")).ConfigureAwait(false);
+            await Assert.ThatAsync(async () =>
+            {
+                await using ManagedSessionType unexpected = await builder.ConnectAsync(ct).ConfigureAwait(false);
+            }, Throws.ArgumentException.With.Message.Contains("Eager and lazy")).ConfigureAwait(false);
             Assert.That(factory.Created, Is.EqualTo(1));
         }
 

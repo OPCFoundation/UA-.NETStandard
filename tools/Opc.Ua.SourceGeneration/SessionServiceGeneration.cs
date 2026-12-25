@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis;
@@ -36,6 +37,7 @@ namespace Opc.Ua.SourceGeneration
             var entries = new StringBuilder();
             var adapter = new StringBuilder();
             var subscriptions = new StringBuilder();
+            var controlRequests = new List<string>();
             foreach (INamedTypeSymbol serviceSet in contract.AllInterfaces.Add(contract))
             {
                 foreach (IMethodSymbol method in serviceSet.GetMembers().OfType<IMethodSymbol>())
@@ -65,6 +67,7 @@ namespace Opc.Ua.SourceGeneration
                     if (method.Name is "CreateSessionAsync" or "ActivateSessionAsync" or "CloseSessionAsync"
                         or "CancelAsync")
                     {
+                        controlRequests.Add($"global::Opc.Ua.{RequestName(method)}");
                         adapter.AppendLine($$"""
                                 /// <inheritdoc/>
                                 public {{signature}}
@@ -76,9 +79,14 @@ namespace Opc.Ua.SourceGeneration
                         continue;
                     }
 
-                    string bypass = method.Parameters.FirstOrDefault(p =>
-                        p.Name is "releaseContinuationPoint" or "releaseContinuationPoints") is { } release
-                        ? $" || {release.Name}" : string.Empty;
+                    string bypass = string.Empty;
+                    if (method.Parameters.FirstOrDefault(p =>
+                        p.Name is "releaseContinuationPoint" or "releaseContinuationPoints") is { } release)
+                    {
+                        bypass = $" || {release.Name}";
+                        controlRequests.Add(
+                            $"global::Opc.Ua.{RequestName(method)} {{ {release.Name.ToUpperCamelCase()}: true }}");
+                    }
                     entries.AppendLine($$"""
                             /// <inheritdoc/>
                             public override {{signature}}
@@ -109,6 +117,11 @@ namespace Opc.Ua.SourceGeneration
 
                     internal sealed partial class ComplexTypeServiceAdapter
                     {
+                        private static bool BypassesDelivery(global::Opc.Ua.IServiceRequest request)
+                        {
+                            return request is {{string.Join(" or\n                ", controlRequests)}};
+                        }
+
                 {{adapter}}
                     }
                 }
@@ -123,7 +136,7 @@ namespace Opc.Ua.SourceGeneration
                 parameters + ")";
         }
 
-        private static void WriteDelivery(StringBuilder output, IMethodSymbol method, string signature)
+        private static string RequestName(IMethodSymbol method)
         {
             // ClientApiGenerator emits the request fields in order, followed by the cancellation token.
             const string suffix = "Async";
@@ -133,7 +146,12 @@ namespace Opc.Ua.SourceGeneration
             {
                 throw new InvalidOperationException($"Unexpected session service signature: {method}.");
             }
-            string request = method.Name[..^suffix.Length] + "Request";
+            return method.Name[..^suffix.Length] + "Request";
+        }
+
+        private static void WriteDelivery(StringBuilder output, IMethodSymbol method, string signature)
+        {
+            string request = RequestName(method);
             // The read fast path skips the request clone. Batching must not update the caller's header.
             string header = method.Name == "ReadAsync" ? "(global::Opc.Ua.RequestHeader?)requestHeader?.Clone()"
                 : "requestHeader";

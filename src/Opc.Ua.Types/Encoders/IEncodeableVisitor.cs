@@ -98,6 +98,10 @@ namespace Opc.Ua
             {
                 throw new ArgumentNullException(nameof(visitor));
             }
+            if (fieldName is null)
+            {
+                throw new ArgumentNullException(nameof(fieldName));
+            }
             IEncodeable? child = value;
             if (child is null)
             {
@@ -144,6 +148,10 @@ namespace Opc.Ua
             if (visitor is null)
             {
                 throw new ArgumentNullException(nameof(visitor));
+            }
+            if (fieldName is null)
+            {
+                throw new ArgumentNullException(nameof(fieldName));
             }
             if (visit is null)
             {

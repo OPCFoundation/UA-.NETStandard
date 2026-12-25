@@ -3633,14 +3633,14 @@ namespace Opc.Ua.Client
                             {
                                 (message, failure) = await NotificationDelivery.PrepareAsync(delivery, received, ct)
                                     .ConfigureAwait(false);
-                                if (failure is NotificationConversionError { CanRepublishNow: true } &&
+                                if (failure is NotificationConversionError { GenerationRetired: true } &&
                                     session != null && ReferenceEquals(session, Session) &&
                                     entry.Claim == IdClaim && !IsIdClaimSuperseded && Id == subscriptionId)
                                 {
                                     // Do not enqueue through the gap-recovery path: this entry already owns
                                     // the ordered delivery slot and the original acknowledgement scope.
                                     NotificationMessage? replacement = await RecoverExpiredCaptureAsync(
-                                        session, subscriptionId, received.SequenceNumber, delivery, ct)
+                                        session, subscriptionId, entry, delivery, ct)
                                         .ConfigureAwait(false);
                                     if (replacement != null)
                                     {
@@ -3845,11 +3845,28 @@ namespace Opc.Ua.Client
         }
 
         private async ValueTask<NotificationMessage?> RecoverExpiredCaptureAsync(
-            ISession session, uint subscriptionId, uint sequenceNumber, INotificationDelivery delivery,
+            ISession session, uint subscriptionId, IncomingMessage entry, INotificationDelivery delivery,
             CancellationToken ct)
         {
+            uint sequenceNumber = entry.SequenceNumber;
             try
             {
+                // The ordered worker owns the slot, not the cache lock or the Publish receiver.
+                // Reconnect may retire the decoder while discovery is still in flight.
+                long started = m_timeProvider.GetTimestamp();
+                while (session.Reconnecting)
+                {
+                    if (m_timeProvider.GetElapsedTime(started).TotalMilliseconds >= kRepublishMessageExpiredTimeout)
+                    {
+                        throw new ServiceResultException(StatusCodes.BadTimeout);
+                    }
+                    await m_timeProvider.Delay(TimeSpan.FromMilliseconds(100), ct).ConfigureAwait(false);
+                }
+                if (ct.IsCancellationRequested || m_disposed || !ReferenceEquals(session, Session) ||
+                    entry.Claim != IdClaim || IsIdClaimSuperseded || Id != subscriptionId)
+                {
+                    return null;
+                }
                 RepublishResponse response = await SubscriptionServiceDelivery.Control(session)
                     .RepublishAsync(null, subscriptionId, sequenceNumber, ct).ConfigureAwait(false);
                 NotificationMessage copy = response.NotificationMessage;

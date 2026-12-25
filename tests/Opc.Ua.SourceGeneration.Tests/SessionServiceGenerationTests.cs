@@ -54,11 +54,17 @@ namespace Opc.Ua.SourceGeneration
 
             Dictionary<string, MethodDeclarationSyntax> adapter = Methods("ComplexTypeServiceAdapter");
             Dictionary<string, MethodDeclarationSyntax> session = Methods("Session");
+            string bypassCode = adapter["BypassesDelivery"].ToString();
+            adapter.Remove("BypassesDelivery");
+            Assert.That(bypassCode, Does.Contain("BrowseNextRequest { ReleaseContinuationPoints: true }")
+                .And.Contain("HistoryReadRequest { ReleaseContinuationPoints: true }")
+                .And.Contain("QueryNextRequest { ReleaseContinuationPoint: true }"));
             Assert.That(adapter.Keys, Is.EquivalentTo(services));
             Assert.That(session.Keys, Is.EquivalentTo(services.Except(control)));
             foreach (string name in control)
             {
                 Assert.That(adapter[name].ToString(), Does.Contain($"session.{name}("));
+                Assert.That(bypassCode, Does.Contain(name[..^5] + "Request"));
             }
             foreach (string name in session.Keys)
             {

@@ -164,7 +164,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             var item = new TestableMonitoredItem(subscription.DefaultItem)
             {
                 StartNodeId = ExpandedNodeId.ToNodeId(
-                    TestData.VariableIds.Data_Static_Structure_ScalarStructure, client.NamespaceUris),
+                    TestData.VariableIds.Data_Static_Structure_VectorStructure, client.NamespaceUris),
                 SamplingInterval = 100
             };
             item.Notification += (source, _) =>
@@ -186,6 +186,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             }
             Assert.That(body.TryGetValue(out IEncodeable? decoded), Is.True);
             Assert.That(decoded, Is.InstanceOf<IStructure>());
+            Assert.That(decoded!.TypeId, Is.EqualTo(TestData.DataTypeIds.Vector));
             await client.RemoveSubscriptionAsync(subscription, ct).ConfigureAwait(false);
             await client.CloseAsync(ct).ConfigureAwait(false);
         }
@@ -215,10 +216,11 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             await using ISession client = await factory.CreateAsync(
                 m_clientFixture.Config, Session.ConfiguredEndpoint, false, delivery.ToString(), 60_000,
                 new UserIdentity(), default, ct).ConfigureAwait(false);
-            var id = ExpandedNodeId.ToNodeId(TestData.VariableIds.Data_Static_Structure_ScalarStructure,
+            // The scalar fixture's random Variant can introduce an unrelated, unregistered encoding.
+            var id = ExpandedNodeId.ToNodeId(TestData.VariableIds.Data_Static_Structure_VectorStructure,
                 client.NamespaceUris);
             Assert.That(id.IsNull, Is.False);
-            Assert.That(client.Factory.ContainsEncodeableType(TestData.DataTypeIds.ScalarStructureDataType), Is.False);
+            Assert.That(client.Factory.ContainsEncodeableType(TestData.DataTypeIds.Vector), Is.False);
             ExtensionObject original = default;
             for (int i = 0; i < 2; i++)
             {
@@ -242,9 +244,9 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                 Assert.That(body.TryGetValue(out IEncodeable? value), Is.True);
                 Assert.That(value, Is.InstanceOf<IStructure>());
                 var fields = (IStructure)value!;
-                fields["StringValue"] = Variant.From("edited");
-                Assert.That(fields["StringValue"].TryGetValue(out string? edited), Is.True);
-                Assert.That(edited, Is.EqualTo("edited"));
+                fields["X"] = Variant.From(42.5);
+                Assert.That(fields["X"].TryGetValue(out double edited), Is.True);
+                Assert.That(edited, Is.EqualTo(42.5));
                 Assert.That(client.Factory.ContainsEncodeableType(value.TypeId), Is.False);
                 using var writer = new BinaryEncoder(client.MessageContext);
                 writer.WriteExtensionObject(null, body);
@@ -286,7 +288,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             {
                 AttributeId = Attributes.Value,
                 NodeId = ExpandedNodeId.ToNodeId(
-                    TestData.VariableIds.Data_Static_Structure_ScalarStructure, client.NamespaceUris)
+                    TestData.VariableIds.Data_Static_Structure_VectorStructure, client.NamespaceUris)
             };
             ComplexTypeDeliveryException? failure = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
                 async () => await client.ReadAsync(null, 0, TimestampsToReturn.Both, [item, item], ct)

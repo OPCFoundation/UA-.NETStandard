@@ -654,16 +654,57 @@ namespace Opc.Ua.AI.Client
         private sealed class FileTransfer
         {
             /// <summary>
-            /// Associates a handle with the proxy or instance methods that opened it.
+            /// Uses the generated file methods for a handle opened by the proxy.
             /// </summary>
-            public FileTransfer(FileTypeClient file, uint handle, AIClientOperations? instance = null,
-                NodeId closeId = default)
+            public FileTransfer(FileTypeClient file, uint handle)
             {
-                m_file = file;
-                m_handle = handle;
-                m_instance = instance;
-                m_closeId = closeId;
+                WriteAsync = (chunk, ct) => file.WriteAsync(handle, chunk, ct);
+                ReadAsync = (size, ct) => file.ReadAsync(handle, size, ct);
+                m_close = () => file.CloseAsync(handle, CancellationToken.None);
+                m_cleanup = () => file.CloseAfterFailureAsync(handle);
             }
+
+            /// <summary>
+            /// Uses the instance methods when the server rejected the declaration method.
+            /// </summary>
+            public FileTransfer(FileTypeClient file, uint handle, AIClientOperations instance, NodeId closeId)
+            {
+                WriteAsync = async (chunk, ct) =>
+                {
+                    await instance.CallInNamespaceAsync(file.ObjectId, global::Opc.Ua.BrowseNames.Write, 0,
+                        [Variant.From(handle), Variant.From(chunk)], ct).ConfigureAwait(false);
+                };
+                ReadAsync = async (size, ct) =>
+                {
+                    NodeId read = await instance.ResolveChildAsync(
+                        file.ObjectId, global::Opc.Ua.BrowseNames.Read, 0, ct).ConfigureAwait(false);
+                    CallResponse response = await instance.CallResolvedAsync(file.ObjectId, read,
+                        [Variant.From(handle), Variant.From(size)], ct).ConfigureAwait(false);
+                    ArrayOf<Variant> outputs = response.Results[0].OutputArguments;
+                    if (outputs.Count == 0 || !outputs[0].TryGetValue(out ByteString chunk))
+                    {
+                        throw new MethodOutputException(response, new ServiceResultException(
+                            StatusCodes.BadDecodingError, "FileType.Read did not return a ByteString."));
+                    }
+                    return chunk;
+                };
+                m_close = async () =>
+                {
+                    await instance.CallResolvedAsync(file.ObjectId, closeId, [Variant.From(handle)],
+                        CancellationToken.None).ConfigureAwait(false);
+                };
+                m_cleanup = () => file.CloseAfterFailureAsync(handle, closeId);
+            }
+
+            /// <summary>
+            /// Writes a single chunk without reopening the remote file.
+            /// </summary>
+            public Func<ByteString, CancellationToken, ValueTask> WriteAsync { get; }
+
+            /// <summary>
+            /// Reads a chunk or preserves the completed method if its output cannot be projected.
+            /// </summary>
+            public Func<int, CancellationToken, ValueTask<ByteString>> ReadAsync { get; }
 
             /// <summary>
             /// Closes once, retaining the original transfer error if cleanup fails.
@@ -676,60 +717,14 @@ namespace Opc.Ua.AI.Client
                 }
                 catch
                 {
-                    await m_file.CloseAfterFailureAsync(m_handle, m_closeId).ConfigureAwait(false);
+                    await m_cleanup().ConfigureAwait(false);
                     throw;
                 }
-                if (m_instance == null)
-                {
-                    await m_file.CloseAsync(m_handle, CancellationToken.None).ConfigureAwait(false);
-                }
-                else
-                {
-                    await m_instance.CallResolvedAsync(m_file.ObjectId, m_closeId, [Variant.From(m_handle)],
-                        CancellationToken.None).ConfigureAwait(false);
-                }
+                await m_close().ConfigureAwait(false);
             }
 
-            /// <summary>
-            /// Writes a single chunk without reopening the remote file.
-            /// </summary>
-            public async ValueTask WriteAsync(ByteString chunk, CancellationToken ct)
-            {
-                if (m_instance == null)
-                {
-                    await m_file.WriteAsync(m_handle, chunk, ct).ConfigureAwait(false);
-                    return;
-                }
-                await m_instance.CallInNamespaceAsync(m_file.ObjectId, global::Opc.Ua.BrowseNames.Write, 0,
-                    [Variant.From(m_handle), Variant.From(chunk)], ct).ConfigureAwait(false);
-            }
-
-            /// <summary>
-            /// Reads a chunk or preserves the completed method if its output cannot be projected.
-            /// </summary>
-            public async ValueTask<ByteString> ReadAsync(int chunkSize, CancellationToken ct)
-            {
-                if (m_instance == null)
-                {
-                    return await m_file.ReadAsync(m_handle, chunkSize, ct).ConfigureAwait(false);
-                }
-                NodeId read = await m_instance.ResolveChildAsync(
-                    m_file.ObjectId, global::Opc.Ua.BrowseNames.Read, 0, ct).ConfigureAwait(false);
-                CallResponse response = await m_instance.CallResolvedAsync(m_file.ObjectId, read,
-                    [Variant.From(m_handle), Variant.From(chunkSize)], ct).ConfigureAwait(false);
-                ArrayOf<Variant> outputs = response.Results[0].OutputArguments;
-                if (outputs.Count == 0 || !outputs[0].TryGetValue(out ByteString chunk))
-                {
-                    throw new MethodOutputException(response, new ServiceResultException(
-                        StatusCodes.BadDecodingError, "FileType.Read did not return a ByteString."));
-                }
-                return chunk;
-            }
-
-            private readonly FileTypeClient m_file;
-            private readonly uint m_handle;
-            private readonly AIClientOperations? m_instance;
-            private readonly NodeId m_closeId;
+            private readonly Func<ValueTask> m_close;
+            private readonly Func<ValueTask> m_cleanup;
         }
     }
 }

@@ -31,10 +31,7 @@ namespace Opc.Ua.Client
             IServiceRequest request,
             CancellationToken ct)
         {
-            if (request is CreateSessionRequest or ActivateSessionRequest or CloseSessionRequest or CancelRequest or
-                BrowseNextRequest { ReleaseContinuationPoints: true } or
-                HistoryReadRequest { ReleaseContinuationPoints: true } or
-                QueryNextRequest { ReleaseContinuationPoint: true })
+            if (BypassesDelivery(request))
             {
                 return await channel.SendRequestAsync(request, ct).ConfigureAwait(false);
             }
