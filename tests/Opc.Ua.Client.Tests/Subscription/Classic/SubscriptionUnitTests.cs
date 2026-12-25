@@ -12,6 +12,7 @@ using Moq;
 using NUnit.Framework;
 using Opc.Ua.Client.Subscriptions;
 using Opc.Ua.Client.Subscriptions.Fakes;
+using Opc.Ua.Client.Tests.Stack.Client.Fakes;
 using Opc.Ua.Client.TestFramework;
 using Opc.Ua.Tests;
 
@@ -260,11 +261,15 @@ namespace Opc.Ua.Client.Tests
         /// A transfer reserves the server copy while the old decoder is in flight. Only the new session
         /// may recover it, and its replacement must reach the callback before the next original.
         /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        [TestCase(true, true)]
         [CancelAfter(10_000)]
-        public async Task ClassicTransferKeepsInFlightDeliverySlotAsync(bool retire, CancellationToken ct)
+        public async Task ClassicTransferKeepsInFlightDeliverySlotAsync(bool retire, bool gap, CancellationToken ct)
         {
+            uint successor = gap ? 3u : 2u;
+            ArrayOf<uint> available = gap ? [1, 2, 3] : [1, 2];
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var completed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -277,7 +282,7 @@ namespace Opc.Ua.Client.Tests
                 NotificationMessageHandler = new NotificationMessageCallback(message =>
                 {
                     received.Enqueue(message.Acknowledgement.SequenceNumber);
-                    if (message.Acknowledgement.SequenceNumber == 2)
+                    if (message.Acknowledgement.SequenceNumber == successor)
                     {
                         completed.TrySetResult(true);
                     }
@@ -309,13 +314,22 @@ namespace Opc.Ua.Client.Tests
                 return message;
             });
             AcknowledgementScope scope = subscription.GetAcknowledgementScope();
+            if (gap)
+            {
+                Mock.Get(target).Setup(s => s.RepublishAsync(subscription.Id, 2, It.IsAny<CancellationToken>()))
+                    .Returns(() =>
+                    {
+                        subscription.SaveRepublishedMessageInCache(BuildDataMessage(2), scope, delivery);
+                        return Task.FromResult((true, ServiceResult.Good));
+                    });
+            }
             subscription.SaveMessageInCache([1], original, scope, delivery);
             await entered.Task.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                subscription.SaveMessageInCache([1, 2], BuildDataMessage(2), scope, delivery);
+                subscription.SaveMessageInCache(available, BuildDataMessage(successor), scope, delivery);
                 (bool moved, ArrayOf<uint> acknowledgements) = await subscription.TransferWithAcknowledgementsAsync(
-                    target, subscription.Id, [1, 2], false, ct).ConfigureAwait(false);
+                    target, subscription.Id, available, false, ct).ConfigureAwait(false);
                 Assert.That(moved, Is.True);
                 Assert.That(acknowledgements.Count, Is.Zero);
                 Assert.That(received, Is.Empty);
@@ -325,11 +339,90 @@ namespace Opc.Ua.Client.Tests
                 release.TrySetResult(true);
             }
             await completed.Task.WaitAsync(ct).ConfigureAwait(false);
-            Assert.That(received, Is.EqualTo(new uint[] { 1, 2 }));
+            Assert.That(received, Is.EqualTo(available.ToArray()));
+            Mock.Get(target).Verify(s => s.RepublishAsync(subscription.Id, 2, It.IsAny<CancellationToken>()),
+                gap ? Times.Once() : Times.Never());
             Mock.Get(source).Verify(s => s.RepublishAsync(null, subscription.Id, 1, It.IsAny<CancellationToken>()),
                 Times.Never);
             Mock.Get(target).Verify(s => s.RepublishAsync(null, subscription.Id, 1, It.IsAny<CancellationToken>()),
                 retire ? Times.Once() : Times.Never());
+        }
+
+        /// <summary>
+        /// An in-flight original transferred to the V2 bridge is acknowledged by its new owner after delivery.
+        /// </summary>
+        [Test]
+        [CancelAfter(20_000)]
+        public async Task ClassicTransferToDefaultEngineAcknowledgesReservedOriginalAsync(CancellationToken ct)
+        {
+            await using var harness = new SessionChannelHarness();
+            ConfiguredEndpoint endpoint = SessionChannelHarness.CreateEndpoint();
+            ScriptedChannel channel = harness.CreateOpenedStandaloneChannel(endpoint);
+            await using var target = new Session(channel.Channel, harness.Configuration, endpoint,
+                engineFactory: DefaultSubscriptionEngineFactory.Instance)
+            {
+                MinPublishRequestCount = 1,
+                MaxPublishRequestCount = 1
+            };
+            ISession source = BuildSessionMock();
+            using var subscription = new Subscription(harness.Telemetry)
+            {
+                Session = source,
+                RepublishAfterTransfer = true,
+                PublishingEnabled = true
+            };
+            await subscription.CreateAsync(ct).ConfigureAwait(false);
+            Mock.Get(source).Setup(s => s.RemoveTransferredSubscription(subscription)).Returns(true);
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var acknowledged = new TaskCompletionSource<uint>(TaskCreationOptions.RunContinuationsAsynchronously);
+            channel.RequestHandler = async (request, token) =>
+            {
+                if (request is not PublishRequest publish)
+                {
+                    return channel.CreateResponse(request);
+                }
+                for (int i = 0; i < publish.SubscriptionAcknowledgements.Count; i++)
+                {
+                    SubscriptionAcknowledgement acknowledgement = publish.SubscriptionAcknowledgements[i];
+                    if (acknowledgement.SubscriptionId == subscription.Id)
+                    {
+                        acknowledged.TrySetResult(acknowledgement.SequenceNumber);
+                    }
+                }
+                await Task.Delay(50, token).ConfigureAwait(false);
+                return new PublishResponse
+                {
+                    ResponseHeader = channel.CreateGoodHeader(),
+                    SubscriptionId = subscription.Id,
+                    NotificationMessage = new NotificationMessage { SequenceNumber = 2, PublishTime = DateTimeUtc.Now },
+                    Results = publish.SubscriptionAcknowledgements.ConvertAll(_ => (StatusCode)StatusCodes.Good)
+                };
+            };
+            await target.OpenAsync("target", new UserIdentity(), ct).ConfigureAwait(false);
+            var delivery = new FakeNotificationDelivery(async (message, token) =>
+            {
+                entered.TrySetResult(true);
+                await release.Task.WaitAsync(token).ConfigureAwait(false);
+                return message;
+            });
+            subscription.SaveMessageInCache([1], BuildDataMessage(1), subscription.GetAcknowledgementScope(), delivery);
+            await entered.Task.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                (bool moved, ArrayOf<uint> immediate) = await subscription.TransferWithAcknowledgementsAsync(
+                    target, subscription.Id, [1], false, ct).ConfigureAwait(false);
+                Assert.That(moved, Is.True);
+                Assert.That(immediate.Count, Is.Zero);
+                Assert.That(acknowledged.Task.IsCompleted, Is.False);
+            }
+            finally
+            {
+                release.TrySetResult(true);
+            }
+            target.StartPublishing(target.OperationTimeout, false);
+            Assert.That(await acknowledged.Task.WaitAsync(ct).ConfigureAwait(false), Is.EqualTo(1u));
+            await target.CloseAsync(ct).ConfigureAwait(false);
         }
 
         /// <summary>

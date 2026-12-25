@@ -3314,7 +3314,7 @@ namespace Opc.Ua
                             StatusCodes.BadDecodingError,
                             "Cannot retain a binary ExtensionObject without a known length.");
                     }
-                    return ExtensionObject.FromCapture(new BinaryEncoder.ExtensionObjectCapture(
+                    return ExtensionObject.FromCapture(new ExtensionObjectCapture(
                         extension.TypeId, bytes, policy, this, m_nestingLevel,
                         m_namespaceMappings, m_serverMappings, ShareEncodeableCount()));
                 }
@@ -4325,5 +4325,64 @@ namespace Opc.Ua
         private bool m_baseStreamExposed;
         private ILogger Logger => m_logger ??= Context.Telemetry.CreateLogger<BinaryDecoder>();
         private ILogger? m_logger;
+
+        /// <summary>
+        /// Retains a UA Binary body, including one embedded in a JSON or XML envelope.
+        /// </summary>
+        internal sealed class ExtensionObjectCapture : ExtensionObjectCaptureBase
+        {
+            /// <summary>
+            /// Takes ownership of the bytes and shares the message's binary work budget.
+            /// </summary>
+            internal ExtensionObjectCapture(
+                ExpandedNodeId typeId, ByteString bytes, IExtensionObjectCapturePolicy policy,
+                IDecoder? decoder = null, uint nestingLevel = 0,
+                ushort[]? namespaceMappings = null, ushort[]? serverMappings = null,
+                DecoderRecoveries? recoveries = null)
+                : base(new ExtensionObject(typeId, bytes), bytes.Length, policy, decoder,
+                    nestingLevel, namespaceMappings, serverMappings)
+            {
+                m_recoveries = recoveries;
+            }
+
+            /// <inheritdoc/>
+            protected override IEncodeable? DecodeBody(IServiceMessageContext context, IEncodeableType activator)
+            {
+                return Raw.TryGetAsBinary(out ByteString binary) && !binary.IsNull
+                    ? DecodeBinary(binary, context, activator, this)
+                    : null;
+            }
+
+            /// <summary>
+            /// Reads one complete binary body. Legacy probes use their supplied activator
+            /// without inheriting a message budget.
+            /// </summary>
+            internal static IEncodeable? DecodeBinary(
+                ByteString binary, IServiceMessageContext context, IEncodeableType activator,
+                ExtensionObjectCapture? capture = null)
+            {
+                ReadOnlyMemory<byte> memory = binary;
+                using BinaryDecoder decoder = MemoryMarshal.TryGetArray(memory, out ArraySegment<byte> segment)
+                    ? new BinaryDecoder(segment, context)
+                    : new BinaryDecoder(memory.ToArray(), context);
+                IEncodeable value;
+                if (capture == null)
+                {
+                    value = activator.CreateInstance();
+                    value.Decode(decoder);
+                }
+                else
+                {
+                    decoder.InheritDecodingState(
+                        capture.NamespaceMappings, capture.ServerMappings, capture.NestingLevel,
+                        binary.Length, capture.m_recoveries?.ForDecode(capture.IsReplay));
+                    value = decoder.ReadEncodeable<IEncodeable>(null, capture.Raw.TypeId);
+                }
+                // Part 6 5.2.2.15: the entire body must belong to this value.
+                return decoder.Position == binary.Length ? value : null;
+            }
+
+            private readonly DecoderRecoveries? m_recoveries;
+        }
     }
 }

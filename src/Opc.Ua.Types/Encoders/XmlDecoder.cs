@@ -3692,7 +3692,7 @@ namespace Opc.Ua
                 return ExtensionObject.FromCapture(!xml.IsNull
                     ? new ExtensionObjectCapture(
                         typeId, xml, policy, decoder, nestingLevel, namespaceMappings, serverMappings)
-                    : new BinaryEncoder.ExtensionObjectCapture(
+                    : new BinaryDecoder.ExtensionObjectCapture(
                         typeId, bytes, policy, decoder, nestingLevel, namespaceMappings, serverMappings));
             }
 

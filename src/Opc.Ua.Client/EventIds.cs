@@ -57,13 +57,13 @@ namespace Opc.Ua
         public const int NetworkModelClient = 600;
 
         /// <summary>Model change decoding diagnostics beyond the original block.</summary>
-        public const int ModelChangeTrackerContinued = 630;
+        public const int ModelChangeTrackerContinued = 620;
 
         /// <summary>Session delivery diagnostics beyond the original block.</summary>
-        public const int SessionContinued = 640;
+        public const int SessionContinued = 630;
 
         /// <summary>Application value delivery diagnostics. Keep the existing refresh IDs stable.</summary>
-        public const int SubscriptionServiceDelivery = 620;
+        public const int SubscriptionServiceDelivery = 640;
 
         /// <summary>
         /// Best-effort subscription value recovery diagnostics.

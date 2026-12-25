@@ -1561,22 +1561,13 @@ namespace Opc.Ua.Client.Subscriptions
                 // create the subscription.
                 AdjustCounts(options, out uint revisedMaxKeepAliveCount, out uint revisedLifetimeCount);
 
-                CreateSubscriptionResponse response;
-                ComplexTypeDeliveryException? deliveryError = null;
-                try
-                {
-                    response = await m_context.SubscriptionServiceSet.CreateSubscriptionAsync(null,
-                        options.PublishingInterval.TotalMilliseconds, revisedLifetimeCount,
-                        revisedMaxKeepAliveCount, options.MaxNotificationsPerPublish,
-                        options.PublishingEnabled, options.Priority, ct).ConfigureAwait(false);
-                }
-                catch (ComplexTypeDeliveryException ex) when (ex.Response is CreateSubscriptionResponse received)
-                {
-                    // The server has allocated the subscription. Retrying this call
-                    // would orphan its ID and skip the post-create hook for that ID.
-                    response = received;
-                    deliveryError = ex;
-                }
+                // Bind the allocated subscription before reporting any local delivery failure.
+                (CreateSubscriptionResponse response, ComplexTypeDeliveryException? deliveryError) =
+                    await SubscriptionServiceDelivery.ReceiveAsync(() =>
+                        m_context.SubscriptionServiceSet.CreateSubscriptionAsync(null,
+                            options.PublishingInterval.TotalMilliseconds, revisedLifetimeCount,
+                            revisedMaxKeepAliveCount, options.MaxNotificationsPerPublish,
+                            options.PublishingEnabled, options.Priority, ct)).ConfigureAwait(false);
                 RememberRequestedSettings(
                     options.PublishingInterval,
                     revisedMaxKeepAliveCount,
@@ -1619,17 +1610,14 @@ namespace Opc.Ua.Client.Subscriptions
                     options.Priority,
                     options.MaxNotificationsPerPublish))
             {
-                try
-                {
-                    response = await m_context.SubscriptionServiceSet.ModifySubscriptionAsync(null, Id,
+                (response, ComplexTypeDeliveryException? error) = await SubscriptionServiceDelivery.ReceiveAsync(
+                    () => m_context.SubscriptionServiceSet.ModifySubscriptionAsync(null, Id,
                         options.PublishingInterval.TotalMilliseconds, revisedLifetimeCount,
                         revisedMaxKeepAliveCount, options.MaxNotificationsPerPublish, options.Priority,
-                        ct).ConfigureAwait(false);
-                }
-                catch (ComplexTypeDeliveryException ex) when (ex.Response is ModifySubscriptionResponse received)
+                        ct)).ConfigureAwait(false);
+                if (error != null)
                 {
-                    response = received;
-                    ReportServiceDeliveryFailure(ex);
+                    ReportServiceDeliveryFailure(error);
                 }
 
                 RememberRequestedSettings(
@@ -1668,16 +1656,13 @@ namespace Opc.Ua.Client.Subscriptions
             {
                 // modify the subscription.
                 ArrayOf<uint> subscriptionIds = new uint[] { Id };
-                SetPublishingModeResponse response;
-                try
+                (SetPublishingModeResponse response, ComplexTypeDeliveryException? error) =
+                    await SubscriptionServiceDelivery.ReceiveAsync(() =>
+                        m_context.SubscriptionServiceSet.SetPublishingModeAsync(
+                            null, options.PublishingEnabled, subscriptionIds, ct)).ConfigureAwait(false);
+                if (error != null)
                 {
-                    response = await m_context.SubscriptionServiceSet.SetPublishingModeAsync(
-                        null, options.PublishingEnabled, subscriptionIds, ct).ConfigureAwait(false);
-                }
-                catch (ComplexTypeDeliveryException ex) when (ex.Response is SetPublishingModeResponse received)
-                {
-                    response = received;
-                    ReportServiceDeliveryFailure(ex);
+                    ReportServiceDeliveryFailure(error);
                 }
 
                 // validate response.

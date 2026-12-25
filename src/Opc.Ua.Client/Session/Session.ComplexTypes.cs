@@ -29,6 +29,14 @@ namespace Opc.Ua.Client
         internal bool RequiresMaterializedNotifications { get; private set; }
 
         /// <summary>
+        /// Includes the outer managed client's backoff before the physical session starts reactivation.
+        /// </summary>
+        internal bool NotificationRecoveryInProgress =>
+            m_complexTypeOwner?.Reconnecting == true || Reconnecting || ChannelRecoveryInProgress ||
+            ManagedChannel?.State is ChannelState.TransportReconnecting
+                or ChannelState.TransportConnectedSessionReactivating;
+
+        /// <summary>
         /// Sends protocol operations without awaiting application discovery under the managed
         /// service gate. Ordered dispatch owns any notification conversion.
         /// </summary>

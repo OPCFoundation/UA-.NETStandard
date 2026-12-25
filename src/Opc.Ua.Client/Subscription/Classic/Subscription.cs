@@ -3537,13 +3537,18 @@ namespace Opc.Ua.Client
                         RemoveResolvedIncomingMessages();
                     }
 
+                    bool earlierGap = false;
                     for (LinkedListNode<IncomingMessage>? ii = m_incomingMessages.First;
                         ii != null;
                         ii = ii.Next)
                     {
+                        // Transfer can resynchronize the cursor beyond a placeholder. A materialized
+                        // successor must still wait until the missing entry is received or expired.
+                        earlierGap |= !ii.Value.Processed && ii.Value.Message == null;
                         // update monitored items with unprocessed messages.
                         if (ii.Value.Message != null &&
                             !ii.Value.Processed &&
+                            (ii.Value.Delivery == null || !earlierGap) &&
                             ((!State.SequentialPublishing && ii.Value.Delivery == null) ||
                                 ValidSequentialPublishMessage(ii.Value)))
                         {
@@ -3703,11 +3708,9 @@ namespace Opc.Ua.Client
                                     messagesEvicted |= CacheMessage(message);
                                 }
                             }
-                            if (republishOwner is Session { SubscriptionEngine: ClassicSubscriptionEngine engine } &&
-                                ReferenceEquals(republishOwner, Session))
+                            if (republishOwner is Session target && ReferenceEquals(target, Session))
                             {
-                                acknowledgementScope = engine.CompleteTransferredDelivery(
-                                    this, entry.Claim, subscriptionId, entry.SequenceNumber);
+                                acknowledgementScope = CompleteTransferredDelivery(target, subscriptionId, entry);
                             }
                             if (failure != null)
                             {
@@ -3884,6 +3887,26 @@ namespace Opc.Ua.Client
             return orderedGap;
         }
 
+        private AcknowledgementScope? CompleteTransferredDelivery(
+            Session target, uint subscriptionId, IncomingMessage entry)
+        {
+            if (target.SubscriptionEngine is ClassicSubscriptionEngine classic)
+            {
+                return classic.CompleteTransferredDelivery(this, entry.Claim, subscriptionId, entry.SequenceNumber);
+            }
+            if (target.SubscriptionEngine is DefaultSubscriptionEngine bridge)
+            {
+                AcknowledgementScope? scope = bridge.GetSessionSubscriptionScope(subscriptionId);
+                if (scope != null && ReferenceEquals(scope.Owner, this) && IdClaim == entry.Claim &&
+                    !IsIdClaimSuperseded)
+                {
+                    bridge.QueueSessionAcknowledgement(subscriptionId, entry.SequenceNumber, scope);
+                    return scope;
+                }
+            }
+            return null;
+        }
+
         private void AbandonMaterialization(IncomingMessage entry)
         {
             lock (m_cache)
@@ -3964,15 +3987,14 @@ namespace Opc.Ua.Client
 
             static bool IsRecovering(ISession owner)
             {
-                if (owner.Reconnecting || owner is Session { ChannelRecoveryInProgress: true })
+                if (owner is Session physical)
                 {
-                    return true;
+                    return physical.NotificationRecoveryInProgress;
                 }
-                IManagedTransportChannel? channel = owner is Session physical
-                    ? physical.ManagedChannel
-                    : owner.TransportChannel as IManagedTransportChannel;
-                return channel?.State is ChannelState.TransportReconnecting
-                    or ChannelState.TransportConnectedSessionReactivating;
+                return owner.Reconnecting || owner.TransportChannel is IManagedTransportChannel
+                {
+                    State: ChannelState.TransportReconnecting or ChannelState.TransportConnectedSessionReactivating
+                };
             }
         }
 

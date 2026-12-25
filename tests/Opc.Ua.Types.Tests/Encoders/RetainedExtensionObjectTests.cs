@@ -499,7 +499,7 @@ namespace Opc.Ua.Types.Tests.Encoders
             var budget = new DecoderRecoveries();
             int limit = BinaryDecoder.GetEncodeableLimit(context, bytes.Length);
             Assert.That(budget.TryCountEncodeables(limit - 1, limit), Is.True);
-            ExtensionObject body = ExtensionObject.FromCapture(new BinaryEncoder.ExtensionObjectCapture(
+            ExtensionObject body = ExtensionObject.FromCapture(new BinaryDecoder.ExtensionObjectCapture(
                 argument.BinaryEncodingId, ByteString.From(bytes), new Policy(), recoveries: budget));
             var start = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             Task<IEncodeable?> first = ResolveAsync();

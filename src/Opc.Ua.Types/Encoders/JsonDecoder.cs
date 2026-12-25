@@ -4577,7 +4577,7 @@ namespace Opc.Ua
             switch (encoding)
             {
                 case 1 when TryGetByteStringFromElement(uaBody, out ByteString bytes) && !bytes.IsNull:
-                    return ExtensionObject.FromCapture(new BinaryEncoder.ExtensionObjectCapture(
+                    return ExtensionObject.FromCapture(new BinaryDecoder.ExtensionObjectCapture(
                         typeId, bytes, policy, this, NestingLevel, m_namespaceMappings, m_serverMappings,
                         ShareBinaryRecoveries()));
                 case 2 when TryGetXmlElementFromElement(uaBody, out XmlElement xml) && !xml.IsEmpty:

@@ -691,7 +691,7 @@ namespace Opc.Ua
             IEncodeable? decoded = raw switch
             {
                 ByteString binary when !binary.IsNull =>
-                    BinaryEncoder.ExtensionObjectCapture.DecodeBinary(binary, context, activator),
+                    BinaryDecoder.ExtensionObjectCapture.DecodeBinary(binary, context, activator),
                 XmlElement xml => XmlDecoder.ExtensionObjectCapture.DecodeXml(TypeId, xml, context),
                 string json => JsonDecoder.ExtensionObjectCapture.DecodeJson(TypeId, json, context),
                 _ => null
@@ -722,7 +722,7 @@ namespace Opc.Ua
             return m_rawBody switch
             {
                 ByteString bytes => FromCapture(
-                    new BinaryEncoder.ExtensionObjectCapture(TypeId, bytes.Copy(), policy)),
+                    new BinaryDecoder.ExtensionObjectCapture(TypeId, bytes.Copy(), policy)),
                 XmlElement xml => FromCapture(new XmlDecoder.ExtensionObjectCapture(TypeId, xml, policy)),
                 string json => FromCapture(new JsonDecoder.ExtensionObjectCapture(TypeId, json, policy)),
                 _ => this
