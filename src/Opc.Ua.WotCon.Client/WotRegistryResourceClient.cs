@@ -199,15 +199,16 @@ namespace Opc.Ua.WotCon.Client
         /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         public async ValueTask<WoTValidationOutcomeDataType> ValidateAsync(CancellationToken ct = default)
         {
+            ISessionClient target = ObjectTypeClient.RequireTypedOutputs(Session);
             var request = new CallMethodRequest
             {
                 ObjectId = ResourceNodeId,
                 MethodId = ExpandedNodeId.ToNodeId(
                     MethodIds.WoTDocumentType_Validate,
-                    Session.NamespaceUris),
+                    target.MessageContext.NamespaceUris),
                 InputArguments = []
             };
-            CallResponse response = await Session
+            CallResponse response = await target
                 .CallAsync(new RequestHeader(), [request], ct)
                 .ConfigureAwait(false);
             CallMethodResult result = GetFirstCallResult(response, "Validate");
@@ -217,7 +218,8 @@ namespace Opc.Ua.WotCon.Client
             }
             ArrayOf<Variant> output = result.OutputArguments.IsNull ? [] : result.OutputArguments;
             if (output.Count == 0 ||
-                !TryDecodeStructure(output[0], out WoTValidationOutcomeDataType? outcome) ||
+                !WotRegistryClient.TryDecodeStructure(output[0], target.MessageContext,
+                    out WoTValidationOutcomeDataType? outcome) ||
                 outcome is null)
             {
                 throw new ServiceResultException(
@@ -236,37 +238,6 @@ namespace Opc.Ua.WotCon.Client
                     $"{methodName} returned no method result.");
             }
             return response.Results[0];
-        }
-
-        private bool TryDecodeStructure<T>(Variant value, out T? result)
-            where T : class, IEncodeable, new()
-        {
-            result = null;
-#pragma warning disable CS8600 // TryGetStructure annotates failed output as maybe-null.
-            if (value.TryGetStructure(Session.MessageContext, out T decoded))
-#pragma warning restore CS8600
-            {
-                result = decoded;
-                return true;
-            }
-#pragma warning disable CS8600 // TryGetValue annotates failed output as maybe-null.
-            if (value.TryGetValue(out ExtensionObject extension) &&
-                extension.TryGetValue(out decoded, Session.MessageContext))
-#pragma warning restore CS8600
-            {
-                result = decoded;
-                return true;
-            }
-            if (value.TryGetValue(out extension) &&
-                extension.TryGetAsBinary(out ByteString body, Session.MessageContext) &&
-                !body.IsNull)
-            {
-                using var decoder = new BinaryDecoder(body.Span.ToArray(), Session.MessageContext);
-                result = new T();
-                result.Decode(decoder);
-                return true;
-            }
-            return false;
         }
 
         /// <summary>

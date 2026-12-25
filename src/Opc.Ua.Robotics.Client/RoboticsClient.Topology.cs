@@ -1229,8 +1229,12 @@ namespace Opc.Ua.Robotics.Client
         private T? ToStructure<T>(in DataValue value)
             where T : class, IEncodeable, new()
         {
-            return StatusCode.IsGood(value.StatusCode) &&
-                value.WrappedValue.TryGetStructure<T>(Session.MessageContext, out T? structure)
+            if (StatusCode.IsNotGood(value.StatusCode))
+            {
+                return null;
+            }
+            ExtensionObjectResolution.RequireTypedValue(value.WrappedValue);
+            return value.WrappedValue.TryGetStructure<T>(Session.MessageContext, out T? structure)
                 ? structure
                 : null;
         }

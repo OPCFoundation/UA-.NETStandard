@@ -226,6 +226,7 @@ namespace Opc.Ua.Client
                 throw new ArgumentNullException(nameof(endpoint));
             }
 
+            LazyComplexTypes?.Validate();
             if (reverseConnectManager == null)
             {
                 return await CreateAsync(

@@ -85,9 +85,22 @@ namespace Opc.Ua
         /// </summary>
         protected ISessionClient EnsureTypedOutputsSupported()
         {
-            if (Session is not IApplicationValueDelivery delivery)
+            return RequireTypedOutputs(Session);
+        }
+
+        /// <summary>
+        /// Selects the target for a typed operation before any method with side effects runs.
+        /// </summary>
+        /// <exception cref="ServiceResultException">The session requires explicit resolution.</exception>
+        public static ISessionClient RequireTypedOutputs(ISessionClient session)
+        {
+            if (session == null)
             {
-                return Session;
+                throw new ArgumentNullException(nameof(session));
+            }
+            if (session is not IApplicationValueDelivery delivery)
+            {
+                return session;
             }
             return delivery.TypedOutputSession ?? throw new ServiceResultException(StatusCodes.BadNotSupported,
                 "Use CallAsync and resolve the returned ExtensionObjects explicitly.");

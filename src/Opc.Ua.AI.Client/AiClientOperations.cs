@@ -28,9 +28,7 @@ namespace Opc.Ua.AI.Client
         /// <summary>
         /// Selects the session that can return typed outputs before either method-id attempt.
         /// </summary>
-        internal ISessionClient TypedOutputSession => Session is IApplicationValueDelivery delivery
-            ? delivery.TypedOutputSession ?? throw new ServiceResultException(StatusCodes.BadNotSupported)
-            : Session;
+        internal ISessionClient TypedOutputSession => ObjectTypeClient.RequireTypedOutputs(Session);
 
         public bool TryGetAINamespaceIndex(out ushort namespaceIndex)
         {

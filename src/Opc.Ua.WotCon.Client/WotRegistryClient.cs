@@ -294,10 +294,7 @@ namespace Opc.Ua.WotCon.Client
             string requestId = "",
             CancellationToken ct = default)
         {
-            ISessionClient target = Session is IApplicationValueDelivery delivery
-                ? delivery.TypedOutputSession ?? throw new ServiceResultException(StatusCodes.BadNotSupported,
-                    "Refresh requires typed outputs. Use CallAsync and resolve the results in Explicit mode.")
-                : Session;
+            ISessionClient target = ObjectTypeClient.RequireTypedOutputs(Session);
             IServiceMessageContext context = target.MessageContext;
             var request = new CallMethodRequest
             {
@@ -345,7 +342,11 @@ namespace Opc.Ua.WotCon.Client
             return new WotRegistryRefreshResult(summary, results, newGeneration, callResult.StatusCode);
         }
 
-        private static bool TryDecodeStructure<T>(Variant value, IServiceMessageContext context, out T? result)
+        /// <summary>
+        /// Decodes legacy unbound values without interpreting Explicit captures.
+        /// </summary>
+        /// <typeparam name="T">The expected WoT method output structure.</typeparam>
+        internal static bool TryDecodeStructure<T>(Variant value, IServiceMessageContext context, out T? result)
             where T : class, IEncodeable, new()
         {
             ExtensionObjectResolution.RequireTypedValue(value);
@@ -483,6 +484,17 @@ namespace Opc.Ua.WotCon.Client
             {
                 throw new ArgumentNullException(nameof(documents));
             }
+            WotRegistryClient owner = this;
+            if (refresh)
+            {
+                ISessionClient target = ObjectTypeClient.RequireTypedOutputs(Session);
+                if (!ReferenceEquals(target, Session))
+                {
+                    owner = new WotRegistryClient(
+                        target as ISession ?? throw new ServiceResultException(StatusCodes.BadNotSupported),
+                        RegistryNodeId, Telemetry);
+                }
+            }
 
             WotRegistryDocument[] ordered = OrderThingModelsFirst(documents);
             var outcomes = new WotRegistryDocumentLoadOutcome[ordered.Length];
@@ -493,7 +505,7 @@ namespace Opc.Ua.WotCon.Client
                 WotRegistryDocument document = ordered[i];
                 if (!groups.TryGetValue(document.GroupId, out WotRegistryGroupClient? group))
                 {
-                    (group, _) = await GetOrCreateGroupAsync(document.GroupId, ct).ConfigureAwait(false);
+                    (group, _) = await owner.GetOrCreateGroupAsync(document.GroupId, ct).ConfigureAwait(false);
                     groups[document.GroupId] = group;
                 }
                 if (group.Kind != document.Kind)
@@ -530,7 +542,7 @@ namespace Opc.Ua.WotCon.Client
             WotRegistryRefreshResult? refreshResult = null;
             if (refresh)
             {
-                refreshResult = await RefreshAllAsync(
+                refreshResult = await owner.RefreshAllAsync(
                     refreshOptions,
                     requestId ?? Guid.NewGuid().ToString("N"),
                     ct: ct).ConfigureAwait(false);

@@ -153,7 +153,12 @@ namespace Opc.Ua
             ITransportChannel channel = CaptureChannel(out long generation);
             if (channel is ITransportChannelBindingProvider)
             {
-                return await CreateBindingAsync(ct).ConfigureAwait(false);
+                ISessionClient bound = await CreateBindingAsync(ct).ConfigureAwait(false);
+                if (bound.TransportChannel is TransportChannelBinding binding)
+                {
+                    binding.PreserveCompletedResponse = true;
+                }
+                return bound;
             }
             IServiceMessageContext context = channel.MessageContext;
             long incarnation;

@@ -25,6 +25,11 @@ namespace Opc.Ua.WotCon.Client
             {
                 throw new ArgumentNullException(nameof(document));
             }
+            ISessionClient target = ObjectTypeClient.RequireTypedOutputs(document.Session);
+            if (!ReferenceEquals(target, document.Session))
+            {
+                document = new WoTDocumentTypeClient(target, document.ObjectId, document.Telemetry);
+            }
             CallMethodResult result = await document.CallWithResultAsync(
                 MethodIds.WoTDocumentType_Validate, [], ct).ConfigureAwait(false);
             if (StatusCode.IsBad(result.StatusCode))
@@ -35,21 +40,9 @@ namespace Opc.Ua.WotCon.Client
             {
                 throw new ServiceResultException(StatusCodes.BadDecodingError, "Validate returned no outcome.");
             }
-            Variant value = result.OutputArguments[0];
-            IServiceMessageContext context = document.Session.MessageContext;
-            if (value.TryGetStructure<WoTValidationOutcomeDataType>(
-                context, out WoTValidationOutcomeDataType? outcome) &&
-                outcome is not null)
+            if (WotRegistryClient.TryDecodeStructure(result.OutputArguments[0], target.MessageContext,
+                out WoTValidationOutcomeDataType? outcome) && outcome != null)
             {
-                return (result.StatusCode, outcome);
-            }
-            if (value.TryGetValue(out ExtensionObject extension) &&
-                extension.TryGetAsBinary(out ByteString body, context) &&
-                !body.IsNull)
-            {
-                using var decoder = new BinaryDecoder(body.Span.ToArray(), context);
-                outcome = new WoTValidationOutcomeDataType();
-                outcome.Decode(decoder);
                 return (result.StatusCode, outcome);
             }
             throw new ServiceResultException(StatusCodes.BadDecodingError, "Validate returned an invalid outcome.");

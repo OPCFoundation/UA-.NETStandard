@@ -32,7 +32,8 @@ namespace Opc.Ua
         /// </summary>
         internal readonly record struct DispatchContext(
             Func<bool> IsCurrent,
-            IResponseContextFactory? ResponseContextFactory);
+            IResponseContextFactory? ResponseContextFactory,
+            CancellationToken ResponseCancellation);
 
         /// <summary>
         /// Initializes a new <c>TransportChannelBinding</c> instance.
@@ -92,6 +93,12 @@ namespace Opc.Ua
         public int OperationTimeout { get; set; }
 
         /// <summary>
+        /// Lets a private handle owner process a completed response even if cancellation raced receipt.
+        /// Dispatch and in-flight transport work still use the caller's cancellation token.
+        /// </summary>
+        internal bool PreserveCompletedResponse { get; set; }
+
+        /// <summary>
         /// Gets whether all captured owners remain current, latching invalidation permanently.
         /// </summary>
         internal bool IsCurrent
@@ -127,7 +134,8 @@ namespace Opc.Ua
         {
             ct.ThrowIfCancellationRequested();
             ThrowIfInvalid();
-            return m_send(request, new DispatchContext(() => IsCurrent, responseContextFactory), ct);
+            return m_send(request, new DispatchContext(() => IsCurrent, responseContextFactory,
+                PreserveCompletedResponse ? CancellationToken.None : ct), ct);
         }
 
         /// <inheritdoc/>

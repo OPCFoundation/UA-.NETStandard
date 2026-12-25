@@ -275,6 +275,25 @@ namespace Opc.Ua.Sessions.Tests
 
         [Test]
         [CancelAfter(120_000)]
+        public async Task ForwardedPolicyConflictDoesNotRetryTheConnectionAsync(CancellationToken ct)
+        {
+            ConfiguredEndpoint endpoint = await GetEndpointAsync(SecurityPolicies.None).ConfigureAwait(false);
+            var factory = new ForwardingSessionFactory(Telemetry)
+            {
+                SubscriptionEngineFactory = DefaultSubscriptionEngineFactory.Instance
+            };
+            var builder = new ManagedSessionBuilder(ClientFixture.Config, Telemetry)
+                .UseEndpoint(endpoint)
+                .UseSessionFactory(factory)
+                .WithReconnectPolicy(p => p with { MaxRetries = 2, InitialDelay = TimeSpan.FromMilliseconds(10) })
+                .WithLoadComplexTypes();
+            await Assert.ThatAsync(() => builder.ConnectAsync(ct), Throws.ArgumentException.With.Message
+                .Contains("Eager and lazy")).ConfigureAwait(false);
+            Assert.That(factory.Created, Is.EqualTo(1));
+        }
+
+        [Test]
+        [CancelAfter(120_000)]
         public async Task LazyManagedCallsUseLiveRequestSettingsAsync(CancellationToken ct)
         {
             ConfiguredEndpoint endpoint = await GetEndpointAsync(SecurityPolicies.None).ConfigureAwait(false);
@@ -445,6 +464,8 @@ namespace Opc.Ua.Sessions.Tests
 
         private sealed class ForwardingSessionFactory(ITelemetryContext telemetry) : DefaultSessionFactory(telemetry)
         {
+            public int Created { get; private set; }
+
             public override ISession Create(
                 ITransportChannel channel,
                 ApplicationConfiguration configuration,
@@ -454,6 +475,7 @@ namespace Opc.Ua.Sessions.Tests
                 ArrayOf<EndpointDescription> availableEndpoints = default,
                 ArrayOf<string> discoveryProfileUris = default)
             {
+                Created++;
                 return new Session(new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit },
                     channel, configuration, endpoint, clientCertificate, clientCertificateChain,
                     availableEndpoints, discoveryProfileUris, SubscriptionEngineFactory);

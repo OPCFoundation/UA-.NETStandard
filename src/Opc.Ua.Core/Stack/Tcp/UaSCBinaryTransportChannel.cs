@@ -369,7 +369,8 @@ namespace Opc.Ua.Bindings
                     "The captured binding was invalidated while its request was in flight.",
                     exception);
             }
-            return TransportChannelBinding.ValidateResponse(response, dispatch.IsCurrent, ct);
+            return TransportChannelBinding.ValidateResponse(
+                response, dispatch.IsCurrent, dispatch.ResponseCancellation);
         }
 
         /// <inheritdoc/>

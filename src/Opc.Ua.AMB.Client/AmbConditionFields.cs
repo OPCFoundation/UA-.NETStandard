@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using Opc.Ua.Client;
 
 namespace Opc.Ua.AMB.Client
 {
@@ -344,6 +345,7 @@ namespace Opc.Ua.AMB.Client
         private static T? StructureOf<T>(Variant value, IServiceMessageContext context)
             where T : class, IEncodeable, new()
         {
+            ExtensionObjectResolution.RequireTypedValue(value);
             T structure;
             return value.TryGetStructure(context, out structure!) ? structure : null;
         }

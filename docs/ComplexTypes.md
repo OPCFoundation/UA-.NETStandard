@@ -513,7 +513,10 @@ proxies reject it before sending in Explicit mode. Use `CallAsync` with `Variant
 outputs you need. Older generated proxies do not have this preflight check. Typed helpers such as
 `ListUsersAsync` reject a captured structure with `BadNotSupported` instead of reporting an empty list.
 When writing a typed helper, call `ExtensionObjectResolution.RequireTypedValue(value)` before treating a
-failed structure lookup as an absent value.
+failed structure lookup as an absent value. If the operation changes server state before returning a typed
+result, first select the target with `ObjectTypeClient.RequireTypedOutputs(session)` and use that target
+throughout the operation. For example, `RegisterWeightAsync` and a bulk WoT upload with refresh reject
+Explicit mode before the first change. To upload without a typed refresh, set `refresh: false`.
 Session wrappers should implement `IApplicationValueDelivery` and return the active `TypedOutputSession`
 or `null` for Explicit mode. Generated proxies use that session for the call and any instance-method fallback.
 If a redundant client switches leaders during fallback, the proxy stops rather than sending to a different leader.

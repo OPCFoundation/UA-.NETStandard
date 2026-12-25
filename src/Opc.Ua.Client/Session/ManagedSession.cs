@@ -496,7 +496,6 @@ namespace Opc.Ua.Client
             {
                 m_deferNotificationDecoding = deferNotificationDecoding,
                 m_lazyComplexTypes = lazyComplexTypes,
-                m_eagerComplexTypes = loadComplexTypes,
                 m_engineFactory = engineFactory,
                 m_securityPolicies = ResolveSecurityPolicies(sessionFactory),
                 m_reverseConnectManager = reverseConnectManager,
@@ -602,6 +601,15 @@ namespace Opc.Ua.Client
                     await takeoverFailed.Task.ConfigureAwait(false);
                 }
                 await connected.ConfigureAwait(false);
+                // A forwarding factory can reveal its policy only after connecting. A settings
+                // conflict is a local initialization failure, not a reason to reconnect.
+                managed.m_lazyComplexTypes?.Validate(loadComplexTypes);
+                if (lazyComplexTypes != null && lazyComplexTypes != managed.m_lazyComplexTypes)
+                {
+                    throw new ArgumentException(
+                        "The session and its factory specify different lazy complex type settings.",
+                        nameof(lazyComplexTypes));
+                }
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -1834,8 +1842,14 @@ namespace Opc.Ua.Client
                     }
 
                     // A forwarding factory may expose its policy only on the session it returns.
-                    LazyComplexTypeOptions? delivery = m_lazyComplexTypes ?? session.LazyComplexTypes;
-                    delivery?.Validate(m_eagerComplexTypes);
+                    LazyComplexTypeOptions? delivery = m_initialServerEndpoint == null
+                        ? session.LazyComplexTypes ?? m_lazyComplexTypes
+                        : m_lazyComplexTypes;
+                    if (session.LazyComplexTypes != null && session.LazyComplexTypes != delivery)
+                    {
+                        throw new ServiceResultException(StatusCodes.BadConfigurationError,
+                            "The replacement session changed the complex type policy.");
+                    }
                     session.ConfigureComplexTypes(delivery, this);
                     m_lazyComplexTypes = delivery;
                     session.ConfigureChannelReconnectTimeout(m_channelReconnectTimeout, m_sessionTimeout);
@@ -4029,7 +4043,6 @@ namespace Opc.Ua.Client
         private IDisposable? m_ownedTransportResources;
         private readonly AsyncReaderWriterLock m_serviceLock = new();
         private LazyComplexTypeOptions? m_lazyComplexTypes;
-        private bool m_eagerComplexTypes;
         private readonly ApplicationConfiguration m_configuration;
         private readonly ConfiguredEndpoint m_configuredEndpoint;
         private readonly string? m_configuredRedundancyPeerUri;

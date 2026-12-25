@@ -72,6 +72,50 @@ namespace Opc.Ua.Core.Tests.Stack.Client
         }
 
         /// <summary>
+        /// An owned call may finish after cancellation. Ordinary bindings still reject late responses.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task LateCancellationPreservesOnlyOwnedResponsesAsync(bool owned)
+        {
+            var source = new Mock<ITransportChannel>();
+            source.SetupGet(s => s.EndpointDescription).Returns(new EndpointDescription());
+            source.SetupGet(s => s.EndpointConfiguration).Returns(EndpointConfiguration.Create());
+            source.SetupGet(s => s.MessageContext)
+                .Returns(ServiceMessageContext.Create(NUnitTelemetryContext.Create()));
+            source.SetupGet(s => s.ChannelThumbprint).Returns([]);
+            source.SetupGet(s => s.ClientChannelCertificate).Returns([]);
+            source.SetupGet(s => s.ServerChannelCertificate).Returns([]);
+            using var cancellation = new CancellationTokenSource();
+            var response = new CallResponse
+            {
+                Results = [new CallMethodResult { OutputArguments = [Variant.From(42u)] }]
+            };
+            using var binding = new TransportChannelBinding(source.Object, static () => true,
+                (_, dispatch, token) =>
+                {
+                    Assert.That(token, Is.EqualTo(cancellation.Token));
+                    cancellation.Cancel();
+                    return new ValueTask<IServiceResponse>(TransportChannelBinding.ValidateResponse(
+                        response, dispatch.IsCurrent, dispatch.ResponseCancellation));
+                })
+            {
+                PreserveCompletedResponse = owned
+            };
+            if (owned)
+            {
+                IServiceResponse received = await binding.SendRequestAsync(new CallRequest(), cancellation.Token)
+                    .ConfigureAwait(false);
+                Assert.That(received, Is.SameAs(response));
+            }
+            else
+            {
+                await Assert.ThatAsync(async () => await binding.SendRequestAsync(new CallRequest(), cancellation.Token)
+                    .ConfigureAwait(false), Throws.InstanceOf<OperationCanceledException>()).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
         /// Verifies that successful responses retain their caller-owned pooled storage.
         /// </summary>
         [Test]
