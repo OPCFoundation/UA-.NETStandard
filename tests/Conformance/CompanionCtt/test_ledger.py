@@ -75,7 +75,8 @@ class EvidenceTests(unittest.TestCase):
         }}
 
     def test_validation_rejects_orphans_unproven_results_roles_and_stale_tests(self):
-        with patch.object(ledger, "test_location", return_value=(1, "test")):
+        with patch.object(ledger, "test_location", return_value=(1, "test")), \
+                patch.object(ledger, "source_text", return_value="public void Read()"):
             required = ledger.validate(self.cases, self.entries)
             self.assertEqual(len(required["linux-net11.0"]), 2)
             with self.assertRaisesRegex(ValueError, "keys differ"):
@@ -87,6 +88,31 @@ class EvidenceTests(unittest.TestCase):
                     changed = copy.deepcopy(self.entries)
                     changed["A"]["tests"][0][key] = value
                     ledger.validate(self.cases, changed)
+
+    def test_named_variants_require_reviewed_source_and_unambiguous_owner(self):
+        source = """namespace Example
+        {
+            public class Fixture
+            {
+                [TestCase(true, TestName = "Enabled")]
+                public void Read(bool enabled) { }
+                [TestCaseSource(nameof(Values))]
+                public void List(int id) { }
+                public TestCaseData Case(int id) => new TestCaseData(id).SetName($"Item_{id}");
+            }
+        }"""
+        test = self.entries["A"]["tests"][0]
+        with patch.object(ledger, "source_text", return_value=source):
+            test.update(variants=["Enabled"])
+            self.assertEqual(ledger.test_keys(test)[0][-1], "Enabled")
+            test.update(method="Example.Fixture.List")
+            with self.assertRaisesRegex(ValueError, "different method"):
+                ledger.test_keys(test)
+            test.update(variants=["Item_1"], nameTemplate="Item_{id}")
+            self.assertEqual(ledger.test_keys(test)[0][-1], "Item_1")
+            test.update(nameTemplate="{id}")
+            with self.assertRaisesRegex(ValueError, "template"):
+                ledger.test_keys(test)
 
     def test_new_coverage_cannot_pay_for_a_lost_variant_or_result(self):
         changed = copy.deepcopy(self.entries)
@@ -101,6 +127,37 @@ class EvidenceTests(unittest.TestCase):
                 reduced = copy.deepcopy(changed)
                 reduced["A"]["tests"][0][key].pop()
                 ledger.compare(self.entries, reduced)
+
+    def test_fixture_parameters_are_part_of_each_required_execution(self):
+        test = self.entries["A"]["tests"][0]
+        test["fixtures"] = ["Example.Fixture(True)", "Example.Fixture(False)"]
+        self.assertEqual(len(set(ledger.test_keys(test))), 4)
+        changed = copy.deepcopy(self.entries)
+        changed["A"]["tests"][0]["fixtures"].pop()
+        with self.assertRaisesRegex(ValueError, "lost a mapped"):
+            ledger.compare(self.entries, changed)
+        test["fixtures"][1] = "Example.Other(False)"
+        with self.assertRaisesRegex(ValueError, "fixture variants"):
+            ledger.test_keys(test)
+
+    def test_only_an_explicit_platform_restriction_can_omit_linux(self):
+        self.entries["A"]["tests"][0]["lanes"] = ["windows-net11.0", "windows-net48"]
+        for source in ('[Test]\n[Platform("Win")]\npublic void Read()',
+                       '[Platform("Win")]\npublic class Fixture\n{\n[Test]\npublic void Read()'):
+            with patch.object(ledger, "test_location", return_value=(len(source.splitlines()), "test")), \
+                    patch.object(ledger, "source_text", return_value=source):
+                self.assertEqual(set(ledger.validate(self.cases, self.entries)), {"windows-net11.0", "windows-net48"})
+
+    def test_supporting_evidence_is_required_to_run_but_cannot_close_a_case(self):
+        with patch.object(ledger, "test_location", return_value=(1, "test")):
+            row = self.entries["A"]
+            row["tests"][0]["observations"] = []
+            with self.assertRaisesRegex(ValueError, "unexpected observation"):
+                ledger.validate(self.cases, self.entries)
+            row.update(status="partial", gap="Missing the second read and the control.")
+            self.assertEqual(len(ledger.validate(self.cases, self.entries)["linux-net11.0"]), 2)
+            with self.assertRaisesRegex(ValueError, "lost a mapped"):
+                ledger.compare(self.entries, {"A": dict(row, tests=[], status="missing")})
 
     def test_strict_requires_complete_implementation_and_fresh_results(self):
         ledger.accept(self.entries, 2)
@@ -154,6 +211,16 @@ class EvidenceTests(unittest.TestCase):
                     </TestRun>""", encoding="utf-8")
                 receipts.append(ledger.receipt(path.parent, lane, "head", "run", expected))
         self.assertEqual(ledger.reconcile(receipts, expected, "head", "run"), 2)
+        verified = copy.deepcopy(self.entries)
+        verified["A"]["tests"][0]["lanes"] = [lane]
+        verified["B"] = dict(verified["A"], status="partial", gap="Requires a subscriber.")
+        verified["C"] = {"status": "blocked", "owner": "Fixture", "gap": "Requires a device."}
+        report = ledger.execution_report(verified, receipts, "head", "run")
+        self.assertEqual(list(report["implemented"]), ["A"])
+        self.assertEqual([row["name"] for row in report["implemented"]["A"]], test["variants"])
+        self.assertEqual(report["open"]["B"]["supporting"], report["implemented"]["A"])
+        self.assertEqual(report["open"]["C"]["supporting"], [])
+        self.assertEqual(report["open"]["C"]["gap"], "Requires a device.")
         for invalid in ([], receipts[:1], receipts * 2):
             with self.assertRaisesRegex(ValueError, "missing|duplicate"):
                 ledger.reconcile(invalid, expected, "head", "run")
