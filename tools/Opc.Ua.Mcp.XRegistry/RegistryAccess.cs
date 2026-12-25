@@ -56,19 +56,14 @@ namespace Opc.Ua.Mcp
         Group,
 
         /// <summary>
-        /// A logical resource with a distinct Versions folder.
+        /// A logical resource in a typed Resource collection.
         /// </summary>
         Resource,
 
         /// <summary>
         /// A concrete version organized by a typed Versions folder.
         /// </summary>
-        Version,
-
-        /// <summary>
-        /// An older flat resource whose deletion scope is ambiguous.
-        /// </summary>
-        LegacyResource
+        Version
     }
 
     /// <summary>
@@ -155,31 +150,25 @@ namespace Opc.Ua.Mcp
                 }
                 return RegistryRole.Version;
             }
-            if (!await IsTypeAsync(session, parentType, RegistryTypes.GroupType, ct).ConfigureAwait(false))
+            if (!await IsTypeAsync(session, parentType, RegistryTypes.ResourceCollectionType, ct)
+                .ConfigureAwait(false))
             {
-                if (!await IsTypeAsync(session, parentType, RegistryTypes.ResourceCollectionType, ct)
-                    .ConfigureAwait(false))
-                {
-                    throw new ServiceResultException(StatusCodes.BadTypeDefinitionInvalid,
-                        "The resource is not organized by a group, resource collection, or typed Versions folder.");
-                }
-                NodeId group = await RequireCollectionParentAsync(session, parent, budget, ct)
-                    .ConfigureAwait(false);
-                await McpModelAccess.RequireTypeAsync(session, group, RegistryTypes.GroupType, ct)
-                    .ConfigureAwait(false);
+                throw new ServiceResultException(StatusCodes.BadTypeDefinitionInvalid,
+                    "The resource is not organized by a typed Resource or Versions collection.");
             }
+            NodeId group = await RequireCollectionParentAsync(session, parent, budget, ct).ConfigureAwait(false);
+            await McpModelAccess.RequireTypeAsync(session, group, RegistryTypes.GroupType, ct).ConfigureAwait(false);
             NodeId versions = await ChildAsync(session, node, "Versions", ct).ConfigureAwait(false);
-            if (versions.IsNull)
+            if (!versions.IsNull)
             {
-                return RegistryRole.LegacyResource;
+                await McpModelAccess.RequireTypeAsync(session, versions, RegistryTypes.ResourceVersionsType, ct)
+                    .ConfigureAwait(false);
             }
-            await McpModelAccess.RequireTypeAsync(session, versions, RegistryTypes.ResourceVersionsType, ct)
-                .ConfigureAwait(false);
             return RegistryRole.Resource;
         }
 
         /// <summary>
-        /// Rejects ambiguous legacy deletions rather than removing a resource when one version was requested.
+        /// Requires the selected node to have the requested role in the Registry model.
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
         internal static async ValueTask RequireRoleAsync(
@@ -285,7 +274,7 @@ namespace Opc.Ua.Mcp
         }
 
         /// <summary>
-        /// Streams legacy direct membership and native membership one level below a typed collection.
+        /// Streams members of the typed collection, starting at its owner or at Versions itself.
         /// </summary>
         private static async IAsyncEnumerable<ReferenceDescription> MembershipReferencesAsync(
             ISession session,
@@ -300,15 +289,15 @@ namespace Opc.Ua.Mcp
                 session, owner, BrowseDirection.Forward, budget, ct).ConfigureAwait(false))
             {
                 NodeId type = McpModelAccess.ModelNode(session, reference.TypeDefinition);
-                if (await IsTypeAsync(session, type, memberType, ct).ConfigureAwait(false))
+                if (containerType.IsNull)
                 {
-                    if (emitted.Add(reference.NodeId))
+                    if (await IsTypeAsync(session, type, memberType, ct).ConfigureAwait(false) &&
+                        emitted.Add(reference.NodeId))
                     {
                         yield return reference;
                     }
                 }
-                else if (!containerType.IsNull &&
-                    await IsTypeAsync(session, type, containerType, ct).ConfigureAwait(false))
+                else if (await IsTypeAsync(session, type, containerType, ct).ConfigureAwait(false))
                 {
                     NodeId container = McpModelAccess.ModelNode(session, reference.NodeId);
                     await foreach (ReferenceDescription member in CollectionReferencesAsync(

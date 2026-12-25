@@ -24,53 +24,10 @@ namespace Robotics.IntentEnabledRobot
         {
             try
             {
-#if OPENUSD_STAGED_REGISTRY
                 (m_openUsdRoot, m_cellStage) = await OpenUsdHostedStageBootstrap.PublishAsync(
                     m_openUsdMounts, "intent-robots", RootLayerIdentifier, LoadServedAssets(),
                     [(RootLayerIdentifier, ["arm.usda", "gripper.usda"])], cancellationToken).ConfigureAwait(false);
                 m_logger.MaterialisedOpenUsdFacility(m_openUsdRoot.NodeId, m_cellStage.NodeId);
-#else
-                ushort ns = (ushort)Manager.Context.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
-                OpenUsdRootState root = SystemContext.CreateInstanceOfOpenUsdRootType(
-                    null!, new QualifiedName("OpenUSD", ns));
-                root.NodeId = new NodeId("OpenUSD", ns);
-
-                FolderState stages = root.Stages ?? root.CreateOrReplaceStages(SystemContext, null!);
-                _ = root.Representations ?? root.CreateOrReplaceRepresentations(SystemContext, null!);
-
-                m_cellStage = SystemContext.CreateInstanceOfOpenUsdStageType(
-                    stages, new QualifiedName("MinimalIntentRobotStage", ns));
-                m_cellStage.ReferenceTypeId = ReferenceTypeIds.Organizes;
-                stages.AddChild(m_cellStage);
-                m_cellStage.CreateOrReplaceRootLayerIdentifier(SystemContext, null!).Value = RootLayerIdentifier;
-
-                List<ServedAsset> servedAssets = LoadServedAssets();
-                byte[] rootLayerBytes = servedAssets.Find(a => a.Kind == OpenUsdAssetKindEnum.RootLayer)!.Bytes;
-                byte[] digest;
-#pragma warning disable CA1850 // Prefer static HashData (net48/netstandard2.0 compatibility)
-                using (var sha = System.Security.Cryptography.SHA256.Create())
-                {
-                    digest = sha.ComputeHash(rootLayerBytes);
-                }
-#pragma warning restore CA1850
-                if (m_cellStage.RootLayerDigest != null)
-                {
-                    m_cellStage.RootLayerDigest.Value = (ByteString)digest;
-                }
-                if (m_cellStage.RootLayerDigestAlgorithm != null)
-                {
-                    m_cellStage.RootLayerDigestAlgorithm.Value = OpenUsdDigestAlgorithmEnum.Sha256;
-                }
-
-                root.AddReference(ReferenceTypeIds.HasComponent, true, Opc.Ua.ObjectIds.Server);
-                UsdAssetDelivery.AttachStageAssets(SystemContext, m_cellStage, ns, servedAssets, "intent-robots");
-                SystemContext.AssignInstanceChildNodeIds(root);
-                await Manager.AddressSpace.AddNodeAsync(root, cancellationToken).ConfigureAwait(false);
-
-                m_openUsdRoot = root;
-                await LinkOpenUsdRootToServerAsync(cancellationToken).ConfigureAwait(false);
-                m_logger.MaterialisedOpenUsdFacility(root.NodeId, m_cellStage.NodeId);
-#endif
             }
             catch (Exception ex)
             {
@@ -141,20 +98,15 @@ namespace Robotics.IntentEnabledRobot
 
             foreach (OpenUsdRepresentationState representation in representations)
             {
-#if !OPENUSD_STAGED_REGISTRY
-                OrganiseRepresentation(representation);
-#endif
                 _ = await Manager.AddressSpace.AddNodeAsync(
                     representation,
                     new AddNodeOptions { ParentId = representation.Parent!.NodeId, NodeIds = NodeIdAssignment.Assign },
                     cancellationToken).ConfigureAwait(false);
-#if OPENUSD_STAGED_REGISTRY
                 if (m_openUsdRoot?.Representations is { } registry)
                 {
                     await Manager.AddressSpace.AddReferenceAsync(representation.NodeId, ReferenceTypeIds.Organizes,
                         true, registry.NodeId, cancellationToken).ConfigureAwait(false);
                 }
-#endif
             }
             m_logger.MaterialisedRepresentations(representations.Count, LocationNodes.Count);
         }
@@ -193,22 +145,6 @@ namespace Robotics.IntentEnabledRobot
             return memory.ToArray();
         }
 
-        private async ValueTask LinkOpenUsdRootToServerAsync(CancellationToken cancellationToken)
-        {
-            if (m_openUsdRoot == null)
-            {
-                return;
-            }
-            IReference[] references =
-            [
-                new NodeStateReference(ReferenceTypeIds.HasComponent, false, m_openUsdRoot.NodeId)
-            ];
-            await Manager.Context.AddressSpace.AddReferencesAsync(
-                Opc.Ua.ObjectIds.Server,
-                references,
-                cancellationToken).ConfigureAwait(false);
-        }
-
         private OpenUsdRepresentationState AttachRepresentation(NodeState owner, string primPath, ushort ns)
         {
             return AttachRepresentation(SystemContext, m_cellStage!, owner, primPath, ns);
@@ -222,17 +158,6 @@ namespace Robotics.IntentEnabledRobot
             ushort ns)
         {
             return context.CreateRepresentation(owner, stage.NodeId, primPath, ns);
-        }
-
-        private void OrganiseRepresentation(OpenUsdRepresentationState rep)
-        {
-            FolderState? registry = m_openUsdRoot?.Representations;
-            if (registry == null)
-            {
-                return;
-            }
-            registry.AddReference(ReferenceTypeIds.Organizes, false, rep.NodeId);
-            rep.AddReference(ReferenceTypeIds.Organizes, true, registry.NodeId);
         }
 
         private OpenUsdLiveBindingState CreateBinding(

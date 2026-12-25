@@ -18,22 +18,21 @@ using Ua = Opc.Ua;
 namespace Opc.Ua.WotCon.ModelHandoff
 {
     /// <summary>
-    /// Exercises the SDK generated from the isolated Connectivity target.
+    /// Verifies the SDK generated from the checked-in Connectivity model.
     /// </summary>
     [TestFixture]
     public sealed class GeneratedWotConContractTests
     {
         /// <summary>
-        /// Checks the complete allocation and the published identifier subset.
+        /// Checks the complete allocation and the reserved identifier subset.
         /// </summary>
         [Test]
-        public void TargetAllocationRetainsEveryPublishedIdentifier()
+        public void CurrentAllocationMatchesTheNodeSetAndReservedIdentifiers()
         {
             XElement model = XElement.Load(Input("Opc.Ua.WoTCon.NodeSet2.xml"));
             var allocation = ReadAllocation("Opc.Ua.WoTCon.NodeIds.csv").ToDictionary(row => row.Id);
             Dictionary<uint, string> declarations = model.Elements().Where(e => e.Attribute("NodeId") != null)
                 .ToDictionary(e => ModelId(Attr(e, "NodeId")), e => e.Name.LocalName[2..]);
-            var published = ReadAllocation("published-identifiers.csv").Where(row => row.Id is >= 1 and <= 172);
 
             Assert.That(model.Element(s_nodes + "NamespaceUris")!.Elements().Select(e => e.Value),
                 Is.EqualTo(new[] { k_cloud, k_wot }));
@@ -52,11 +51,8 @@ namespace Opc.Ua.WotCon.ModelHandoff
             {
                 Assert.That(allocation[id].Class, Is.EqualTo(nodeClass), SourceId(id));
             }
-            Assert.That(published.Select(row => row.Id), Is.EquivalentTo(Enumerable.Range(1, 172).Select(n => (uint)n)));
-            foreach (var row in published)
-            {
-                Assert.That(allocation[row.Id], Is.EqualTo(row));
-            }
+            Assert.That(allocation.Keys.Where(id => id is >= 1 and <= 172),
+                Is.EquivalentTo(Enumerable.Range(1, 172).Select(n => (uint)n)));
         }
 
         /// <summary>

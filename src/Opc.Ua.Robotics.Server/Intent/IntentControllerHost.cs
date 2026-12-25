@@ -2701,15 +2701,12 @@ namespace Opc.Ua.RobotIntent.Server
             string fromStepId,
             MissionCompletionRecord completion)
         {
-            Func<ContentFilter, bool>? legacyEvaluator = m_options.ConditionEvaluator;
             NamespaceTable namespaceUris = m_namespaceUris;
             m_lock.Exit();
             try
             {
                 return MissionRules.SelectTransitions(transitions, fromStepId, condition =>
-                    legacyEvaluator != null && condition is { Elements.IsEmpty: false }
-                        ? (legacyEvaluator(condition), null)
-                        : MissionConditionProfile.Evaluate(condition, namespaceUris, completion));
+                    MissionConditionProfile.Evaluate(condition, namespaceUris, completion));
             }
             finally
             {
@@ -2927,16 +2924,6 @@ namespace Opc.Ua.RobotIntent.Server
             };
             node.Create(context, node.NodeId, node.BrowseName, node.DisplayName, false);
             EnsureMissionFinalResultVariable(context, node).Value = Variant.Null;
-            EnsureFinalResultVariable(
-                context,
-                node,
-                nameof(IntentResultDataType.Failure),
-                DataTypeIds.IntentFailureEnum).Value = Variant.From((int)IntentFailureEnum.None);
-            EnsureFinalResultVariable(
-                context,
-                node,
-                nameof(IntentResultDataType.Message),
-                global::Opc.Ua.DataTypeIds.LocalizedText).Value = Variant.From(LocalizedText.Null);
             node.AddReference(global::Opc.Ua.ReferenceTypeIds.HasComponent, true, folder.NodeId);
             folder.AddReference(global::Opc.Ua.ReferenceTypeIds.HasComponent, false, node.NodeId);
 
@@ -3313,22 +3300,6 @@ namespace Opc.Ua.RobotIntent.Server
             BaseDataVariableState part10Result = EnsureMissionFinalResultVariable(context, node);
             part10Result.Value = Variant.FromStructure(result);
             part10Result.ClearChangeMasks(context, false);
-
-            // Older clients read these compatibility fields instead of the structured result.
-            BaseDataVariableState failure = EnsureFinalResultVariable(
-                context,
-                node,
-                nameof(IntentResultDataType.Failure),
-                DataTypeIds.IntentFailureEnum);
-            failure.Value = Variant.From((int)entry.Failure);
-            failure.ClearChangeMasks(context, false);
-            BaseDataVariableState message = EnsureFinalResultVariable(
-                context,
-                node,
-                nameof(IntentResultDataType.Message),
-                global::Opc.Ua.DataTypeIds.LocalizedText);
-            message.Value = Variant.From(new LocalizedText(entry.FailureMessage));
-            message.ClearChangeMasks(context, false);
             node.ClearChangeMasks(context, true);
         }
 

@@ -30,23 +30,9 @@ namespace Opc.Ua.OpenUsd.Tests
             MaterializedScene ms = MaterializationHarness.Materialize(AnnexBScene());
 
             List<UsdGeoreferenceApiState> portable = ms.AppliedSchemas<UsdGeoreferenceApiState>("/Site");
-#if OPENUSD_SCENE_RC2
             // Coordinates do not specify the governing CRS, an ellipsoidal height, or a tangent plane.
             Assert.That(portable, Is.Empty);
             AssertVendorCoordinates(ms, "/Site", Latitude, Longitude, Height);
-#else
-            Assert.That(portable, Has.Count.EqualTo(1));
-
-            UsdGeoreferenceApiState node = portable[0];
-            Assert.That(
-                node.BrowseName.Name,
-                Is.EqualTo(Opc.Ua.OpenUsd.Scene.BrowseNames.UsdGeoreferenceApiType));
-            Assert.That(node.Latitude!.Value, Is.EqualTo(Latitude));
-            Assert.That(node.Longitude!.Value, Is.EqualTo(Longitude));
-            Assert.That(node.Height!.Value, Is.EqualTo(Height));
-            Assert.That(node.EpsgCode!.Value, Is.EqualTo((uint)4326));
-            Assert.That(node.TangentPlane!.Value, Is.EqualTo("ENU"));
-#endif
 
             // The authored vendor schema remains visible on both models.
             List<UsdApiSchemaState> all = ms.AppliedSchemas<UsdApiSchemaState>("/Site");
@@ -60,27 +46,14 @@ namespace Opc.Ua.OpenUsd.Tests
 
             List<UsdGlobeAnchorApiState> portable =
                 ms.AppliedSchemas<UsdGlobeAnchorApiState>("/Site/Anchor");
-#if OPENUSD_SCENE_RC2
             // The child has coordinates, but no established governing Stage georeference.
             Assert.That(portable, Is.Empty);
             AssertVendorCoordinates(ms, "/Site/Anchor", AnchorLatitude, AnchorLongitude, AnchorHeight);
-#else
-            Assert.That(portable, Has.Count.EqualTo(1));
-
-            UsdGlobeAnchorApiState node = portable[0];
-            Assert.That(
-                node.BrowseName.Name,
-                Is.EqualTo(Opc.Ua.OpenUsd.Scene.BrowseNames.UsdGlobeAnchorApiType));
-            Assert.That(node.Latitude!.Value, Is.EqualTo(AnchorLatitude));
-            Assert.That(node.Longitude!.Value, Is.EqualTo(AnchorLongitude));
-            Assert.That(node.Height!.Value, Is.EqualTo(AnchorHeight));
-#endif
 
             List<UsdApiSchemaState> all = ms.AppliedSchemas<UsdApiSchemaState>("/Site/Anchor");
             Assert.That(all.Any(s => s.SchemaName!.Value == "CesiumGlobeAnchorAPI"), Is.True);
         }
 
-#if OPENUSD_SCENE_RC2
         /// <summary>
         /// Verifies the vendor coordinates remain readable when a portable frame is withheld.
         /// </summary>
@@ -91,7 +64,6 @@ namespace Opc.Ua.OpenUsd.Tests
             Assert.That(scene.Attr(path + ".cesium:anchor:longitude").Value, Is.EqualTo(Variant.From(longitude)));
             Assert.That(scene.Attr(path + ".cesium:anchor:height").Value, Is.EqualTo(Variant.From(height)));
         }
-#endif
 
         [Test]
         public void PartialAnchor_MissingLongitude_PublishesNoPortableAnchor()

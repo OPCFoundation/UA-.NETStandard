@@ -764,22 +764,16 @@ stores distinct ordered graphs once; each Version observation keeps its own
 source/request/time/generation/digest and a `GraphIndex`. Invalid/conflicting or
 out-of-range indexes fail loading.
 
-Schemas 3-6 remain readable; older records without authority stay explicitly
-unbound unless configured identity bindings establish an unambiguous mapping.
-Schema 6 validation reasons are text only and gain no inferred locale. Schema 7
-and later keep the reason text and locale separately.
+Schema 8 keeps validation reason text and locale separately.
 As with OPC UA `LocalizedText`, empty text or locale is equivalent to an absent
-field; a locale without text is retained. Schema 6 writers reject schema 7
-instead of reopening and discarding the locale. Downgrade requires a compatible
-manifest and its referenced blobs. [Prepared metadata commits](#prepared-registry-store)
+field; a locale without text is retained. [Prepared metadata commits](#prepared-registry-store)
 retain verified content evidence rather than rereading unchanged independent blobs;
 their immutable leases and commit outcomes are separate provider contracts.
 
-In the staged native xRegistry build, new Group and Resource Xids use the
-declared collection names. Schema 8 records the admitted Xid format so reopening
-a registry does not rename its Groups, Resources, or Versions. Older manifests
-retain their original Xids; native projection refuses them until an explicit
-identity migration is available. Schema 7 writers cannot open schema 8.
+Group and Resource Xids use the declared collection names. The file store
+requires schema 8 and refuses older manifests or records with unqualified Xids
+without changing the original files. Migrate earlier data explicitly before
+opening it in this build.
 
 #### Deleting a document, and the documents that could not be read
 

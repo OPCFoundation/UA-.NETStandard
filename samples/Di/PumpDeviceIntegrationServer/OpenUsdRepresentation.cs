@@ -185,72 +185,10 @@ namespace Pumps
         {
             try
             {
-#if OPENUSD_STAGED_REGISTRY
                 (m_openUsdRoot, m_plantStage) = await OpenUsdHostedStageBootstrap.PublishAsync(
                     OpenUsdMounts, "pumps", PlantRootLayerIdentifier, LoadServedAssets(),
                     [(PlantRootLayerIdentifier, ["pump.usda"])], cancellationToken).ConfigureAwait(false);
                 m_logger.MaterialisedOpenUsdFacility(m_openUsdRoot.NodeId, m_plantStage.NodeId);
-#else
-                ushort ns = (ushort)Context.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
-
-                OpenUsdRootState root = SystemContext.CreateInstanceOfOpenUsdRootType(
-                    null!, new QualifiedName("OpenUSD", ns));
-                root.NodeId = new NodeId("OpenUSD", ns);
-
-                FolderState stages = root.Stages
-                    ?? root.CreateOrReplaceStages(SystemContext, null!);
-                _ = root.Representations
-                    ?? root.CreateOrReplaceRepresentations(SystemContext, null!);
-
-                m_plantStage = SystemContext.CreateInstanceOfOpenUsdStageType(
-                    stages, new QualifiedName("PlantStage", ns));
-                m_plantStage.ReferenceTypeId = ReferenceTypeIds.Organizes;
-                stages.AddChild(m_plantStage);
-                m_plantStage.CreateOrReplaceRootLayerIdentifier(SystemContext, null!)
-                    .Value = PlantRootLayerIdentifier;
-
-                // §5.2 Twin-BOM content integrity: the digest is computed over the
-                // *resolved root-layer content*, never over the identifier string, so a
-                // connector can detect tampering of the bytes it actually composes.
-                List<ServedAsset> servedAssets = LoadServedAssets();
-                byte[] rootLayerBytes = servedAssets
-                    .Find(a => a.Kind == OpenUsdAssetKindEnum.RootLayer)!.Bytes;
-                byte[] digest;
-#pragma warning disable CA1850 // Prefer static HashData (net48/netstandard2.0 compatibility)
-                using (var sha = System.Security.Cryptography.SHA256.Create())
-                {
-                    digest = sha.ComputeHash(rootLayerBytes);
-                }
-#pragma warning restore CA1850
-                m_plantStage.CreateOrReplaceRootLayerDigest(
-                    SystemContext,
-                    SystemContext.CreateOpenUsdStageType_RootLayerDigest(m_plantStage, forInstance: true))
-                    .Value = (ByteString)digest;
-                m_plantStage.CreateOrReplaceRootLayerDigestAlgorithm(
-                    SystemContext,
-                    SystemContext.CreateOpenUsdStageType_RootLayerDigestAlgorithm(m_plantStage, forInstance: true))
-                    .Value = OpenUsdDigestAlgorithmEnum.Sha256;
-
-                // Per the companion spec §4.2 the OpenUSD facility SHALL be a
-                // component of the Server Object (i=2253) so that any conformant
-                // connector can Browse Server -> OpenUSD -> Representations. Record
-                // the inverse reference here; the matching forward reference from
-                // the Server Object (owned by the core node manager) is added via
-                // the externalReferences dictionary in LinkOpenUsdRootToServer.
-                root.AddReference(ReferenceTypeIds.HasComponent, true, Opc.Ua.ObjectIds.Server);
-
-                // §5.15 asset content delivery (OU-AssetDelivery): serve this stage's
-                // artist-authored USD layer closure so a connector can render the twin
-                // with no external asset resolver.
-                UsdAssetDelivery.AttachStageAssets(SystemContext, m_plantStage, ns, servedAssets, "pumps");
-
-                SystemContext.AssignInstanceChildNodeIds(root);
-                await AddressSpace.AddNodeAsync(root, cancellationToken)
-                    .ConfigureAwait(false);
-
-                m_openUsdRoot = root;
-                m_logger.MaterialisedOpenUsdFacility(root.NodeId, m_plantStage.NodeId);
-#endif
             }
             catch (Exception ex)
             {
@@ -282,39 +220,7 @@ namespace Pumps
             return ms.ToArray();
         }
 
-#if !OPENUSD_STAGED_REGISTRY
-        /// <inheritdoc/>
-        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
-        {
-            // The base definition loads the predefined nodes and runs ConfigureAsync,
-            // which materialises the OpenUSD facility; the link step follows it.
-            base.DefineAddressSpace(definition);
-            definition.Configure(LinkOpenUsdRootToServerAsync);
-        }
 
-        // Adds the Server -> OpenUSD forward reference through the address space
-        // editor, which publishes it on the core node manager, so the
-        // well-known facility is browsable from the Server Object (spec §4.2).
-        private async ValueTask LinkOpenUsdRootToServerAsync(
-            AddressSpaceActivationContext activation,
-            CancellationToken cancellationToken)
-        {
-            if (m_openUsdRoot == null)
-            {
-                return;
-            }
-            await AddressSpace.AddReferenceAsync(
-                Opc.Ua.ObjectIds.Server,
-                ReferenceTypeIds.HasComponent,
-                false,
-                m_openUsdRoot.NodeId,
-                cancellationToken).ConfigureAwait(false);
-            m_logger.LogInformation(
-                "Linked OpenUSD facility under the Server Object (i=2253).");
-        }
-#endif
-
-#if OPENUSD_STAGED_REGISTRY
         /// <summary>
         /// Gets the sample's explicitly configured native Registry mount provider.
         /// </summary>
@@ -335,7 +241,6 @@ namespace Pumps
         }
 
         private OpenUsdRepresentationState? m_stagedPlantRepresentation;
-#endif
 
         // Call before AddressSpace.AddNodeAsync(pump), so the binding source
         // NodeIds captured here are the per-instance ones the generated
@@ -692,11 +597,7 @@ namespace Pumps
         /// twins through that registry alone, so a representation that is not
         /// organised there is invisible no matter how completely it is authored.
         /// </summary>
-#if OPENUSD_STAGED_REGISTRY
         private async ValueTask OrganiseRepresentationsAsync(CancellationToken cancellationToken)
-#else
-        private void OrganiseRepresentations()
-#endif
         {
             FolderState? registry = m_openUsdRoot?.Representations;
             if (registry == null)
@@ -710,13 +611,8 @@ namespace Pumps
                 {
                     continue;
                 }
-#if OPENUSD_STAGED_REGISTRY
                 await AddressSpace.AddReferenceAsync(rep.NodeId, ReferenceTypeIds.Organizes, true,
                     registry.NodeId, cancellationToken).ConfigureAwait(false);
-#else
-                registry.AddReference(ReferenceTypeIds.Organizes, false, rep.NodeId);
-                rep.AddReference(ReferenceTypeIds.Organizes, true, registry.NodeId);
-#endif
             }
         }
 

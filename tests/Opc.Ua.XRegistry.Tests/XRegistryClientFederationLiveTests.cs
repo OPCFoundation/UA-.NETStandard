@@ -46,7 +46,6 @@ namespace Opc.Ua.XRegistry.Tests
             }).ConfigureAwait(false);
         }
 
-#if XREGISTRY_CLOUD436_REGISTRATION
         /// <summary>
         /// A matching Resource and Xid do not authorize a contradictory collection declaration.
         /// </summary>
@@ -92,7 +91,6 @@ namespace Opc.Ua.XRegistry.Tests
                     context.Token).ConfigureAwait(false);
             }).ConfigureAwait(false);
         }
-#endif
 
         /// <summary>
         /// Verifies that a different trusted application URI is rejected as a security failure.
@@ -390,13 +388,8 @@ namespace Opc.Ua.XRegistry.Tests
                     SecurityPolicies.Basic256Sha256).ConfigureAwait(false);
                 try
                 {
-#if XREGISTRY_CLOUD436_REGISTRATION
                     Assert.That(factory.ProxyId.IsNull, Is.False);
                     await action(session, factory.ProxyId).ConfigureAwait(false);
-#else
-                    ushort ns = (ushort)session.NamespaceUris.GetIndex(XRegistryWellKnown.XRegistryNamespaceUri);
-                    await action(session, new NodeId(XRegistryWellKnown.FederationProxyObject, ns)).ConfigureAwait(false);
-#endif
                 }
                 finally
                 {
@@ -449,10 +442,8 @@ namespace Opc.Ua.XRegistry.Tests
                 try
                 {
                     var client = new GenericXRegistryClient(session, telemetry);
-#if XREGISTRY_CLOUD436_REGISTRATION
                     await AssertRemoteCollectionsAsync(session, client.RegistryNodeId, resourceNodeId, timeout.Token)
                         .ConfigureAwait(false);
-#endif
                     await action(new RegistryContext(
                         client, session, resourceNodeId, resourceXid, resource, root, telemetry, timeout.Token))
                         .ConfigureAwait(false);
@@ -473,7 +464,6 @@ namespace Opc.Ua.XRegistry.Tests
             }
         }
 
-#if XREGISTRY_CLOUD436_REGISTRATION
         private static async Task AssertRemoteCollectionsAsync(
             ISession session, NodeId registryId, NodeId resourceId, CancellationToken ct)
         {
@@ -497,7 +487,6 @@ namespace Opc.Ua.XRegistry.Tests
                 return ExpandedNodeId.ToNodeId(children[0].NodeId, session.NamespaceUris);
             }
         }
-#endif
 
         private sealed class RegistryContext
         {
@@ -592,9 +581,7 @@ namespace Opc.Ua.XRegistry.Tests
 
             public ArrayOf<string> NamespacesUris => [XRegistryWellKnown.XRegistryNamespaceUri];
 
-#if XREGISTRY_CLOUD436_REGISTRATION
             public NodeId ProxyId { get; private set; }
-#endif
 
             public ValueTask<IAsyncNodeManager> CreateAsync(
                 INodeProviderContext server,
@@ -602,16 +589,10 @@ namespace Opc.Ua.XRegistry.Tests
                 CancellationToken cancellationToken = default)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-#if XREGISTRY_CLOUD436_REGISTRATION
                 return new ValueTask<IAsyncNodeManager>(
                     new FederationAdmissionTestRegistry(server, configuration, "federated", AdmitAsync));
-#else
-                return new ValueTask<IAsyncNodeManager>(
-                    new XRegistryFederationNodeManager(server, configuration, m_options));
-#endif
             }
 
-#if XREGISTRY_CLOUD436_REGISTRATION
             private async ValueTask AdmitAsync(FederationAdmissionTestRegistry owner, CancellationToken ct)
             {
                 // The fixture supplies the pinned binding from its connected Session. Follow is
@@ -629,7 +610,6 @@ namespace Opc.Ua.XRegistry.Tests
                 Assert.That(proxy.Xid!.Value, Is.EqualTo("/groups/federated/resources/federated-resource"));
                 ProxyId = proxy.NodeId;
             }
-#endif
 
             private readonly XRegistryServerOptions m_options;
         }
@@ -653,11 +633,7 @@ namespace Opc.Ua.XRegistry.Tests
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 Manager = new XRegistryLogicalProjectionNodeManager(
-#if XREGISTRY_CLOUD436_REGISTRATION
                     server, configuration, m_groupId, m_resourceId);
-#else
-                    server.GetServer(), configuration, m_groupId, m_resourceId);
-#endif
                 return new ValueTask<IAsyncNodeManager>(Manager);
             }
 

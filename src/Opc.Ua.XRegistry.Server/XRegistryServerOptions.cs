@@ -36,7 +36,6 @@ namespace Opc.Ua.XRegistry.Server
         /// </summary>
         public string ResourceDocumentAttributeName { get; set; } = "resource";
 
-#if XREGISTRY_CLOUD436_REGISTRATION
         /// <summary>
         /// The single effective-model collection pair and concrete types for staged local registration.
         /// </summary>
@@ -47,7 +46,6 @@ namespace Opc.Ua.XRegistry.Server
         /// Mounting binds existing collections; it does not enable mutation or assign identifiers.
         /// </summary>
         public XRegistryRegistrationMount? RegistrationMount { get; set; }
-#endif
 
         /// <summary>
         /// The registry companion namespace URI the node managers claim. Defaults to the abstract

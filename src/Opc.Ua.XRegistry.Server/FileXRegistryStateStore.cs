@@ -16,11 +16,7 @@ namespace Opc.Ua.XRegistry.Server
     /// selected checkpoint; the same journal retains decision receipts and optionally stages new payloads.
     /// This provider does not delete blobs, compact history or provide distributed fencing.
     /// </summary>
-#if XREGISTRY_CLOUD436_REGISTRATION
     public sealed class FileXRegistryStateStore : IXRegistryPayloadStateStore, IDisposable
-#else
-    public sealed class FileXRegistryStateStore : IXRegistryStateStore, IDisposable
-#endif
     {
         /// <summary>
         /// Opens an exclusively owned local journal and its preexisting immutable payload directory.

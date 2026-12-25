@@ -72,7 +72,6 @@ public sealed class OpenUsdCompanionProviderTests
         Assert.That(options, Is.Not.Null);
         Assert.That(options!.EnableCommands, Is.False);
         Assert.That(options.RemoteSessionFactory, Is.Null);
-        Assert.That(options.RequireAssetDigests, Is.True);
         Assert.That(options.MaxAssetBytes, Is.EqualTo(8 * 1024 * 1024));
         Assert.That(options.MaxTotalAssetBytes, Is.EqualTo(32L * 1024 * 1024));
         Assert.That(reader.AssetMetadataReads, Is.EqualTo(1));

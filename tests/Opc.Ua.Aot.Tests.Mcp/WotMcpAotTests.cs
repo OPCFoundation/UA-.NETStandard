@@ -89,19 +89,11 @@ namespace Opc.Ua.Aot.Tests
             {
                 FormatValidated = true,
                 FormatOutcome = WoTOutcomeEnum.Warning,
-#if WOT_STAGED_CONNECTIVITY
                 FormatReason = new LocalizedText("en", reason)
-#else
-                FormatReason = reason
-#endif
             };
             var encoded = McpCompanionJson.Encode(validation, context)!;
-#if WOT_STAGED_CONNECTIVITY
             await Assert.That(encoded["FormatReason"]!["Text"]!.GetValue<string>()).IsEqualTo(reason);
             await Assert.That(encoded["FormatReason"]!["Locale"]!.GetValue<string>()).IsEqualTo("en");
-#else
-            await Assert.That(encoded["FormatReason"]!.GetValue<string>()).IsEqualTo(reason);
-#endif
         }
     }
 

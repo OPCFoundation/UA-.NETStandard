@@ -483,14 +483,9 @@ namespace Opc.Ua.WotCon.Server.Registry
         public string ResourceId { get; }
 
         /// <summary>
-        /// Gets the xRegistry xid in the Resource's admitted identity format.
+        /// Gets the Resource's collection-qualified xRegistry Xid.
         /// </summary>
-        public string Xid => WotRegistryXids.Resource(GroupId, ResourceId, Kind, UsesCollectionQualifiedXid);
-
-        /// <summary>
-        /// Gets whether the Resource was admitted under the declared collection identities.
-        /// </summary>
-        internal bool UsesCollectionQualifiedXid { get; init; }
+        public string Xid => WotRegistryXids.Resource(GroupId, ResourceId, Kind);
 
         /// <summary>
         /// Gets whether the document is a Thing Description or Thing Model.
@@ -756,7 +751,6 @@ namespace Opc.Ua.WotCon.Server.Registry
             {
                 MetaCreatedAt = MetaCreatedAt,
                 MetaModifiedAt = MetaModifiedAt,
-                UsesCollectionQualifiedXid = UsesCollectionQualifiedXid,
                 CommittedVersion = clearActiveVersion ||
                     (activeVersionId is not null && activeVersionId != ActiveVersionId) ? null : CommittedVersion,
                 CommittedInputs = clearActiveVersion ||
@@ -801,7 +795,6 @@ namespace Opc.Ua.WotCon.Server.Registry
             {
                 MetaCreatedAt = MetaCreatedAt,
                 MetaModifiedAt = modifiedAt ?? MetaModifiedAt,
-                UsesCollectionQualifiedXid = UsesCollectionQualifiedXid,
                 CommittedVersion = updated.CommittedVersion,
                 CommittedInputs = updated.CommittedInputs
             };
@@ -841,7 +834,6 @@ namespace Opc.Ua.WotCon.Server.Registry
             {
                 MetaCreatedAt = MetaCreatedAt,
                 MetaModifiedAt = MetaModifiedAt,
-                UsesCollectionQualifiedXid = UsesCollectionQualifiedXid,
                 CommittedVersion = CommittedVersion,
                 CommittedInputs = CommittedInputs
             };
@@ -945,14 +937,9 @@ namespace Opc.Ua.WotCon.Server.Registry
         public string GroupId { get; }
 
         /// <summary>
-        /// Gets the xRegistry xid in the Group's admitted identity format.
+        /// Gets the Group's collection-qualified xRegistry Xid.
         /// </summary>
-        public string Xid => WotRegistryXids.Group(GroupId, Kind, UsesCollectionQualifiedXid);
-
-        /// <summary>
-        /// Gets whether the Group was admitted under its declared collection identity.
-        /// </summary>
-        internal bool UsesCollectionQualifiedXid { get; init; }
+        public string Xid => WotRegistryXids.Group(GroupId, Kind);
 
         /// <summary>
         /// Gets the document kind shared by all resources in this group.
@@ -998,10 +985,7 @@ namespace Opc.Ua.WotCon.Server.Registry
             ImmutableDictionary<string, WotResource> resources,
             long epoch)
         {
-            return new WotResourceGroup(GroupId, Kind, resources, Name, Description, epoch, Labels, CatalogUri)
-            {
-                UsesCollectionQualifiedXid = UsesCollectionQualifiedXid
-            };
+            return new WotResourceGroup(GroupId, Kind, resources, Name, Description, epoch, Labels, CatalogUri);
         }
 
         /// <summary>
@@ -1011,10 +995,7 @@ namespace Opc.Ua.WotCon.Server.Registry
             ImmutableSortedDictionary<string, string> labels,
             long epoch)
         {
-            return new WotResourceGroup(GroupId, Kind, Resources, Name, Description, epoch, labels, CatalogUri)
-            {
-                UsesCollectionQualifiedXid = UsesCollectionQualifiedXid
-            };
+            return new WotResourceGroup(GroupId, Kind, Resources, Name, Description, epoch, labels, CatalogUri);
         }
     }
 

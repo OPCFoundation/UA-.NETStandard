@@ -97,11 +97,7 @@ namespace Opc.Ua.OpenUsd.Tests
             List<UsdApiSchemaState> all = ms.AppliedSchemas<UsdApiSchemaState>(basePath);
             Assert.That(all, Has.Count.EqualTo(2));
 
-#if OPENUSD_SCENE_RC2
             List<UsdCollectionApiState> collections = ms.AppliedSchemas<UsdCollectionApiState>(basePath);
-#else
-            List<UsdCollectionAPIState> collections = ms.AppliedSchemas<UsdCollectionAPIState>(basePath);
-#endif
             Assert.That(collections, Has.Count.EqualTo(1));
             UsdApiSchemaState collection = collections[0];
             Assert.That(collection.SchemaName!.Value, Is.EqualTo("CollectionAPI"));

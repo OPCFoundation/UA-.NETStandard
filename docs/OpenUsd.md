@@ -524,18 +524,12 @@ anchor API schema as an AddIn.
 
 To give a client something portable, the model also defines `UsdGeoreferenceApiType` (a
 stage-level origin: latitude, longitude, height, EPSG code, tangent plane) and
-`UsdGlobeAnchorApiType` (a per-prim geodetic position). When the materializer recognises a Cesium
-schema it **dual-authors** the portable one with the same values, so a generic client reads the
-anchor from one well-known type while a vendor-aware client still reads the native schema.
-
-A partial anchor is never published: a wrong position is worse than no position.
-
-The opt-in RC2 consumer uses the generated `HasUsdConnection`,
-`HasUsdRelationshipTarget`, and `UsdCollectionApiType` declarations. Its
-portable Geo AddIns are not applied schemas. Until the source establishes
-the governing CRS, height convention, and tangent-plane mapping, the RC2
-consumer retains vendor attributes and applied schemas without projecting a
-portable origin or globe anchor. The stock model and consumer are unchanged.
+`UsdGlobeAnchorApiType` (a per-prim geodetic position). The RC2 materializer
+retains vendor attributes and applied schemas without projecting a portable
+origin or anchor unless the source establishes the governing CRS, height
+convention, and tangent-plane mapping. Portable Geo AddIns are not applied
+schemas. The materializer uses the generated `HasUsdConnection`,
+`HasUsdRelationshipTarget`, and `UsdCollectionApiType` declarations.
 
 ### Conversion and the round-trip contract
 

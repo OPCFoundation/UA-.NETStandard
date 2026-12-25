@@ -5,10 +5,8 @@ SPDX-License-Identifier: MIT
 
 # xRegistry model handoff (C01)
 
-The Cloud `880a93ac` NodeSet is a staged build input, not a production pin.
-The default SDK uses the separate 131-node draft model with 630xx identifiers.
-The 397-node tested comparison (`7f1b4a3`) and the 384-node previous Cloud edition
-(`208c7d32`) are neither of those inputs.
+This directory records the source comparison performed before adopting the
+checked-in Cloud RC. Those historical inputs are not build alternatives.
 
 ## Reproduce the source checks
 
@@ -41,26 +39,9 @@ The retained IDs whose reachable declarations change are `2`, `10`, `99`, and
 The `XREG-CTT-182` check verifies the abstract types and interface declarations
 against the authored procedure in source only. It is not a live Browse or Read.
 
-## Isolated SDK generation (C01b)
+## SDK generation
 
-Pass the same target framework and isolated artifact directory to restore, build,
-and test. The override replaces the single xRegistry XML item and carries its
-generator metadata forward, including import-only metadata in consumers. Its
-intermediate SDK source uses the real generated `OriginDataType` name. It does
-not produce an alias or change the checkout's source or model pins.
-
-```powershell
-$common = @(
-    '-p:CustomTestTarget=net11.0'
-    "-p:CustomAfterMicrosoftCommonTargets=$handoff\C01b.ModelOverride.targets"
-    "-p:XRegistryC01bRoot=$root"
-    "-p:ArtifactsPath=$root\build-net11"
-)
-dotnet build '.\src\Opc.Ua.XRegistry\Opc.Ua.XRegistry.csproj' @common
-dotnet test '.\tests\Opc.Ua.XRegistry.ModelHandoff.Tests\Opc.Ua.XRegistry.ModelHandoff.csproj' @common
-```
-
-The opt-in test project decodes fixed Binary and Compact JSON fixtures through
+`Opc.Ua.XRegistry.Tests` decodes fixed Binary and Compact JSON fixtures through
 the generated SDK and encodes them into the other form. It distinguishes absent
 and present-empty optional fields and uses a typed Constraints ExtensionObject.
 
@@ -71,9 +52,9 @@ and present-empty optional fields and uses a typed Constraints ExtensionObject.
 | `CapabilitiesDocumentDataType` | `225` / `226` | Append the `Views` field. |
 | `GroupModelDataType` | `261` / `262` | Append subtype-capable `Constraints`. |
 
-Federation uses the generated `OriginDataType` from the staged model:
+Federation uses the current model's generated `OriginDataType`:
 `OriginRegistry` declares `i=118`, with Binary `i=119` and JSON `i=120`.
-The staged RegistrationHandoff tests exercise the Client's origin-read path
+The RegistrationHandoff tests exercise the Client's origin-read path
 with Binary values and a controlled Session. This is not a live federation
 test or permission to accept the stock encoding on the staged model.
 

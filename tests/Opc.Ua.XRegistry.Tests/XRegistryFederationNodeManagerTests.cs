@@ -100,7 +100,6 @@ namespace Opc.Ua.XRegistry.Tests
             Assert.That(proxy, Is.Not.Null);
             Assert.Multiple(() =>
             {
-#if XREGISTRY_CLOUD436_REGISTRATION
                 ushort ns = RegistryNamespaceIndex(nm);
                 Assert.That(proxy!.BrowseName, Is.EqualTo(new QualifiedName("federated-resource", ns)));
                 Assert.That(proxy.TypeDefinitionId, Is.EqualTo(new NodeId(RegistrationTestOwner.ResourceType, ns)));
@@ -114,12 +113,6 @@ namespace Opc.Ua.XRegistry.Tests
                 Assert.That(proxy.ReferenceTypeId, Is.EqualTo(ReferenceTypeIds.Organizes));
                 Assert.That(proxy.VersionId, Is.Null);
                 Assert.That(proxy.Epoch, Is.Null);
-#else
-                Assert.That(proxy!.BrowseName.Name, Is.EqualTo("RemoteResource"));
-                Assert.That(
-                    ExpandedNodeId.ToNodeId(ObjectTypeIds.ResourceType, nm.SystemContext.NamespaceUris),
-                    Is.EqualTo(proxy.TypeDefinitionId));
-#endif
 
                 Assert.That(proxy.ExternalReference, Is.Not.Null);
                 ExpandedNodeId reference = proxy.ExternalReference!.Value;
@@ -132,14 +125,7 @@ namespace Opc.Ua.XRegistry.Tests
 
                 Assert.That(proxy.ResourceUrl!.Value, Is.EqualTo(remoteEndpoint));
                 Assert.That(proxy.Format!.Value, Is.EqualTo("application/json"));
-#if XREGISTRY_CLOUD436_REGISTRATION
                 Assert.That(proxy.Xid!.Value, Is.EqualTo(ProxyXid));
-#else
-                Assert.That(proxy.ResourceId!.Value, Is.EqualTo("federated-resource"));
-                Assert.That(proxy.VersionId!.Value, Is.EqualTo("1"));
-                Assert.That(proxy.Xid!.Value, Is.EqualTo(ProxyXid));
-                Assert.That(proxy.Epoch!.Value, Is.EqualTo(1u));
-#endif
             });
         }
 
@@ -367,11 +353,7 @@ namespace Opc.Ua.XRegistry.Tests
         public void InvalidFederationIdentityRejectsAtTheConfigurationBoundary(string fault)
         {
             XRegistryFederationTarget valid = CreateFederationOptions().FederationTarget!;
-#if XREGISTRY_CLOUD436_REGISTRATION
             OriginDataType? origin = valid.OriginRegistry;
-#else
-            RegistryOriginDataType? origin = valid.OriginRegistry;
-#endif
             ExpandedNodeId nodeId = valid.ResourceNodeId;
             string serverUri = valid.ServerUri;
             string xid = valid.ResourceXid;
@@ -805,7 +787,6 @@ namespace Opc.Ua.XRegistry.Tests
                 server.Object.ServerUris.Append("urn:example:unrelated-one");
                 server.Object.ServerUris.Append("urn:example:unrelated-two");
             }
-#if XREGISTRY_CLOUD436_REGISTRATION
             if (admitProxy)
             {
                 INodeProviderContext context = server.Object.AsNodeProviderContext();
@@ -813,40 +794,30 @@ namespace Opc.Ua.XRegistry.Tests
                 options.FederationProxyOwner = registry;
                 return new HostedFederation(context, options, registry);
             }
-#endif
             return new XRegistryFederationNodeManager(server.Object.AsNodeProviderContext(), null!, options);
         }
 
         private static ResourceState? FindProxy(XRegistryFederationNodeManager manager)
         {
-#if XREGISTRY_CLOUD436_REGISTRATION
             if (manager is HostedFederation hosted)
             {
                 return hosted.Registry.FindProxy("federated-resource");
             }
-#endif
             return (ResourceState?)manager.Find(ProxyNodeId(manager));
         }
 
         private static void AssertProxyIdentifier(ResourceState proxy)
         {
-#if XREGISTRY_CLOUD436_REGISTRATION
             Assert.That(proxy.BrowseName.Name, Is.EqualTo("federated-resource"));
             Assert.That(proxy.VersionId, Is.Null);
             Assert.That(proxy.Versions, Is.Null);
-#else
-            Assert.That(proxy.ResourceId!.Value, Is.EqualTo("federated-resource"));
-#endif
         }
 
         private static void RequireVerificationOnly(XRegistryServerOptions options)
         {
-#if XREGISTRY_CLOUD436_REGISTRATION
             options.FederationProxyOwner = new Mock<IXRegistryFederationProxyOwner>(MockBehavior.Strict).Object;
-#endif
         }
 
-#if XREGISTRY_CLOUD436_REGISTRATION
         private sealed class HostedFederation(
             INodeProviderContext context, XRegistryServerOptions options, FederationAdmissionTestRegistry registry)
             : XRegistryFederationNodeManager(context, null!, options)
@@ -877,9 +848,6 @@ namespace Opc.Ua.XRegistry.Tests
         }
 
         private const string ProxyXid = "/groups/federated/resources/federated-resource";
-#else
-        private const string ProxyXid = "/groups/federated/resources/federated-resource/versions/1";
-#endif
 
         private static XRegistryServerOptions CreateFederationOptions()
         {

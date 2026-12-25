@@ -71,16 +71,12 @@ namespace Opc.Ua.XRegistry.Tests
                 Assert.That(group, Is.Not.Null);
                 Assert.That(group!.BrowseName,
                     Is.EqualTo(new QualifiedName("schemas", RegistryNodeId(nm).NamespaceIndex)));
-#if XREGISTRY_CLOUD436_REGISTRATION
                 Assert.That(group.Parent, Is.TypeOf<GroupCollectionState>());
                 var collection = (GroupCollectionState)group.Parent!;
                 Assert.That(collection.CollectionName!.Value, Is.EqualTo("groups"));
                 Assert.That(collection.Parent, Is.SameAs(nm.Find(RegistryNodeId(nm))));
                 Assert.That(group.ReferenceTypeId, Is.EqualTo(ReferenceTypeIds.Organizes));
                 Assert.That(collection.ReferenceTypeId, Is.EqualTo(ReferenceTypeIds.Organizes));
-#else
-                Assert.That(group.GroupId!.Value, Is.EqualTo("schemas"));
-#endif
                 Assert.That(group.Epoch!.Value, Is.EqualTo(1u));
                 Assert.That(group.CreateResource, Is.Not.Null,
                     "The group exposes the model's resource lifecycle.");

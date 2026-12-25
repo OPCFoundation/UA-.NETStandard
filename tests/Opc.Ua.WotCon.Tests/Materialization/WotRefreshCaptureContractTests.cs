@@ -203,10 +203,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         {
             WoTDocumentKindEnum changedKind = changedField == "kind"
                 ? WoTDocumentKindEnum.ThingModel : WoTDocumentKindEnum.ThingDescription;
-            // Legacy identities let this fixture vary kind without also changing the Xid.
-            using var originalRegistry = new WotRegistryService(
-                await CreateLegacyCaptureStoreAsync(WoTDocumentKindEnum.ThingDescription));
-            using var changedRegistry = new WotRegistryService(await CreateLegacyCaptureStoreAsync(changedKind));
+            using var originalRegistry = new WotRegistryService();
+            using var changedRegistry = new WotRegistryService();
             await originalRegistry.InitializeAsync();
             await changedRegistry.InitializeAsync();
             var content = ByteString.From(Encoding.UTF8.GetBytes(
@@ -236,7 +234,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 });
             Assert.That(original.Outcome, Is.EqualTo(WoTOutcomeEnum.Success), original.Message);
             Assert.That(changed.Outcome, Is.EqualTo(WoTOutcomeEnum.Success), changed.Message);
-            Assert.That(changed.Resource!.Xid, Is.EqualTo(original.Resource!.Xid));
+            Assert.That(changed.Resource!.Xid, changedField == "kind"
+                ? Is.Not.EqualTo(original.Resource!.Xid) : Is.EqualTo(original.Resource!.Xid));
             Assert.That(changed.Resource.DefaultVersion!.VersionId,
                 Is.EqualTo(original.Resource.DefaultVersion!.VersionId));
             Assert.That(changed.Resource.DefaultVersion.Digest, Is.EqualTo(original.Resource.DefaultVersion.Digest));
@@ -287,13 +286,6 @@ namespace Opc.Ua.WotCon.Tests.Materialization
 #elif NET10_0
             Assert.That(Environment.Version.Major, Is.EqualTo(10));
 #endif
-        }
-
-        private static async Task<InMemoryWotRegistryStore> CreateLegacyCaptureStoreAsync(WoTDocumentKindEnum kind)
-        {
-            var store = new InMemoryWotRegistryStore();
-            await store.CommitAsync(WotRegistrySnapshot.Empty.WithGroup(new WotResourceGroup("things", kind), 1));
-            return store;
         }
 
         private static async Task<WotResource> RegisterAsync(WotRegistryService registry, string resourceId)

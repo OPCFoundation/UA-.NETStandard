@@ -38,10 +38,6 @@ namespace Robotics
                 throw new ArgumentNullException(nameof(context));
             }
 
-#if !OPENUSD_STAGED_REGISTRY
-            nodes.AddOpcUaXRegistry(context);
-            nodes.AddOpcUaOpenUsd(context);
-#endif
         }
     }
 

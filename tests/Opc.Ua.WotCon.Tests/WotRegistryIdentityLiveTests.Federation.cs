@@ -304,9 +304,7 @@ namespace Opc.Ua.WotCon.Tests
         [TestCase("missing-namespace")]
         [TestCase("conflicting-xid")]
         [TestCase("ambiguous-resource")]
-#if XREGISTRY_CLOUD436_REGISTRATION
         [TestCase("ambiguous-owner")]
-#endif
         [TestCase("unsupported-read")]
         public async Task FederationRejectsInvalidRemoteIdentityOrCapabilityBeforeContentReads(string fault)
         {
@@ -332,9 +330,7 @@ namespace Opc.Ua.WotCon.Tests
             ResourceState logical = m_manager.FindPredefinedNode<ResourceState>(
                 allocation.LogicalResource.ResourceNodeId)!;
             ResourceState? ambiguousResource = null;
-#if XREGISTRY_CLOUD436_REGISTRATION
             NodeId alternateOwner = NodeId.Null;
-#endif
             void PreserveAmbiguity(ISystemContext context, NodeState node, NodeStateChangeMasks changes) =>
                 node.BrowseName = logical.BrowseName;
             try
@@ -383,7 +379,6 @@ namespace Opc.Ua.WotCon.Tests
                     case "unsupported-read":
                         logical.Read!.Executable = false;
                         break;
-#if XREGISTRY_CLOUD436_REGISTRATION
                     case "ambiguous-owner":
                         WotRegistryGroupClient otherGroup = await m_client.CreateDocumentGroupAsync(
                             WoTDocumentKindEnum.ThingDescription, "urn:federation:other-catalogue", ct)
@@ -399,7 +394,6 @@ namespace Opc.Ua.WotCon.Tests
                         Assert.That(alternateOwner, Is.Not.EqualTo(logical.Parent!.NodeId));
                         logical.AddReference(Ua.ReferenceTypeIds.Organizes, true, alternateOwner);
                         break;
-#endif
                     default:
                         Assert.Fail("Unknown federation fault.");
                         break;
@@ -409,7 +403,6 @@ namespace Opc.Ua.WotCon.Tests
                 await WithNativeFederationClientAsync(async (session, client) =>
                 {
                     int before = m_store.Blobs.Reads;
-#if XREGISTRY_CLOUD436_REGISTRATION
                     if (!alternateOwner.IsNull)
                     {
                         var parents = new Browser(session, new BrowserOptions
@@ -429,10 +422,8 @@ namespace Opc.Ua.WotCon.Tests
                         Assert.That(observed,
                             Is.EquivalentTo(new[] { logical.Parent!.NodeId, alternateOwner }));
                     }
-#endif
                     if (ambiguousResource is not null)
                     {
-#if XREGISTRY_CLOUD436_REGISTRATION
                         Assert.That(logical.Parent, Is.InstanceOf<ResourceCollectionState>());
                         Assert.That(ambiguousResource.Parent, Is.SameAs(logical.Parent));
                         NodeId collection = logical.Parent!.NodeId;
@@ -441,13 +432,6 @@ namespace Opc.Ua.WotCon.Tests
                             ReferenceTypeId = Ua.ReferenceTypeIds.Organizes,
                             IncludeSubtypes = false
                         });
-#else
-                        NodeId collection = group.GroupNodeId;
-                        var browser = new Browser(session, new BrowserOptions
-                        {
-                            ReferenceTypeId = Ua.ReferenceTypeIds.HierarchicalReferences
-                        });
-#endif
                         ArrayOf<ReferenceDescription> references = await browser.BrowseAsync(collection, ct)
                             .ConfigureAwait(false);
                         var matchingNodes = new HashSet<NodeId>();
@@ -485,12 +469,10 @@ namespace Opc.Ua.WotCon.Tests
             }
             finally
             {
-#if XREGISTRY_CLOUD436_REGISTRATION
                 if (!alternateOwner.IsNull)
                 {
                     logical.RemoveReference(Ua.ReferenceTypeIds.Organizes, true, alternateOwner);
                 }
-#endif
                 ambiguousResource?.StateChanged -= PreserveAmbiguity;
             }
         }
@@ -597,14 +579,12 @@ namespace Opc.Ua.WotCon.Tests
                 await client.VerifyLogicalResourceAsync(secondTarget, session.Endpoint.EndpointUrl!, ct)
                     .ConfigureAwait(false);
                 Assert.That(m_store.Blobs.Reads, Is.EqualTo(readsBeforeVerification));
-#if XREGISTRY_CLOUD436_REGISTRATION
                 Assert.That(firstTarget.GroupXid, Is.EqualTo("/thingdescriptiongroups/" + firstGroup.GroupId));
                 Assert.That(firstTarget.ResourceXid,
                     Is.EqualTo(firstTarget.GroupXid + "/thingdescriptions/" + first.Version.ResourceId));
                 DataValue versionXid = await ReadFederationPropertyAsync(
                     session, first.Version.ResourceNodeId, XRegistry.BrowseNames.Xid, ct).ConfigureAwait(false);
                 Assert.That(versionXid.WrappedValue.GetString(), Is.EqualTo(firstTarget.ResourceXid + "/versions/v1"));
-#endif
                 ByteString firstContent = await client.GetResource(first.LogicalResource.ResourceNodeId)
                     .ReadDocumentAsync(ct: ct).ConfigureAwait(false);
                 ByteString secondContent = await client.GetResource(second.LogicalResource.ResourceNodeId)
@@ -702,13 +682,8 @@ namespace Opc.Ua.WotCon.Tests
                             Assert.That(indexed.ObjectId, Is.EqualTo(rebased.ObjectId),
                                 "A source namespace index must not be reused in the remote Session.");
                             Assert.That(local.OriginRegistry!.Value, Is.EqualTo(target.OriginRegistry));
-#if XREGISTRY_CLOUD436_REGISTRATION
                             Assert.That(local.Versions, Is.Null, "A Proxy does not expose local Versions.");
                             Assert.That(local.Xid!.Value, Is.EqualTo("/groups/federated/resources/federated-resource"));
-#else
-                            Assert.That(local.Xid!.Value,
-                                Is.EqualTo("/groups/federated/resources/federated-resource/versions/1"));
-#endif
                         });
                     }, ct).ConfigureAwait(false);
                 }).ConfigureAwait(false)).ConfigureAwait(false);
@@ -1088,46 +1063,30 @@ namespace Opc.Ua.WotCon.Tests
                 : base(telemetry)
             {
                 m_factory = new FederationProxyFactory(options);
-#if XREGISTRY_CLOUD436_REGISTRATION
                 m_ownerFactory = new NativeOwnerFactory(options, Path.Combine(directory, "native-registry"));
                 AddNodeManager(m_ownerFactory);
-#else
-                AddNodeManager(m_factory);
-#endif
             }
 
             public NodeId ProxyNodeId(NamespaceTable namespaces)
             {
-#if XREGISTRY_CLOUD436_REGISTRATION
                 NodeId native = m_ownerFactory.Owner!.FindProxy().NodeId;
                 return ExpandedNodeId.ToNodeId(
                     NodeId.ToExpandedNodeId(native, CurrentInstance.NamespaceUris), namespaces);
-#else
-                return new NodeId(XRegistryWellKnown.FederationProxyObject,
-                    (ushort)namespaces.GetIndex(kFederationProxyNamespace));
-#endif
             }
 
             public ResourceState FindProxy(NodeId nodeId)
             {
-#if XREGISTRY_CLOUD436_REGISTRATION
                 ResourceState proxy = m_ownerFactory.Owner!.FindProxy();
                 Assert.That(proxy.NodeId, Is.EqualTo(nodeId));
                 return proxy;
-#else
-                return (ResourceState)m_factory.Manager!.Find(nodeId)!;
-#endif
             }
 
             public ValueTask RelocateAsync(string endpoint, IXRegistryFederationProvider provider, CancellationToken ct)
             {
-#if XREGISTRY_CLOUD436_REGISTRATION
                 m_ownerFactory.Owner!.AllowRelocation(endpoint);
-#endif
                 return m_factory.Manager!.UpdateEndpointAsync(endpoint, provider, ct);
             }
 
-#if XREGISTRY_CLOUD436_REGISTRATION
             public async ValueTask MountProxyAsync(CancellationToken ct)
             {
                 WotNativeFederationFixtureOwner owner = m_ownerFactory.Owner ??
@@ -1167,14 +1126,6 @@ namespace Opc.Ua.WotCon.Tests
             }
 
             private readonly NativeOwnerFactory m_ownerFactory;
-#else
-            public ValueTask MountProxyAsync(CancellationToken ct)
-            {
-                ct.ThrowIfCancellationRequested();
-                _ = m_factory.Manager ?? throw new InvalidOperationException("The legacy proxy did not mount.");
-                return default;
-            }
-#endif
 
             private readonly FederationProxyFactory m_factory;
         }

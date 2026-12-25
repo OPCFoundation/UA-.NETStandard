@@ -138,11 +138,11 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         }
 
         /// <summary>
-        /// Verifies URI target vectors in both grammars; only the published mode retains extra query parameters.
+        /// Verifies that both processing profiles use the current OPC UA form URI grammar.
         /// </summary>
         [TestCase(WotBindingProcessingMode.Current)]
         [TestCase(WotBindingProcessingMode.PublishedOneZero)]
-        public void UriTargetVectorsMatchSelectedOpcUaGrammar(WotBindingProcessingMode mode)
+        public void UriTargetVectorsUseCurrentOpcUaGrammar(WotBindingProcessingMode mode)
         {
             foreach (JsonElement test in WotSpecVectors.Cases("uriTargets"))
             {
@@ -162,8 +162,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                         ops: ["readproperty"]),
                     new WotBindingPlanContext(baseUri: test.GetProperty("base").GetString(), processingMode: mode));
 
-                if (mode == WotBindingProcessingMode.Current &&
-                    test.GetProperty("id").GetString() == "id-is-one-query-component")
+                if (test.GetProperty("id").GetString() == "id-is-one-query-component")
                 {
                     Assert.That(result.IsSupported, Is.False);
                     Assert.That(result.Diagnostics.Single().Code, Is.EqualTo(WotBindingDiagnosticCode.InvalidFieldValue));

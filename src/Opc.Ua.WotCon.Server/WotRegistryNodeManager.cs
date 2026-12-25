@@ -215,14 +215,7 @@ namespace Opc.Ua.WotCon.Server
                     cancellationToken).ConfigureAwait(false);
             }
 
-            if (m_registryNode is not null && Registry is WotRegistryService hostedRegistry)
-            {
-                await hostedRegistry.InitializeForProjectionAsync(cancellationToken).ConfigureAwait(false);
-            }
-            else
-            {
-                await Registry.InitializeAsync(cancellationToken).ConfigureAwait(false);
-            }
+            await Registry.InitializeAsync(cancellationToken).ConfigureAwait(false);
             Registry.Changed += OnRegistryChanged;
             Coordinator.Event += OnCoordinatorEvent;
             Coordinator.RefreshStateChanged += OnRefreshStateChanged;

@@ -5,8 +5,6 @@
 param(
     [Parameter(Mandatory)][string]$Destination,
     [Parameter(Mandatory)][string]$Metaverse,
-    [Parameter(Mandatory)][string]$ReciprocalMetaverse,
-    [Parameter(Mandatory)][string]$CloudHandoff,
     [ValidateSet('net48', 'net10.0', 'net11.0')][string[]]$Framework = @('net10.0')
 )
 
@@ -25,7 +23,6 @@ if (Test-Path -LiteralPath $destinationPath) {
 
 $lock = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'provenance.json') -Raw | ConvertFrom-Json -AsHashtable
 $inputs = Join-Path $destinationPath 'inputs'
-$metaverseInputs = Join-Path $inputs 'metaverse'
 
 function Assert-Hash([string]$Path, [string]$Expected) {
     $actual = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
@@ -34,32 +31,20 @@ function Assert-Hash([string]$Path, [string]$Expected) {
     }
 }
 
-$files = foreach ($group in @(
-        @{ Root = $Metaverse; Folder = 'metaverse'; Files = $lock.metaverseFiles },
-        @{ Root = $ReciprocalMetaverse; Folder = 'reciprocal'; Files = $lock.reciprocalFiles },
-        @{ Root = $CloudHandoff; Folder = 'target'; Files = $lock.independentCloudTargetFiles },
-        @{ Root = $CloudHandoff; Folder = 'target'; Files = $lock.cloudProbeFiles }
-    )) {
-    foreach ($path in $group.Files.Keys) {
-        $source = Join-Path $group.Root $path
-        Assert-Hash $source $group.Files[$path]
-        @{
-            Source = $source
-            Destination = Join-Path $inputs $group.Folder $path
-            Hash = $group.Files[$path]
-        }
-    }
-}
-foreach ($file in $files) {
-    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $file.Destination))
-    Copy-Item -LiteralPath $file.Source -Destination $file.Destination
-    Assert-Hash $file.Destination $file.Hash
+Assert-Hash (Join-Path $repo 'src\Opc.Ua.OpenUsd\Model\Opc.Ua.OpenUsd.NodeSet2.xml') `
+    $lock.metaverseFiles['model/Opc.Ua.OpenUsd.NodeSet2.xml']
+Assert-Hash (Join-Path $repo 'src\Opc.Ua.OpenUsd\Model\Opc.Ua.OpenUsd.Scene.NodeSet2.xml') `
+    $lock.metaverseFiles['model/Opc.Ua.OpenUsdScene.NodeSet2.xml']
+foreach ($path in $lock.metaverseFiles.Keys.Where({ $_ -like 'model/Opc.Ua.OpenUsd*' -or $_ -like 'source/*' })) {
+    $source = Join-Path $Metaverse $path
+    Assert-Hash $source $lock.metaverseFiles[$path]
+    $target = Join-Path $inputs 'metaverse' $path
+    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $target))
+    Copy-Item -LiteralPath $source -Destination $target
+    Assert-Hash $target $lock.metaverseFiles[$path]
 }
 
-$cloudTargets = Join-Path $inputs 'target\evidence\C01b.ModelOverride.targets'
-$cloudRoot = Join-Path $inputs 'target'
 $probe = Join-Path $PSScriptRoot 'Opc.Ua.OpenUsd.ModelHandoff.csproj'
-$targets = Join-Path $PSScriptRoot 'OpenUsdModelHandoff.targets'
 $originalInputDirectory = $env:OPCUA_OPENUSD_BW1_INPUT_DIRECTORY
 try {
     $env:OPCUA_OPENUSD_BW1_INPUT_DIRECTORY = $inputs
@@ -71,10 +56,6 @@ try {
             '--artifacts-path', (Join-Path $destinationPath "build\$tfm"),
             '--results-directory', $destinationPath, '--logger', "trx;LogFileName=$result",
             "-p:CustomTestTarget=$tfm",
-            "-p:CustomAfterMicrosoftCommonTargets=$targets",
-            "-p:OpenUsdModelInputs=$metaverseInputs",
-            "-p:C01bTargets=$cloudTargets",
-            "-p:XRegistryC01bRoot=$cloudRoot",
             '-p:UseSharedCompilation=false',
             '-p:NuGetAudit=true',
             '-p:NuGetAuditMode=all',
@@ -84,12 +65,12 @@ try {
         )
         & dotnet @dotnetArgs
         if ($LASTEXITCODE -ne 0) {
-            throw "OpenUSD staged model probe failed on $tfm (exit $LASTEXITCODE)."
+            throw "OpenUSD generated model probe failed on $tfm (exit $LASTEXITCODE)."
         }
         [xml]$trx = Get-Content -LiteralPath (Join-Path $destinationPath $result) -Raw
         $counters = $trx.TestRun.ResultSummary.Counters
         if ([int]$counters.passed -eq 0 -or [int]$counters.passed -ne [int]$counters.total) {
-            throw "OpenUSD staged model probe did not execute and pass every discovered test on $tfm."
+            throw "OpenUSD generated model probe did not execute and pass every discovered test on $tfm."
         }
     }
 }

@@ -382,16 +382,12 @@ namespace Opc.Ua.XRegistry.Tests
 
         private static ResourceState MetadataOwner(ResourceState version)
         {
-#if XREGISTRY_CLOUD436_REGISTRATION
             Assert.That(version.MetaLabels, Is.Null);
             Assert.That(version.MetaEpoch, Is.Null);
             Assert.That(version.Parent, Is.TypeOf<ResourceVersionsState>());
             var versions = (ResourceVersionsState)version.Parent!;
             Assert.That(versions.Parent, Is.TypeOf<ResourceState>());
             return (ResourceState)versions.Parent!;
-#else
-            return version;
-#endif
         }
 
         private static ValueTask<RemoveAttributeMethodStateResult> RemoveAsync(

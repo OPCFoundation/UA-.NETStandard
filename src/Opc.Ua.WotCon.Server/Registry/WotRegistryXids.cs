@@ -9,15 +9,6 @@ namespace Opc.Ua.WotCon.Server.Registry
     internal static class WotRegistryXids
     {
         /// <summary>
-        /// Gets whether new allocations use the qualified staged model.
-        /// </summary>
-#if XREGISTRY_CLOUD436_REGISTRATION
-        internal const bool QualifyNewAllocations = true;
-#else
-        internal const bool QualifyNewAllocations = false;
-#endif
-
-        /// <summary>
         /// Gets the declared Group collection key for the document kind.
         /// </summary>
         internal static string GroupCollection(WoTDocumentKindEnum kind)
@@ -36,39 +27,19 @@ namespace Opc.Ua.WotCon.Server.Registry
         }
 
         /// <summary>
-        /// Gets the Group Xid in its admitted identity format.
+        /// Gets the Group Xid using the declared collection name.
         /// </summary>
-        internal static string Group(string groupId, WoTDocumentKindEnum kind, bool qualified)
+        internal static string Group(string groupId, WoTDocumentKindEnum kind)
         {
-            return qualified ? $"/{GroupCollection(kind)}/{groupId}" : $"/groups/{groupId}";
+            return $"/{GroupCollection(kind)}/{groupId}";
         }
 
         /// <summary>
-        /// Gets the logical Resource Xid in its admitted identity format.
+        /// Gets the logical Resource Xid using the declared collection names.
         /// </summary>
-        internal static string Resource(string groupId, string resourceId, WoTDocumentKindEnum kind, bool qualified)
+        internal static string Resource(string groupId, string resourceId, WoTDocumentKindEnum kind)
         {
-            return qualified
-                ? $"{Group(groupId, kind, qualified)}/{ResourceCollection(kind)}/{resourceId}"
-                : $"/groups/{groupId}/resources/{resourceId}";
-        }
-
-        /// <summary>
-        /// Refuses to project legacy identities as native collection members without a migration.
-        /// </summary>
-        internal static void EnsureProjectionCompatible(WotRegistrySnapshot snapshot)
-        {
-#if XREGISTRY_CLOUD436_REGISTRATION
-            foreach (WotResourceGroup group in snapshot.Groups.Values)
-            {
-                if (!group.UsesCollectionQualifiedXid)
-                {
-                    throw ServiceResultException.Create(
-                        StatusCodes.BadConfigurationError,
-                        "WoT Group '{0}' has a legacy Xid and requires an explicit identity migration.", group.Xid);
-                }
-            }
-#endif
+            return $"{Group(groupId, kind)}/{ResourceCollection(kind)}/{resourceId}";
         }
     }
 }

@@ -209,51 +209,18 @@ namespace Opc.Ua.XRegistry.Client
 
             NodeId registry = ResolveFederationNode(session, registryNodeId);
             NodeId resource = ResolveFederationNode(session, target.ResourceNodeId);
-#if XREGISTRY_CLOUD436_REGISTRATION
             ushort registryNamespace = RequireFederationNamespace(session, XRegistryWellKnown.XRegistryNamespaceUri);
             await RequireObjectTypeAsync(
                 session, typeCache, registry, ObjectTypeIds.RegistryType, cancellationToken, concrete: true)
                 .ConfigureAwait(false);
             await RequireObjectTypeAsync(session, typeCache, resource, ObjectTypeIds.ResourceType, cancellationToken,
                 new QualifiedName(target.ResourceId, registryNamespace), concrete: true).ConfigureAwait(false);
-#else
-            await RequireObjectTypeAsync(session, typeCache, registry, ObjectTypeIds.RegistryType, cancellationToken)
-                .ConfigureAwait(false);
-            await RequireObjectTypeAsync(session, typeCache, resource, ObjectTypeIds.ResourceType, cancellationToken)
-                .ConfigureAwait(false);
-#endif
             await RequireObjectTypeAsync(session, typeCache, resource, Ua.ObjectTypeIds.FileType, cancellationToken)
                 .ConfigureAwait(false);
 
-#if XREGISTRY_CLOUD436_REGISTRATION
             await VerifyFederationCollectionsAsync(
                 session, typeCache, registry, resource, target, registryNamespace, cancellationToken)
                 .ConfigureAwait(false);
-#else
-            ushort domainNamespace = RequireFederationNamespace(session, RegistryNamespaceUri);
-            NodeId group = await RequireFederationChildAsync(
-                session, registry, ReferenceTypeIds.HierarchicalReferences,
-                new QualifiedName(target.GroupId, domainNamespace), NodeClass.Object, cancellationToken)
-                .ConfigureAwait(false);
-            await RequireObjectTypeAsync(session, typeCache, group, ObjectTypeIds.GroupType, cancellationToken)
-                .ConfigureAwait(false);
-            string groupXid = await ReadFederationStringAsync(session, group, BrowseNames.Xid, cancellationToken)
-                .ConfigureAwait(false);
-            string resourceXid = await ReadFederationStringAsync(session, resource, BrowseNames.Xid, cancellationToken)
-                .ConfigureAwait(false);
-            NodeId ownedResource = await RequireFederationChildAsync(
-                session, group, ReferenceTypeIds.HierarchicalReferences,
-                new QualifiedName(target.ResourceId, domainNamespace), NodeClass.Object, cancellationToken)
-                .ConfigureAwait(false);
-            if (ownedResource != resource ||
-                !string.Equals(groupXid, target.GroupXid, StringComparison.Ordinal) ||
-                !string.Equals(resourceXid, target.ResourceXid, StringComparison.Ordinal))
-            {
-                throw new ServiceResultException(
-                    StatusCodes.BadSecurityChecksFailed,
-                    "The Resource's ownership or logical Xid differs from the binding.");
-            }
-#endif
 
             NodeId versions = await RequireFederationChildAsync(
                 session, resource, ReferenceTypeIds.HasComponent,
@@ -294,7 +261,6 @@ namespace Opc.Ua.XRegistry.Client
             return proxy;
         }
 
-#if XREGISTRY_CLOUD436_REGISTRATION
         private static async ValueTask VerifyFederationCollectionsAsync(
             ISessionClient session,
             NodeCache typeCache,
@@ -404,7 +370,6 @@ namespace Opc.Ua.XRegistry.Client
             }
             return ResolveFederationNode(session, reference.NodeId);
         }
-#endif
 
         private static async ValueTask RequireObjectTypeAsync(
             ISessionClient session,

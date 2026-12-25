@@ -586,7 +586,7 @@ namespace Opc.Ua.OpenUsd.Client
                 throw;
             }
             byte[] content = buffer.ToArray();
-            _ = VerifyDeliveredAsset(asset.Identifier, content, asset.Digest, asset.Algorithm, requireDigests: true);
+            VerifyDeliveredAsset(asset.Identifier, content, asset.Digest, asset.Algorithm);
             return content;
         }
 

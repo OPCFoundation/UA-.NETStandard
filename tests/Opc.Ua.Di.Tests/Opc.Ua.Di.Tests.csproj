@@ -7,7 +7,6 @@
     <RootNamespace>Opc.Ua.Di.Tests</RootNamespace>
     <GenerateProgramFile>false</GenerateProgramFile>
     <NoWarn>$(NoWarn);CS1591;CA2007;CA2000;CA1014</NoWarn>
-    <DefineConstants>$(DefineConstants);OPENUSD_SCENE_RC2</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="BenchmarkDotNet" />

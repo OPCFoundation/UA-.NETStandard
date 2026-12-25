@@ -387,11 +387,7 @@ namespace Opc.Ua.OpenUsd.Tests
         private static NodeId RelationshipTargetType(MaterializedScene ms)
         {
             return ExpandedNodeId.ToNodeId(
-#if OPENUSD_SCENE_RC2
                 Opc.Ua.OpenUsd.Scene.ReferenceTypeIds.HasUsdRelationshipTarget, ms.Context.NamespaceUris);
-#else
-                Opc.Ua.OpenUsd.Scene.ReferenceTypeIds.UsdRelationshipTarget, ms.Context.NamespaceUris);
-#endif
         }
 
         private static bool HasReference(

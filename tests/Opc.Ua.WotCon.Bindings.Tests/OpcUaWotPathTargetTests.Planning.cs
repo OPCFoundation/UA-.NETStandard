@@ -146,7 +146,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         /// </summary>
         [TestCase("opc.tcp://server.example:4840/UA/Plant?id=i=2258", "",
             "opc.tcp://server.example:4840/UA/Plant")]
-        [TestCase("opc.tcp://server.example:4840/i=2258", "?tenant=west",
+        [TestCase("opc.tcp://server.example:4840/i=2258", "",
             "opc.tcp://server.example:4840")]
         [TestCase("opc.tcp://server.example:4840/UA/Plant?id=ns=1;s=Value", "",
             "opc.tcp://server.example:4840/UA/Plant")]

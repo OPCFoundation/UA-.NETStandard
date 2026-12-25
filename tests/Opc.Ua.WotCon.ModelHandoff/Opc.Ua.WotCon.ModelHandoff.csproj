@@ -11,32 +11,9 @@
     <PackageReference Include="NUnit" />
     <PackageReference Include="NUnit3TestAdapter" />
     <ProjectReference Include="..\..\src\Opc.Ua.WotCon\Opc.Ua.WotCon.csproj" />
-    <Content Include="$(WotConModelSource)\Opc.Ua.WoTCon.NodeSet2.xml;$(WotConModelSource)\Opc.Ua.WoTCon.NodeIds.csv"
-             Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest"
-             Condition="'$(WotConModelSource)' != ''" />
+    <Content Include="..\..\src\Opc.Ua.WotCon\Design\Opc.Ua.WotCon.NodeSet2.xml"
+             Link="Opc.Ua.WoTCon.NodeSet2.xml" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\..\src\Opc.Ua.WotCon\Design\Opc.Ua.WotCon.NodeSet2.csv"
-             Link="published-identifiers.csv" CopyToOutputDirectory="PreserveNewest" />
+             Link="Opc.Ua.WoTCon.NodeIds.csv" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
-  <ItemGroup Condition="'$(WotConC3ResolverSource)' == ''">
-    <Compile Remove="WotRegistryCollectionBrowseTests.cs" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(WotConC3ResolverSource)' != ''">
-    <PackageReference Include="Moq" />
-    <ProjectReference Include="..\..\src\Opc.Ua.Client\Opc.Ua.Client.csproj" />
-    <Compile Include="$(WotConC3ResolverSource)" Link="Client\WotConBrowsePathResolver.cs" />
-  </ItemGroup>
-  <Target Name="RequireStagedWotConModel" BeforeTargets="PrepareForBuild">
-    <Error Condition="'$(WotConModelSource)' == '' or '$(WotConCloudEvidence)' == '' or
-                      '$(XRegistryC01bRoot)' == '' or '$(ArtifactsPath)' == '' or
-                      '$(CustomAfterMicrosoftCommonTargets)' != '$(MSBuildProjectDirectory)\WotCon.ModelOverride.targets'"
-           Text="Use the isolated model handoff command in README.md." />
-  </Target>
-  <Target Name="VerifyStagedWotConResolver" BeforeTargets="PrepareForBuild"
-          Condition="'$(WotConC3ResolverSource)' != ''">
-    <GetFileHash Files="$(WotConC3ResolverSource)" Algorithm="SHA256">
-      <Output TaskParameter="Hash" PropertyName="_WotConC3ResolverHash" />
-    </GetFileHash>
-    <Error Condition="'$(_WotConC3ResolverHash)' != '3AE35C4FA5A6AA9DD603418AE09FF78B52DFE97C233E20B30A6EE50DB46A76CD'"
-           Text="Use the exact recovered qualified WoT Connectivity browse resolver." />
-  </Target>
 </Project>

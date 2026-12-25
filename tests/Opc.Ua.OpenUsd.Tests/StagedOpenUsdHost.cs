@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#if OPENUSD_SCENE_RC2
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -476,4 +475,3 @@ namespace Opc.Ua.OpenUsd.Tests
     /// </summary>
     internal sealed record HostedStage(string? Root, ArrayOf<ServedAsset> Assets, bool HasAssets = true);
 }
-#endif

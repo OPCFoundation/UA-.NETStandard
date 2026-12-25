@@ -1,11 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#if OPENUSD_STAGED_REGISTRY
 extern alias OpenUsdBinding;
 
 using BindingModel = OpenUsdBinding::Opc.Ua.OpenUsd;
-#endif
 
 namespace Opc.Ua.OpenUsd.Client
 {
@@ -18,7 +16,6 @@ namespace Opc.Ua.OpenUsd.Client
     /// </summary>
     internal static class OpenUsdModel
     {
-#if OPENUSD_STAGED_REGISTRY
         public const string NamespaceUri = BindingModel.Namespaces.OpenUSD;
         public const uint RootTypeId = BindingModel.ObjectTypes.OpenUsdRootType;
         public const uint RepresentationTypeId = BindingModel.ObjectTypes.OpenUsdRepresentationType;
@@ -29,18 +26,6 @@ namespace Opc.Ua.OpenUsd.Client
         public const uint CommandBindingTypeId = BindingModel.ObjectTypes.OpenUsdCommandBindingType;
         public const uint ComponentBindingTypeId = BindingModel.ObjectTypes.OpenUsdComponentBindingType;
         public const uint AssetTypeId = BindingModel.ObjectTypes.OpenUsdAssetType;
-#else
-        public const string NamespaceUri = "http://opcfoundation.org/UA/OpenUSD/";
-        public const uint RootTypeId = 1001;
-        public const uint RepresentationTypeId = 1003;
-        public const uint LiveBindingTypeId = 1004;       // abstract base
-        public const uint ValueChangeBindingTypeId = 1007;  // : OpenUsdLiveBindingType
-        public const uint AlarmBindingTypeId = 1008;
-        public const uint HistoryBindingTypeId = 1009;
-        public const uint CommandBindingTypeId = 1011;
-        public const uint ComponentBindingTypeId = 1005;
-        public const uint AssetTypeId = 1006;
-#endif
     }
 
     /// <summary>
@@ -54,14 +39,12 @@ namespace Opc.Ua.OpenUsd.Client
         Payload = 3,
         Texture = 4,
         Package = 5,
-#if OPENUSD_STAGED_REGISTRY
         MaterialX = (int)BindingModel.OpenUsdAssetKindEnum.MaterialX,
         Volume = (int)BindingModel.OpenUsdAssetKindEnum.Volume,
         SchemaPlugin = (int)BindingModel.OpenUsdAssetKindEnum.SchemaPlugin,
         GeneratedSchema = (int)BindingModel.OpenUsdAssetKindEnum.GeneratedSchema,
         Manifest = (int)BindingModel.OpenUsdAssetKindEnum.Manifest,
         Layer = (int)BindingModel.OpenUsdAssetKindEnum.Layer
-#endif
     }
 
     /// <summary>

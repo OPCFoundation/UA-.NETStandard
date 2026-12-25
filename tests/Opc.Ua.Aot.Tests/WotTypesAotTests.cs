@@ -46,7 +46,7 @@ namespace Opc.Ua.Aot.Tests
         }
 
         /// <summary>
-        /// Refuses to substitute an imported Model or an explicit legacy hint for a direct owner.
+        /// Refuses to substitute an imported Model for a direct owner.
         /// </summary>
         [Test]
         public async Task StandaloneTypeRejectsDependencyOnlyOwnershipAsync()
@@ -56,7 +56,7 @@ namespace Opc.Ua.Aot.Tests
             source.Models = [models[0]];
 
             WotConversionResult<WotDocument> result =
-                WotNodeSetConverter.FromNodeSetTypeModel(source, legacyOwner: models[1]);
+                WotNodeSetConverter.FromNodeSetTypeModel(source);
             using WotDocument? model = result.Value;
 
             await Assert.That(result.Success).IsFalse();
