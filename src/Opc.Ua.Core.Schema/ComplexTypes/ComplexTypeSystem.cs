@@ -498,6 +498,7 @@ namespace Opc.Ua
             NamespaceTable namespaces = m_complexTypeResolver.NamespaceUris;
             var pending = new HashSet<NodeId>();
             var required = new Dictionary<NodeId, bool>();
+            var discovered = new HashSet<NodeId>();
             foreach (ExpandedNodeId id in dataTypeIds)
             {
                 Include(GetLocalTypeId(id, namespaces), inline: true);
@@ -550,7 +551,7 @@ namespace Opc.Ua
                     // A subtype-capable field needs only its wire classification. If another field
                     // later requires that same type inline, include its definition at that frontier.
                     pending.Remove(id);
-                    NodeId baseType = await FindBaseTypeAsync(id, ct).ConfigureAwait(false);
+                    NodeId baseType = await FindBaseTypeAsync(id, ct, ChargeDiscovery).ConfigureAwait(false);
                     if (baseType == DataTypeIds.Enumeration)
                     {
                         required[id] = true;
@@ -619,12 +620,17 @@ namespace Opc.Ua
                     return;
                 }
                 required[id] = inline;
-                if (required.Count > maxTypesPerLoad)
+                ChargeDiscovery(id);
+                pending.Add(id);
+            }
+
+            void ChargeDiscovery(NodeId id)
+            {
+                if (discovered.Add(id) && discovered.Count > maxTypesPerLoad)
                 {
                     throw new ServiceResultException(
                         StatusCodes.BadEncodingLimitsExceeded, "Too many DataTypes in the dependency closure.");
                 }
-                pending.Add(id);
             }
         }
 
@@ -1256,7 +1262,8 @@ namespace Opc.Ua
             }
         }
 
-        private async Task<NodeId> FindBaseTypeAsync(NodeId id, CancellationToken ct)
+        private async Task<NodeId> FindBaseTypeAsync(
+            NodeId id, CancellationToken ct, Action<NodeId>? chargeDiscovery = null)
         {
             NodeId superType = id;
             int iterations = 0;
@@ -1281,6 +1288,11 @@ namespace Opc.Ua
                 if (TypeInfo.GetBuiltInType(superType) != BuiltInType.Null)
                 {
                     return superType;
+                }
+                if (chargeDiscovery != null && GetKnownFieldType(superType) == null)
+                {
+                    // Classifying a cold ancestor costs discovery work even when its fields are not needed.
+                    chargeDiscovery(superType);
                 }
             }
         }

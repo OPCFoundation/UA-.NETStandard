@@ -151,6 +151,23 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
+        /// Finishes binding items and publishing before reporting local errors during recovery.
+        /// </summary>
+        /// <param name="ct">Cancels service operations.</param>
+        internal async Task CreateForRecoveryAsync(CancellationToken ct)
+        {
+            try
+            {
+                await CreateCoreAsync(recovering: true, ct).ConfigureAwait(false);
+            }
+            catch (ComplexTypeDeliveryException ex) when (Created &&
+                ex.Response is CreateSubscriptionResponse or CreateMonitoredItemsResponse or SetPublishingModeResponse)
+            {
+                m_logger.SubscriptionServiceDeliveryFailed(ex, Id, ex.StatusCode);
+            }
+        }
+
+        /// <summary>
         /// Resets the state of the publish timer and associated message worker.
         /// </summary>
         private void ResetPublishTimerAndWorkerState()
@@ -2484,7 +2501,7 @@ namespace Opc.Ua.Client
                 LinkedListNode<IncomingMessage>? next = node.Next;
 
                 // can only pull off processed or expired or missing messages.
-                if (entry.Materializing || (!entry.Processed &&
+                if (entry.Materializing || entry.RepublishInProgress || (!entry.Processed &&
                     (entry.Delivery != null || !entry.Republished ||
                         (entry.RepublishStatus == StatusCodes.Good &&
                             m_timeProvider.GetElapsedTime(entry.MonotonicTimestamp)
@@ -2844,23 +2861,6 @@ namespace Opc.Ua.Client
             }
 
             return (false, revisedLifetimeInHours);
-        }
-
-        /// <summary>
-        /// Finishes binding items and publishing before reporting local errors during recovery.
-        /// </summary>
-        /// <param name="ct">Cancels service operations.</param>
-        internal async Task CreateForRecoveryAsync(CancellationToken ct)
-        {
-            try
-            {
-                await CreateCoreAsync(recovering: true, ct).ConfigureAwait(false);
-            }
-            catch (ComplexTypeDeliveryException ex) when (Created &&
-                ex.Response is CreateSubscriptionResponse or CreateMonitoredItemsResponse or SetPublishingModeResponse)
-            {
-                m_logger.SubscriptionServiceDeliveryFailed(ex, Id, ex.StatusCode);
-            }
         }
 
         /// <summary>
@@ -3610,6 +3610,7 @@ namespace Opc.Ua.Client
                                 // only call republish if the sequence number is available
                                 if (m_availableSequenceNumbers.Contains(i => i == ii.Value.SequenceNumber))
                                 {
+                                    ii.Value.RepublishInProgress = true;
                                     (messagesToRepublish ??= []).Add(ii.Value);
                                 }
                                 else
@@ -3844,38 +3845,47 @@ namespace Opc.Ua.Client
                 }
 
                 // do any re-publishes.
-                if (messagesToRepublish != null && session != null && subscriptionId != 0)
+                if (messagesToRepublish != null)
                 {
                     int count = messagesToRepublish.Count;
-                    var tasks = new Task<(bool, ServiceResult)>[count];
-                    for (int ii = 0; ii < count; ii++)
-                    {
-                        tasks[ii] = session.RepublishAsync(
-                            subscriptionId,
-                            messagesToRepublish[ii].SequenceNumber,
-                            ct);
-                    }
-
-                    (bool, ServiceResult)[] results = await Task.WhenAll(tasks).ConfigureAwait(false);
-
+                    (bool, ServiceResult)[]? results = null;
                     bool expired = false;
-                    lock (m_cache)
+                    try
                     {
-                        for (int ii = 0; ii < count; ii++)
+                        if (session != null && subscriptionId != 0)
                         {
-                            (bool success, ServiceResult serviceResult) = results[ii];
-                            IncomingMessage missing = messagesToRepublish[ii];
-                            missing.Republished = success;
-                            missing.RepublishStatus = serviceResult.StatusCode;
-                            if (!success && orderedGap && missing.Message == null &&
-                                ++missing.RepublishFailures >=
-                                    Subscriptions.MessageProcessor.kMaxConsecutiveRepublishFailures)
+                            var tasks = new Task<(bool, ServiceResult)>[count];
+                            for (int ii = 0; ii < count; ii++)
                             {
-                                // A server can continue advertising a message it never returns. Let the
-                                // next ordered pass retire this placeholder and release its successors.
-                                missing.Republished = true;
-                                missing.RepublishStatus = StatusCodes.BadMessageNotAvailable;
-                                expired = true;
+                                tasks[ii] = session.RepublishAsync(
+                                    subscriptionId,
+                                    messagesToRepublish[ii].SequenceNumber,
+                                    ct);
+                            }
+                            results = await Task.WhenAll(tasks).ConfigureAwait(false);
+                        }
+                    }
+                    finally
+                    {
+                        lock (m_cache)
+                        {
+                            for (int ii = 0; ii < count; ii++)
+                            {
+                                IncomingMessage missing = messagesToRepublish[ii];
+                                missing.RepublishInProgress = false;
+                                (bool success, ServiceResult result) = results == null
+                                    ? (false, ServiceResult.Bad) : results[ii];
+                                missing.Republished = success;
+                                missing.RepublishStatus = result.StatusCode;
+                                if (!success && orderedGap && missing.Message == null &&
+                                    ++missing.RepublishFailures >=
+                                        Subscriptions.MessageProcessor.kMaxConsecutiveRepublishFailures)
+                                {
+                                    // A server can keep advertising a message it never returns.
+                                    missing.Republished = true;
+                                    missing.RepublishStatus = StatusCodes.BadMessageNotAvailable;
+                                    expired = true;
+                                }
                             }
                         }
                     }
@@ -4939,6 +4949,7 @@ namespace Opc.Ua.Client
             public NotificationMessage? Message;
             public bool Processed;
             public bool Republished;
+            public bool RepublishInProgress;
             public int RepublishFailures;
 
             /// <summary>Whether the message arrived via Republish, not merely a requested retry.</summary>

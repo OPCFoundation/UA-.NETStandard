@@ -17,7 +17,7 @@ namespace Opc.Ua.Client
         /// </summary>
         /// <typeparam name="T">The result of handle acquisition.</typeparam>
         internal ValueTask<T> CallCustomHandleOwnerAsync<T>(
-            Session expected, Func<ISessionClient, Func<bool>?, ValueTask<T>> operation, CancellationToken ct)
+            Session expected, Func<CallOwner, ValueTask<T>> operation, CancellationToken ct)
         {
             return CallServiceCoreAsync((expected, operation), static (session, args, _) =>
             {
@@ -25,7 +25,7 @@ namespace Opc.Ua.Client
                 {
                     throw new ServiceResultException(StatusCodes.BadInvalidState);
                 }
-                return args.operation(session, session.CaptureDispatchValidation());
+                return args.operation(new CallOwner(session, session.CaptureDispatchValidation()));
             }, ct);
         }
 

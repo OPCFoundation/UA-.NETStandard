@@ -9,6 +9,42 @@ using System.Threading.Tasks;
 namespace Opc.Ua
 {
     /// <summary>
+    /// Pairs a method's issuing client with the validity check needed when it cannot supply a binding.
+    /// </summary>
+    internal readonly struct CallOwner
+    {
+        /// <summary>
+        /// Captures the client and optional dispatch guard together.
+        /// </summary>
+        internal CallOwner(ISessionClient client, Func<bool>? isCurrent = null)
+        {
+            Client = client ?? throw new ArgumentNullException(nameof(client));
+            IsCurrent = isCurrent;
+        }
+
+        /// <summary>
+        /// Gets the client selected for this operation.
+        /// </summary>
+        internal ISessionClient Client { get; }
+
+        /// <summary>
+        /// Gets the guard to propagate to generated proxies on this client.
+        /// </summary>
+        internal Func<bool>? IsCurrent { get; }
+
+        /// <summary>
+        /// Rejects a dispatch after the issuing session has changed.
+        /// </summary>
+        internal void Validate()
+        {
+            if (IsCurrent != null && !IsCurrent())
+            {
+                throw new ServiceResultException(StatusCodes.BadInvalidState, "The session owning the call changed.");
+            }
+        }
+    }
+
+    /// <summary>
     /// Shares received method outcomes across application decoding and CLR projection failures.
     /// </summary>
     internal interface IReceivedCallFailure
@@ -278,8 +314,8 @@ namespace Opc.Ua
             CancellationToken ct,
             params ArrayOf<Variant> args)
         {
-            return CallWithFallbackAsync(session, (methodId, methodNamespaceUri, methodBrowseName), args,
-                handleOwner: false, ValidateOwner, ct);
+            return CallWithFallbackAsync(new CallOwner(session, ValidateOwner),
+                (methodId, methodNamespaceUri, methodBrowseName), args, handleOwner: false, ct);
         }
 
         /// <summary>
@@ -310,13 +346,10 @@ namespace Opc.Ua
         /// itself so that it can release an issued handle even if the diagnostic count is wrong.
         /// </summary>
         internal async ValueTask<CallResponse> CallWithFallbackAsync(
-            ISessionClient session, (NodeId Id, string NamespaceUri, string BrowseName) method,
-            ArrayOf<Variant> args, bool handleOwner, Func<bool>? isCurrent, CancellationToken ct)
+            CallOwner owner, (NodeId Id, string NamespaceUri, string BrowseName) method,
+            ArrayOf<Variant> args, bool handleOwner, CancellationToken ct)
         {
-            if (session == null)
-            {
-                throw new ArgumentNullException(nameof(session));
-            }
+            ISessionClient session = owner.Client;
             // Reuse a previously resolved instance MethodId if we already
             // had to fall back for this method against a non-conformant
             // server; otherwise start with the type-declaration MethodId.
@@ -328,7 +361,7 @@ namespace Opc.Ua
                 callMethodId = method.Id;
             }
 
-            CheckOwner();
+            owner.Validate();
             CallResponse response = await CallOnceAsync(session, callMethodId, args, handleOwner, ct)
                 .ConfigureAwait(false);
 
@@ -339,7 +372,7 @@ namespace Opc.Ua
             if (usedTypeMethodId &&
                 response.Results[0].StatusCode == StatusCodes.BadMethodInvalid)
             {
-                CheckOwner();
+                owner.Validate();
                 NodeId instanceMethodId = await ResolveChildNodeIdAsync(
                     session,
                     method.NamespaceUri,
@@ -348,7 +381,7 @@ namespace Opc.Ua
 
                 if (!instanceMethodId.IsNull && !instanceMethodId.Equals(method.Id))
                 {
-                    CheckOwner();
+                    owner.Validate();
                     if (useCache)
                     {
                         m_instanceMethodIdCache[method.Id] = instanceMethodId;
@@ -360,15 +393,6 @@ namespace Opc.Ua
 
             ThrowOrGetOutputArguments(response);
             return response;
-
-            void CheckOwner()
-            {
-                if (isCurrent != null && !isCurrent())
-                {
-                    throw new ServiceResultException(StatusCodes.BadInvalidState,
-                        "The session owning the method call changed.");
-                }
-            }
         }
 
         /// <summary>

@@ -707,6 +707,20 @@ namespace Opc.Ua.Client.Subscriptions
         }
 
         /// <summary>
+        /// Lets the partition readers recover captures invalidated by a new authenticated binding.
+        /// </summary>
+        internal void RecoverRetiredNotifications()
+        {
+            foreach (IManagedSubscription subscription in Created)
+            {
+                if (subscription is MessageProcessor processor)
+                {
+                    processor.RecoverAfterReactivation();
+                }
+            }
+        }
+
+        /// <summary>
         /// Retires the acknowledgement state a removed subscription owned.
         /// </summary>
         private void RetireOwner(IMessageProcessor owner, uint subscriptionId)
@@ -1932,20 +1946,6 @@ namespace Opc.Ua.Client.Subscriptions
                 m_publishRecoveryReported = false;
             }
             RecoverRetiredNotifications();
-        }
-
-        /// <summary>
-        /// Lets the partition readers recover captures invalidated by a new authenticated binding.
-        /// </summary>
-        internal void RecoverRetiredNotifications()
-        {
-            foreach (IManagedSubscription subscription in Created)
-            {
-                if (subscription is MessageProcessor processor)
-                {
-                    processor.RecoverAfterReactivation();
-                }
-            }
         }
 
         /// <summary>

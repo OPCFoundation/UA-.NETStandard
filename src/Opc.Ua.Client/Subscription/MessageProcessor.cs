@@ -213,6 +213,24 @@ namespace Opc.Ua.Client.Subscriptions
         internal long NotAdmittedMessageCount => Interlocked.Read(ref m_notAdmittedCount);
 
         /// <summary>
+        /// Schedules recovery on the partition reader even when the session resumes without transfer.
+        /// An existing transfer marker already carries the server's authoritative availability list.
+        /// </summary>
+        internal void RecoverAfterReactivation()
+        {
+            if (m_delivery == null)
+            {
+                return;
+            }
+            var recovery = new TransferRecovery(null, MessageGeneration);
+            if (Interlocked.CompareExchange(ref m_transfer, recovery, null) == null &&
+                !m_messages.TryWrite(IncomingMessage.TransferMarker()))
+            {
+                Interlocked.CompareExchange(ref m_transfer, null, recovery);
+            }
+        }
+
+        /// <summary>
         /// A message is left on the server: it is neither queued nor acknowledged.
         /// The gap it leaves is recovered with Republish once the queue has room.
         /// </summary>
@@ -1849,24 +1867,6 @@ namespace Opc.Ua.Client.Subscriptions
                 new TransferRecovery(availableSequenceNumbers, MessageGeneration), ct).ConfigureAwait(false);
         }
 
-        /// <summary>
-        /// Schedules recovery on the partition reader even when the session resumes without transfer.
-        /// An existing transfer marker already carries the server's authoritative availability list.
-        /// </summary>
-        internal void RecoverAfterReactivation()
-        {
-            if (m_delivery == null)
-            {
-                return;
-            }
-            var recovery = new TransferRecovery(null, MessageGeneration);
-            if (Interlocked.CompareExchange(ref m_transfer, recovery, null) == null &&
-                !m_messages.TryWrite(IncomingMessage.TransferMarker()))
-            {
-                Interlocked.CompareExchange(ref m_transfer, null, recovery);
-            }
-        }
-
         private async ValueTask RecoverTransferredMessagesCoreAsync(TransferRecovery transfer, CancellationToken ct)
         {
             (IReadOnlyList<uint>? availableSequenceNumbers, long generation, int attempt) = transfer;
@@ -1954,14 +1954,14 @@ namespace Opc.Ua.Client.Subscriptions
                 int advertisedIndex = 0;
                 foreach (uint sequenceNumber in ordered)
                 {
-                    if (Volatile.Read(ref m_transfer) != null)
-                    {
-                        break;
-                    }
                     while (advertisedIndex < advertised.Length &&
                         IsNewerSequenceNumber(sequenceNumber, advertised[advertisedIndex]))
                     {
                         advertisedIndex++;
+                    }
+                    if (RecoveryInterrupted())
+                    {
+                        break;
                     }
                     if (LastDataSequenceNumberProcessed != 0 &&
                         !IsNewerSequenceNumber(
@@ -2027,7 +2027,7 @@ namespace Opc.Ua.Client.Subscriptions
                     }
                     if (m_retiredSequence == sequenceNumber)
                     {
-                        if (Volatile.Read(ref m_transfer) != null || m_lastRepublishFailure == RepublishFailure.None)
+                        if (RecoveryInterrupted() || m_lastRepublishFailure == RepublishFailure.None)
                         {
                             // The republished capture itself retired. Wait for the next activation.
                             break;
@@ -2052,6 +2052,24 @@ namespace Opc.Ua.Client.Subscriptions
                 }
                 await DrainPendingMessagesAsync(
                     ct, advanced: LastDataSequenceNumberProcessed != previousDataSequenceNumber).ConfigureAwait(false);
+
+                bool RecoveryInterrupted()
+                {
+                    TransferRecovery? next = Volatile.Read(ref m_transfer);
+                    if (next == null)
+                    {
+                        return false;
+                    }
+                    // A readiness signal has no authoritative list of its own. Preserve the remaining
+                    // server entries, but never replay already delivered predecessors on the next pass.
+                    if (next.Available == null && advertisedIndex < advertised.Length)
+                    {
+                        m_retryTransfer = new TransferRecovery(
+                            advertised.AsSpan(advertisedIndex).ToArray(), generation,
+                            advertisedIndex == 0 ? attempt : 0);
+                    }
+                    return true;
+                }
             }
             catch (DeliveryRetiredException)
             {

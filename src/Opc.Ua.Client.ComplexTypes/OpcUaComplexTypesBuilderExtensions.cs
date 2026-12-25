@@ -84,10 +84,7 @@ namespace Microsoft.Extensions.DependencyInjection
             IOpcUaClientBuilder clientBuilder = builder.AddClient(options =>
             {
                 configure(options);
-                if (options.Session.LazyComplexTypes == null)
-                {
-                    options.Session = options.Session with { LoadComplexTypes = true };
-                }
+                ApplyLoadDefault(options);
             });
             return clientBuilder.AddComplexTypes();
         }
@@ -130,16 +127,16 @@ namespace Microsoft.Extensions.DependencyInjection
                 throw new ArgumentNullException(nameof(section));
             }
 
-            IOpcUaClientBuilder clientBuilder = builder.AddClient(
-                section,
-                options =>
-                {
-                    if (options.Session.LazyComplexTypes == null)
-                    {
-                        options.Session = options.Session with { LoadComplexTypes = true };
-                    }
-                });
+            IOpcUaClientBuilder clientBuilder = builder.AddClient(section, ApplyLoadDefault);
             return clientBuilder.AddComplexTypes();
+        }
+
+        private static void ApplyLoadDefault(OpcUaClientOptions options)
+        {
+            if (options.Session.LazyComplexTypes == null)
+            {
+                options.Session = options.Session with { LoadComplexTypes = true };
+            }
         }
 
         private sealed class BuilderAdapter : IOpcUaBuilder

@@ -70,11 +70,11 @@ namespace Opc.Ua.Client
                 throw new ArgumentException("Specify both Open and Close method identifiers or neither.",
                     nameof(closeId));
             }
-            return AcquireHandleAsync(file, closeId, (owner, isCurrent) =>
+            return AcquireHandleAsync(file, closeId, owner =>
             {
                 FileTypeClient proxy = file.Session is IActiveSessionSource
-                    ? new FileTypeClient(owner, file.ObjectId, file.Telemetry) : file;
-                return OpenOnOwnerAsync(owner, proxy, mode, openId, closeId, allowAdditionalOutputs, isCurrent, ct);
+                    ? new FileTypeClient(owner.Client, file.ObjectId, file.Telemetry) : file;
+                return OpenOnOwnerAsync(owner, proxy, mode, openId, closeId, allowAdditionalOutputs, ct);
             }, ct);
         }
 
@@ -296,11 +296,11 @@ namespace Opc.Ua.Client
         internal static ValueTask<uint> OpenWithMasksOwnedAsync(
             this TrustListTypeClient file, uint masks, CancellationToken ct)
         {
-            return AcquireHandleAsync(file, default, (owner, isCurrent) =>
+            return AcquireHandleAsync(file, default, owner =>
             {
-                var proxy = new TrustListTypeClient(owner, file.ObjectId, file.Telemetry)
+                var proxy = new TrustListTypeClient(owner.Client, file.ObjectId, file.Telemetry)
                 {
-                    ValidateOwner = isCurrent
+                    ValidateOwner = owner.IsCurrent
                 };
                 return proxy.OpenWithMasksAsync(masks, ct);
             }, ct);
@@ -319,35 +319,23 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
-        /// Attaches cleanup evidence without replacing the original failure.
-        /// </summary>
-        internal static void RecordCleanup(Exception error, ServiceResult result)
-        {
-            ((IReceivedCallFailure)error).RecordCleanup(result);
-        }
-
-        /// <summary>
         /// Attempts one Close on the original generation only, without masking the delivery exception.
         /// </summary>
         internal static async ValueTask CloseUndeliveredHandleAsync(
-            ISessionClient session, NodeId fileId, uint handle, Exception error,
-            NodeId closeId = default, Func<bool>? isCurrent = null)
+            CallOwner owner, NodeId fileId, uint handle, IReceivedCallFailure error, NodeId closeId = default)
         {
             try
             {
-                if (isCurrent != null && !isCurrent())
-                {
-                    RecordCleanup(error, new ServiceResult(StatusCodes.BadInvalidState));
-                    return;
-                }
-                ISessionClient client = (error as ComplexTypeDeliveryException)?.CleanupClient ?? session;
+                owner.Validate();
+                ISessionClient client = (error as ComplexTypeDeliveryException)?.CleanupClient ?? owner.Client;
                 var file = new FileTypeClient(client, fileId, client.MessageContext.Telemetry);
                 StatusCode status;
                 if (closeId.IsNull)
                 {
                     CallResponse response = await file.CallWithFallbackAsync(
-                        client, (MethodIds.FileType_Close, Namespaces.OpcUa, BrowseNames.Close),
-                        [Variant.From(handle)], handleOwner: false, isCurrent, CancellationToken.None)
+                        new CallOwner(client, owner.IsCurrent),
+                        (MethodIds.FileType_Close, Namespaces.OpcUa, BrowseNames.Close),
+                        [Variant.From(handle)], handleOwner: false, CancellationToken.None)
                         .ConfigureAwait(false);
                     status = response.Results[0].StatusCode;
                 }
@@ -357,11 +345,11 @@ namespace Opc.Ua.Client
                         closeId, [Variant.From(handle)], CancellationToken.None).ConfigureAwait(false);
                     status = result.StatusCode;
                 }
-                RecordCleanup(error, new ServiceResult(status));
+                error.RecordCleanup(new ServiceResult(status));
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                RecordCleanup(error, new ServiceResult(ex));
+                error.RecordCleanup(new ServiceResult(ex));
             }
         }
 
@@ -456,20 +444,21 @@ namespace Opc.Ua.Client
         }
 
         private static ValueTask<uint> AcquireHandleAsync(
-            FileTypeClient file, NodeId closeId, Func<ISessionClient, Func<bool>?, ValueTask<uint>> open,
+            FileTypeClient file, NodeId closeId, Func<CallOwner, ValueTask<uint>> open,
             CancellationToken ct)
         {
-            return SessionRequestContext.WithHandleOwnerAsync<uint>(file.Session, async (owner, isCurrent) =>
+            return SessionRequestContext.WithHandleOwnerAsync<uint>(file.Session, async owner =>
             {
                 try
                 {
-                    return await open(owner, isCurrent).ConfigureAwait(false);
+                    return await open(owner).ConfigureAwait(false);
                 }
-                catch (Exception ex) when (TryGetReceivedCall(ex, out CallMethodResult? result))
+                catch (Exception ex) when (ex is IReceivedCallFailure failure &&
+                    TryGetReceivedCall(ex, out CallMethodResult? result))
                 {
                     if (result.OutputArguments.Count > 0 && result.OutputArguments[0].TryGetValue(out uint handle))
                     {
-                        await CloseUndeliveredHandleAsync(owner, file.ObjectId, handle, ex, closeId, isCurrent)
+                        await CloseUndeliveredHandleAsync(owner, file.ObjectId, handle, failure, closeId)
                             .ConfigureAwait(false);
                     }
                     throw;
@@ -478,8 +467,8 @@ namespace Opc.Ua.Client
         }
 
         private static async ValueTask<uint> OpenOnOwnerAsync(
-            ISessionClient client, FileTypeClient file, byte mode, NodeId openId, NodeId closeId,
-            bool allowAdditionalOutputs, Func<bool>? isCurrent, CancellationToken ct)
+            CallOwner owner, FileTypeClient file, byte mode, NodeId openId, NodeId closeId,
+            bool allowAdditionalOutputs, CancellationToken ct)
         {
             ArrayOf<CallMethodRequest> requests = [new CallMethodRequest
             {
@@ -489,10 +478,10 @@ namespace Opc.Ua.Client
             }];
             CallResponse response = openId.IsNull
                 ? await file.CallWithFallbackAsync(
-                    client, (MethodIds.FileType_Open, Namespaces.OpcUa, BrowseNames.Open),
-                    requests[0].InputArguments, handleOwner: true, isCurrent, ct)
+                    owner, (MethodIds.FileType_Open, Namespaces.OpcUa, BrowseNames.Open),
+                    requests[0].InputArguments, handleOwner: true, ct)
                     .ConfigureAwait(false)
-                : await client.CallAsync(null, requests, ct).ConfigureAwait(false);
+                : await owner.Client.CallAsync(null, requests, ct).ConfigureAwait(false);
             if (StatusCode.IsBad(response.ResponseHeader.ServiceResult))
             {
                 throw new ServiceResultException(response.ResponseHeader.ServiceResult);

@@ -179,23 +179,6 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Throws if another entry would not fit a UInt16 index. The indexes of the table
-        /// are namespace / server indexes (UInt16) and 0xFFFF is the "not mapped" marker,
-        /// so an entry past index 0xFFFE would silently wrap onto an existing index.
-        /// </summary>
-        /// <exception cref="ServiceResultException"></exception>
-        private void ThrowIfFull()
-        {
-            if (m_strings.Count >= ushort.MaxValue)
-            {
-                throw ServiceResultException.Create(
-                    StatusCodes.BadEncodingLimitsExceeded,
-                    "The string table cannot hold more than {0} entries.",
-                    ushort.MaxValue);
-            }
-        }
-
-        /// <summary>
         /// Returns the namespace uri at the specified index.
         /// </summary>
         public string? GetString(uint index)
@@ -389,6 +372,23 @@ namespace Opc.Ua
             }
 
             return mapping;
+        }
+
+        /// <summary>
+        /// Throws if another entry would not fit a UInt16 index. The indexes of the table
+        /// are namespace / server indexes (UInt16) and 0xFFFF is the "not mapped" marker,
+        /// so an entry past index 0xFFFE would silently wrap onto an existing index.
+        /// </summary>
+        /// <exception cref="ServiceResultException"></exception>
+        private void ThrowIfFull()
+        {
+            if (m_strings.Count >= ushort.MaxValue)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadEncodingLimitsExceeded,
+                    "The string table cannot hold more than {0} entries.",
+                    ushort.MaxValue);
+            }
         }
 
         /// <summary>

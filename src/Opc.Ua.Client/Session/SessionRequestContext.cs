@@ -234,7 +234,7 @@ namespace Opc.Ua.Client
         /// </summary>
         /// <typeparam name="T">The result of acquiring the handle.</typeparam>
         internal static async ValueTask<T> WithHandleOwnerAsync<T>(
-            ISessionClient original, Func<ISessionClient, Func<bool>?, ValueTask<T>> operation, CancellationToken ct)
+            ISessionClient original, Func<CallOwner, ValueTask<T>> operation, CancellationToken ct)
         {
             ISessionClient source = original is IActiveSessionSource facade
                 ? facade.Current ?? throw new ServiceResultException(StatusCodes.BadInvalidState)
@@ -259,7 +259,7 @@ namespace Opc.Ua.Client
                 SessionRequestContext context = session.CreateRequestContext(owner: null);
                 try
                 {
-                    return await SendAsync(context.Session, () => !context.Invalidated.IsCompleted)
+                    return await SendAsync(new CallOwner(context.Session, () => !context.Invalidated.IsCompleted))
                         .ConfigureAwait(false);
                 }
                 finally
@@ -272,13 +272,13 @@ namespace Opc.Ua.Client
                 SessionRequestContext context = await CaptureAsync(managed, ct).ConfigureAwait(false);
                 await using (context.ConfigureAwait(false))
                 {
-                    return await SendAsync(context.Session, () => !context.Invalidated.IsCompleted)
+                    return await SendAsync(new CallOwner(context.Session, () => !context.Invalidated.IsCompleted))
                         .ConfigureAwait(false);
                 }
             }
             if (source is ISessionBinding existing && source is not SessionClient { IsNativeBinding: true })
             {
-                return await SendAsync(source, () => existing.IsCurrent).ConfigureAwait(false);
+                return await SendAsync(new CallOwner(source, () => existing.IsCurrent)).ConfigureAwait(false);
             }
             ISessionClient? binding;
             try
@@ -299,7 +299,7 @@ namespace Opc.Ua.Client
             }
             using (binding)
             {
-                return binding != null ? await SendAsync(binding).ConfigureAwait(false) :
+                return binding != null ? await SendAsync(new CallOwner(binding)).ConfigureAwait(false) :
                     await SendUnboundAsync().ConfigureAwait(false);
             }
 
@@ -307,22 +307,22 @@ namespace Opc.Ua.Client
             {
                 if (concrete != null)
                 {
-                    return SendAsync(source, concrete.CaptureDispatchValidation());
+                    return SendAsync(new CallOwner(source, concrete.CaptureDispatchValidation()));
                 }
                 NodeId id = source.SessionId;
                 ITransportChannel channel = source.TransportChannel;
-                return SendAsync(source, () => source.SessionId == id &&
-                    ReferenceEquals(source.TransportChannel, channel));
+                return SendAsync(new CallOwner(source, () => source.SessionId == id &&
+                    ReferenceEquals(source.TransportChannel, channel)));
             }
 
-            ValueTask<T> SendAsync(ISessionClient owner, Func<bool>? isCurrent = null)
+            ValueTask<T> SendAsync(CallOwner owner)
             {
-                if ((original is IActiveSessionSource active && !ReferenceEquals(source, active.Current)) ||
-                    (isCurrent != null && !isCurrent()))
+                if (original is IActiveSessionSource active && !ReferenceEquals(source, active.Current))
                 {
                     throw new ServiceResultException(StatusCodes.BadInvalidState);
                 }
-                return operation(owner, isCurrent);
+                owner.Validate();
+                return operation(owner);
             }
         }
 

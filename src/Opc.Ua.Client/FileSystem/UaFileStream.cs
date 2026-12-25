@@ -312,7 +312,7 @@ namespace Opc.Ua.Client.FileSystem
                     // Await-using must not replace the operation outcome with its cleanup failure.
                     ServiceResult cleanup = ex is ComplexTypeDeliveryException delivery
                         ? new ServiceResult(delivery.StatusCode, delivery) : new ServiceResult(ex);
-                    FileTypeStreamExtensions.RecordCleanup(m_deliveryFailure, cleanup);
+                    m_deliveryFailure.RecordCleanup(cleanup);
                     m_deliveryFailure = null;
                 }
                 catch (ServiceResultException)
@@ -422,7 +422,7 @@ namespace Opc.Ua.Client.FileSystem
             catch (Exception ex)
             {
                 // The server may have advanced its cursor before the reply was lost.
-                m_deliveryFailure = ex is ComplexTypeDeliveryException or MethodOutputException ? ex : null;
+                m_deliveryFailure = ex as IReceivedCallFailure;
                 m_serverPosition = -1;
                 throw;
             }
@@ -470,18 +470,18 @@ namespace Opc.Ua.Client.FileSystem
                     written += pendingWrite;
                 }
             }
-            catch (Exception ex) when (pendingWrite != 0 &&
+            catch (Exception ex) when (pendingWrite != 0 && ex is IReceivedCallFailure failure &&
                 FileTypeStreamExtensions.TryGetReceivedCall(ex, out CallMethodResult? result) &&
                 StatusCode.IsGood(result.StatusCode))
             {
-                m_deliveryFailure = ex;
+                m_deliveryFailure = failure;
                 AdvanceAfterWrite(pendingWrite);
                 throw;
             }
             catch (Exception ex)
             {
                 // A failed call does not prove that the server left the cursor unchanged.
-                m_deliveryFailure = ex is ComplexTypeDeliveryException or MethodOutputException ? ex : null;
+                m_deliveryFailure = ex as IReceivedCallFailure;
                 m_serverPosition = -1;
                 throw;
             }
@@ -590,7 +590,7 @@ namespace Opc.Ua.Client.FileSystem
         private long m_length;
         private long m_position;
         private long m_serverPosition;
-        private Exception? m_deliveryFailure;
+        private IReceivedCallFailure? m_deliveryFailure;
         private bool m_disposed;
     }
 }

@@ -312,6 +312,20 @@ namespace Opc.Ua
             }
         }
 
+        internal async ValueTask ReconnectAsync(
+            ITransportWaitingConnection? connection,
+            IRetryBudget? budget,
+            CancellationToken ct)
+        {
+            bool reconnected = await Entry.RequestReconnectAsync(connection, budget, ct).ConfigureAwait(false);
+            if (!reconnected)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadSecureChannelClosed,
+                    "Channel reconnect did not complete successfully.");
+            }
+        }
+
         private static ValueTask<IServiceResponse> SendTransportRequestAsync(
             ITransportChannel transport,
             IServiceRequest request,
@@ -414,20 +428,6 @@ namespace Opc.Ua
                 return;
             }
             Entry.ReleaseLease(this);
-        }
-
-        internal async ValueTask ReconnectAsync(
-            ITransportWaitingConnection? connection,
-            IRetryBudget? budget,
-            CancellationToken ct)
-        {
-            bool reconnected = await Entry.RequestReconnectAsync(connection, budget, ct).ConfigureAwait(false);
-            if (!reconnected)
-            {
-                throw ServiceResultException.Create(
-                    StatusCodes.BadSecureChannelClosed,
-                    "Channel reconnect did not complete successfully.");
-            }
         }
 
         private async ValueTask DisposeAsyncCore()

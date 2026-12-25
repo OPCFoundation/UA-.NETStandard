@@ -465,10 +465,7 @@ namespace Opc.Ua.AI.Client
             NodeId objectId, string methodBrowseName, ArrayOf<Variant> inputArguments,
             ISessionClient? typedSession, CancellationToken cancellationToken)
         {
-            if (typedSession != null && !ReferenceEquals(typedSession, TypedOutputSession))
-            {
-                throw new ServiceResultException(StatusCodes.BadInvalidState);
-            }
+            ValidateTypedSession(typedSession);
             NodeId methodId = await ResolveChildAsync(
                 objectId, methodBrowseName, cancellationToken).ConfigureAwait(false);
             return await CallResolvedAsync(
@@ -568,6 +565,14 @@ namespace Opc.Ua.AI.Client
             return nulls.ToArrayOf();
         }
 
+        private void ValidateTypedSession(ISessionClient? typedSession)
+        {
+            if (typedSession != null && !ReferenceEquals(typedSession, TypedOutputSession))
+            {
+                throw new ServiceResultException(StatusCodes.BadInvalidState);
+            }
+        }
+
         private async ValueTask<CallResponse> CallResolvedAsync(
             NodeId objectId,
             NodeId methodId,
@@ -585,10 +590,7 @@ namespace Opc.Ua.AI.Client
                 MethodId = methodId,
                 InputArguments = inputArguments
             };
-            if (typedSession != null && !ReferenceEquals(typedSession, TypedOutputSession))
-            {
-                throw new ServiceResultException(StatusCodes.BadInvalidState);
-            }
+            ValidateTypedSession(typedSession);
             CallResponse response = await (typedSession ?? Session).CallAsync(null, [request], cancellationToken)
                 .ConfigureAwait(false);
             CallMethodResult result = response.Results[0];

@@ -258,6 +258,22 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
+        /// Returns a transfer reservation to the normal acknowledgement policy only for the original claim.
+        /// </summary>
+        internal AcknowledgementScope? CompleteTransferredDelivery(
+            Subscription subscription, long claim, uint subscriptionId, uint sequenceNumber)
+        {
+            lock (m_acknowledgementsToSendLock)
+            {
+                if (!ReferenceEquals(subscription, FindSubscription(subscriptionId)) || subscription.IdClaim != claim)
+                {
+                    return null;
+                }
+                return AddAcknowledgementToSend(m_acknowledgementsToSend, subscriptionId, sequenceNumber);
+            }
+        }
+
+        /// <summary>
         /// Sends a publish request. The caller must have reserved the request
         /// in <see cref="m_publishReservations"/>. The reservation is
         /// released here once the session has recorded the request, or by the
@@ -1964,22 +1980,6 @@ namespace Opc.Ua.Client
                     m_acknowledgementsToSend,
                     subscriptionId,
                     sequenceNumber);
-            }
-        }
-
-        /// <summary>
-        /// Returns a transfer reservation to the normal acknowledgement policy only for the original claim.
-        /// </summary>
-        internal AcknowledgementScope? CompleteTransferredDelivery(
-            Subscription subscription, long claim, uint subscriptionId, uint sequenceNumber)
-        {
-            lock (m_acknowledgementsToSendLock)
-            {
-                if (!ReferenceEquals(subscription, FindSubscription(subscriptionId)) || subscription.IdClaim != claim)
-                {
-                    return null;
-                }
-                return AddAcknowledgementToSend(m_acknowledgementsToSend, subscriptionId, sequenceNumber);
             }
         }
 

@@ -349,6 +349,55 @@ namespace Opc.Ua.Client.Tests
         }
 
         /// <summary>
+        /// A new Publish cannot expire a placeholder using the previous retry's failure status.
+        /// </summary>
+        [Test]
+        [CancelAfter(30_000)]
+        public async Task ClassicPublishDuringSecondRepublishKeepsTheGapAsync(CancellationToken ct)
+        {
+            var retry = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var completed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var received = new ConcurrentQueue<uint>();
+            ISession session = BuildSessionMock();
+            using var subscription = new Subscription(NUnitTelemetryContext.Create())
+            {
+                Session = session,
+                NotificationMessageHandler = new NotificationMessageCallback(message =>
+                {
+                    received.Enqueue(message.Acknowledgement.SequenceNumber);
+                    if (message.Acknowledgement.SequenceNumber == 4)
+                    {
+                        completed.TrySetResult(true);
+                    }
+                })
+            };
+            await subscription.CreateAsync(ct).ConfigureAwait(false);
+            var delivery = new FakeNotificationDelivery((message, _) => new ValueTask<NotificationMessage>(message));
+            int attempts = 0;
+            Mock.Get(session).Setup(s => s.RepublishAsync(subscription.Id, 2, It.IsAny<CancellationToken>()))
+                .Returns(async (uint _, uint _, CancellationToken token) =>
+                {
+                    if (Interlocked.Increment(ref attempts) == 1)
+                    {
+                        return (false, new ServiceResult(StatusCodes.BadTimeout));
+                    }
+                    retry.TrySetResult(true);
+                    await release.Task.WaitAsync(token).ConfigureAwait(false);
+                    subscription.SaveRepublishedMessageInCache(BuildDataMessage(2), null, delivery);
+                    return (true, ServiceResult.Good);
+                });
+            subscription.SaveMessageInCache([1], BuildDataMessage(1), null, delivery);
+            subscription.SaveMessageInCache([1, 2, 3], BuildDataMessage(3), null, delivery);
+            await retry.Task.WaitAsync(ct).ConfigureAwait(false);
+            subscription.SaveMessageInCache([2, 3, 4], BuildDataMessage(4), null, delivery);
+            release.TrySetResult(true);
+            await completed.Task.WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(received, Is.EqualTo(new uint[] { 1, 2, 3, 4 }));
+            Assert.That(Volatile.Read(ref attempts), Is.EqualTo(2));
+        }
+
+        /// <summary>
         /// A quiet server that advertises an unrecoverable gap cannot stall ordered delivery indefinitely.
         /// </summary>
         [Test]

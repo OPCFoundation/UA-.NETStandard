@@ -183,6 +183,38 @@ namespace Opc.Ua.Schema.Tests
         }
 
         /// <summary>
+        /// Distinct cold ancestors consume the same budget as roots, but a shared ancestor is charged only once.
+        /// </summary>
+        [TestCase(2, false)]
+        [TestCase(3, true)]
+        public async Task DemandLoadChargesSharedCustomSupertypeOnceAsync(int limit, bool fits)
+        {
+            var resolver = new TestComplexTypeResolver();
+            var parent = new NodeId(7010, SchemaTestData.TestNamespaceIndex);
+            var sibling = new NodeId(7011, SchemaTestData.TestNamespaceIndex);
+            resolver.AddDataType(CreateStructureNode(parent, "Base"), DataTypeIds.Structure);
+            resolver.AddDataType(CreateConcreteStructure(TestIds.StructureNodeId, "First", DataTypeIds.Int32), parent);
+            resolver.AddDataType(CreateConcreteStructure(sibling, "Second", DataTypeIds.Int32), parent);
+            using var system = new ComplexTypeSystem(resolver, null!);
+            Task load = system.LoadOnDemandAsync([TestIds.StructureType, sibling], limit, false, default);
+            if (fits)
+            {
+                await load.ConfigureAwait(false);
+            }
+            else
+            {
+                await Assert.ThatAsync(() => load, Throws.InstanceOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo(StatusCodes.BadEncodingLimitsExceeded)).ConfigureAwait(false);
+            }
+            Assert.That(resolver.Factory.ContainsEncodeableType(TestIds.StructureType), Is.EqualTo(fits));
+            Assert.That(resolver.Factory.ContainsEncodeableType(
+                NodeId.ToExpandedNodeId(sibling, resolver.NamespaceUris)), Is.EqualTo(fits));
+            Assert.That(resolver.Factory.ContainsEncodeableType(
+                NodeId.ToExpandedNodeId(parent, resolver.NamespaceUris)), Is.False);
+        }
+
+        /// <summary>
         /// Missing or cyclic definitions fail the batch without registering even the valid enumeration.
         /// </summary>
         [TestCase(false)]

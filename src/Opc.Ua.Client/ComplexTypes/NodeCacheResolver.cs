@@ -68,28 +68,6 @@ namespace Opc.Ua.Client.ComplexTypes
             m_ownsNodeCache = true;
         }
 
-        /// <inheritdoc/>
-        public void Dispose()
-        {
-            Dispose(true);
-            GC.SuppressFinalize(this);
-        }
-
-        /// <summary>
-        /// Disposes the node cache this resolver created for itself. A cache
-        /// supplied by the caller is left alone - it is theirs to dispose.
-        /// Without this the cache (and the Meter it registers) roots up to its
-        /// capacity in nodes for the lifetime of the process.
-        /// </summary>
-        /// <param name="disposing">True when called from <see cref="Dispose()"/>.</param>
-        protected virtual void Dispose(bool disposing)
-        {
-            if (disposing && m_ownsNodeCache && m_nodeCache is IDisposable disposable)
-            {
-                disposable.Dispose();
-            }
-        }
-
         /// <summary>
         /// Initializes the type resolver with a session and node cache to load the
         /// custom type information with the specified expiry and cache size.
@@ -133,6 +111,28 @@ namespace Opc.Ua.Client.ComplexTypes
         /// Limits the private on-demand resolver's legacy metadata. Manual and full loads remain unrestricted.
         /// </summary>
         internal int? MaxDictionaryTypes { get; init; }
+
+        /// <inheritdoc/>
+        public void Dispose()
+        {
+            Dispose(true);
+            GC.SuppressFinalize(this);
+        }
+
+        /// <summary>
+        /// Disposes the node cache this resolver created for itself. A cache
+        /// supplied by the caller is left alone - it is theirs to dispose.
+        /// Without this the cache (and the Meter it registers) roots up to its
+        /// capacity in nodes for the lifetime of the process.
+        /// </summary>
+        /// <param name="disposing">True when called from <see cref="Dispose()"/>.</param>
+        protected virtual void Dispose(bool disposing)
+        {
+            if (disposing && m_ownsNodeCache && m_nodeCache is IDisposable disposable)
+            {
+                disposable.Dispose();
+            }
+        }
 
         /// <inheritdoc/>
         IComplexTypeLoadScope? IComplexTypeLoadScopeProvider.BeginLoad()

@@ -2048,6 +2048,36 @@ namespace Opc.Ua.Client.Subscriptions
         }
 
         /// <summary>
+        /// A readiness marker must preserve the unprocessed part of a transfer even on a quiet subscription.
+        /// </summary>
+        [Test]
+        [CancelAfter(10_000)]
+        public async Task ReadinessDuringRepublishPreservesAdvertisedTailAsync(CancellationToken ct)
+        {
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var delivery = new FakeNotificationDelivery(async (message, token) =>
+            {
+                if (message.SequenceNumber == 2)
+                {
+                    entered.TrySetResult(true);
+                    await release.Task.WaitAsync(token).ConfigureAwait(false);
+                }
+                return message;
+            });
+            SetupRepublish();
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                new FakeTimeProvider(), delivery) { Id = 50 };
+            await sut.RecoverTransferredMessagesAsync([2, 3], ct).ConfigureAwait(false);
+            await entered.Task.WaitAsync(ct).ConfigureAwait(false);
+            sut.RecoverAfterReactivation();
+            release.SetResult(true);
+            await m_completion.WaitForQueuedAckAsync(2).WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 2, 3 }));
+            Assert.That(m_completion.QueuedAcks.Select(ack => ack.SequenceNumber), Is.EqualTo(new uint[] { 2, 3 }));
+        }
+
+        /// <summary>
         /// Responses already queued during managed backoff cannot spend the replacement session's retry budget.
         /// </summary>
         [Test]
