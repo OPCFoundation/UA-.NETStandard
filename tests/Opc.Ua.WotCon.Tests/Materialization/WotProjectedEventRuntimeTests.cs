@@ -999,7 +999,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             var nodes = new WotProjectionBindingRuntimeTestHarness();
             nodes.Builder.Context.NamespaceUris.Append("urn:unrelated-local");
             nodes.Builder.Context.NamespaceUris.Append("urn:http-event-fields");
-            Assert.That(nodes.Builder.Context.NamespaceUris.GetIndex("urn:remote-event"), Is.EqualTo(-1));
+            nodes.Builder.Context.NamespaceUris.Append("urn:remote-event");
+            string[] namespaces = nodes.Builder.Context.NamespaceUris.ToArray();
             BaseObjectTypeState type = nodes.AddEventType("AuthoredHttpEvent", Ua.ObjectTypeIds.BaseEventType);
             WotBindingPlan plan = registry.Prepare(request).WithProjectedAffordances(
                 [new WotProjectedAffordance(WotAffordanceKind.Event, "telemetry", "/events/telemetry",
@@ -1035,6 +1036,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     Assert.That(target.TryGetValue(out NodeId targetNode), Is.True);
                     Assert.That(NodeId.ToExpandedNodeId(targetNode, nodes.Builder.Context.NamespaceUris),
                         Is.EqualTo(new ExpandedNodeId("Target", "urn:remote-event")));
+                    Assert.That(nodes.Builder.Context.NamespaceUris.ToArray(), Is.EqualTo(namespaces));
                     Assert.That(pressure.TryGetValue(out ushort value), Is.True);
                     Assert.That(value, Is.EqualTo(ushort.MaxValue));
                     Assert.That(projected.EventType!.Value, Is.EqualTo(type.NodeId));

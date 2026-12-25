@@ -423,6 +423,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 {
                     origin.IdentityReservation?.Dispose();
                 }
+                m_identityShare?.Dispose();
                 m_routes.Clear();
                 m_conditions.Clear();
                 m_origins.Clear();
@@ -559,14 +560,15 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     NamespaceUris = notification.NamespaceUris.IsEmpty
                         ? new NamespaceTable() : new NamespaceTable(notification.NamespaceUris.Span.ToArray())
                 };
-            ArrayOf<DataValue> sourceFields = CaptureFields(notification, sourceContext);
+            ArrayOf<DataValue> sourceFields = CaptureFields(
+                notification, sourceContext, out Dictionary<int, SourceField>? unresolved);
             DateTimeUtc now = m_timeProvider.GetUtcNow().UtcDateTime;
             if (!originalEventId.IsEmpty && m_sourceEventIds.TryGetValue(originalEventId, out ByteString retainedId))
             {
                 Origin previous = m_origins[retainedId];
                 if (m_rejectedEvents.Contains(retainedId) || previous.Occurrence != occurrence ||
                     !SameCapturedOccurrence(previous.Captured, captured) ||
-                    !SameOccurrenceFields(previous.Fields, sourceFields,
+                    !SameOccurrenceFields(previous, sourceFields, notification, sourceContext,
                         IsRetainedCondition(captured) ? previous.RefreshableFields : [],
                         out bool propertyChanged))
                 {
@@ -580,13 +582,14 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     return new PreparedOccurrence(occurrence, retainedId, captured, sourceFields, now)
                     {
                         CapturedFields = CapturePrivateFields(captured),
+                        Unresolved = unresolved,
                         IsRetainedRefresh = true,
                         IdentityReservation = previous.IdentityReservation
                     };
                 }
                 m_origins[retainedId] = new Origin(
                     captured, now, previous.Fields, occurrence, previous.IdentityReservation,
-                    previous.RefreshableFields);
+                    previous.RefreshableFields, previous.Unresolved);
                 UpdateDescriptor(captured);
                 return null;
             }
@@ -600,7 +603,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 ? captured!.EventId : Uuid.NewUuid().ToByteString();
             var prepared = new PreparedOccurrence(occurrence, localEventId, captured, sourceFields, now)
             {
-                CapturedFields = CapturePrivateFields(captured)
+                CapturedFields = CapturePrivateFields(captured),
+                Unresolved = unresolved
             };
             try
             {
@@ -611,9 +615,11 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         throw new ServiceResultException(StatusCodes.BadNotSupported,
                             "Native event projection requires the host's server-wide event admission pipeline.");
                     }
+                    m_identityShare ??= m_eventManager.CreateEventIdentityShare();
                     prepared.IdentityReservation = m_eventManager.ReserveEventIdentity(localEventId,
                         new ProjectedIdentitySource(
-                            captured, IdentityMode == WoTEventIdentityModeEnum.TransparentForwarding));
+                            captured, IdentityMode == WoTEventIdentityModeEnum.TransparentForwarding),
+                        m_identityShare);
                 }
                 if (IdentityMode == WoTEventIdentityModeEnum.TransparentForwarding)
                 {
@@ -677,7 +683,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 : CaptureRefreshableFields(condition, prepared.Captured);
             m_origins[prepared.LocalEventId] = new Origin(
                 prepared.Captured, prepared.ReceiveTime, prepared.Fields, occurrence,
-                prepared.IdentityReservation, refreshableFields);
+                prepared.IdentityReservation, refreshableFields, prepared.Unresolved);
             UpdateDescriptor(prepared.Captured);
             return result;
         }
@@ -772,8 +778,12 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 ExpandedNodeId.Parse(Source.Form.Addressing.Target) == SourceCondition;
         }
 
-        private ArrayOf<DataValue> CaptureFields(WotNotification notification, IServiceMessageContext sourceContext)
+        private ArrayOf<DataValue> CaptureFields(
+            WotNotification notification,
+            IServiceMessageContext sourceContext,
+            out Dictionary<int, SourceField>? unresolved)
         {
+            unresolved = null;
             var result = new DataValue[m_fields.Count];
             for (int index = 0; index < m_fields.Count; index++)
             {
@@ -782,20 +792,51 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     throw new ServiceResultException(
                         StatusCodes.BadDecodingError, "The event notification omitted a selected data member.");
                 }
-                Variant mapped = WotBindingValueMapper.Translate(
-                    value.WrappedValue, sourceContext, m_valueContext, allowNamespaceGrowth: true);
-                result[index] = new DataValue(mapped, value.StatusCode, value.SourceTimestamp, value.ServerTimestamp);
+                result[index] = MapField(value, sourceContext, out bool resolved);
+                if (!resolved)
+                {
+                    unresolved ??= [];
+                    unresolved.Add(index, new SourceField(
+                        WotBindingValueMapper.GetPortableText(value.WrappedValue, sourceContext),
+                        value.WrappedValue.TypeInfo, value.StatusCode, value.SourceTimestamp));
+                }
             }
             return result;
         }
 
+        /// <summary>
+        /// Translates a field of a source event. A re-emitted event reports a field that names a
+        /// namespace or server that this server does not know as BadNodeIdInvalid. A forwarded
+        /// event must keep the facts of its source, so it is rejected.
+        /// </summary>
+        private DataValue MapField(in DataValue value, IServiceMessageContext sourceContext, out bool resolved)
+        {
+            resolved = WotBindingValueMapper.TryTranslate(
+                value.WrappedValue, sourceContext, m_valueContext, out Variant mapped);
+            if (resolved)
+            {
+                return new DataValue(mapped, value.StatusCode, value.SourceTimestamp, value.ServerTimestamp);
+            }
+            if (IdentityMode == WoTEventIdentityModeEnum.TransparentForwarding)
+            {
+                throw new ServiceResultException(
+                    StatusCodes.BadNodeIdInvalid,
+                    "A forwarded event names a namespace or server that this server does not know.");
+            }
+            return new DataValue(
+                Variant.Null, StatusCodes.BadNodeIdInvalid, value.SourceTimestamp, value.ServerTimestamp);
+        }
+
         private bool SameOccurrenceFields(
-            ArrayOf<DataValue> previous,
+            Origin origin,
             ArrayOf<DataValue> current,
+            WotNotification notification,
+            IServiceMessageContext sourceContext,
             ArrayOf<bool> refreshableFields,
             out bool propertyChanged)
         {
             propertyChanged = false;
+            ArrayOf<DataValue> previous = origin.Fields;
             if (previous.Count != current.Count)
             {
                 return false;
@@ -809,15 +850,30 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 }
                 DataValue left = previous[index];
                 DataValue right = current[index];
-                if (!left.StatusCode.Equals(right.StatusCode, StatusCodeComparison.AllBits) ||
-                    left.SourceTimestamp != right.SourceTimestamp)
+                TypeInfo type = left.WrappedValue.TypeInfo;
+                StatusCode status = left.StatusCode;
+                DateTimeUtc sourceTimestamp = left.SourceTimestamp;
+                bool sameValue;
+                if (origin.Unresolved is { } unresolved && unresolved.TryGetValue(index, out SourceField? source))
+                {
+                    // compare what the source sent: this server can know the namespace meanwhile.
+                    _ = notification.Data.TryGetValue(field.MemberPath, out right);
+                    (string value, type, status, sourceTimestamp) = source;
+                    sameValue = value == WotBindingValueMapper.GetPortableText(right.WrappedValue, sourceContext);
+                }
+                else
+                {
+                    sameValue = left.WrappedValue.Equals(right.WrappedValue);
+                }
+                if (!status.Equals(right.StatusCode, StatusCodeComparison.AllBits) ||
+                    sourceTimestamp != right.SourceTimestamp)
                 {
                     return false;
                 }
-                if (!left.WrappedValue.Equals(right.WrappedValue))
+                if (!sameValue)
                 {
                     if (refreshableFields.Count != m_fields.Count || !refreshableFields[index] ||
-                        left.WrappedValue.TypeInfo != right.WrappedValue.TypeInfo)
+                        type != right.WrappedValue.TypeInfo)
                     {
                         return false;
                     }
@@ -961,9 +1017,9 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 }
                 ArrayOf<QualifiedName> path = clause.PathElements.ConvertAll(
                     element => WotBindingValueMapper.ResolveBrowseName(element, m_context.NamespaceUris));
-                Variant mapped = WotBindingValueMapper.Translate(
-                    value, captured.Source.Context, m_valueContext, allowNamespaceGrowth: true);
-                var field = new DataValue(mapped, StatusCodes.Good, captured.Time, captured.ReceiveTime);
+                DataValue field = MapField(
+                    new DataValue(value, StatusCodes.Good, captured.Time, captured.ReceiveTime),
+                    captured.Source.Context, out _);
                 fields.Add(new PreparedField(path, field));
             }
             return fields.ToArrayOf();
@@ -1020,18 +1076,20 @@ namespace Opc.Ua.WotCon.Server.Materialization
             ArrayOf<QualifiedName> path, in DataValue value, ExpandedNodeId branchId)
         {
             Variant mapped = value.WrappedValue;
+            StatusCode status = value.StatusCode;
             if (IdentityMode == WoTEventIdentityModeEnum.LocalReEmission &&
                 path.Count == 1 && path[0] == QualifiedName.From(Ua.BrowseNames.BranchId))
             {
                 mapped = new Variant(branchId.IsNull ? NodeId.Null :
                     new NodeId(result.NodeId + "#Branch:" + branchId, EventTypeId.NamespaceIndex));
+                status = StatusCodes.Good;
             }
-            SetField(result, path, mapped, value.StatusCode, value.SourceTimestamp);
-            var projectedValue = new DataValue(mapped, value.StatusCode, value.SourceTimestamp, value.ServerTimestamp);
+            SetField(result, path, mapped, status, value.SourceTimestamp);
+            var projectedValue = new DataValue(mapped, status, value.SourceTimestamp, value.ServerTimestamp);
             result.AddField(path, projectedValue);
             if (condition is not null && branchId.IsNull)
             {
-                SetField(condition, path, mapped, value.StatusCode, value.SourceTimestamp);
+                SetField(condition, path, mapped, status, value.SourceTimestamp);
             }
         }
 
@@ -1087,13 +1145,17 @@ namespace Opc.Ua.WotCon.Server.Materialization
         private void SetIdentity(BaseEventState state, ByteString eventId, DateTimeUtc now)
         {
             state.EventId ??= PropertyState<ByteString>.With<VariantBuilder>(state);
+            // a value of this server replaces that of the device, together with its status.
             state.EventId.Value = eventId;
+            state.EventId.StatusCode = StatusCodes.Good;
             state.EventType ??= PropertyState<NodeId>.With<VariantBuilder>(state);
             state.EventType.Value = EventTypeId;
+            state.EventType.StatusCode = StatusCodes.Good;
             state.SourceNode ??= PropertyState<NodeId>.With<VariantBuilder>(state);
             if (IdentityMode == WoTEventIdentityModeEnum.LocalReEmission)
             {
                 state.SourceNode.Value = Notifier.NodeId;
+                state.SourceNode.StatusCode = StatusCodes.Good;
             }
             state.SourceName ??= PropertyState<string>.With<VariantBuilder>(
                 state, Notifier.BrowseName.Name ?? string.Empty);
@@ -1102,6 +1164,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             if (m_nativePublication)
             {
                 state.ReceiveTime.Value = now;
+                state.ReceiveTime.StatusCode = StatusCodes.Good;
             }
             state.Message ??= PropertyState<LocalizedText>.With<VariantBuilder>(
                 state, new LocalizedText(string.Empty));
@@ -1207,6 +1270,11 @@ namespace Opc.Ua.WotCon.Server.Materialization
             public ArrayOf<PreparedField> CapturedFields { get; init; }
 
             /// <summary>
+            /// Gets the fields that this server could not translate, as the source sent them.
+            /// </summary>
+            public IReadOnlyDictionary<int, SourceField>? Unresolved { get; init; }
+
+            /// <summary>
             /// Gets or sets the is retained refresh for <c>PreparedOccurrence</c>.
             /// </summary>
             public bool IsRetainedRefresh { get; init; }
@@ -1259,6 +1327,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
         private readonly Dictionary<ByteString, ByteString> m_sourceEventIds = [];
         private readonly HashSet<ByteString> m_rejectedEvents = [];
         private readonly Dictionary<string, WotCapturedConditionAction> m_actions = [];
+        private EventManager.EventIdentityShare? m_identityShare;
         private TaskCompletionSource<bool>? m_pendingProjection;
         private TaskCompletionSource<bool>? m_actionCallsCompleted;
         private int m_actionCalls;

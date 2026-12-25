@@ -7,6 +7,7 @@ using System.Text;
 using Microsoft.AspNetCore.Http;
 using NUnit.Framework;
 using Opc.Ua.Bindings.WebApi;
+using Opc.Ua.Identity;
 
 namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
 {
@@ -53,6 +54,164 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             IUserIdentity? identity = provider.Resolve(context);
 
             Assert.That(identity, Is.Null);
+        }
+
+        [Test]
+        public void WssUsesAuthenticatedIdentitiesForNameAndClaims()
+        {
+            DefaultHttpContext context = BuildContext(SampleJwt);
+            context.Features.Set(new ValidatedWssBearerToken(null));
+            context.User = new ClaimsPrincipal(
+            [
+                new ClaimsIdentity([new Claim(ClaimTypes.Name, "ignored"), new Claim("roles", "ignored")]),
+                new ClaimsIdentity(
+                [
+                    new Claim(ClaimTypes.Name, "member", ClaimValueTypes.String, "issuer"),
+                    new Claim("roles", "reader", ClaimValueTypes.String, "issuer")
+                ], "Bearer")
+            ]);
+
+            IUserIdentity? identity = DefaultSessionlessIdentityProvider.Instance.Resolve(context);
+
+            Assert.That(JwtClaimSessionlessIdentityProvider.GetSubject(identity), Is.EqualTo("member"));
+            Assert.That(JwtClaimSessionlessIdentityProvider.GetRoles(identity),
+                Is.EqualTo(new List<string> { "reader" }));
+        }
+
+        [TestCase("issuer-b", false)]
+        [TestCase(null, false)]
+        [TestCase("issuer-a", true)]
+        public void WssDoesNotAssignRolesToAnotherIssuer(string? roleIssuer, bool accepted)
+        {
+            DefaultHttpContext context = BuildContext(SampleJwt, claims:
+            [
+                new Claim("iss", "issuer-a", ClaimValueTypes.String, "issuer-a"),
+                new Claim("sub", "member", ClaimValueTypes.String, "issuer-a")
+            ]);
+            context.Features.Set(new ValidatedWssBearerToken(null));
+            var second = new ClaimsIdentity(
+                [new Claim("roles", "operator", ClaimValueTypes.String, roleIssuer)], "second");
+            if (roleIssuer != null)
+            {
+                second.AddClaim(new Claim("iss", roleIssuer, ClaimValueTypes.String, roleIssuer));
+            }
+            context.User.AddIdentity(second);
+
+            IUserIdentity? identity = DefaultSessionlessIdentityProvider.Instance.Resolve(context);
+
+            if (accepted)
+            {
+                Assert.That(identity, Is.InstanceOf<IIdentityClaims>());
+                Assert.That(((IIdentityClaims)identity!).Issuer, Is.EqualTo("issuer-a"));
+                Assert.That(JwtClaimSessionlessIdentityProvider.GetRoles(identity), Does.Contain("operator"));
+            }
+            else
+            {
+                Assert.That(identity, Is.Null);
+            }
+        }
+
+        [Test]
+        public void WssRejectsUnattributedRoles([Values(null, "", " ")] string? subject)
+        {
+            const string issuer = "https://issuer.example";
+            DefaultHttpContext context = BuildContext(SampleJwt, claims:
+            [
+                new Claim("iss", issuer, ClaimValueTypes.String, issuer),
+                new Claim("roles", "Engineer", ClaimValueTypes.String, issuer)
+            ]);
+            if (subject != null)
+            {
+                ((ClaimsIdentity)context.User.Identity!).AddClaim(
+                    new Claim("sub", subject, ClaimValueTypes.String, issuer));
+            }
+            context.Features.Set(new ValidatedWssBearerToken(null));
+            Assert.That(DefaultSessionlessIdentityProvider.Instance.Resolve(context), Is.Null);
+        }
+
+        [Test]
+        public void WssRawClaimsContainOnlyValuesAssertedByTheVerifiedAuthority()
+        {
+            const string issuer = "https://issuer.example";
+            DefaultHttpContext context = BuildContext(SampleJwt, claims:
+            [
+                new Claim("iss", issuer, ClaimValueTypes.String, issuer),
+                new Claim("sub", "member", ClaimValueTypes.String, issuer),
+                new Claim("permission", "read", ClaimValueTypes.String, issuer),
+                new Claim("permission", "write"),
+                new Claim("other", "foreign", ClaimValueTypes.String, "other-issuer"),
+                new Claim("local", "local-only")
+            ]);
+            context.Features.Set(new ValidatedWssBearerToken(null));
+
+            var mapped = (IIdentityClaims)DefaultSessionlessIdentityProvider.Instance.Resolve(context)!;
+            Assert.That(mapped.Claims["permission"], Is.EqualTo("read"));
+            Assert.That(mapped.Claims.ContainsKey("local"), Is.False);
+            Assert.That(mapped.Claims.ContainsKey("other"), Is.False);
+        }
+
+        [Test]
+        public void LocallyAddedRoleDoesNotInheritJwtAuthority()
+        {
+            const string issuer = "https://issuer.example";
+            DefaultHttpContext context = BuildContext(SampleJwt, claims:
+            [
+                new Claim("iss", issuer, ClaimValueTypes.String, issuer),
+                new Claim("sub", "member", ClaimValueTypes.String, issuer),
+                new Claim(ClaimTypes.Role, "Engineer")
+            ]);
+            context.Features.Set(new ValidatedWssBearerToken(null));
+
+            Assert.That(DefaultSessionlessIdentityProvider.Instance.Resolve(context), Is.Null);
+        }
+
+        [Test]
+        public void WssRejectsMixedClaimAuthorities(
+            [Values("sub", ClaimTypes.NameIdentifier, "name", "scope", "groups", "roles")] string claimType,
+            [Values] bool explicitIssuer)
+        {
+            DefaultHttpContext context = BuildContext(SampleJwt, claims:
+            [
+                new Claim("roles", "reader", ClaimValueTypes.String, "authority-a"),
+                new Claim(claimType, "member", ClaimValueTypes.String, "authority-b")
+            ]);
+            if (explicitIssuer)
+            {
+                ((ClaimsIdentity)context.User.Identity!).AddClaim(
+                    new Claim("iss", "authority-a", ClaimValueTypes.String, "authority-a"));
+            }
+            context.Features.Set(new ValidatedWssBearerToken(null));
+
+            Assert.That(DefaultSessionlessIdentityProvider.Instance.Resolve(context), Is.Null);
+        }
+
+        [Test]
+        public void WssAcceptsConsistentCustomClaimsWithoutAnIssuerClaim()
+        {
+            var provider = new JwtClaimSessionlessIdentityProvider(
+                new JwtClaimSessionlessIdentityProviderOptions { SubjectClaim = "login", RolesClaim = "access" });
+            DefaultHttpContext context = BuildContext(SampleJwt, claims:
+            [
+                new Claim("login", "member", ClaimValueTypes.String, "authority-a"),
+                new Claim("access", "reader", ClaimValueTypes.String, "authority-a")
+            ]);
+            context.Features.Set(new ValidatedWssBearerToken(null));
+            IUserIdentity? mapped = provider.Resolve(context);
+            Assert.That(JwtClaimSessionlessIdentityProvider.GetSubject(mapped), Is.EqualTo("member"));
+            var claims = (IIdentityClaims)mapped!;
+            Assert.That(claims.Issuer, Is.EqualTo("authority-a"));
+            Assert.That(claims.Claims["iss"], Is.EqualTo("authority-a"));
+            context.User.AddIdentity(new ClaimsIdentity(
+                [new Claim("login", "another", ClaimValueTypes.String, "authority-b")], "other"));
+            Assert.That(provider.Resolve(context), Is.Null);
+        }
+
+        [Test]
+        public void WssRejectsPrincipalWithNoAssertingAuthority()
+        {
+            DefaultHttpContext context = BuildContext(SampleJwt, claims: new Claim("sub", "member"));
+            context.Features.Set(new ValidatedWssBearerToken(null));
+            Assert.That(DefaultSessionlessIdentityProvider.Instance.Resolve(context), Is.Null);
         }
 
         [Test]
@@ -123,6 +282,26 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             Assert.That(JwtClaimSessionlessIdentityProvider.GetSubject(identity),
                 Is.EqualTo("bob"),
                 "Missing 'sub' claim must fall back to ClaimsIdentity.Name.");
+        }
+
+        [TestCase(false, "display-name")]
+        [TestCase(true, "mapped-subject")]
+        public void OnlyValidatedWssBearerOffersUseTheMappedSubjectFallback(bool companion, string expected)
+        {
+            var provider = new JwtClaimSessionlessIdentityProvider();
+            DefaultHttpContext context = BuildContext(
+                SampleJwt,
+                "display-name",
+                new Claim(ClaimTypes.Name, "display-name", ClaimValueTypes.String, "issuer"),
+                new Claim(ClaimTypes.NameIdentifier, "mapped-subject", ClaimValueTypes.String, "issuer"));
+            if (companion)
+            {
+                context.Features.Set(new ValidatedWssBearerToken(null));
+            }
+
+            IUserIdentity? identity = provider.Resolve(context);
+
+            Assert.That(JwtClaimSessionlessIdentityProvider.GetSubject(identity), Is.EqualTo(expected));
         }
 
         [Test]

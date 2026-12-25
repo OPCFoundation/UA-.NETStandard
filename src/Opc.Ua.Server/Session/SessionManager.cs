@@ -2108,9 +2108,9 @@ namespace Opc.Ua.Server
                 }
 
                 // "The SecureChannel shall have encryption enabled to prevent
-                // eavesdroppers from seeing the Access Token." HTTPS encrypts
-                // at the transport.
-                if (endpoint == null || !IsConfidential(endpoint))
+                // eavesdroppers from seeing the Access Token." HTTPS and
+                // bearer-authenticated OpenAPI WebSockets use TLS.
+                if (endpoint == null || (secureChannelContext.WssBearerIdentity == null && !IsConfidential(endpoint)))
                 {
                     throw ServiceResultException.Create(
                         StatusCodes.BadSecurityModeInsufficient,
@@ -2130,6 +2130,26 @@ namespace Opc.Ua.Server
                 m_logger.SessionlessAccessTokenRejected(resolution.Outcome);
                 throw new ServiceResultException(
                     resolution.Error ?? new ServiceResult(StatusCodes.BadIdentityTokenRejected));
+            }
+
+            // Part 6, Table 81: the authenticated WSS offer is the default, never a
+            // replacement for an explicit request token or a generic upstream principal.
+            if (secureChannelContext.WssBearerIdentity is { } bearerIdentity)
+            {
+                if (!options.AcceptAccessTokens)
+                {
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadIdentityTokenRejected,
+                        "Session-less access tokens are not enabled on this Server.");
+                }
+                long expiry = Session.GetCredentialsExpiryUtcTicks(bearerIdentity);
+                if (expiry != long.MaxValue && m_timeProvider.GetUtcNow().UtcDateTime.Ticks >= expiry)
+                {
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadIdentityTokenInvalid,
+                        "The WebSocket user identity has expired.");
+                }
+                return bearerIdentity;
             }
 
             if (options.AllowAnonymous)
