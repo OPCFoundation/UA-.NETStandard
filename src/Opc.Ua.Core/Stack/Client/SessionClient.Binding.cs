@@ -21,6 +21,11 @@ namespace Opc.Ua
         internal bool RequiresExplicitResolution { get; set; }
 
         /// <summary>
+        /// Whether this client can lend a private response-preserving copy of its binding.
+        /// </summary>
+        internal bool IsNativeBinding => this is BoundSessionClient;
+
+        /// <summary>
         /// Captures a client for the current authenticated binding.
         /// </summary>
         /// <inheritdoc/>

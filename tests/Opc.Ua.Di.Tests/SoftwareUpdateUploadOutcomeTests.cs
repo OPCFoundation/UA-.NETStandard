@@ -161,6 +161,8 @@ namespace Opc.Ua.Di.Tests
                 var namespaces = new NamespaceTable();
                 namespaces.GetIndexOrAppend(Namespaces.OpcUaDi);
                 Session.SetupGet(value => value.NamespaceUris).Returns(namespaces);
+                Session.SetupGet(value => value.SessionId).Returns(new NodeId(1));
+                Session.SetupGet(value => value.TransportChannel).Returns(new Mock<ITransportChannel>().Object);
                 Session.SetupGet(value => value.MessageContext)
                     .Returns(ServiceMessageContext.Create(DefaultTelemetry.Create(static _ => { })));
                 Session.Setup(

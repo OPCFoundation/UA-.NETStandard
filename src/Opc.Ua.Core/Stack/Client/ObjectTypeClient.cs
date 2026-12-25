@@ -288,7 +288,7 @@ namespace Opc.Ua
             params ArrayOf<Variant> args)
         {
             return CallWithFallbackAsync(session, methodId, methodNamespaceUri, methodBrowseName, args,
-                handleOwner: false, ct);
+                handleOwner: false, isCurrent: null, ct);
         }
 
         /// <summary>
@@ -297,7 +297,7 @@ namespace Opc.Ua
         /// </summary>
         internal async ValueTask<CallResponse> CallWithFallbackAsync(
             ISessionClient session, NodeId methodId, string methodNamespaceUri, string methodBrowseName,
-            ArrayOf<Variant> args, bool handleOwner, CancellationToken ct)
+            ArrayOf<Variant> args, bool handleOwner, Func<bool>? isCurrent, CancellationToken ct)
         {
             if (session == null)
             {
@@ -314,6 +314,7 @@ namespace Opc.Ua
                 callMethodId = methodId;
             }
 
+            CheckOwner();
             CallResponse response = await CallOnceAsync(session, callMethodId, args, handleOwner, ct)
                 .ConfigureAwait(false);
 
@@ -324,6 +325,7 @@ namespace Opc.Ua
             if (usedTypeMethodId &&
                 response.Results[0].StatusCode == StatusCodes.BadMethodInvalid)
             {
+                CheckOwner();
                 NodeId instanceMethodId = await ResolveChildNodeIdAsync(
                     session,
                     methodNamespaceUri,
@@ -332,6 +334,7 @@ namespace Opc.Ua
 
                 if (!instanceMethodId.IsNull && !instanceMethodId.Equals(methodId))
                 {
+                    CheckOwner();
                     if (useCache)
                     {
                         m_instanceMethodIdCache[methodId] = instanceMethodId;
@@ -343,6 +346,15 @@ namespace Opc.Ua
 
             ThrowOrGetOutputArguments(response);
             return response;
+
+            void CheckOwner()
+            {
+                if (isCurrent != null && !isCurrent())
+                {
+                    throw new ServiceResultException(StatusCodes.BadInvalidState,
+                        "The session owning the method call changed.");
+                }
+            }
         }
 
         /// <summary>

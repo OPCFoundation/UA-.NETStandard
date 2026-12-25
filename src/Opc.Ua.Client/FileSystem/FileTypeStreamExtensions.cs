@@ -76,8 +76,8 @@ namespace Opc.Ua.Client
                 {
                     FileTypeClient proxy = file.Session is IActiveSessionSource
                         ? new FileTypeClient(owner, file.ObjectId, file.Telemetry) : file;
-                    return await OpenOnOwnerAsync(owner, proxy, mode, openId, closeId, allowAdditionalOutputs, ct)
-                        .ConfigureAwait(false);
+                    return await OpenOnOwnerAsync(owner, proxy, mode, openId, closeId, allowAdditionalOutputs,
+                        isCurrent, ct).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (TryGetReceivedCall(ex, out CallMethodResult? result))
                 {
@@ -109,7 +109,7 @@ namespace Opc.Ua.Client
                 concrete.GetType() != typeof(SessionClientBatched) && concrete.GetType() != typeof(Session))))
             {
                 // A replacement client cannot reproduce custom Call or request-header overrides.
-                return await SendAsync(concrete, concrete.CaptureDispatchValidation()).ConfigureAwait(false);
+                return await SendUnboundAsync().ConfigureAwait(false);
             }
             // Request contexts support every stack transport and preserve responses received
             // just before cancellation. Reuse an existing context rather than nesting one.
@@ -134,6 +134,10 @@ namespace Opc.Ua.Client
                     return await SendAsync(context.Session).ConfigureAwait(false);
                 }
             }
+            if (source is ISessionBinding existing && source is not SessionClient { IsNativeBinding: true })
+            {
+                return await SendAsync(source, () => existing.IsCurrent).ConfigureAwait(false);
+            }
             ISessionClient? binding;
             try
             {
@@ -141,7 +145,6 @@ namespace Opc.Ua.Client
                 {
                     Session => null,
                     SessionClient bare => await bare.CaptureDispatchAsync(ct).ConfigureAwait(false),
-                    ISessionBinding => null,
                     ISessionBindingProvider provider => await provider.CreateBindingAsync(ct).ConfigureAwait(false),
                     _ => null
                 };
@@ -150,23 +153,32 @@ namespace Opc.Ua.Client
             {
                 // Only acquisition is optional. Never retry a method after it may have been sent.
                 ct.ThrowIfCancellationRequested();
-                if (concrete != null)
-                {
-                    return await SendAsync(concrete, concrete.CaptureDispatchValidation()).ConfigureAwait(false);
-                }
-                NodeId id = source.SessionId;
-                ITransportChannel channel = source.TransportChannel;
-                return await SendAsync(source, () => source.SessionId == id &&
-                    ReferenceEquals(source.TransportChannel, channel)).ConfigureAwait(false);
+                return await SendUnboundAsync().ConfigureAwait(false);
             }
             using (binding)
             {
-                return await SendAsync(binding ?? source).ConfigureAwait(false);
+                return binding != null ? await SendAsync(binding).ConfigureAwait(false) :
+                    await SendUnboundAsync().ConfigureAwait(false);
+            }
+
+            ValueTask<T> SendUnboundAsync()
+            {
+                if (concrete != null)
+                {
+                    Func<bool> valid = concrete.CaptureDispatchValidation();
+                    return SendAsync(source, () => valid() &&
+                        (source is not ManagedSession manager || ReferenceEquals(manager.InnerSession, concrete)));
+                }
+                NodeId id = source.SessionId;
+                ITransportChannel channel = source.TransportChannel;
+                return SendAsync(source, () => source.SessionId == id &&
+                    ReferenceEquals(source.TransportChannel, channel));
             }
 
             ValueTask<T> SendAsync(ISessionClient owner, Func<bool>? isCurrent = null)
             {
-                if (original is IActiveSessionSource active && !ReferenceEquals(source, active.Current))
+                if ((original is IActiveSessionSource active && !ReferenceEquals(source, active.Current)) ||
+                    (isCurrent != null && !isCurrent()))
                 {
                     throw new ServiceResultException(StatusCodes.BadInvalidState);
                 }
@@ -206,7 +218,7 @@ namespace Opc.Ua.Client
 
         private static async ValueTask<uint> OpenOnOwnerAsync(
             ISessionClient client, FileTypeClient file, byte mode, NodeId openId, NodeId closeId,
-            bool allowAdditionalOutputs, CancellationToken ct)
+            bool allowAdditionalOutputs, Func<bool>? isCurrent, CancellationToken ct)
         {
             ArrayOf<CallMethodRequest> requests = [new CallMethodRequest
             {
@@ -216,7 +228,8 @@ namespace Opc.Ua.Client
             }];
             CallResponse response = openId.IsNull
                 ? await file.CallWithFallbackAsync(client, MethodIds.FileType_Open, Namespaces.OpcUa,
-                    BrowseNames.Open, requests[0].InputArguments, handleOwner: true, ct).ConfigureAwait(false)
+                    BrowseNames.Open, requests[0].InputArguments, handleOwner: true, isCurrent, ct)
+                    .ConfigureAwait(false)
                 : await client.CallAsync(null, requests, ct).ConfigureAwait(false);
             if (StatusCode.IsBad(response.ResponseHeader.ServiceResult))
             {
@@ -278,9 +291,11 @@ namespace Opc.Ua.Client
                 StatusCode status;
                 if (closeId.IsNull)
                 {
-                    (status, _) = await file.CallMethodWithStatusAsync(
+                    CallResponse response = await file.CallWithFallbackAsync(
                         client, MethodIds.FileType_Close, Namespaces.OpcUa, BrowseNames.Close,
-                        CancellationToken.None, Variant.From(handle)).ConfigureAwait(false);
+                        [Variant.From(handle)], handleOwner: false, isCurrent, CancellationToken.None)
+                        .ConfigureAwait(false);
+                    status = response.Results[0].StatusCode;
                 }
                 else
                 {

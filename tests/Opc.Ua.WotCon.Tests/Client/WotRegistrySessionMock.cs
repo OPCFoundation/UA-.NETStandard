@@ -41,6 +41,8 @@ namespace Opc.Ua.WotCon.Tests.Client
                 ObjectTypeIds.ThingDescriptionGroupType, messageContext.NamespaceUris);
 
             m_sessionMock = new Mock<ISession>(MockBehavior.Strict);
+            m_sessionMock.SetupGet(s => s.SessionId).Returns(new NodeId(1));
+            m_sessionMock.SetupGet(s => s.TransportChannel).Returns(new Mock<ITransportChannel>().Object);
             m_sessionMock.SetupGet(s => s.MessageContext).Returns(messageContext);
             m_sessionMock.SetupGet(s => s.NamespaceUris).Returns(messageContext.NamespaceUris);
 

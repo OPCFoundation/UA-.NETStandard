@@ -198,6 +198,8 @@ namespace Opc.Ua.Machinery.Tests
                 context.NamespaceUris.GetIndexOrAppend(Ua.Machinery.Jobs.Namespaces.MachineryJobs);
             }
             var session = new Mock<ISession>(MockBehavior.Strict);
+            session.SetupGet(value => value.SessionId).Returns(new NodeId(1));
+            session.SetupGet(value => value.TransportChannel).Returns(new Mock<ITransportChannel>().Object);
             session.SetupGet(value => value.MessageContext).Returns(context);
             session.SetupGet(value => value.NamespaceUris).Returns(context.NamespaceUris);
             return session;

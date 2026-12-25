@@ -34,6 +34,8 @@ namespace Opc.Ua.WotCon.Tests.Client
             context.NamespaceUris.GetIndexOrAppend(Namespaces.WotCon);
             m_commitId = ExpandedNodeId.ToNodeId(MethodIds.WoTAssetFileType_CloseAndUpdate, context.NamespaceUris);
             m_session = new Mock<ISessionClient>(MockBehavior.Strict);
+            m_session.SetupGet(s => s.SessionId).Returns(new NodeId(1));
+            m_session.SetupGet(s => s.TransportChannel).Returns(new Mock<ITransportChannel>().Object);
             m_session.SetupGet(s => s.MessageContext).Returns(context);
             m_session.Setup(s => s.CallAsync(
                     It.IsAny<RequestHeader>(), It.IsAny<ArrayOf<CallMethodRequest>>(),

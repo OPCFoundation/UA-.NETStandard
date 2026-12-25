@@ -35,6 +35,8 @@ namespace Opc.Ua.Client.Tests.FileSystem
             telemetry.SetupGet(t => t.LoggerFactory).Returns(factory.Object);
             var context = ServiceMessageContext.Create(telemetry.Object);
             m_session = new Mock<ISessionClient>(MockBehavior.Strict);
+            m_session.SetupGet(s => s.SessionId).Returns(new NodeId(1));
+            m_session.SetupGet(s => s.TransportChannel).Returns(new Mock<ITransportChannel>().Object);
             m_session.SetupGet(s => s.MessageContext).Returns(context);
             m_session.Setup(s => s.CallAsync(
                     It.IsAny<RequestHeader>(), It.IsAny<ArrayOf<CallMethodRequest>>(),
@@ -120,6 +122,27 @@ namespace Opc.Ua.Client.Tests.FileSystem
             Assert.That(m_calls[0].Request.MethodId, Is.EqualTo(close));
             Assert.That(m_calls[0].Request.InputArguments[0], Is.EqualTo(Variant.From(kHandle)));
             m_session.Verify(s => s.Dispose(), Times.Once);
+        }
+
+        [Test]
+        public async Task UnboundOpenDoesNotSendCleanupThroughReplacementChannelAsync()
+        {
+            var replacement = new Mock<ITransportChannel>();
+            m_session.Setup(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(),
+                It.IsAny<CancellationToken>())).Returns(() =>
+                {
+                    m_session.SetupGet(s => s.TransportChannel).Returns(replacement.Object);
+                    return new ValueTask<CallResponse>(new CallResponse
+                    {
+                        Results = [new CallMethodResult { OutputArguments = [Variant.From(kHandle)] }],
+                        DiagnosticInfos = [new DiagnosticInfo(), new DiagnosticInfo()]
+                    });
+                });
+            MethodOutputException? failure = await Assert.ThrowsAsync<MethodOutputException>(
+                async () => await m_file.OpenOwnedAsync(6).ConfigureAwait(false)).ConfigureAwait(false);
+            Assert.That(failure!.CleanupResult!.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+            m_session.Verify(s => s.CallAsync(null, It.IsAny<ArrayOf<CallMethodRequest>>(),
+                It.IsAny<CancellationToken>()), Times.Once);
         }
 
         [Test]

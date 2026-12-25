@@ -1931,6 +1931,13 @@ namespace Opc.Ua.Client.Subscriptions
                 m_publishRecoveryWatermark = m_publishRequestSequence;
                 m_publishRecoveryReported = false;
             }
+            foreach (IManagedSubscription subscription in Created)
+            {
+                if (subscription is MessageProcessor processor)
+                {
+                    processor.RecoverAfterReactivation();
+                }
+            }
         }
 
         /// <summary>

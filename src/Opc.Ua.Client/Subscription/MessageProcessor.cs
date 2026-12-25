@@ -687,6 +687,15 @@ namespace Opc.Ua.Client.Subscriptions
         private async Task ProcessMessageCoreAsync(
             IncomingMessage incoming, CancellationToken ct)
         {
+            if (m_retiredSequences is { Count: > 0 } retired && incoming.AvailableSequenceNumbers.Count != 0)
+            {
+                // A response queued before reactivation can finish conversion after the recovery marker.
+                foreach (uint sequence in SortAscendingWrapAware(retired.Intersect(
+                    incoming.AvailableSequenceNumbers).ToArray()))
+                {
+                    await TryRepublishAsync(sequence, sequence, ct).ConfigureAwait(false);
+                }
+            }
             uint curSeqNum = incoming.Message.SequenceNumber;
             bool isKeepAlive = incoming.Message.NotificationData.Count == 0;
             const uint kBackwardThreshold = 1u << 31;
@@ -745,6 +754,10 @@ namespace Opc.Ua.Client.Subscriptions
                             prevDataSeq);
                     }
                     ReleaseDeferredBodies(incoming.Message);
+                    if (m_retiredSequences?.Contains(curSeqNum) == true)
+                    {
+                        return;
+                    }
                     bool firstReceipt = m_notDispatched.Remove(curSeqNum);
                     firstReceipt |= TryConsumeSkippedSequenceNumber(curSeqNum);
                     if (firstReceipt)
@@ -1689,6 +1702,7 @@ namespace Opc.Ua.Client.Subscriptions
                 Array.Clear(m_skippedSequenceNumbers, 0, m_skippedSequenceNumbers.Length);
                 m_skippedSequenceNumberIndex = 0;
                 m_notDispatched.Clear();
+                m_retiredSequences?.Clear();
                 await initializeAsync(ct).ConfigureAwait(false);
             }
             finally
@@ -1771,6 +1785,24 @@ namespace Opc.Ua.Client.Subscriptions
                 .ConfigureAwait(false);
         }
 
+        /// <summary>
+        /// Schedules recovery on the partition reader even when the session resumes without transfer.
+        /// An existing transfer marker already carries the server's authoritative availability list.
+        /// </summary>
+        internal void RecoverAfterReactivation()
+        {
+            if (m_delivery == null)
+            {
+                return;
+            }
+            var recovery = new TransferRecovery([], MessageGeneration);
+            if (Interlocked.CompareExchange(ref m_transfer, recovery, null) == null &&
+                !m_messages.TryWrite(new IncomingMessage(new NotificationMessage(), [], [], default, 0, 0, true)))
+            {
+                Interlocked.CompareExchange(ref m_transfer, null, recovery);
+            }
+        }
+
         private async ValueTask RecoverTransferredMessagesCoreAsync(
             IReadOnlyList<uint> availableSequenceNumbers, long generation, CancellationToken ct)
         {
@@ -1781,6 +1813,14 @@ namespace Opc.Ua.Client.Subscriptions
                 if (m_delivery != null && generation != MessageGeneration)
                 {
                     return;
+                }
+                if (availableSequenceNumbers.Count == 0)
+                {
+                    if (m_retiredSequences is not { Count: > 0 } retired)
+                    {
+                        return;
+                    }
+                    availableSequenceNumbers = [.. retired];
                 }
                 BeginRecovery();
                 uint previousDataSequenceNumber = LastDataSequenceNumberProcessed;
@@ -1827,6 +1867,7 @@ namespace Opc.Ua.Client.Subscriptions
                             sequenceNumber,
                             LastDataSequenceNumberProcessed) &&
                         !m_notDispatched.Contains(sequenceNumber) &&
+                        m_retiredSequences?.Contains(sequenceNumber) != true &&
                         !IsSkippedSequenceNumber(sequenceNumber))
                     {
                         // The subscription survived the transfer with its
@@ -2177,7 +2218,20 @@ namespace Opc.Ua.Client.Subscriptions
                     waitForTransfer = advertised || error is NotificationConversionError { GenerationRetired: true };
                     if (waitForTransfer)
                     {
-                        RememberNotDispatched(sequenceNumber);
+                        m_retiredSequences ??= [];
+                        if (m_retiredSequences.Count >= kMaxNotDispatched)
+                        {
+                            var available = new HashSet<uint>(AvailableInRetransmissionQueue);
+                            m_retiredSequences.RemoveWhere(s => !available.Contains(s));
+                        }
+                        if (m_retiredSequences.Count < kMaxNotDispatched)
+                        {
+                            m_retiredSequences.Add(sequenceNumber);
+                        }
+                        else
+                        {
+                            waitForTransfer = m_retiredSequences.Contains(sequenceNumber);
+                        }
                     }
                 }
             }
@@ -2196,6 +2250,7 @@ namespace Opc.Ua.Client.Subscriptions
                 {
                     if (!waitForTransfer)
                     {
+                        m_retiredSequences?.Remove(sequenceNumber);
                         AckQueue.TrackAcknowledgement(this, MessageGeneration, message.SequenceNumber);
                     }
                     if (error != null)
@@ -2621,6 +2676,7 @@ namespace Opc.Ua.Client.Subscriptions
         /// moved past them. Only accessed with the dispatch gate held.
         /// </summary>
         private readonly HashSet<uint> m_notDispatched = [];
+        private HashSet<uint>? m_retiredSequences;
         private readonly Dictionary<uint, IncomingMessage> m_pendingMessages = [];
         /// <summary>
         /// Sequence numbers advertised as available while a gap was open.
