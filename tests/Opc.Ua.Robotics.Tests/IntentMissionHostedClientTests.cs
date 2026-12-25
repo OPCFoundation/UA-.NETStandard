@@ -3,6 +3,7 @@
 
 #if NET10_0_OR_GREATER
 using System;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -12,7 +13,9 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Moq;
 using NUnit.Framework;
+using Opc.Ua.Bindings;
 using Opc.Ua.Client;
 using Opc.Ua.Client.Subscriptions;
 using Opc.Ua.Client.Subscriptions.Streaming;
@@ -23,6 +26,7 @@ using Opc.Ua.Robotics.Server.Builders;
 using Opc.Ua.RobotIntent;
 using Opc.Ua.RobotIntent.Server;
 using Opc.Ua.Server.Hosting;
+using Opc.Ua.Server.UserDatabase;
 using ClientMissionUpdateOutcome = Opc.Ua.Robotics.Client.Intent.MissionUpdateOutcome;
 
 namespace Opc.Ua.Robotics.Tests
@@ -974,6 +978,88 @@ namespace Opc.Ua.Robotics.Tests
                 private readonly TaskCompletionSource<bool> m_release = new(
                     TaskCreationOptions.RunContinuationsAsynchronously);
             }
+
+            public ConcurrentQueue<string> Dispatches { get; } = new();
+
+            private sealed class SerialMissionExecutor(GatedExecutor inner, ConcurrentQueue<string> trace)
+                : IIntentExecutor, IRobotIntentCapabilityProvider
+            {
+                public async ValueTask<RobotIntentProviderCapabilities> GetCapabilitiesAsync(
+                    string controllerName, CancellationToken cancellationToken)
+                {
+                    RobotIntentProviderCapabilities report = await inner.GetCapabilitiesAsync(
+                        controllerName, cancellationToken).ConfigureAwait(false);
+                    return report with
+                    {
+                        Facets = [.. report.Facets.ToList().Union(["RI-Mission", "RI-Mission-Horizon"])]
+                    };
+                }
+
+                public async ValueTask<IntentOutcome> ExecuteAsync(
+                    IntentExecution execution, CancellationToken cancellationToken)
+                {
+                    trace.Enqueue("start:" + execution.IntentId);
+                    IntentOutcome outcome = await inner.ExecuteAsync(execution, cancellationToken)
+                        .ConfigureAwait(false);
+                    trace.Enqueue("end:" + execution.IntentId);
+                    return outcome;
+                }
+
+                public bool CanCancel(IntentExecution execution) => inner.CanCancel(execution);
+            }
+
+            public async Task<HostedMissionClient> OpenSignedAsync(MissionLoopback link)
+            {
+                Assert.That(Executor.MaxConcurrentIntents, Is.EqualTo(1u));
+                const string user = "mission-operator";
+                byte[] password = System.Text.Encoding.UTF8.GetBytes(Guid.NewGuid().ToString("N"));
+                var users = new LinqUserDatabase();
+                Assert.That(users.CreateUser(user, password, [Opc.Ua.Server.Role.Operator], default, string.Empty),
+                    Is.True);
+                var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                HostApplicationBuilder builder = Host.CreateApplicationBuilder();
+                builder.Logging.ClearProviders();
+                builder.Services.AddSingleton<IUserDatabase>(users);
+                builder.Services.AddSingleton<IIntentExecutor>(new SerialMissionExecutor(Executor, Dispatches));
+                builder.Services.AddSingleton<ITransportBindingRegistry>(link.Bindings);
+                builder.Services.AddOpcUa()
+                    .AddSecureServer(options =>
+                    {
+                        options.ApplicationName = "SignedMissionServer";
+                        options.ApplicationUri = "urn:localhost:OPCFoundation:SignedMissionServer";
+                        options.ProductUri = "uri:opcfoundation.org:SignedMissionServer";
+                        options.AutoAcceptUntrustedCertificates = true;
+                        options.EndpointUrls.Add("opc.tcp://localhost/MissionHosted");
+                    })
+                    .ConfigureRoles(options => options.Roles.Add(new Opc.Ua.Server.RoleDefinitionOptions
+                    {
+                        Name = "Operator",
+                        Identities =
+                        {
+                            new Opc.Ua.Server.RoleIdentityMappingOptions
+                            {
+                                CriteriaType = IdentityCriteriaType.UserName,
+                                Criteria = user
+                            }
+                        }
+                    }))
+                    .AddRobotIntent(options =>
+                        options.InstanceNamespaceUri = "urn:tests:robot-intent:mission-hosted")
+                    .ConfigureRobotIntent(ConfigureRobotIntentAsync)
+                    .AddStartupTask((_, _, _) =>
+                    {
+                        ready.TrySetResult();
+                        return default;
+                    });
+                m_host = builder.Build();
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+                await m_host.StartAsync(timeout.Token).ConfigureAwait(false);
+                m_clientConfiguration = await CreateClientConfigurationAsync().ConfigureAwait(false);
+                m_clientConfigurationReady = true;
+                await ready.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+                return await link.ConnectAsync(m_clientConfiguration, Telemetry,
+                    new UserIdentity(user, password.AsSpan()), timeout.Token).ConfigureAwait(false);
+            }
         }
 
         private sealed class HostedMissionClient(
@@ -993,6 +1079,943 @@ namespace Opc.Ua.Robotics.Tests
                 }
                 await Streaming.DisposeAsync().ConfigureAwait(false);
                 Session.Dispose();
+            }
+        }
+
+        // Replace the socket listener with paired byte queues. Both UA SecureChannel
+        // implementations, the Session, user-token checks and service dispatcher are real.
+        private sealed class MissionLoopback : TcpTransportListenerFactory, ITransportChannelFactory,
+            IUaSCByteTransportFactory, IAsyncDisposable
+        {
+            public MissionLoopback()
+            {
+                Bindings.RegisterListenerFactory(this);
+                Bindings.RegisterChannelFactory(this);
+            }
+
+            public DefaultTransportBindingRegistry Bindings { get; } = new();
+
+            public override ITransportListener Create(ITelemetryContext telemetry)
+            {
+                var listener = new Mock<ITransportListener>();
+                listener.SetupGet(l => l.ListenerId).Returns("mission");
+                listener.SetupGet(l => l.UriScheme).Returns(UriScheme);
+                listener.Setup(l => l.OpenAsync(It.IsAny<Uri>(), It.IsAny<TransportListenerSettings>(),
+                    It.IsAny<ITransportListenerCallback>(), It.IsAny<CancellationToken>()))
+                    .Callback<Uri, TransportListenerSettings, ITransportListenerCallback, CancellationToken>(
+                        (url, settings, callback, _) =>
+                        {
+                            m_url = url;
+                            m_settings = settings;
+                            m_callback = callback;
+                            m_endpoint.TrySetResult(settings.Descriptions!.First(e =>
+                                e.SecurityMode == MessageSecurityMode.SignAndEncrypt &&
+                                e.SecurityPolicyUri == SecurityPolicies.Basic256Sha256));
+                        });
+                return listener.Object;
+            }
+
+            public async Task<HostedMissionClient> ConnectAsync(ApplicationConfiguration configuration,
+                ITelemetryContext telemetry, UserIdentity identity, CancellationToken ct)
+            {
+                EndpointDescription description = await m_endpoint.Task.WaitAsync(ct).ConfigureAwait(false);
+                var endpoint = new ConfiguredEndpoint(null, description, EndpointConfiguration.Create(configuration));
+                m_manager = new ClientChannelManager(configuration, telemetry, Bindings);
+                var factory = new ChannelManagerSessionFactory(m_manager, telemetry,
+                    engineFactory: DefaultSubscriptionEngineFactory.Instance);
+                ISession session = await factory.CreateAsync(configuration, endpoint, false, false,
+                    "signed-mission", 60000, identity, default, ct).ConfigureAwait(false);
+                if (!session.TryGetSubscriptionManager(out ISubscriptionManager? manager))
+                {
+                    session.Dispose();
+                    throw new InvalidOperationException("Missing mission subscription manager.");
+                }
+                return new HostedMissionClient(session, new StreamingSubscription(manager));
+            }
+
+            ITransportChannel ITransportBindingFactory<ITransportChannel>.Create(ITelemetryContext telemetry)
+            {
+                return new UaSCUaBinaryTransportChannel(this, telemetry);
+            }
+
+            public string Implementation => "UA-INPROC";
+
+            public IUaSCByteTransport Create(BufferManager buffers, int size, ITelemetryContext telemetry)
+            {
+                var context = new ServiceMessageContext(telemetry, m_settings.Factory!)
+                {
+                    NamespaceUris = m_settings.NamespaceUris!
+                };
+                var quotas = new ChannelQuotas(context)
+                {
+                    MaxBufferSize = size,
+                    CertificateValidator = m_settings.CertificateValidator,
+                    SecurityPolicyRegistry = m_settings.SecurityPolicyRegistry,
+                    SessionBindingProvider = m_settings.SessionBindingProvider
+                };
+                var listener = new Mock<ITcpChannelListener>();
+                listener.SetupGet(l => l.EndpointUrl).Returns(m_url);
+                var channel = new TcpServerChannel("mission", listener.Object, buffers, quotas,
+                    m_settings.ServerCertificates!, m_settings.Descriptions!, telemetry);
+                m_channels.Enqueue(channel);
+                SecureChannelContext? negotiated = null;
+                channel.SetReportOpenSecureChannelAuditCallback((sender, _, certificate, error) =>
+                {
+                    if (error == null && certificate != null)
+                    {
+                        negotiated = new SecureChannelContext(sender.GlobalChannelId, sender.EndpointDescription,
+                            RequestEncoding.Binary, certificate.RawData,
+                            sender.EndpointDescription!.ServerCertificate.ToArray());
+                    }
+                });
+                channel.SetRequestReceivedCallback((sender, id, request) =>
+                    _ = DispatchAsync(channel, negotiated, id, request));
+                (InProcessTransport client, InProcessTransport server) =
+                    InProcessTransport.CreatePair(buffers, size, telemetry);
+                channel.Attach((uint)m_channels.Count, server);
+                return new ConnectedPeer(client);
+            }
+
+            private async Task DispatchAsync(TcpServerChannel channel, SecureChannelContext? context,
+                uint requestId, IServiceRequest request)
+            {
+                try
+                {
+                    if (context?.EndpointDescription?.SecurityMode != MessageSecurityMode.SignAndEncrypt)
+                    {
+                        throw new InvalidOperationException("Missing signed channel context.");
+                    }
+                    IServiceResponse response = await m_callback.ProcessRequestAsync(context, request)
+                        .ConfigureAwait(false);
+                    if (response is CallResponse call)
+                    {
+                        foreach (CallMethodResult result in call.Results)
+                        {
+                            m_calls.Enqueue((call.ResponseHeader.ServiceResult, result.StatusCode));
+                        }
+                    }
+                    await channel.SendResponseAsync(requestId, response).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    m_failures.Enqueue(ex);
+                }
+            }
+
+            public void AssertGoodCalls(int count)
+            {
+                // A refusal must be an application result, not a service or method error.
+                Assert.That(m_calls, Has.Count.EqualTo(count));
+                foreach ((StatusCode service, StatusCode method) in m_calls)
+                {
+                    TestContext.Out.WriteLine($"Call: service={service}, method={method}");
+                    Assert.That(service, Is.EqualTo(StatusCodes.Good));
+                    Assert.That(method, Is.EqualTo(StatusCodes.Good));
+                }
+            }
+
+            public async ValueTask DisposeAsync()
+            {
+                if (m_manager != null)
+                {
+                    await m_manager.DisposeAsync().ConfigureAwait(false);
+                }
+                foreach (TcpServerChannel channel in m_channels)
+                {
+                    channel.Dispose();
+                }
+                Assert.That(m_failures, Is.Empty);
+            }
+
+            private readonly TaskCompletionSource<EndpointDescription> m_endpoint = new(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            private readonly ConcurrentQueue<TcpServerChannel> m_channels = new();
+            private readonly ConcurrentQueue<Exception> m_failures = new();
+            private readonly ConcurrentQueue<(StatusCode Service, StatusCode Method)> m_calls = new();
+            private ClientChannelManager? m_manager;
+            private TransportListenerSettings m_settings = null!;
+            private ITransportListenerCallback m_callback = null!;
+            private Uri m_url = null!;
+
+            private sealed class ConnectedPeer(InProcessTransport peer) : IUaSCByteTransport
+            {
+                public EndPoint? LocalEndpoint => peer.LocalEndpoint;
+                public EndPoint? RemoteEndpoint => peer.RemoteEndpoint;
+                public TransportChannelFeatures Features => peer.Features;
+                public string Implementation => peer.Implementation;
+                public ValueTask ConnectAsync(Uri url, CancellationToken ct) => ValueTask.CompletedTask;
+                public ValueTask SendChunkAsync(ReadOnlyMemory<byte> chunk, CancellationToken ct) =>
+                    peer.SendChunkAsync(chunk, ct);
+                public ValueTask SendChunkAsync(BufferCollection buffers, CancellationToken ct) =>
+                    peer.SendChunkAsync(buffers, ct);
+                public ValueTask<ArraySegment<byte>> ReceiveChunkAsync(CancellationToken ct) =>
+                    peer.ReceiveChunkAsync(ct);
+                public void Close() => peer.Close();
+            }
+        }
+
+        [Test]
+        public async Task SignedControllerAdvertisesMissionHorizonAndRejectsUnknownMission()
+        {
+            await using var fixture = new HostedMissionFixture(execute: (_, _) =>
+                ValueTask.FromResult(IntentOutcome.Success));
+            await using var link = new MissionLoopback();
+            await using HostedMissionClient client = await fixture.OpenSignedAsync(link).ConfigureAwait(false);
+            RobotIntentControllerClient controller = await DiscoverSignedAsync(client, fixture.Telemetry)
+                .ConfigureAwait(false);
+            await using CommandAuthorityLease authority = await controller.RequestAuthorityAsync()
+                .ConfigureAwait(false);
+            await AssertHolderAsync(client.Session, controller, authority).ConfigureAwait(false);
+            RobotIntentControllerState before = await controller.ReadStateAsync().ConfigureAwait(false);
+            Assert.That(before.Missions, Is.Empty);
+            await AssertActiveMissionAsync(client.Session, controller, before, NodeId.Null).ConfigureAwait(false);
+            ClientMissionUpdateOutcome unknown = await controller.Transport.UpdateMissionAsync(
+                "absent-mission", 7, [Step("new", 1)]).ConfigureAwait(false);
+            Assert.That(unknown.Result, Is.EqualTo(MissionUpdateResultEnum.UnknownMission));
+            Assert.That(unknown.Message.Text, Is.Not.Null.And.Not.Empty);
+            RobotIntentControllerState after = await controller.ReadStateAsync().ConfigureAwait(false);
+            Assert.That(after.Missions, Is.Empty);
+            Assert.That(after.Operations, Is.Empty);
+            Assert.That(fixture.Dispatches, Is.Empty);
+            await AssertActiveMissionAsync(client.Session, controller, after, NodeId.Null).ConfigureAwait(false);
+            link.AssertGoodCalls(2); // RequestControl and UpdateMission
+        }
+
+        private static async Task<RobotIntentControllerClient> DiscoverSignedAsync(
+            HostedMissionClient client, ITelemetryContext telemetry, bool branching = false)
+        {
+            ISession session = client.Session;
+            Assert.That(session.Endpoint.SecurityMode, Is.EqualTo(MessageSecurityMode.SignAndEncrypt));
+            Assert.That(session.Identity.TokenType, Is.EqualTo(UserTokenType.UserName));
+            var discovery = new RobotIntentClient(session, telemetry, client.Streaming);
+            ArrayOf<RobotIntentNodeLookupEntry> controllers =
+                await discovery.DiscoverControllersAsync().ConfigureAwait(false);
+            Assert.That(controllers, Has.Count.EqualTo(1));
+            RobotIntentControllerClient controller = discovery.Controller(controllers[0].NodeId);
+            DataValue value = await session.ReadValueAsync(global::Opc.Ua.VariableIds
+                .Server_ServerCapabilities_ServerProfileArray).ConfigureAwait(false);
+            Assert.That(value.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(value.WrappedValue.TryGetValue(out ArrayOf<string> profiles), Is.True);
+            RobotIntentControllerInfo info = await controller.Transport.ReadControllerAsync().ConfigureAwait(false);
+            TestContext.Out.WriteLine($"Profiles: {string.Join(", ", profiles.ToArray()!)}");
+            TestContext.Out.WriteLine(
+                $"Controller {info.NodeId}: {string.Join(", ", info.SupportedFacets.ToArray()!)}");
+            Assert.That(info.MissionsSupported, Is.True);
+            Assert.That(info.MissionHorizonSupported, Is.True);
+            Assert.That(profiles.ToArray(), Does.Contain(RobotIntentConformanceUris.Facets.Mission));
+            Assert.That(profiles.ToArray(), Does.Contain(RobotIntentConformanceUris.Facets.MissionHorizon));
+            Assert.That(info.SupportedFacets.ToArray(), Does.Contain("RI-Mission"));
+            Assert.That(info.SupportedFacets.ToArray(), Does.Contain("RI-Mission-Horizon"));
+            if (branching)
+            {
+                Assert.That(profiles.ToArray(), Does.Contain(RobotIntentConformanceUris.Facets.MissionBranching));
+                Assert.That(info.MissionBranchingSupported, Is.True);
+                Assert.That(info.SupportedFacets.ToArray(), Does.Contain("RI-Mission-Branching"));
+            }
+            foreach (string name in new[] { "SubmitMission", "UpdateMission", "CancelMission" })
+            {
+                NodeId method = await controller.Transport.ResolveChildAsync(info.NodeId, name).ConfigureAwait(false);
+                Assert.That(method.IsNull, Is.False, name);
+                Node node = await session.ReadNodeAsync(method, NodeClass.Method).ConfigureAwait(false);
+                Assert.That(node.NodeClass, Is.EqualTo(NodeClass.Method), name);
+                Assert.That(((MethodNode)node).Executable, Is.True, name);
+                Assert.That(((MethodNode)node).UserExecutable, Is.True, name);
+            }
+            NodeId missions = await controller.Transport.ResolveChildAsync(info.NodeId, "Missions")
+                .ConfigureAwait(false);
+            Assert.That(missions.IsNull, Is.False);
+            return controller;
+        }
+
+        private static async Task AssertHolderAsync(ISession session, RobotIntentControllerClient controller,
+            CommandAuthorityLease authority)
+        {
+            RobotIntentControllerState state = await controller.ReadStateAsync().ConfigureAwait(false);
+            Assert.Multiple(() =>
+            {
+                Assert.That(session.SessionId.IsNull, Is.False);
+                Assert.That(authority.Granted, Is.True);
+                Assert.That(authority.CurrentOwner, Is.EqualTo(session.SessionId));
+                Assert.That(state.ControlOwner.Available, Is.True);
+                Assert.That(state.ControlOwner.Value, Is.EqualTo(session.SessionId));
+                Assert.That(state.OperationalMode.Available, Is.True);
+                Assert.That(state.OperationalMode.Value, Is.EqualTo(OperationalModeEnum.AutomaticExternal));
+                Assert.That(state.Ready.Available, Is.True);
+                Assert.That(state.Ready.Value, Is.True);
+            });
+        }
+
+        [Test]
+        public async Task SignedWaitingMissionRemainsActiveUntilCorrectedRelease()
+        {
+            var first = new StepGate(IntentOutcome.Success);
+            var next = new StepGate(IntentOutcome.Success);
+            await using var fixture = new HostedMissionFixture(execute: (execution, ct) => execution.IntentId switch
+            {
+                "wait-first" => first.ExecuteAsync(ct),
+                "wait-next" => next.ExecuteAsync(ct),
+                _ => throw new InvalidOperationException(execution.IntentId)
+            });
+            await using var link = new MissionLoopback();
+            await using HostedMissionClient client = await fixture.OpenSignedAsync(link).ConfigureAwait(false);
+            RobotIntentControllerClient controller = await DiscoverSignedAsync(client, fixture.Telemetry)
+                .ConfigureAwait(false);
+            await using CommandAuthorityLease authority = await controller.RequestAuthorityAsync()
+                .ConfigureAwait(false);
+            await AssertHolderAsync(client.Session, controller, authority).ConfigureAwait(false);
+            var mission = new MissionDataType
+            {
+                MissionId = "waiting-release",
+                MissionUpdateId = 11,
+                Steps = [ScheduledWait("first", 1), ScheduledWait("next", 2, released: false)],
+                Transitions = []
+            };
+            try
+            {
+                NodeId node = await SubmitAsync(controller, mission).ConfigureAwait(false);
+                await first.Started.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                MissionSnapshot running = await ReadAtStateAsync(client.Session, controller, node,
+                    ExecutionStateEnum.Executing).ConfigureAwait(false);
+                Assert.That(running.CurrentStepId, Is.EqualTo("first"));
+                NodeId predecessor = running.Mission.Steps[0].Operation;
+                Assert.That(predecessor.IsNull, Is.False);
+                Assert.That(running.Mission.Steps[1].Operation.IsNull, Is.True);
+                first.Release();
+
+                MissionSnapshot waiting = await ReadAtStateAsync(client.Session, controller, node,
+                    ExecutionStateEnum.WaitingForRelease).ConfigureAwait(false);
+                AssertDefinition(waiting, mission, 1);
+                Assert.That(waiting.Mission.Steps[0].Status, Is.EqualTo(ExecutionStateEnum.Succeeded));
+                Assert.That(waiting.Mission.Steps[0].Operation, Is.EqualTo(predecessor));
+                Assert.That(waiting.CurrentStepId, Is.Empty);
+                Assert.That(waiting.ActiveStepIds, Is.Empty);
+                Assert.That(waiting.Mission.Steps[1].Status, Is.EqualTo(ExecutionStateEnum.Accepted));
+                Assert.That(waiting.Mission.Steps[1].Operation.IsNull, Is.True);
+                Assert.That(next.Started.IsCompleted, Is.False);
+                string[] predecessorOnly = ["start:wait-first", "end:wait-first"];
+                Assert.That(fixture.Dispatches, Is.EqualTo(predecessorOnly));
+
+                var invalid = ScheduledWait("next", 2);
+                invalid.Intent = new LinearMoveIntentDataType { IntentId = "unsupported" };
+                ClientMissionUpdateOutcome rejected = await controller.Transport.UpdateMissionAsync(
+                    mission.MissionId!, 12, [mission.Steps[0], invalid]).ConfigureAwait(false);
+                Assert.That(rejected.Result, Is.EqualTo(MissionUpdateResultEnum.Rejected));
+                Assert.That(rejected.Message.Text, Is.Not.Null.And.Not.Empty);
+                MissionSnapshot unchanged = await ReadAtStateAsync(client.Session, controller, node,
+                    ExecutionStateEnum.WaitingForRelease, stable: true).ConfigureAwait(false);
+                AssertUnchanged(waiting, unchanged);
+                Assert.That(next.Started.IsCompleted, Is.False);
+                Assert.That(fixture.Dispatches, Is.EqualTo(predecessorOnly));
+
+                mission.MissionUpdateId = 12;
+                mission.Steps[1].Released = true;
+                ClientMissionUpdateOutcome accepted = await controller.Transport.UpdateMissionAsync(
+                    mission.MissionId!, 12, mission.Steps).ConfigureAwait(false);
+                Assert.That(accepted.Result, Is.EqualTo(MissionUpdateResultEnum.Accepted), accepted.Message.Text);
+                await next.Started.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                MissionSnapshot resumed = await ReadAtStateAsync(client.Session, controller, node,
+                    ExecutionStateEnum.Executing).ConfigureAwait(false);
+                AssertDefinition(resumed, mission, 2);
+                Assert.That(resumed.CurrentStepId, Is.EqualTo("next"));
+                Assert.That(resumed.Mission.Steps[0].Operation, Is.EqualTo(predecessor));
+                Assert.That(resumed.Mission.Steps[1].Status, Is.EqualTo(ExecutionStateEnum.Executing));
+                Assert.That(resumed.Mission.Steps[1].Operation.IsNull, Is.False);
+                Assert.That(resumed.Mission.Steps[1].Operation, Is.Not.EqualTo(predecessor));
+                next.Release();
+                MissionSnapshot completed = await ReadAtStateAsync(client.Session, controller, node,
+                    ExecutionStateEnum.Succeeded).ConfigureAwait(false);
+                AssertDefinition(completed, mission, 2);
+                Assert.That(completed.Result!.CompletedSteps, Is.EqualTo(2u));
+                Assert.That(completed.Mission.Steps[1].Status, Is.EqualTo(ExecutionStateEnum.Succeeded));
+                Assert.That(completed.Mission.Steps[1].Operation, Is.EqualTo(resumed.Mission.Steps[1].Operation));
+                string[] both = [.. predecessorOnly, "start:wait-next", "end:wait-next"];
+                Assert.That(fixture.Dispatches, Is.EqualTo(both));
+                link.AssertGoodCalls(4); // Grant, submit, refuse, retry
+            }
+            finally
+            {
+                first.Release();
+                next.Release();
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task SignedJoinStartsOnlyAfterTheSelectedPredecessorFinishes(bool entryFails)
+        {
+            var entry = new StepGate(entryFails
+                ? IntentOutcome.Fail(IntentFailureEnum.Other, "entry failed")
+                : IntentOutcome.Success);
+            var fallback = new StepGate(IntentOutcome.Success);
+            var join = new StepGate(IntentOutcome.Success);
+            await using var fixture = new HostedMissionFixture(enableBranching: true, execute: (execution, ct) =>
+                execution.IntentId switch
+                {
+                    "wait-entry" => entry.ExecuteAsync(ct),
+                    "wait-recovery" => fallback.ExecuteAsync(ct),
+                    "wait-join" => join.ExecuteAsync(ct),
+                    _ => throw new InvalidOperationException(execution.IntentId)
+                });
+            await using var link = new MissionLoopback();
+            await using HostedMissionClient client = await fixture.OpenSignedAsync(link).ConfigureAwait(false);
+            RobotIntentControllerClient controller = await DiscoverSignedAsync(
+                client, fixture.Telemetry, branching: true).ConfigureAwait(false);
+            await using CommandAuthorityLease authority = await controller.RequestAuthorityAsync()
+                .ConfigureAwait(false);
+            await AssertHolderAsync(client.Session, controller, authority).ConfigureAwait(false);
+            var mission = new MissionDataType
+            {
+                MissionId = "alternative-join",
+                Steps = [ScheduledWait("entry", 1), ScheduledWait("recovery", 2), ScheduledWait("join", 3)],
+                Transitions = [Transition("entry", "join"), Transition("recovery", "join")]
+            };
+            mission.Steps[0].ErrorPolicy = ErrorPolicyEnum.Fallback;
+            mission.Steps[0].FallbackStepId = "recovery";
+            try
+            {
+                NodeId node = await SubmitAsync(controller, mission).ConfigureAwait(false);
+                await entry.Started.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                MissionSnapshot initial = await ReadAtStateAsync(client.Session, controller, node,
+                    ExecutionStateEnum.Executing).ConfigureAwait(false);
+                Assert.That(initial.ActiveStepIds.ToArray(), Is.EqualTo((string[])["entry"]));
+                Assert.That(initial.Mission.Transitions, Has.Count.EqualTo(2));
+                Assert.That(initial.Mission.Transitions[0].IsEqual(mission.Transitions[0]), Is.True);
+                Assert.That(initial.Mission.Transitions[1].IsEqual(mission.Transitions[1]), Is.True);
+                Assert.That(initial.Mission.Steps[0].ErrorPolicy, Is.EqualTo(ErrorPolicyEnum.Fallback));
+                Assert.That(initial.Mission.Steps[0].FallbackStepId, Is.EqualTo("recovery"));
+                Assert.That(initial.Mission.Steps[0].Status, Is.EqualTo(ExecutionStateEnum.Executing));
+                Assert.That(initial.Mission.Steps[0].Operation.IsNull, Is.False);
+                Assert.That(initial.Mission.Steps[1].Operation.IsNull, Is.True);
+                Assert.That(initial.Mission.Steps[2].Operation.IsNull, Is.True);
+                Assert.That(fallback.Started.IsCompleted, Is.False);
+                Assert.That(join.Started.IsCompleted, Is.False);
+                entry.Release();
+
+                NodeId recoveryNode = NodeId.Null;
+                if (entryFails)
+                {
+                    await fallback.Started.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                    MissionSnapshot recovering = await ReadAtStateAsync(client.Session, controller, node,
+                        ExecutionStateEnum.Executing).ConfigureAwait(false);
+                    Assert.That(recovering.Mission.Steps[0].Status, Is.EqualTo(ExecutionStateEnum.Failed));
+                    Assert.That(recovering.ActiveStepIds.ToArray(), Is.EqualTo((string[])["recovery"]));
+                    Assert.That(recovering.Mission.Steps[1].Status, Is.EqualTo(ExecutionStateEnum.Executing));
+                    recoveryNode = recovering.Mission.Steps[1].Operation;
+                    Assert.That(recoveryNode.IsNull, Is.False);
+                    Assert.That(recovering.Mission.Steps[2].Operation.IsNull, Is.True);
+                    Assert.That(join.Started.IsCompleted, Is.False);
+                    fallback.Release();
+                }
+                await join.Started.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                MissionSnapshot joining = await ReadAtStateAsync(client.Session, controller, node,
+                    ExecutionStateEnum.Executing).ConfigureAwait(false);
+                Assert.That(joining.ActiveStepIds.ToArray(), Is.EqualTo((string[])["join"]));
+                Assert.That(joining.Mission.Steps[0].Operation, Is.EqualTo(initial.Mission.Steps[0].Operation));
+                Assert.That(joining.Mission.Steps[0].Status,
+                    Is.EqualTo(entryFails ? ExecutionStateEnum.Failed : ExecutionStateEnum.Succeeded));
+                Assert.That(joining.Mission.Steps[1].Operation, Is.EqualTo(recoveryNode));
+                Assert.That(joining.Mission.Steps[1].Status,
+                    Is.EqualTo(entryFails ? ExecutionStateEnum.Succeeded : ExecutionStateEnum.Accepted));
+                Assert.That(joining.Mission.Steps[2].Operation.IsNull, Is.False);
+                Assert.That(joining.Mission.Steps[2].Status, Is.EqualTo(ExecutionStateEnum.Executing));
+                join.Release();
+                MissionSnapshot completed = await ReadAtStateAsync(client.Session, controller, node,
+                    ExecutionStateEnum.Succeeded).ConfigureAwait(false);
+                Assert.That(completed.Mission.Steps[1].Operation, Is.EqualTo(recoveryNode));
+                Assert.That(completed.Mission.Steps[2].Operation, Is.EqualTo(joining.Mission.Steps[2].Operation));
+                Assert.That(completed.Mission.Steps[2].Status, Is.EqualTo(ExecutionStateEnum.Succeeded));
+                Assert.That(fallback.Started.IsCompleted, Is.EqualTo(entryFails));
+                string[] expected = entryFails
+                    ? ["start:wait-entry", "end:wait-entry", "start:wait-recovery", "end:wait-recovery",
+                        "start:wait-join", "end:wait-join"]
+                    : ["start:wait-entry", "end:wait-entry", "start:wait-join", "end:wait-join"];
+                Assert.That(fixture.Dispatches, Is.EqualTo(expected));
+                link.AssertGoodCalls(2); // Grant and submit
+            }
+            finally
+            {
+                entry.Release();
+                fallback.Release();
+                join.Release();
+            }
+        }
+
+        private static MissionStepDataType ScheduledWait(string id, uint sequence, bool released = true)
+        {
+            MissionStepDataType step = Step(id, sequence);
+            step.Released = released;
+            step.Intent = new WaitIntentDataType { IntentId = "wait-" + id, Duration = sequence * 1.5 };
+            return step;
+        }
+
+        private static async Task<NodeId> SubmitAsync(RobotIntentControllerClient controller, MissionDataType mission)
+        {
+            MissionSubmissionResult result = await controller.SubmitMissionAsync(mission).ConfigureAwait(false);
+            Assert.That(result.Accepted, Is.True, result.Message.Text);
+            Assert.That(result.MissionId, Is.EqualTo(mission.MissionId));
+            Assert.That(result.Operation.IsNull, Is.False);
+            return result.Operation;
+        }
+
+        private static async Task AssertActiveMissionAsync(ISession session, RobotIntentControllerClient controller,
+            RobotIntentControllerState state, NodeId expected)
+        {
+            Assert.That(state.ActiveMission.Available, Is.True);
+            Assert.That(state.ActiveMission.Value, Is.EqualTo(expected));
+            NodeId array = await controller.Transport.ResolveChildAsync(state.ControllerId, "ActiveMissions")
+                .ConfigureAwait(false);
+            Assert.That(array.IsNull, Is.False);
+            DataValue value = await session.ReadValueAsync(array).ConfigureAwait(false);
+            Assert.That(value.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(value.WrappedValue.TryGetValue(out ArrayOf<NodeId> nodes), Is.True);
+            Assert.That(nodes.ToArray(), Is.EqualTo(expected.IsNull ? Array.Empty<NodeId>() : [expected]));
+        }
+
+        private static async Task<MissionSnapshot> ReadAtStateAsync(ISession session,
+            RobotIntentControllerClient controller, NodeId node, ExecutionStateEnum expected,
+            bool stable = false, NodeId? unrelated = null)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            MissionSnapshot snapshot;
+            do
+            {
+                timeout.Token.ThrowIfCancellationRequested();
+                snapshot = await controller.Transport.ReadMissionSnapshotAsync(node, timeout.Token)
+                    .ConfigureAwait(false);
+            }
+            while (!stable && snapshot.ExecutionState != expected &&
+                !RobotIntentRules.IsTerminal(snapshot.ExecutionState));
+            Assert.That(snapshot.ExecutionState, Is.EqualTo(expected), snapshot.FailureMessage.Text);
+            bool completed = expected is ExecutionStateEnum.Succeeded or ExecutionStateEnum.Failed;
+            NodeId id = node;
+            foreach (string name in new[] { "CurrentState", "Id" })
+            {
+                (ArrayOf<ArrayOf<ReferenceDescription>> results, _) = await session.ManagedBrowseAsync(
+                    null, null, [id], 0, BrowseDirection.Forward,
+                    global::Opc.Ua.ReferenceTypeIds.HierarchicalReferences,
+                    includeSubtypes: true, (uint)NodeClass.Variable, timeout.Token).ConfigureAwait(false);
+                ReferenceDescription child = results[0].ToList()
+                    .Single(r => r.BrowseName == new QualifiedName(name, 0));
+                id = ExpandedNodeId.ToNodeId(child.NodeId, session.NamespaceUris);
+            }
+            DataValue value = await session.ReadValueAsync(id, timeout.Token).ConfigureAwait(false);
+            Assert.That(value.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(value.WrappedValue.TryGetValue(out NodeId stateId), Is.True);
+            Assert.That(stateId, Is.EqualTo(new NodeId(completed
+                ? global::Opc.Ua.Objects.ProgramStateMachineType_Halted
+                : global::Opc.Ua.Objects.ProgramStateMachineType_Running, 0)));
+
+            RobotIntentControllerState state = await controller.ReadStateAsync(timeout.Token).ConfigureAwait(false);
+            Assert.That(state.ControlOwner.Available, Is.True);
+            Assert.That(state.ControlOwner.Value, Is.EqualTo(session.SessionId));
+            Assert.That(state.Missions.ToList().Select(m => m.NodeId), Is.EqualTo(new[] { node }));
+            await AssertActiveMissionAsync(session, controller, state, completed ? NodeId.Null : node)
+                .ConfigureAwait(false);
+            var operations = snapshot.Mission.Steps.ToList().Select(s => s.Operation).Where(op => !op.IsNull).ToList();
+            if (unrelated is NodeId direct)
+            {
+                operations.Add(direct);
+            }
+            Assert.That(state.Operations.ToList().Select(o => o.NodeId), Is.EquivalentTo(operations));
+            return snapshot;
+        }
+
+        private static void AssertDefinition(MissionSnapshot observed, MissionDataType expected, uint released)
+        {
+            Assert.That(observed.MissionId, Is.EqualTo(expected.MissionId));
+            Assert.That(observed.Mission.MissionId, Is.EqualTo(expected.MissionId));
+            Assert.That(observed.MissionUpdateId, Is.EqualTo(expected.MissionUpdateId));
+            Assert.That(observed.Mission.MissionUpdateId, Is.EqualTo(expected.MissionUpdateId));
+            Assert.That(observed.ReleasedStepCount, Is.EqualTo(released));
+            Assert.That(observed.Mission.Transitions, Is.Empty);
+            Assert.That(observed.Mission.Steps, Has.Count.EqualTo(expected.Steps.Count));
+            for (int i = 0; i < expected.Steps.Count; i++)
+            {
+                MissionStepDataType actual = observed.Mission.Steps[i];
+                var definition = (MissionStepDataType)actual.Clone();
+                // Status and Operation are observations. Compare them independently at a stable gate.
+                definition.Status = expected.Steps[i].Status;
+                definition.Operation = expected.Steps[i].Operation;
+                Assert.That(definition.IsEqual(expected.Steps[i]), Is.True, $"Step definition at {i}");
+            }
+        }
+
+        private static void AssertUnchanged(MissionSnapshot before, MissionSnapshot after)
+        {
+            AssertDefinition(after, before.Mission, before.ReleasedStepCount);
+            Assert.That(after.MissionUpdateId, Is.EqualTo(before.MissionUpdateId));
+            Assert.That(after.Mission.IsEqual(before.Mission), Is.True, "Runtime status and operation references");
+            Assert.That(after.CurrentStepId, Is.EqualTo(before.CurrentStepId));
+            Assert.That(after.ActiveStepIds.ToArray(), Is.EqualTo(before.ActiveStepIds.ToArray()));
+        }
+
+        /// <summary>
+        /// Hold each child across independent mission and operation reads. The second
+        /// child can fail only after admission, so its cause must survive the abort.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task SignedMissionStepsTrackTheirOperationsThroughSuccessOrAbort(bool failSecond)
+        {
+            const string cause = "simulated workspace limit";
+            StepGate[] gates =
+            [
+                new(IntentOutcome.Success),
+                new(failSecond
+                    ? IntentOutcome.Fail(IntentFailureEnum.SafetyLimitExceeded, cause)
+                    : IntentOutcome.Success),
+                new(IntentOutcome.Success)
+            ];
+            var mission = new MissionDataType
+            {
+                MissionId = "sequential",
+                Steps = [ScheduledWait("first", 1), ScheduledWait("second", 2), ScheduledWait("third", 3)],
+                Transitions = []
+            };
+            await using var fixture = new HostedMissionFixture(execute: (execution, ct) =>
+                execution.IntentId switch
+                {
+                    "wait-first" => gates[0].ExecuteAsync(ct),
+                    "wait-second" => gates[1].ExecuteAsync(ct),
+                    "wait-third" => gates[2].ExecuteAsync(ct),
+                    _ => throw new InvalidOperationException(execution.IntentId)
+                });
+            await using var link = new MissionLoopback();
+            await using HostedMissionClient client = await fixture.OpenSignedAsync(link).ConfigureAwait(false);
+            RobotIntentControllerClient controller = await DiscoverSignedAsync(client, fixture.Telemetry)
+                .ConfigureAwait(false);
+            await using CommandAuthorityLease authority = await controller.RequestAuthorityAsync()
+                .ConfigureAwait(false);
+            await AssertHolderAsync(client.Session, controller, authority).ConfigureAwait(false);
+            int count = failSecond ? 2 : 3;
+            var operations = new NodeId[count];
+            try
+            {
+                NodeId node = await SubmitAsync(controller, mission).ConfigureAwait(false);
+                for (int i = 0; i < count; i++)
+                {
+                    await gates[i].Started.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                    MissionSnapshot running = await ReadAtStateAsync(client.Session, controller, node,
+                        ExecutionStateEnum.Executing).ConfigureAwait(false);
+                    AssertDefinition(running, mission, 3);
+                    Assert.That(running.CurrentStepId, Is.EqualTo(mission.Steps[i].StepId));
+                    Assert.That(running.ActiveStepIds.ToArray(), Is.EqualTo(new[] { mission.Steps[i].StepId }));
+                    operations[i] = running.Mission.Steps[i].Operation;
+                    for (int j = 0; j <= i; j++)
+                    {
+                        await CheckChildAsync(running, j, j == i
+                            ? ExecutionStateEnum.Executing : ExecutionStateEnum.Succeeded).ConfigureAwait(false);
+                    }
+                    for (int j = i + 1; j < gates.Length; j++)
+                    {
+                        Assert.That(running.Mission.Steps[j].Operation.IsNull, Is.True);
+                        Assert.That(gates[j].Started.IsCompleted, Is.False);
+                    }
+                    gates[i].Release();
+                }
+                ExecutionStateEnum expected = failSecond ? ExecutionStateEnum.Failed : ExecutionStateEnum.Succeeded;
+                MissionSnapshot terminal = await ReadAtStateAsync(client.Session, controller, node, expected)
+                    .ConfigureAwait(false);
+                AssertDefinition(terminal, mission, 3);
+                Assert.That(operations, Is.Unique);
+                for (int i = 0; i < count; i++)
+                {
+                    await CheckChildAsync(terminal, i, i == 1 ? expected : ExecutionStateEnum.Succeeded)
+                        .ConfigureAwait(false);
+                }
+                IntentFailureEnum failure = failSecond ? IntentFailureEnum.SafetyLimitExceeded : IntentFailureEnum.None;
+                Assert.That(terminal.ActiveStepIds, Is.Empty);
+                Assert.That(terminal.Failure, Is.EqualTo(failure));
+                Assert.That(terminal.Result!.State, Is.EqualTo(expected));
+                Assert.That(terminal.Result.MissionId, Is.EqualTo(mission.MissionId));
+                Assert.That(terminal.Result.CompletedSteps, Is.EqualTo((uint)count));
+                Assert.That(terminal.Result.Failure, Is.EqualTo(failure));
+                Assert.That(terminal.Result.FailedStepId, Is.EqualTo(failSecond ? "second" : string.Empty));
+                Assert.That(terminal.Result.FailedOperation, Is.EqualTo(failSecond ? operations[1] : NodeId.Null));
+                if (failSecond)
+                {
+                    Assert.That(terminal.FailureMessage.Text, Is.EqualTo(cause));
+                    Assert.That(terminal.Result.Message.Text, Is.EqualTo(cause));
+                    Assert.That(terminal.Mission.Steps[2].Operation.IsNull, Is.True);
+                    Assert.That(gates[2].Started.IsCompleted, Is.False);
+                }
+                string[] dispatches = ["start:wait-first", "end:wait-first", "start:wait-second", "end:wait-second"];
+                Assert.That(fixture.Dispatches, Is.EqualTo(failSecond
+                    ? dispatches : [.. dispatches, "start:wait-third", "end:wait-third"]));
+                link.AssertGoodCalls(2);
+            }
+            finally
+            {
+                foreach (StepGate gate in gates)
+                {
+                    gate.Release();
+                }
+            }
+
+            async Task CheckChildAsync(MissionSnapshot snapshot, int index, ExecutionStateEnum expected)
+            {
+                MissionStepDataType step = snapshot.Mission.Steps[index];
+                Assert.That(step.Operation.IsNull, Is.False);
+                Assert.That(step.Operation, Is.EqualTo(operations[index]));
+                Assert.That(step.Status, Is.EqualTo(expected));
+                IntentOperationSnapshot child = await controller.Transport.ReadOperationSnapshotAsync(step.Operation)
+                    .ConfigureAwait(false);
+                Assert.That(child.IntentId, Is.EqualTo(mission.Steps[index].Intent.IntentId));
+                Assert.That(child.ExecutionState, Is.EqualTo(expected));
+                if (expected != ExecutionStateEnum.Executing)
+                {
+                    Assert.That(child.Result.IntentId, Is.EqualTo(child.IntentId));
+                    Assert.That(child.Result.State, Is.EqualTo(expected));
+                    Assert.That(child.Result.Failure, Is.EqualTo(expected == ExecutionStateEnum.Failed
+                        ? IntentFailureEnum.SafetyLimitExceeded : IntentFailureEnum.None));
+                    if (expected == ExecutionStateEnum.Failed)
+                    {
+                        Assert.That(child.Result.Message.Text, Is.EqualTo(cause));
+                    }
+                }
+            }
+        }
+
+        [Test]
+        public async Task SignedHorizonCommitsOnlyTheValidRevisionWhileTheFirstStepIsGated()
+        {
+            var first = new StepGate(IntentOutcome.Success);
+            await using var fixture = new HostedMissionFixture(execute: (execution, ct) =>
+                execution.IntentId == "wait-first"
+                    ? first.ExecuteAsync(ct)
+                    : ValueTask.FromResult(IntentOutcome.Success));
+            await using var link = new MissionLoopback();
+            await using HostedMissionClient client = await fixture.OpenSignedAsync(link).ConfigureAwait(false);
+            RobotIntentControllerClient controller = await DiscoverSignedAsync(client, fixture.Telemetry)
+                .ConfigureAwait(false);
+            await using CommandAuthorityLease authority = await controller.RequestAuthorityAsync()
+                .ConfigureAwait(false);
+            await AssertHolderAsync(client.Session, controller, authority).ConfigureAwait(false);
+
+            const string id = "replace-two-held";
+            var mission = new MissionDataType
+            {
+                MissionId = id,
+                MissionUpdateId = 20,
+                Steps =
+                [
+                    ScheduledWait("first", 1), ScheduledWait("second", 2),
+                    ScheduledWait("discard-a", 3, released: false), ScheduledWait("discard-b", 4, released: false)
+                ],
+                Transitions = []
+            };
+            try
+            {
+                NodeId node = await SubmitAsync(controller, mission).ConfigureAwait(false);
+                await first.Started.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                MissionSnapshot initial = await ReadAtStateAsync(client.Session, controller, node,
+                    ExecutionStateEnum.Executing).ConfigureAwait(false);
+                AssertDefinition(initial, mission, 2);
+                NodeId running = initial.Mission.Steps[0].Operation;
+                Assert.That(running.IsNull, Is.False);
+                AssertOnlyFirstRunning(initial);
+
+                MissionStepDataType a = mission.Steps[0];
+                MissionStepDataType b = mission.Steps[1];
+                MissionStepDataType c = mission.Steps[2];
+                MissionStepDataType d = mission.Steps[3];
+                var edited = (MissionStepDataType)b.Clone();
+                ((WaitIntentDataType)edited.Intent).Duration = 8.5;
+                await RefuseAsync(initial, 21, [a, edited, c, d], MissionUpdateResultEnum.BaseConflict, "payload")
+                    .ConfigureAwait(false);
+                await RefuseAsync(initial, 21, [a, c, d], MissionUpdateResultEnum.BaseConflict, "removal")
+                    .ConfigureAwait(false);
+                await RefuseAsync(initial, 21, [b, a, c, d], MissionUpdateResultEnum.BaseConflict, "swap")
+                    .ConfigureAwait(false);
+                MissionStepDataType duplicate = ScheduledWait("distinct-intent", 3, released: false);
+                duplicate.StepId = a.StepId;
+                await RefuseAsync(initial, 21, [a, b, duplicate, d], MissionUpdateResultEnum.Rejected, "duplicate")
+                    .ConfigureAwait(false);
+
+                var replacement = new MissionDataType
+                {
+                    MissionId = id,
+                    MissionUpdateId = 21,
+                    Steps = [a, b, ScheduledWait("replacement", 5)],
+                    Transitions = []
+                };
+                ClientMissionUpdateOutcome accepted = await controller.Transport.UpdateMissionAsync(
+                    id, 21, replacement.Steps).ConfigureAwait(false);
+                Assert.That(accepted.Result, Is.EqualTo(MissionUpdateResultEnum.Accepted), accepted.Message.Text);
+                MissionSnapshot committed = await ReadAtStateAsync(client.Session, controller, node,
+                    ExecutionStateEnum.Executing).ConfigureAwait(false);
+                AssertDefinition(committed, replacement, 3);
+                AssertOnlyFirstRunning(committed);
+
+                // The higher-level controller caches accepted revisions. Exercise the server on both replays.
+                await RefuseAsync(committed, 21, replacement.Steps, MissionUpdateResultEnum.Outdated, "equal")
+                    .ConfigureAwait(false);
+                await RefuseAsync(committed, 21, [.. replacement.Steps, ScheduledWait("extra", 6)],
+                    MissionUpdateResultEnum.Outdated, "equal with new suffix").ConfigureAwait(false);
+                await RefuseAsync(committed, 20, [.. replacement.Steps, ScheduledWait("late", 6)],
+                    MissionUpdateResultEnum.Outdated, "lower").ConfigureAwait(false);
+                link.AssertGoodCalls(10); // Grant, submit, four refusals, commit and three stale updates
+
+                first.Release();
+                MissionSnapshot completed = await ReadAtStateAsync(client.Session, controller, node,
+                    ExecutionStateEnum.Succeeded).ConfigureAwait(false);
+                AssertDefinition(completed, replacement, 3);
+                Assert.That(completed.Result!.CompletedSteps, Is.EqualTo(3u));
+                Assert.That(completed.Mission.Steps[0].Operation, Is.EqualTo(running));
+                Assert.That(completed.Mission.Steps.ToList().Select(s => s.Operation), Is.Unique);
+                foreach (MissionStepDataType step in completed.Mission.Steps)
+                {
+                    Assert.That(step.Status, Is.EqualTo(ExecutionStateEnum.Succeeded));
+                    Assert.That(step.Operation.IsNull, Is.False);
+                }
+                string[] expected =
+                [
+                    "start:wait-first", "end:wait-first", "start:wait-second", "end:wait-second",
+                    "start:wait-replacement", "end:wait-replacement"
+                ];
+                Assert.That(fixture.Dispatches, Is.EqualTo(expected));
+
+                void AssertOnlyFirstRunning(MissionSnapshot snapshot)
+                {
+                    Assert.That(snapshot.ActiveStepIds.ToArray(), Is.EqualTo((string[])["first"]));
+                    Assert.That(snapshot.CurrentStepId, Is.EqualTo("first"));
+                    Assert.That(snapshot.Mission.Steps[0].Operation, Is.EqualTo(running));
+                    Assert.That(snapshot.Mission.Steps[0].Status, Is.EqualTo(ExecutionStateEnum.Executing));
+                    foreach (MissionStepDataType step in snapshot.Mission.Steps.ToList().Skip(1))
+                    {
+                        Assert.That(step.Status, Is.EqualTo(ExecutionStateEnum.Accepted));
+                        Assert.That(step.Operation.IsNull, Is.True);
+                    }
+                    Assert.That(fixture.Dispatches, Is.EqualTo((string[])["start:wait-first"]));
+                }
+
+                async Task RefuseAsync(MissionSnapshot before, uint revision, ArrayOf<MissionStepDataType> steps,
+                    MissionUpdateResultEnum expectedResult, string change)
+                {
+                    ClientMissionUpdateOutcome refusal = await controller.Transport.UpdateMissionAsync(
+                        id, revision, steps).ConfigureAwait(false);
+                    Assert.That(refusal.Result, Is.EqualTo(expectedResult), change);
+                    Assert.That(refusal.Message.Text, Is.Not.Null.And.Not.Empty, change);
+                    MissionSnapshot after = await ReadAtStateAsync(client.Session, controller, node,
+                        ExecutionStateEnum.Executing, stable: true).ConfigureAwait(false);
+                    AssertUnchanged(before, after);
+                    AssertOnlyFirstRunning(after);
+                }
+            }
+            finally
+            {
+                first.Release();
+            }
+        }
+
+        [Test]
+        public async Task SignedDirectIntentCannotSupplyMissionObservationsOnAdmissionOrUpdate()
+        {
+            var direct = new StepGate(IntentOutcome.Success);
+            var child = new StepGate(IntentOutcome.Success);
+            await using var fixture = new HostedMissionFixture(execute: (execution, ct) => execution.IntentId switch
+            {
+                "standalone" => direct.ExecuteAsync(ct),
+                "wait-child" => child.ExecuteAsync(ct),
+                _ => throw new InvalidOperationException(execution.IntentId)
+            });
+            await using var link = new MissionLoopback();
+            await using HostedMissionClient client = await fixture.OpenSignedAsync(link).ConfigureAwait(false);
+            RobotIntentControllerClient controller = await DiscoverSignedAsync(client, fixture.Telemetry)
+                .ConfigureAwait(false);
+            await using CommandAuthorityLease authority = await controller.RequestAuthorityAsync()
+                .ConfigureAwait(false);
+            await AssertHolderAsync(client.Session, controller, authority).ConfigureAwait(false);
+            RobotIntentControllerState idle = await controller.ReadStateAsync().ConfigureAwait(false);
+            Assert.That(idle.Operations, Is.Empty);
+            Assert.That(idle.Missions, Is.Empty);
+            await AssertActiveMissionAsync(client.Session, controller, idle, NodeId.Null).ConfigureAwait(false);
+            try
+            {
+                IntentSubmissionResult submitted = await controller.TrySubmitIntentAsync(
+                    new WaitIntentDataType { IntentId = "standalone", Duration = 2.5 }).ConfigureAwait(false);
+                Assert.That(submitted.Accepted, Is.True, submitted.Message.Text);
+                NodeId other = submitted.Operation;
+                Assert.That(other.IsNull, Is.False);
+                await direct.Started.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                RobotIntentControllerState busy = await controller.ReadStateAsync().ConfigureAwait(false);
+                Assert.That(busy.ActiveIntent.Available, Is.True);
+                Assert.That(busy.ActiveIntent.Value, Is.EqualTo(other));
+                Assert.That(busy.Missions, Is.Empty);
+                Assert.That(busy.Operations.ToList().Select(o => o.NodeId), Is.EqualTo(new[] { other }));
+                await AssertActiveMissionAsync(client.Session, controller, busy, NodeId.Null).ConfigureAwait(false);
+                await AssertExecutingOperationAsync(other, "standalone").ConfigureAwait(false);
+                direct.Release();
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                IntentOperationSnapshot prior;
+                do
+                {
+                    timeout.Token.ThrowIfCancellationRequested();
+                    prior = await controller.Transport.ReadOperationSnapshotAsync(other, timeout.Token)
+                        .ConfigureAwait(false);
+                }
+                while (!RobotIntentRules.IsTerminal(prior.ExecutionState));
+                Assert.That(prior.ExecutionState, Is.EqualTo(ExecutionStateEnum.Succeeded));
+
+                MissionStepDataType step = ScheduledWait("child", 1);
+                step.Status = ExecutionStateEnum.Succeeded;
+                step.Operation = other;
+                var mission = new MissionDataType
+                {
+                    MissionId = "owned-observations", MissionUpdateId = 31, Steps = [step], Transitions = []
+                };
+                NodeId node = await SubmitAsync(controller, mission).ConfigureAwait(false);
+                await child.Started.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                MissionSnapshot before = await ReadAtStateAsync(client.Session, controller, node,
+                    ExecutionStateEnum.Executing, unrelated: other).ConfigureAwait(false);
+                AssertDefinition(before, mission, 1);
+                MissionStepDataType live = before.Mission.Steps[0];
+                Assert.That(live.Status, Is.EqualTo(ExecutionStateEnum.Executing));
+                Assert.That(live.Operation.IsNull, Is.False);
+                Assert.That(live.Operation, Is.Not.EqualTo(other));
+                await AssertExecutingOperationAsync(live.Operation, "wait-child").ConfigureAwait(false);
+
+                var proposed = (MissionStepDataType)live.Clone();
+                proposed.Status = ExecutionStateEnum.Succeeded;
+                proposed.Operation = other;
+                ClientMissionUpdateOutcome outcome = await controller.Transport.UpdateMissionAsync(
+                    before.MissionId, 32, [proposed]).ConfigureAwait(false);
+                Assert.That(outcome.Result, Is.EqualTo(MissionUpdateResultEnum.Accepted), outcome.Message.Text);
+                MissionSnapshot after = await ReadAtStateAsync(client.Session, controller, node,
+                    ExecutionStateEnum.Executing, stable: true, unrelated: other).ConfigureAwait(false);
+                mission.MissionUpdateId = 32;
+                AssertDefinition(after, mission, 1);
+                Assert.That(after.Mission.Steps[0].Status, Is.EqualTo(live.Status));
+                Assert.That(after.Mission.Steps[0].Operation, Is.EqualTo(live.Operation));
+                await AssertExecutingOperationAsync(live.Operation, "wait-child").ConfigureAwait(false);
+                child.Release();
+                MissionSnapshot completed = await ReadAtStateAsync(client.Session, controller, node,
+                    ExecutionStateEnum.Succeeded, unrelated: other).ConfigureAwait(false);
+                Assert.That(completed.Result!.CompletedSteps, Is.EqualTo(1u));
+                string[] expected = ["start:standalone", "end:standalone", "start:wait-child", "end:wait-child"];
+                Assert.That(fixture.Dispatches, Is.EqualTo(expected));
+                link.AssertGoodCalls(4); // Grant, direct intent, mission and update
+
+                async Task AssertExecutingOperationAsync(NodeId operation, string intentId)
+                {
+                    (ArrayOf<ArrayOf<ReferenceDescription>> results, _) = await client.Session.ManagedBrowseAsync(
+                        null, null, [operation], 0, BrowseDirection.Forward,
+                        global::Opc.Ua.ReferenceTypeIds.HasTypeDefinition, includeSubtypes: false,
+                        (uint)NodeClass.ObjectType, CancellationToken.None).ConfigureAwait(false);
+                    NodeId type = ExpandedNodeId.ToNodeId(results[0].ToList().Single().NodeId,
+                        client.Session.NamespaceUris);
+                    Assert.That(type, Is.EqualTo(ExpandedNodeId.ToNodeId(
+                        Opc.Ua.RobotIntent.ObjectTypeIds.IntentOperationType, client.Session.NamespaceUris)));
+                    IntentOperationSnapshot current = await controller.Transport.ReadOperationSnapshotAsync(operation)
+                        .ConfigureAwait(false);
+                    Assert.That(current.IntentId, Is.EqualTo(intentId));
+                    Assert.That(current.ExecutionState, Is.EqualTo(ExecutionStateEnum.Executing));
+                }
+            }
+            finally
+            {
+                direct.Release();
+                child.Release();
             }
         }
     }
