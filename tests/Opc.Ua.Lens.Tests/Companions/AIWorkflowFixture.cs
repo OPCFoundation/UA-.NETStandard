@@ -77,7 +77,7 @@ namespace UaLens.Tests.Companions
             Set(Deployment, Ai.BrowseNames.MaxInlinePayloadSize, Variant.From(16384u));
             ModelReference(Model.NodeId);
             Set(Model, Ai.BrowseNames.ModelId, Variant.From("model-1"));
-            Set(Model, Ai.BrowseNames.Name, Variant.From("Fixture model"));
+            Set(Model, Ai.BrowseNames.Name, Variant.From(new LocalizedText("Fixture model")));
             Set(Candidate, Ai.BrowseNames.ModelId, Variant.From("model-2"));
             Set(Dataset, Ai.BrowseNames.DatasetId, Variant.From("dataset-1"));
             Set(Dataset, Ai.BrowseNames.Name, Variant.From("Fixture dataset"));

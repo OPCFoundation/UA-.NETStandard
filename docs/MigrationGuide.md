@@ -73,6 +73,12 @@ profile instead of a `ConditionEvaluator` override. WoT Registry stores
 require schema 8 with collection-qualified identities; migrate earlier
 manifests explicitly.
 
+In AI 0.7.0, `AIModelSnapshot.Publisher` replaces `PublisherId`: it is a string,
+not a NodeId. `ImportedVersionId` replaces `SourceId` and identifies an exact
+catalog Version, not a discovery endpoint. Use `AIClient.EnumerateSourcesAsync`
+to discover endpoints instead of `AIModelClient.OpenSourceAsync`. The obsolete
+members remain available for legacy servers. They never reinterpret a string
+publisher as a NodeId or a catalog Version as a discovery endpoint.
 The model upgrade does not grant training dispatch or asset publication authority.
 
 ## General principles

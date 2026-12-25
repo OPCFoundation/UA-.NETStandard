@@ -17,11 +17,7 @@ namespace Opc.Ua.AI.Tests
     /// Verifies that a result can be traced back to the artefact that produced it.
     /// </summary>
     /// <remarks>
-    /// The walk is result to <c>ModelUsed</c>, model to <c>Digest</c>, and model to
-    /// the source it was <c>ImportedFrom</c>. Every link has to be present and
-    /// resolvable, because a chain that breaks anywhere answers nothing at all: the
-    /// question it exists for - "which weights produced this output" - has no
-    /// partial answer.
+    /// A configured inference backend is not an exact imported catalog Version.
     /// </remarks>
     [TestFixture]
     [Category("AIModelManagement")]
@@ -93,33 +89,18 @@ namespace Opc.Ua.AI.Tests
         }
 
         [Test]
-        public async Task EveryPublishedModelIsReachableFromTheSourceItCameFromAsync()
+        public async Task ConfiguredModelsDoNotClaimAnImportFromTheDiscoveryEndpointAsync()
         {
             using AINodeManager nm = await CreateAsync().ConfigureAwait(false);
 
-            var deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
-            NodeId modelId = TargetOf(
-                nm, deployment, Opc.Ua.AI.ReferenceTypeIds.UsesModel);
-
-            Assert.That(modelId, Is.Not.EqualTo(NodeId.Null), "UsesModel must be present");
-
-            var model = nm.FindPredefinedNode<ModelState>(modelId);
-            NodeId sourceId = TargetOf(
-                nm, model, Opc.Ua.AI.ReferenceTypeIds.ImportedFrom);
-
-            Assert.That(
-                sourceId,
-                Is.Not.EqualTo(NodeId.Null),
-                "a model this Server did not author must say where it came from");
-
-            var source = nm.FindPredefinedNode<ModelSourceState>(sourceId);
-
-            Assert.Multiple(() =>
+            foreach (NodeId id in new[] { nm.PrimaryDeploymentId, nm.FallbackDeploymentId })
             {
-                Assert.That(source, Is.Not.Null);
-                Assert.That(source.EndpointUri, Is.Not.Null);
-                Assert.That(source.SourceId!.Value, Is.Not.Empty);
-            });
+                var deployment = nm.FindPredefinedNode<DeploymentState>(id);
+                NodeId modelId = TargetOf(nm, deployment, ReferenceTypeIds.UsesModel);
+                Assert.That(modelId.IsNull, Is.False, "UsesModel must be present");
+                var model = nm.FindPredefinedNode<ModelState>(modelId);
+                Assert.That(TargetOf(nm, model, ReferenceTypeIds.ImportedFrom).IsNull, Is.True);
+            }
         }
 
         [Test]

@@ -64,7 +64,8 @@ namespace Opc.Ua.AI.Tests
         {
             var harness = new AISessionHarness();
             harness.AddValueChild(harness.ModelNodeId, BrowseNames.ModelId, new NodeId(2100u, 3), "model-1");
-            harness.AddValueChild(harness.ModelNodeId, BrowseNames.Name, new NodeId(2101u, 3), "demo");
+            harness.AddValueChild(harness.ModelNodeId, BrowseNames.Name, new NodeId(2101u, 3),
+                Variant.From(new LocalizedText("en", "demo")));
             harness.AddValueChild(harness.ModelNodeId, BrowseNames.Version, new NodeId(2102u, 3), "1.0");
             harness.AddValueChild(harness.ModelNodeId, BrowseNames.Digest, new NodeId(2103u, 3), ByteString.From([1, 2, 3]));
 
