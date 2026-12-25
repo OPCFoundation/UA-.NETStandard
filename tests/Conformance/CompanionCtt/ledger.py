@@ -115,7 +115,9 @@ def validate(cases, entries):
             covered.update(items)
             require(test.get("roles") and all(role.strip() for role in test["roles"]), f"{key}: missing test role")
             roles.update(test["roles"])
-            require(test["lanes"] and set(test["lanes"]) <= set(LANES), f"{key}: invalid test lanes")
+            lanes = test["lanes"]
+            require(isinstance(lanes, list) and len(set(lanes)) == len(lanes) and
+                    set(LANES[:2]) <= set(lanes) <= set(LANES), f"{key}: invalid or missing test lanes")
             for lane in test["lanes"]:
                 expected[lane].update(test_keys(test))
         if status == "implemented":
@@ -129,7 +131,7 @@ def validate(cases, entries):
 def compare(previous, current):
     """Guard each previous observation, including partial tests and individual parameter variants."""
     def covered(entry):
-        return {(test["project"], test["method"], variant, point, lane, role)
+        return {(test["project"], test["method"], variant, point, lane, role, test["kind"])
                 for test in entry.get("tests", []) for variant in test.get("variants", [""])
                 for point in test["observations"] for lane in test["lanes"] for role in test.get("roles", [""])}
 
@@ -145,7 +147,7 @@ def compare(previous, current):
 
 
 def check_base(base, entries):
-    require(re.fullmatch(r"[0-9a-f]{40,64}", base), "Expected the immutable base commit")
+    require(re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", base), "Expected the immutable base commit")
     relative = LEDGER.relative_to(ROOT).as_posix()
     if subprocess.check_output(["git", "ls-tree", base, "--", relative], cwd=ROOT):
         data = subprocess.check_output(["git", "show", f"{base}:{relative}"], cwd=ROOT)
@@ -175,7 +177,7 @@ def trx_results(path, wanted):
             yield [*key, result.get("outcome")]
 
 
-def receipt(results, lane, revision, run, expected):
+def receipt(results, lane, revision, run, expected, shard=None):
     require(results.is_dir(), f"No result directory: {results}")
     wanted = expected.get(lane, set())
     rows = []
@@ -185,16 +187,29 @@ def receipt(results, lane, revision, run, expected):
             if trx.parent.name.endswith(".Tests") and trx.parent.name.casefold() not in projects:
                 continue
             rows.extend(trx_results(trx, wanted))
-    return {"revision": revision, "run": run, "lane": lane, "tests": rows}
+    return {"revision": revision, "run": run, "lane": lane, "shard": shard, "tests": rows}
 
 
-def reconcile(receipts, expected, revision, run):
+def reconcile(receipts, expected, revision, run, shards=None):
     actual = defaultdict(list)
+    seen = set()
     for report in receipts:
         require(report["revision"] == revision and report["run"] == run, "Stale run or tested revision")
-        require(report["lane"] in LANES, f"Unknown test lane: {report['lane']}")
+        lane = report["lane"]
+        require(lane in LANES, f"Unknown test lane: {lane}")
+        shard = report.get("shard")
+        if shards is not None or shard is not None:
+            require(isinstance(shard, str) and shard.startswith(lane + "-"), f"Wrong shard for {lane}: {shard}")
+            require(shard not in seen, f"Duplicate shard receipt: {shard}")
+            seen.add(shard)
         for project, fixture, display, outcome in report["tests"]:
-            actual[(report["lane"], project, fixture, display)].append(outcome)
+            require((project, fixture, display) in expected.get(lane, set()),
+                    f"{lane}: unexpected evidence for {fixture}.{display}")
+            actual[(lane, project, fixture, display)].append(outcome)
+    if shards is not None:
+        required = [name for name in shards if not name.startswith("macos-")]
+        require(required and len(required) == len(set(required)) and set(required) == seen,
+                f"Shard receipts differ from the test matrix: {sorted(set(required) ^ seen)}")
     errors = []
     for lane, tests in expected.items():
         for test in sorted(tests):
@@ -283,6 +298,8 @@ def main():
     parser.add_argument("--strict", action="store_true", help="require all cases and run evidence")
     parser.add_argument("--trx", type=Path, help="produce a receipt from this shard's TRX directory")
     parser.add_argument("--lane", choices=LANES)
+    parser.add_argument("--shard", help="test matrix entry ID for this receipt")
+    parser.add_argument("--shards", type=json.loads, help="JSON array of expected matrix entry IDs")
     parser.add_argument("--output", type=Path, help="receipt file")
     parser.add_argument("--receipts", type=Path, help="validate all current run receipts")
     parser.add_argument("--revision", help="tested commit SHA")
@@ -293,11 +310,16 @@ def main():
     expected = validate(cases, entries)
     if args.base:
         check_base(args.base, entries)
+    require(not (args.trx and args.receipts), "Collect and reconcile in separate commands")
+    require(args.shards is None or (args.receipts and isinstance(args.shards, list) and
+            all(isinstance(name, str) for name in args.shards)), "Supply matrix IDs with --receipts")
     if args.trx or args.receipts:
         require(args.revision and args.run, "Supply --revision and --run with execution results")
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+        require(args.revision == head, "Tested revision does not match the checkout")
     if args.trx:
         require(args.lane and args.output, "TRX collection requires --lane and --output")
-        report = receipt(args.trx, args.lane, args.revision, args.run, expected)
+        report = receipt(args.trx, args.lane, args.revision, args.run, expected, args.shard)
         args.output.write_text(json.dumps(report) + "\n", encoding="utf-8")
         print(f"{args.lane}: collected {len(report['tests'])} mapped results")
     else:
@@ -311,7 +333,7 @@ def main():
     if args.receipts:
         receipts = [load(path) for path in sorted(args.receipts.rglob("*.json"))]
         require(receipts, "Missing test receipts")
-        executed = reconcile(receipts, expected, args.revision, args.run)
+        executed = reconcile(receipts, expected, args.revision, args.run, args.shards)
         print(f"Verified {executed} passing test variants across the required lanes")
     counts = Counter(entry["status"] for entry in entries.values())
     print(f"{len(entries)} procedures: " + ", ".join(f"{counts[state]} {state}" for state in STATES))

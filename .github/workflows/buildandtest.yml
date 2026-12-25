@@ -99,9 +99,10 @@ jobs:
       run: ./.azurepipelines/validate-migration-plugin.ps1
     - name: Validate companion CTT inventory, test mappings and reports
       env:
-        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
       run: |
         python3 -B -m unittest discover -s tests/Conformance/CompanionCtt
+        if [[ "$BASE_SHA" == "0000000000000000000000000000000000000000" ]]; then BASE_SHA=""; fi
         python3 -B tests/Conformance/CompanionCtt/ledger.py ${BASE_SHA:+--base "$BASE_SHA"}
     - name: Resolve path relevance
       id: list
@@ -256,9 +257,10 @@ jobs:
         CTT_PROFILE: ${{ matrix.entry.profile }}
         CTT_SHARD: ${{ matrix.entry.id }}
       run: |
-        python -B tests/Conformance/CompanionCtt/ledger.py --trx TestResults `
-          --lane $env:CTT_PROFILE --output "companion-ctt-$env:CTT_SHARD.json" `
-          --revision $env:GITHUB_SHA --run $env:GITHUB_RUN_ID
+        $python = if ($IsWindows) { 'python' } else { 'python3' }
+        & $python -B tests/Conformance/CompanionCtt/ledger.py --trx TestResults `
+          --lane $env:CTT_PROFILE --shard $env:CTT_SHARD --output "companion-ctt-$env:CTT_SHARD.json" `
+          --revision $env:GITHUB_SHA --run "$env:GITHUB_RUN_ID.$env:GITHUB_RUN_ATTEMPT"
     - name: Upload companion CTT evidence
       if: matrix.entry.os != 'macos'
       uses: actions/upload-artifact@v7
@@ -761,9 +763,11 @@ jobs:
         merge-multiple: true
     - name: Require the mapped test variants to have passed
       if: needs.build-and-test.result == 'success'
+      env:
+        CTT_SHARDS: ${{ toJSON(fromJSON(needs.discover.outputs.tests).*.id) }}
       run: |
         python3 -B tests/Conformance/CompanionCtt/ledger.py --receipts ctt-receipts \
-          --revision "$GITHUB_SHA" --run "$GITHUB_RUN_ID"
+          --shards "$CTT_SHARDS" --revision "$GITHUB_SHA" --run "$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT"
     - name: Evaluate job results
       shell: pwsh
       env:

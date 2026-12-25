@@ -747,14 +747,18 @@ the Markdown; changes to the report alone will fail validation.
 The PR workflow checks for lost evidence relative to its base, records
 the exact TRX variants for each required platform, and checks them together
 in the build-and-test summary. A missing, skipped or duplicate execution is
-not a pass. To replay a run, put the `companion-ctt-*` JSON artifacts from
-that run in a directory and supply its tested commit and run ID:
+not a pass. CI requires a receipt from every non-macOS test shard, even
+one with no mapped tests. Rerun the full workflow rather than mixing
+receipts from different attempts. To replay a run, check out the tested
+commit, put its `companion-ctt-*` JSON artifacts in a directory and use
+the workflow run ID and attempt number:
 
 ```powershell
-python -B "$ctt\ledger.py" --receipts $directory --revision $testedSha --run $runId
+python -B "$ctt\ledger.py" --receipts $directory --revision $testedSha --run "$runId.$attempt"
 ```
 
-Add `--strict` for final acceptance: every case must be implemented and
+Pass `--shards` with the JSON array of matrix entry IDs to check the full
+shard inventory. Add `--strict` for final acceptance: every case must be implemented and
 all mapped tests must have passed. The interim regression check allows
 existing gaps but never treats them as automated coverage.
 
