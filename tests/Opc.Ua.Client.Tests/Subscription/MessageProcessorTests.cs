@@ -2062,6 +2062,55 @@ namespace Opc.Ua.Client.Subscriptions
         [TestCase(false)]
         [TestCase(true)]
         [CancelAfter(10_000)]
+        public async Task RecoveryCompletesInterruptedDeliveryBeforeDrainingNewerDataAsync(
+            bool reactivated, CancellationToken ct)
+        {
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            NotificationMessage interrupted = BuildDataChangeMessage(2);
+            var policy = new FakeNotificationDelivery(async (message, token) =>
+            {
+                if (ReferenceEquals(message, interrupted))
+                {
+                    entered.TrySetResult(true);
+                    await release.Task.WaitAsync(token).ConfigureAwait(false);
+                    throw new ServiceResultException(new NotificationConversionError(
+                        new ServiceResultException(StatusCodes.BadInvalidState), [], generationRetired: true));
+                }
+                return message;
+            });
+            SetupRepublish();
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                new FakeTimeProvider(), policy) { Id = 50 };
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(3), [], []).ConfigureAwait(false);
+            await WaitForMissingCountAsync(sut, 1).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(interrupted, [], []).ConfigureAwait(false);
+            await entered.Task.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                if (reactivated)
+                {
+                    sut.RecoverAfterReactivation();
+                }
+                else
+                {
+                    await sut.RecoverTransferredMessagesAsync([2], ct).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                release.TrySetResult(true);
+            }
+            await m_completion.WaitForQueuedAckAsync(3).WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1, 2, 3 }));
+            Assert.That(m_completion.QueuedAcks.Select(ack => ack.SequenceNumber), Is.EqualTo(new uint[] { 1, 2, 3 }));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        [CancelAfter(10_000)]
         public async Task TransferRepublishesRetiredOriginalDrainedBeforeMarkerAsync(
             bool discoveryRetired, CancellationToken ct)
         {

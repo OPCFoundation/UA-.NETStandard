@@ -256,9 +256,13 @@ namespace Opc.Ua
         private readonly Lock m_sessionBindingGate = new();
         private long m_sessionIncarnation;
 
-        private sealed class DispatchClient(ITransportChannel channel, ITelemetryContext telemetry)
-            : SessionClient(channel, telemetry)
+        private sealed class DispatchClient : SessionClient
         {
+            public DispatchClient(ITransportChannel channel, ITelemetryContext telemetry)
+                : base(channel, telemetry)
+            {
+            }
+
             protected override void Dispose(bool disposing)
             {
                 if (!Disposed)

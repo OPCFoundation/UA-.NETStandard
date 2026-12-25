@@ -484,33 +484,39 @@ namespace Opc.Ua.Client
         /// <summary>
         /// A non-owning transport for the existing generated Session implementation.
         /// </summary>
-        private sealed class RequestContextTransport(SessionRequestContext context) :
+        private sealed class RequestContextTransport :
             ITransportChannel,
             IResponsePolicyChannel
         {
+            public RequestContextTransport(SessionRequestContext context)
+            {
+                m_context = context;
+                OperationTimeout = context.m_originalSession.OperationTimeout;
+            }
+
             /// <inheritdoc/>
             public TransportChannelFeatures SupportedFeatures => TransportChannelFeatures.None;
 
             /// <inheritdoc/>
-            public EndpointDescription EndpointDescription => context.m_endpoint;
+            public EndpointDescription EndpointDescription => m_context.m_endpoint;
 
             /// <inheritdoc/>
-            public EndpointConfiguration EndpointConfiguration => context.m_endpointConfiguration;
+            public EndpointConfiguration EndpointConfiguration => m_context.m_endpointConfiguration;
 
             /// <inheritdoc/>
-            public byte[] ChannelThumbprint => context.m_transport.ChannelThumbprint;
+            public byte[] ChannelThumbprint => m_context.m_transport.ChannelThumbprint;
 
             /// <inheritdoc/>
-            public byte[] ClientChannelCertificate => context.m_transport.ClientChannelCertificate;
+            public byte[] ClientChannelCertificate => m_context.m_transport.ClientChannelCertificate;
 
             /// <inheritdoc/>
-            public byte[] ServerChannelCertificate => context.m_transport.ServerChannelCertificate;
+            public byte[] ServerChannelCertificate => m_context.m_transport.ServerChannelCertificate;
 
             /// <inheritdoc/>
-            public IServiceMessageContext MessageContext => context.m_messageContext;
+            public IServiceMessageContext MessageContext => m_context.m_messageContext;
 
             /// <inheritdoc/>
-            public int OperationTimeout { get; set; } = context.m_originalSession.OperationTimeout;
+            public int OperationTimeout { get; set; }
 
             /// <inheritdoc/>
             public ValueTask ReconnectAsync(
@@ -523,14 +529,14 @@ namespace Opc.Ua.Client
             /// <inheritdoc/>
             public ValueTask<IServiceResponse> SendRequestAsync(IServiceRequest request, CancellationToken ct = default)
             {
-                if (context.m_invalidated.Task.IsCompleted)
+                if (m_context.m_invalidated.Task.IsCompleted)
                 {
                     throw InvalidSession();
                 }
 
-                return context.m_owner != null
-                    ? context.m_owner.SendRequestContextAsync(context, request, ct)
-                    : context.m_originalSession.SendRequestContextAsync(context, request, ct);
+                return m_context.m_owner != null
+                    ? m_context.m_owner.SendRequestContextAsync(m_context, request, ct)
+                    : m_context.m_originalSession.SendRequestContextAsync(m_context, request, ct);
             }
 
             /// <inheritdoc/>
@@ -539,9 +545,10 @@ namespace Opc.Ua.Client
                 IResponseContextFactory responseContextFactory,
                 CancellationToken ct)
             {
-                return context.m_owner != null
-                    ? context.m_owner.SendRequestContextAsync(context, request, ct, responseContextFactory)
-                    : context.m_originalSession.SendRequestContextAsync(context, request, ct, responseContextFactory);
+                return m_context.m_owner != null
+                    ? m_context.m_owner.SendRequestContextAsync(m_context, request, ct, responseContextFactory)
+                    : m_context.m_originalSession.SendRequestContextAsync(
+                        m_context, request, ct, responseContextFactory);
             }
 
             /// <inheritdoc/>
@@ -554,7 +561,7 @@ namespace Opc.Ua.Client
             /// <inheritdoc/>
             public void Dispose()
             {
-                context.Invalidate();
+                m_context.Invalidate();
             }
 
             /// <summary>
@@ -562,8 +569,10 @@ namespace Opc.Ua.Client
             /// </summary>
             internal ValueTask<SessionRequestContext> CaptureConfidentialAsync(CancellationToken ct)
             {
-                return context.CaptureConfidentialCopyAsync(ct);
+                return m_context.CaptureConfidentialCopyAsync(ct);
             }
+
+            private readonly SessionRequestContext m_context;
         }
 
         private readonly ManagedSession? m_owner;

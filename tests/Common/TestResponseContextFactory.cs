@@ -8,10 +8,17 @@ namespace Opc.Ua.Tests
     /// <summary>
     /// Records which requests reach response decoding and applies response-only quotas.
     /// </summary>
-    internal sealed class TestResponseContextFactory(
-        int? maxArrayLength = null,
-        int? maxMessageSize = null) : IResponseContextFactory
+    internal sealed class TestResponseContextFactory : IResponseContextFactory
     {
+        /// <summary>
+        /// Selects the limits to override when decoding the next response.
+        /// </summary>
+        internal TestResponseContextFactory(int? maxArrayLength = null, int? maxMessageSize = null)
+        {
+            m_maxArrayLength = maxArrayLength;
+            m_maxMessageSize = maxMessageSize;
+        }
+
         /// <summary>
         /// Gets the number of decoder contexts requested by the transport.
         /// </summary>
@@ -34,11 +41,13 @@ namespace Opc.Ua.Tests
             Interlocked.Increment(ref m_createCount);
             return new ServiceMessageContext(source, source.Telemetry)
             {
-                MaxArrayLength = maxArrayLength ?? source.MaxArrayLength,
-                MaxMessageSize = maxMessageSize ?? source.MaxMessageSize
+                MaxArrayLength = m_maxArrayLength ?? source.MaxArrayLength,
+                MaxMessageSize = m_maxMessageSize ?? source.MaxMessageSize
             };
         }
 
+        private readonly int? m_maxArrayLength;
+        private readonly int? m_maxMessageSize;
         private int m_createCount;
     }
 }

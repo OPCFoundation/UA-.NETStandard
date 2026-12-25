@@ -79,9 +79,14 @@ namespace Opc.Ua.Client.Tests
             }
         }
 
-        private sealed class ChannelFactory(ITelemetryContext telemetry, ITransportChannel channel)
-            : DefaultSessionFactory(telemetry)
+        private sealed class ChannelFactory : DefaultSessionFactory
         {
+            public ChannelFactory(ITelemetryContext telemetry, ITransportChannel channel)
+                : base(telemetry)
+            {
+                m_channel = channel;
+            }
+
             public bool Requested { get; private set; }
 
             public override Task<ITransportChannel> CreateChannelAsync(
@@ -93,8 +98,10 @@ namespace Opc.Ua.Client.Tests
                 CancellationToken ct = default)
             {
                 Requested = true;
-                return Task.FromResult(channel);
+                return Task.FromResult(m_channel);
             }
+
+            private readonly ITransportChannel m_channel;
         }
 
         [Test]

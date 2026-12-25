@@ -15,22 +15,15 @@ namespace Opc.Ua.Client
         /// <summary>
         /// Returns the server's deletion statuses even if a response header could not be delivered.
         /// </summary>
-        internal static async ValueTask<(DeleteMonitoredItemsResponse Response, ComplexTypeDeliveryException? Error)>
+        internal static ValueTask<(DeleteMonitoredItemsResponse Response, ComplexTypeDeliveryException? Error)>
             DeleteAsync(
                 IMonitoredItemServiceSetClientMethods services,
                 uint id,
                 ArrayOf<uint> monitoredItemIds,
                 CancellationToken ct)
         {
-            try
-            {
-                return (await services.DeleteMonitoredItemsAsync(null, id, monitoredItemIds, ct)
-                    .ConfigureAwait(false), null);
-            }
-            catch (ComplexTypeDeliveryException ex) when (ex.Response is DeleteMonitoredItemsResponse received)
-            {
-                return (received, ex);
-            }
+            return SubscriptionServiceDelivery.ReceiveAsync(
+                () => services.DeleteMonitoredItemsAsync(null, id, monitoredItemIds, ct));
         }
 
         /// <summary>

@@ -484,8 +484,13 @@ namespace Opc.Ua.Sessions.Tests
             }
         }
 
-        private sealed class ForwardingSessionFactory(ITelemetryContext telemetry) : DefaultSessionFactory(telemetry)
+        private sealed class ForwardingSessionFactory : DefaultSessionFactory
         {
+            public ForwardingSessionFactory(ITelemetryContext telemetry)
+                : base(telemetry)
+            {
+            }
+
             public int Created { get; private set; }
 
             public override ISession Create(

@@ -10,10 +10,17 @@ namespace Opc.Ua.Client.Subscriptions.Fakes
     /// <summary>
     /// Allows a test to block discovery without blocking the Publish worker.
     /// </summary>
-    internal sealed class FakeNotificationDelivery(
-        Func<NotificationMessage, CancellationToken, ValueTask<NotificationMessage>> convert)
-        : INotificationDelivery
+    internal sealed class FakeNotificationDelivery : INotificationDelivery
     {
+        /// <summary>
+        /// Supplies the conversion to run on the ordered delivery worker.
+        /// </summary>
+        internal FakeNotificationDelivery(
+            Func<NotificationMessage, CancellationToken, ValueTask<NotificationMessage>> convert)
+        {
+            m_convert = convert;
+        }
+
         public bool RequiresMaterializedNotifications { get; init; } = true;
 
         public Action<ComplexTypeDeliveryFailedEventArgs>? Failed { get; init; }
@@ -23,7 +30,7 @@ namespace Opc.Ua.Client.Subscriptions.Fakes
         public ValueTask<NotificationMessage> MaterializeNotificationAsync(
             NotificationMessage message, CancellationToken ct)
         {
-            return convert(message, ct);
+            return m_convert(message, ct);
         }
 
         public void ReportDeliveryFailure(
@@ -37,5 +44,7 @@ namespace Opc.Ua.Client.Subscriptions.Fakes
         {
             Notified?.Invoke(message);
         }
+
+        private readonly Func<NotificationMessage, CancellationToken, ValueTask<NotificationMessage>> m_convert;
     }
 }

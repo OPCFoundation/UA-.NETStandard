@@ -12,8 +12,17 @@ namespace Opc.Ua.Client
     /// Applies the delivery policy once per logical request, outside the service batching layer.
     /// The generated service methods project the arguments into a request and dispatch the prepared copy.
     /// </summary>
-    internal sealed partial class ComplexTypeServiceAdapter(Session session, TimeProvider clock) : ISessionClientMethods
+    internal sealed partial class ComplexTypeServiceAdapter : ISessionClientMethods
     {
+        /// <summary>
+        /// Routes service operations through the selected session's delivery policy and clock.
+        /// </summary>
+        internal ComplexTypeServiceAdapter(Session session, TimeProvider clock)
+        {
+            m_session = session;
+            m_clock = clock;
+        }
+
         /// <summary>
         /// Applies delivery once to a generation-bound client that sends an already constructed request.
         /// </summary>
@@ -29,9 +38,9 @@ namespace Opc.Ua.Client
             {
                 return await channel.SendRequestAsync(request, ct).ConfigureAwait(false);
             }
-            ComplexTypeCoordinator coordinator = session.GetComplexTypes();
+            ComplexTypeCoordinator coordinator = m_session.GetComplexTypes();
             IServiceRequest prepared = await coordinator.PrepareAsync(request, ct).ConfigureAwait(false);
-            IServiceResponse response = await session.SendForGenerationAsync(
+            IServiceResponse response = await m_session.SendForGenerationAsync(
                 channel, prepared, coordinator.Origin, ct).ConfigureAwait(false);
             if (response == null || StatusCode.IsBad(response.ResponseHeader.ServiceResult))
             {
@@ -47,9 +56,9 @@ namespace Opc.Ua.Client
             where TRequest : class, IServiceRequest
             where TResponse : class, IServiceResponse
         {
-            ComplexTypeCoordinator coordinator = session.GetComplexTypes();
+            ComplexTypeCoordinator coordinator = m_session.GetComplexTypes();
             TRequest prepared = await coordinator.PrepareAsync(request, ct).ConfigureAwait(false);
-            TResponse response = await send(session.GetBatchClient(coordinator), prepared, ct).ConfigureAwait(false);
+            TResponse response = await send(m_session.GetBatchClient(coordinator), prepared, ct).ConfigureAwait(false);
             return await CompleteDeliveryAsync(coordinator, prepared, response, ct).ConfigureAwait(false);
         }
 
@@ -78,9 +87,9 @@ namespace Opc.Ua.Client
             }
             try
             {
-                using CancellationTokenSource cleanup = clock
+                using CancellationTokenSource cleanup = m_clock
                     .CreateCancellationTokenSource(coordinator.Options.ResolutionTimeout);
-                SessionClientBatched client = session.GetBatchClient(coordinator);
+                SessionClientBatched client = m_session.GetBatchClient(coordinator);
                 if (request is HistoryReadRequest history && !history.ReleaseContinuationPoints &&
                     response is HistoryReadResponse read)
                 {
@@ -156,5 +165,8 @@ namespace Opc.Ua.Client
                 return new ServiceResult(ex);
             }
         }
+
+        private readonly Session m_session;
+        private readonly TimeProvider m_clock;
     }
 }

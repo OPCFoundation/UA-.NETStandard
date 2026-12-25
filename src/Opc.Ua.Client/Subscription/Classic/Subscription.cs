@@ -8,7 +8,6 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Runtime.CompilerServices;
-using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -1132,7 +1131,7 @@ namespace Opc.Ua.Client
             {
                 CurrentPublishingEnabled = false;
                 ChangesCompleted();
-                ExceptionDispatchInfo.Capture(deliveryError).Throw();
+                deliveryError.Rethrow();
             }
             try
             {
@@ -1163,10 +1162,7 @@ namespace Opc.Ua.Client
             }
 
             ChangesCompleted();
-            if (deliveryError != null)
-            {
-                ExceptionDispatchInfo.Capture(deliveryError).Throw();
-            }
+            deliveryError?.Rethrow();
         }
 
         /// <summary>
@@ -1235,7 +1231,7 @@ namespace Opc.Ua.Client
             ChangesCompleted();
             if (!silent && deliveryError != null)
             {
-                ExceptionDispatchInfo.Capture(deliveryError).Throw();
+                deliveryError.Rethrow();
             }
         }
 
@@ -1290,10 +1286,7 @@ namespace Opc.Ua.Client
                 response.RevisedLifetimeCount);
 
             ChangesCompleted();
-            if (error != null)
-            {
-                ExceptionDispatchInfo.Capture(error).Throw();
-            }
+            error?.Rethrow();
         }
 
         /// <summary>
@@ -1331,10 +1324,7 @@ namespace Opc.Ua.Client
             m_changeMask |= SubscriptionChangeMask.Modified;
 
             ChangesCompleted();
-            if (error != null)
-            {
-                ExceptionDispatchInfo.Capture(error).Throw();
-            }
+            error?.Rethrow();
         }
 
         /// <summary>
@@ -1459,10 +1449,7 @@ namespace Opc.Ua.Client
             // Restore triggering relationships after items are created
             await RestoreTriggeringAsync(ct).ConfigureAwait(false);
 
-            if (deliveryError != null)
-            {
-                ExceptionDispatchInfo.Capture(deliveryError).Throw();
-            }
+            deliveryError?.Rethrow();
 
             // return the list of items affected by the change.
             return itemsToCreate;
@@ -1505,10 +1492,7 @@ namespace Opc.Ua.Client
             }
             m_changeMask |= SubscriptionChangeMask.ItemsModified;
             ChangesCompleted();
-            if (error != null)
-            {
-                ExceptionDispatchInfo.Capture(error).Throw();
-            }
+            error?.Rethrow();
 
             // return the list of items affected by the change.
             return itemsToModify;
@@ -1566,10 +1550,7 @@ namespace Opc.Ua.Client
                 succeeded = true;
                 m_changeMask |= SubscriptionChangeMask.ItemsDeleted;
                 ChangesCompleted();
-                if (error != null)
-                {
-                    ExceptionDispatchInfo.Capture(error).Throw();
-                }
+                error?.Rethrow();
 
                 // return the list of items affected by the change.
                 return itemsToDelete;
@@ -1711,10 +1692,7 @@ namespace Opc.Ua.Client
             m_changeMask |= SubscriptionChangeMask.ItemsModified;
             ChangesCompleted();
 
-            if (error != null)
-            {
-                ExceptionDispatchInfo.Capture(error).Throw();
-            }
+            error?.Rethrow();
             // return null list if no errors occurred.
             if (noErrors)
             {
@@ -1836,10 +1814,7 @@ namespace Opc.Ua.Client
                 }
             }
 
-            if (error != null)
-            {
-                ExceptionDispatchInfo.Capture(error).Throw();
-            }
+            error?.Rethrow();
             return response;
         }
 

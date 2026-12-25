@@ -546,8 +546,8 @@ namespace Opc.Ua.Client.Subscriptions
                         // Check the deadline after every response so a steady
                         // backlog of keep-alives or duplicates cannot hold
                         // buffered data past the gap recovery timeout.
-                        if (IsPendingBufferFull ||
-                            IsGapDeadlineDue())
+                        if (Volatile.Read(ref m_transfer) == null &&
+                            (IsPendingBufferFull || IsGapDeadlineDue()))
                         {
                             await HandleGapDeadlineAsync(ct).ConfigureAwait(false);
                         }
@@ -1059,6 +1059,7 @@ namespace Opc.Ua.Client.Subscriptions
         {
             RemoveStalePendingMessages();
             while (LastDataSequenceNumberProcessed != 0 &&
+                Volatile.Read(ref m_transfer) == null &&
                 TryTakePending(
                     GetNextSequenceNumber(LastDataSequenceNumberProcessed),
                     out IncomingMessage pending))
@@ -2214,7 +2215,9 @@ namespace Opc.Ua.Client.Subscriptions
                     bool advertised = transferred?.Contains(sequenceNumber) == true ||
                         (pending != null && pending.Generation == MessageGeneration &&
                         pending.Available.Contains(sequenceNumber));
-                    if (advertised && publishStateMask != PublishState.Republish &&
+                    // Only the active recovery walk may republish inline. A pending marker
+                    // must run first, before the gap buffer advances beyond this sequence.
+                    if (transferred?.Contains(sequenceNumber) == true && publishStateMask != PublishState.Republish &&
                         await TryRepublishAsync(sequenceNumber, sequenceNumber, ct).ConfigureAwait(false))
                     {
                         return;

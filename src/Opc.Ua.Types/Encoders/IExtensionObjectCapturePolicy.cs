@@ -9,8 +9,16 @@ namespace Opc.Ua
     /// <summary>
     /// Counts bodies across a single delivery and detects captures hidden from generated visitors.
     /// </summary>
-    internal sealed class CapturedBodyBudget(int maximum)
+    internal sealed class CapturedBodyBudget
     {
+        /// <summary>
+        /// Sets the aggregate limit for the entire logical delivery.
+        /// </summary>
+        internal CapturedBodyBudget(int maximum)
+        {
+            m_maximum = maximum;
+        }
+
         /// <summary>
         /// Records a nested body that must be decoded inline or exposed by the next visitor pass.
         /// </summary>
@@ -36,7 +44,7 @@ namespace Opc.Ua
         /// </summary>
         internal void Charge()
         {
-            if (++m_charged > maximum)
+            if (++m_charged > m_maximum)
             {
                 throw LimitExceeded();
             }
@@ -61,6 +69,7 @@ namespace Opc.Ua
                 "Too many opaque bodies in this delivery.");
         }
 
+        private readonly int m_maximum;
         private int m_pending;
         private int m_charged;
     }

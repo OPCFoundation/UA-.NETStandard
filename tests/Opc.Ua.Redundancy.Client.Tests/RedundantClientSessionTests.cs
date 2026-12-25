@@ -104,9 +104,13 @@ namespace Opc.Ua.Client.Redundancy.Tests
                 It.IsAny<CancellationToken>()), Times.Never);
         }
 
-        private sealed class TypedProxy(ISession session, ITelemetryContext telemetry)
-            : ObjectTypeClient(session, ObjectIds.Server, telemetry)
+        private sealed class TypedProxy : ObjectTypeClient
         {
+            public TypedProxy(ISession session, ITelemetryContext telemetry)
+                : base(session, ObjectIds.Server, telemetry)
+            {
+            }
+
             public void CheckOutputs()
             {
                 EnsureTypedOutputsSupported();

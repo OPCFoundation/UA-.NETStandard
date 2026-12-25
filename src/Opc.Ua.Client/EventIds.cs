@@ -20,6 +20,10 @@ namespace Opc.Ua
         public const int ClientIdentityProviderExtensions = 50;
         public const int Client = 60;
         public const int ClientReplicaCoordinator = 70;
+
+        /// <summary>Local complex value delivery diagnostics. Keep existing event numbers stable.</summary>
+        public const int ComplexTypeDelivery = 650;
+
         public const int ConnectionStateMachine = 80;
         public const int ManagedSession = 110;
         public const int MessageProcessor = 150;
@@ -59,9 +63,6 @@ namespace Opc.Ua
         /// Best-effort subscription value recovery diagnostics.
         /// </summary>
         public const int SubscriptionValueRefresh = 610;
-
-        /// <summary>Local complex value delivery diagnostics.</summary>
-        public const int ComplexTypeDelivery = 650;
 
         /// <summary>
         /// The <see cref="Microsoft.Extensions.Logging.ILogger"/> category name that

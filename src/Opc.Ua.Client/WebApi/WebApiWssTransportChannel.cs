@@ -566,14 +566,18 @@ namespace Opc.Ua.Client.WebApi
             m_settings?.ClientCertificateChain?.Dispose();
         }
 
-        private sealed class PendingRequest(
-            uint callerHandle,
-            uint wireHandle,
-            IResponseContextFactory? responseContextFactory)
+        private sealed class PendingRequest
         {
-            public uint CallerHandle { get; } = callerHandle;
-            public uint WireHandle { get; } = wireHandle;
-            public IResponseContextFactory? ResponseContextFactory { get; } = responseContextFactory;
+            public PendingRequest(uint callerHandle, uint wireHandle, IResponseContextFactory? responseContextFactory)
+            {
+                CallerHandle = callerHandle;
+                WireHandle = wireHandle;
+                ResponseContextFactory = responseContextFactory;
+            }
+
+            public uint CallerHandle { get; }
+            public uint WireHandle { get; }
+            public IResponseContextFactory? ResponseContextFactory { get; }
 
             public TaskCompletionSource<IServiceResponse> Completion { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);

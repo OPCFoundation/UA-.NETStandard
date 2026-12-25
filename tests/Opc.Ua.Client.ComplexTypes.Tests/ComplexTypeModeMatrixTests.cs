@@ -866,8 +866,13 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             "VectorArray", "VectorUnionArray", "VectorWithOptionalFieldsArray"
         ];
 
-        private sealed class InMemoryServer(ITelemetryContext telemetry) : ReferenceServer(telemetry)
+        private sealed class InMemoryServer : ReferenceServer
         {
+            public InMemoryServer(ITelemetryContext telemetry)
+                : base(telemetry)
+            {
+            }
+
             public EndpointBase Endpoint { get; private set; } = null!;
 
             public override ValueTask CreateServiceHostEndpointAsync(
@@ -881,14 +886,13 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             }
         }
 
-        private sealed class BinaryBridge(InMemoryServer server, EndpointDescription endpoint)
-            : HttpMessageHandler, IOpcUaHttpClientFactory
+        private sealed class BinaryBridge : HttpMessageHandler, IOpcUaHttpClientFactory
         {
-            private readonly SecureChannelContext m_channel =
-                new(Guid.NewGuid().ToString(), endpoint, RequestEncoding.Binary);
-            private int m_reads;
-            private int m_browses;
-            private int m_dictionaryBrowses;
+            public BinaryBridge(InMemoryServer server, EndpointDescription endpoint)
+            {
+                m_server = server;
+                m_channel = new SecureChannelContext(Guid.NewGuid().ToString(), endpoint, RequestEncoding.Binary);
+            }
 
             public StatusCode DefinitionStatus { get; init; }
             public ArrayOf<NodeId> ApplicationNodes { get; set; }
@@ -908,7 +912,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
 #else
                 using Stream stream = await request.Content!.ReadAsStreamAsync().ConfigureAwait(false);
 #endif
-                IServiceRequest service = BinaryDecoder.DecodeMessage<IServiceRequest>(stream, server.MessageContext);
+                IServiceRequest service = BinaryDecoder.DecodeMessage<IServiceRequest>(stream, m_server.MessageContext);
                 if (service is CreateSessionRequest)
                 {
                     SessionCreated = true;
@@ -928,7 +932,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                 {
                     Interlocked.Increment(ref m_dictionaryBrowses);
                 }
-                IServiceResponse response = await server.Endpoint
+                IServiceResponse response = await m_server.Endpoint
                     .ProcessRequestAsync(m_channel, service, cancellationToken).ConfigureAwait(false);
                 if (DefinitionStatus != StatusCodes.Good && service is ReadRequest read &&
                     response is ReadResponse results)
@@ -944,7 +948,7 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                 }
                 return new HttpResponseMessage(HttpStatusCode.OK)
                 {
-                    Content = new ByteArrayContent(BinaryEncoder.EncodeMessage(response, server.MessageContext))
+                    Content = new ByteArrayContent(BinaryEncoder.EncodeMessage(response, m_server.MessageContext))
                 };
             }
 
@@ -956,6 +960,12 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
                 }
                 base.Dispose(disposing);
             }
+
+            private readonly InMemoryServer m_server;
+            private readonly SecureChannelContext m_channel;
+            private int m_reads;
+            private int m_browses;
+            private int m_dictionaryBrowses;
         }
     }
 }

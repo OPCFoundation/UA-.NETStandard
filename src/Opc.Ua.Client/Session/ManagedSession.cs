@@ -1059,6 +1059,11 @@ namespace Opc.Ua.Client
         /// </summary>
         public event Action<ManagedSession, ChannelStateChange>? ChannelStateChanged;
 
+        /// <summary>
+        /// Reports failure to materialize an entire notification without replacing the Publish outcome.
+        /// </summary>
+        public event EventHandler<ComplexTypeDeliveryFailedEventArgs>? ComplexTypeDeliveryFailed;
+
         /// <inheritdoc/>
         public async Task ReconnectAsync(
             ITransportWaitingConnection? connection,
@@ -3556,11 +3561,6 @@ namespace Opc.Ua.Client
         {
             m_publishError?.Invoke(this, e);
         }
-
-        /// <summary>
-        /// Reports failure to materialize an entire notification without replacing the Publish outcome.
-        /// </summary>
-        public event EventHandler<ComplexTypeDeliveryFailedEventArgs>? ComplexTypeDeliveryFailed;
 
         private void OnComplexTypeDeliveryFailed(object? sender, ComplexTypeDeliveryFailedEventArgs e)
         {

@@ -289,6 +289,9 @@ namespace Opc.Ua.Client
         /// </summary>
         private sealed class BatchClient : SessionClientBatched
         {
+            /// <summary>
+            /// Binds the batch to the owner's request limits and the selected delivery generation.
+            /// </summary>
             internal BatchClient(Session owner, ComplexValueOrigin origin)
                 : base(owner.TransportChannel, owner.m_telemetry, owner)
             {
@@ -374,5 +377,12 @@ namespace Opc.Ua.Client
             Exception exception,
             uint subscriptionId,
             StatusCode statusCode);
+
+        /// <summary>
+        /// Reports fallback to full invalidation when a retained control record cannot be read.
+        /// </summary>
+        [LoggerMessage(EventId = ClientEventIds.ComplexTypeDelivery + 3, Level = LogLevel.Warning,
+            Message = "Could not decode a model change ({StatusCode}); invalidating the entire node cache.")]
+        internal static partial void ModelChangeRecordDecodeFailed(this ILogger logger, StatusCode statusCode);
     }
 }

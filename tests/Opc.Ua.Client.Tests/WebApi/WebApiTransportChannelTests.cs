@@ -1032,9 +1032,13 @@ namespace Opc.Ua.Client.Tests.WebApi
             return channel;
         }
 
-        private sealed class DerivedSessionClient(ITransportChannel channel)
-            : SessionClient(channel, channel.MessageContext.Telemetry)
+        private sealed class DerivedSessionClient : SessionClient
         {
+            public DerivedSessionClient(ITransportChannel channel)
+                : base(channel, channel.MessageContext.Telemetry)
+            {
+            }
+
             public int Headers { get; private set; }
 
             protected override void UpdateRequestHeader(IServiceRequest request, bool useDefaults)

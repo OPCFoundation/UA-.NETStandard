@@ -171,15 +171,23 @@ namespace Opc.Ua
             }
         }
 
-        private readonly struct ExtensionObjectElementReader(string? fieldName, bool inVariant)
-            : IElementReader<ExtensionObject>
+        private readonly struct ExtensionObjectElementReader : IElementReader<ExtensionObject>
         {
+            public ExtensionObjectElementReader(string? fieldName, bool inVariant)
+            {
+                m_fieldName = fieldName;
+                m_inVariant = inVariant;
+            }
+
             public int MinElementSize => 3;
 
             public ExtensionObject Read(BinaryDecoder decoder)
             {
-                return decoder.ReadExtensionObject(fieldName, inVariant);
+                return decoder.ReadExtensionObject(m_fieldName, m_inVariant);
             }
+
+            private readonly string? m_fieldName;
+            private readonly bool m_inVariant;
         }
 
         private readonly struct EnumValueElementReader : IElementReader<EnumValue>
@@ -236,15 +244,22 @@ namespace Opc.Ua
             private readonly ExpandedNodeId m_encodeableTypeId;
         }
 
-        private readonly struct EncodeableAsExtensionObjectElementReader<T>(string? fieldName) : IElementReader<T>
+        private readonly struct EncodeableAsExtensionObjectElementReader<T> : IElementReader<T>
             where T : IEncodeable
         {
+            public EncodeableAsExtensionObjectElementReader(string? fieldName)
+            {
+                m_fieldName = fieldName;
+            }
+
             public int MinElementSize => 3;
 
             public T Read(BinaryDecoder decoder)
             {
-                return decoder.ReadEncodeableAsExtensionObject<T>(fieldName);
+                return decoder.ReadEncodeableAsExtensionObject<T>(m_fieldName);
             }
+
+            private readonly string? m_fieldName;
         }
     }
 }

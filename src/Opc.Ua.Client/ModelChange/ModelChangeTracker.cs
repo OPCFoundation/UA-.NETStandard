@@ -676,12 +676,5 @@ namespace Opc.Ua.Client.ModelChange
         [LoggerMessage(EventId = ClientEventIds.ModelChangeTracker + 4, Level = LogLevel.Warning,
             Message = "ModelChangeTracker received an incomplete event with {FieldCount} fields")]
         public static partial void ModelChangeTrackerInvalidNotification(this ILogger logger, int fieldCount);
-
-        /// <summary>
-        /// Reports fallback to full invalidation when a retained control record cannot be read.
-        /// </summary>
-        [LoggerMessage(EventId = ClientEventIds.ModelChangeTracker + 5, Level = LogLevel.Warning,
-            Message = "Could not decode a model change ({StatusCode}); invalidating the entire node cache.")]
-        internal static partial void ModelChangeRecordDecodeFailed(this ILogger logger, StatusCode statusCode);
     }
 }

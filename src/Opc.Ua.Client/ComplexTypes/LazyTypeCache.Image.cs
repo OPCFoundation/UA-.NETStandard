@@ -309,24 +309,37 @@ namespace Opc.Ua.Client
         /// The private registry is never exposed to a decoder as a mutable factory. An outstanding
         /// reader keeps exactly this image and these namespace mappings through later publications.
         /// </summary>
-        private sealed class Image(
-            IServiceMessageContext source,
-            EncodeableFactory registry,
-            Dictionary<ExpandedNodeId, Registration> aliases,
-            int count) : IServiceMessageContext, IEncodeableFactory
+        private sealed class Image : IServiceMessageContext, IEncodeableFactory
         {
-            public EncodeableFactory Registry { get; } = registry;
-            public Dictionary<ExpandedNodeId, Registration> Aliases { get; } = aliases;
-            public int Count { get; } = count;
-            public NamespaceTable NamespaceUris { get; } = new(source.NamespaceUris);
-            public StringTable ServerUris { get; } = new(source.ServerUris);
-            public int MaxStringLength { get; } = source.MaxStringLength;
-            public int MaxByteStringLength { get; } = source.MaxByteStringLength;
-            public int MaxArrayLength { get; } = source.MaxArrayLength;
-            public int MaxMessageSize { get; } = source.MaxMessageSize;
-            public int MaxEncodingNestingLevels { get; } = source.MaxEncodingNestingLevels;
-            public int MaxDecoderRecoveries { get; } = source.MaxDecoderRecoveries;
-            public ITelemetryContext Telemetry { get; } = source.Telemetry;
+            public Image(IServiceMessageContext source, EncodeableFactory registry,
+                Dictionary<ExpandedNodeId, Registration> aliases, int count)
+            {
+                Registry = registry;
+                Aliases = aliases;
+                Count = count;
+                NamespaceUris = new NamespaceTable(source.NamespaceUris);
+                ServerUris = new StringTable(source.ServerUris);
+                MaxStringLength = source.MaxStringLength;
+                MaxByteStringLength = source.MaxByteStringLength;
+                MaxArrayLength = source.MaxArrayLength;
+                MaxMessageSize = source.MaxMessageSize;
+                MaxEncodingNestingLevels = source.MaxEncodingNestingLevels;
+                MaxDecoderRecoveries = source.MaxDecoderRecoveries;
+                Telemetry = source.Telemetry;
+            }
+
+            public EncodeableFactory Registry { get; }
+            public Dictionary<ExpandedNodeId, Registration> Aliases { get; }
+            public int Count { get; }
+            public NamespaceTable NamespaceUris { get; }
+            public StringTable ServerUris { get; }
+            public int MaxStringLength { get; }
+            public int MaxByteStringLength { get; }
+            public int MaxArrayLength { get; }
+            public int MaxMessageSize { get; }
+            public int MaxEncodingNestingLevels { get; }
+            public int MaxDecoderRecoveries { get; }
+            public ITelemetryContext Telemetry { get; }
             public IEncodeableFactory Factory => this;
             public IEnumerable<ExpandedNodeId> KnownTypeIds => Registry.KnownTypeIds;
             public IEncodeableFactoryBuilder Builder => throw new NotSupportedException("Read-only type image.");

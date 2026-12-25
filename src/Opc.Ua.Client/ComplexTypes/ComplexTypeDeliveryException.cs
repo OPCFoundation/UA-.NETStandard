@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Runtime.ExceptionServices;
 
 namespace Opc.Ua.Client
 {
@@ -59,6 +60,14 @@ namespace Opc.Ua.Client
         /// </summary>
         internal int AnsweredBrowsePoints => Response is BrowseNextResponse next ? next.Results.Count : 0;
 
+        /// <summary>
+        /// Propagates the local error after applying the received operation results.
+        /// </summary>
+        internal void Rethrow()
+        {
+            ExceptionDispatchInfo.Capture(this).Throw();
+        }
+
         /// <inheritdoc/>
         CallResponse? IReceivedCallFailure.Call => Response as CallResponse;
 
@@ -72,26 +81,42 @@ namespace Opc.Ua.Client
     /// <summary>
     /// Carries conversion paths through the subscription engine's ordered error dispatch.
     /// </summary>
-    internal sealed class NotificationConversionError(
-        Exception cause, ArrayOf<string> paths, bool generationRetired = false)
-        : ServiceResult(cause is ServiceResultException error ? error.StatusCode : StatusCodes.BadDecodingError, cause)
+    internal sealed class NotificationConversionError : ServiceResult
     {
+        /// <summary>
+        /// Captures the delivery failure with its field locations and recovery disposition.
+        /// </summary>
+        internal NotificationConversionError(Exception cause, ArrayOf<string> paths, bool generationRetired = false)
+            : base(cause is ServiceResultException error ? error.StatusCode : StatusCodes.BadDecodingError, cause)
+        {
+            Paths = paths;
+            GenerationRetired = generationRetired;
+        }
+
         /// <summary>
         /// Gets the fields that could not be delivered.
         /// </summary>
-        internal ArrayOf<string> Paths { get; } = paths;
+        internal ArrayOf<string> Paths { get; }
 
         /// <summary>
         /// Whether transfer can recover this notification under a new authenticated generation.
         /// </summary>
-        internal bool GenerationRetired { get; } = generationRetired;
+        internal bool GenerationRetired { get; }
     }
 
     /// <summary>
     /// Distinguishes a retired capture from a metadata-only cache reset on a live session.
     /// </summary>
-    internal sealed class RetiredComplexValueOrigin()
-        : ServiceResult(StatusCodes.BadInvalidState, new LocalizedText("The source generation has retired."));
+    internal sealed class RetiredComplexValueOrigin : ServiceResult
+    {
+        /// <summary>
+        /// Records that the capture lost its authenticated origin.
+        /// </summary>
+        internal RetiredComplexValueOrigin()
+            : base(StatusCodes.BadInvalidState, new LocalizedText("The source generation has retired."))
+        {
+        }
+    }
 
     /// <summary>
     /// An ordered notification could not be delivered as a complete set of typed values.

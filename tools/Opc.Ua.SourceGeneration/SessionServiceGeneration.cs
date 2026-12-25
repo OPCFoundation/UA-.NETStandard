@@ -69,7 +69,7 @@ namespace Opc.Ua.SourceGeneration
                                 /// <inheritdoc/>
                                 public {{signature}}
                                 {
-                                    return session.{{call}};
+                                    return m_session.{{call}};
                                 }
 
                         """);

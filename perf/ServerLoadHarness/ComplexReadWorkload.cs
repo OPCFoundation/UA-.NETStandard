@@ -14,21 +14,29 @@ namespace Opc.Ua.Perf.ServerLoadHarness
     /// Reads the same fixed-size, server-defined Vector on a new session per operation
     /// (complex-load) or on one warmed session (complex-read).
     /// </summary>
-    internal sealed class ComplexReadWorkload(
-        ISession? warmSession,
-        Func<ManagedSessionBuilder> createClient,
-        string mode,
-        bool resolve) : Workload
+    internal sealed class ComplexReadWorkload : Workload
     {
+        /// <summary>
+        /// Selects a reusable session or a fresh connection for each measured read.
+        /// </summary>
+        internal ComplexReadWorkload(
+            ISession? warmSession, Func<ManagedSessionBuilder> createClient, string mode, bool resolve)
+        {
+            m_warmSession = warmSession;
+            m_createClient = createClient;
+            m_mode = mode;
+            m_resolve = resolve;
+        }
+
         public override double Operations => m_completed;
 
-        public override string OperationName => warmSession == null ? "session + first read" : "read";
+        public override string OperationName => m_warmSession == null ? "session + first read" : "read";
 
         public override Task SetupAsync()
         {
-            if (warmSession != null)
+            if (m_warmSession != null)
             {
-                m_node = GetNode(warmSession);
+                m_node = GetNode(m_warmSession);
             }
             return CycleAsync();
         }
@@ -55,7 +63,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
 
         public override string Report(double seconds)
         {
-            return FormattableString.Invariant($"mode={mode} resolve={resolve} operations={m_completed} ") +
+            return FormattableString.Invariant($"mode={m_mode} resolve={m_resolve} operations={m_completed} ") +
                 FormattableString.Invariant(
                     $"req/s={m_completed / m_seconds:F0} elapsedUs={m_seconds * 1e6 / m_completed:F3} errors=0");
         }
@@ -75,13 +83,13 @@ namespace Opc.Ua.Perf.ServerLoadHarness
 
         private async Task CycleAsync()
         {
-            if (warmSession != null)
+            if (m_warmSession != null)
             {
-                await ReadAsync(warmSession, m_node).ConfigureAwait(false);
+                await ReadAsync(m_warmSession, m_node).ConfigureAwait(false);
                 return;
             }
 
-            ManagedSession session = await createClient().ConnectAsync().ConfigureAwait(false);
+            ManagedSession session = await m_createClient().ConnectAsync().ConfigureAwait(false);
             await using ConfiguredAsyncDisposable dispose = session.ConfigureAwait(false);
             await ReadAsync(session, GetNode(session)).ConfigureAwait(false);
         }
@@ -89,11 +97,11 @@ namespace Opc.Ua.Perf.ServerLoadHarness
         private NodeId GetNode(ISession session)
         {
             // Check a second, unrequested type to distinguish a full load from on-demand discovery.
-            bool eager = mode == "eager";
+            bool eager = m_mode == "eager";
             if (session.Factory.ContainsEncodeableType(TestData.DataTypeIds.Vector) != eager ||
                 session.Factory.ContainsEncodeableType(TestData.DataTypeIds.ScalarStructureDataType) != eager)
             {
-                throw new InvalidOperationException("Unexpected TestData registration for " + mode);
+                throw new InvalidOperationException("Unexpected TestData registration for " + m_mode);
             }
             return ExpandedNodeId.ToNodeId(
                 TestData.VariableIds.Data_Static_Structure_VectorStructure,
@@ -107,13 +115,13 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             {
                 throw new InvalidOperationException("Vector read failed: " + sample.StatusCode);
             }
-            if (mode is "explicit" or "off")
+            if (m_mode is "explicit" or "off")
             {
                 if (!body.TryGetAsBinary(out ByteString bytes) || bytes.Length != 3 * sizeof(double))
                 {
                     throw new InvalidOperationException("Expected the raw binary Vector.");
                 }
-                if (!resolve)
+                if (!m_resolve)
                 {
                     return;
                 }
@@ -126,6 +134,10 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             }
         }
 
+        private readonly ISession? m_warmSession;
+        private readonly Func<ManagedSessionBuilder> m_createClient;
+        private readonly string m_mode;
+        private readonly bool m_resolve;
         private NodeId m_node;
         private int m_epoch;
         private long m_operations;

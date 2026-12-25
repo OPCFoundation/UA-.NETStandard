@@ -146,15 +146,6 @@ namespace Opc.Ua
         internal Func<bool>? ValidateOwner { get; init; }
 
         /// <summary>
-        /// Rejects a method with typed structure outputs before it can have server-side effects
-        /// when the session only delivers encoded application values.
-        /// </summary>
-        protected ISessionClient EnsureTypedOutputsSupported()
-        {
-            return RequireTypedOutputs(Session);
-        }
-
-        /// <summary>
         /// Selects the target for a typed operation before any method with side effects runs.
         /// </summary>
         /// <exception cref="ServiceResultException">The session requires explicit resolution.</exception>
@@ -170,6 +161,15 @@ namespace Opc.Ua
             }
             return delivery.TypedOutputSession ?? throw new ServiceResultException(StatusCodes.BadNotSupported,
                 "Use CallAsync and resolve the returned ExtensionObjects explicitly.");
+        }
+
+        /// <summary>
+        /// Rejects a method with typed structure outputs before it can have server-side effects
+        /// when the session only delivers encoded application values.
+        /// </summary>
+        protected ISessionClient EnsureTypedOutputsSupported()
+        {
+            return RequireTypedOutputs(Session);
         }
 
         /// <summary>
@@ -307,74 +307,8 @@ namespace Opc.Ua
             CancellationToken ct,
             params ArrayOf<Variant> args)
         {
-            return CallWithFallbackAsync(session, methodId, methodNamespaceUri, methodBrowseName, args,
+            return CallWithFallbackAsync(session, (methodId, methodNamespaceUri, methodBrowseName), args,
                 handleOwner: false, ValidateOwner, ct);
-        }
-
-        /// <summary>
-        /// Shares method resolution with a handle owner. The owner must validate successful results
-        /// itself so that it can release an issued handle even if the diagnostic count is wrong.
-        /// </summary>
-        internal async ValueTask<CallResponse> CallWithFallbackAsync(
-            ISessionClient session, NodeId methodId, string methodNamespaceUri, string methodBrowseName,
-            ArrayOf<Variant> args, bool handleOwner, Func<bool>? isCurrent, CancellationToken ct)
-        {
-            if (session == null)
-            {
-                throw new ArgumentNullException(nameof(session));
-            }
-            // Reuse a previously resolved instance MethodId if we already
-            // had to fall back for this method against a non-conformant
-            // server; otherwise start with the type-declaration MethodId.
-            bool useCache = handleOwner || ReferenceEquals(session, Session);
-            NodeId callMethodId = default;
-            bool usedTypeMethodId = !useCache || !m_instanceMethodIdCache.TryGetValue(methodId, out callMethodId);
-            if (usedTypeMethodId)
-            {
-                callMethodId = methodId;
-            }
-
-            CheckOwner();
-            CallResponse response = await CallOnceAsync(session, callMethodId, args, handleOwner, ct)
-                .ConfigureAwait(false);
-
-            // Interoperability fallback: a conformant server accepts the
-            // type-declaration MethodId, but a non-conformant one returns
-            // Bad_MethodInvalid. Resolve the instance MethodId via
-            // HasComponent, cache it, and retry once.
-            if (usedTypeMethodId &&
-                response.Results[0].StatusCode == StatusCodes.BadMethodInvalid)
-            {
-                CheckOwner();
-                NodeId instanceMethodId = await ResolveChildNodeIdAsync(
-                    session,
-                    methodNamespaceUri,
-                    methodBrowseName,
-                    ct).ConfigureAwait(false);
-
-                if (!instanceMethodId.IsNull && !instanceMethodId.Equals(methodId))
-                {
-                    CheckOwner();
-                    if (useCache)
-                    {
-                        m_instanceMethodIdCache[methodId] = instanceMethodId;
-                    }
-                    response = await CallOnceAsync(session, instanceMethodId, args, handleOwner, ct)
-                        .ConfigureAwait(false);
-                }
-            }
-
-            ThrowOrGetOutputArguments(response);
-            return response;
-
-            void CheckOwner()
-            {
-                if (isCurrent != null && !isCurrent())
-                {
-                    throw new ServiceResultException(StatusCodes.BadInvalidState,
-                        "The session owning the method call changed.");
-                }
-            }
         }
 
         /// <summary>
@@ -398,6 +332,89 @@ namespace Opc.Ua
             CancellationToken ct = default)
         {
             return ResolveChildNodeIdAsync(Session, namespaceUri, browseName, ct);
+        }
+
+        /// <summary>
+        /// Shares method resolution with a handle owner. The owner must validate successful results
+        /// itself so that it can release an issued handle even if the diagnostic count is wrong.
+        /// </summary>
+        internal async ValueTask<CallResponse> CallWithFallbackAsync(
+            ISessionClient session, (NodeId Id, string NamespaceUri, string BrowseName) method,
+            ArrayOf<Variant> args, bool handleOwner, Func<bool>? isCurrent, CancellationToken ct)
+        {
+            if (session == null)
+            {
+                throw new ArgumentNullException(nameof(session));
+            }
+            // Reuse a previously resolved instance MethodId if we already
+            // had to fall back for this method against a non-conformant
+            // server; otherwise start with the type-declaration MethodId.
+            bool useCache = handleOwner || ReferenceEquals(session, Session);
+            NodeId callMethodId = default;
+            bool usedTypeMethodId = !useCache || !m_instanceMethodIdCache.TryGetValue(method.Id, out callMethodId);
+            if (usedTypeMethodId)
+            {
+                callMethodId = method.Id;
+            }
+
+            CheckOwner();
+            CallResponse response = await CallOnceAsync(session, callMethodId, args, handleOwner, ct)
+                .ConfigureAwait(false);
+
+            // Interoperability fallback: a conformant server accepts the
+            // type-declaration MethodId, but a non-conformant one returns
+            // Bad_MethodInvalid. Resolve the instance MethodId via
+            // HasComponent, cache it, and retry once.
+            if (usedTypeMethodId &&
+                response.Results[0].StatusCode == StatusCodes.BadMethodInvalid)
+            {
+                CheckOwner();
+                NodeId instanceMethodId = await ResolveChildNodeIdAsync(
+                    session,
+                    method.NamespaceUri,
+                    method.BrowseName,
+                    ct).ConfigureAwait(false);
+
+                if (!instanceMethodId.IsNull && !instanceMethodId.Equals(method.Id))
+                {
+                    CheckOwner();
+                    if (useCache)
+                    {
+                        m_instanceMethodIdCache[method.Id] = instanceMethodId;
+                    }
+                    response = await CallOnceAsync(session, instanceMethodId, args, handleOwner, ct)
+                        .ConfigureAwait(false);
+                }
+            }
+
+            ThrowOrGetOutputArguments(response);
+            return response;
+
+            void CheckOwner()
+            {
+                if (isCurrent != null && !isCurrent())
+                {
+                    throw new ServiceResultException(StatusCodes.BadInvalidState,
+                        "The session owning the method call changed.");
+                }
+            }
+        }
+
+        /// <summary>
+        /// Preserves a completed method when only the diagnostic array is malformed.
+        /// </summary>
+        internal static void ValidateCallResponse(CallResponse response, ArrayOf<CallMethodRequest> requests)
+        {
+            ClientBase.ValidateResponse(response.Results, requests);
+            try
+            {
+                ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, requests);
+            }
+            catch (ServiceResultException ex) when (response.Results.Count == 1 &&
+                StatusCode.IsNotBad(response.Results[0].StatusCode))
+            {
+                throw new MethodOutputException(response, ex);
+            }
         }
 
         private async ValueTask<NodeId> ResolveChildNodeIdAsync(
@@ -506,23 +523,6 @@ namespace Opc.Ua
             }
             ValidateCallResponse(response, requests);
             return response;
-        }
-
-        /// <summary>
-        /// Preserves a completed method when only the diagnostic array is malformed.
-        /// </summary>
-        internal static void ValidateCallResponse(CallResponse response, ArrayOf<CallMethodRequest> requests)
-        {
-            ClientBase.ValidateResponse(response.Results, requests);
-            try
-            {
-                ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, requests);
-            }
-            catch (ServiceResultException ex) when (response.Results.Count == 1 &&
-                StatusCode.IsNotBad(response.Results[0].StatusCode))
-            {
-                throw new MethodOutputException(response, ex);
-            }
         }
 
         /// <summary>

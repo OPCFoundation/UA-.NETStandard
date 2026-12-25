@@ -17,16 +17,6 @@ namespace Opc.Ua
     public class SessionClientBatched : SessionClient
     {
         /// <summary>
-        /// The operation limits are used to batch the service requests.
-        /// </summary>
-        public OperationLimits OperationLimits { get; }
-
-        /// <summary>
-        /// The server capabilities
-        /// </summary>
-        public ServerCapabilities ServerCapabilities { get; }
-
-        /// <summary>
         /// Intializes the object with a channel and logger factory.
         /// </summary>
         /// <param name="channel"></param>
@@ -51,6 +41,16 @@ namespace Opc.Ua
             OperationLimits = owner?.OperationLimits ?? new OperationLimits();
             ServerCapabilities = owner?.ServerCapabilities ?? new ServerCapabilities();
         }
+
+        /// <summary>
+        /// The operation limits are used to batch the service requests.
+        /// </summary>
+        public OperationLimits OperationLimits { get; }
+
+        /// <summary>
+        /// The server capabilities.
+        /// </summary>
+        public ServerCapabilities ServerCapabilities { get; }
 
         /// <inheritdoc/>
         public override ValueTask<BrowseResponse> BrowseAsync(
@@ -1011,25 +1011,6 @@ namespace Opc.Ua
             }
         }
 
-        /// <summary>
-        /// Splits additions and removals in wire order. Both lists share one operation limit.
-        /// </summary>
-        internal static IEnumerable<(int AddStart, int AddEnd, int RemoveStart, int RemoveEnd)> TriggeringBatches(
-            int adds, int removes, uint operationLimit)
-        {
-            int limit = operationLimit == 0 ? int.MaxValue : (int)Math.Min(operationLimit, int.MaxValue);
-            int add = 0;
-            int remove = 0;
-            while (add < adds || remove < removes)
-            {
-                int addCount = Math.Min(limit, adds - add);
-                int removeCount = Math.Min(limit - addCount, removes - remove);
-                yield return (add, add + addCount, remove, remove + removeCount);
-                add += addCount;
-                remove += removeCount;
-            }
-        }
-
         /// <inheritdoc/>
         public override ValueTask<SetTriggeringResponse> SetTriggeringAsync(
             RequestHeader? requestHeader,
@@ -1452,6 +1433,25 @@ namespace Opc.Ua
                 response.DiagnosticInfos = diagnosticInfos;
                 response.ResponseHeader.StringTable = stringTable;
                 return response;
+            }
+        }
+
+        /// <summary>
+        /// Splits additions and removals in wire order. Both lists share one operation limit.
+        /// </summary>
+        internal static IEnumerable<(int AddStart, int AddEnd, int RemoveStart, int RemoveEnd)> TriggeringBatches(
+            int adds, int removes, uint operationLimit)
+        {
+            int limit = operationLimit == 0 ? int.MaxValue : (int)Math.Min(operationLimit, int.MaxValue);
+            int add = 0;
+            int remove = 0;
+            while (add < adds || remove < removes)
+            {
+                int addCount = Math.Min(limit, adds - add);
+                int removeCount = Math.Min(limit - addCount, removes - remove);
+                yield return (add, add + addCount, remove, remove + removeCount);
+                add += addCount;
+                remove += removeCount;
             }
         }
 
