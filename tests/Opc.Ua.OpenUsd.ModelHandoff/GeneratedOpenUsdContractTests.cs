@@ -23,41 +23,8 @@ namespace Opc.Ua.OpenUsd.ModelHandoff
     /// Compares the SDK's generated model to the pinned source declarations.
     /// </summary>
     [TestFixture]
-    public sealed class GeneratedOpenUsdContractTests
+    public sealed partial class GeneratedOpenUsdContractTests
     {
-        /// <summary>
-        /// Checks the exact model namespace, schema identities and allocation table.
-        /// </summary>
-        [TestCase("Opc.Ua.OpenUsd", k_bindingUri, 2, 217)]
-        [TestCase("Opc.Ua.OpenUsdScene", k_sceneUri, 1, 196)]
-        public void ModelDeclarationsAndAllocationsAgree(string file, string uri, int sourceIndex, int count)
-        {
-            XElement root = ReadModel(file, "NodeSet2.xml");
-            XElement model = root.Element(s_nodes + "Models")!.Element(s_nodes + "Model")!;
-            Assert.That(Attr(model, "ModelUri"), Is.EqualTo(uri));
-            Assert.That(Attr(model, "XmlSchemaUri"), Is.EqualTo(uri + "Types.xsd"));
-            Assert.That(Attr(model, "ModelVersion"), Is.EqualTo("1.0.0-rc2"));
-            Assert.That(root.Element(s_nodes + "NamespaceUris")!.Elements().ElementAt(sourceIndex - 1).Value,
-                Is.EqualTo(uri));
-            Assert.That(Attr(ReadModel(file, "Types.xsd"), "targetNamespace"), Is.EqualTo(uri + "Types.xsd"));
-            Assert.That(Attr(ReadModel(file, "Types.bsd"), "TargetNamespace"), Is.EqualTo(uri));
-
-            var declarations = root.Elements().Where(n => n.Attribute("NodeId") != null)
-                .Select(n =>
-                {
-                    NodeId id = NodeId.Parse(Attr(n, "NodeId"));
-                    Assert.That(id.NamespaceIndex, Is.EqualTo(sourceIndex));
-                    Assert.That(id.TryGetValue(out uint numericId), Is.True);
-                    return (Id: numericId, Class: n.Name.LocalName[2..]);
-                }).ToArray();
-            var allocations = File.ReadLines(Input("metaverse", "model", file + ".NodeIds.csv"))
-                .Select(row => row.Split(','))
-                .Select(row => (uint.Parse(row[1], CultureInfo.InvariantCulture), Class: row[2]));
-            Assert.That(declarations.Length, Is.EqualTo(count));
-            Assert.That(declarations.Select(n => n.Id).Distinct().Count(), Is.EqualTo(count));
-            Assert.That(declarations, Is.EquivalentTo(allocations));
-        }
-
         /// <summary>
         /// Checks that the SDK's xRegistry model resolves each imported Binding root.
         /// </summary>
@@ -65,7 +32,7 @@ namespace Opc.Ua.OpenUsd.ModelHandoff
         [Category("CTT-OU-Namespace-02")]
         public void BindingCloudDependencyResolvesInTheCurrentModel()
         {
-            XElement binding = ReadModel("Opc.Ua.OpenUsd", "NodeSet2.xml");
+            XElement binding = ReadBinding();
             XElement required = binding.Descendants(s_nodes + "RequiredModel")
                 .Single(node => Attr(node, "ModelUri") == k_cloudUri);
             Assert.That(Attr(required, "ModelVersion"), Is.EqualTo("1.0.0"));
@@ -80,7 +47,12 @@ namespace Opc.Ua.OpenUsd.ModelHandoff
                 .Select(r => r.Value).Distinct(), Is.EquivalentTo(ids));
 
             XElement cloud = XElement.Load(Path.Combine(
-                TestContext.CurrentContext.TestDirectory, "Opc.Ua.XRegistry.NodeSet2.xml"));
+                TestContext.CurrentContext.TestDirectory, "Models", "Opc.Ua.XRegistry.NodeSet2.xml"));
+            XElement imported = cloud.Element(s_nodes + "Models")!.Elements(s_nodes + "Model").Single();
+            foreach (string attribute in new[] { "ModelUri", "XmlSchemaUri", "ModelVersion" })
+            {
+                Assert.That(Attr(imported, attribute), Is.EqualTo(Attr(required, attribute)), attribute);
+            }
             Assert.That(cloud.Element(s_nodes + "NamespaceUris")!.Elements().First().Value,
                 Is.EqualTo(k_cloudUri));
             Assert.That(cloud.Elements().Count(n => n.Attribute("NodeId") != null), Is.EqualTo(436));
@@ -90,44 +62,37 @@ namespace Opc.Ua.OpenUsd.ModelHandoff
         }
 
         /// <summary>
-        /// Checks the reciprocal source pins and the revised declaration and hosted-runtime facet separation.
+        /// Verifies every direct xRegistry import against generated types with both namespace orders.
         /// </summary>
-        [Test]
-        [Category("CTT-OU-PathInvalidation-01")]
-        public void ProfilesKeepPathInvalidationOptionalAndDeclareItsRevisionProperties()
+        [TestCase(false)]
+        [TestCase(true)]
+        [Category("CTT-OU-Namespace-02")]
+        [Category("CTT-OU-Namespace-03")]
+        public void ImportedTypesRetainTheRegisteredNamespace(bool cloudFirst)
         {
-            const string reciprocal = "f0a7177848049d204c2b9826b04c9d9ee26aa75a";
-            const string cloudPin = "9597b7414d0ece0fd7cd7e4fe02e344b32a36e4e";
-            AssertManifestReference("openusd-binding", "OPC 12000-2", reciprocal);
-            AssertManifestReference("openusd-scene", "OPC 12000-1", reciprocal);
-            AssertManifestReference("openusd-binding", "OPC 30460-1", cloudPin);
-
-            JsonNode profile = JsonNode.Parse(File.ReadAllText(
-                Input("metaverse", "source", "openusd-binding", "profiles.json")))!;
-            Assert.That(Attr(Named(profile["conformanceUnits"]!, "OU-PathInvalidation"), "category"),
-                Is.EqualTo("Server"));
-            JsonNode representation = Named(profile["profiles"]!, "OpenUSD Representation Server Facet")["includes"]!;
-            JsonNode hosted = Named(profile["profiles"]!, "OpenUSD Hosted Runtime Server Facet")["includes"]!;
-            Assert.That((bool)Named(representation, "OU-PathInvalidation")["optional"]!, Is.True);
-            Assert.That((bool)Named(hosted, "OU-PathInvalidation")["optional"]!, Is.True);
-            Assert.That((bool)Named(hosted, "OU-Diagnostics")["optional"]!, Is.False);
-            Assert.That(representation.AsArray().Any(n => (string?)n!["name"] == "OU-Diagnostics"), Is.False);
-
-            SystemContext context = NewContext(cloudFirst: true);
+            SystemContext context = NewContext(cloudFirst);
             NodeStateCollection nodes = new NodeStateCollection().AddOpcUaOpenUsd(context);
-            foreach ((uint owner, uint id, string propertyName) in new (uint, uint, string)[]
+            XElement binding = ReadBinding();
+            string[] uris = binding.Element(s_nodes + "NamespaceUris")!.Elements().Select(n => n.Value).ToArray();
+            int imported = 0;
+            foreach (XElement type in binding.Elements(s_nodes + "UAObjectType"))
             {
-                (27, 116, "CompositionRevision"), (32, 117, "CompositionRevision"),
-                (7, 120, "TargetCompositionRevision")
-            })
-            {
-                BaseObjectTypeState type = FindType(nodes, Id(context, k_bindingUri, owner));
-                var property = (BaseVariableState)Child(context, type, Name(context, k_bindingUri, propertyName));
-                Assert.That(property.NodeId, Is.EqualTo(Id(context, k_bindingUri, id)), propertyName);
-                Assert.That(property.DataType, Is.EqualTo(UaDataTypeIds.UInt64), propertyName);
-                Assert.That(property.ValueRank, Is.EqualTo(ValueRanks.Scalar), propertyName);
-                Assert.That(property.ModellingRuleId, Is.EqualTo(UaObjectIds.ModellingRule_Optional), propertyName);
+                XElement declaration = type.Element(s_nodes + "References")!.Elements()
+                    .Single(r => Attr(r, "ReferenceType") == "HasSubtype" && (bool?)r.Attribute("IsForward") == false);
+                NodeId expected = NodeId.Parse(declaration.Value);
+                if (expected.NamespaceIndex == 0 || uris[expected.NamespaceIndex - 1] != k_cloudUri)
+                {
+                    continue;
+                }
+                NodeId local = NodeId.Parse(Attr(type, "NodeId"));
+                BaseObjectTypeState actual = FindType(nodes, local.WithNamespaceIndex(
+                    context.NamespaceUris.GetIndexOrAppend(uris[local.NamespaceIndex - 1])));
+                Assert.That(context.NamespaceUris.GetString(actual.SuperTypeId.NamespaceIndex),
+                    Is.EqualTo(k_cloudUri), actual.BrowseName.ToString());
+                Assert.That(actual.SuperTypeId.WithNamespaceIndex(0), Is.EqualTo(expected.WithNamespaceIndex(0)));
+                imported++;
             }
+            Assert.That(imported, Is.EqualTo(7));
         }
 
         /// <summary>
@@ -138,7 +103,7 @@ namespace Opc.Ua.OpenUsd.ModelHandoff
         {
             SystemContext context = NewContext(cloudFirst: true);
             NodeStateCollection generated = new NodeStateCollection().AddOpcUaOpenUsd(context);
-            XElement binding = ReadModel("Opc.Ua.OpenUsd", "NodeSet2.xml");
+            XElement binding = ReadBinding();
             Dictionary<string, XElement> declarations = binding.Elements()
                 .Where(node => node.Attribute("NodeId") != null)
                 .ToDictionary(node => Attr(node, "NodeId"), StringComparer.Ordinal);
@@ -213,6 +178,10 @@ namespace Opc.Ua.OpenUsd.ModelHandoff
         {
             SystemContext context = NewContext(cloudFirst);
             NodeStateCollection nodes = new NodeStateCollection().AddOpcUaOpenUsd(context);
+            XElement binding = ReadBinding();
+            var aliases = binding.Element(s_nodes + "Aliases")!.Elements()
+                .ToDictionary(alias => Attr(alias, "Alias"), alias => alias.Value, StringComparer.Ordinal);
+            var declarations = binding.Elements().ToLookup(n => (string?)n.Attribute("ParentNodeId"));
             (uint Id, string Name, uint BaseId, string BaseUri, Type State, Type Base, bool Abstract)[] types =
             [
                 (97, "OpenUsdArtifactRegistryType", 1, k_cloudUri, typeof(OpenUsdArtifactRegistryState),
@@ -239,6 +208,37 @@ namespace Opc.Ua.OpenUsd.ModelHandoff
                 Assert.That(node.SuperTypeId, Is.EqualTo(Id(context, uri, baseId)), name);
                 Assert.That(node.IsAbstract, Is.EqualTo(isAbstract), name);
                 Assert.That(type.BaseType, Is.EqualTo(superType), name);
+                foreach (XElement member in declarations[$"ns=2;i={id}"])
+                {
+                    string qualified = Attr(member, "BrowseName");
+                    string memberUri = qualified.StartsWith("1:", StringComparison.Ordinal) ? k_cloudUri : k_bindingUri;
+                    BaseInstanceState child = Child(context, node, Name(context, memberUri, qualified[2..]));
+                    Assert.That(child.NodeId, Is.EqualTo(Remap(Attr(member, "NodeId"))), qualified);
+                    Assert.That("UA" + child.NodeClass, Is.EqualTo(member.Name.LocalName), qualified);
+                    XElement references = member.Element(s_nodes + "References")!;
+                    XElement rule = references.Elements().Single(r => Attr(r, "ReferenceType") == "HasModellingRule");
+                    Assert.That(child.ModellingRuleId, Is.EqualTo(Remap(rule.Value)), qualified);
+                    XElement? definition = references.Elements()
+                        .SingleOrDefault(r => Attr(r, "ReferenceType") == "HasTypeDefinition");
+                    if (definition is not null)
+                    {
+                        Assert.That(child.TypeDefinitionId, Is.EqualTo(Remap(definition.Value)), qualified);
+                    }
+                    if (child is BaseVariableState property)
+                    {
+                        Assert.That(property.DataType, Is.EqualTo(Remap(Attr(member, "DataType"))), qualified);
+                        Assert.That(property.ValueRank, Is.EqualTo((int?)member.Attribute("ValueRank") ?? -1),
+                            qualified);
+                    }
+                }
+            }
+
+            NodeId Remap(string text)
+            {
+                NodeId id = NodeId.Parse(aliases.TryGetValue(text, out string? alias) ? alias : text);
+                return id.NamespaceIndex == 2
+                    ? id.WithNamespaceIndex(checked((ushort)context.NamespaceUris.GetIndex(k_bindingUri)))
+                    : id;
             }
         }
 
@@ -484,38 +484,6 @@ namespace Opc.Ua.OpenUsd.ModelHandoff
         }
 
         /// <summary>
-        /// Checks every Binding enum name and value against both normative schemas and generated code.
-        /// </summary>
-        [Test]
-        [Category("CTT-OU-Namespace-05")]
-        public void BindingEnumerationsMatchBothSchemas()
-        {
-            XElement model = ReadModel("Opc.Ua.OpenUsd", "NodeSet2.xml");
-            XElement bsd = ReadModel("Opc.Ua.OpenUsd", "Types.bsd");
-            XElement xsd = ReadModel("Opc.Ua.OpenUsd", "Types.xsd");
-            XElement[] enums =
-                [.. model.Elements(s_nodes + "UADataType").Select(n => n.Element(s_nodes + "Definition")!)];
-            Assert.That(enums.Length, Is.EqualTo(9));
-            foreach (XElement definition in enums)
-            {
-                string name = Attr(definition, "Name");
-                Type generated = typeof(OpenUsdAssetKindEnum).Assembly.GetType("Opc.Ua.OpenUsd." + name, true)!;
-                var fields = definition.Elements().Select(n => (Attr(n, "Name"), Attr(n, "Value")));
-                XElement binary = bsd.Elements(s_bsd + "EnumeratedType").Single(n => Attr(n, "Name") == name);
-                var xmlValues = xsd.Elements(s_xsd + "simpleType").Single(n => Attr(n, "name") == name)
-                    .Descendants(s_xsd + "enumeration").Select(n => Attr(n, "value"));
-                Assert.That(Attr(binary, "LengthInBits"), Is.EqualTo("32"), name);
-                Assert.That(binary.Elements(s_bsd + "EnumeratedValue")
-                    .Select(n => (Attr(n, "Name"), Attr(n, "Value"))),
-                    Is.EqualTo(fields), name);
-                Assert.That(xmlValues, Is.EqualTo(fields.Select(f => f.Item1 + "_" + f.Item2)), name);
-                Assert.That(Enum.GetNames(generated).Select(n => (n,
-                    Convert.ToInt32(Enum.Parse(generated, n), CultureInfo.InvariantCulture)
-                        .ToString(CultureInfo.InvariantCulture))), Is.EquivalentTo(fields), name);
-            }
-        }
-
-        /// <summary>
         /// Exercises the scalar wire values for the new Layer and an existing digest algorithm.
         /// </summary>
         [Test]
@@ -658,32 +626,11 @@ namespace Opc.Ua.OpenUsd.ModelHandoff
             Assert.That(arguments.Select(a => a.ArrayDimensions.Count), Is.All.EqualTo(0));
         }
 
-        private static XElement ReadModel(string name, string suffix) =>
-            XElement.Load(Input("metaverse", "model", name + "." + suffix));
-
-        private static string Input(params string[] parts)
-        {
-            string root = Environment.GetEnvironmentVariable("OPCUA_OPENUSD_BW1_INPUT_DIRECTORY")
-                ?? throw new InvalidOperationException("Run the isolated tests via Stage-OpenUsdModelHandoff.ps1.");
-            return Path.Combine([root, .. parts]);
-        }
+        private static XElement ReadBinding() =>
+            XElement.Load(Path.Combine(TestContext.CurrentContext.TestDirectory, "Models", "Opc.Ua.OpenUsd.NodeSet2.xml"));
 
         private static string Attr(XElement node, XName name) =>
             (string?)node.Attribute(name) ?? throw new InvalidDataException($"Missing {name} on {node.Name}.");
-
-        private static string Attr(JsonNode node, string name) =>
-            (string?)node[name] ?? throw new InvalidDataException($"Missing {name} in JSON input.");
-
-        private static JsonNode Named(JsonNode nodes, string name) =>
-            nodes.AsArray().Single(node => (string?)node!["name"] == name)!;
-
-        private static void AssertManifestReference(string part, string label, string revision)
-        {
-            JsonNode manifest = JsonNode.Parse(File.ReadAllText(Input("metaverse", "source", part, "manifest.json")))!;
-            JsonNode reference = manifest["normativeReferences"]!.AsArray()
-                .Single(node => (string?)node!["label"] == label)!;
-            Assert.That(Attr(reference, "url"), Does.Contain("/blob/" + revision + "/"), label);
-        }
 
         private sealed class ProbeTelemetry() : TelemetryContextBase(NullLoggerFactory.Instance);
 
@@ -691,7 +638,5 @@ namespace Opc.Ua.OpenUsd.ModelHandoff
         private const string k_bindingUri = "http://opcfoundation.org/UA/OpenUSD/";
         private const string k_sceneUri = "http://opcfoundation.org/UA/OpenUSD/Scene/";
         private static readonly XNamespace s_nodes = "http://opcfoundation.org/UA/2011/03/UANodeSet.xsd";
-        private static readonly XNamespace s_bsd = "http://opcfoundation.org/BinarySchema/";
-        private static readonly XNamespace s_xsd = "http://www.w3.org/2001/XMLSchema";
     }
 }

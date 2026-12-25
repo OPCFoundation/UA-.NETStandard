@@ -7,6 +7,10 @@ This probe builds the SDK with the checked-in 217-node Binding and 196-node Scen
 models and the checked-in xRegistry model. It compares generated declarations
 and encodings with authorized source and schema fixtures, which stay outside
 the SDK worktree. It does not replace the model inputs to the build.
+`Opc.Ua.OpenUsd.Tests` runs the generated model and wire checks that need only
+checked-in data. The separate archive project also compiles
+`GeneratedOpenUsdContractTests.Archive.cs` for the independent schemas,
+profile definitions and allocation sources.
 
 The older Binding v1 corpus is separate. Its CE source-byte fingerprint is
 not reverified by this probe; do not substitute the recovered CE Git bytes

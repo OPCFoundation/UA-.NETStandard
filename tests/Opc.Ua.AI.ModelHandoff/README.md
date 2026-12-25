@@ -7,6 +7,9 @@ This source-generation and codec probe builds the normal `Opc.Ua.AI` and
 xRegistry projects. It checks the checked-in AI model against
 [`provenance.json`](provenance.json) and uses the authorized source bundle
 only as test data for the source declarations and independent schema checks.
+`Opc.Ua.AI.Tests` also runs the generated method, inheritance and identity
+wire checks directly from the SDK checkout. Only `GeneratedAiContractTests.Archive.cs`
+needs the external allocation table or schemas.
 
 From the SDK worktree, use an authorized Metaverse source tree:
 

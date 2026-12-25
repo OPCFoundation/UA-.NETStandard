@@ -37,6 +37,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Common\Main.cs" />
+    <Compile Include="..\Opc.Ua.AI.ModelHandoff\GeneratedAiContractTests.cs" Link="GeneratedAiContractTests.cs" />
     <None Include="..\..\src\Opc.Ua.AI\Model\Opc.Ua.AI.NodeSet2.xml"
           Link="Models\Opc.Ua.AI.NodeSet2.xml" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\Opc.Ua.XRegistry\Opc.Ua.XRegistry.NodeSet2.xml"

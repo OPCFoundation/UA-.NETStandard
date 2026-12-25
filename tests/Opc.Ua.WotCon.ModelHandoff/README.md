@@ -6,7 +6,8 @@
 This probe builds the ordinary SDK and checks the checked-in Connectivity
 NodeSet and its allocation table. The table contains 431 rows: 392 live node
 allocations and 39 reserved identifiers. No model or client source override
-is used.
+is used. The main `Opc.Ua.WotCon.Tests` project compiles the same fixture
+against the same checked-in inputs for every normal test run.
 
 ```powershell
 dotnet test tests\Opc.Ua.WotCon.ModelHandoff\Opc.Ua.WotCon.ModelHandoff.csproj `
