@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Diagnostics.CodeAnalysis;
 
 namespace Opc.Ua.Client
 {
@@ -10,7 +9,7 @@ namespace Opc.Ua.Client
     /// A service response was received, but its application values could not be delivered.
     /// This does not mean that a server-side change failed or that it is safe to retry.
     /// </summary>
-    public sealed class ComplexTypeDeliveryException : Exception
+    public sealed class ComplexTypeDeliveryException : Exception, IReceivedCallFailure
     {
         /// <summary>
         /// Records the unmodified service outcome and the failing value paths.
@@ -60,13 +59,13 @@ namespace Opc.Ua.Client
         /// </summary>
         internal int AnsweredBrowsePoints => Response is BrowseNextResponse next ? next.Results.Count : 0;
 
-        /// <summary>
-        /// A method with an Uncertain result can still return outputs, including an owned file handle.
-        /// </summary>
-        internal bool TryGetCallResult([NotNullWhen(true)] out CallMethodResult? result)
+        /// <inheritdoc/>
+        CallResponse? IReceivedCallFailure.Call => Response as CallResponse;
+
+        /// <inheritdoc/>
+        void IReceivedCallFailure.RecordCleanup(ServiceResult result)
         {
-            result = Response is CallResponse call && call.Results.Count == 1 ? call.Results[0] : null;
-            return result != null && StatusCode.IsNotBad(result.StatusCode);
+            CleanupResult = result;
         }
     }
 

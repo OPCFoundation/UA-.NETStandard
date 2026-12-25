@@ -233,8 +233,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             Assert.That(decoded.IssuerCertificates.IsEmpty, Is.True);
         }
 
-        [Test]
-        public async Task FailedOpenWithMasksDeliveryClosesIssuedHandleAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task FailedOpenWithMasksDeliveryClosesIssuedHandleAsync(bool invalidDiagnostics)
         {
             await using var fixture = new SessionRequestContextTestContext(
                 securityMode: MessageSecurityMode.SignAndEncrypt);
@@ -252,15 +253,33 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 calls.Add(method);
                 if (method.MethodId == Ua.MethodIds.TrustListType_OpenWithMasks)
                 {
+                    if (invalidDiagnostics)
+                    {
+                        return new ValueTask<IServiceResponse>(new CallResponse
+                        {
+                            Results = [new CallMethodResult { OutputArguments = [Variant.From(42u)] }],
+                            DiagnosticInfos = [new DiagnosticInfo(), new DiagnosticInfo()]
+                        });
+                    }
                     throw failure;
                 }
                 return new ValueTask<IServiceResponse>(new CallResponse { Results = [new CallMethodResult()] });
             };
             await using ServerPushConfigurationClient client = await ServerPushConfigurationClient.CaptureAsync(
                 new ApplicationConfiguration(fixture.Telemetry), fixture.ManagedSession).ConfigureAwait(false);
-            ComplexTypeDeliveryException? thrown = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
-                async () => await client.ReadTrustListAsync().ConfigureAwait(false)).ConfigureAwait(false);
-            Assert.That(thrown, Is.SameAs(failure));
+            if (invalidDiagnostics)
+            {
+                MethodOutputException? error = await Assert.ThrowsAsync<MethodOutputException>(
+                    async () => await client.ReadTrustListAsync().ConfigureAwait(false)).ConfigureAwait(false);
+                Assert.That(error!.Response.DiagnosticInfos.Count, Is.EqualTo(2));
+                Assert.That(error.CleanupResult!.StatusCode, Is.EqualTo(StatusCodes.Good));
+            }
+            else
+            {
+                ComplexTypeDeliveryException? thrown = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                    async () => await client.ReadTrustListAsync().ConfigureAwait(false)).ConfigureAwait(false);
+                Assert.That(thrown, Is.SameAs(failure));
+            }
             Assert.That(calls, Has.Count.EqualTo(2));
             Assert.That(calls[1].MethodId, Is.EqualTo(Ua.MethodIds.FileType_Close));
             Assert.That(calls[1].InputArguments[0], Is.EqualTo(Variant.From(42u)));

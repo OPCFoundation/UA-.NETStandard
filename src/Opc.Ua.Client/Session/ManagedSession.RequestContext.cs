@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -11,6 +12,23 @@ namespace Opc.Ua.Client
     /// </summary>
     public partial class ManagedSession
     {
+        /// <summary>
+        /// Runs custom session hooks on the actual inner client selected under the managed service gate.
+        /// </summary>
+        /// <typeparam name="T">The result of handle acquisition.</typeparam>
+        internal ValueTask<T> CallCustomHandleOwnerAsync<T>(
+            Session expected, Func<ISessionClient, Func<bool>?, ValueTask<T>> operation, CancellationToken ct)
+        {
+            return CallServiceCoreAsync((expected, operation), static (session, args, _) =>
+            {
+                if (!ReferenceEquals(session, args.expected))
+                {
+                    throw new ServiceResultException(StatusCodes.BadInvalidState);
+                }
+                return args.operation(session, session.CaptureDispatchValidation());
+            }, ct);
+        }
+
         /// <summary>
         /// Borrows the metadata client after recovery, only if the initiating generation still owns it.
         /// </summary>

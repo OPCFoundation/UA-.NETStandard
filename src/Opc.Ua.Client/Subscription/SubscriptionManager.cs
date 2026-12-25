@@ -1931,6 +1931,14 @@ namespace Opc.Ua.Client.Subscriptions
                 m_publishRecoveryWatermark = m_publishRequestSequence;
                 m_publishRecoveryReported = false;
             }
+            RecoverRetiredNotifications();
+        }
+
+        /// <summary>
+        /// Lets the partition readers recover captures invalidated by a new authenticated binding.
+        /// </summary>
+        internal void RecoverRetiredNotifications()
+        {
             foreach (IManagedSubscription subscription in Created)
             {
                 if (subscription is MessageProcessor processor)

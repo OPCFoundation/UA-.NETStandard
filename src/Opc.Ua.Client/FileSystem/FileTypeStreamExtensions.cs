@@ -70,14 +70,39 @@ namespace Opc.Ua.Client
                 throw new ArgumentException("Specify both Open and Close method identifiers or neither.",
                     nameof(closeId));
             }
+            return AcquireHandleAsync(file, closeId, (owner, isCurrent) =>
+            {
+                FileTypeClient proxy = file.Session is IActiveSessionSource
+                    ? new FileTypeClient(owner, file.ObjectId, file.Telemetry) : file;
+                return OpenOnOwnerAsync(owner, proxy, mode, openId, closeId, allowAdditionalOutputs, isCurrent, ct);
+            }, ct);
+        }
+
+        /// <summary>
+        /// Opens a trust list using the same ownership and compensation rules as a regular file.
+        /// </summary>
+        internal static ValueTask<uint> OpenWithMasksOwnedAsync(
+            this TrustListTypeClient file, uint masks, CancellationToken ct)
+        {
+            return AcquireHandleAsync(file, default, (owner, isCurrent) =>
+            {
+                var proxy = new TrustListTypeClient(owner, file.ObjectId, file.Telemetry)
+                {
+                    ValidateOwner = isCurrent
+                };
+                return proxy.OpenWithMasksAsync(masks, ct);
+            }, ct);
+        }
+
+        private static ValueTask<uint> AcquireHandleAsync(
+            FileTypeClient file, NodeId closeId, Func<ISessionClient, Func<bool>?, ValueTask<uint>> open,
+            CancellationToken ct)
+        {
             return WithHandleOwnerAsync<uint>(file.Session, async (owner, isCurrent) =>
             {
                 try
                 {
-                    FileTypeClient proxy = file.Session is IActiveSessionSource
-                        ? new FileTypeClient(owner, file.ObjectId, file.Telemetry) : file;
-                    return await OpenOnOwnerAsync(owner, proxy, mode, openId, closeId, allowAdditionalOutputs,
-                        isCurrent, ct).ConfigureAwait(false);
+                    return await open(owner, isCurrent).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (TryGetReceivedCall(ex, out CallMethodResult? result))
                 {
@@ -109,6 +134,10 @@ namespace Opc.Ua.Client
                 concrete.GetType() != typeof(SessionClientBatched) && concrete.GetType() != typeof(Session))))
             {
                 // A replacement client cannot reproduce custom Call or request-header overrides.
+                if (source is ManagedSession manager && live != null)
+                {
+                    return await manager.CallCustomHandleOwnerAsync<T>(live, SendAsync, ct).ConfigureAwait(false);
+                }
                 return await SendUnboundAsync().ConfigureAwait(false);
             }
             // Request contexts support every stack transport and preserve responses received
@@ -165,9 +194,7 @@ namespace Opc.Ua.Client
             {
                 if (concrete != null)
                 {
-                    Func<bool> valid = concrete.CaptureDispatchValidation();
-                    return SendAsync(source, () => valid() &&
-                        (source is not ManagedSession manager || ReferenceEquals(manager.InnerSession, concrete)));
+                    return SendAsync(source, concrete.CaptureDispatchValidation());
                 }
                 NodeId id = source.SessionId;
                 ITransportChannel channel = source.TransportChannel;
@@ -192,13 +219,9 @@ namespace Opc.Ua.Client
         internal static bool TryGetReceivedCall(Exception error,
             [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out CallMethodResult? result)
         {
-            result = null;
-            return error switch
-            {
-                ComplexTypeDeliveryException delivery => delivery.TryGetCallResult(out result),
-                MethodOutputException projection => projection.TryGetCallResult(out result),
-                _ => false
-            };
+            result = error is IReceivedCallFailure { Call: { Results.Count: 1 } call }
+                ? call.Results[0] : null;
+            return result != null && StatusCode.IsNotBad(result.StatusCode);
         }
 
         /// <summary>
@@ -206,14 +229,7 @@ namespace Opc.Ua.Client
         /// </summary>
         internal static void RecordCleanup(Exception error, ServiceResult result)
         {
-            if (error is ComplexTypeDeliveryException delivery)
-            {
-                delivery.CleanupResult = result;
-            }
-            else if (error is MethodOutputException projection)
-            {
-                projection.CleanupResult = result;
-            }
+            ((IReceivedCallFailure)error).RecordCleanup(result);
         }
 
         private static async ValueTask<uint> OpenOnOwnerAsync(

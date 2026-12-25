@@ -363,5 +363,16 @@ namespace Opc.Ua.Client
         [LoggerMessage(EventId = ClientEventIds.ComplexTypeDelivery + 1, Level = LogLevel.Error,
             Message = "The local delivery error handler failed.")]
         internal static partial void ComplexDeliveryObserverFailed(this ILogger logger, Exception exception);
+
+        /// <summary>
+        /// Distinguishes a local delivery failure from a failed wire operation.
+        /// </summary>
+        [LoggerMessage(EventId = ClientEventIds.ComplexTypeDelivery + 2, Level = LogLevel.Error,
+            Message = "Subscription {SubscriptionId}: server responded but local delivery failed: {StatusCode}.")]
+        internal static partial void SubscriptionServiceDeliveryFailed(
+            this ILogger logger,
+            Exception exception,
+            uint subscriptionId,
+            StatusCode statusCode);
     }
 }

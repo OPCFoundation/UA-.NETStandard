@@ -3,17 +3,32 @@
 
 using System;
 using System.Collections.Concurrent;
-using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace Opc.Ua
 {
     /// <summary>
+    /// Shares received method outcomes across application decoding and CLR projection failures.
+    /// </summary>
+    internal interface IReceivedCallFailure
+    {
+        /// <summary>
+        /// Gets the received call, or null for a failure in a different service.
+        /// </summary>
+        CallResponse? Call { get; }
+
+        /// <summary>
+        /// Records the outcome of compensating cleanup.
+        /// </summary>
+        void RecordCleanup(ServiceResult result);
+    }
+
+    /// <summary>
     /// A method completed on the server, but the generated client could not project its outputs.
     /// Inspect the response rather than retrying the method.
     /// </summary>
-    public sealed class MethodOutputException : ServiceResultException
+    public sealed class MethodOutputException : ServiceResultException, IReceivedCallFailure
     {
         /// <summary>
         /// Retains the complete call result and the original conversion error.
@@ -42,15 +57,15 @@ namespace Opc.Ua
         /// <summary>
         /// Gets the outcome of releasing a resource returned by the completed method, when applicable.
         /// </summary>
-        public ServiceResult? CleanupResult { get; internal set; }
+        public ServiceResult? CleanupResult { get; private set; }
 
-        /// <summary>
-        /// Gets the non-Bad result when a single method completed before local projection failed.
-        /// </summary>
-        internal bool TryGetCallResult([NotNullWhen(true)] out CallMethodResult? result)
+        /// <inheritdoc/>
+        CallResponse IReceivedCallFailure.Call => Response;
+
+        /// <inheritdoc/>
+        void IReceivedCallFailure.RecordCleanup(ServiceResult result)
         {
-            result = Response.Results.Count == 1 ? Response.Results[0] : null;
-            return result != null && StatusCode.IsNotBad(result.StatusCode);
+            CleanupResult = result;
         }
     }
 
@@ -124,6 +139,11 @@ namespace Opc.Ua
         /// Gets the telemetry context used for diagnostics.
         /// </summary>
         public ITelemetryContext Telemetry { get; }
+
+        /// <summary>
+        /// Verifies a borrowed custom session before each generated method and fallback dispatch.
+        /// </summary>
+        internal Func<bool>? ValidateOwner { get; init; }
 
         /// <summary>
         /// Rejects a method with typed structure outputs before it can have server-side effects
@@ -288,7 +308,7 @@ namespace Opc.Ua
             params ArrayOf<Variant> args)
         {
             return CallWithFallbackAsync(session, methodId, methodNamespaceUri, methodBrowseName, args,
-                handleOwner: false, isCurrent: null, ct);
+                handleOwner: false, ValidateOwner, ct);
         }
 
         /// <summary>

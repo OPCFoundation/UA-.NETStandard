@@ -687,16 +687,22 @@ namespace Opc.Ua.Client.Subscriptions
         private async Task ProcessMessageCoreAsync(
             IncomingMessage incoming, CancellationToken ct)
         {
+            uint curSeqNum = incoming.Message.SequenceNumber;
             if (m_retiredSequences is { Count: > 0 } retired && incoming.AvailableSequenceNumbers.Count != 0)
             {
                 // A response queued before reactivation can finish conversion after the recovery marker.
                 foreach (uint sequence in SortAscendingWrapAware(retired.Intersect(
                     incoming.AvailableSequenceNumbers).ToArray()))
                 {
-                    await TryRepublishAsync(sequence, sequence, ct).ConfigureAwait(false);
+                    if (await TryRepublishAsync(sequence, sequence, ct).ConfigureAwait(false) &&
+                        sequence == curSeqNum && incoming.Message.NotificationData.Count != 0)
+                    {
+                        // Republish already owns this sequence's acknowledgement.
+                        ReleaseDeferredBodies(incoming.Message);
+                        return;
+                    }
                 }
             }
-            uint curSeqNum = incoming.Message.SequenceNumber;
             bool isKeepAlive = incoming.Message.NotificationData.Count == 0;
             const uint kBackwardThreshold = 1u << 31;
 

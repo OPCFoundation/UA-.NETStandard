@@ -6,6 +6,9 @@ using System.Threading.Tasks;
 
 namespace Opc.Ua
 {
+    /// <summary>
+    /// Forwards client requests and their per-response decoding policies to a managed transport.
+    /// </summary>
     internal sealed class ClientChannel :
         ITransportChannel,
         IResponsePolicyChannel
@@ -38,6 +41,9 @@ namespace Opc.Ua
             set => m_channel.OperationTimeout = value;
         }
 
+        /// <summary>
+        /// Wraps the transport registered with the channel manager.
+        /// </summary>
         internal ClientChannel(ClientChannelManager factory, ITransportChannel channel)
         {
             m_channel = channel;

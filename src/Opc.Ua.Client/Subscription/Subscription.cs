@@ -1595,7 +1595,6 @@ namespace Opc.Ua.Client.Subscriptions
                         options.PublishingInterval.TotalMilliseconds, revisedLifetimeCount,
                         revisedMaxKeepAliveCount, options.MaxNotificationsPerPublish,
                         options.PublishingEnabled, options.Priority, ct).ConfigureAwait(false);
-                    ct.ThrowIfCancellationRequested();
                 }
                 catch (ComplexTypeDeliveryException ex) when (ex.Response is CreateSubscriptionResponse received)
                 {
@@ -2323,16 +2322,5 @@ namespace Opc.Ua.Client.Subscriptions
             this ILogger logger,
             Exception? exception,
             uint subscriptionId);
-
-        /// <summary>
-        /// Distinguishes a local delivery failure from a failed wire operation.
-        /// </summary>
-        [LoggerMessage(EventId = ClientEventIds.ComplexTypeDelivery + 2, Level = LogLevel.Error,
-            Message = "Subscription {SubscriptionId}: server responded but local delivery failed: {StatusCode}.")]
-        internal static partial void SubscriptionServiceDeliveryFailed(
-            this ILogger logger,
-            Exception exception,
-            uint subscriptionId,
-            StatusCode statusCode);
     }
 }

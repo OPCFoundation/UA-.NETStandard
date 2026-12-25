@@ -1089,7 +1089,7 @@ namespace Opc.Ua.Client
             catch (ComplexTypeDeliveryException ex) when (Created &&
                 ex.Response is CreateSubscriptionResponse or CreateMonitoredItemsResponse or SetPublishingModeResponse)
             {
-                Subscriptions.SubscriptionLog.SubscriptionServiceDeliveryFailed(m_logger, ex, Id, ex.StatusCode);
+                m_logger.SubscriptionServiceDeliveryFailed(ex, Id, ex.StatusCode);
             }
         }
 
@@ -2221,8 +2221,7 @@ namespace Opc.Ua.Client
                     .ConfigureAwait(false);
                 if (error != null)
                 {
-                    Subscriptions.SubscriptionLog.SubscriptionServiceDeliveryFailed(m_logger, error, id,
-                        error.StatusCode);
+                    m_logger.SubscriptionServiceDeliveryFailed(error, id, error.StatusCode);
                 }
                 StatusCode result = response?.Results.Count == 1
                     ? response.Results[0]
@@ -2967,8 +2966,7 @@ namespace Opc.Ua.Client
                 .ConfigureAwait(false);
             if (error != null)
             {
-                Subscriptions.SubscriptionLog.SubscriptionServiceDeliveryFailed(m_logger, error, TransferId,
-                    error.StatusCode);
+                m_logger.SubscriptionServiceDeliveryFailed(error, TransferId, error.StatusCode);
             }
             ClientBase.ValidateResponse(response.Results, requests);
             ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, requests);

@@ -96,15 +96,10 @@ namespace Opc.Ua.Client.FileSystem
                     m_completionStateMachine = await m_transferProxy.CloseAndCommitAsync(m_handle, ct)
                         .ConfigureAwait(false);
                 }
-                catch (MethodOutputException ex) when (ex.TryGetCallResult(out _))
+                catch (Exception ex) when (
+                    FileTypeStreamExtensions.TryGetReceivedCall(ex, out CallMethodResult? result))
                 {
-                    m_commitError = ExceptionDispatchInfo.Capture(ex);
-                    await TerminateAsync().ConfigureAwait(false);
-                    throw;
-                }
-                catch (ComplexTypeDeliveryException ex) when (ex.TryGetCallResult(out CallMethodResult? result))
-                {
-                    if (result.OutputArguments.Count == 0 ||
+                    if (ex is MethodOutputException || result.OutputArguments.Count == 0 ||
                         !result.OutputArguments[0].TryGetValue(out m_completionStateMachine))
                     {
                         m_commitError = ExceptionDispatchInfo.Capture(ex);

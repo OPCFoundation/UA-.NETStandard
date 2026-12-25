@@ -14,7 +14,6 @@ using Microsoft.Extensions.Logging;
 using Opc.Ua.Identity;
 using Opc.Ua.Redaction;
 using Opc.Ua.Security.Certificates;
-using SubscriptionDeliveryLog = Opc.Ua.Client.Subscriptions.SubscriptionLog;
 
 namespace Opc.Ua.Client
 {
@@ -2725,6 +2724,7 @@ namespace Opc.Ua.Client
             }
 
             RetireComplexTypes();
+            ValueRefreshManager?.RecoverRetiredNotifications();
             IndicateSessionConfigurationChanged();
         }
 
@@ -3034,8 +3034,7 @@ namespace Opc.Ua.Client
                             null, subscriptionIds, sendInitialValues, operationCt)).ConfigureAwait(false);
                     if (error != null)
                     {
-                        SubscriptionDeliveryLog.SubscriptionServiceDeliveryFailed(
-                            m_logger, error, subscriptionIds[0], error.StatusCode);
+                        m_logger.SubscriptionServiceDeliveryFailed(error, subscriptionIds[0], error.StatusCode);
                     }
                     ArrayOf<TransferResult> results = response.Results;
                     ArrayOf<DiagnosticInfo> diagnosticInfos = response.DiagnosticInfos;
@@ -4357,6 +4356,7 @@ namespace Opc.Ua.Client
 
             if (reused)
             {
+                ValueRefreshManager?.RecoverRetiredNotifications();
                 ct.ThrowIfCancellationRequested();
                 await StartKeepAliveTimerAsync().ConfigureAwait(false);
                 if (networkRecovery || !recreateSubscriptions)

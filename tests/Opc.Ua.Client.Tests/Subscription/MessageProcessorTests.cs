@@ -2013,11 +2013,12 @@ namespace Opc.Ua.Client.Subscriptions
                 It.IsAny<CancellationToken>()), retired ? Times.Once() : Times.Never());
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
         [CancelAfter(10_000)]
         public async Task RetiredOriginalCannotBeAcknowledgedByDuplicateBeforeRecoveryAsync(
-            bool reactivated, CancellationToken ct)
+            bool reactivated, bool advertised, CancellationToken ct)
         {
             NotificationMessage original = BuildDataChangeMessage(1);
             var reported = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -2038,16 +2039,17 @@ namespace Opc.Ua.Client.Subscriptions
                 delivery: policy) { Id = 50 };
             await sut.OnPublishReceivedAsync(original, [], []).ConfigureAwait(false);
             await reported.Task.WaitAsync(ct).ConfigureAwait(false);
-            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [], []).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), advertised ? [1] : [], [])
+                .ConfigureAwait(false);
             await sut.OnPublishReceivedAsync(new NotificationMessage { SequenceNumber = 2 }, [], [])
                 .ConfigureAwait(false);
             await sut.KeepAliveNotificationReceived.WaitAsync(ct).ConfigureAwait(false);
-            Assert.That(m_completion.QueuedAcks, Is.Empty);
-            if (reactivated)
+            Assert.That(m_completion.QueuedAcks, Has.Count.EqualTo(advertised ? 1 : 0));
+            if (reactivated && !advertised)
             {
                 sut.RecoverAfterReactivation();
             }
-            else
+            else if (!advertised)
             {
                 await sut.RecoverTransferredMessagesAsync([1], ct).ConfigureAwait(false);
             }

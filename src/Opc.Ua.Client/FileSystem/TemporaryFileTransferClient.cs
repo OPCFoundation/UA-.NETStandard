@@ -249,8 +249,11 @@ namespace Opc.Ua.Client.FileSystem
         private async ValueTask<(NodeId, uint, NodeId)> GenerateOnOwnerAsync(
             ISessionClient owner, Func<bool>? isCurrent, Variant options, bool read, CancellationToken ct)
         {
-            TemporaryFileTransferTypeClient proxy = ReferenceEquals(owner, Session)
-                ? Proxy : new TemporaryFileTransferTypeClient(owner, ObjectId, Proxy.Telemetry);
+            TemporaryFileTransferTypeClient proxy = ReferenceEquals(owner, Session) && isCurrent == null
+                ? Proxy : new TemporaryFileTransferTypeClient(owner, ObjectId, Proxy.Telemetry)
+                {
+                    ValidateOwner = isCurrent
+                };
             try
             {
                 if (read)

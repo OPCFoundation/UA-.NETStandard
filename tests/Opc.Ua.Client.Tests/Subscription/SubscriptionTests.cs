@@ -131,6 +131,33 @@ namespace Opc.Ua.Client.Subscriptions
         }
 
         [Test]
+        public async Task CancellationAtReceiptKeepsAllocatedSubscriptionAsync()
+        {
+            using var cancellation = new CancellationTokenSource();
+            m_mockSubscriptionServices.Setup(service => service.CreateSubscriptionAsync(
+                It.IsAny<RequestHeader>(), It.IsAny<double>(), It.IsAny<uint>(), It.IsAny<uint>(),
+                It.IsAny<uint>(), It.IsAny<bool>(), It.IsAny<byte>(), cancellation.Token))
+                .Returns(() =>
+                {
+                    cancellation.Cancel();
+                    return new ValueTask<CreateSubscriptionResponse>(new CreateSubscriptionResponse
+                    {
+                        SubscriptionId = 22,
+                        RevisedLifetimeCount = 30,
+                        RevisedMaxKeepAliveCount = 10,
+                        RevisedPublishingInterval = 1000
+                    });
+                }).Verifiable(Times.Once);
+            m_options.Configure(o => o with { Disabled = true });
+            await using var sut = new TestSubscription(m_session, m_mockNotificationDataHandler.Object,
+                m_completion, m_options, m_telemetry);
+            await sut.CreateAsync(TestSubscription.SubscriptionOptions, cancellation.Token).ConfigureAwait(false);
+            Assert.That(sut.Id, Is.EqualTo(22));
+            Assert.That(sut.CurrentPublishingInterval, Is.EqualTo(TimeSpan.FromSeconds(1)));
+            m_mockSubscriptionServices.Verify();
+        }
+
+        [Test]
         public async Task PostReceiptFailureDoesNotRepeatSubscriptionCreationAsync()
         {
             var received = new CreateSubscriptionResponse
