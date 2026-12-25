@@ -1,0 +1,137 @@
+# SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+# SPDX-License-Identifier: MIT
+
+"""Run with python -B -m unittest discover -s tests/Conformance/CompanionCtt."""
+
+import copy
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import catalog
+import ledger
+
+
+class CatalogTests(unittest.TestCase):
+    def test_table_formats_preserve_original_ids_and_not_profile_mentions(self):
+        lines = [
+            "| Profile | Units | Test cases |",
+            "| Example | Unit | CTT-OU-WoTPubSub-Renderer-01 |",
+            "### OU-WoTPubSub-*Renderer*",
+            "| Test case | Requirement | Setup and procedure | Expected result |",
+            r"| CTT-OU-WoTPubSub-*Renderer*-01 | reference | x \| y | observed |",
+            "## XREG-Events",
+            "| XREG-CTT-123 (negative) | reference | trial | error |",
+            "| Test case | Requirement | Preconditions | Procedure | Expected result |",
+            "| CIT-VIS-RobotIntent-02 | reference | setup | trial | observed |",
+        ]
+        rows = list(catalog.table_cases(lines))
+        self.assertEqual([r["id"] for r in rows], [
+            "CTT-OU-WoTPubSub-Renderer-01", "XREG-CTT-123", "CIT-VIS-RobotIntent-02"])
+        self.assertEqual(rows[0]["rawId"], "CTT-OU-WoTPubSub-*Renderer*-01")
+        self.assertTrue(rows[1]["negative"])
+        self.assertEqual(rows[2]["columns"], 5)
+        with self.assertRaisesRegex(ValueError, "Malformed"):
+            list(catalog.table_cases(lines + ["| CTT-Unexpected-01 | reference | trial | observed |"]))
+
+    def test_wot_numbering_roles_and_cleanup(self):
+        lines = [
+            "#### Case", "| Identifier | `CTT-WOTB-EXAMPLE-001` |", "| Role | Server, Client |",
+            "| Conformance units | `First`, `Second` |", "| Initial state | before |",
+            "| Fixture | setup |", "| Cleanup | after |", "Procedure:", "1. Call", "   continuation.",
+            "Expected results:", "1. First", "2. Second", "### Index", "1. Reference",
+        ]
+        item, = catalog.wot_cases(lines)
+        self.assertEqual(item["roles"], ["Server", "Client"])
+        self.assertEqual(item["units"], ["First", "Second"])
+        self.assertEqual(item["fields"]["Cleanup"], 7)
+        self.assertEqual(item["procedureLines"], [9])
+        self.assertEqual(item["expectedLines"], [12, 13])
+        for index in (1, 6, 8, 11):
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                list(catalog.wot_cases(lines[:index] + lines[index + 1:]))
+
+    def test_duplicate_case_and_stale_source_fail_closed(self):
+        data = b'{"CTT-A-01": {}, "CTT-A-01": {}}'
+        with self.assertRaisesRegex(ValueError, "Duplicate key"):
+            catalog.json.loads(data, object_pairs_hook=catalog.unique_keys)
+        with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
+            catalog.extract({"path": "fixture", "sha256": catalog.digest(data)}, data + b" ")
+
+
+class EvidenceTests(unittest.TestCase):
+    def setUp(self):
+        self.cases = {"A": {"sha256": "catalog", "results": 2, "supplementLines": [55], "roles": ["Client"]}}
+        self.entries = {"A": {
+            "status": "implemented", "source": "catalog", "owner": "Fixture",
+            "scenario": "Two consecutive reads of an unchanged value.",
+            "tests": [{
+                "project": "Opc.Ua.Types.Tests", "method": "Example.Fixture.Read",
+                "file": "tests/Example.cs", "fileSha256": "test", "kind": "session", "roles": ["Client"],
+                "observations": ["E1", "E2", "S55"], "proves": "Both reads return the same value.",
+                "lanes": ["linux-net11.0"], "variants": ["Read(True)", "Read(False)"],
+            }],
+        }}
+
+    def test_validation_rejects_orphans_unproven_results_roles_and_stale_tests(self):
+        with patch.object(ledger, "test_location", return_value=(1, "test")):
+            required = ledger.validate(self.cases, self.entries)
+            self.assertEqual(len(required["linux-net11.0"]), 2)
+            with self.assertRaisesRegex(ValueError, "keys differ"):
+                ledger.validate(self.cases, {})
+            for key, value in [("fileSha256", "old"), ("observations", ["E1", "S55"]),
+                               ("observations", ["E1", "E2"]), ("roles", ["Server"]),
+                               ("variants", ["Other(1)"]), ("lanes", [])]:
+                with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                    changed = copy.deepcopy(self.entries)
+                    changed["A"]["tests"][0][key] = value
+                    ledger.validate(self.cases, changed)
+
+    def test_new_coverage_cannot_pay_for_a_lost_variant_or_result(self):
+        changed = copy.deepcopy(self.entries)
+        changed["B"] = copy.deepcopy(changed["A"])
+        ledger.compare(self.entries, changed)
+        changed["B"]["status"] = "partial"
+        with self.assertRaisesRegex(ValueError, "new procedure"):
+            ledger.compare(self.entries, changed)
+        changed["B"]["status"] = "implemented"
+        for key in ("variants", "observations", "lanes"):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "lost a mapped"):
+                reduced = copy.deepcopy(changed)
+                reduced["A"]["tests"][0][key].pop()
+                ledger.compare(self.entries, reduced)
+
+    def test_strict_requires_complete_implementation_and_fresh_results(self):
+        ledger.accept(self.entries, 2)
+        with self.assertRaisesRegex(ValueError, "execution evidence"):
+            ledger.accept(self.entries, 0)
+        for state in ("unreviewed", "partial", "missing", "blocked"):
+            with self.subTest(state=state), self.assertRaisesRegex(ValueError, "1 open"):
+                ledger.accept({**self.entries, "B": {"status": state}}, 2)
+
+    def test_only_exact_current_passing_results_from_all_shards_count(self):
+        test = self.entries["A"]["tests"][0]
+        lane = test["lanes"][0]
+        expected = {lane: set(ledger.test_keys(test))}
+        receipts = []
+        for variant in test["variants"]:
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "example.trx"
+                path.write_text(f"""<TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+                    <Results><UnitTestResult testName="{variant}" outcome="Passed" testId="a"/></Results>
+                    <TestDefinitions><UnitTest id="a"><TestMethod className="Example.Fixture"
+                      name="{variant}" codeBase="C:\\build\\Opc.Ua.Types.Tests.dll"/></UnitTest></TestDefinitions>
+                    </TestRun>""", encoding="utf-8")
+                receipts.append(ledger.receipt(path.parent, lane, "head", "run", expected))
+        self.assertEqual(ledger.reconcile(receipts, expected, "head", "run"), 2)
+        for invalid in ([], receipts[:1], receipts * 2):
+            with self.assertRaisesRegex(ValueError, "missing|duplicate"):
+                ledger.reconcile(invalid, expected, "head", "run")
+        for field in ("run", "revision", "lane"):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                ledger.reconcile([dict(receipts[0], **{field: "other"}), receipts[1]], expected, "head", "run")
+        for outcome in ("Failed", "NotExecuted", "Inconclusive", None):
+            with self.subTest(outcome=outcome), self.assertRaises(ValueError):
+                receipts[1]["tests"][0][-1] = outcome
+                ledger.reconcile(receipts, expected, "head", "run")

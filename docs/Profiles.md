@@ -17,6 +17,10 @@ at the end lists every specification in the
 [OPC Foundation online reference](https://reference.opcfoundation.org/), its
 latest listed version, and the SDK's support level.
 
+The [companion CTT ledger](CompanionCtt.md) tracks regression evidence for
+the pinned companion drafts. A profile declaration or a passing subset of
+tests is not evidence of certification.
+
 The SDK provides full or partial support for these core areas:
 
 - Parts 1-3 and 5-6: concepts, security, address-space and information models,

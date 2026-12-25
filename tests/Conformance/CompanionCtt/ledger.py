@@ -1,0 +1,323 @@
+# SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+# SPDX-License-Identifier: MIT
+
+"""Check companion CTT mappings, generate their report and reconcile ordinary NUnit executions."""
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+from collections import Counter, defaultdict
+from functools import lru_cache
+from pathlib import Path
+
+from catalog import HERE, ROOT, digest, load, require, unique_keys
+
+
+REPORT = ROOT / "docs" / "CompanionCtt.md"
+LEDGER = HERE / "evidence.json"
+STATES = ("implemented", "partial", "blocked", "missing", "unreviewed")
+LANES = ("windows-net11.0", "linux-net11.0", "windows-net48")
+BANNER = """<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
+"""
+
+
+def inventory():
+    manifest = load(HERE / "sources.json")
+    models = manifest["models"]
+    blobs = subprocess.check_output(["git", "hash-object", "--", *models], cwd=ROOT, text=True).splitlines()
+    for model, blob in zip(models, blobs, strict=True):
+        require(blob == models[model], f"{model}: model changed; review the aligned CTT edition")
+    parts = manifest["sources"]
+    require(set(file.stem for file in (HERE / "inventory").glob("*.json")) == parts.keys(),
+            "Missing or unexpected inventory file")
+    cases = {}
+    for part, source in parts.items():
+        path = HERE / "inventory" / f"{part}.json"
+        require(digest(path.read_bytes()) == source["indexSha256"], f"{part}: stale or edited inventory")
+        rows = load(path)["cases"]
+        require(len(rows) == source["count"], f"{part}: unexpected source count")
+        for case in rows:
+            key = case["id"]
+            require(key not in cases, f"Duplicate procedure: {key}")
+            cases[key] = dict(case, part=part)
+    return parts, cases
+
+
+def observations(case):
+    return {f"E{i + 1}" for i in range(case["results"])} | {
+        f"S{line}" for line in case.get("supplementLines", [])
+    }
+
+
+@lru_cache(maxsize=None)
+def source_text(filename):
+    path = (ROOT / filename).resolve()
+    require(path.is_relative_to(ROOT / "tests") and path.suffix == ".cs", f"Not a test source: {filename}")
+    return path.read_text(encoding="utf-8-sig")
+
+
+def test_location(test):
+    source = source_text(test["file"])
+    namespace, fixture, method = test["method"].rsplit(".", 2)
+    require(re.search(rf"(?m)^\s*namespace\s+{re.escape(namespace)}(?=[\s;{{])", source) and
+            re.search(rf"\bclass\s+{re.escape(fixture)}\b", source), f"{test['method']}: fixture not found")
+    matches = list(re.finditer(
+        rf"(?m)^\s*public\s+(?:static\s+)?(?:async\s+)?[\w.<>]+\s+{re.escape(method)}\s*\(", source))
+    require(len(matches) == 1, f"{test['method']}: ambiguous or missing method")
+    line = source.count("\n", 0, matches[0].end()) + 1
+    return line, digest(source.encode())
+
+
+def test_keys(test):
+    fixture, method = test["method"].rsplit(".", 1)
+    names = test.get("variants", [method])
+    require(isinstance(names, list) and names and all(isinstance(n, str) and n for n in names)
+            and len(set(names)) == len(names), f"{test['method']}: invalid or duplicate variants")
+    require(all(n == method or n.startswith(method + "(") for n in names),
+            f"{test['method']}: a variant refers to a different method")
+    project = test["project"]
+    require(re.fullmatch(r"[\w.]+\.Tests", project) and
+            (ROOT / "tests" / project / f"{project}.csproj").is_file(), f"Unknown managed test project: {project}")
+    return [(project.casefold(), fixture, name) for name in names]
+
+
+def validate(cases, entries):
+    require(cases.keys() == entries.keys(),
+            f"Coverage keys differ from catalog: {sorted(cases.keys() ^ entries.keys())[:8]}")
+    expected = defaultdict(set)
+    for key, case in cases.items():
+        entry = entries[key]
+        status = entry["status"]
+        require(status in STATES, f"{key}: unknown status {status}")
+        require(entry["source"] == case["sha256"], f"{key}: stale source evidence")
+        require(bool(entry.get("gap", "").strip()) == (status != "implemented"), f"{key}: invalid gap disposition")
+        require(bool(entry.get("owner", "").strip()), f"{key}: missing owner")
+        tests = entry.get("tests", [])
+        require(bool(tests) == (status in ("implemented", "partial")), f"{key}: incompatible evidence/status")
+        covered = set()
+        roles = set()
+        for test in tests:
+            _, sha = test_location(test)
+            require(sha == test["fileSha256"], f"{key}: {test['file']} changed; review the assertions")
+            require(test["proves"].strip(), f"{key}: describe the observable assertion")
+            require(test["kind"] in {"model", "codec", "in-process", "session", "wire", "restart", "source"},
+                    f"{key}: invalid evidence kind")
+            items = test["observations"]
+            require(items and set(items) <= observations(case), f"{key}: unexpected observation(s) {items}")
+            covered.update(items)
+            require(test.get("roles") and all(role.strip() for role in test["roles"]), f"{key}: missing test role")
+            roles.update(test["roles"])
+            require(test["lanes"] and set(test["lanes"]) <= set(LANES), f"{key}: invalid test lanes")
+            for lane in test["lanes"]:
+                expected[lane].update(test_keys(test))
+        if status == "implemented":
+            require(covered == observations(case), f"{key}: unproven results {observations(case) - covered}")
+            require(entry.get("scenario", "").strip(), f"{key}: missing role, fixture and sequence review")
+            require(roles and set(case.get("roles", [])) <= roles, f"{key}: missing role evidence")
+    return expected
+
+
+def compare(previous, current):
+    """Guard each previous observation, including partial tests and individual parameter variants."""
+    def covered(entry):
+        return {(test["project"], test["method"], variant, point, lane, role)
+                for test in entry.get("tests", []) for variant in test.get("variants", [""])
+                for point in test["observations"] for lane in test["lanes"] for role in test.get("roles", [""])}
+
+    for key, old in previous.items():
+        require(key in current, f"{key}: disappeared from ledger")
+        new = current[key]
+        require(old["source"] == new["source"], f"{key}: source drift requires catalog review")
+        require(old["status"] != "implemented" or new["status"] == "implemented", f"{key}: reopened")
+        require(old["status"] == "unreviewed" or new["status"] != "unreviewed", f"{key}: lost review")
+        require(covered(old) <= covered(new), f"{key}: lost a mapped observation, variant, role or platform")
+    for key in current.keys() - previous.keys():
+        require(current[key]["status"] == "implemented", f"{key}: new procedure is not automated")
+
+
+def check_base(base, entries):
+    require(re.fullmatch(r"[0-9a-f]{40,64}", base), "Expected the immutable base commit")
+    relative = LEDGER.relative_to(ROOT).as_posix()
+    if subprocess.check_output(["git", "ls-tree", base, "--", relative], cwd=ROOT):
+        data = subprocess.check_output(["git", "show", f"{base}:{relative}"], cwd=ROOT)
+        compare(json.loads(data, object_pairs_hook=unique_keys)["cases"], entries)
+        pins = (HERE / "sources.json").relative_to(ROOT).as_posix()
+        old = subprocess.check_output(["git", "show", f"{base}:{pins}"], cwd=ROOT)
+        require(json.loads(old) == load(HERE / "sources.json"), "Changed source pins require a fresh baseline review")
+
+
+def trx_results(path, wanted):
+    """Resolve exact display variants through TestDefinitions, including skipped/not-executed rows."""
+    root = ET.parse(path).getroot()
+    definitions = {}
+    for unit in root.findall("./{*}TestDefinitions/{*}UnitTest"):
+        method = unit.find("{*}TestMethod")
+        if method is None:
+            continue
+        assembly = Path(method.get("codeBase", unit.get("storage", "")).replace("\\", "/")).stem
+        key = (assembly.casefold(), method.get("className"), method.get("name"))
+        if key in wanted:
+            require(unit.get("id") not in definitions, f"{path}: duplicate mapped definition")
+            definitions[unit.get("id")] = key
+    for result in root.findall(".//{*}UnitTestResult"):
+        key = definitions.get(result.get("testId"))
+        if key:
+            require(result.get("testName") == key[2], f"{path}: ambiguous variant {key}")
+            yield [*key, result.get("outcome")]
+
+
+def receipt(results, lane, revision, run, expected):
+    require(results.is_dir(), f"No result directory: {results}")
+    wanted = expected.get(lane, set())
+    rows = []
+    if wanted:
+        projects = {name for name, _, _ in wanted}
+        for trx in sorted(results.rglob("*.trx")):
+            if trx.parent.name.endswith(".Tests") and trx.parent.name.casefold() not in projects:
+                continue
+            rows.extend(trx_results(trx, wanted))
+    return {"revision": revision, "run": run, "lane": lane, "tests": rows}
+
+
+def reconcile(receipts, expected, revision, run):
+    actual = defaultdict(list)
+    for report in receipts:
+        require(report["revision"] == revision and report["run"] == run, "Stale run or tested revision")
+        require(report["lane"] in LANES, f"Unknown test lane: {report['lane']}")
+        for project, fixture, display, outcome in report["tests"]:
+            actual[(report["lane"], project, fixture, display)].append(outcome)
+    errors = []
+    for lane, tests in expected.items():
+        for test in sorted(tests):
+            outcomes = actual[(lane, *test)]
+            if outcomes != ["Passed"]:
+                errors.append(f"{lane}: {test} -> {outcomes or 'missing'}")
+    require(not errors, "Missing, duplicate or non-passing evidence:\n" + "\n".join(errors))
+    return sum(len(tests) for tests in expected.values())
+
+
+def escape(value):
+    return value.replace("|", "&#124;").replace("\n", " ")
+
+
+def case_row(source, case, entry):
+    url = f"https://github.com/{source['repository']}/blob/{source['commit']}/{source['path']}#L{case['line']}"
+    evidence = []
+    for test in entry.get("tests", []):
+        line, _ = test_location(test)
+        label = ".".join(test["method"].split(".")[-2:])
+        link = f"[`{label}`](../../{test['file']}#L{line})"
+        variants = f"; {len(test['variants'])} variants" if "variants" in test else ""
+        detail = f"{test['kind']}; {', '.join(test['observations'])}{variants}"
+        evidence.append(f"{link} ({detail}): {escape(test['proves'])}")
+    if entry.get("gap"):
+        evidence.append(escape(entry["gap"]))
+    return f"| [{case['id']}]({url}) | {entry['status']} | {escape(entry['owner'])} | {'<br>'.join(evidence)} |"
+
+
+def reports(parts, cases, entries):
+    index = [BANNER, "# Companion CTT coverage", "",
+             "Generated from the [procedure inventory and test ledger](../tests/Conformance/CompanionCtt/).",
+             "These are SDK regression tests, not certification results. Source links require member access.",
+             "An implementation mapping is not a run result. CI separately checks the exact passing test variants.",
+             "", "| Specification | Total | Implemented | Partial | Blocked | Missing | Unreviewed |",
+             "|---|---:|---:|---:|---:|---:|---:|"]
+    for part, source in parts.items():
+        rows = [row for row in cases.values() if row["part"] == part]
+        counts = Counter(entries[row["id"]]["status"] for row in rows)
+        title = f"{source['document']} ({part})"
+        index.append(f"| [{title}](CompanionCtt/{part}.md) | {len(rows)} | " +
+                     " | ".join(str(counts[state]) for state in STATES) + " |")
+        lines = [BANNER, f"# {title}", "", f"[All catalogs](../CompanionCtt.md) | Source `{source['commit']}`",
+                 "", "E numbers identify expected results; S numbers identify supplementary source lines.",
+                 "A mapping on a partial case covers only the observations described, not the full procedure."]
+        for field, label in (("units", "Conformance unit"), ("roles", "Declared role")):
+            groups = defaultdict(Counter)
+            for row in rows:
+                for name in row.get(field, []):
+                    groups[name][entries[row["id"]]["status"]] += 1
+            if groups:
+                lines.extend(["", f"## {label} breakdown", "", "Groups can overlap. Only explicit selectors are listed.",
+                              "", f"| {label} | Implemented | Open |", "|---|---:|---:|"])
+                for name, counts_by_group in sorted(groups.items()):
+                    total = sum(counts_by_group.values())
+                    lines.append(f"| {name} | {counts_by_group['implemented']} | {total - counts_by_group['implemented']} |")
+        for heading, implemented in (("Implemented tests", True), ("Open procedures", False)):
+            lines.extend(["", f"## {heading}", ""])
+            selected = [row for row in rows if (entries[row["id"]]["status"] == "implemented") == implemented]
+            if selected:
+                lines.extend(["| Case | Status | Owner | Assertion evidence or remaining work |", "|---|---|---|---|"])
+                lines.extend(case_row(source, row, entries[row["id"]]) for row in selected)
+            else:
+                lines.append("None.")
+        yield REPORT.parent / "CompanionCtt" / f"{part}.md", "\n".join(lines) + "\n"
+    counts = Counter(entry["status"] for entry in entries.values())
+    index.append(f"| **All** | **{len(cases)}** | " +
+                 " | ".join(f"**{counts[state]}**" for state in STATES) + " |")
+    index.extend(["", "Partial tests have some assertion evidence. Blocked cases require an unavailable",
+                  "prerequisite. Missing cases have no sufficient test. Unreviewed cases have not yet been",
+                  "matched to assertions; they are neither passes nor proven absences. All four remain open.",
+                  "", "See [maintaining this ledger](DeveloperGuide.md#companion-ctt-evidence)."])
+    yield REPORT, "\n".join(index) + "\n"
+
+
+def accept(entries, executed):
+    open_cases = [key for key, entry in entries.items() if entry["status"] != "implemented"]
+    require(not open_cases, f"Strict acceptance: {len(open_cases)} open cases. See docs/CompanionCtt.md.")
+    require(executed, "Strict acceptance requires current passing execution evidence")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--write", action="store_true", help="regenerate the checked-in Markdown")
+    parser.add_argument("--base", help="compare to the trusted base SHA")
+    parser.add_argument("--strict", action="store_true", help="require all cases and run evidence")
+    parser.add_argument("--trx", type=Path, help="produce a receipt from this shard's TRX directory")
+    parser.add_argument("--lane", choices=LANES)
+    parser.add_argument("--output", type=Path, help="receipt file")
+    parser.add_argument("--receipts", type=Path, help="validate all current run receipts")
+    parser.add_argument("--revision", help="tested commit SHA")
+    parser.add_argument("--run", help="test run identifier")
+    args = parser.parse_args()
+    parts, cases = inventory()
+    entries = load(LEDGER)["cases"]
+    expected = validate(cases, entries)
+    if args.base:
+        check_base(args.base, entries)
+    if args.trx or args.receipts:
+        require(args.revision and args.run, "Supply --revision and --run with execution results")
+    if args.trx:
+        require(args.lane and args.output, "TRX collection requires --lane and --output")
+        report = receipt(args.trx, args.lane, args.revision, args.run, expected)
+        args.output.write_text(json.dumps(report) + "\n", encoding="utf-8")
+        print(f"{args.lane}: collected {len(report['tests'])} mapped results")
+    else:
+        for path, text in reports(parts, cases, entries):
+            if args.write:
+                path.parent.mkdir(exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            else:
+                require(path.read_text(encoding="utf-8") == text, f"{path}: stale report; run ledger.py --write")
+    executed = 0
+    if args.receipts:
+        receipts = [load(path) for path in sorted(args.receipts.rglob("*.json"))]
+        require(receipts, "Missing test receipts")
+        executed = reconcile(receipts, expected, args.revision, args.run)
+        print(f"Verified {executed} passing test variants across the required lanes")
+    counts = Counter(entry["status"] for entry in entries.values())
+    print(f"{len(entries)} procedures: " + ", ".join(f"{counts[state]} {state}" for state in STATES))
+    if args.strict:
+        accept(entries, executed)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, KeyError, OSError, ET.ParseError, subprocess.CalledProcessError) as error:
+        sys.exit(f"Companion CTT: {error}")

@@ -1,0 +1,187 @@
+{
+  "SPDX-FileCopyrightText": "Copyright (c) 2005-2026, OPC Federation AISBL",
+  "SPDX-License-Identifier": "MIT",
+  "models": {
+    "src/Opc.Ua.AI/Model/Opc.Ua.AI.NodeSet2.xml": "f08f127ebbf7efbb334a34e03e4b201afcd21941",
+    "src/Opc.Ua.Robotics/Model/Opc.Ua.RobotIntent.NodeSet2.xml": "caed66619ea1465d79b303be57a42ddf3d88fc88",
+    "src/Opc.Ua.Vision/Model/Opc.Ua.Vision.NodeSet2.xml": "67d1c28244e98ec84fe4196a7e0183da6a19a20b",
+    "src/Opc.Ua.Vision/Model/Opc.Ua.Vision.NodeIds.csv": "fdceb885e15b2f461fa0afa7d9b9ea14bd57d911",
+    "src/Opc.Ua.OpenUsd/Model/Opc.Ua.OpenUsd.NodeSet2.xml": "6492b8ff14ee0803dfe06f6b1d72fc6d8a9b7444",
+    "src/Opc.Ua.OpenUsd/Model/Opc.Ua.OpenUsd.NodeSet2.csv": "62a2aa157585ff5f2e15d9635eefa4e8fc5fdd2e",
+    "src/Opc.Ua.OpenUsd/Model/Opc.Ua.OpenUsd.Scene.NodeSet2.xml": "87675e8376f05fed195b971835b95aac8202cbc9",
+    "src/Opc.Ua.OpenUsd/Model/Opc.Ua.OpenUsd.Scene.NodeSet2.csv": "376c7e662be519047a1db55319f8e7adbaa40b89",
+    "src/Opc.Ua.WotCon/Design/Opc.Ua.WotCon.NodeSet2.xml": "d34c29436b2a6d6b2f1306fba1c86fe7447a59b7",
+    "src/Opc.Ua.WotCon/Design/Opc.Ua.WotCon.NodeSet2.csv": "3c28f9d50fdcb46f1eaeb0a1c97f0c2d152ede9f",
+    "src/Opc.Ua.XRegistry/Opc.Ua.XRegistry.NodeSet2.xml": "9628cc7070241c3f567e6c599121d2352dc804f9"
+  },
+  "sources": {
+    "ai-model-management": {
+      "document": "OPC 12001-1",
+      "repository": "OPCF-Members/OPC12000-Metaverse",
+      "commit": "ae2cf440101f16209033e82c35196edb05451e6a",
+      "path": "source/ai-model-management/ctt-tests.md",
+      "blob": "97ad66d3a8099d0f8eaf3497947eb78a65ae4df7",
+      "sha256": "f8a7e2fe47ea9ee2b27f0d51a00ed3ad4a319c6d90d26485cada54b9af76a015",
+      "count": 134,
+      "supplements": {
+        "CTT-AI-Learning-Promotion-01": [
+          301,
+          302,
+          303
+        ],
+        "CTT-AI-Invoke-11": [
+          394,
+          395,
+          396,
+          397,
+          398
+        ],
+        "CTT-AI-InvokeAsync-10": [
+          394,
+          395,
+          396,
+          397,
+          398
+        ]
+      },
+      "indexSha256": "5d0f7daffd090411d0cc92fee7b87c101621c609ed7128b9457620025f8b4d7a"
+    },
+    "robot-intent": {
+      "document": "OPC 12001-2",
+      "repository": "OPCF-Members/OPC12000-Metaverse",
+      "commit": "ae2cf440101f16209033e82c35196edb05451e6a",
+      "path": "source/robot-intent/ctt-tests.md",
+      "blob": "0851494ecd5522177c2a28e4c0c4abc661cd36c5",
+      "sha256": "4181156ee1b031763b8378b414f02741ebba3adb3f79b455f3e70acc0c26f2bc",
+      "count": 316,
+      "indexSha256": "d364667692cfca96173b35bdebb91acfb4b4ca588dfa20e7c941b3eb09534f67"
+    },
+    "vision": {
+      "document": "OPC 12001-3",
+      "repository": "OPCF-Members/OPC12000-Metaverse",
+      "commit": "ae2cf440101f16209033e82c35196edb05451e6a",
+      "path": "source/vision/ctt-tests.md",
+      "blob": "c94bc661dc96c386db0362966fcb9d0dfc9be5ae",
+      "sha256": "f8fbb105c788b26e82a79ef271791a23be805b86518dab646264f136d90d449d",
+      "count": 183,
+      "indexSha256": "383f5d3cbc1cb9fdf875b16e958548aaf2d000008c2123442ec3a4e13512efe2"
+    },
+    "openusd-binding": {
+      "document": "OPC 12000-1",
+      "repository": "OPCF-Members/OPC12000-Metaverse",
+      "commit": "ae2cf440101f16209033e82c35196edb05451e6a",
+      "path": "source/openusd-binding/ctt-tests.md",
+      "blob": "5635e7a0edf38800cd0c1d74aad14c3a70e3548e",
+      "sha256": "a3b744461f32e6b2cdeb8b75fa38c7900b512a8a65118e69130bdd609ec39531",
+      "count": 234,
+      "indexSha256": "2d752fcafeb76f321e08344f81cee006446203d2965efc2502ba5a194f95c0ea"
+    },
+    "openusd-scene": {
+      "document": "OPC 12000-2",
+      "repository": "OPCF-Members/OPC12000-Metaverse",
+      "commit": "ae2cf440101f16209033e82c35196edb05451e6a",
+      "path": "source/openusd-scene/ctt-tests.md",
+      "blob": "d6e1da9f75a32ba01f85503357233e9c532a8608",
+      "sha256": "e06287403cf6f7e5f35ac55b4cdb388a97724db5435fed86ae9b9599fcb33342",
+      "count": 81,
+      "supplements": {
+        "CTT-OUS-CompositionProvenance-02": [
+          109
+        ],
+        "CTT-OUS-CompositionProvenance-04": [
+          113
+        ],
+        "CTT-OUS-LiveAttributes-05": [
+          186
+        ],
+        "CTT-OUS-LiveAttributes-08": [
+          190,
+          194
+        ],
+        "CTT-OUS-Conversion-12": [
+          233
+        ],
+        "CTT-OUS-Conversion-14": [
+          233
+        ],
+        "CTT-OUS-Conversion-15": [
+          233
+        ],
+        "CTT-OUS-Authoring-08": [
+          254
+        ]
+      },
+      "indexSha256": "363244a6f9f43c1e22ca0a5a540c231aa97a67ca2dce5ae0befcc108e1d37af3"
+    },
+    "xregistry": {
+      "document": "OPC 30460-1",
+      "repository": "OPCF-Members/OPC30450-CloudIntegration",
+      "commit": "13f3ce66df2b5544797a8ad7e7fc0b16c693cd90",
+      "path": "source/xregistry/ctt-tests.md",
+      "blob": "ab83b75aa97156d5fb44a045cbf1ecffbf206e3a",
+      "sha256": "9d1d0f8834a737b8504442bf051917e560c1e26d90b14d38aeeeb17bc930ea46",
+      "count": 223,
+      "indexSha256": "ad90507184e839a2af4038a82efd57e37d597ba093307e9dcd24eaba1afa2dac"
+    },
+    "WoT-Connectivity": {
+      "document": "OPC 10100-1",
+      "repository": "OPCF-Members/OPC10100-WoT",
+      "commit": "6d9d1af97816c60a9ddd0030afd70af4b8b42d20",
+      "path": "source/WoT-Connectivity/ctt-tests.md",
+      "blob": "cf84fd2f09b16a43b8a035c612b50c0aadb0108f",
+      "sha256": "ba5abc22fd4a9f5bd6aa43d85dbb1cbc168276ffb1102208185fc59278307b85",
+      "count": 82,
+      "indexSha256": "1c1a5cc27da3c5d9fed5605dad2eb835c9a4f145677418c8d570959a4d27f6ef"
+    },
+    "WoT-PubSub": {
+      "document": "OPC 10100-2",
+      "repository": "OPCF-Members/OPC10100-WoT",
+      "commit": "6d9d1af97816c60a9ddd0030afd70af4b8b42d20",
+      "path": "source/WoT-PubSub/ctt-tests.md",
+      "blob": "10841627ca962fe396c096e768c11b6597ca7884",
+      "sha256": "4c7a07ea7905c8314b040db3dfa2eb4878ff6d29a31fa405616bffb390c395fb",
+      "count": 35,
+      "indexSha256": "a5a5d9b4775e6beece3a22c54edf437f329203cf9e4b80de7d35b1905c21c58f"
+    },
+    "WoT-Binding": {
+      "document": "OPC 10101-1",
+      "repository": "OPCF-Members/OPC10100-WoT",
+      "commit": "6d9d1af97816c60a9ddd0030afd70af4b8b42d20",
+      "path": "source/WoT-Binding/ctt-tests.md",
+      "blob": "261067bf5b4f5856086bb1d67b1749ceab29014a",
+      "sha256": "eaf651dc05a97cccfd20ab4ad0bca9ffb5583962e80182e2fadead188fae4df4",
+      "count": 49,
+      "indexSha256": "4de8dd93bdf8c1b7d545c07eafe80a668415a6eda1405379468301cea79089f4"
+    },
+    "WoT-ModelMapping": {
+      "document": "OPC 10101-2",
+      "repository": "OPCF-Members/OPC10100-WoT",
+      "commit": "6d9d1af97816c60a9ddd0030afd70af4b8b42d20",
+      "path": "source/WoT-ModelMapping/ctt-tests.md",
+      "blob": "352ba44f4f699325ca7c1b3e26c6de1645eedbc9",
+      "sha256": "7ddc97632a628d5d3469435f7e9b710b0416f5ec0f8424c74297566bb83e4967",
+      "count": 110,
+      "indexSha256": "fcae43436c9caf1fc30bed97ddcbfc7a828a89b3289a0e873d9be00c67f6c9ee"
+    },
+    "WoT-Projections": {
+      "document": "OPC 10101-3",
+      "repository": "OPCF-Members/OPC10100-WoT",
+      "commit": "6d9d1af97816c60a9ddd0030afd70af4b8b42d20",
+      "path": "source/WoT-Projections/ctt-tests.md",
+      "blob": "bcbe7a8ce2c00f1835b04f55acfe3ff3a3bcbac4",
+      "sha256": "a87a7d10db280d8c16e63f4cdf6ab7cb73d93df5dd95423651d62c635928653f",
+      "count": 50,
+      "indexSha256": "ce10560e874bbf0b6f1c779df6e299eb0bdebd225fb74cf42fc0f50877e85219"
+    },
+    "WoT-PubSubBinding": {
+      "document": "OPC 10101-4",
+      "repository": "OPCF-Members/OPC10100-WoT",
+      "commit": "6d9d1af97816c60a9ddd0030afd70af4b8b42d20",
+      "path": "source/WoT-PubSubBinding/ctt-tests.md",
+      "blob": "47f0262fe1a8bd2e035d4876bb15fbda0f230f90",
+      "sha256": "946ac8cc2a945c2059255a766f1257c5851e516e0cb1ee9c816a2fb38efb05e8",
+      "count": 36,
+      "indexSha256": "d973a004d22206e28746c7d3281863c1d31b2cbac3d7aa99368bbd439f5a0045"
+    }
+  }
+}
