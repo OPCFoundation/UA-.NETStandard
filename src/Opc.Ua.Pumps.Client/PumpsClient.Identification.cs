@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Opc.Ua.Client;
 using DiBrowseNames = Opc.Ua.Di.BrowseNames;
 using MachineryBrowseNames = Opc.Ua.Machinery.BrowseNames;
 
@@ -279,6 +280,7 @@ namespace Opc.Ua.Pumps.Client
             {
                 return null;
             }
+            ExtensionObjectResolution.RequireTypedValue(value.WrappedValue);
 #pragma warning disable CS8600 // TryGetValue is [MaybeNullWhen(false)]
             bool decodedOk = value.WrappedValue.TryGetValue(out T decoded, context);
 #pragma warning restore CS8600

@@ -33,7 +33,7 @@ namespace Opc.Ua.Client
             m_clock = clock;
             m_shutdown = new Lazy<Task>(() => Task.Run(ShutdownAsync));
             m_baseline = source.Factory is EncodeableFactory factory
-                ? factory.Fork()
+                ? factory.CaptureSnapshot(out m_registrationSource, out m_registrationRevision)
                 : throw new ServiceResultException(StatusCodes.BadNotSupported,
                     "Lazy type discovery requires a forkable encodeable factory.");
             m_empty = new Image(source, m_baseline, [], 0);
@@ -61,6 +61,12 @@ namespace Opc.Ua.Client
         /// Measures discovery and decoding together for each non-empty resolution unit.
         /// </summary>
         internal Histogram<double> ResolutionDuration { get; }
+
+        /// <summary>
+        /// Checks for application codecs registered after bootstrap, for example by a companion client.
+        /// </summary>
+        internal bool RegistrationsCurrent => ReferenceEquals(m_source.Factory, m_registrationSource) &&
+            m_registrationSource.Revision == m_registrationRevision;
 
         /// <summary>
         /// Counts actual metadata sends rather than a logical batch or a request to prefetch.
@@ -550,6 +556,8 @@ namespace Opc.Ua.Client
 
         private readonly Func<CancellationToken, ValueTask<SessionRequestContext>> m_capture;
         private readonly IServiceMessageContext m_source;
+        private readonly EncodeableFactory m_registrationSource;
+        private readonly long m_registrationRevision;
         private readonly LazyComplexTypeOptions m_options;
         private readonly TimeProvider m_clock;
         private readonly Meter m_meter;

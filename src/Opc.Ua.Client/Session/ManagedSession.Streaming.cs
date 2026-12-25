@@ -137,7 +137,7 @@ namespace Opc.Ua.Client
 
         private void OnComplexTypeModelChanged(object? sender, ModelChangedEventArgs e)
         {
-            m_session?.RetireComplexTypes();
+            m_session?.InvalidateTypeMetadata();
         }
 
         /// <summary>

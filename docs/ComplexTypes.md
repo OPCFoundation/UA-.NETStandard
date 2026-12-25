@@ -503,8 +503,10 @@ Explicit callers should use `DataValue`, `Variant` and `ExtensionObject` rather 
 decoded CLR type. `TryGetAsBinary`, `TryGetAsJson` and `TryGetAsXml` expose encoded bodies. A typed probe is not
 a request to resolve. `ResolveAsync` returns a separate instance; reuse it when reading multiple fields. An unbound
 raw body has no session from which to discover its definition. A stale body cannot be resolved against a successor.
-Register application codecs before opening the session. The lazy cache starts from those registrations; it never
-publishes discovered types to the shared channel factory. Materialized decodes even registered application
+Register application codecs before opening the session when possible. If a companion client registers codecs
+later, the next lookup rebuilds the private cache from the new registrations. A model change also clears cached
+definitions without invalidating open file handles. Discovery never publishes types to the shared channel
+factory. Materialized decodes even registered application
 bodies after receipt, so a codec failure cannot hide a completed service response. Handwritten codecs that
 contain nested application bodies must implement `IVisitableEncodeable` or `IStructure`. Otherwise a nested
 capture fails resolution with `BadNotSupported` rather than returning a partially resolved object.

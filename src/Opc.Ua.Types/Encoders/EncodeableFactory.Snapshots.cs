@@ -31,6 +31,11 @@ namespace Opc.Ua
     public sealed partial class EncodeableFactory
     {
         /// <summary>
+        /// Identifies committed changes to a live registration map.
+        /// </summary>
+        internal long Revision => Volatile.Read(ref m_storage.Revision);
+
+        /// <summary>
         /// Captures independent registration maps with their source identity and revision.
         /// </summary>
         /// <param name="source">The encodeable factory.</param>
@@ -360,7 +365,7 @@ namespace Opc.Ua
         private long m_revision
         {
             get => m_storage.Revision;
-            set => m_storage.Revision = value;
+            set => Volatile.Write(ref m_storage.Revision, value);
         }
 
         private bool m_publicationPending

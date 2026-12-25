@@ -98,13 +98,11 @@ namespace Opc.Ua.Core.Tests.Stack.Client
                     cancellation.Cancel();
                     return new ValueTask<IServiceResponse>(TransportChannelBinding.ValidateResponse(
                         response, dispatch.IsCurrent, dispatch.ResponseCancellation));
-                })
-            {
-                PreserveCompletedResponse = owned
-            };
+                });
+            using TransportChannelBinding handleOwner = binding.CaptureForOwnedCall();
             if (owned)
             {
-                IServiceResponse received = await binding.SendRequestAsync(new CallRequest(), cancellation.Token)
+                IServiceResponse received = await handleOwner.SendRequestAsync(new CallRequest(), cancellation.Token)
                     .ConfigureAwait(false);
                 Assert.That(received, Is.SameAs(response));
             }

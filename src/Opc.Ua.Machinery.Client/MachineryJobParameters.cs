@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using Opc.Ua.Client;
 using Opc.Ua.Machinery.Jobs;
 using V2 = Opc.Ua.ISA95.JobControl.V2;
 
@@ -411,7 +412,9 @@ namespace Opc.Ua.Machinery.Client
 
         public ArrayOf<T> Structures<T>(string id) where T : IEncodeable
         {
-            return ValueOf(id).TryGetValue(out ArrayOf<T> structures, m_context)
+            Variant value = ValueOf(id);
+            ExtensionObjectResolution.RequireTypedValue(value);
+            return value.TryGetValue(out ArrayOf<T> structures, m_context)
                 ? structures
                 : [];
         }

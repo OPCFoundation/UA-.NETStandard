@@ -62,11 +62,7 @@ namespace Opc.Ua.Client
             }
             try
             {
-                if (openId.IsNull)
-                {
-                    return await file.OpenAsync(mode, ct).ConfigureAwait(false);
-                }
-                return await OpenInstanceAsync(file, mode, openId, closeId, ct).ConfigureAwait(false);
+                return await OpenOnCapturedClientAsync(file, mode, openId, closeId, ct).ConfigureAwait(false);
             }
             catch (ComplexTypeDeliveryException ex) when (ex.TryGetCallResult(out CallMethodResult? result))
             {
@@ -79,7 +75,7 @@ namespace Opc.Ua.Client
             }
         }
 
-        private static async ValueTask<uint> OpenInstanceAsync(
+        private static async ValueTask<uint> OpenOnCapturedClientAsync(
             FileTypeClient file, byte mode, NodeId openId, NodeId closeId, CancellationToken ct)
         {
             ISessionClient source = file.Session is IActiveSessionSource facade
@@ -110,10 +106,11 @@ namespace Opc.Ua.Client
             }
             using ISessionClient? binding = source switch
             {
-                ISessionBinding or Session => null,
-                SessionClient bare when bare.GetType() == typeof(SessionClient) ||
+                Session => null,
+                SessionClient bare when bare is ISessionBinding || bare.GetType() == typeof(SessionClient) ||
                     bare.GetType() == typeof(SessionClientBatched) =>
                     await bare.CaptureDispatchAsync(ct).ConfigureAwait(false),
+                ISessionBinding => null,
                 ISessionBindingProvider provider => await provider.CreateBindingAsync(ct).ConfigureAwait(false),
                 _ => null
             };
@@ -124,6 +121,12 @@ namespace Opc.Ua.Client
                 if (file.Session is IActiveSessionSource active && !ReferenceEquals(source, active.Current))
                 {
                     throw new ServiceResultException(StatusCodes.BadInvalidState);
+                }
+                if (openId.IsNull)
+                {
+                    FileTypeClient proxy = ReferenceEquals(owner, file.Session)
+                        ? file : new FileTypeClient(owner, file.ObjectId, file.Telemetry);
+                    return proxy.OpenAsync(mode, ct);
                 }
                 return OpenOnOwnerAsync(owner, file, mode, openId, closeId, ct);
             }

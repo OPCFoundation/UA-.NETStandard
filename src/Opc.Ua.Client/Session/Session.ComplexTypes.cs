@@ -150,6 +150,23 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
+        /// Drops stale definitions without invalidating handles bound to this authenticated session.
+        /// A registration refresh is rechecked under the identity guard to coalesce concurrent readers.
+        /// </summary>
+        internal void InvalidateTypeMetadata(ComplexTypeCoordinator? registrationOwner = null)
+        {
+            lock (m_requestContextIdentity)
+            {
+                if (m_complexTypes is { IsCurrent: true } owner &&
+                    (registrationOwner == null || (ReferenceEquals(registrationOwner, owner) &&
+                    !owner.RegistrationsCurrent)))
+                {
+                    TrackRetirement(owner.ResetMetadataAsync());
+                }
+            }
+        }
+
+        /// <summary>
         /// Retires pending work without waiting under the session identity or recovery gate.
         /// </summary>
         internal void RetireComplexTypes()

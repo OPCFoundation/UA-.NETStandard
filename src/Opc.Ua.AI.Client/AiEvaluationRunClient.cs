@@ -48,7 +48,7 @@ namespace Opc.Ua.AI.Client
                 RunId = ReadString(nodes, values, ref cursor, 0),
                 EvaluatedModelId = ReadNodeId(nodes, values, ref cursor, 1),
                 Passed = ReadBoolean(nodes, values, ref cursor, 2),
-                Metrics = ReadStructureArray<EvaluationMetricDataType>(
+                Metrics = AIClientOperations.ReadStructureArray<EvaluationMetricDataType>(
                     nodes, values, m_operations.Session.MessageContext, ref cursor, 3),
                 ReportUri = ReadString(nodes, values, ref cursor, 4)
             };
@@ -73,23 +73,6 @@ namespace Opc.Ua.AI.Client
             return AIClientOperations.TryReadNodeId(values[cursor++], out NodeId nodeId)
                 ? nodeId
                 : NodeId.Null;
-        }
-
-        private static ArrayOf<T> ReadStructureArray<T>(
-            ArrayOf<NodeId> nodes,
-            ArrayOf<DataValue> values,
-            IServiceMessageContext messageContext,
-            ref int cursor,
-            int index)
-            where T : class, IEncodeable
-        {
-            if (nodes[index].IsNull)
-            {
-                return ArrayOf<T>.Empty;
-            }
-            return values[cursor++].WrappedValue.TryGetValue(out ArrayOf<T> array, messageContext)
-                ? array
-                : ArrayOf<T>.Empty;
         }
 
         private readonly AIClientOperations m_operations;

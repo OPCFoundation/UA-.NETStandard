@@ -61,20 +61,9 @@ namespace Opc.Ua.Client
         internal ComplexValueOrigin Origin => m_origin;
 
         /// <summary>
-        /// Gets a cleanup client that can dispatch only through the generation that received the handle.
+        /// Whether discovery still uses the application's current registrations.
         /// </summary>
-        internal ISessionClient GetCleanupClient()
-        {
-            return m_session.GetBatchClient(this);
-        }
-
-        /// <summary>
-        /// Counts one metadata wire request on this generation.
-        /// </summary>
-        internal void RecordMetadataRequest()
-        {
-            m_cache.RecordMetadataRequest();
-        }
+        internal bool RegistrationsCurrent => Volatile.Read(ref m_cache).RegistrationsCurrent;
 
         /// <summary>
         /// Whether values still belong to the originating binding.
@@ -91,6 +80,31 @@ namespace Opc.Ua.Client
         {
             Interlocked.Exchange(ref m_retired, 1);
             return m_cache.DisposeAsync();
+        }
+
+        /// <summary>
+        /// Gets a cleanup client that can dispatch only through the generation that received the handle.
+        /// </summary>
+        internal ISessionClient GetCleanupClient()
+        {
+            return m_session.GetBatchClient(this);
+        }
+
+        /// <summary>
+        /// Counts one metadata wire request on this generation.
+        /// </summary>
+        internal void RecordMetadataRequest()
+        {
+            m_cache.RecordMetadataRequest();
+        }
+
+        /// <summary>
+        /// Replaces only discovery state. The owning session serializes this with retirement.
+        /// </summary>
+        internal ValueTask ResetMetadataAsync()
+        {
+            var fresh = new LazyTypeCache(CaptureMetadataAsync, Source, Options, m_clock);
+            return Interlocked.Exchange(ref m_cache, fresh).DisposeAsync();
         }
 
         /// <summary>
@@ -199,7 +213,7 @@ namespace Opc.Ua.Client
             }
             if (ids.Count != 0)
             {
-                m_cache.Prefetch([.. ids]);
+                GetCache().Prefetch([.. ids]);
             }
         }
 
@@ -272,8 +286,9 @@ namespace Opc.Ua.Client
                     {
                         ExtensionObject body = walker.Bodies[0];
                         (ComplexTypeCoordinator owner, EncodingType encoding) = GetSource(body);
-                        IServiceMessageContext image = owner.m_cache.FindCached(body.TypeId, encoding) ??
-                            await owner.m_cache.EnsureAsync([body.TypeId], encoding, DiscoveryToken())
+                        LazyTypeCache cache = owner.GetCache();
+                        IServiceMessageContext image = cache.FindCached(body.TypeId, encoding) ??
+                            await cache.EnsureAsync([body.TypeId], encoding, DiscoveryToken())
                                 .ConfigureAwait(false);
                         for (int i = 0; i < results.Length; i++)
                         {
@@ -283,7 +298,7 @@ namespace Opc.Ua.Client
                             }
                             results[i] = Decode(owner, image, walker, i);
                         }
-                        ValidateSource(owner);
+                        ValidateSource(owner, cache);
                     }
                     else
                     {
@@ -293,14 +308,15 @@ namespace Opc.Ua.Client
                             ComplexTypeCoordinator owner = group.Key.Owner;
                             ArrayOf<ExpandedNodeId> ids = [.. group.Select(i => walker.Bodies[i].TypeId).Distinct()];
                             CancellationToken token = DiscoveryToken();
-                            IServiceMessageContext image = await owner.m_cache
+                            LazyTypeCache cache = owner.GetCache();
+                            IServiceMessageContext image = await cache
                                 .EnsureAsync(ids, group.Key.Encoding, token).ConfigureAwait(false);
                             foreach (int i in group)
                             {
                                 token.ThrowIfCancellationRequested();
                                 results[i] = Decode(owner, image, walker, i);
                             }
-                            ValidateSource(owner);
+                            ValidateSource(owner, cache);
                         }
                     }
                     walker.Walk(copy, results);
@@ -391,13 +407,28 @@ namespace Opc.Ua.Client
             return new ExtensionObject(body.TypeId, decoded);
         }
 
-        private void ValidateSource(ComplexTypeCoordinator owner)
+        private void ValidateSource(ComplexTypeCoordinator owner, LazyTypeCache cache)
         {
             owner.ThrowIfRetired();
+            if (!ReferenceEquals(cache, Volatile.Read(ref owner.m_cache)))
+            {
+                throw new ServiceResultException(StatusCodes.BadInvalidState, "Type metadata changed during delivery.");
+            }
             if (owner != this)
             {
                 ComplexValueOrigin.ValidateMappings(owner.Source, Source);
             }
+        }
+
+        private LazyTypeCache GetCache()
+        {
+            LazyTypeCache cache = Volatile.Read(ref m_cache);
+            if (!cache.RegistrationsCurrent)
+            {
+                m_session.InvalidateTypeMetadata(this);
+                cache = Volatile.Read(ref m_cache);
+            }
+            return cache;
         }
 
         private ValueTask<SessionRequestContext> CaptureMetadataAsync(CancellationToken ct)
@@ -422,7 +453,7 @@ namespace Opc.Ua.Client
         private readonly ITransportChannel m_channel;
         private readonly TimeProvider m_clock;
         private readonly EncodingType m_format;
-        private readonly LazyTypeCache m_cache;
+        private LazyTypeCache m_cache;
         private readonly ComplexValueOrigin m_origin;
         private int m_retired;
     }

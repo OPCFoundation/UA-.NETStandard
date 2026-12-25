@@ -615,7 +615,7 @@ namespace Opc.Ua.Client
             {
                 try
                 {
-                    await managed.DisposeAsync().ConfigureAwait(false);
+                    await managed.DisposeAfterInitializationFailureAsync().ConfigureAwait(false);
                 }
                 catch (Exception disposeException) when (
                     disposeException is not OutOfMemoryException)
@@ -647,11 +647,14 @@ namespace Opc.Ua.Client
             }
         }
 
-        private async ValueTask DisposeAfterInitializationFailureAsync()
+        /// <summary>
+        /// Releases a failed client without closing a server session borrowed through takeover.
+        /// </summary>
+        internal async ValueTask DisposeAfterInitializationFailureAsync()
         {
             if (Volatile.Read(ref m_serverSessionWasTakenOver) != 0)
             {
-                InnerSession.AbandonServerSession();
+                m_session?.AbandonServerSession();
             }
             await DisposeAsync().ConfigureAwait(false);
         }

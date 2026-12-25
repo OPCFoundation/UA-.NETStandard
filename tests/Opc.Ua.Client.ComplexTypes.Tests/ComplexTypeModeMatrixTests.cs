@@ -349,6 +349,42 @@ namespace Opc.Ua.Client.ComplexTypes.Tests
             }
         }
 
+        [TestCase(ComplexTypeDelivery.Materialized)]
+        [TestCase(ComplexTypeDelivery.Explicit)]
+        [CancelAfter(60_000)]
+        public async Task ApplicationCodecRegisteredAfterBootstrapTakesPrecedenceAsync(
+            ComplexTypeDelivery delivery, CancellationToken ct)
+        {
+            using var bridge = new BinaryBridge(m_host.Server, m_endpoint);
+            using HttpsTransportChannel channel = await OpenChannelAsync(bridge, ct).ConfigureAwait(false);
+            var factory = new DefaultSessionFactory(m_telemetry)
+            {
+                LazyComplexTypes = new LazyComplexTypeOptions { Delivery = delivery }
+            };
+            await using ISession session = factory.Create(channel, m_client.Config,
+                new ConfiguredEndpoint(null, m_endpoint, channel.EndpointConfiguration));
+            await session.OpenAsync(delivery.ToString(), 60_000, new UserIdentity(), default, false, ct)
+                .ConfigureAwait(false);
+            NodeId id = ExpandedNodeId.ToNodeId(Nodes.Data_Static_Structure_VectorStructure, session.NamespaceUris);
+            DataValue first = await session.ReadValueAsync(id, ct).ConfigureAwait(false);
+            ExtensionObject body = first.WrappedValue.GetExtensionObject();
+            Assert.That(body.TryGetValue(out TestData.Vector? _), Is.False);
+            session.Factory.Builder.AddEncodeableType<TestData.Vector>().Commit();
+            Assert.That(session.Factory.ContainsEncodeableType(ModelTypes.Vector), Is.True);
+            if (delivery == ComplexTypeDelivery.Explicit)
+            {
+                ExtensionObject typed = await body.ResolveAsync(ct).ConfigureAwait(false);
+                Assert.That(typed.TryGetValue(out TestData.Vector? _), Is.True);
+                Assert.That(body.TryGetAsBinary(out _), Is.True);
+            }
+            else
+            {
+                DataValue second = await session.ReadValueAsync(id, ct).ConfigureAwait(false);
+                Assert.That(second.WrappedValue.TryGetStructure<TestData.Vector>(out TestData.Vector? _), Is.True);
+            }
+            Assert.That(session.Factory.ContainsEncodeableType(ModelTypes.ScalarStructureDataType), Is.False);
+        }
+
         private async Task ReadTwiceAsync(Mode mode, CancellationToken ct, params Sample[] samples)
         {
             using var bridge = new BinaryBridge(m_host.Server, m_endpoint);

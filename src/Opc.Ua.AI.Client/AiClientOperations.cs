@@ -532,6 +532,23 @@ namespace Opc.Ua.AI.Client
             await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
         }
 
+        /// <summary>
+        /// Reads an optional array without treating an explicitly captured value as an absent field.
+        /// </summary>
+        /// <typeparam name="T">The expected structure type.</typeparam>
+        internal static ArrayOf<T> ReadStructureArray<T>(
+            ArrayOf<NodeId> nodes, ArrayOf<DataValue> values, IServiceMessageContext context, ref int cursor, int index)
+            where T : class, IEncodeable
+        {
+            if (nodes[index].IsNull)
+            {
+                return ArrayOf<T>.Empty;
+            }
+            Variant value = values[cursor++].WrappedValue;
+            ExtensionObjectResolution.RequireTypedValue(value);
+            return value.TryGetValue(out ArrayOf<T> array, context) ? array : ArrayOf<T>.Empty;
+        }
+
         public static string? ReadString(DataValue value)
         {
             return value.WrappedValue.TryGetValue(out string? text) ? text : null;

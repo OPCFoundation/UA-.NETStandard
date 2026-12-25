@@ -275,6 +275,28 @@ namespace Opc.Ua.Sessions.Tests
 
         [Test]
         [CancelAfter(120_000)]
+        public async Task MetadataInvalidationKeepsBorrowedDispatchUsableAsync(CancellationToken ct)
+        {
+            ConfiguredEndpoint endpoint = await GetEndpointAsync(SecurityPolicies.None).ConfigureAwait(false);
+            await using ManagedSessionType session = await new ManagedSessionBuilder(ClientFixture.Config, Telemetry)
+                .UseEndpoint(endpoint)
+                .WithLazyComplexTypes(ComplexTypeDelivery.Materialized)
+                .ConnectAsync(ct).ConfigureAwait(false);
+            await using SessionRequestContext context = await SessionRequestContext.CaptureAsync(session, ct)
+                .ConfigureAwait(false);
+            DataValue first = await context.Session.ReadValueAsync(VariableIds.Server_ServerStatus_BuildInfo, ct)
+                .ConfigureAwait(false);
+            session.InnerSession.InvalidateTypeMetadata();
+            DataValue second = await context.Session.ReadValueAsync(VariableIds.Server_ServerStatus_BuildInfo, ct)
+                .ConfigureAwait(false);
+            Assert.That(first.WrappedValue.TryGetStructure<BuildInfo>(out BuildInfo? original), Is.True);
+            Assert.That(second.WrappedValue.TryGetStructure<BuildInfo>(out BuildInfo? refreshed), Is.True);
+            Assert.That(refreshed!.ProductUri, Is.EqualTo(original!.ProductUri));
+            Assert.That(context.Invalidated.IsCompleted, Is.False);
+        }
+
+        [Test]
+        [CancelAfter(120_000)]
         public async Task ForwardedPolicyConflictDoesNotRetryTheConnectionAsync(CancellationToken ct)
         {
             ConfiguredEndpoint endpoint = await GetEndpointAsync(SecurityPolicies.None).ConfigureAwait(false);

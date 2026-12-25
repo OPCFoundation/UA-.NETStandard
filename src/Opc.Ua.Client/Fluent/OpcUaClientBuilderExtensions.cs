@@ -1082,7 +1082,7 @@ namespace Microsoft.Extensions.DependencyInjection
             }
             catch
             {
-                await session.DisposeAsync().ConfigureAwait(false);
+                await session.DisposeAfterInitializationFailureAsync().ConfigureAwait(false);
                 throw;
             }
 

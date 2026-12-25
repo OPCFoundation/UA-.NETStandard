@@ -127,14 +127,7 @@ namespace Opc.Ua
                 copiedMappingVersion = context.MappingVersion;
                 captured.AddValidation(IsCurrent, context);
                 captured.ThrowIfInvalid();
-                return new BoundSessionClient(captured, sessionId, authenticationToken, telemetry)
-                {
-                    ServiceDispatch = BindingDispatch ?? ServiceDispatch,
-                    RequiresExplicitResolution = RequiresExplicitResolution,
-                    ReturnDiagnostics = ReturnDiagnostics,
-                    DefaultTimeoutHint = DefaultTimeoutHint,
-                    ActivityTraceFlags = ActivityTraceFlags
-                };
+                return new BoundSessionClient(this, captured, sessionId, authenticationToken, telemetry);
             }
             catch
             {
@@ -144,13 +137,27 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Pins a bare client's session and channel for an instance Open and any compensating Close.
+        /// Pins a client's session and channel for Open and any compensating Close.
         /// A transport without a native binding does not expose a public generation-bound client.
         /// </summary>
         internal async ValueTask<ISessionClient> CaptureDispatchAsync(CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
             ITransportChannel channel = CaptureChannel(out long generation);
+            if (this is BoundSessionClient && channel is TransportChannelBinding captured)
+            {
+                TransportChannelBinding owned = captured.CaptureForOwnedCall();
+                try
+                {
+                    return new BoundSessionClient(
+                        this, owned, SessionId, AuthenticationToken, channel.MessageContext.Telemetry);
+                }
+                catch
+                {
+                    owned.Dispose();
+                    throw;
+                }
+            }
             if (channel is ITransportChannelBindingProvider)
             {
                 ISessionClient bound = await CreateBindingAsync(ct).ConfigureAwait(false);
@@ -230,11 +237,13 @@ namespace Opc.Ua
             /// <summary>
             /// Initializes a new <c>BoundSessionClient</c> instance.
             /// </summary>
+            /// <param name="owner">The client supplying the dispatch policy and request defaults.</param>
             /// <param name="binding">The binding used to initialize the instance.</param>
             /// <param name="sessionId">The session ID used to initialize the instance.</param>
             /// <param name="authenticationToken">The authentication token used to initialize the instance.</param>
             /// <param name="telemetry">The telemetry used to initialize the instance.</param>
             internal BoundSessionClient(
+                SessionClient owner,
                 TransportChannelBinding binding,
                 NodeId sessionId,
                 NodeId authenticationToken,
@@ -243,6 +252,11 @@ namespace Opc.Ua
             {
                 m_binding = binding;
                 base.SessionCreated(sessionId, authenticationToken);
+                ServiceDispatch = owner.BindingDispatch ?? owner.ServiceDispatch;
+                RequiresExplicitResolution = owner.RequiresExplicitResolution;
+                ReturnDiagnostics = owner.ReturnDiagnostics;
+                DefaultTimeoutHint = owner.DefaultTimeoutHint;
+                ActivityTraceFlags = owner.ActivityTraceFlags;
             }
 
             /// <summary>

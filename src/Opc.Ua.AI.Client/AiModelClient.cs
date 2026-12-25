@@ -189,7 +189,7 @@ namespace Opc.Ua.AI.Client
                 EthicalConsiderations = ReadString(nodes, values, ref cursor, 3),
                 TrainingDataCutoff = ReadString(nodes, values, ref cursor, 4),
                 DataJurisdiction = ReadString(nodes, values, ref cursor, 5),
-                SafetyAssessment = ReadStructureArray<SafetyAssessmentDataType>(
+                SafetyAssessment = AIClientOperations.ReadStructureArray<SafetyAssessmentDataType>(
                     nodes, values, m_operations.Session.MessageContext, ref cursor, 6)
             };
         }
@@ -232,24 +232,6 @@ namespace Opc.Ua.AI.Client
         private static ulong ReadUInt64(ArrayOf<NodeId> nodes, ArrayOf<DataValue> values, ref int cursor, int index)
         {
             return nodes[index].IsNull ? 0 : AIClientOperations.ReadUInt64(values[cursor++]);
-        }
-
-        private static ArrayOf<T> ReadStructureArray<T>(
-            ArrayOf<NodeId> nodes,
-            ArrayOf<DataValue> values,
-            IServiceMessageContext messageContext,
-            ref int cursor,
-            int index)
-            where T : class, IEncodeable
-        {
-            if (nodes[index].IsNull)
-            {
-                return ArrayOf<T>.Empty;
-            }
-            return values[cursor++].WrappedValue.TryGetValue(
-                    out ArrayOf<T> array, messageContext)
-                ? array
-                : ArrayOf<T>.Empty;
         }
 
         private static void ValidateNodeId(NodeId nodeId, string paramName)
