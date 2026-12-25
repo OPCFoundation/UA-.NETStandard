@@ -54,6 +54,11 @@ namespace Opc.Ua.OpenUsd.Tests
         public IAsyncNodeManagerFactory? SampleFactory { get; set; }
 
         /// <summary>
+        /// Exposes the optional publication directory for discovery tests.
+        /// </summary>
+        public bool IncludePubSubTargets { get; init; }
+
+        /// <summary>
         /// Adds fixture-specific representation bindings before the address space is mounted.
         /// </summary>
         public Action<ISystemContext, OpenUsdRepresentationState, OpenUsdStageState>? ConfigureRepresentation
@@ -290,6 +295,10 @@ namespace Opc.Ua.OpenUsd.Tests
             OpenUsdRootState root = context.CreateInstanceOfOpenUsdRootType(null!, new QualifiedName("OpenUSD", ns));
             root.NodeId = new NodeId("TestFacility", ns);
             root.AddReference(ReferenceTypeIds.HasComponent, true, Opc.Ua.ObjectIds.Server);
+            if (IncludePubSubTargets)
+            {
+                root.AddPubSubTargets(context);
+            }
             OpenUsdArtifactRegistryState registry = root.CreateOrReplaceArtifacts(context,
                 context.CreateInstanceOfOpenUsdArtifactRegistryType(root, new QualifiedName("Artifacts", ns)));
             registry.ReferenceTypeId = ReferenceTypeIds.HasComponent;
