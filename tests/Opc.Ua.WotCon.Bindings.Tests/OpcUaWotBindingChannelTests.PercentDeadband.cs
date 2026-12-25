@@ -372,5 +372,149 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         }
 
         private sealed class PercentTestTelemetry(ILoggerFactory factory) : TelemetryContextBase(factory);
+
+        /// <summary>
+        /// Exercises the native subscription and item response handling without the live server setup.
+        /// </summary>
+        [TestFixture]
+        public sealed class PercentPeerTests
+        {
+            /// <summary>
+            /// A successful service response can still refuse the individual filter. Only a separate
+            /// caller-requested observation may create an unfiltered item on the same target.
+            /// </summary>
+            [TestCase(true)]
+            [TestCase(false)]
+            public async Task PeerRejectsPercentFilterWithoutUnfilteredRetryAsync(bool unsupported)
+            {
+                using var session = Client.TestFramework.SessionMock.Create();
+                ushort ns = session.NamespaceUris.GetIndexOrAppend(ReferenceServerNamespace);
+                var target = new NodeId(PercentAnalogNodeIdentifier, ns);
+                StatusCode refusal = unsupported
+                    ? StatusCodes.BadMonitoredItemFilterUnsupported
+                    : StatusCodes.BadFilterNotAllowed;
+                var attempts = new System.Collections.Generic.List<MonitoredItemCreateRequest>();
+                var deleted = new System.Collections.Generic.List<(
+                    uint SubscriptionId, uint ItemId, StatusCode? Error)>();
+                uint nextSubscription = 70;
+                session.Channel.Setup(transport => transport.SendRequestAsync(
+                        It.IsAny<IServiceRequest>(), It.IsAny<CancellationToken>()))
+                    .Returns((IServiceRequest request, CancellationToken _) =>
+                        new ValueTask<IServiceResponse>(Respond(request)));
+
+                var registry = new WotProtocolBinderRegistry(
+                    [new Planners.OpcUaBindingPlanner()],
+                    [new OpcUa.OpcUaWotBindingExecutor(new OpcUa.OpcUaWotBindingOptions
+                    {
+                        SessionFactory = (_, _) => new ValueTask<ISession>(session),
+                        DisposeSession = false,
+                        EnablePercentDeadband = true,
+                        RequirePercentDeadbandRangeWitness = false
+                    })],
+                    endpointPolicy: new WotEndpointPolicy { AllowLoopback = true });
+                string document = $$"""
+                    {
+                      "@context":{"uav":"http://opcfoundation.org/UA/WoT-Binding/"},
+                      "uav:bindingVersion":"1.1",
+                      "properties":{
+                        "filtered":{
+                          "type":"number","@type":"uav:separateEngineeringRange",
+                          "uav:euRange":{"minimum":0,"maximum":100},"uav:percentDeadband":5,
+                          "forms":[{"href":"opc.tcp://localhost:4840","op":"observeproperty",
+                                    "uav:id":"{{PercentAnalogTarget}}"}]
+                        },
+                        "control":{
+                          "type":"number",
+                          "forms":[{"href":"opc.tcp://localhost:4840","op":"observeproperty",
+                                    "uav:id":"{{PercentAnalogTarget}}"}]
+                        }
+                      }
+                    }
+                    """;
+                WotBindingPlan plan = registry.Prepare(WotBindingPlanRequest.FromDocument(
+                    "percent-peer", WoTDocumentKindEnum.ThingDescription,
+                    System.Text.Encoding.UTF8.GetBytes(document)));
+                Assert.That(plan.Diagnostics.Where(d => d.IsError), Is.Empty);
+                Assert.That(plan.CompiledForms, Has.Length.EqualTo(2));
+                Assert.That(session.Subscriptions, Is.Empty);
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                int notifications = 0;
+                await using IWotBindingChannel filtered = await registry.OpenChannelAsync(
+                    plan.CompiledForms.Single(form => form.AffordanceName == "filtered")).ConfigureAwait(false);
+
+                ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                    await filtered.ObserveAsync(_ => Interlocked.Increment(ref notifications), timeout.Token)
+                        .ConfigureAwait(false));
+
+                Assert.That(attempts, Has.Count.EqualTo(1));
+                AssertPercentFilter(attempts[0]);
+                Assert.That(deleted, Has.Count.EqualTo(1));
+                Assert.That(deleted[0].SubscriptionId, Is.EqualTo(71u));
+                Assert.That(deleted[0].ItemId, Is.Zero);
+                Assert.That(deleted[0].Error, Is.EqualTo(refusal));
+                Assert.That(error!.StatusCode, Is.EqualTo(refusal));
+                Assert.That(notifications, Is.Zero);
+                Assert.That(session.Subscriptions, Is.Empty);
+
+                await using IWotBindingChannel control = await registry.OpenChannelAsync(
+                    plan.CompiledForms.Single(form => form.AffordanceName == "control")).ConfigureAwait(false);
+                await using (IWotSubscription subscription = await control.ObserveAsync(
+                    _ => { }, timeout.Token).ConfigureAwait(false))
+                {
+                    Assert.That(attempts, Has.Count.EqualTo(2));
+                    Assert.That(attempts[1].RequestedParameters.Filter.IsNull, Is.True);
+                    Assert.That(session.Subscriptions.Single().MonitoredItems.Single().Status.Id, Is.EqualTo(803u));
+                }
+                Assert.That(deleted, Has.Count.EqualTo(2));
+                Assert.That(deleted[1].SubscriptionId, Is.EqualTo(72u));
+                Assert.That(deleted[1].ItemId, Is.EqualTo(803u));
+                Assert.That(deleted[1].Error, Is.Null);
+                Assert.That(session.Subscriptions, Is.Empty);
+                Assert.That(notifications, Is.Zero);
+
+                IServiceResponse Respond(IServiceRequest request)
+                {
+                    switch (request)
+                    {
+                        case CreateSubscriptionRequest create:
+                            return new CreateSubscriptionResponse
+                            {
+                                SubscriptionId = ++nextSubscription,
+                                RevisedPublishingInterval = create.RequestedPublishingInterval,
+                                RevisedLifetimeCount = create.RequestedLifetimeCount,
+                                RevisedMaxKeepAliveCount = create.RequestedMaxKeepAliveCount
+                            };
+                        case SetPublishingModeRequest mode:
+                            Assert.That(mode.SubscriptionIds, Has.Count.EqualTo(1));
+                            Assert.That(mode.SubscriptionIds[0], Is.EqualTo(nextSubscription));
+                            return new SetPublishingModeResponse { Results = [StatusCodes.Good] };
+                        case CreateMonitoredItemsRequest items:
+                            Assert.That(items.SubscriptionId, Is.EqualTo(nextSubscription));
+                            Assert.That(items.ItemsToCreate, Has.Count.EqualTo(1));
+                            MonitoredItemCreateRequest item = items.ItemsToCreate[0];
+                            Assert.That(item.ItemToMonitor.NodeId, Is.EqualTo(target));
+                            Assert.That(item.ItemToMonitor.AttributeId, Is.EqualTo(Attributes.Value));
+                            Assert.That(item.MonitoringMode, Is.EqualTo(MonitoringMode.Reporting));
+                            var result = item.RequestedParameters.Filter.IsNull
+                                ? new MonitoredItemCreateResult { StatusCode = StatusCodes.Good, MonitoredItemId = 803 }
+                                : new MonitoredItemCreateResult { StatusCode = refusal };
+                            attempts.Add(item);
+                            return new CreateMonitoredItemsResponse
+                            {
+                                ResponseHeader = new ResponseHeader { ServiceResult = StatusCodes.Good },
+                                Results = [result]
+                            };
+                        case DeleteSubscriptionsRequest delete:
+                            Assert.That(delete.SubscriptionIds, Has.Count.EqualTo(1));
+                            // Deletion resets the item's status. Capture what the client applied first.
+                            MonitoredItemStatus status = session.Subscriptions.Single().MonitoredItems.Single().Status;
+                            deleted.Add((delete.SubscriptionIds[0], status.Id, status.Error?.StatusCode));
+                            return new DeleteSubscriptionsResponse { Results = [StatusCodes.Good] };
+                        default:
+                            throw new AssertionException($"Unexpected service: {request.GetType().Name}");
+                    }
+                }
+            }
+        }
     }
 }

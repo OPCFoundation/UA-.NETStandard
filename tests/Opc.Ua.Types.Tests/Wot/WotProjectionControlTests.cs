@@ -561,5 +561,229 @@ namespace Opc.Ua.Types.Tests.Wot
         private static readonly string[] s_frozenTitleKeys = ["\u019Btail", "\u00DFeta", "e\u0301tat", "istanbul"];
         private static readonly string[] s_frozenPrefixedTitleKeys =
             ["p\u019Btail", "pSSeta", "pE\u0301tat", "pIstanbul"];
+
+        /// <summary>
+        /// Observes accepted bulk candidates at the host boundary and all rejected selections at the resolver.
+        /// The manifest order is deliberately opposite to the lexical order of the source URIs.
+        /// </summary>
+        [Test]
+        public async Task ThreeMapCollisionTraceIsIndependentOfJsonMemberOrderAsync()
+        {
+            const string west = "urn:source:west";
+            const string east = "urn:source:east";
+            const string bmp = "plantA\uE000";
+            const string supplementary = "plantA\U00010000";
+            JsonObject plan = BulkProjection("plant");
+            Describe(plan, "https://host.test/plant", "Plant");
+            JsonNode first = plan["uav:projects"]![0]!;
+            first["href"] = west;
+            first["uav:routing"] = "projection";
+            JsonNode second = first.DeepClone();
+            second["href"] = east;
+            second["uav:sourceName"] = "other";
+            second["uav:namePrefix"] = "plantA";
+            plan["uav:projects"]!.AsArray().Add(second);
+            plan["properties"] = new JsonObject
+            {
+                [supplementary] = Reference(east + "#/properties/level"),
+                ["plantALevel"] = Reference(west + "#/properties/Rate"),
+                [bmp] = Reference(east + "#/properties/spare"),
+                ["plantRate"] = Reference(east + "#/properties/level")
+            };
+            plan["actions"] = new JsonObject
+            {
+                ["plantCycle"] = Reference(east + "#/actions/start"),
+                ["plantAStart"] = Reference(west + "#/actions/cycle")
+            };
+            plan["events"] = new JsonObject
+            {
+                ["plantATrip"] = Reference(west + "#/events/notice"),
+                ["plantNotice"] = Reference(east + "#/events/trip")
+            };
+            var westernSource = new JsonObject
+            {
+                ["@type"] = "Thing",
+                ["properties"] = Members("properties",
+                    ("rate", "lower", "boolean"), ("aLevel", "depth", "string"),
+                    ("a\U00010000", "high", "integer"), ("Rate", "flow", "number"), ("a\uE000", "low", "string")),
+                ["actions"] = Members("actions", ("cycle", "flush", "integer"), ("aStart", "start", "boolean")),
+                ["events"] = Members("events", ("aTrip", "fault", "string"), ("notice", "warning", "number"))
+            };
+            var easternSource = new JsonObject
+            {
+                ["@type"] = "Thing",
+                ["events"] = Members("events", ("trip", "breaker", "boolean"), ("spare", "cleared", "string")),
+                ["actions"] = Members("actions", ("spare", "halt", "string"), ("start", "run", "number")),
+                ["properties"] = Members("properties",
+                    ("\uE000", "min", "integer"), ("spare", "buffer", "boolean"),
+                    ("level", "height", "number"), ("\U00010000", "max", "string"))
+            };
+            Describe(westernSource, west, "West");
+            Describe(easternSource, east, "East");
+
+            // The second source's spare key is independent in all three maps.
+            (string Map, string Name, string Title, string Type, string Origin)[] winners =
+            [
+                ("properties", "plantALevel", "flow", "number", west + "#/properties/Rate"),
+                ("properties", "plantRate", "flow", "number", west + "#/properties/Rate"),
+                ("properties", bmp, "low", "string", west + "#/properties/a%EE%80%80"),
+                ("properties", supplementary, "high", "integer", west + "#/properties/a%F0%90%80%80"),
+                ("properties", "plantASpare", "buffer", "boolean", east + "#/properties/spare"),
+                ("actions", "plantAStart", "flush", "integer", west + "#/actions/cycle"),
+                ("actions", "plantCycle", "flush", "integer", west + "#/actions/cycle"),
+                ("actions", "plantASpare", "halt", "string", east + "#/actions/spare"),
+                ("events", "plantATrip", "warning", "number", west + "#/events/notice"),
+                ("events", "plantNotice", "warning", "number", west + "#/events/notice"),
+                ("events", "plantASpare", "cleared", "string", east + "#/events/spare")
+            ];
+            string[] requests =
+            [
+                $"Property:{bmp}:{west}#/properties/a\uE000",
+                $"Property:{supplementary}:{west}#/properties/a\U00010000",
+                $"Property:plantRate:{west}#/properties/Rate",
+                $"Action:plantCycle:{west}#/actions/cycle",
+                $"Event:plantNotice:{west}#/events/notice",
+                $"Property:plantASpare:{east}#/properties/spare",
+                $"Action:plantASpare:{east}#/actions/spare",
+                $"Event:plantASpare:{east}#/events/spare"
+            ];
+            (string, string)[] drops =
+            [
+                BulkDrop("plantALevel", west), BulkDrop("plantRate", west),
+                BulkDrop("plantAStart", west), BulkDrop("plantATrip", west),
+                ExplicitDrop(bmp, east + "#/properties/spare"),
+                ExplicitDrop(supplementary, east + "#/properties/level"),
+                ExplicitDrop("plantRate", east + "#/properties/level"),
+                ExplicitDrop("plantCycle", east + "#/actions/start"),
+                ExplicitDrop("plantNotice", east + "#/events/trip"),
+                BulkDrop("plantALevel", east), BulkDrop(bmp, east), BulkDrop(supplementary, east),
+                BulkDrop("plantAStart", east), BulkDrop("plantATrip", east)
+            ];
+
+            var original = await ResolveCollisionAsync(plan, westernSource, easternSource).ConfigureAwait(false);
+            var permuted = await ResolveCollisionAsync(
+                ReverseMembers(plan), ReverseMembers(westernSource), ReverseMembers(easternSource))
+                .ConfigureAwait(false);
+            foreach (var trace in new[] { original, permuted })
+            {
+                Assert.That(trace.Winners, Is.EquivalentTo(winners));
+                Assert.That(trace.Requests, Is.EqualTo(requests));
+                Assert.That(trace.Drops, Is.EqualTo(drops));
+            }
+            Assert.That(permuted.Winners, Is.EquivalentTo(original.Winners));
+            Assert.That(permuted.Requests, Is.EqualTo(original.Requests));
+            Assert.That(permuted.Drops, Is.EqualTo(original.Drops));
+
+            static (string, string) BulkDrop(string key, string source) =>
+                ($"The name '{key}' was already selected; the later bulk candidate is dropped.", source);
+
+            static (string, string) ExplicitDrop(string key, string reference) =>
+                ($"The selection '{key}' was already made; the later enumerated selection is dropped.", reference);
+
+            static void Describe(JsonObject document, string id, string title)
+            {
+                document["@context"] = new JsonArray("https://www.w3.org/2022/wot/td/v1.1", new JsonObject
+                {
+                    ["tm"] = "https://www.w3.org/2019/wot/tm#",
+                    ["uav"] = "http://opcfoundation.org/UA/WoT-Binding/"
+                });
+                document["id"] = id;
+                document["title"] = title;
+                document["security"] = "none";
+                document["securityDefinitions"] = new JsonObject { ["none"] = new JsonObject { ["scheme"] = "nosec" } };
+            }
+
+            static JsonObject Reference(string pointer) => new()
+            {
+                ["tm:ref"] = pointer,
+                ["forms"] = new JsonArray(new JsonObject { ["href"] = "https://host.test/explicit" })
+            };
+
+            static JsonObject Members(string map, params (string Name, string Title, string Type)[] members)
+            {
+                var result = new JsonObject();
+                foreach ((string name, string title, string type) in members)
+                {
+                    var member = new JsonObject { ["title"] = title };
+                    if (map == "properties")
+                    {
+                        member["type"] = type;
+                    }
+                    else
+                    {
+                        member[map == "actions" ? "input" : "data"] = new JsonObject { ["type"] = type };
+                    }
+                    member["forms"] = new JsonArray(new JsonObject { ["href"] = "https://source.test/" + title });
+                    result[name] = member;
+                }
+                return result;
+            }
+
+            static JsonObject ReverseMembers(JsonObject document)
+            {
+                var reversed = new JsonObject();
+                foreach (KeyValuePair<string, JsonNode?> member in document.Reverse())
+                {
+                    reversed.Add(member.Key, member.Value is JsonObject nested
+                        ? ReverseMembers(nested) : member.Value?.DeepClone());
+                }
+                return reversed;
+            }
+        }
+
+        private static async Task<(
+            List<(string, string, string?, string?, string?)> Winners,
+            List<string> Requests,
+            (string, string?)[] Drops)> ResolveCollisionAsync(JsonObject plan, JsonObject west, JsonObject east)
+        {
+            var documents = new Mock<IWotThingResolver>(MockBehavior.Strict);
+            var acquisitions = new List<string>();
+            foreach ((string uri, JsonObject source) in new[] { ("urn:source:west", west), ("urn:source:east", east) })
+            {
+                documents.Setup(resolver => resolver.ResolveThingAsync(
+                        uri, It.IsAny<WotResolutionContext>(), It.IsAny<CancellationToken>()))
+                    .Callback(() => acquisitions.Add(uri))
+                    .ReturnsAsync(WotResolverResult.FromBytes(Encoding.UTF8.GetBytes(source.ToJsonString())));
+            }
+            var requests = new List<string>();
+            using JsonDocument form = JsonDocument.Parse("""{"href":"https://host.test/bulk"}""");
+            var provider = new Mock<IWotProjectionFormProvider>(MockBehavior.Strict);
+            provider.Setup(host => host.GetFormsAsync(
+                    It.IsAny<WotProjectionFormContext>(), It.IsAny<CancellationToken>()))
+                .Returns((WotProjectionFormContext request, CancellationToken _) =>
+                {
+                    requests.Add($"{request.Kind}:{request.Name}:{request.SourceLocation}#{request.SourcePointer}");
+                    return new ValueTask<ArrayOf<JsonElement>>([form.RootElement.Clone()]);
+                });
+            using WotDocument document = Parse(plan);
+            var resolver = new WotProjectionResolver(documents.Object,
+                new WotNodeSetConverterOptions { ProjectionFormProvider = provider.Object });
+            WotConversionResult<WotDocument> result = await resolver.ResolveAsync(document).ConfigureAwait(false);
+            using WotDocument? view = result.Value;
+            Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
+            Assert.That(acquisitions, Is.EqualTo(s_collisionSourceOrder));
+            Assert.That(result.Diagnostics.All(IsDroppedSelection), Is.True, string.Join("; ", result.Diagnostics));
+            var winners = new List<(string, string, string?, string?, string?)>();
+            Collect("properties", view.Required().Properties, null);
+            Collect("actions", view.Actions, "input");
+            Collect("events", view.Events, "data");
+            return (winners, requests, result.Diagnostics.Select(d => (d.Message, d.Location?.Reference)).ToArray());
+
+            void Collect(string map, IReadOnlyDictionary<string, JsonElement> members, string? schema)
+            {
+                foreach (KeyValuePair<string, JsonElement> item in members)
+                {
+                    JsonElement value = item.Value;
+                    JsonElement payload = schema is null ? value : value.GetProperty(schema);
+                    string route = item.Key is "plantALevel" or "plantAStart" or "plantATrip" ? "explicit" : "bulk";
+                    Assert.That(value.GetProperty("forms").EnumerateArray().Single().GetProperty("href").GetString(),
+                        Is.EqualTo("https://host.test/" + route));
+                    winners.Add((map, item.Key, value.GetProperty("title").GetString(),
+                        payload.GetProperty("type").GetString(), value.GetProperty("uav:resolvedFrom").GetString()));
+                }
+            }
+        }
+
+        private static readonly string[] s_collisionSourceOrder = ["urn:source:west", "urn:source:east"];
     }
 }
