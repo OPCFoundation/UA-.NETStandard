@@ -794,6 +794,74 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
 
         [TestCase(false, HttpStatusCode.Unauthorized)]
         [TestCase(true, HttpStatusCode.Forbidden)]
+        public async Task TerminalMiddlewareDenialKeepsStatusAndHeadersAsync(bool forbid, HttpStatusCode expected)
+        {
+            await using AuthListener listener = await OpenAuthListenerAsync(
+                "bearer",
+                configureBeforeWebApi: app => app.Run(request => forbid
+                    ? request.ForbidAsync(WebApiAuthSchemes.Bearer)
+                    : request.ChallengeAsync(WebApiAuthSchemes.Bearer)),
+                configureBearer: options => options.Events = new JwtBearerEvents
+                {
+                    OnChallenge = context =>
+                    {
+                        context.Response.Headers["X-Terminal"] = "challenge";
+                        return Task.CompletedTask;
+                    },
+                    OnForbidden = context =>
+                    {
+                        context.Response.OnStarting(() =>
+                        {
+                            context.Response.Headers["X-Terminal"] = "forbid";
+                            return Task.CompletedTask;
+                        });
+                        return context.Response.WriteAsync("Forbidden");
+                    }
+                }).ConfigureAwait(false);
+            using ClientWebSocket socket = await listener.ConnectWebSocketAsync(
+                Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + CreateJwt(s_jwtSigningKey), authorization: null)
+                .ConfigureAwait(false);
+
+            Assert.That(socket.HttpStatusCode, Is.EqualTo(expected));
+            Assert.That(socket.HttpResponseHeaders!["X-Terminal"], Does.Contain(forbid ? "forbid" : "challenge"));
+            if (!forbid)
+            {
+                Assert.That(socket.HttpResponseHeaders.ContainsKey("WWW-Authenticate"), Is.True);
+            }
+        }
+
+        [Test]
+        public async Task StartupDenialAfterConcreteHandlerKeepsOnlyTerminalOutputAsync()
+        {
+            string header = CreateJwt(s_jwtSigningKey, subject: "header");
+            await using AuthListener listener = await OpenAuthListenerAsync(
+                "bearer",
+                configureListenerServices: services =>
+                {
+                    services.AddAuthentication().AddScheme<SameTokenPolicyOptions, SameTokenPolicyHandler>(
+                        "untracked", options => options.Token = header);
+                    services.AddSingleton<IStartupFilter>(new AuthenticateHeaderFirst("untracked"));
+                    services.AddSingleton<IStartupFilter>(new CaptureBeforeAuthentication(app =>
+                        app.Run(request =>
+                        {
+                            request.Response.StatusCode = (int)HttpStatusCode.Forbidden;
+                            request.Response.Headers["X-Terminal"] = "denied";
+                            return request.Response.WriteAsync("Denied");
+                        })));
+                }).ConfigureAwait(false);
+            using ClientWebSocket socket = await listener.ConnectWebSocketAsync(
+                Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + CreateJwt(s_jwtSigningKey),
+                new AuthenticationHeaderValue("Bearer", header)).ConfigureAwait(false);
+
+            Assert.That(socket.HttpStatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+            Assert.That(socket.HttpResponseHeaders!["X-Terminal"], Does.Contain("denied"));
+            Assert.That(socket.HttpResponseHeaders.ContainsKey("X-Header-Grant"), Is.False);
+            Assert.That(socket.HttpResponseHeaders.ContainsKey("X-Header-Starting"), Is.False);
+            Assert.That(socket.HttpResponseHeaders.ContainsKey("Set-Cookie"), Is.False);
+        }
+
+        [TestCase(false, HttpStatusCode.Unauthorized)]
+        [TestCase(true, HttpStatusCode.Forbidden)]
         public async Task TerminalFallbackDenialKeepsTheRealResponseAsync(bool header, HttpStatusCode expected)
         {
             await using AuthListener listener = await OpenAuthListenerAsync(

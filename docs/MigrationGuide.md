@@ -480,12 +480,22 @@ uses the replacements:
   identity mapper must supply a consistent, non-local `Claim.Issuer`
   for identity and permission claims, even without an `iss` claim. Supply
   a stable subject or name, or configure `SubjectClaim` to identify the user.
+  The listener returns HTTP 403 if the mapper returns no identity or an
+  anonymous one. Claims transformations must preserve a stable subject
+  and the actual issuer of identity and permission claims. Do not assign
+  the token issuer to locally created grants.
   In isolated callbacks, use `ITlsHandshakeFeature.NegotiatedCipherSuite`;
   the obsolete algorithm and strength properties throw `NotSupportedException`.
   See [Web API](WebApi.md).
 - **WSS OpenAPI protocol selection.** The client now fails with
   `BadNotConnected` if the server selects no subprotocol or one the client
-  did not offer. Configure the server to select an offered protocol. Use
+  did not offer. Configure the server to select an offered protocol.
+  If an existing client offers both `opcua+openapi` and a bearer companion,
+  selecting OpenAPI now requires validation of that companion regardless
+  of offer order. Plain OpenAPI is not an unauthenticated fallback. Use
+  TLS (`wss://`), enable a bearer validation scheme on the listener and
+  supply a valid token. Clients that intend to use header authentication
+  alone must omit the companion. Use
   `WebApiClientOptions.OfferWssBearerAsCompanion` only with servers that
   validate the token when selecting plain `opcua+openapi`.
 - **Classic subscriptions.** `PublishStatusChanged` is also raised for

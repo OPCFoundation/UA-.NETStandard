@@ -174,8 +174,35 @@ namespace Opc.Ua.Bindings.WebApi
                     }
                     return invoke(context);
                 });
-                next(app);
+                next(new WssMiddlewareBuilder(app));
             };
+        }
+
+        // The outcome of a middleware challenge is not known until it invokes next or
+        // returns. Restore the host response before the next middleware can write to it.
+        private sealed class WssMiddlewareBuilder(IApplicationBuilder inner) : IApplicationBuilder
+        {
+            public IServiceProvider ApplicationServices
+            {
+                get => inner.ApplicationServices;
+                set => inner.ApplicationServices = value;
+            }
+
+            public IFeatureCollection ServerFeatures => inner.ServerFeatures;
+            public IDictionary<string, object?> Properties => inner.Properties;
+
+            public IApplicationBuilder Use(Func<RequestDelegate, RequestDelegate> middleware)
+            {
+                inner.Use(next => middleware(context =>
+                {
+                    WssValidationResponses.ContinuePipeline(context);
+                    return next(context);
+                }));
+                return this;
+            }
+
+            public IApplicationBuilder New() => new WssMiddlewareBuilder(inner.New());
+            public RequestDelegate Build() => inner.Build();
         }
 
         private static void DecorateAuthenticationService<TService>(
@@ -1077,7 +1104,7 @@ namespace Opc.Ua.Bindings.WebApi
             }
         }
 
-        private static IDisposable? BeginAuthenticationOperation(HttpContext context)
+        private static IDisposable? BeginAuthenticationOperation(HttpContext context, bool denial = false)
         {
             WssRequestItemsSnapshot.MarkAuthenticationAttempt(context);
             if (context.Features.Get<WssAuthorizationResultHandler>() != null)
@@ -1085,7 +1112,7 @@ namespace Opc.Ua.Bindings.WebApi
                 return null;
             }
             return WssValidationResponses.BeginHeaderOperation(
-                context, context.Features.Get<WssBearerValidationTracker>() != null);
+                context, context.Features.Get<WssBearerValidationTracker>() != null, denial);
         }
 
         private sealed class WssBoundRequestHandler(
@@ -1145,7 +1172,7 @@ namespace Opc.Ua.Bindings.WebApi
 
             protected async Task DispatchAsync(Func<IAuthenticationHandler, Task> dispatch, bool denial = false)
             {
-                using IDisposable? operation = BeginAuthenticationOperation(request);
+                using IDisposable? operation = BeginAuthenticationOperation(request, denial);
                 HttpContext current = request;
                 IFeatureCollection previous = current.Features;
                 IDisposable? ambient = null;
@@ -1217,7 +1244,7 @@ namespace Opc.Ua.Bindings.WebApi
             private async Task DenyAsync(
                 HttpContext context, string? scheme, AuthenticationProperties? properties, bool challenge)
             {
-                using IDisposable? operation = BeginAuthenticationOperation(context);
+                using IDisposable? operation = BeginAuthenticationOperation(context, denial: true);
                 // The implicit WSS policy still has a concrete scheme when the host has no default.
                 if (scheme == null && context.Features.Get<WssBearerValidationTracker>() != null)
                 {

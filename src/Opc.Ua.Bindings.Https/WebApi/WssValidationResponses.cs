@@ -49,7 +49,7 @@ namespace Opc.Ua.Bindings.WebApi
         /// <summary>
         /// Keeps authentication side effects off the wire until the actual companion denial.
         /// </summary>
-        internal static IDisposable? BeginHeaderOperation(HttpContext context, bool validating)
+        internal static IDisposable? BeginHeaderOperation(HttpContext context, bool validating, bool denial)
         {
             if (IsDenialResponse(context))
             {
@@ -60,7 +60,16 @@ namespace Opc.Ua.Bindings.WebApi
                 throw new InvalidOperationException(
                     "Nested authentication side effects are not supported during WSS bearer validation.");
             }
-            return ShouldDiscardHeaderResponse(context) ? new DiscardedResponse(context) : null;
+            if (!ShouldDiscardHeaderResponse(context))
+            {
+                return null;
+            }
+            if (denial && context.Features.Get<StartupBoundary>() is { } boundary)
+            {
+                boundary.BeginDenial();
+                return null;
+            }
+            return new BufferedResponse(context);
         }
 
         /// <summary>
@@ -71,25 +80,28 @@ namespace Opc.Ua.Bindings.WebApi
             HttpContext context,
             Func<Task<AuthenticateResult>> authenticate)
         {
-            using var discarded = new DiscardedResponse(context);
+            using var discarded = new BufferedResponse(context);
             return await authenticate().ConfigureAwait(false);
         }
 
         /// <summary>
         /// Lets middleware short-circuit an upgrade without leaking output from a handler that continues.
         /// </summary>
-        internal static Task<bool> HandleRequestAsync(
+        internal static async Task<bool> HandleRequestAsync(
             HttpContext context, IAuthenticationHandlerProvider provider, string scheme)
         {
-            return RunPreliminaryAsync(context, async () =>
+            using var response = new BufferedResponse(context, retainBody: true);
+            IAuthenticationHandler? handler = await provider.GetHandlerAsync(context, scheme).ConfigureAwait(false);
+            if (handler is not IAuthenticationRequestHandler requestHandler)
             {
-                IAuthenticationHandler? handler = await provider.GetHandlerAsync(context, scheme).ConfigureAwait(false);
-                if (handler is not IAuthenticationRequestHandler requestHandler)
-                {
-                    throw new InvalidOperationException("The registered request handler is unavailable.");
-                }
-                return await requestHandler.HandleRequestAsync().ConfigureAwait(false);
-            });
+                throw new InvalidOperationException("The registered request handler is unavailable.");
+            }
+            if (!await requestHandler.HandleRequestAsync().ConfigureAwait(false))
+            {
+                return false;
+            }
+            await response.PublishAsync().ConfigureAwait(false);
+            return true;
         }
 
         /// <summary>
@@ -103,23 +115,26 @@ namespace Opc.Ua.Bindings.WebApi
             try
             {
                 await next(context).ConfigureAwait(false);
+                await boundary.PublishDenialAsync().ConfigureAwait(false);
             }
             finally
             {
-                EnterListener(context);
+                context.Features.Set<StartupBoundary>(null);
             }
         }
 
         /// <summary>
-        /// Resumes the original request and response before listener middleware starts.
+        /// Discards preliminary authentication output if middleware continued instead of terminating.
+        /// </summary>
+        internal static void ContinuePipeline(HttpContext context) =>
+            context.Features.Get<StartupBoundary>()?.Continue();
+
+        /// <summary>
+        /// Restores the original service provider once startup filters have run.
         /// </summary>
         internal static void EnterListener(HttpContext context)
         {
-            if (context.Features.Get<StartupBoundary>() is { } boundary)
-            {
-                context.Features.Set<StartupBoundary>(null);
-                boundary.Dispose();
-            }
+            context.Features.Get<StartupBoundary>()?.RestoreServices();
         }
 
         // Host filters can rewrite the request or install cookie policy before authenticating.
@@ -145,78 +160,42 @@ namespace Opc.Ua.Bindings.WebApi
                 return services.GetRequiredKeyedService(serviceType, serviceKey);
             }
 
-            public void Dispose()
+            public void BeginDenial()
             {
-                if (m_disposed)
-                {
-                    return;
-                }
-                m_disposed = true;
+                m_handler ??= new BufferedResponse(context, retainBody: true);
+            }
+
+            public Task PublishDenialAsync() => m_handler?.PublishAsync() ?? Task.CompletedTask;
+
+            public void Continue()
+            {
                 m_handler?.Dispose();
+                m_handler = null;
+            }
+
+            public void RestoreServices()
+            {
+                Continue();
                 if (ReferenceEquals(context.RequestServices, this))
                 {
                     context.RequestServices = services;
                 }
             }
 
+            public void Dispose() => RestoreServices();
+
             private void BeginDirectHandler(Type serviceType)
             {
-                if (!m_disposed && typeof(IAuthenticationHandler).IsAssignableFrom(serviceType) &&
+                if (ReferenceEquals(context.RequestServices, this) &&
+                    typeof(IAuthenticationHandler).IsAssignableFrom(serviceType) &&
                     m_handler == null && ShouldDiscardHeaderResponse(context))
                 {
                     WssRequestItemsSnapshot.MarkAuthenticationAttempt(context);
-                    m_handler = new DiscardedResponse(context);
+                    BeginDenial();
                 }
             }
 
-            private DiscardedResponse? m_handler;
-            private bool m_disposed;
-        }
-
-        private static async Task<bool> RunPreliminaryAsync(HttpContext context, Func<Task<bool>> handle)
-        {
-            var responses = new WssValidationResponses(context);
-            var body = new MemoryStream();
-            try
-            {
-                ScratchResponse scratch;
-                using (WebApiHttpsStartupContributor.IsolateHeaderRequest(context))
-                using (new ResponseScope(context))
-                {
-                    scratch = responses.Begin(body);
-                    if (!await handle().ConfigureAwait(false))
-                    {
-                        return false;
-                    }
-                    await scratch.BodyFeature.CompleteAsync().ConfigureAwait(false);
-                }
-
-                await responses.PublishHeadersAsync(context.Response, [scratch]).ConfigureAwait(false);
-                context.Response.StatusCode = scratch.StatusCode;
-                if (body.Length != 0)
-                {
-                    body.Position = 0;
-                    await body.CopyToAsync(context.Response.Body, context.RequestAborted).ConfigureAwait(false);
-                }
-                return true;
-            }
-            finally
-            {
-                if (!responses.m_completions.IsEmpty)
-                {
-                    context.Response.OnCompleted(async () =>
-                    {
-                        using (body)
-                        {
-                            await responses.CompleteAsync().ConfigureAwait(false);
-                        }
-                    });
-                }
-                else
-                {
-                    body.Dispose();
-                }
-            }
+            private BufferedResponse? m_handler;
         }
 
         /// <summary>
@@ -448,31 +427,66 @@ namespace Opc.Ua.Bindings.WebApi
             "Strict-Transport-Security", "X-Content-Type-Options", "X-Frame-Options"
         };
 
-        private sealed class DiscardedResponse : IDisposable
+        private sealed class BufferedResponse : IDisposable
         {
-            public DiscardedResponse(HttpContext context)
+            public BufferedResponse(HttpContext context, bool retainBody = false)
             {
                 m_context = context;
                 m_original = new ResponseScope(context);
                 m_request = WebApiHttpsStartupContributor.IsolateHeaderRequest(context);
-                m_discarded = new WssValidationResponses(context);
-                m_discarded.Begin();
+                m_responses = new WssValidationResponses(context);
+                m_body = retainBody ? new MemoryStream() : null;
+                m_scratch = m_responses.Begin(m_body);
+            }
+
+            public async Task PublishAsync()
+            {
+                await m_scratch.BodyFeature.CompleteAsync().ConfigureAwait(false);
+                Restore();
+                await m_responses.PublishHeadersAsync(m_context.Response, [m_scratch]).ConfigureAwait(false);
+                m_context.Response.StatusCode = m_scratch.StatusCode;
+                if (m_body is { Length: > 0 })
+                {
+                    m_body.Position = 0;
+                    await m_body.CopyToAsync(m_context.Response.Body, m_context.RequestAborted).ConfigureAwait(false);
+                }
             }
 
             public void Dispose()
             {
-                m_original.Dispose();
-                m_request.Dispose();
-                if (!m_discarded.m_completions.IsEmpty)
+                Restore();
+                if (!m_responses.m_completions.IsEmpty)
                 {
-                    m_context.Response.OnCompleted(m_discarded.CompleteAsync);
+                    m_context.Response.OnCompleted(async () =>
+                    {
+                        using (m_body)
+                        {
+                            await m_responses.CompleteAsync().ConfigureAwait(false);
+                        }
+                    });
+                }
+                else
+                {
+                    m_body?.Dispose();
+                }
+            }
+
+            private void Restore()
+            {
+                if (m_request != null)
+                {
+                    m_original.Dispose();
+                    m_request.Dispose();
+                    m_request = null;
                 }
             }
 
             private readonly HttpContext m_context;
-            private readonly IDisposable m_request;
+            private IDisposable? m_request;
             private readonly ResponseScope m_original;
-            private readonly WssValidationResponses m_discarded;
+            private readonly WssValidationResponses m_responses;
+            private readonly MemoryStream? m_body;
+            private readonly ScratchResponse m_scratch;
         }
 
         private readonly struct ResponseScope(HttpContext context) : IDisposable

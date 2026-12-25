@@ -325,8 +325,10 @@ correlation headers and install cookie policy. The listener isolates
 preliminary authentication output when a filter resolves a concrete handler
 from the request services. Prefer `AuthenticateAsync` over direct handler calls.
 Cleanup callbacks run in either case.
-If an authorization policy stops the request before companion validation,
-its challenge or forbid is sent to the client. During companion
+If middleware stops the request before companion validation, its challenge
+or forbid is sent to the client, including the status, headers and body.
+Calling `next` instead discards preliminary authentication output before
+the next middleware runs. During companion
 validation, nested authentication queries are allowed but challenge,
 forbid, sign-in and sign-out calls are rejected. The final policy denial
 uses the real response.
