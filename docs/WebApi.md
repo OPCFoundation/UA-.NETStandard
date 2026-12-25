@@ -282,7 +282,8 @@ after authorization, not during policy evaluation. Their scopes live until
 the upgrade request completes. Each authentication scheme, including a nested
 query, starts with fresh request features including the original `RawTarget`.
 Overlapping nested queries use independent request contexts, including
-for their callbacks. Changes to the path, query, headers, connection
+for their callbacks. Concurrent aliases forwarding to the same scheme share
+one validation but get independent ticket copies. Changes to the path, query, headers, connection
 addresses or TLS client certificate do not affect the caller,
 another scheme or the authorization policy. The TLS handshake view does
 not expose the underlying connection or stream. Read the negotiated
@@ -319,8 +320,10 @@ For companion upgrades, the listener discards response headers, cookies
 and `OnStarting` callbacks from preliminary header authentication when
 middleware continues to the listener. Registered `IAuthenticationRequestHandler`
 schemes can still terminate the request and send their own response.
-The listener isolates preliminary startup-filter output even if a filter
-calls a handler directly instead of using the authentication service.
+Host startup filters can rewrite paths, process forwarded headers, set
+correlation headers and install cookie policy. The listener isolates
+preliminary authentication output when a filter resolves a concrete handler
+from the request services. Prefer `AuthenticateAsync` over direct handler calls.
 Cleanup callbacks run in either case.
 If an authorization policy stops the request before companion validation,
 its challenge or forbid is sent to the client. During companion
@@ -375,7 +378,9 @@ unauthenticated identities and checks that subject, name, scope, role and
 group claims have a consistent authority, even without `iss`. A locally
 added claim does not inherit the JWT issuer. Without `iss`, the mapper
 uses the common asserting authority for role mapping and `ClientUserId`.
-It rejects identities with no identifiable authority or only a local issuer.
+It rejects identities with no identifiable authority, only a local issuer,
+or no nonblank subject or name. Configure `SubjectClaim` if the provider
+uses a different claim for its stable user identifier.
 `IIdentityClaims.Claims` includes only raw values asserted by the verified
 authority, not local or third-party additions to the principal.
 The subject, scopes and

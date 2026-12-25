@@ -1519,6 +1519,58 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
         }
 
         [Test]
+        public async Task SiblingAliasesShareOneValidationButNotTheReturnedTicketsAsync()
+        {
+            const string leaf = "shared";
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            int calls = 0;
+            AuthenticateResult[] results = [];
+            var events = new JwtBearerEvents
+            {
+                OnTokenValidated = async context =>
+                {
+                    Task<AuthenticateResult> first = context.HttpContext.AuthenticateAsync("first");
+                    await entered.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                    Task<AuthenticateResult> second = context.HttpContext.AuthenticateAsync("second");
+                    release.SetResult();
+                    results = await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(5))
+                        .ConfigureAwait(false);
+                }
+            };
+            using ServiceProvider root = BuildServiceProviderWithBearerAuth(events, services =>
+            {
+                AuthenticationBuilder builder = services.AddAuthentication();
+                foreach (string alias in s_nestedSchemes)
+                {
+                    builder.AddPolicyScheme(alias, null, options => options.ForwardAuthenticate = leaf);
+                }
+                builder.AddJwtBearer(leaf, options =>
+                {
+                    ConfigureTestJwtValidation(options);
+                    options.Events = new JwtBearerEvents
+                    {
+                        OnTokenValidated = async context =>
+                        {
+                            Interlocked.Increment(ref calls);
+                            entered.TrySetResult();
+                            await release.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                        }
+                    };
+                });
+            });
+            using IServiceScope scope = root.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
+            HttpContext request = CreateContext(scope.ServiceProvider, token);
+            Assert.That(await WebApiHttpsStartupContributor.ValidateWssBearerTokenAsync(request, token)
+                .ConfigureAwait(false), Is.True);
+            Assert.That(results, Has.Length.EqualTo(2));
+            Assert.That(results.Select(result => result.Succeeded), Is.All.True);
+            Assert.That(calls, Is.EqualTo(1));
+            Assert.That(results[0].Principal!.Identity, Is.Not.SameAs(results[1].Principal!.Identity));
+        }
+
+        [Test]
         public async Task OverlappingNestedCallsRetainTheirOwnRequestScopeAndCallbacksAsync()
         {
             var firstReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

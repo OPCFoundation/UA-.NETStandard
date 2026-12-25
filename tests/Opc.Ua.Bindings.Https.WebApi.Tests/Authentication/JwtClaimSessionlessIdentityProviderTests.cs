@@ -83,8 +83,11 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
         [TestCase("issuer-a", true)]
         public void WssDoesNotAssignRolesToAnotherIssuer(string? roleIssuer, bool accepted)
         {
-            DefaultHttpContext context = BuildContext(
-                SampleJwt, claims: new Claim("iss", "issuer-a", ClaimValueTypes.String, "issuer-a"));
+            DefaultHttpContext context = BuildContext(SampleJwt, claims:
+            [
+                new Claim("iss", "issuer-a", ClaimValueTypes.String, "issuer-a"),
+                new Claim("sub", "member", ClaimValueTypes.String, "issuer-a")
+            ]);
             context.Features.Set(new ValidatedWssBearerToken(null));
             var second = new ClaimsIdentity(
                 [new Claim("roles", "operator", ClaimValueTypes.String, roleIssuer)], "second");
@@ -106,6 +109,24 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             {
                 Assert.That(identity, Is.Null);
             }
+        }
+
+        [Test]
+        public void WssRejectsUnattributedRoles([Values(null, "", " ")] string? subject)
+        {
+            const string issuer = "https://issuer.example";
+            DefaultHttpContext context = BuildContext(SampleJwt, claims:
+            [
+                new Claim("iss", issuer, ClaimValueTypes.String, issuer),
+                new Claim("roles", "Engineer", ClaimValueTypes.String, issuer)
+            ]);
+            if (subject != null)
+            {
+                ((ClaimsIdentity)context.User.Identity!).AddClaim(
+                    new Claim("sub", subject, ClaimValueTypes.String, issuer));
+            }
+            context.Features.Set(new ValidatedWssBearerToken(null));
+            Assert.That(DefaultSessionlessIdentityProvider.Instance.Resolve(context), Is.Null);
         }
 
         [Test]

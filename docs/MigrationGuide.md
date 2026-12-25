@@ -478,7 +478,8 @@ uses the replacements:
   `CaptureWssPreAuthenticationItem` before authentication; request items
   are not imported automatically. Custom handlers using the default
   identity mapper must supply a consistent, non-local `Claim.Issuer`
-  for identity and permission claims, even without an `iss` claim.
+  for identity and permission claims, even without an `iss` claim. Supply
+  a stable subject or name, or configure `SubjectClaim` to identify the user.
   In isolated callbacks, use `ITlsHandshakeFeature.NegotiatedCipherSuite`;
   the obsolete algorithm and strength properties throw `NotSupportedException`.
   See [Web API](WebApi.md).

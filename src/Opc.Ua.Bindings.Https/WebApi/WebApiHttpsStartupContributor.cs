@@ -1014,13 +1014,25 @@ namespace Opc.Ua.Bindings.WebApi
                 {
                     return null;
                 }
-                if (typeof(IAuthenticationRequestHandler).IsAssignableFrom(registration.HandlerType) &&
+                bool requestHandler =
+                    typeof(IAuthenticationRequestHandler).IsAssignableFrom(registration.HandlerType) &&
                     context.Features.Get<WssBearerValidationTracker>() == null &&
-                    context.Features.Get<WssAuthenticationResults>() == null)
+                    context.Features.Get<WssAuthenticationResults>() == null;
+                if (typeof(IAuthenticationSignInHandler).IsAssignableFrom(registration.HandlerType))
                 {
-                    return new WssBoundRequestHandler(scheme, context, inner);
+                    return requestHandler
+                        ? new WssSignInRequestHandler(scheme, context, inner)
+                        : new WssSignInHandler(scheme, context, inner);
                 }
-                return new WssBoundHandler(scheme, context, inner);
+                if (typeof(IAuthenticationSignOutHandler).IsAssignableFrom(registration.HandlerType))
+                {
+                    return requestHandler
+                        ? new WssSignOutRequestHandler(scheme, context, inner)
+                        : new WssSignOutHandler(scheme, context, inner);
+                }
+                return requestHandler
+                    ? new WssBoundRequestHandler(scheme, context, inner)
+                    : new WssBoundHandler(scheme, context, inner);
             }
         }
 
@@ -1082,8 +1094,35 @@ namespace Opc.Ua.Bindings.WebApi
             IAuthenticationHandlerProvider provider) :
             WssBoundHandler(scheme, request, provider), IAuthenticationRequestHandler
         {
-            public Task<bool> HandleRequestAsync() =>
-                HandleRequestCoreAsync();
+            public Task<bool> HandleRequestAsync() => HandleRequestCoreAsync();
+        }
+
+        private sealed class WssSignInRequestHandler(
+            string scheme, HttpContext request, IAuthenticationHandlerProvider provider) :
+            WssSignInHandler(scheme, request, provider), IAuthenticationRequestHandler
+        {
+            public Task<bool> HandleRequestAsync() => HandleRequestCoreAsync();
+        }
+
+        private sealed class WssSignOutRequestHandler(
+            string scheme, HttpContext request, IAuthenticationHandlerProvider provider) :
+            WssSignOutHandler(scheme, request, provider), IAuthenticationRequestHandler
+        {
+            public Task<bool> HandleRequestAsync() => HandleRequestCoreAsync();
+        }
+
+        private class WssSignInHandler(string scheme, HttpContext request, IAuthenticationHandlerProvider provider) :
+            WssSignOutHandler(scheme, request, provider), IAuthenticationSignInHandler
+        {
+            public Task SignInAsync(ClaimsPrincipal user, AuthenticationProperties? properties) =>
+                DispatchAsync(handler => ((IAuthenticationSignInHandler)handler).SignInAsync(user, properties));
+        }
+
+        private class WssSignOutHandler(string scheme, HttpContext request, IAuthenticationHandlerProvider provider) :
+            WssBoundHandler(scheme, request, provider), IAuthenticationSignOutHandler
+        {
+            public Task SignOutAsync(AuthenticationProperties? properties) =>
+                DispatchAsync(handler => ((IAuthenticationSignOutHandler)handler).SignOutAsync(properties));
         }
 
         private class WssBoundHandler(
@@ -1096,15 +1135,15 @@ namespace Opc.Ua.Bindings.WebApi
             public Task<AuthenticateResult> AuthenticateAsync() => request.AuthenticateAsync(scheme);
 
             public Task ChallengeAsync(AuthenticationProperties? properties) =>
-                DenyAsync(properties, challenge: true);
+                DispatchAsync(handler => handler.ChallengeAsync(properties), denial: true);
 
             public Task ForbidAsync(AuthenticationProperties? properties) =>
-                DenyAsync(properties, challenge: false);
+                DispatchAsync(handler => handler.ForbidAsync(properties), denial: true);
 
             protected Task<bool> HandleRequestCoreAsync() =>
                 WssValidationResponses.HandleRequestAsync(request, inner, scheme);
 
-            private async Task DenyAsync(AuthenticationProperties? properties, bool challenge)
+            protected async Task DispatchAsync(Func<IAuthenticationHandler, Task> dispatch, bool denial = false)
             {
                 using IDisposable? operation = BeginAuthenticationOperation(request);
                 HttpContext current = request;
@@ -1113,7 +1152,7 @@ namespace Opc.Ua.Bindings.WebApi
                 try
                 {
                     IAuthenticationHandler handler;
-                    if (previous.Get<WssBearerValidationTracker>() is { } tracker)
+                    if (denial && previous.Get<WssBearerValidationTracker>() is { } tracker)
                     {
                         (handler, current) = await tracker.GetDenialHandlerAsync(scheme).ConfigureAwait(false);
                         previous = current.Features;
@@ -1124,14 +1163,7 @@ namespace Opc.Ua.Bindings.WebApi
                         handler = await inner.GetHandlerAsync(request, scheme).ConfigureAwait(false) ??
                             throw new InvalidOperationException("The WSS authentication handler is not registered.");
                     }
-                    if (challenge)
-                    {
-                        await handler.ChallengeAsync(properties).ConfigureAwait(false);
-                    }
-                    else
-                    {
-                        await handler.ForbidAsync(properties).ConfigureAwait(false);
-                    }
+                    await dispatch(handler).ConfigureAwait(false);
                 }
                 finally
                 {
@@ -1342,6 +1374,13 @@ namespace Opc.Ua.Bindings.WebApi
         private sealed class AuthenticationPath(string scheme)
         {
             public bool ObservedJwtHandler { get; set; }
+            public List<AuthenticationPath> Dependencies { get; } = [];
+            public TaskCompletionSource Finished { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public bool DependsOn(AuthenticationPath caller)
+            {
+                return ReferenceEquals(this, caller) || Dependencies.Exists(path => path.DependsOn(caller));
+            }
 
             public bool TakeHandlerDispatch(string requested)
             {
@@ -1364,7 +1403,8 @@ namespace Opc.Ua.Bindings.WebApi
             WssValidationResponses responses)
         {
             private readonly string m_proofKey = Guid.NewGuid().ToString("N");
-            private readonly ConcurrentDictionary<string, byte> m_activePaths = new(StringComparer.Ordinal);
+            private readonly System.Threading.Lock m_pathLock = new();
+            private readonly Dictionary<string, AuthenticationPath> m_activePaths = new(StringComparer.Ordinal);
             private readonly ConcurrentDictionary<string, VerifiedWssAuthentication?> m_attempts =
                 new(StringComparer.Ordinal);
             private readonly ConcurrentDictionary<string,
@@ -1535,30 +1575,53 @@ namespace Opc.Ua.Bindings.WebApi
                         throw new InvalidOperationException("No default WSS authentication scheme is configured.");
                 }
 
-                if (!prepareDenial && m_attempts.TryGetValue(scheme, out VerifiedWssAuthentication? cached))
+                IFeatureCollection previous = caller.Features;
+                AuthenticationPath? parent = previous.Get<AuthenticationPath>();
+                AuthenticationPath path;
+                bool owner;
+                lock (m_pathLock)
                 {
-                    return cached == null
-                        ? AuthenticateResult.NoResult()
-                        : AuthenticateResult.Success(CopyTicket(cached.TrackedTicket));
-                }
-                if (!m_activePaths.TryAdd(scheme, 0))
-                {
-                    return AuthenticateResult.Fail("Circular authentication forwarding for a WSS bearer token.");
+                    if (!prepareDenial && m_attempts.TryGetValue(scheme, out VerifiedWssAuthentication? cached))
+                    {
+                        return CopyResult(cached);
+                    }
+                    // Sibling forwards share the in-flight handler. Reject only a dependency
+                    // that would close a cycle, including two siblings waiting on each other.
+                    if (m_activePaths.TryGetValue(scheme, out AuthenticationPath? existing))
+                    {
+                        if (parent != null && existing.DependsOn(parent))
+                        {
+                            return AuthenticateResult.Fail(
+                                "Circular authentication forwarding for a WSS bearer token.");
+                        }
+                        owner = false;
+                        path = existing;
+                    }
+                    else
+                    {
+                        owner = true;
+                        path = new AuthenticationPath(scheme);
+                        m_activePaths.Add(scheme, path);
+                    }
+                    parent?.Dependencies.Add(path);
                 }
 
-                IFeatureCollection previous = caller.Features;
-                bool nested = previous.Get<AuthenticationPath>() != null;
                 try
                 {
+                    if (!owner)
+                    {
+                        await path.Finished.Task.ConfigureAwait(false);
+                        return CopyResult(m_attempts.GetValueOrDefault(scheme));
+                    }
                     DefaultHttpContext attempt = createAttempt();
                     attempt.Items = CreateIsolatedItems();
                     attempt.Features.Set(this);
-                    attempt.Features.Set(new AuthenticationPath(scheme));
+                    attempt.Features.Set(path);
                     // Only root policy dispatches are sequential. A nested caller can start
                     // several operations before awaiting any of them, so never swap its features.
-                    HttpContext current = nested ? attempt : caller;
+                    HttpContext current = parent != null ? attempt : caller;
                     WssValidationResponses.SelectFeatures(current, attempt.Features);
-                    using IDisposable? ambient = nested ? responses.EnterContext!(current) : null;
+                    using IDisposable? ambient = parent != null ? responses.EnterContext!(current) : null;
                     responses.Begin(current: current);
                     if (prepareDenial)
                     {
@@ -1577,13 +1640,26 @@ namespace Opc.Ua.Bindings.WebApi
                 }
                 finally
                 {
-                    if (!nested)
+                    if (parent == null && owner)
                     {
                         WssValidationResponses.SelectFeatures(caller, previous);
                     }
-                    m_activePaths.TryRemove(scheme, out _);
+                    lock (m_pathLock)
+                    {
+                        parent?.Dependencies.Remove(path);
+                        if (owner)
+                        {
+                            m_activePaths.Remove(scheme);
+                            path.Finished.SetResult();
+                        }
+                    }
                 }
             }
+
+            private static AuthenticateResult CopyResult(VerifiedWssAuthentication? authentication) =>
+                authentication == null
+                    ? AuthenticateResult.NoResult()
+                    : AuthenticateResult.Success(CopyTicket(authentication.TrackedTicket));
 
             private async Task<AuthenticateResult> CompleteAuthenticationPathAsync(
                 HttpContext context,

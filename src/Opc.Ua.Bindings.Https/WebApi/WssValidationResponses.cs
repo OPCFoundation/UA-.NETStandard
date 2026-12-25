@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
 
 namespace Opc.Ua.Bindings.WebApi
@@ -94,12 +95,20 @@ namespace Opc.Ua.Bindings.WebApi
         /// <summary>
         /// Isolates startup filters, including direct calls that bypass the authentication services.
         /// </summary>
-        internal static Task RunStartupAsync(HttpContext context, RequestDelegate next) =>
-            RunPreliminaryAsync(context, async () =>
+        internal static async Task RunStartupAsync(HttpContext context, RequestDelegate next)
+        {
+            using var boundary = new StartupBoundary(context, context.RequestServices);
+            context.Features.Set(boundary);
+            context.RequestServices = boundary;
+            try
             {
                 await next(context).ConfigureAwait(false);
-                return context.Features.Get<StartupBoundary>() != null;
-            }, startup: true);
+            }
+            finally
+            {
+                EnterListener(context);
+            }
+        }
 
         /// <summary>
         /// Resumes the original request and response before listener middleware starts.
@@ -109,57 +118,79 @@ namespace Opc.Ua.Bindings.WebApi
             if (context.Features.Get<StartupBoundary>() is { } boundary)
             {
                 context.Features.Set<StartupBoundary>(null);
-                boundary.Restore();
+                boundary.Dispose();
             }
         }
 
-        private sealed record StartupBoundary(Action Restore);
+        // Host filters can rewrite the request or install cookie policy before authenticating.
+        // Keep their normal features until a concrete handler is resolved outside the decorators.
+        private sealed class StartupBoundary(HttpContext context, IServiceProvider services) :
+            IKeyedServiceProvider, IDisposable
+        {
+            public object? GetService(Type serviceType)
+            {
+                BeginDirectHandler(serviceType);
+                return services.GetService(serviceType);
+            }
 
-        private static async Task<bool> RunPreliminaryAsync(
-            HttpContext context, Func<Task<bool>> handle, bool startup = false)
+            public object? GetKeyedService(Type serviceType, object? serviceKey)
+            {
+                BeginDirectHandler(serviceType);
+                return services.GetKeyedService(serviceType, serviceKey);
+            }
+
+            public object GetRequiredKeyedService(Type serviceType, object? serviceKey)
+            {
+                BeginDirectHandler(serviceType);
+                return services.GetRequiredKeyedService(serviceType, serviceKey);
+            }
+
+            public void Dispose()
+            {
+                if (m_disposed)
+                {
+                    return;
+                }
+                m_disposed = true;
+                m_handler?.Dispose();
+                if (ReferenceEquals(context.RequestServices, this))
+                {
+                    context.RequestServices = services;
+                }
+            }
+
+            private void BeginDirectHandler(Type serviceType)
+            {
+                if (!m_disposed && typeof(IAuthenticationHandler).IsAssignableFrom(serviceType) &&
+                    m_handler == null && ShouldDiscardHeaderResponse(context))
+                {
+                    WssRequestItemsSnapshot.MarkAuthenticationAttempt(context);
+                    m_handler = new DiscardedResponse(context);
+                }
+            }
+
+            private DiscardedResponse? m_handler;
+            private bool m_disposed;
+        }
+
+        private static async Task<bool> RunPreliminaryAsync(HttpContext context, Func<Task<bool>> handle)
         {
             var responses = new WssValidationResponses(context);
             var body = new MemoryStream();
-            IDisposable? metadata = WebApiHttpsStartupContributor.IsolateHeaderRequest(context);
-            var original = new ResponseScope(context);
-            void Restore()
-            {
-                if (metadata != null)
-                {
-                    original.Dispose();
-                    metadata.Dispose();
-                    metadata = null;
-                }
-            }
             try
             {
-                ScratchResponse scratch = responses.Begin(body);
-                if (startup)
+                ScratchResponse scratch;
+                using (WebApiHttpsStartupContributor.IsolateHeaderRequest(context))
+                using (new ResponseScope(context))
                 {
-                    context.Features.Set(new StartupBoundary(() =>
+                    scratch = responses.Begin(body);
+                    if (!await handle().ConfigureAwait(false))
                     {
-                        Restore();
-                        if (!responses.m_starting.IsEmpty)
-                        {
-                            // Outer callbacks still run before commit, but their writes stay off the wire.
-                            context.Response.OnStarting(async () =>
-                            {
-                                if (context.Response.StatusCode < 400)
-                                {
-                                    using var request = WebApiHttpsStartupContributor.IsolateHeaderRequest(context);
-                                    await responses.RunStartingAsync([scratch]).ConfigureAwait(false);
-                                }
-                            });
-                        }
-                    }));
-                }
-                if (!await handle().ConfigureAwait(false))
-                {
-                    return false;
+                        return false;
+                    }
+                    await scratch.BodyFeature.CompleteAsync().ConfigureAwait(false);
                 }
 
-                await scratch.BodyFeature.CompleteAsync().ConfigureAwait(false);
-                Restore();
                 await responses.PublishHeadersAsync(context.Response, [scratch]).ConfigureAwait(false);
                 context.Response.StatusCode = scratch.StatusCode;
                 if (body.Length != 0)
@@ -171,11 +202,6 @@ namespace Opc.Ua.Bindings.WebApi
             }
             finally
             {
-                Restore();
-                if (startup)
-                {
-                    context.Features.Set<StartupBoundary>(null);
-                }
                 if (!responses.m_completions.IsEmpty)
                 {
                     context.Response.OnCompleted(async () =>

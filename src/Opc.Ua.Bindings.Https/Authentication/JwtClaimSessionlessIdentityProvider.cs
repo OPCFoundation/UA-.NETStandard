@@ -160,6 +160,11 @@ namespace Opc.Ua.Bindings.WebApi
                     : null)
                 ?? authenticated.Name
                 ?? string.Empty;
+            if (bearer != null && string.IsNullOrWhiteSpace(subject))
+            {
+                // A sessionless identity must be attributable before the server maps its roles.
+                return null;
+            }
 
             // Recover the raw JWT from the Authorization: Bearer header.
             // The bearer middleware doesn't store the token on the principal

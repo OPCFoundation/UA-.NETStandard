@@ -21,6 +21,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Certificate;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Policy;
@@ -1188,6 +1189,106 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             Assert.That(cookies[0], Does.Contain("; secure").IgnoreCase);
             Assert.That(cookies[0], Does.Contain("; httponly").IgnoreCase);
             Assert.That(cookies[0], Does.Contain("; samesite=strict").IgnoreCase);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task TrustedStartupEffectsSurviveCompanionValidationAsync(bool accepted)
+        {
+            await using AuthListener listener = await OpenAuthListenerAsync(
+                "bearer",
+                configureListenerServices: services =>
+                {
+                    services.AddSingleton<IStartupFilter>(new CaptureBeforeAuthentication(app =>
+                    {
+                        app.UseCookiePolicy(new CookiePolicyOptions
+                        {
+                            CheckConsentNeeded = _ => true,
+                            Secure = CookieSecurePolicy.Always,
+                            HttpOnly = HttpOnlyPolicy.Always,
+                            MinimumSameSitePolicy = SameSiteMode.Strict
+                        });
+                        app.Use((request, next) =>
+                        {
+                            request.Request.PathBase = "/proxy";
+                            request.Request.Headers["X-Forwarded-Host"] = "gateway.example";
+                            request.Response.Headers["X-Correlation"] = "original";
+                            request.Response.OnStarting(() =>
+                            {
+                                request.Response.Headers["X-Host-Starting"] = "original";
+                                return Task.CompletedTask;
+                            });
+                            return next(request);
+                        });
+                    }));
+                    services.AddAuthorizationBuilder().SetDefaultPolicy(
+                        new AuthorizationPolicyBuilder(WebApiAuthSchemes.Bearer).RequireAssertion(auth =>
+                            auth.Resource is HttpContext request && request.Request.PathBase == "/proxy" &&
+                            request.Request.Headers["X-Forwarded-Host"] == "gateway.example" && accepted).Build());
+                },
+                configureBearer: options => options.Events = new JwtBearerEvents
+                {
+                    OnTokenValidated = context =>
+                    {
+                        context.Response.Cookies.Append("consent", "optional");
+                        context.Response.Cookies.Append("accepted", "yes", new CookieOptions { IsEssential = true });
+                        return Task.CompletedTask;
+                    },
+                    OnForbidden = context =>
+                    {
+                        context.Response.Cookies.Append("consent", "optional");
+                        context.Response.Cookies.Append("denied", "yes", new CookieOptions { IsEssential = true });
+                        return Task.CompletedTask;
+                    }
+                }).ConfigureAwait(false);
+            using ClientWebSocket socket = await listener.ConnectWebSocketAsync(
+                Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + CreateJwt(s_jwtSigningKey), authorization: null)
+                .ConfigureAwait(false);
+            Assert.That(socket.HttpStatusCode, Is.EqualTo(
+                accepted ? HttpStatusCode.SwitchingProtocols : HttpStatusCode.Forbidden));
+            Assert.That(socket.HttpResponseHeaders!.ContainsKey("X-Correlation"), Is.True);
+            Assert.That(socket.HttpResponseHeaders.ContainsKey("X-Host-Starting"), Is.True);
+            string cookie = socket.HttpResponseHeaders["Set-Cookie"].Single();
+            Assert.That(cookie, Does.StartWith(accepted ? "accepted=" : "denied="));
+            Assert.That(cookie, Does.Contain("secure").IgnoreCase);
+            Assert.That(cookie, Does.Contain("httponly").IgnoreCase);
+            Assert.That(cookie, Does.Contain("samesite=strict").IgnoreCase);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task DenialAllowsCookieSignInAndSignOutAsync(bool signIn)
+        {
+            const string cookies = "Cookies";
+            await using AuthListener listener = await OpenAuthListenerAsync(
+                "bearer",
+                configureListenerServices: services => services.AddAuthentication()
+                    .AddCookie(cookies, options => options.Cookie.Name = "session"),
+                configureBearer: options => options.Events = new JwtBearerEvents
+                {
+                    OnChallenge = async context =>
+                    {
+                        if (signIn)
+                        {
+                            var user = new ClaimsPrincipal(new ClaimsIdentity(
+                                [new Claim(ClaimTypes.Name, "guest")], cookies));
+                            await context.HttpContext.SignInAsync(cookies, user).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            await context.HttpContext.SignOutAsync(cookies).ConfigureAwait(false);
+                        }
+                        context.Response.Headers["X-Challenge"] = "complete";
+                    }
+                }).ConfigureAwait(false);
+            using ClientWebSocket socket = await listener.ConnectWebSocketAsync(
+                Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + "invalid", authorization: null)
+                .ConfigureAwait(false);
+            Assert.That(socket.HttpStatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+            Assert.That(socket.HttpResponseHeaders!.ContainsKey("X-Challenge"), Is.True);
+            string cookie = socket.HttpResponseHeaders["Set-Cookie"].Single();
+            Assert.That(cookie, Does.StartWith("session="));
+            Assert.That(cookie.Contains("expires=", StringComparison.OrdinalIgnoreCase), Is.EqualTo(!signIn));
         }
 
         [TestCase("remove")]
