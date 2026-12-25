@@ -411,6 +411,8 @@ TD can therefore be consumed without adding a revision annotation. An unsupporte
 well-formed revision produces a planning warning and is preserved unchanged.
 Numeric form targets require a mapping in the document in either mode; the
 connected Session's namespace table never supplies missing document authority.
+Both modes reject OPC UA form URI fragments and query parameters other than
+the single target `id`.
 
 | Consumer behavior | Published 1.0 (`PublishedOneZero`) | 1.1 draft behavior (`Current`, default) |
 | --- | --- | --- |

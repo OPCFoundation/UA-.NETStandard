@@ -490,19 +490,9 @@ namespace Opc.Ua.Robotics.Tests
             };
         }
 
-        private IntentFailureEnum MissionFailure(MissionObjectState mission)
+        private static IntentFailureEnum MissionFailure(MissionObjectState mission)
         {
-            Assert.That(mission.FinalResultData, Is.Not.Null);
-            NodeState? child = mission.FinalResultData!.FindChild(
-                m_context,
-                new QualifiedName(nameof(IntentResultDataType.Failure), mission.BrowseName.NamespaceIndex));
-            Assert.That(child, Is.InstanceOf<BaseDataVariableState>());
-            BaseDataVariableState failure = (BaseDataVariableState)child!;
-            Assert.That(failure, Is.Not.Null);
-            Assert.That(failure.Value, Is.TypeOf<Variant>());
-            var value = (Variant)failure.Value;
-            Assert.That(value.TryGetValue(out int result), Is.True);
-            return (IntentFailureEnum)result;
+            return mission.Result!.Value!.Failure;
         }
 
         private static ContentFilter NonEmptyFilter()

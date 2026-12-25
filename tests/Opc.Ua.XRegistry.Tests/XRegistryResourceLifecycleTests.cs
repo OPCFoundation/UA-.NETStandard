@@ -47,7 +47,6 @@ namespace Opc.Ua.XRegistry.Tests
                 Assert.That(resource, Is.Not.Null);
                 Assert.That(resource, Is.InstanceOf<FileState>(),
                     "ResourceType is a FileType, so the document transfers over the file Methods.");
-#if XREGISTRY_CLOUD436_REGISTRATION
                 Assert.That(resource!.BrowseName, Is.EqualTo(new QualifiedName("1", NamespaceIndex(nm))));
                 Assert.That(resource.VersionId, Is.Null);
                 Assert.That(resource.Parent, Is.TypeOf<ResourceVersionsState>());
@@ -57,10 +56,6 @@ namespace Opc.Ua.XRegistry.Tests
                 Assert.That(logical.VersionId!.Value, Is.EqualTo("1"));
                 Assert.That(logical.Parent, Is.TypeOf<ResourceCollectionState>());
                 Assert.That(((ResourceCollectionState)logical.Parent!).Parent, Is.SameAs(groupState));
-#else
-                Assert.That(resource!.ResourceId!.Value, Is.EqualTo("urn:doc"));
-                Assert.That(resource.VersionId!.Value, Is.EqualTo("1"));
-#endif
                 Assert.That(registry.Xid!.Value, Is.EqualTo("/"));
                 Assert.That(groupState.Xid!.Value, Is.EqualTo("/groups/schemas"));
                 Assert.That(

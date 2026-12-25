@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#if XREGISTRY_CLOUD436_REGISTRATION
 using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
@@ -32,4 +31,3 @@ namespace Opc.Ua.XRegistry.Tests
         }
     }
 }
-#endif

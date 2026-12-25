@@ -3,13 +3,11 @@
 
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua;
-using Opc.Ua.Client;
 
 namespace Opc.Ua.OpenUsd.Client
 {
@@ -18,8 +16,7 @@ namespace Opc.Ua.OpenUsd.Client
     /// folder, the connector streams the server-delivered USD layers (Part 5 FileType),
     /// verifies each layer's digest, and writes them to a local cache preserving the
     /// <c>AssetIdentifier</c> relative paths — so a viewer renders the twin with no
-    /// external asset resolver. When the facility is absent the root layer is resolved
-    /// externally as before (fully backward compatible).
+    /// external asset resolver. A stage can instead use externally resolved layers.
     /// </summary>
     public sealed partial class OpenUsdConnector
     {
@@ -42,246 +39,42 @@ namespace Opc.Ua.OpenUsd.Client
         /// advertises an <c>Assets</c> facility). Distinct assets with the same identifier
         /// share a cache file only if their bytes and layer kind agree.
         /// </summary>
-        public async Task<List<FetchedAsset>> FetchServedAssetsAsync(string cacheDir, CancellationToken ct)
+        public Task<List<FetchedAsset>> FetchServedAssetsAsync(string cacheDir, CancellationToken ct)
         {
-#if OPENUSD_STAGED_REGISTRY
-            return await FetchClosureAssetsAsync(cacheDir, ct).ConfigureAwait(false);
-#else
-            var result = new List<FetchedAsset>();
-            var seenAssets = new HashSet<NodeId>();
-            var cached =
-                new Dictionary<string, (FetchedAsset Asset, ByteString Digest, OpenUsdDigestAlgorithm Algorithm)>(
-                    StringComparer.Ordinal);
-            long totalBytes = 0;
-            Directory.CreateDirectory(cacheDir);
-
-            foreach (RepresentationInfo rep in await DiscoverAllRepresentationsAsync(ct).ConfigureAwait(false))
-            {
-                if (rep.StageNodeId.IsNull)
-                {
-                    continue;
-                }
-                Dictionary<string, NodeId> stageChildren =
-                    await ChildrenByNameAsync(rep.StageNodeId, ct).ConfigureAwait(false);
-                if (!stageChildren.TryGetValue("Assets", out NodeId assetsFolder))
-                {
-                    continue;
-                }
-                foreach ((NodeId assetId, NodeId typeDef) in
-                    await ChildrenWithTypeAsync(assetsFolder, ct).ConfigureAwait(false))
-                {
-                    if (assetId.IsNull || typeDef != m_assetTypeId || !seenAssets.Add(assetId))
-                    {
-                        continue;
-                    }
-                    Dictionary<string, NodeId> ap = await ChildrenByNameAsync(assetId, ct).ConfigureAwait(false);
-                    string? identifier = await ReadStringAsync(ap, "AssetIdentifier", ct).ConfigureAwait(false);
-                    if (string.IsNullOrEmpty(identifier))
-                    {
-                        continue;
-                    }
-                    var kind = (OpenUsdAssetKind)await ReadInt32Async(ap, "AssetKind", ct).ConfigureAwait(false);
-                    ByteString digest = await ReadByteStringAsync(ap, "Digest", ct).ConfigureAwait(false);
-                    var algorithm =
-                        (OpenUsdDigestAlgorithm)await ReadInt32Async(ap, "DigestAlgorithm", ct).ConfigureAwait(false);
-
-                    // The asset node itself is the Part 5 file (OpenUsdAssetType : FileType):
-                    // stream its bytes through its own Open/Read/Close children.
-                    byte[] bytes = await ReadServedFileAsync(assetId, ct).ConfigureAwait(false);
-
-                    totalBytes += bytes.Length;
-                    if (totalBytes > m_options.MaxTotalAssetBytes)
-                    {
-                        throw new InvalidOperationException(
-                            $"Served asset closure exceeds the maximum total size of {m_options.MaxTotalAssetBytes} bytes.");
-                    }
-
-                    // §5.15: the connector verifies each digest and shall not silently mix
-                    // unverified delivered bytes into the stage.
-                    bool verified =
-                        VerifyDeliveredAsset(identifier!, bytes, digest, algorithm, m_options.RequireAssetDigests);
-                    if (cached.TryGetValue(identifier!, out var previous))
-                    {
-                        if (previous.Asset.Kind != kind ||
-                            !VerifyBytesDigest(bytes, previous.Digest, previous.Algorithm))
-                        {
-                            throw new InvalidOperationException(
-                                $"Served asset '{identifier}' has conflicting contents or layer kinds.");
-                        }
-                        previous.Asset.DigestVerified &= verified;
-                        continue;
-                    }
-
-                    string localPath = WriteAssetToCache(cacheDir, identifier!, bytes);
-                    var asset = new FetchedAsset
-                    {
-                        Identifier = identifier!,
-                        Kind = kind,
-                        LocalPath = localPath,
-                        Length = bytes.Length,
-                        DigestVerified = verified
-                    };
-                    cached.Add(identifier!, verified
-                        ? (asset, digest.Copy(), algorithm)
-                        : (asset, ByteString.From(ComputeBytesDigest(bytes, OpenUsdDigestAlgorithm.Sha256)),
-                            OpenUsdDigestAlgorithm.Sha256));
-                    result.Add(asset);
-                }
-            }
-            return result;
-#endif
+            return FetchClosureAssetsAsync(cacheDir, ct);
         }
 
         /// <summary>
-        /// §5.15: "the connector … verif[ies] each digest" and "shall not silently mix
-        /// unverified delivered bytes into the stage." Verification therefore starts
-        /// <c>false</c>: an asset delivered <b>without</b> a digest is unverifiable and is
-        /// never reported as verified — it is refused outright when
-        /// <see cref="OpenUsdConnectorOptions.RequireAssetDigests"/> is set (the default),
-        /// and otherwise surfaced with <c>DigestVerified = false</c> so it cannot be
-        /// silently composed. A digest that is present but does not match always throws.
+        /// Requires a matching digest before caching a delivered asset.
         /// </summary>
         /// <exception cref="InvalidOperationException"></exception>
-        internal static bool VerifyDeliveredAsset(
+        internal static void VerifyDeliveredAsset(
             string identifier,
             byte[] bytes,
             ByteString digest,
-            OpenUsdDigestAlgorithm algorithm,
-            bool requireDigests)
+            OpenUsdDigestAlgorithm algorithm)
         {
-            if (digest is { IsNull: false, Length: > 0 })
-            {
-                if (!VerifyBytesDigest(bytes, digest, algorithm))
-                {
-                    throw new InvalidOperationException(
-                        $"Served asset '{identifier}' failed digest verification — refusing to cache.");
-                }
-                return true;
-            }
-            if (requireDigests)
+            if (digest.IsEmpty)
             {
                 throw new InvalidOperationException(
                     $"Served asset '{identifier}' was delivered without a digest — refusing to cache.");
             }
-            return false;
-        }
-
-        // Streams a served layer's bytes through the Part 5 FileType (Open read → Read
-        // loop → Close). The File's method NodeIds are its Open/Read/Close children.
-        private async Task<byte[]> ReadServedFileAsync(NodeId fileNodeId, CancellationToken ct)
-        {
-            Dictionary<string, NodeId> methods = await ChildrenByNameAsync(fileNodeId, ct).ConfigureAwait(false);
-            if (!methods.TryGetValue("Open", out NodeId openId)
-                || !methods.TryGetValue("Read", out NodeId readId)
-                || !methods.TryGetValue("Close", out NodeId closeId))
+            if (!VerifyBytesDigest(bytes, digest, algorithm))
             {
-                throw new InvalidOperationException("Served asset File is missing Part 5 Open/Read/Close methods.");
+                throw new InvalidOperationException(
+                    $"Served asset '{identifier}' failed digest verification — refusing to cache.");
             }
-
-            // Open mode 1 = Read (OPC 10000-5 §11.3.3).
-            ArrayOf<Variant> openOut = await m_session.CallAsync(
-                fileNodeId, openId, ct, new Variant((byte)1)).ConfigureAwait(false);
-                if (openOut.Count == 0)
-                {
-                    throw new InvalidOperationException("Served asset Open returned no file handle.");
-                }
-                if (!VariantConversions.TryGetInt64(openOut[0], out long fileHandle))
-                {
-                    throw new InvalidOperationException("Served asset Open returned no file handle.");
-                }
-                var handle = unchecked((uint)fileHandle);
-
-                var buffer = new List<byte>();
-                try
-                {
-                    const int chunkSize = 8192;
-                    while (true)
-                    {
-                        ArrayOf<Variant> readOut = await m_session.CallAsync(
-                            fileNodeId, readId, ct, new Variant(handle), new Variant(chunkSize)).ConfigureAwait(false);
-                        byte[] chunk = readOut.Count > 0 &&
-                            VariantConversions.TryGetBytes(readOut[0], out ByteString bytes)
-                            ? bytes.ToArray()
-                            : Array.Empty<byte>();
-                        if (chunk.Length > 0)
-                    {
-                            if (buffer.Count + (long)chunk.Length > m_options.MaxAssetBytes)
-                            {
-                                // Fail-closed against a server that streams unbounded data
-                                // (never returning a short read) — bound memory and disk use.
-                                throw new InvalidOperationException(
-                                    $"Served asset exceeds the maximum size of {m_options.MaxAssetBytes} bytes.");
-                            }
-                            buffer.AddRange(chunk);
-                        }
-                        if (chunk.Length < chunkSize)
-                        {
-                            break;
-                        }
-                    }
-                }
-            finally
-            {
-                await m_session.CallAsync(fileNodeId, closeId, ct, new Variant(handle)).ConfigureAwait(false);
-            }
-            return buffer.ToArray();
         }
 
         /// <summary>
-        /// Streams the served root-layer bytes of a stage (the <c>Assets</c> member whose
-        /// <c>AssetKind</c> is <see cref="OpenUsdAssetKind.RootLayer"/>, else the member
-        /// whose <c>AssetIdentifier</c> matches the stage's <c>RootLayerIdentifier</c>).
+        /// Streams the root-layer bytes from the stage's selected closure.
         /// Returns <c>null</c> when the stage does not serve its content, in which case
         /// §5.2 verification cannot be performed and the stage stays unverified.
         /// </summary>
-        internal async Task<byte[]?> TryReadRootLayerBytesAsync(
+        internal Task<byte[]?> TryReadRootLayerBytesAsync(
             RepresentationInfo rep, CancellationToken ct)
         {
-#if OPENUSD_STAGED_REGISTRY
-            return await ReadClosureRootAsync(rep.StageNodeId, ct).ConfigureAwait(false);
-#else
-            if (rep.StageNodeId.IsNull)
-            {
-                return null;
-            }
-            Dictionary<string, NodeId> stageChildren;
-            try
-            {
-                stageChildren = await ChildrenByNameAsync(rep.StageNodeId, ct).ConfigureAwait(false);
-            }
-            catch (ServiceResultException)
-            {
-                return null;
-            }
-            if (!stageChildren.TryGetValue("Assets", out NodeId assetsFolder))
-            {
-                return null;
-            }
-            NodeId fallback = NodeId.Null;
-            foreach ((NodeId assetId, NodeId typeDef) in
-                await ChildrenWithTypeAsync(assetsFolder, ct).ConfigureAwait(false))
-            {
-                if (assetId.IsNull || typeDef != m_assetTypeId)
-                {
-                    continue;
-                }
-                Dictionary<string, NodeId> ap = await ChildrenByNameAsync(assetId, ct).ConfigureAwait(false);
-                var kind = (OpenUsdAssetKind)await ReadInt32Async(ap, "AssetKind", ct).ConfigureAwait(false);
-                if (kind == OpenUsdAssetKind.RootLayer)
-                {
-                    return await ReadServedFileAsync(assetId, ct).ConfigureAwait(false);
-                }
-                string? identifier = await ReadStringAsync(ap, "AssetIdentifier", ct).ConfigureAwait(false);
-                if (!string.IsNullOrEmpty(identifier) &&
-                    string.Equals(identifier, rep.RootLayerIdentifier, StringComparison.Ordinal))
-                {
-                    fallback = assetId;
-                }
-            }
-            return fallback.IsNull
-                ? null
-                : await ReadServedFileAsync(fallback, ct).ConfigureAwait(false);
-#endif
+            return ReadClosureRootAsync(rep.StageNodeId, ct);
         }
 
         private static bool VerifyBytesDigest(byte[] bytes, ByteString digest, OpenUsdDigestAlgorithm alg)

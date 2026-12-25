@@ -1653,8 +1653,8 @@ missions, command authority, cancellation, safety observation, capability/facet 
 channel leasing and the client handles shown above. It does not provide a safety-rated interface, a
 servo-level real-time channel, or a vendor robot driver. The facet calculator checks every structural
 requirement in clause 12.2, but behavioural requirements remain the server's attestation and require
-interop or acceptance testing to verify. The sample executor is a simulator, transition conditions are
-limited by the server-supplied `ConditionEvaluator`, and real-time channels are brokered as
+interop or acceptance testing to verify. The sample executor is a simulator, transition conditions use
+the mission condition profile, and real-time channels are brokered as
 leases rather than implemented as a cyclic transport in this package. The namespace
 `http://opcfoundation.org/UA/RobotIntent/` and all NodeIds remain provisional until the companion
 specification is ratified.
@@ -1952,8 +1952,7 @@ changes. An update cannot reclassify a released step as ordinary or recovery-onl
 Terminal missions publish the same `MissionResultDataType` at `Result` and `FinalResultData.Result`.
 The result counts completed steps, not attempts. A compensation outcome is recorded separately
 and does not replace the original mission failure. The client exposes the typed result in
-`MissionSnapshot.Result` when available and still reads legacy `Failure` and `Message` members from
-older servers.
+`MissionSnapshot.Result` and rejects a terminal mission without a valid structured result.
 
 Where a step has outgoing transitions and none of their conditions holds, the mission terminates `Failed` with
 `NoTransition` (`IntentFailureEnum` value 20). The same outcome is reported if the selected transition target no

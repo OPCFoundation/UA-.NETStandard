@@ -14,9 +14,7 @@ using Opc.Ua.Di.Server;
 using Opc.Ua.Di.Server.Hosting;
 using Opc.Ua.Machinery;
 using Opc.Ua.OpenUsd;
-#if OPENUSD_STAGED_REGISTRY
 using Opc.Ua.OpenUsd.Server;
-#endif
 using Opc.Ua.Pumps;
 using Opc.Ua.Server;
 using Opc.Ua.Server.Fluent;
@@ -150,10 +148,6 @@ namespace Pumps
             nodes.AddOpcUaDi(context);
             nodes.AddOpcUaMachinery(context);
             nodes.AddOpcUaPumps(context);
-#if !OPENUSD_STAGED_REGISTRY
-            nodes.AddOpcUaXRegistry(context);
-            nodes.AddOpcUaOpenUsd(context);
-#endif
             return nodes;
         }
 
@@ -221,11 +215,7 @@ namespace Pumps
 
             // Every pump is a twin in its own right, so every representation has to
             // be discoverable — a connector finds them through this registry alone.
-#if OPENUSD_STAGED_REGISTRY
             await OrganiseRepresentationsAsync(cancellationToken).ConfigureAwait(false);
-#else
-            OrganiseRepresentations();
-#endif
 
             // Plant-level aggregation: composes one full-fidelity pump prim per
             // configured pump, so the rendered scene scales with --pumps N.
@@ -493,9 +483,7 @@ namespace Pumps
     {
         private readonly IDiPostSetupRunner? m_runner;
         private readonly IOptions<PumpDeviceIntegrationOptions>? m_options;
-#if OPENUSD_STAGED_REGISTRY
         private readonly IOpenUsdHostedStageProvider? m_openUsdMounts;
-#endif
 
         /// <summary>
         /// Creates a factory without DI-hosting integration.
@@ -511,18 +499,12 @@ namespace Pumps
         /// </summary>
         public PumpNodeManagerFactory(
             IDiPostSetupRunner? runner = null,
-#if OPENUSD_STAGED_REGISTRY
             IOptions<PumpDeviceIntegrationOptions>? options = null,
             IOpenUsdHostedStageProvider? openUsdMounts = null)
-#else
-            IOptions<PumpDeviceIntegrationOptions>? options = null)
-#endif
         {
             m_runner = runner;
             m_options = options;
-#if OPENUSD_STAGED_REGISTRY
             m_openUsdMounts = openUsdMounts;
-#endif
         }
 
         /// <inheritdoc/>
@@ -542,14 +524,10 @@ namespace Pumps
             CancellationToken cancellationToken = default)
         {
 #pragma warning disable CA2000 // ownership transferred to server
-#if OPENUSD_STAGED_REGISTRY
             IAsyncNodeManager nm = new PumpNodeManager(server, configuration, m_runner, m_options)
             {
                 OpenUsdMounts = m_openUsdMounts
             };
-#else
-            IAsyncNodeManager nm = new PumpNodeManager(server, configuration, m_runner, m_options);
-#endif
 #pragma warning restore CA2000
             return new ValueTask<IAsyncNodeManager>(nm);
         }

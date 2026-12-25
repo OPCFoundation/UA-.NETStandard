@@ -65,8 +65,15 @@ prerelease node selectors using the new model rather than reusing numeric IDs.
 
 OpenUSD hosts must supply the scoped Registry mount, state store and admission
 policies before publishing a stage closure. The old flat asset bootstrap does
-not apply to this RC. The model upgrade does not grant training dispatch or
-asset publication authority.
+not apply to this RC. The connector always verifies each downloaded asset
+digest; remove any use of `RequireAssetDigests`. Terminal Robot Intent missions
+provide failure and message in `MissionResultDataType`, not as standalone
+`FinalResultData` children. Mission transitions use the model's condition
+profile instead of a `ConditionEvaluator` override. WoT Registry stores
+require schema 8 with collection-qualified identities; migrate earlier
+manifests explicitly.
+
+The model upgrade does not grant training dispatch or asset publication authority.
 
 ## General principles
 

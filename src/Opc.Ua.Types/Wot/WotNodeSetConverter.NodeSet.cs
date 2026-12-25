@@ -102,7 +102,7 @@ namespace Opc.Ua.Wot
             string? title = null,
             WotNodeSetConverterOptions? options = null)
         {
-            return FromNodeSetResult(nodeSet, title, options, generateTypeId: false, legacyOwner: null);
+            return FromNodeSetResult(nodeSet, title, options, generateTypeId: false);
         }
 
         /// <summary>
@@ -110,7 +110,6 @@ namespace Opc.Ua.Wot
         /// </summary>
         /// <remarks>
         /// Generation uses the unique direct Model entry that owns the resolved type namespace.
-        /// A legacy owner is accepted only when the NodeSet has no Models table.
         /// For a typed input, a PublicationDate fallback uses its NodeSet2 serialization. To retain an
         /// original PublicationDate spelling, supply the original NodeSet2 bytes instead.
         /// The logical ID neither qualifies a revision nor authorizes publishing.
@@ -118,15 +117,13 @@ namespace Opc.Ua.Wot
         /// <param name="nodeSet">The source NodeSet.</param>
         /// <param name="title">An optional display title.</param>
         /// <param name="options">The conversion limits and preservation settings.</param>
-        /// <param name="legacyOwner">The explicitly supplied owner for a NodeSet without a Models table.</param>
         /// <returns>The standalone Thing Model or diagnostics if its type identity cannot be established.</returns>
         public static WotConversionResult<WotDocument> FromNodeSetTypeModel(
             UANodeSet nodeSet,
             string? title = null,
-            WotNodeSetConverterOptions? options = null,
-            ModelTableEntry? legacyOwner = null)
+            WotNodeSetConverterOptions? options = null)
         {
-            return FromNodeSetResult(nodeSet, title, options, generateTypeId: true, legacyOwner);
+            return FromNodeSetResult(nodeSet, title, options, generateTypeId: true);
         }
 
         /// <summary>
@@ -135,13 +132,11 @@ namespace Opc.Ua.Wot
         /// <param name="nodeSetXml">The original NodeSet2 bytes.</param>
         /// <param name="title">An optional display title.</param>
         /// <param name="options">The conversion limits and preservation settings.</param>
-        /// <param name="legacyOwner">The explicitly supplied owner for a NodeSet without a Models table.</param>
         /// <returns>The standalone Thing Model or diagnostics if its source cannot be established.</returns>
         public static WotConversionResult<WotDocument> FromNodeSetTypeModel(
             ByteString nodeSetXml,
             string? title = null,
-            WotNodeSetConverterOptions? options = null,
-            ModelTableEntry? legacyOwner = null)
+            WotNodeSetConverterOptions? options = null)
         {
             options ??= new WotNodeSetConverterOptions();
             options.Validate();
@@ -175,7 +170,7 @@ namespace Opc.Ua.Wot
                     "The source does not contain a NodeSet2 document."));
                 return new WotConversionResult<WotDocument>(null, diagnostics);
             }
-            return FromNodeSetResult(nodeSet, title, options, generateTypeId: true, legacyOwner, bytes);
+            return FromNodeSetResult(nodeSet, title, options, generateTypeId: true, bytes);
         }
 
         /// <summary>
@@ -186,7 +181,6 @@ namespace Opc.Ua.Wot
             string? title,
             WotNodeSetConverterOptions? options,
             bool generateTypeId,
-            ModelTableEntry? legacyOwner,
             byte[]? checkedSourceXml = null)
         {
             if (nodeSet is null)
@@ -370,8 +364,7 @@ namespace Opc.Ua.Wot
             }
             if (generateTypeId)
             {
-                json = WriteStandaloneTypeMetadata(json, root!, nodeSet, nodeSetBytes,
-                    legacyOwner is null ? default : [legacyOwner], options, diagnostics);
+                json = WriteStandaloneTypeMetadata(json, root!, nodeSet, nodeSetBytes, options, diagnostics);
                 if (json.Length == 0 || IsTooLarge(json, options, diagnostics))
                 {
                     return new WotConversionResult<WotDocument>(null, diagnostics);
@@ -391,7 +384,6 @@ namespace Opc.Ua.Wot
             UANode root,
             UANodeSet nodeSet,
             byte[]? nodeSetBytes,
-            ArrayOf<ModelTableEntry> legacyOwners,
             WotNodeSetConverterOptions options,
             List<WotDiagnostic> diagnostics)
         {
@@ -406,8 +398,7 @@ namespace Opc.Ua.Wot
 
             string modelUri = identity.NamespaceUri ?? WotVocabulary.OpcUaNamespace;
             ModelTableEntry? owner = null;
-            ArrayOf<ModelTableEntry> candidates = nodeSet.Models is { } models ? new(models) : legacyOwners;
-            foreach (ModelTableEntry candidate in candidates)
+            foreach (ModelTableEntry candidate in nodeSet.Models ?? [])
             {
                 if (candidate?.ModelUri != modelUri)
                 {
@@ -430,7 +421,7 @@ namespace Opc.Ua.Wot
             string? modelVersion = null;
             if (!hasVersion || (version.ValueKind == JsonValueKind.Object && !version.TryGetProperty("model", out _)))
             {
-                modelVersion = ReadStandaloneModelVersion(owner, nodeSet.Models is null ? null : nodeSetBytes);
+                modelVersion = ReadStandaloneModelVersion(owner, nodeSetBytes);
                 if (modelVersion is null)
                 {
                     diagnostics.Add(new WotDiagnostic(WotDiagnosticSeverity.Warning, WotDiagnosticCode.ValidationError,

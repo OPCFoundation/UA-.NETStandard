@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#if XREGISTRY_CLOUD436_REGISTRATION
 using System;
 using System.IO;
 using System.Threading;
@@ -318,4 +317,3 @@ namespace Opc.Ua.XRegistry.Tests
         private const string kProxyXid = "/groups/federated/resources/federated-resource";
     }
 }
-#endif

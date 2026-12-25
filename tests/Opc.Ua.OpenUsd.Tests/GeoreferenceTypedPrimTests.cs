@@ -31,22 +31,8 @@ namespace Opc.Ua.OpenUsd.Tests
 
             List<UsdGeoreferenceApiState> portable =
                 ms.AppliedSchemas<UsdGeoreferenceApiState>("/World");
-#if OPENUSD_SCENE_RC2
             Assert.That(portable, Is.Empty);
             GeoreferenceTests.AssertVendorCoordinates(ms, "/World", Latitude, Longitude, Height);
-#else
-            Assert.That(portable, Has.Count.EqualTo(1));
-
-            UsdGeoreferenceApiState node = portable[0];
-            Assert.That(
-                node.BrowseName.Name,
-                Is.EqualTo(Opc.Ua.OpenUsd.Scene.BrowseNames.UsdGeoreferenceApiType));
-            Assert.That(node.Latitude!.Value, Is.EqualTo(Latitude));
-            Assert.That(node.Longitude!.Value, Is.EqualTo(Longitude));
-            Assert.That(node.Height!.Value, Is.EqualTo(Height));
-            Assert.That(node.EpsgCode!.Value, Is.EqualTo((uint)4326));
-            Assert.That(node.TangentPlane!.Value, Is.EqualTo("ENU"));
-#endif
         }
 
         [Test]
@@ -63,17 +49,8 @@ namespace Opc.Ua.OpenUsd.Tests
                 world.TypeDefinitionId,
                 Is.EqualTo(new NodeId(Opc.Ua.OpenUsd.Scene.ObjectTypes.UsdPrimType, ms.Namespace)));
             List<UsdApiSchemaState> all = ms.AppliedSchemas<UsdApiSchemaState>("/World");
-#if OPENUSD_SCENE_RC2
             Assert.That(all, Is.Empty, "A vendor type token does not declare an applied schema.");
             Assert.That(ms.AppliedSchemas<UsdGeoreferenceApiState>("/World"), Is.Empty);
-#else
-            // Stock dual-authoring does not also invent a vendor AddIn for a type token.
-            Assert.That(all, Has.Count.EqualTo(1));
-            Assert.That(all.Any(s => s.SchemaName!.Value == "CesiumGeoreferencePrim"), Is.False);
-            Assert.That(
-                all[0].SchemaName!.Value,
-                Is.EqualTo(Opc.Ua.OpenUsd.Scene.BrowseNames.UsdGeoreferenceApiType));
-#endif
         }
 
         [Test]
@@ -90,15 +67,8 @@ namespace Opc.Ua.OpenUsd.Tests
 
             List<UsdGlobeAnchorApiState> portable =
                 ms.AppliedSchemas<UsdGlobeAnchorApiState>("/Anchor");
-#if OPENUSD_SCENE_RC2
             Assert.That(portable, Is.Empty);
             GeoreferenceTests.AssertVendorCoordinates(ms, "/Anchor", Latitude, Longitude, Height);
-#else
-            Assert.That(portable, Has.Count.EqualTo(1));
-            Assert.That(portable[0].Latitude!.Value, Is.EqualTo(Latitude));
-            Assert.That(portable[0].Longitude!.Value, Is.EqualTo(Longitude));
-            Assert.That(portable[0].Height!.Value, Is.EqualTo(Height));
-#endif
         }
 
         [Test]

@@ -58,62 +58,9 @@ namespace Generators
         {
             try
             {
-#if OPENUSD_STAGED_REGISTRY
                 (m_openUsdRoot, m_powerhouseStage) = await OpenUsdHostedStageBootstrap.PublishAsync(
                     OpenUsdMounts, "generators", PowerhouseRootLayerIdentifier, LoadServedAssets(),
                     [(PowerhouseRootLayerIdentifier, ["generator.usda"])], cancellationToken).ConfigureAwait(false);
-#else
-                ushort ns = (ushort)Context.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
-
-                OpenUsdRootState root = SystemContext.CreateInstanceOfOpenUsdRootType(
-                    null!,
-                    new QualifiedName("OpenUSD", ns));
-                root.NodeId = new NodeId("OpenUSD", ns);
-
-                FolderState stages = root.Stages
-                    ?? root.CreateOrReplaceStages(SystemContext, null!);
-                _ = root.Representations
-                    ?? root.CreateOrReplaceRepresentations(SystemContext, null!);
-
-                m_powerhouseStage = SystemContext.CreateInstanceOfOpenUsdStageType(
-                    stages,
-                    new QualifiedName("PowerhouseStage", ns));
-                m_powerhouseStage.ReferenceTypeId = ReferenceTypeIds.Organizes;
-                stages.AddChild(m_powerhouseStage);
-                m_powerhouseStage.CreateOrReplaceRootLayerIdentifier(SystemContext, null!)
-                    .Value = PowerhouseRootLayerIdentifier;
-
-                // The digest covers the resolved root-layer content, never the
-                // identifier string, so a connector can detect tampering with the
-                // bytes it actually composes.
-                List<ServedAsset> servedAssets = LoadServedAssets();
-                byte[] rootLayerBytes = servedAssets
-                    .Find(a => a.Kind == OpenUsdAssetKindEnum.RootLayer)!.Bytes;
-                byte[] digest;
-#pragma warning disable CA1850 // Prefer static HashData (net48/netstandard2.0 compatibility)
-                using (var sha = System.Security.Cryptography.SHA256.Create())
-                {
-                    digest = sha.ComputeHash(rootLayerBytes);
-                }
-#pragma warning restore CA1850
-                m_powerhouseStage.AddRootLayerDigest(SystemContext)
-                    .AddRootLayerDigestAlgorithm(SystemContext);
-                m_powerhouseStage.RootLayerDigest!.Value = (ByteString)digest;
-                m_powerhouseStage.RootLayerDigestAlgorithm!.Value = OpenUsdDigestAlgorithmEnum.Sha256;
-
-                // The facility is a component of the Server Object so any conformant
-                // connector can browse Server -> OpenUSD -> Representations. The
-                // matching forward reference is added through externalReferences.
-                root.AddReference(ReferenceTypeIds.HasComponent, true, Opc.Ua.ObjectIds.Server);
-
-                UsdAssetDelivery.AttachStageAssets(SystemContext, m_powerhouseStage, ns, servedAssets, "generators");
-
-                SystemContext.AssignInstanceChildNodeIds(root);
-                await AddressSpace.AddNodeAsync(root, cancellationToken)
-                    .ConfigureAwait(false);
-
-                m_openUsdRoot = root;
-#endif
             }
             catch (Exception ex)
             {
@@ -160,44 +107,10 @@ namespace Generators
             return ms.ToArray();
         }
 
-#if OPENUSD_STAGED_REGISTRY
         /// <summary>
         /// Gets the sample's explicitly configured native Registry mount provider.
         /// </summary>
         internal IOpenUsdHostedStageProvider? OpenUsdMounts { get; init; }
-#else
-        /// <inheritdoc/>
-        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
-        {
-            // The base definition loads the predefined nodes and runs ConfigureAsync,
-            // which materialises the OpenUSD facility; the link step follows it.
-            base.DefineAddressSpace(definition);
-            definition.Configure(LinkOpenUsdRootToServerAsync);
-        }
-
-        /// <summary>
-        /// Adds the Server to OpenUSD forward reference through the address
-        /// space editor, so the facility is browsable from the
-        /// Server Object even though that node belongs to the core node manager.
-        /// </summary>
-        /// <param name="activation">The activation.</param>
-        /// <param name="cancellationToken">The cancellation token.</param>
-        private async ValueTask LinkOpenUsdRootToServerAsync(
-            AddressSpaceActivationContext activation,
-            CancellationToken cancellationToken)
-        {
-            if (m_openUsdRoot == null)
-            {
-                return;
-            }
-            await AddressSpace.AddReferenceAsync(
-                Opc.Ua.ObjectIds.Server,
-                ReferenceTypeIds.HasComponent,
-                false,
-                m_openUsdRoot.NodeId,
-                cancellationToken).ConfigureAwait(false);
-        }
-#endif
 
         /// <summary>
         /// Attaches one set's representation, its signal Variables and its live
@@ -423,15 +336,11 @@ namespace Generators
             {
                 foreach (GeneratorTwin twin in m_twins.Values)
                 {
-#if OPENUSD_STAGED_REGISTRY
                     if (twin.Representation is { } representation)
                     {
                         await AddressSpace.AddReferenceAsync(representation.NodeId, ReferenceTypeIds.Organizes, true,
                             registry.NodeId, cancellationToken).ConfigureAwait(false);
                     }
-#else
-                    twin.Representation?.RegisterInDiscovery(registry);
-#endif
                 }
             }
 
@@ -504,12 +413,8 @@ namespace Generators
 
             if (m_openUsdRoot?.Representations is FolderState registry)
             {
-#if OPENUSD_STAGED_REGISTRY
                 await AddressSpace.AddReferenceAsync(plant.NodeId, ReferenceTypeIds.Organizes, true, registry.NodeId,
                     cancellationToken).ConfigureAwait(false);
-#else
-                plant.RegisterInDiscovery(registry);
-#endif
             }
         }
 

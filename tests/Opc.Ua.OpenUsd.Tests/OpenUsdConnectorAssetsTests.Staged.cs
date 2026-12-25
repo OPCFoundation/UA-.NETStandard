@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
-#if OPENUSD_SCENE_RC2
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -160,17 +159,15 @@ namespace Opc.Ua.OpenUsd.Client.Tests
         }
 
         /// <summary>
-        /// Digest verification is mandatory for a hosted closure even when legacy transfer makes it optional.
+        /// Digest verification is mandatory for a hosted closure.
         /// </summary>
-        [TestCase(true)]
-        [TestCase(false)]
-        public async Task HostedClosureRejectsAMissingDigestRegardlessOfLegacyOptionAsync(bool requireDigests)
+        [Test]
+        public async Task HostedClosureRejectsAMissingDigestAsync()
         {
             ServedAsset asset = Layer("robot.usda");
             await using var host = await PublishOneAsync(asset);
             (await host.FindAssetAsync(0, asset)).Digest!.Value = default;
-            await using var connector = new OpenUsdConnector(host.Session, new MockUsdSink(),
-                new OpenUsdConnectorOptions { RequireAssetDigests = requireDigests });
+            await using var connector = new OpenUsdConnector(host.Session, new MockUsdSink());
             await AssertConfigurationRefusalAsync(connector, "Digest");
         }
 
@@ -322,4 +319,3 @@ namespace Opc.Ua.OpenUsd.Client.Tests
         }
     }
 }
-#endif

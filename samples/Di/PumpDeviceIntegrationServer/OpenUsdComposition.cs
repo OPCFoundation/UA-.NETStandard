@@ -105,14 +105,7 @@ namespace Pumps
                 // the registration to CreateAddressSpaceAsync.
                 builder.Add(plantRep, plant.NodeId);
 
-#if OPENUSD_STAGED_REGISTRY
                 m_stagedPlantRepresentation = plantRep;
-#else
-                if (m_openUsdRoot?.Representations is FolderState registry)
-                {
-                    plantRep.RegisterInDiscovery(registry);
-                }
-#endif
 
                 m_logger.MaterialisedPlantAggregation(m_twins.Count);
             }

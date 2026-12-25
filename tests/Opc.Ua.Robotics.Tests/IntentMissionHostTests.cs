@@ -617,6 +617,10 @@ namespace Opc.Ua.Robotics.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(part10Result!.IsEqual(result), Is.True);
+                Assert.That(node.FinalResultData!.FindChild(
+                    m_context, new QualifiedName("Failure", node.BrowseName.NamespaceIndex)), Is.Null);
+                Assert.That(node.FinalResultData.FindChild(
+                    m_context, new QualifiedName("Message", node.BrowseName.NamespaceIndex)), Is.Null);
                 Assert.That(result.MissionId, Is.EqualTo(admission.MissionId));
                 Assert.That(result.State, Is.EqualTo(ExecutionStateEnum.Failed));
                 Assert.That(result.Failure, Is.EqualTo(IntentFailureEnum.SafetyLimitExceeded));
@@ -1335,46 +1339,14 @@ namespace Opc.Ua.Robotics.Tests
             Assert.Fail("Intent did not reach terminal state within 2 seconds");
         }
 
-        private IntentFailureEnum ReadFailureEnum(MissionObjectState node)
+        private static IntentFailureEnum ReadFailureEnum(MissionObjectState node)
         {
-            BaseObjectState? finalResult = node.FinalResultData;
-            if (finalResult == null)
-            {
-                return IntentFailureEnum.None;
-            }
-            if (finalResult.FindChild(
-                m_context,
-                new QualifiedName("Failure", node.BrowseName.NamespaceIndex))
-                is BaseDataVariableState failureVar)
-            {
-                Variant v = failureVar.WrappedValue;
-                if (v.TryGetValue(out int intVal))
-                {
-                    return EnumHelper.Int32ToEnum<IntentFailureEnum>(intVal);
-                }
-            }
-            return IntentFailureEnum.None;
+            return node.Result!.Value!.Failure;
         }
 
-        private string ReadFailureMessage(MissionObjectState node)
+        private static string ReadFailureMessage(MissionObjectState node)
         {
-            BaseObjectState? finalResult = node.FinalResultData;
-            if (finalResult == null)
-            {
-                return string.Empty;
-            }
-            if (finalResult.FindChild(
-                m_context,
-                new QualifiedName("Message", node.BrowseName.NamespaceIndex))
-                is BaseDataVariableState messageVar)
-            {
-                Variant v = messageVar.WrappedValue;
-                if (v.TryGetValue(out LocalizedText text))
-                {
-                    return text.Text ?? string.Empty;
-                }
-            }
-            return string.Empty;
+            return node.Result!.Value!.Message.Text ?? string.Empty;
         }
 
         private async Task WaitForCompletion(NodeId operationNodeId)

@@ -9,9 +9,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RestrictForLegacyTfm>true</RestrictForLegacyTfm>
   </PropertyGroup>
-  <PropertyGroup>
-    <DefineConstants>$(DefineConstants);WOT_STAGED_CONNECTIVITY</DefineConstants>
-  </PropertyGroup>
   <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('OSX')) AND ('$(TF_BUILD)' == 'true' OR '$(GITHUB_ACTIONS)' == 'true')">
     <IlcFoldIdenticalMethodBodies>true</IlcFoldIdenticalMethodBodies>
     <OptimizationPreference>Size</OptimizationPreference>

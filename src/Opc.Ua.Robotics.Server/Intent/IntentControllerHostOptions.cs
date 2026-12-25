@@ -189,15 +189,6 @@ namespace Opc.Ua.RobotIntent.Server
         public IList<DeclaredChannel> Channels { get; } = [];
 
         /// <summary>
-        /// Overrides the evaluation of nonempty transition conditions.
-        /// </summary>
-        /// <remarks>
-        /// The host evaluates the mission condition profile over its fixed completion record when
-        /// no override is supplied. Empty filters are unconditional even with an override.
-        /// </remarks>
-        public Func<ContentFilter, bool>? ConditionEvaluator { get; set; }
-
-        /// <summary>
         /// One entry per intent type this host accepts.
         /// </summary>
         /// <remarks>
@@ -207,22 +198,6 @@ namespace Opc.Ua.RobotIntent.Server
         /// which is how a capability list silently stops matching anything.
         /// </remarks>
         public IList<DeclaredCapability> Capabilities { get; } = [];
-
-        /// <summary>
-        /// Evaluates the override without a completion record; without an override only empty conditions hold.
-        /// </summary>
-        public bool EvaluateCondition(ContentFilter? condition)
-        {
-            // A filter with no elements is unconditional. Testing only for a NULL
-            // filter is not enough: an encoded ContentFilter arrives with an empty
-            // element array, and treating that as unevaluatable makes every
-            // unconditional transition silently untaken.
-            if (condition == null || condition.Elements.IsNull || condition.Elements.IsEmpty)
-            {
-                return true;
-            }
-            return ConditionEvaluator?.Invoke(condition) ?? false;
-        }
 
         /// <summary>
         /// Declares support for an intent type.

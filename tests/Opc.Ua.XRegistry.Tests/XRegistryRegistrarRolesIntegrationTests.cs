@@ -685,12 +685,6 @@ namespace Opc.Ua.XRegistry.Tests
                         Assert.That(resourceEvent.MetaEpoch, Is.EqualTo(initialMeta.Epoch));
                         Assert.That(resourceEvent.Time, Is.EqualTo(versionEvent.Time));
                         Assert.That(resourceEvent.Time, Is.GreaterThan(DateTime.MinValue));
-#if !XREGISTRY_CLOUD436_REGISTRATION
-                        Assert.That(resourceEvent.EventType, Is.EqualTo(new NodeId(63018u, native.NamespaceIndex)));
-                        Assert.That(versionEvent.EventType, Is.EqualTo(new NodeId(63023u, native.NamespaceIndex)));
-                        Assert.That(resourceEvent.Changed, Is.EqualTo(s_documentChanged));
-                        Assert.That(versionEvent.Changed, Is.EqualTo(s_documentChanged));
-#endif
                         Assert.That(updates.ResourceUpdates.ToList().Select(evt => evt.Epoch),
                             Is.EqualTo([first.Epoch, second.Epoch]));
                         Assert.That(updates.VersionUpdates.ToList().Select(evt => evt.Epoch),
@@ -907,10 +901,6 @@ namespace Opc.Ua.XRegistry.Tests
                             Assert.That(evt.EventType,
                                 Is.EqualTo(native.LocalNodeId(XRegistryObjectTypeIds.ResourceUpdatedEventType)));
                             Assert.That(evt.Time, Is.GreaterThan(DateTime.MinValue));
-#if !XREGISTRY_CLOUD436_REGISTRATION
-                            Assert.That(evt.EventType, Is.EqualTo(new NodeId(63018u, native.NamespaceIndex)));
-                            Assert.That(evt.Changed, Is.EqualTo(s_defaultSwitchChanged));
-#endif
                         }
                     });
                 }
@@ -1151,11 +1141,9 @@ namespace Opc.Ua.XRegistry.Tests
                     [])
             ];
 
-#if XREGISTRY_CLOUD436_REGISTRATION
             ArrayOf<DataValue> registryEpoch = await native.ReadPropertiesAsync(
                 native.Client.RegistryNodeId, [native.Name("Epoch")], ct).ConfigureAwait(false);
             Assert.That(DecodeUInt32(registryEpoch[0]), Is.GreaterThan(0u));
-#endif
             foreach (MethodContract contract in contracts.ToList())
             {
                 NodeId methodId = native.LocalNodeId(contract.MethodId);
@@ -1172,11 +1160,7 @@ namespace Opc.Ua.XRegistry.Tests
 
         private static uint ModelId(uint stock, uint cloud)
         {
-#if XREGISTRY_CLOUD436_REGISTRATION
             return cloud;
-#else
-            return stock;
-#endif
         }
 
         private static async Task AssertArgumentsAsync(
@@ -1236,7 +1220,6 @@ namespace Opc.Ua.XRegistry.Tests
             NodeId groupId,
             CancellationToken ct)
         {
-#if XREGISTRY_CLOUD436_REGISTRATION
             ArrayOf<ReferenceDescription> groupCollections = await native.BrowseAsync(
                 native.Client.RegistryNodeId, UaReferenceTypeIds.Organizes, NodeClass.Object, ct).ConfigureAwait(false);
             ReferenceDescription groups = FindReference(groupCollections, native.Name("groups"));
@@ -1257,11 +1240,6 @@ namespace Opc.Ua.XRegistry.Tests
             Assert.That(DecodeString(name[0]), Is.EqualTo("resources"));
             return await native.BrowseAsync(
                 folderId, UaReferenceTypeIds.Organizes, NodeClass.Object, ct).ConfigureAwait(false);
-#else
-            return await native
-                .BrowseAsync(groupId, UaReferenceTypeIds.Organizes, NodeClass.Object, ct)
-                .ConfigureAwait(false);
-#endif
         }
 
         private static async Task<ResourceRoles> BrowseRolesAsync(
@@ -1338,24 +1316,17 @@ namespace Opc.Ua.XRegistry.Tests
             uint numericTypeId)
         {
             NodeId typeId = native.LocalNodeId(generatedTypeId);
-#if XREGISTRY_CLOUD436_REGISTRATION
             NodeId expected = generatedTypeId == XRegistryObjectTypeIds.ResourceType
                 ? new NodeId(RegistrationTestOwner.ResourceType, native.NamespaceIndex)
                 : generatedTypeId == XRegistryObjectTypeIds.ResourceVersionsType
                     ? new NodeId(RegistrationTestOwner.VersionsType, native.NamespaceIndex)
                     : typeId;
-#endif
             Assert.Multiple(() =>
             {
                 Assert.That(reference.IsForward, Is.True);
                 Assert.That(reference.NodeClass, Is.EqualTo(NodeClass.Object));
                 Assert.That(reference.BrowseName.NamespaceIndex, Is.EqualTo(native.NamespaceIndex));
-#if XREGISTRY_CLOUD436_REGISTRATION
                 Assert.That(native.LocalNodeId(reference.TypeDefinition), Is.EqualTo(expected));
-#else
-                Assert.That(typeId, Is.EqualTo(new NodeId(numericTypeId, native.NamespaceIndex)));
-                Assert.That(native.LocalNodeId(reference.TypeDefinition), Is.EqualTo(typeId));
-#endif
             });
         }
 
@@ -1377,7 +1348,6 @@ namespace Opc.Ua.XRegistry.Tests
             NodeId resourceId,
             CancellationToken ct)
         {
-#if XREGISTRY_CLOUD436_REGISTRATION
             ArrayOf<DataValue> values = await native.ReadPropertiesAsync(resourceId,
                 [native.Name("Xid"), native.Name("Epoch"), native.Name("CreatedAt"), native.Name("ModifiedAt"),
                     new QualifiedName("Size")], ct).ConfigureAwait(false);
@@ -1407,30 +1377,6 @@ namespace Opc.Ua.XRegistry.Tests
             NodeId labelsId = await ReadLabelsIdAsync(native, resourceId, "Labels", ct).ConfigureAwait(false);
             var snapshot = new ResourceSnapshot(name, version, xid, DecodeUInt32(values[1]),
                 DecodeDateTime(values[2]), DecodeDateTime(values[3]), DecodeUInt64(values[4]), labelsId);
-#else
-            ArrayOf<DataValue> values = await native.ReadPropertiesAsync(
-                resourceId,
-                [
-                    native.Name("ResourceId"),
-                    native.Name("VersionId"),
-                    native.Name("Xid"),
-                    native.Name("Epoch"),
-                    native.Name("CreatedAt"),
-                    native.Name("ModifiedAt"),
-                    new QualifiedName("Size")
-                ],
-                ct).ConfigureAwait(false);
-            NodeId labelsId = await ReadLabelsIdAsync(native, resourceId, "Labels", ct).ConfigureAwait(false);
-            var snapshot = new ResourceSnapshot(
-                DecodeString(values[0]),
-                DecodeString(values[1]),
-                DecodeString(values[2]),
-                DecodeUInt32(values[3]),
-                DecodeDateTime(values[4]),
-                DecodeDateTime(values[5]),
-                DecodeUInt64(values[6]),
-                labelsId);
-#endif
             Assert.Multiple(() =>
             {
                 Assert.That(snapshot.Epoch, Is.GreaterThan(0u));
@@ -1504,12 +1450,8 @@ namespace Opc.Ua.XRegistry.Tests
         {
             Assert.Multiple(() =>
             {
-#if XREGISTRY_CLOUD436_REGISTRATION
                 Assert.That(snapshot.ResourceId,
                     Is.EqualTo(xid.IndexOf("/versions/", StringComparison.Ordinal) >= 0 ? versionId : "pump"));
-#else
-                Assert.That(snapshot.ResourceId, Is.EqualTo("pump"));
-#endif
                 Assert.That(snapshot.VersionId, Is.EqualTo(versionId));
                 Assert.That(snapshot.Xid, Is.EqualTo(xid));
             });
@@ -1661,12 +1603,10 @@ namespace Opc.Ua.XRegistry.Tests
                     native.Session.NamespaceUris, decoders);
                 EventFilter versionFilter = VersionUpdatedEventTypeRecord.EventFilters.Build(
                     native.Session.NamespaceUris, decoders);
-#if XREGISTRY_CLOUD436_REGISTRATION
                 Cloud436EventAssertions.HasNoChangedField(
                     resourceFilter.SelectClauses.ToList().Select(clause => clause.BrowsePath.Span.ToArray()));
                 Cloud436EventAssertions.HasNoChangedField(
                     versionFilter.SelectClauses.ToList().Select(clause => clause.BrowsePath.Span.ToArray()));
-#endif
                 CreateMonitoredItemsResponse created = await native.Session.CreateMonitoredItemsAsync(
                     null,
                     m_subscriptionId,
@@ -2218,14 +2158,5 @@ namespace Opc.Ua.XRegistry.Tests
         private const string kEventSourceUrl = "https://registry.example.test";
         private const int kOperationTimeout = 10000;
 
-#if !XREGISTRY_CLOUD436_REGISTRATION
-        private static readonly string[] s_documentChanged = ["epoch", "modifiedat", "resource"];
-
-        private static readonly string[] s_defaultSwitchChanged =
-        [
-            "createdat", "epoch", "format", "labels", "meta.defaultversionid", "meta.epoch",
-            "meta.modifiedat", "modifiedat", "resource", "versionid", "versions", "versionscount"
-        ];
-#endif
     }
 }

@@ -20,7 +20,7 @@ using UaObjectTypeIds = Opc.Ua.ObjectTypeIds;
 namespace Opc.Ua.OpenUsd.ModelHandoff
 {
     /// <summary>
-    /// Exercises the exact staged inputs through the SDK's generated model, not a running server.
+    /// Compares the SDK's generated model to the pinned source declarations.
     /// </summary>
     [TestFixture]
     public sealed class GeneratedOpenUsdContractTests
@@ -59,11 +59,11 @@ namespace Opc.Ua.OpenUsd.ModelHandoff
         }
 
         /// <summary>
-        /// Checks both Cloud editions resolve each direct imported Binding root without changing the normative pin.
+        /// Checks that the SDK's xRegistry model resolves each imported Binding root.
         /// </summary>
         [Test]
         [Category("CTT-OU-Namespace-02")]
-        public void BindingCloudDependencyResolvesInBothLockedEditions()
+        public void BindingCloudDependencyResolvesInTheCurrentModel()
         {
             XElement binding = ReadModel("Opc.Ua.OpenUsd", "NodeSet2.xml");
             XElement required = binding.Descendants(s_nodes + "RequiredModel")
@@ -79,22 +79,14 @@ namespace Opc.Ua.OpenUsd.ModelHandoff
                     r.Value.StartsWith("ns=1;", StringComparison.Ordinal))
                 .Select(r => r.Value).Distinct(), Is.EquivalentTo(ids));
 
-            (string Path, int Count)[] editions =
-            [
-                (Input("metaverse", "extras", "openusd-binding", "dependencies", "Opc.Ua.XRegistry.NodeSet2.xml"),
-                    384),
-                (Input("target", "cloud", "model", "Opc.Ua.XRegistry.NodeSet2.xml"), 436)
-            ];
-            foreach ((string path, int count) in editions)
-            {
-                XElement cloud = XElement.Load(path);
-                Assert.That(cloud.Element(s_nodes + "NamespaceUris")!.Elements().First().Value,
-                    Is.EqualTo(k_cloudUri));
-                Assert.That(cloud.Elements().Count(n => n.Attribute("NodeId") != null), Is.EqualTo(count));
-                Assert.That(ids.Select(id => Attr(cloud.Elements(s_nodes + "UAObjectType")
-                    .Single(n => Attr(n, "NodeId") == id), "BrowseName")),
-                    Is.EqualTo(names.Select(n => "1:" + n)));
-            }
+            XElement cloud = XElement.Load(Path.Combine(
+                TestContext.CurrentContext.TestDirectory, "Opc.Ua.XRegistry.NodeSet2.xml"));
+            Assert.That(cloud.Element(s_nodes + "NamespaceUris")!.Elements().First().Value,
+                Is.EqualTo(k_cloudUri));
+            Assert.That(cloud.Elements().Count(n => n.Attribute("NodeId") != null), Is.EqualTo(436));
+            Assert.That(ids.Select(id => Attr(cloud.Elements(s_nodes + "UAObjectType")
+                .Single(n => Attr(n, "NodeId") == id), "BrowseName")),
+                Is.EqualTo(names.Select(n => "1:" + n)));
         }
 
         /// <summary>

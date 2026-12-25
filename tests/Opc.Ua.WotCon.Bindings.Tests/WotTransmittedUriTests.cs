@@ -247,10 +247,10 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         /// resolved against the Thing base.
         /// </summary>
         [TestCase(
-            "opc.tcp://server.example:4840/UA/Plant/Line?tenant=west&id=nsu=urn%3Atest%3Aidentity;s=Pump%2FWest",
+            "opc.tcp://server.example:4840/UA/Plant/Line?id=nsu=urn%3Atest%3Aidentity;s=Pump%2FWest",
             null)]
         [TestCase(
-            "?tenant=west&id=nsu=urn%3Atest%3Aidentity;s=Pump%2FWest",
+            "?id=nsu=urn%3Atest%3Aidentity;s=Pump%2FWest",
             "opc.tcp://server.example:4840/UA/Plant/Line")]
         public void OpcUaTargetKeepsCompleteResourcePathForFullAndBaseRelativeHref(
             string href, string? baseUri)
@@ -272,7 +272,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 Assert.That(
                     compiled.Endpoint.BaseUri,
                     Is.EqualTo(
-                        "opc.tcp://server.example:4840/UA/Plant/Line?tenant=west"));
+                        "opc.tcp://server.example:4840/UA/Plant/Line"));
                 Assert.That(compiled.Endpoint.Scheme, Is.EqualTo("opc.tcp"));
                 Assert.That(compiled.Endpoint.Host, Is.EqualTo("server.example"));
             });

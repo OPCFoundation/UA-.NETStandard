@@ -65,7 +65,6 @@ namespace Opc.Ua.WotCon.Server
         /// <param name="registryNode">The registry node.</param>
         public ValueTask AttachAsync(BaseObjectState registryNode, CancellationToken ct)
         {
-            WotRegistryXids.EnsureProjectionCompatible(m_registry.Current);
             WireTypedRegistryMethods(registryNode);
             return m_engine.AttachAsync(registryNode, ct);
         }
@@ -978,7 +977,6 @@ namespace Opc.Ua.WotCon.Server
             public XRegistryProjectionGeneration CaptureProjectionGeneration(
                 WotRegistrySnapshot snapshot)
             {
-                WotRegistryXids.EnsureProjectionCompatible(snapshot);
                 return new XRegistryProjectionGeneration(
                     new SnapshotAdapter(snapshot, SupportsVersions),
                     CreateEventSnapshot(snapshot));

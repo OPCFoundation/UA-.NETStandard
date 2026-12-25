@@ -432,7 +432,6 @@ namespace Opc.Ua.XRegistry.Tests
         {
             NodeState? changedNode = null;
             Func<NodeState, CancellationToken, ValueTask<NodeState>>? beforeAdd = null;
-#if XREGISTRY_CLOUD436_REGISTRATION
             if (duringCreation)
             {
                 beforeAdd = (node, _) =>
@@ -445,19 +444,14 @@ namespace Opc.Ua.XRegistry.Tests
                     return new ValueTask<NodeState>(node);
                 };
             }
-#endif
             using XRegistryRegistrationNodeManager manager = await CreateRegistrationAsync(
                 new InMemoryResourceStore(), beforeAdd: beforeAdd).ConfigureAwait(false);
             ResourceState resource = await CreateCommittedResourceAsync(manager).ConfigureAwait(false);
             GroupState group = GroupOf(resource);
-#if XREGISTRY_CLOUD436_REGISTRATION
             if (!duringCreation)
             {
                 InjectNotificationFailure(resource.OpenCount!);
             }
-#else
-            InjectNotificationFailure(duringCreation ? group : resource.OpenCount!);
-#endif
 
             if (duringCreation)
             {
@@ -916,7 +910,6 @@ namespace Opc.Ua.XRegistry.Tests
             var versions = (ResourceVersionsState)version.Parent!;
             Assert.That(versions.Parent, Is.TypeOf<ResourceState>());
             var logical = (ResourceState)versions.Parent!;
-#if XREGISTRY_CLOUD436_REGISTRATION
             Assert.That(logical.Parent, Is.TypeOf<ResourceCollectionState>());
             var collection = (ResourceCollectionState)logical.Parent!;
             Assert.That(collection.CollectionName!.Value, Is.EqualTo("resources"));
@@ -924,10 +917,6 @@ namespace Opc.Ua.XRegistry.Tests
             Assert.That(collection.ReferenceTypeId, Is.EqualTo(ReferenceTypeIds.Organizes));
             Assert.That(collection.Parent, Is.TypeOf<GroupState>());
             return (GroupState)collection.Parent!;
-#else
-            Assert.That(logical.Parent, Is.TypeOf<GroupState>());
-            return (GroupState)logical.Parent!;
-#endif
         }
 
         private static RegistryState RegistryOf(XRegistryRegistrationNodeManager manager)
@@ -942,12 +931,10 @@ namespace Opc.Ua.XRegistry.Tests
         {
             var children = new List<BaseInstanceState>();
             RegistryOf(manager).GetChildren(manager.SystemContext, children);
-#if XREGISTRY_CLOUD436_REGISTRATION
             var groups = (GroupCollectionState)children.Find(static child => child is GroupCollectionState)!;
             Assert.That(groups, Is.Not.Null);
             children.Clear();
             groups.GetChildren(manager.SystemContext, children);
-#endif
             return children;
         }
 

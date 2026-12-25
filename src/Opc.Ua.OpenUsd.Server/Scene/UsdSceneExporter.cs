@@ -359,21 +359,11 @@ namespace Opc.Ua.OpenUsd.Server.Scene
                 // The portable georeference AddIns are additive provenance dual-authored by
                 // the materializer; they carry no opinion the vendor schema does not, so they
                 // are not re-emitted (Annex B.4).
-#if !OPENUSD_SCENE_RC2
-                if (schemaNode is UsdGeoreferenceApiState or UsdGlobeAnchorApiState)
-                {
-                    continue;
-                }
-#endif
                 string schemaName = ReadString(schemaNode.SchemaName)
                     ?? schemaNode.BrowseName.Name
                     ?? string.Empty;
                 var schema = new UsdApiSchema(schemaName);
-#if OPENUSD_SCENE_RC2
                 if (schemaNode is UsdCollectionApiState collection)
-#else
-                if (schemaNode is UsdCollectionAPIState collection)
-#endif
                 {
                     schema.ExpansionRule = ReadString(collection.ExpansionRule) ?? string.Empty;
                 }

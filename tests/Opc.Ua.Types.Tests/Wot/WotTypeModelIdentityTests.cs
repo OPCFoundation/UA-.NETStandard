@@ -62,35 +62,29 @@ namespace Opc.Ua.Types.Tests.Wot
         }
 
         /// <summary>
-        /// Rejects dependency-only ownership and an ambiguous direct owner even with a legacy override.
+        /// Rejects dependency-only ownership and an ambiguous direct owner.
         /// </summary>
         [TestCase(false)]
         [TestCase(true)]
         public void MissingOrDuplicateDirectOwnersPreventTypeModelGeneration(bool duplicate)
         {
             UANodeSet source = CreateNodeSet("ns=2;i=1001");
-            var fallback = new ModelTableEntry { ModelUri = Pump };
-            source.Models = duplicate ? [.. source.Models!, fallback] : [source.Models![0]];
+            source.Models = duplicate ? [.. source.Models!, new ModelTableEntry { ModelUri = Pump }]
+                : [source.Models![0]];
 
-            AssertNoModel(WotNodeSetConverter.FromNodeSetTypeModel(source, legacyOwner: fallback),
+            AssertNoModel(WotNodeSetConverter.FromNodeSetTypeModel(source),
                 duplicate ? "More than one direct owning Model" : "No direct owning Model");
         }
 
         /// <summary>
-        /// Uses explicitly supplied legacy ownership, never the first namespace or a modeled revision label.
+        /// Requires a direct Model entry to derive identity from the source.
         /// </summary>
         [Test]
-        public void LegacyNodeSetRequiresAnExplicitMatchingOwner()
+        public void NodeSetWithoutModelsCannotGenerateATypeModel()
         {
             UANodeSet source = CreateNodeSet("ns=2;i=1001");
             source.Models = null;
             AssertNoModel(WotNodeSetConverter.FromNodeSetTypeModel(source), "No direct owning Model");
-            AssertNoModel(WotNodeSetConverter.FromNodeSetTypeModel(source,
-                legacyOwner: new ModelTableEntry { ModelUri = Other, Version = Pump }), "No direct owning Model");
-
-            using WotDocument document = Convert(source, new ModelTableEntry { ModelUri = Pump });
-            Assert.That(document.Id, Is.EqualTo("urn:opcua:wot:model:urn%3Aexample%3Apump:i=1001"));
-            Assert.That(source.Models, Is.Null);
         }
 
         /// <summary>
@@ -246,10 +240,10 @@ namespace Opc.Ua.Types.Tests.Wot
                 "resolved portable NodeId");
         }
 
-        private static WotDocument Convert(UANodeSet source, ModelTableEntry? legacyOwner = null)
+        private static WotDocument Convert(UANodeSet source)
         {
             WotConversionResult<WotDocument> result =
-                WotNodeSetConverter.FromNodeSetTypeModel(source, legacyOwner: legacyOwner);
+                WotNodeSetConverter.FromNodeSetTypeModel(source);
             Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
             return result.Value!;
         }

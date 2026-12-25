@@ -5,7 +5,6 @@
 param(
     [Parameter(Mandatory)][string]$Destination,
     [Parameter(Mandatory)][string]$Metaverse,
-    [Parameter(Mandatory)][string]$CloudHandoff,
     [ValidateSet('net48', 'net10.0', 'net11.0')][string[]]$Framework = @('net10.0'),
     [switch]$DisableNuGetAudit
 )
@@ -25,9 +24,6 @@ if (Test-Path -LiteralPath $destinationPath) {
 
 $lock = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'provenance.json') -Raw | ConvertFrom-Json -AsHashtable
 $inputs = Join-Path $destinationPath 'inputs'
-$cloudRoot = (Resolve-Path -LiteralPath $CloudHandoff).Path
-$cloudTargets = (Resolve-Path -LiteralPath (Join-Path $cloudRoot 'evidence\C01b.ModelOverride.targets')).Path
-$aiTargets = Join-Path $PSScriptRoot 'Ai.ModelOverride.targets'
 
 function Assert-Hash([string]$Path, [string]$Expected) {
     $actual = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
@@ -36,29 +32,17 @@ function Assert-Hash([string]$Path, [string]$Expected) {
     }
 }
 
-$files = foreach ($group in @(
-        @{ Root = $Metaverse; Folder = 'metaverse'; Files = $lock.metaverseFiles },
-        @{ Root = $cloudRoot; Folder = 'target'; Files = $lock.independentCloudTargetFiles }
-    )) {
-    foreach ($path in $group.Files.Keys) {
-        $source = Join-Path $group.Root $path
-        Assert-Hash $source $group.Files[$path]
-        @{
-            Source = $source
-            Destination = Join-Path $inputs $group.Folder $path
-            Hash = $group.Files[$path]
-        }
-    }
+Assert-Hash (Join-Path $repo 'src\Opc.Ua.AI\Model\Opc.Ua.AI.NodeSet2.xml') `
+    $lock.metaverseFiles['model/Opc.Ua.AiModelManagement.NodeSet2.xml']
+foreach ($path in $lock.metaverseFiles.Keys.Where({ $_ -like 'model/Opc.Ua.AiModelManagement.*' })) {
+    $source = Join-Path $Metaverse $path
+    Assert-Hash $source $lock.metaverseFiles[$path]
+    $target = Join-Path $inputs 'metaverse' $path
+    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $target))
+    Copy-Item -LiteralPath $source -Destination $target
+    Assert-Hash $target $lock.metaverseFiles[$path]
 }
 
-foreach ($file in $files) {
-    [void][IO.Directory]::CreateDirectory((Split-Path -Parent $file.Destination))
-    Copy-Item -LiteralPath $file.Source -Destination $file.Destination
-    Assert-Hash $file.Destination $file.Hash
-}
-
-$aiPath = 'model/Opc.Ua.AiModelManagement.NodeSet2.xml'
-$aiModel = Join-Path $inputs 'metaverse' $aiPath
 $probe = Join-Path $PSScriptRoot 'Opc.Ua.AI.ModelHandoff.csproj'
 $originalModelDirectory = $env:OPCUA_AI_C1_MODEL_DIRECTORY
 try {
@@ -69,10 +53,6 @@ try {
             '--artifacts-path', (Join-Path $destinationPath 'build' $tfm),
             '--results-directory', $destinationPath, '--logger', "trx;LogFileName=ai-c1-$tfm.trx",
             "-p:CustomTestTarget=$tfm",
-            "-p:CustomAfterMicrosoftCommonTargets=$aiTargets",
-            "-p:AiC1NodeSet=$aiModel",
-            "-p:AiC1CloudOverride=$cloudTargets",
-            "-p:XRegistryC01bRoot=$cloudRoot",
             "-bl:$(Join-Path $destinationPath "ai-c1-$tfm.binlog")"
         )
         if ($DisableNuGetAudit) {
@@ -80,7 +60,7 @@ try {
         }
         & dotnet @dotnetArgs
         if ($LASTEXITCODE -ne 0) {
-            throw "AI staged model probe failed on $tfm (exit $LASTEXITCODE)."
+            throw "AI generated model probe failed on $tfm (exit $LASTEXITCODE)."
         }
     }
 }

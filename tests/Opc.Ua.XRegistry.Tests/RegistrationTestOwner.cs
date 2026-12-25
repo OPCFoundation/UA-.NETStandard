@@ -22,7 +22,6 @@ namespace Opc.Ua.XRegistry.Tests
             return new NodeId(XRegistryWellKnown.RegistryObject, ns);
         }
 
-#if XREGISTRY_CLOUD436_REGISTRATION
         /// <summary>
         /// The fixture's concrete payload type, shared by logical and exact Resources.
         /// </summary>
@@ -58,22 +57,17 @@ namespace Opc.Ua.XRegistry.Tests
                     };
             });
         }
-#endif
 
         private static XRegistryServerOptions Configure(XRegistryServerOptions options)
         {
-#if XREGISTRY_CLOUD436_REGISTRATION
             const string model = XRegistryWellKnown.XRegistryNamespaceUri;
             options.RegistrationModel = new XRegistryRegistrationModel(
                 new ExpandedNodeId(kRegistry, model), new ExpandedNodeId(kGroup, model),
                 new ExpandedNodeId(ResourceType, model), new ExpandedNodeId(VersionsType, model));
-#endif
             return options;
         }
 
-#if XREGISTRY_CLOUD436_REGISTRATION
         private const uint kRegistry = 65201;
         private const uint kGroup = 65202;
-#endif
     }
 }

@@ -7,9 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Opc.Ua;
-#if OPENUSD_STAGED_REGISTRY
 using Opc.Ua.OpenUsd.Server;
-#endif
 using Opc.Ua.Robotics.Server;
 using Opc.Ua.Robotics.Server.Builders;
 using Opc.Ua.RobotIntent;
@@ -34,25 +32,17 @@ namespace Robotics.IntentEnabledRobot
         public IntentRobotCell(
             ILogger<IntentRobotCell> logger,
             SimulatedArmExecutor executor,
-#if OPENUSD_STAGED_REGISTRY
             SampleSafetySource safetySource,
             IOpenUsdHostedStageProvider? openUsdMounts = null)
-#else
-            SampleSafetySource safetySource)
-#endif
         {
             m_logger = logger ?? throw new ArgumentNullException(nameof(logger));
             m_executor = executor ?? throw new ArgumentNullException(nameof(executor));
             m_safetySource = safetySource ?? throw new ArgumentNullException(nameof(safetySource));
-#if OPENUSD_STAGED_REGISTRY
             m_openUsdMounts = openUsdMounts;
-#endif
             m_executor.SnapshotChanged += OnSnapshotChanged;
         }
 
-#if OPENUSD_STAGED_REGISTRY
         private readonly IOpenUsdHostedStageProvider? m_openUsdMounts;
-#endif
 
         internal AsyncCustomNodeManager Manager => m_manager ??
             throw new InvalidOperationException(

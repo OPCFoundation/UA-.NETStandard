@@ -24,9 +24,6 @@
   <ItemGroup>
     <ProjectReference Include="..\Opc.Ua.Client\Opc.Ua.Client.csproj" />
   </ItemGroup>
-  <PropertyGroup>
-    <DefineConstants>$(DefineConstants);OPENUSD_STAGED_REGISTRY</DefineConstants>
-  </PropertyGroup>
   <ItemGroup>
     <!-- Keep the generated binding symbols from shadowing namespace-zero client symbols. -->
     <ProjectReference Include="..\Opc.Ua.OpenUsd\Opc.Ua.OpenUsd.csproj" Aliases="OpenUsdBinding" />

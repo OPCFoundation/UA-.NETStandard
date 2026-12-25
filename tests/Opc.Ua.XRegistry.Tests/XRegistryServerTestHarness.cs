@@ -76,9 +76,7 @@ namespace Opc.Ua.XRegistry.Tests
             var typeTable = new TypeTable(namespaceUris);
             typeTable.AddSubtype(Ua.ObjectTypeIds.BaseObjectType, NodeId.Null);
             typeTable.AddSubtype(Ua.ObjectTypeIds.FolderType, Ua.ObjectTypeIds.BaseObjectType);
-#if XREGISTRY_CLOUD436_REGISTRATION
             typeTable.AddSubtype(Ua.ObjectTypeIds.BaseInterfaceType, Ua.ObjectTypeIds.BaseObjectType);
-#endif
             typeTable.AddSubtype(Ua.ObjectTypeIds.FileType, Ua.ObjectTypeIds.BaseObjectType);
             typeTable.AddSubtype(Ua.ObjectTypeIds.BaseEventType, Ua.ObjectTypeIds.BaseObjectType);
             typeTable.AddSubtype(VariableTypeIds.BaseVariableType, NodeId.Null);

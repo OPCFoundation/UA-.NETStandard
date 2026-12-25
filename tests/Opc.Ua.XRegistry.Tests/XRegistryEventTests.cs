@@ -149,12 +149,7 @@ namespace Opc.Ua.XRegistry.Tests
                 new Variant("https://registry.example.test");
             fields[IndexOf(layout, BrowseNames.Subject)] =
                 new Variant("/groups/g/resources/r");
-#if XREGISTRY_CLOUD436_REGISTRATION
             Cloud436EventAssertions.HasNoChangedField(layout);
-#else
-            fields[IndexOf(layout, BrowseNames.Changed)] =
-                new Variant(new ArrayOf<string>(s_decodedChanged));
-#endif
             fields[IndexOf(layout, BrowseNames.Epoch)] = new Variant(7u);
             fields[IndexOf(layout, BrowseNames.MetaEpoch)] = new Variant(3u);
 
@@ -166,9 +161,6 @@ namespace Opc.Ua.XRegistry.Tests
                 Assert.That(decoded, Is.Not.Null);
                 Assert.That(decoded!.SourceUrl, Is.EqualTo("https://registry.example.test"));
                 Assert.That(decoded.Subject, Is.EqualTo("/groups/g/resources/r"));
-#if !XREGISTRY_CLOUD436_REGISTRATION
-                Assert.That(decoded.Changed, Is.EqualTo(s_decodedChanged));
-#endif
                 Assert.That(decoded.Epoch, Is.EqualTo(7u));
                 Assert.That(decoded.MetaEpoch, Is.EqualTo(3u));
             });
@@ -241,8 +233,5 @@ namespace Opc.Ua.XRegistry.Tests
                 XRegistryEventKind.VersionUpdated;
         }
 
-#if !XREGISTRY_CLOUD436_REGISTRATION
-        private static readonly string[] s_decodedChanged = ["meta.epoch", "versions"];
-#endif
     }
 }

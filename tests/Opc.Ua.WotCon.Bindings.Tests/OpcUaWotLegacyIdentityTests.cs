@@ -124,17 +124,12 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 Assert.That(revisionDiagnostics, Is.Empty);
             }
 
-            string[] compiledPointers = mapped
-                ? legacy ? [kNumeric, kLegacy, kFormId, kQualified] : [kNumeric, kFormId, kQualified]
-                : [kQualified];
+            string[] compiledPointers = mapped ? [kNumeric, kFormId, kQualified] : [kQualified];
             Assert.That(plan.CompiledForms.Select(form => form.JsonPointer), Is.EqualTo(compiledPointers),
                 string.Join("; ", plan.Diagnostics));
-            if (!legacy)
-            {
-                Assert.That(plan.Diagnostics.Any(diagnostic => diagnostic.IsError &&
-                    diagnostic.JsonPointer == kLegacy + "/href" &&
-                    diagnostic.Message.Contains("cannot contain a fragment", StringComparison.Ordinal)), Is.True);
-            }
+            Assert.That(plan.Diagnostics.Any(diagnostic => diagnostic.IsError &&
+                diagnostic.JsonPointer == kLegacy + "/href" &&
+                diagnostic.Message.Contains("cannot contain a fragment", StringComparison.Ordinal)), Is.True);
             if (!mapped)
             {
                 string?[] unmappedPointers = plan.Diagnostics

@@ -32,75 +32,11 @@ namespace Robotics
         {
             try
             {
-#if OPENUSD_STAGED_REGISTRY
                 (m_openUsdRoot, m_cellStage) = await OpenUsdHostedStageBootstrap.PublishAsync(
                     m_openUsdMounts, "robots", CellRootLayerIdentifier, LoadServedAssets(),
                     [(CellRootLayerIdentifier, ["robot.usda"]), ("robot.usda", ["tool.usda"])],
                     cancellationToken).ConfigureAwait(false);
                 m_logger.MaterialisedOpenUsdFacility(m_openUsdRoot.NodeId, m_cellStage.NodeId);
-#else
-                ushort ns = (ushort)Context.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
-
-                OpenUsdRootState root = SystemContext.CreateInstanceOfOpenUsdRootType(
-                    null!, new QualifiedName("OpenUSD", ns));
-                root.NodeId = new NodeId("OpenUSD", ns);
-
-                FolderState stages = root.Stages
-                    ?? root.CreateOrReplaceStages(SystemContext, null!);
-                _ = root.Representations
-                    ?? root.CreateOrReplaceRepresentations(SystemContext, null!);
-
-                m_cellStage = SystemContext.CreateInstanceOfOpenUsdStageType(
-                    stages, new QualifiedName("RobotCellStage", ns));
-                m_cellStage.ReferenceTypeId = ReferenceTypeIds.Organizes;
-                stages.AddChild(m_cellStage);
-                m_cellStage.CreateOrReplaceRootLayerIdentifier(SystemContext, null!)
-                    .Value = CellRootLayerIdentifier;
-
-                // §5.2 Twin-BOM content integrity: the digest is computed over the
-                // *resolved root-layer content*, never over the identifier string, so a
-                // connector can detect tampering of the bytes it actually composes.
-                List<ServedAsset> servedAssets = LoadServedAssets();
-                byte[] rootLayerBytes = servedAssets
-                    .Find(a => a.Kind == OpenUsdAssetKindEnum.RootLayer)!.Bytes;
-                byte[] digest;
-#pragma warning disable CA1850 // Prefer static HashData (net48/netstandard2.0 compatibility)
-                using (var sha = System.Security.Cryptography.SHA256.Create())
-                {
-                    digest = sha.ComputeHash(rootLayerBytes);
-                }
-#pragma warning restore CA1850
-                m_cellStage.CreateOrReplaceRootLayerDigest(
-                    SystemContext,
-                    SystemContext.CreateOpenUsdStageType_RootLayerDigest(m_cellStage, forInstance: true))
-                    .Value = (ByteString)digest;
-                m_cellStage.CreateOrReplaceRootLayerDigestAlgorithm(
-                    SystemContext,
-                    SystemContext.CreateOpenUsdStageType_RootLayerDigestAlgorithm(m_cellStage, forInstance: true))
-                    .Value = OpenUsdDigestAlgorithmEnum.Sha256;
-
-                // Per the companion spec §4.2 the OpenUSD facility SHALL be a component
-                // of the Server Object (i=2253) so any conformant connector can Browse
-                // Server -> OpenUSD -> Representations. Record the inverse reference
-                // here; the matching forward reference from the Server Object is added
-                // via the externalReferences dictionary in LinkOpenUsdRootToServer.
-                root.AddReference(ReferenceTypeIds.HasComponent, true, Opc.Ua.ObjectIds.Server);
-
-                // §5.15 asset content delivery (OU-AssetDelivery): serve this stage's
-                // artist-authored USD layer closure so a connector can render the twin
-                // with no external asset resolver.
-                ArrayOf<OpenUsdAssetState> assets =
-                    UsdAssetDelivery.AttachStageAssets(SystemContext, m_cellStage, ns, servedAssets, "robots");
-                AllowReadOnlyAssetCalls(assets);
-
-                SystemContext.AssignInstanceChildNodeIds(root);
-                await Manager.AddressSpace.AddNodeAsync(root, cancellationToken)
-                    .ConfigureAwait(false);
-
-                m_openUsdRoot = root;
-                await LinkOpenUsdRootToServerAsync(cancellationToken).ConfigureAwait(false);
-                m_logger.MaterialisedOpenUsdFacility(root.NodeId, m_cellStage.NodeId);
-#endif
             }
             catch (Exception ex)
             {
@@ -160,28 +96,6 @@ namespace Robotics
             return ms.ToArray();
         }
 
-        private async ValueTask LinkOpenUsdRootToServerAsync(
-            CancellationToken cancellationToken)
-        {
-            if (m_openUsdRoot == null)
-            {
-                return;
-            }
-
-            var references = new IReference[]
-            {
-                new NodeStateReference(
-                    ReferenceTypeIds.HasComponent,
-                    false,
-                    m_openUsdRoot.NodeId)
-            };
-            await Context.AddressSpace.AddReferencesAsync(
-                Opc.Ua.ObjectIds.Server,
-                references,
-                cancellationToken).ConfigureAwait(false);
-            m_logger.LinkedOpenUsdFacility();
-        }
-
         /// <summary>
         /// Attaches an OpenUsdRepresentation AddIn to an Object and registers it in the
         /// discovery registry (Server/OpenUSD/Representations, Organizes). Returns the
@@ -212,14 +126,8 @@ namespace Robotics
             {
                 return default;
             }
-#if OPENUSD_STAGED_REGISTRY
             return Manager.AddressSpace.AddReferenceAsync(rep.NodeId, ReferenceTypeIds.Organizes, true,
                 registry.NodeId, cancellationToken);
-#else
-            registry.AddReference(ReferenceTypeIds.Organizes, false, rep.NodeId);
-            rep.AddReference(ReferenceTypeIds.Organizes, true, registry.NodeId);
-            return default;
-#endif
         }
 
         /// <summary>
@@ -318,9 +226,5 @@ namespace Robotics
             this ILogger logger,
             Exception exception);
 
-        [LoggerMessage(EventId = MinimalRobotServerEventIds.OpenUsdRepresentation + 3,
-            Level = LogLevel.Information,
-            Message = "Linked OpenUSD facility under the Server Object (i=2253).")]
-        public static partial void LinkedOpenUsdFacility(this ILogger logger);
     }
 }

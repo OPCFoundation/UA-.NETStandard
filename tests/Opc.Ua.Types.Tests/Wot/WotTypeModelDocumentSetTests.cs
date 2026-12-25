@@ -137,31 +137,22 @@ namespace Opc.Ua.Types.Tests.Wot
         }
 
         /// <summary>
-        /// Records each legacy type from its own explicit owner, not another type's owner or a document label.
+        /// Refuses to generate standalone type documents without source Model entries.
         /// </summary>
         [Test]
-        public async Task LegacySetRequiresAnExplicitOwnerForEveryTypeNamespaceAsync()
+        public async Task TypeModelSetWithoutModelsIsRejectedAsync()
         {
             UANodeSet source = CreateSource();
             source.Models = null;
-            var pump = new ModelTableEntry { ModelUri = Pump, Version = "pump legacy" };
-            var other = new ModelTableEntry { ModelUri = Other, Version = "other legacy" };
             WotConversionResult<WotDocumentSet> refused = await WotNodeSetConverter
-                .FromNodeSetTypeModelDocumentsAsync(source, RootHref, legacyOwners: [pump]).ConfigureAwait(false);
+                .FromNodeSetTypeModelDocumentsAsync(source, RootHref).ConfigureAwait(false);
             using WotDocumentSet? failed = refused.Value;
             Assert.That(refused.Success, Is.False);
             Assert.That(failed, Is.Null);
 
-            WotConversionResult<WotDocumentSet> accepted = await WotNodeSetConverter
-                .FromNodeSetTypeModelDocumentsAsync(source, RootHref, legacyOwners: [other, pump])
-                .ConfigureAwait(false);
-            using WotDocumentSet? set = accepted.Value;
-            Assert.That(accepted.Success, Is.True, string.Join("; ", accepted.Diagnostics));
-            Assert.Multiple(() =>
-            {
-                Assert.That(ReadVersion(set!.Entries[0].Document), Is.EqualTo("pump legacy"));
-                Assert.That(ReadVersion(set.Entries[1].Document), Is.EqualTo("other legacy"));
-            });
+            Assert.That(refused.Diagnostics.Any(diagnostic =>
+                diagnostic.Code == WotDiagnosticCode.InvalidTypeBinding &&
+                diagnostic.Message?.Contains("No direct owning Model", StringComparison.Ordinal) == true), Is.True);
         }
 
         private static string? ReadVersion(WotDocument document)

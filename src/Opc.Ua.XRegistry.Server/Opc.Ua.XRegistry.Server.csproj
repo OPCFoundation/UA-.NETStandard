@@ -15,9 +15,6 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Opc.Ua.XRegistry.Tests" />
   </ItemGroup>
-  <PropertyGroup>
-    <DefineConstants>$(DefineConstants);XREGISTRY_CLOUD436_REGISTRATION</DefineConstants>
-  </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
     <PackageId>$(PackageId).Debug</PackageId>
   </PropertyGroup>

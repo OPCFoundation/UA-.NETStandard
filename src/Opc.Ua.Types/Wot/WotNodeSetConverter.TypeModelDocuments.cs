@@ -22,7 +22,6 @@ namespace Opc.Ua.Wot
         /// <param name="rootHref">The stable href of the root document.</param>
         /// <param name="title">An optional root document title.</param>
         /// <param name="options">The conversion limits and preservation settings.</param>
-        /// <param name="legacyOwners">Explicit owning entries for a legacy source without a Models table.</param>
         /// <param name="nodeResolver">The optional local dependency context for native document export.</param>
         /// <param name="cancellationToken">A token that cancels conversion.</param>
         /// <returns>The verified document set or diagnostics without a set on identity conflict.</returns>
@@ -31,7 +30,6 @@ namespace Opc.Ua.Wot
             string rootHref,
             string? title = null,
             WotNodeSetConverterOptions? options = null,
-            ArrayOf<ModelTableEntry> legacyOwners = default,
             IWotNodeResolver? nodeResolver = null,
             CancellationToken cancellationToken = default)
         {
@@ -43,7 +41,7 @@ namespace Opc.Ua.Wot
             {
                 return new WotConversionResult<WotDocumentSet>(null, converted.Diagnostics);
             }
-            return AssembleTypeModelDocuments(nodeSet, verified, legacyOwners, options,
+            return AssembleTypeModelDocuments(nodeSet, verified, options,
                 [.. converted.Diagnostics], cancellationToken);
         }
 
@@ -53,7 +51,6 @@ namespace Opc.Ua.Wot
         private static WotConversionResult<WotDocumentSet> AssembleTypeModelDocuments(
             UANodeSet source,
             WotDocumentSet verified,
-            ArrayOf<ModelTableEntry> legacyOwners,
             WotNodeSetConverterOptions options,
             List<WotDiagnostic> diagnostics,
             CancellationToken cancellationToken)
@@ -94,7 +91,7 @@ namespace Opc.Ua.Wot
                             return new WotConversionResult<WotDocumentSet>(null, diagnostics);
                         }
                         json = WriteStandaloneTypeMetadata(json, root, source, nodeSetBytes: null,
-                            legacyOwners, options, diagnostics);
+                            options, diagnostics);
                         if (json.Length == 0)
                         {
                             return new WotConversionResult<WotDocumentSet>(null, diagnostics);

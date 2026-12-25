@@ -11,9 +11,7 @@
     <PackageReference Include="NUnit" />
     <PackageReference Include="NUnit3TestAdapter" />
     <ProjectReference Include="..\..\src\Opc.Ua.OpenUsd\Opc.Ua.OpenUsd.csproj" />
+    <Content Include="..\..\src\Opc.Ua.XRegistry\Opc.Ua.XRegistry.NodeSet2.xml"
+             Link="Opc.Ua.XRegistry.NodeSet2.xml" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
-  <Target Name="RequireStagedOpenUsdModels" BeforeTargets="PrepareForBuild">
-    <Error Condition="'$(OpenUsdModelInputs)' == '' or '$(CustomAfterMicrosoftCommonTargets)' == ''"
-           Text="Run this isolated probe through Stage-OpenUsdModelHandoff.ps1." />
-  </Target>
 </Project>

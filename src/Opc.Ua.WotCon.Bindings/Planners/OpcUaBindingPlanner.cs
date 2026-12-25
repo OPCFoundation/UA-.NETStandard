@@ -103,7 +103,7 @@ namespace Opc.Ua.WotCon.Bindings.Planners
                 }
                 else
                 {
-                    capturedHrefTarget = ResolveHrefNodeId(form.Href, legacy, out nodeIdInPath);
+                    capturedHrefTarget = ResolveHrefNodeId(form.Href, out nodeIdInPath);
                     nodeId = form.TryGetString("uav:id", out string id) && !string.IsNullOrEmpty(id)
                         ? id : capturedHrefTarget;
                     if ((legacy || form.TargetCaptureMode is not null) &&
@@ -154,14 +154,14 @@ namespace Opc.Ua.WotCon.Bindings.Planners
                             $"'{uri.Scheme}' is not an OPC UA transport scheme.", form.Pointer("href")));
                         return WotBindingCompilation.Unsupported([.. diagnostics]);
                     }
-                    endpoint = MakeOpcUaEndpoint(uri, nodeIdInPath, legacy);
+                    endpoint = MakeOpcUaEndpoint(uri, nodeIdInPath);
                     authority = ToTransmittedAuthority(uri);
                 }
                 else if (!string.IsNullOrEmpty(context.BaseUri) &&
                     TryParseUri(context.BaseUri!, out Uri baseUri) &&
                     IsOpcScheme(baseUri.Scheme))
                 {
-                    endpoint = MakeOpcUaEndpoint(baseUri, nodeIdInPath: false, legacy);
+                    endpoint = MakeOpcUaEndpoint(baseUri, nodeIdInPath: false);
                     authority = ToTransmittedAuthority(baseUri);
                 }
                 else
@@ -857,14 +857,14 @@ namespace Opc.Ua.WotCon.Bindings.Planners
             return false;
         }
 
-        private static WotEndpointDescriptor MakeOpcUaEndpoint(Uri uri, bool nodeIdInPath, bool legacy)
+        private static WotEndpointDescriptor MakeOpcUaEndpoint(Uri uri, bool nodeIdInPath)
         {
             WotEndpointDescriptor endpoint = MakeEndpoint(uri);
             if (nodeIdInPath)
             {
                 return endpoint;
             }
-            WotAffordanceForm.ReadOpcUaTargetQuery(ToTransmittedUri(uri), legacy, out string address);
+            WotAffordanceForm.ReadOpcUaTargetQuery(ToTransmittedUri(uri), out string address);
             if (uri.AbsolutePath is "" or "/" && !address.Contains('?', StringComparison.Ordinal))
             {
                 return endpoint;
@@ -873,12 +873,12 @@ namespace Opc.Ua.WotCon.Bindings.Planners
                 endpoint.Scheme, endpoint.Host, endpoint.Port, address, endpoint.Metadata);
         }
 
-        private static string? ResolveHrefNodeId(string? href, bool legacy, out bool nodeIdInPath)
+        private static string? ResolveHrefNodeId(string? href, out bool nodeIdInPath)
         {
             nodeIdInPath = false;
             if (!string.IsNullOrEmpty(href) && TryParseUri(href!, out Uri uri) && IsOpcScheme(uri.Scheme))
             {
-                string? target = WotAffordanceForm.ReadOpcUaTargetQuery(ToTransmittedUri(uri), legacy, out _);
+                string? target = WotAffordanceForm.ReadOpcUaTargetQuery(ToTransmittedUri(uri), out _);
                 if (target is not null)
                 {
                     return target;

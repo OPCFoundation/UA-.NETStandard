@@ -59,7 +59,6 @@ namespace Opc.Ua.XRegistry.Server
             CancellationToken cancellationToken = default);
     }
 
-#if XREGISTRY_CLOUD436_REGISTRATION
     /// <summary>
     /// A state authority that can stage new immutable payload bytes in the same publication.
     /// </summary>
@@ -76,7 +75,6 @@ namespace Opc.Ua.XRegistry.Server
             Func<XRegistryStateCheckpoint, CancellationToken, ValueTask<string?>> preflightAsync,
             CancellationToken cancellationToken = default);
     }
-#endif
 
     /// <summary>
     /// Holds the provider's validated checkpoint and preserves the immutable payload mappings and bytes for

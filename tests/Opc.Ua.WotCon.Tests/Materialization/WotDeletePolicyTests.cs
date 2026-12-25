@@ -24,13 +24,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
     [Category("Integration")]
     public sealed class WotDeletePolicyTests : IAsyncDisposable
     {
-#if XREGISTRY_CLOUD436_REGISTRATION
         private const string Models = "/thingmodelgroups/thingmodels/thingmodels";
         private const string Descriptions = "/thingdescriptiongroups/thingdescriptions/thingdescriptions";
-#else
-        private const string Models = "/groups/thingmodels/resources";
-        private const string Descriptions = "/groups/thingdescriptions/resources";
-#endif
         private const string ModelXid = Models + "/tm-a";
         private const string InstanceXid = Descriptions + "/td-a";
         private const string SecondInstanceXid = Descriptions + "/td-b";

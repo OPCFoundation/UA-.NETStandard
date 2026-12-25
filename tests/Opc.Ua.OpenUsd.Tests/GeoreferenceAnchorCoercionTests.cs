@@ -32,25 +32,14 @@ namespace Opc.Ua.OpenUsd.Tests
             MaterializedScene scene = MaterializeGeoreference(world);
             List<UsdGeoreferenceApiState> portable = scene.AppliedSchemas<UsdGeoreferenceApiState>("/World");
 
-#if OPENUSD_SCENE_RC2
             Assert.That(portable, Is.Empty);
             GeoreferenceTests.AssertVendorCoordinates(scene, "/World", 47.0, -122.0, 56.0);
-#else
-            Assert.That(portable, Has.Count.EqualTo(1));
-            Assert.That(portable[0].Latitude!.Value, Is.EqualTo(47.0).Within(1e-5));
-            Assert.That(portable[0].Longitude!.Value, Is.EqualTo(-122.0).Within(1e-12));
-            Assert.That(portable[0].Height!.Value, Is.EqualTo(56.0).Within(1e-12));
-#endif
         }
 
         [Test]
         public void TextCoordinatesRespectTheModelGeoreferenceContract()
         {
-#if OPENUSD_SCENE_RC2
             const string authoredType = "string";
-#else
-            const string authoredType = "double";
-#endif
             UsdPrim world = TypedGeoreference(
                 latitude: UsdValue.FromString("47.6062"),
                 longitude: UsdValue.FromString("-122.3321"),
@@ -60,16 +49,10 @@ namespace Opc.Ua.OpenUsd.Tests
             MaterializedScene scene = MaterializeGeoreference(world);
             List<UsdGeoreferenceApiState> portable = scene.AppliedSchemas<UsdGeoreferenceApiState>("/World");
 
-#if OPENUSD_SCENE_RC2
             Assert.That(portable, Is.Empty);
             Assert.That(scene.Attr("/World.cesium:anchor:latitude").Value, Is.EqualTo(Variant.From("47.6062")));
             Assert.That(scene.Attr("/World.cesium:anchor:longitude").Value, Is.EqualTo(Variant.From("-122.3321")));
             Assert.That(scene.Attr("/World.cesium:anchor:height").Value, Is.EqualTo(Variant.From("56.0")));
-#else
-            Assert.That(portable, Has.Count.EqualTo(1));
-            Assert.That(portable[0].Latitude!.Value, Is.EqualTo(Latitude).Within(1e-12));
-            Assert.That(portable[0].Longitude!.Value, Is.EqualTo(Longitude).Within(1e-12));
-#endif
         }
 
         [Test]
@@ -116,13 +99,8 @@ namespace Opc.Ua.OpenUsd.Tests
 
             List<UsdGlobeAnchorApiState> portable =
                 scene.AppliedSchemas<UsdGlobeAnchorApiState>("/Anchor");
-#if OPENUSD_SCENE_RC2
             Assert.That(portable, Is.Empty);
             GeoreferenceTests.AssertVendorCoordinates(scene, "/Anchor", Latitude, Longitude, 56.0);
-#else
-            Assert.That(portable, Has.Count.EqualTo(1));
-            Assert.That(portable[0].Height!.Value, Is.EqualTo(56.0).Within(1e-12));
-#endif
         }
 
         private static UsdPrim TypedGeoreference(

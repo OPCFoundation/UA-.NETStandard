@@ -209,7 +209,7 @@ namespace Opc.Ua.WotCon.Bindings
             }
             try
             {
-                string? target = ReadOpcUaTargetQuery(href, legacy, out _);
+                string? target = ReadOpcUaTargetQuery(href, out _);
                 if (target is null && TryReadHrefPathNodeId(href, out string pathTarget))
                 {
                     target = pathTarget;
@@ -235,14 +235,10 @@ namespace Opc.Ua.WotCon.Bindings
         }
 
         /// <summary>
-        /// Reads an OPC UA form query using the caller-selected URI grammar.
+        /// Reads the single target selector allowed in an OPC UA form URI.
         /// </summary>
-        internal static string? ReadOpcUaTargetQuery(string href, bool legacy, out string endpoint)
+        internal static string? ReadOpcUaTargetQuery(string href, out string endpoint)
         {
-            if (legacy)
-            {
-                return WotPortableIdentity.ReadUriTargetNodeId(href, out endpoint);
-            }
             if (href.Contains('#', StringComparison.Ordinal))
             {
                 throw new FormatException("An OPC UA form URI cannot contain a fragment.");

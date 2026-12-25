@@ -17,9 +17,7 @@ using Opc.Ua.Generators;
 using Opc.Ua.IA;
 using Opc.Ua.Machinery;
 using Opc.Ua.OpenUsd;
-#if OPENUSD_STAGED_REGISTRY
 using Opc.Ua.OpenUsd.Server;
-#endif
 using Opc.Ua.Server;
 using Opc.Ua.Server.Fluent;
 using Opc.Ua.Server.NodeManager;
@@ -206,10 +204,6 @@ namespace Generators
             nodes.AddOpcUaIA(context);
             nodes.AddOpcUaMachinery(context);
             nodes.AddOpcUaGenerators(context);
-#if !OPENUSD_STAGED_REGISTRY
-            nodes.AddOpcUaXRegistry(context);
-            nodes.AddOpcUaOpenUsd(context);
-#endif
             return nodes;
         }
 
@@ -517,9 +511,7 @@ namespace Generators
     {
         private readonly IDiPostSetupRunner? m_postSetupRunner;
         private readonly IOptions<GeneratorDeviceIntegrationOptions>? m_options;
-#if OPENUSD_STAGED_REGISTRY
         private readonly IOpenUsdHostedStageProvider? m_openUsdMounts;
-#endif
 
         /// <summary>
         /// Initialises a factory without DI-hosting integration.
@@ -533,23 +525,15 @@ namespace Generators
         /// </summary>
         /// <param name="postSetupRunner">The DI post-setup pipeline.</param>
         /// <param name="options">Sample options.</param>
-#if OPENUSD_STAGED_REGISTRY
         /// <param name="openUsdMounts">Explicit host Registry mounts for staged asset delivery.</param>
-#endif
         public GeneratorNodeManagerFactory(
             IDiPostSetupRunner? postSetupRunner,
-#if OPENUSD_STAGED_REGISTRY
             IOptions<GeneratorDeviceIntegrationOptions>? options,
             IOpenUsdHostedStageProvider? openUsdMounts = null)
-#else
-            IOptions<GeneratorDeviceIntegrationOptions>? options)
-#endif
         {
             m_postSetupRunner = postSetupRunner;
             m_options = options;
-#if OPENUSD_STAGED_REGISTRY
             m_openUsdMounts = openUsdMounts;
-#endif
         }
 
         /// <inheritdoc/>
@@ -568,16 +552,11 @@ namespace Generators
             CancellationToken cancellationToken = default)
         {
 #pragma warning disable CA2000 // ownership transferred to server
-#if OPENUSD_STAGED_REGISTRY
             IAsyncNodeManager nodeManager =
                 new GeneratorNodeManager(server, configuration, m_postSetupRunner, m_options)
                 {
                     OpenUsdMounts = m_openUsdMounts
                 };
-#else
-            IAsyncNodeManager nodeManager =
-                new GeneratorNodeManager(server, configuration, m_postSetupRunner, m_options);
-#endif
 #pragma warning restore CA2000
             return new ValueTask<IAsyncNodeManager>(nodeManager);
         }

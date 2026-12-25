@@ -730,22 +730,14 @@ namespace Opc.Ua.Robotics.Client.Intent
             if (RobotIntentRules.IsTerminal(executionState))
             {
                 result = await ReadMissionResultAsync(mission, ct).ConfigureAwait(false);
-                if (result == null)
+                if (result.State != executionState)
                 {
-                    failure = await ReadFinalResultEnumAsync(mission, ct).ConfigureAwait(false);
-                    failureMessage = await ReadFinalResultMessageAsync(mission, ct).ConfigureAwait(false);
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadInvalidState,
+                        "Mission Result does not match the observed terminal state.");
                 }
-                else
-                {
-                    if (result.State != executionState)
-                    {
-                        throw ServiceResultException.Create(
-                            StatusCodes.BadInvalidState,
-                            "Mission Result does not match the observed terminal state.");
-                    }
-                    failure = result.Failure;
-                    failureMessage = result.Message;
-                }
+                failure = result.Failure;
+                failureMessage = result.Message;
             }
             MissionDataType missionData = await ReadChildValueOrDefaultAsync(
                 mission, ["Mission"], new MissionDataType(), ct).ConfigureAwait(false);
@@ -772,13 +764,15 @@ namespace Opc.Ua.Robotics.Client.Intent
             };
         }
 
-        private async ValueTask<MissionResultDataType?> ReadMissionResultAsync(NodeId mission, CancellationToken ct)
+        private async ValueTask<MissionResultDataType> ReadMissionResultAsync(NodeId mission, CancellationToken ct)
         {
-            Variant wrapped = await ReadOptionalMissionValueAsync(mission, "Result", ct).ConfigureAwait(false);
+            Variant wrapped = await ReadMissionValueAsync(mission, "Result", ct).ConfigureAwait(false);
             if (wrapped.IsNull ||
                 (wrapped.TypeInfo.BuiltInType == BuiltInType.ExtensionObject && wrapped.ValueIsDefaultOrNull))
             {
-                return null;
+                throw ServiceResultException.Create(
+                    StatusCodes.BadNoData,
+                    "A terminal mission did not publish its structured Result.");
             }
             if (!wrapped.TryGetStructure<MissionResultDataType>(
                 m_session.MessageContext, out MissionResultDataType? result))
@@ -787,21 +781,12 @@ namespace Opc.Ua.Robotics.Client.Intent
                     StatusCodes.BadTypeMismatch,
                     "Mission Result did not decode as MissionResultDataType.");
             }
-            // Some older servers expose the declaration but leave its value uninitialized.
-            return result.State == ExecutionStateEnum.Accepted &&
-                string.IsNullOrEmpty(result.MissionId) &&
-                result.EndTime == DateTimeUtc.MinValue
-                ? null
-                : result;
+            return result;
         }
 
         private async ValueTask<ArrayOf<string>> ReadActiveStepIdsAsync(NodeId mission, CancellationToken ct)
         {
-            Variant value = await ReadOptionalMissionValueAsync(mission, "ActiveStepIds", ct).ConfigureAwait(false);
-            if (value.IsNull)
-            {
-                return [];
-            }
+            Variant value = await ReadMissionValueAsync(mission, "ActiveStepIds", ct).ConfigureAwait(false);
             if (!value.TryGetValue(out ArrayOf<string> ids))
             {
                 throw ServiceResultException.Create(
@@ -811,25 +796,17 @@ namespace Opc.Ua.Robotics.Client.Intent
             return ids.IsNull ? [] : ids;
         }
 
-        private async ValueTask<Variant> ReadOptionalMissionValueAsync(
+        private async ValueTask<Variant> ReadMissionValueAsync(
             NodeId mission, string member, CancellationToken ct)
         {
             NodeId node = await TranslateAsync(mission, [member], ct).ConfigureAwait(false);
             if (node.IsNull)
             {
-                return Variant.Null;
+                throw ServiceResultException.Create(
+                    StatusCodes.BadNoMatch, "The mission does not expose its required {0} field.", member);
             }
-            try
-            {
-                DataValue value = await m_session.ReadValueAsync(node, ct).ConfigureAwait(false);
-                return value.WrappedValue;
-            }
-            catch (ServiceResultException ex) when (
-                ex.StatusCode == StatusCodes.BadNoData || ex.StatusCode == StatusCodes.BadWaitingForInitialData)
-            {
-                // Older servers can expose declarations without publishing values for them.
-                return Variant.Null;
-            }
+            DataValue value = await m_session.ReadValueAsync(node, ct).ConfigureAwait(false);
+            return value.WrappedValue;
         }
 
         private async ValueTask<ArrayOf<RobotIntentNodeLookupEntry>> ReadFrameIdLookupsAsync(

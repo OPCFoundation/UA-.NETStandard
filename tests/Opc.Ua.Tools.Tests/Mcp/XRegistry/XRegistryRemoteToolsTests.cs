@@ -259,7 +259,8 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
 
             CallToolResult result = await DeleteAsync(fixture, operation, node, 7).ConfigureAwait(false);
 
-            RemoteModelTestSession.Error(result, StatusCodes.BadTypeMismatch);
+            RemoteModelTestSession.Error(result,
+                node == "legacy" ? StatusCodes.BadTypeDefinitionInvalid : StatusCodes.BadTypeMismatch);
             Assert.That(fixture.Calls, Is.Empty);
         }
 
@@ -289,7 +290,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
             Assert.That(fixture.Reads, Is.Empty);
         }
 
-        [TestCase("resource", "group", "Resource", 31u)]
+        [TestCase("resource", "resource-collection", "Resource", 31u)]
         [TestCase("version-v7", "versions", "Version", 5u)]
         public async Task ComponentMembershipIgnoresParallelNotifierWhenResolvingDeletionScopeAsync(
             string node, string parent, string scope, uint epoch)
@@ -299,7 +300,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
             fixture.RegistryHierarchy();
             fixture.BrowseResults.Remove((fixture.Id(node), ReferenceTypeIds.Organizes, BrowseDirection.Inverse));
             ExpandedNodeId parentType = scope == "Resource"
-                ? RegistryTypes.GroupType : RegistryTypes.ResourceVersionsType;
+                ? RegistryTypes.ResourceCollectionType : RegistryTypes.ResourceVersionsType;
             fixture.Browse(fixture.Id(node), ReferenceTypeIds.HasComponent,
                 [fixture.Reference(fixture.Id(parent), parentType)], BrowseDirection.Inverse);
             fixture.Browse(fixture.Id(node), ReferenceTypeIds.HasNotifier,
@@ -322,7 +323,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
                 fixture.Name(kRegistryNamespace, "Versions")), Is.True);
         }
 
-        [TestCase("resource", "group", "Resource")]
+        [TestCase("resource", "resource-collection", "Resource")]
         [TestCase("version-v7", "versions", "Version")]
         public async Task DuplicateOrganizingAndComponentLinksToSameOwnerDoNotCreateAmbiguityAsync(
             string node, string parent, string scope)
@@ -331,7 +332,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
                 await RemoteModelTestSession.CreateAsync().ConfigureAwait(false);
             fixture.RegistryHierarchy();
             ExpandedNodeId parentType = scope == "Resource"
-                ? RegistryTypes.GroupType : RegistryTypes.ResourceVersionsType;
+                ? RegistryTypes.ResourceCollectionType : RegistryTypes.ResourceVersionsType;
             fixture.Browse(fixture.Id(node), ReferenceTypeIds.HasComponent,
                 [fixture.Reference(fixture.Id(parent), parentType),
                     fixture.Reference(fixture.Id(parent), parentType)], BrowseDirection.Inverse);
@@ -576,16 +577,12 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
         [TestCase("group", "Group", "group-labels")]
         [TestCase("resource", "Resource", "meta-labels")]
         [TestCase("version-v7", "Version", "version-labels")]
-        [TestCase("legacy", "LegacyResource", null)]
         public async Task ReadPreservesStructuralRoleEpochMetadataAndOptionalAbsenceAsync(
             string node, string role, string? labels)
         {
             await using RemoteModelTestSession fixture =
                 await RemoteModelTestSession.CreateAsync().ConfigureAwait(false);
             fixture.RegistryHierarchy();
-            fixture.Type(fixture.Id("legacy"), RegistryTypes.ResourceType);
-            fixture.Browse(fixture.Id("legacy"), ReferenceTypeIds.Organizes,
-                [fixture.Reference(fixture.Id("group"), RegistryTypes.GroupType)], BrowseDirection.Inverse);
             fixture.Property(fixture.Id(node), fixture.Name(kRegistryNamespace, "Epoch"), Variant.From(5u));
             fixture.Property(fixture.Id(node), fixture.Name(kRegistryNamespace, "Xid"), Variant.From("/things/pump"));
             if (role is not "Registry" and not "Group")
@@ -690,11 +687,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
             await using RemoteModelTestSession fixture =
                 await RemoteModelTestSession.CreateAsync(emptyFactory: true).ConfigureAwait(false);
             fixture.RegistryHierarchy();
-#if XREGISTRY_CLOUD436_REGISTRATION
             var capabilities = new XRegistry.CapabilitiesDataType
-#else
-            var capabilities = new XRegistry.RegistryCapabilitiesDataType
-#endif
             {
                 Flags = ["epoch", "filter"],
                 Mutable = ["entities"],
@@ -750,11 +743,11 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
             Assert.That(fixture.Calls, Is.Empty);
         }
 
-        [TestCase(RegistryCollection.Groups, "registry", "group")]
-        [TestCase(RegistryCollection.Resources, "group", "resource")]
-        [TestCase(RegistryCollection.Versions, "resource", "version-v7")]
+        [TestCase(RegistryCollection.Groups, "registry", "group-collection", "group")]
+        [TestCase(RegistryCollection.Resources, "group", "resource-collection", "resource")]
+        [TestCase(RegistryCollection.Versions, "resource", "versions", "version-v7")]
         public async Task ListUsesCollectionHierarchyAndReturnsExactEntityIdentityAsync(
-            RegistryCollection collection, string parent, string child)
+            RegistryCollection collection, string parent, string container, string child)
         {
             await using RemoteModelTestSession fixture =
                 await RemoteModelTestSession.CreateAsync().ConfigureAwait(false);
@@ -769,8 +762,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
                 Is.EqualTo(fixture.Id(child).ToString()));
             Assert.That(json.GetProperty("hasMore").GetBoolean(), Is.False);
             Assert.That(json.GetProperty("nextOffset").ValueKind, Is.EqualTo(JsonValueKind.Null));
-            Assert.That(fixture.Browses[^1].NodeId,
-                Is.EqualTo(fixture.Id(collection == RegistryCollection.Versions ? "versions" : parent)));
+            Assert.That(fixture.Browses[^1].NodeId, Is.EqualTo(fixture.Id(container)));
             Assert.That(fixture.Browses[^1].ReferenceTypeId, Is.EqualTo(ReferenceTypeIds.HierarchicalReferences));
             Assert.That(fixture.Browses[^1].NodeClassMask, Is.EqualTo((uint)NodeClass.Object));
             Assert.That(fixture.Browses[^1].IncludeSubtypes, Is.True);
@@ -779,7 +771,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
 
         [TestCase(RegistryCollection.Groups)]
         [TestCase(RegistryCollection.Resources)]
-        public async Task ListTraversesTypedCollectionsButDoesNotFollowPlainFoldersAsync(
+        public async Task ListTraversesTypedCollectionsButIgnoresFlatMembersAndPlainFoldersAsync(
             RegistryCollection collection)
         {
             await using RemoteModelTestSession fixture =
@@ -797,7 +789,8 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
             fixture.Browse(owner, ReferenceTypeIds.Organizes,
                 [
                     fixture.Reference(declared, vendorType),
-                    fixture.Reference(unrelated, ObjectTypeIds.FolderType)
+                    fixture.Reference(unrelated, ObjectTypeIds.FolderType),
+                    fixture.Reference(fixture.Id("flat-member"), memberType)
                 ]);
             fixture.Browse(declared, ReferenceTypeIds.Organizes,
                 [fixture.Reference(member, memberType)]);
@@ -865,7 +858,12 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
                 RegistryCollection.Resources => "group",
                 _ => "resource"
             };
-            NodeId parent = fixture.Id(collection == RegistryCollection.Versions ? "versions" : input);
+            NodeId parent = fixture.Id(collection switch
+            {
+                RegistryCollection.Groups => "group-collection",
+                RegistryCollection.Resources => "resource-collection",
+                _ => "versions"
+            });
             NodeId member = fixture.Id(collection == RegistryCollection.Groups ? "group" :
                 collection == RegistryCollection.Resources ? "resource" : "version-v7");
             ExpandedNodeId memberType = collection == RegistryCollection.Groups
@@ -910,9 +908,9 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
             fixture.RegistryHierarchy();
             var firstCursor = ByteString.From([61]);
             var lastCursor = ByteString.From([62]);
-            fixture.Browse(fixture.Id("registry"), ReferenceTypeIds.Organizes,
+            fixture.Browse(fixture.Id("group-collection"), ReferenceTypeIds.Organizes,
                 [fixture.Reference(fixture.Id("one"), RegistryTypes.GroupType)], continuation: firstCursor);
-            fixture.Browse(fixture.Id("registry"), ReferenceTypeIds.HasComponent,
+            fixture.Browse(fixture.Id("group-collection"), ReferenceTypeIds.HasComponent,
                 [fixture.Reference(fixture.Id("one"), RegistryTypes.GroupType)]);
             ReferenceDescription duplicate = fixture.Reference(fixture.Id("one"), RegistryTypes.GroupType);
             duplicate.ReferenceTypeId = ReferenceTypeIds.HasComponent;
@@ -943,10 +941,10 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
             Assert.That(fixture.Calls, Is.Empty);
         }
 
+        [TestCase(9999, false)]
         [TestCase(10000, false)]
-        [TestCase(10001, false)]
+        [TestCase(9999, true)]
         [TestCase(10000, true)]
-        [TestCase(10001, true)]
         public async Task CollectionBudgetCountsIgnoredNotifierAndDuplicateMembershipLinksAsync(
             int count, bool duplicateMembership)
         {
@@ -956,14 +954,14 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
             ReferenceDescription reference = fixture.Reference(fixture.Id("group"), RegistryTypes.GroupType);
             reference.ReferenceTypeId = duplicateMembership
                 ? ReferenceTypeIds.HasComponent : ReferenceTypeIds.HasNotifier;
-            fixture.Browse(fixture.Id("registry"), ReferenceTypeIds.HierarchicalReferences,
+            fixture.Browse(fixture.Id("group-collection"), ReferenceTypeIds.HierarchicalReferences,
                 Enumerable.Repeat(reference, count).ToArrayOf());
 
             CallToolResult result = await fixture.Registry.ListAsync(
                 fixture.Id("registry").ToString(), RegistryCollection.Groups, sessionName: "selected")
                 .ConfigureAwait(false);
 
-            if (count == 10001)
+            if (count == 10000)
             {
                 RemoteModelTestSession.Error(result, StatusCodes.BadEncodingLimitsExceeded);
             }
@@ -979,7 +977,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
                         Is.EqualTo(fixture.Id("group").ToString()));
                 }
             }
-            Assert.That(fixture.Browses, Has.Count.EqualTo(2));
+            Assert.That(fixture.Browses, Has.Count.EqualTo(3));
             Assert.That(fixture.Calls, Is.Empty);
         }
 
@@ -1034,7 +1032,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
             NodeId vendorType = fixture.Id("vendor-group-type");
             fixture.Subtype(vendorType, RegistryTypes.GroupType);
             var cursor = ByteString.From([71]);
-            fixture.Browse(fixture.Id("registry"), ReferenceTypeIds.Organizes,
+            fixture.Browse(fixture.Id("group-collection"), ReferenceTypeIds.Organizes,
                 [fixture.Reference(fixture.Id("unrelated"), ObjectTypeIds.FolderType),
                     fixture.Reference(fixture.Id("first"), vendorType),
                     fixture.Reference(fixture.Id("second"), RegistryTypes.GroupType),
@@ -1074,7 +1072,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
                 BrowseName = new QualifiedName("foreign", ns),
                 NodeClass = NodeClass.Object
             };
-            fixture.Browse(fixture.Id("registry"), ReferenceTypeIds.Organizes, [local, remote]);
+            fixture.Browse(fixture.Id("group-collection"), ReferenceTypeIds.Organizes, [local, remote]);
 
             CallToolResult result = await fixture.Registry.ListAsync(
                 fixture.Id("registry").ToString(), RegistryCollection.Groups, sessionName: "selected")
@@ -1093,7 +1091,9 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
             Assert.That(items[1].GetProperty("expandedNodeId").GetString(), Is.EqualTo(remote.NodeId.ToString()));
             Assert.That(items[1].GetProperty("local").GetBoolean(), Is.False);
             Assert.That(items[1].GetProperty("remote").GetBoolean(), Is.True);
-            Assert.That(fixture.Browses.Select(browse => browse.NodeId), Is.All.EqualTo(fixture.Id("registry")));
+            Assert.That(fixture.Browses.Where(browse => browse.ReferenceTypeId == ReferenceTypeIds.HierarchicalReferences)
+                .Select(browse => browse.NodeId),
+                Is.EqualTo(new[] { fixture.Id("registry"), fixture.Id("group-collection") }));
             Assert.That(fixture.Calls, Is.Empty);
         }
 

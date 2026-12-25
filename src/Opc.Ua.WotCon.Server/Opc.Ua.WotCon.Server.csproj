@@ -4,9 +4,6 @@ SPDX-License-Identifier: MIT
 -->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <DefineConstants>$(DefineConstants);XREGISTRY_CLOUD436_REGISTRATION</DefineConstants>
-  </PropertyGroup>
-  <PropertyGroup>
     <AssemblyName>$(AssemblyPrefix).WotCon.Server</AssemblyName>
     <DefineConstants>$(DefineConstants);OPCUA_INCLUDE_ASYNC</DefineConstants>
     <TargetFrameworks>$(LibTargetFrameworks)</TargetFrameworks>

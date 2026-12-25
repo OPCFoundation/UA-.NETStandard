@@ -200,14 +200,20 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
             NodeId registry = Id("registry");
             NodeId group = Id("group");
             NodeId resource = Id("resource");
+            NodeId groups = Id("group-collection");
+            NodeId resources = Id("resource-collection");
             NodeId versions = Id("versions");
             NodeId version = Id("version-v7");
             Type(registry, RegistryTypes.RegistryType);
             Type(group, RegistryTypes.GroupType);
             Type(resource, RegistryTypes.ResourceType);
+            Type(groups, RegistryTypes.GroupCollectionType);
+            Type(resources, RegistryTypes.ResourceCollectionType);
             Type(versions, RegistryTypes.ResourceVersionsType);
             Type(version, RegistryTypes.ResourceType);
             Browse(resource, ReferenceTypeIds.Organizes,
+                [Reference(resources, RegistryTypes.ResourceCollectionType)], BrowseDirection.Inverse);
+            Browse(resources, ReferenceTypeIds.HasComponent,
                 [Reference(group, RegistryTypes.GroupType)], BrowseDirection.Inverse);
             Browse(version, ReferenceTypeIds.Organizes,
                 [Reference(versions, RegistryTypes.ResourceVersionsType)], BrowseDirection.Inverse);
@@ -218,8 +224,10 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
             versionsReference.BrowseName = Name(XRegistry.XRegistryWellKnown.XRegistryNamespaceUri, "Versions");
             Browse(resource, ReferenceTypeIds.HasComponent,
                 [versionsReference]);
-            Browse(registry, ReferenceTypeIds.Organizes, [Reference(group, RegistryTypes.GroupType, "things")]);
-            Browse(group, ReferenceTypeIds.Organizes, [Reference(resource, RegistryTypes.ResourceType, "pump")]);
+            Browse(registry, ReferenceTypeIds.Organizes, [Reference(groups, RegistryTypes.GroupCollectionType)]);
+            Browse(groups, ReferenceTypeIds.Organizes, [Reference(group, RegistryTypes.GroupType, "things")]);
+            Browse(group, ReferenceTypeIds.Organizes, [Reference(resources, RegistryTypes.ResourceCollectionType)]);
+            Browse(resources, ReferenceTypeIds.Organizes, [Reference(resource, RegistryTypes.ResourceType, "pump")]);
             Browse(versions, ReferenceTypeIds.Organizes, [Reference(version, RegistryTypes.ResourceType, "v7")]);
             Child(resource, Name(XRegistry.XRegistryWellKnown.XRegistryNamespaceUri, "Versions"), versions);
             Child(resource, Name(XRegistry.XRegistryWellKnown.XRegistryNamespaceUri, "MetaLabels"), Id("meta-labels"));
