@@ -1718,6 +1718,7 @@ namespace Opc.Ua.Bindings
         internal static Task RunHttpRequestAsync(HttpContext context, Func<Task> next)
         {
 #if NET8_0_OR_GREATER
+            WebApi.WssValidationResponses.EnterListener(context);
             if (context.WebSockets.IsWebSocketRequest &&
                 IsOpenApiBearerProtocol(SelectWebSocketSubProtocol(context)))
             {

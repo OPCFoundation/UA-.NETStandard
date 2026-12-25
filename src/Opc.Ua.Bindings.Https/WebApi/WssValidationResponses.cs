@@ -3,6 +3,7 @@
 
 #if NET8_0_OR_GREATER
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -23,6 +24,11 @@ namespace Opc.Ua.Bindings.WebApi
         /// Installs the final credential on each originating callback context.
         /// </summary>
         internal Action<IFeatureCollection>? PrepareReplay { get; set; }
+
+        /// <summary>
+        /// Enters the originating request for nested callbacks with a separate HTTP context.
+        /// </summary>
+        internal Func<HttpContext, IDisposable>? EnterContext { get; set; }
 
         /// <summary>
         /// Whether a challenge or forbid is currently writing the final policy denial.
@@ -71,31 +77,89 @@ namespace Opc.Ua.Bindings.WebApi
         /// <summary>
         /// Lets middleware short-circuit an upgrade without leaking output from a handler that continues.
         /// </summary>
-        internal static async Task<bool> HandleRequestAsync(
+        internal static Task<bool> HandleRequestAsync(
             HttpContext context, IAuthenticationHandlerProvider provider, string scheme)
+        {
+            return RunPreliminaryAsync(context, async () =>
+            {
+                IAuthenticationHandler? handler = await provider.GetHandlerAsync(context, scheme).ConfigureAwait(false);
+                if (handler is not IAuthenticationRequestHandler requestHandler)
+                {
+                    throw new InvalidOperationException("The registered request handler is unavailable.");
+                }
+                return await requestHandler.HandleRequestAsync().ConfigureAwait(false);
+            });
+        }
+
+        /// <summary>
+        /// Isolates startup filters, including direct calls that bypass the authentication services.
+        /// </summary>
+        internal static Task RunStartupAsync(HttpContext context, RequestDelegate next) =>
+            RunPreliminaryAsync(context, async () =>
+            {
+                await next(context).ConfigureAwait(false);
+                return context.Features.Get<StartupBoundary>() != null;
+            }, startup: true);
+
+        /// <summary>
+        /// Resumes the original request and response before listener middleware starts.
+        /// </summary>
+        internal static void EnterListener(HttpContext context)
+        {
+            if (context.Features.Get<StartupBoundary>() is { } boundary)
+            {
+                context.Features.Set<StartupBoundary>(null);
+                boundary.Restore();
+            }
+        }
+
+        private sealed record StartupBoundary(Action Restore);
+
+        private static async Task<bool> RunPreliminaryAsync(
+            HttpContext context, Func<Task<bool>> handle, bool startup = false)
         {
             var responses = new WssValidationResponses(context);
             var body = new MemoryStream();
+            IDisposable? metadata = WebApiHttpsStartupContributor.IsolateHeaderRequest(context);
+            var original = new ResponseScope(context);
+            void Restore()
+            {
+                if (metadata != null)
+                {
+                    original.Dispose();
+                    metadata.Dispose();
+                    metadata = null;
+                }
+            }
             try
             {
-                ScratchResponse scratch;
-                using (WebApiHttpsStartupContributor.IsolateHeaderRequest(context))
-                using (new ResponseScope(context))
+                ScratchResponse scratch = responses.Begin(body);
+                if (startup)
                 {
-                    scratch = responses.Begin(body);
-                    IAuthenticationHandler? handler = await provider.GetHandlerAsync(context, scheme)
-                        .ConfigureAwait(false);
-                    if (handler is not IAuthenticationRequestHandler requestHandler)
+                    context.Features.Set(new StartupBoundary(() =>
                     {
-                        throw new InvalidOperationException("The registered request handler is unavailable.");
-                    }
-                    if (!await requestHandler.HandleRequestAsync().ConfigureAwait(false))
-                    {
-                        return false;
-                    }
-                    await scratch.BodyFeature.CompleteAsync().ConfigureAwait(false);
+                        Restore();
+                        if (!responses.m_starting.IsEmpty)
+                        {
+                            // Outer callbacks still run before commit, but their writes stay off the wire.
+                            context.Response.OnStarting(async () =>
+                            {
+                                if (context.Response.StatusCode < 400)
+                                {
+                                    using var request = WebApiHttpsStartupContributor.IsolateHeaderRequest(context);
+                                    await responses.RunStartingAsync([scratch]).ConfigureAwait(false);
+                                }
+                            });
+                        }
+                    }));
+                }
+                if (!await handle().ConfigureAwait(false))
+                {
+                    return false;
                 }
 
+                await scratch.BodyFeature.CompleteAsync().ConfigureAwait(false);
+                Restore();
                 await responses.PublishHeadersAsync(context.Response, [scratch]).ConfigureAwait(false);
                 context.Response.StatusCode = scratch.StatusCode;
                 if (body.Length != 0)
@@ -107,7 +171,12 @@ namespace Opc.Ua.Bindings.WebApi
             }
             finally
             {
-                if (responses.m_completions.Count != 0)
+                Restore();
+                if (startup)
+                {
+                    context.Features.Set<StartupBoundary>(null);
+                }
+                if (!responses.m_completions.IsEmpty)
                 {
                     context.Response.OnCompleted(async () =>
                     {
@@ -127,9 +196,9 @@ namespace Opc.Ua.Bindings.WebApi
         /// <summary>
         /// Starts a fresh scratch response without losing cleanup from earlier attempts.
         /// </summary>
-        internal ScratchResponse Begin(Stream? body = null)
+        internal ScratchResponse Begin(Stream? body = null, HttpContext? current = null)
         {
-            var response = new ScratchResponse(this, tokenContext.Features, body ?? Stream.Null);
+            var response = new ScratchResponse(this, current ?? tokenContext, body ?? Stream.Null);
             Select(response);
             return response;
         }
@@ -139,8 +208,8 @@ namespace Opc.Ua.Bindings.WebApi
         /// </summary>
         internal void Select(ScratchResponse response)
         {
-            SelectFeatures(tokenContext, response.Features);
-            SelectResponse(tokenContext, response, response.BodyFeature, response);
+            SelectFeatures(response.Context, response.Features);
+            SelectResponse(response.Context, response, response.BodyFeature, response);
         }
 
         /// <summary>
@@ -170,6 +239,17 @@ namespace Opc.Ua.Bindings.WebApi
                 request.Features.Get<IResponseCookiesFeature>());
         }
 
+        /// <summary>
+        /// Routes a forwarded denial's callbacks through the context that owns its handler.
+        /// </summary>
+        internal void BindDenialContext(HttpContext current)
+        {
+            if (current.Features.Get<IHttpResponseFeature>() is DenialResponse denial)
+            {
+                current.Features.Set<IHttpResponseFeature>(denial.ForContext(current));
+            }
+        }
+
         private static void SelectResponse(
             HttpContext context,
             IHttpResponseFeature? response,
@@ -180,6 +260,25 @@ namespace Opc.Ua.Bindings.WebApi
             context.Features.Set(body);
             // The cached cookie writer retains the header dictionary it was created for.
             context.Features.Set(cookies);
+        }
+
+        private async Task RunStartingAsync(HashSet<ScratchResponse> selected)
+        {
+            using var restore = new ResponseScope(tokenContext);
+            foreach (ScratchResponse scratch in selected)
+            {
+                PrepareReplay?.Invoke(scratch.Features);
+            }
+            // A forwarding caller may register callbacks both before and after the target.
+            while (m_starting.TryPop(out var entry))
+            {
+                if (selected.Contains(entry.Response))
+                {
+                    using IDisposable? ambient = EnterNested(entry.Response.Context);
+                    Select(entry.Response);
+                    await entry.Callback(entry.State).ConfigureAwait(false);
+                }
+            }
         }
 
         /// <summary>
@@ -194,21 +293,8 @@ namespace Opc.Ua.Bindings.WebApi
             var seen = new HashSet<ScratchResponse>();
             ScratchResponse[] selected = accepted.Where(seen.Add).ToArray();
             using (enterIsolation?.Invoke())
-            using (new ResponseScope(tokenContext))
             {
-                foreach (ScratchResponse scratch in selected)
-                {
-                    PrepareReplay?.Invoke(scratch.Features);
-                }
-                // A forwarding caller may register callbacks both before and after the target.
-                while (m_starting.TryPop(out var entry))
-                {
-                    if (seen.Contains(entry.Response))
-                    {
-                        Select(entry.Response);
-                        await entry.Callback(entry.State).ConfigureAwait(false);
-                    }
-                }
+                await RunStartingAsync(seen).ConfigureAwait(false);
             }
 
             // The cookie policy and other host response features must see the real ambient request.
@@ -283,17 +369,18 @@ namespace Opc.Ua.Bindings.WebApi
             // Late challenge authentication and denial callbacks share the same LIFO stack.
             while (m_completions.TryPop(out var entry))
             {
-                using var restore = new ResponseScope(tokenContext);
                 try
                 {
+                    using var restore = new ResponseScope(entry.Context);
+                    using IDisposable? ambient = EnterNested(entry.Context);
                     if (entry.Response != null)
                     {
                         Select(entry.Response);
-                        PrepareReplay?.Invoke(tokenContext.Features);
+                        PrepareReplay?.Invoke(entry.Context.Features);
                     }
                     else
                     {
-                        SelectFeatures(tokenContext, entry.Features);
+                        SelectFeatures(entry.Context, entry.Features);
                     }
                     await entry.Callback(entry.State).ConfigureAwait(false);
                 }
@@ -308,6 +395,9 @@ namespace Opc.Ua.Bindings.WebApi
             }
         }
 
+        private IDisposable? EnterNested(HttpContext context) =>
+            ReferenceEquals(context, tokenContext) ? null : EnterContext!(context);
+
         private static bool IsUpgradeHeader(string name)
         {
             return string.Equals(name, "Connection", StringComparison.OrdinalIgnoreCase) ||
@@ -317,10 +407,10 @@ namespace Opc.Ua.Bindings.WebApi
                 name.StartsWith("Sec-WebSocket-", StringComparison.OrdinalIgnoreCase);
         }
 
-        private readonly Stack<(ScratchResponse Response, Func<object, Task> Callback, object State)> m_starting =
-            new();
-        private readonly Stack<(IFeatureCollection Features, ScratchResponse? Response,
-            Func<object, Task> Callback, object State)> m_completions = new();
+        private readonly ConcurrentStack<(ScratchResponse Response, Func<object, Task> Callback, object State)>
+            m_starting = new();
+        private readonly ConcurrentStack<(HttpContext Context, IFeatureCollection Features,
+            ScratchResponse? Response, Func<object, Task> Callback, object State)> m_completions = new();
 
         // Scratch dictionaries already coalesce writes within a scheme. Preserve list-valued
         // fields across schemes and middleware without duplicating singleton fields.
@@ -347,7 +437,7 @@ namespace Opc.Ua.Bindings.WebApi
             {
                 m_original.Dispose();
                 m_request.Dispose();
-                if (m_discarded.m_completions.Count != 0)
+                if (!m_discarded.m_completions.IsEmpty)
                 {
                     m_context.Response.OnCompleted(m_discarded.CompleteAsync);
                 }
@@ -401,6 +491,10 @@ namespace Opc.Ua.Bindings.WebApi
 
             public bool HasStarted => response.HasStarted;
 
+            public DenialResponse ForContext(HttpContext current) => ReferenceEquals(current, context)
+                ? this
+                : new DenialResponse(owner, current, response, () => owner.EnterContext!(current));
+
             [Obsolete("Use IHttpResponseBodyFeature.Stream instead.")]
             public Stream Body
             {
@@ -421,13 +515,13 @@ namespace Opc.Ua.Bindings.WebApi
             }
 
             public void OnCompleted(Func<object, Task> callback, object state) =>
-                owner.m_completions.Push((context.Features, null, callback, state));
+                owner.m_completions.Push((context, context.Features, null, callback, state));
         }
 
         /// <summary>
         /// A scratch response with real callback registration and isolated headers.
         /// </summary>
-        internal sealed class ScratchResponse(WssValidationResponses owner, IFeatureCollection features, Stream body) :
+        internal sealed class ScratchResponse(WssValidationResponses owner, HttpContext context, Stream body) :
             HttpResponseFeature, IResponseCookiesFeature, IResponseCookies
         {
             /// <summary>
@@ -438,7 +532,12 @@ namespace Opc.Ua.Bindings.WebApi
             /// <summary>
             /// The request state of the attempt that registered the response callbacks.
             /// </summary>
-            internal IFeatureCollection Features { get; } = features;
+            internal IFeatureCollection Features { get; } = context.Features;
+
+            /// <summary>
+            /// The context to which the originating callback is bound.
+            /// </summary>
+            internal HttpContext Context { get; } = context;
 
             private Dictionary<string, Action<IResponseCookies>>? m_cookies;
             private IResponseCookies? m_writer;
@@ -502,7 +601,7 @@ namespace Opc.Ua.Bindings.WebApi
 
             /// <inheritdoc/>
             public override void OnCompleted(Func<object, Task> callback, object state) =>
-                owner.m_completions.Push((Features, this, callback, state));
+                owner.m_completions.Push((Context, Features, this, callback, state));
         }
     }
 }

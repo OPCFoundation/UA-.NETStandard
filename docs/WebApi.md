@@ -281,8 +281,9 @@ by their type in `HttpContext.Items` are available to the identity mapper
 after authorization, not during policy evaluation. Their scopes live until
 the upgrade request completes. Each authentication scheme, including a nested
 query, starts with fresh request features including the original `RawTarget`.
-Changes to the path, query, headers,
-connection addresses or TLS client certificate do not affect the caller,
+Overlapping nested queries use independent request contexts, including
+for their callbacks. Changes to the path, query, headers, connection
+addresses or TLS client certificate do not affect the caller,
 another scheme or the authorization policy. The TLS handshake view does
 not expose the underlying connection or stream. Read the negotiated
 algorithms from `ITlsHandshakeFeature.NegotiatedCipherSuite`, not the
@@ -318,6 +319,8 @@ For companion upgrades, the listener discards response headers, cookies
 and `OnStarting` callbacks from preliminary header authentication when
 middleware continues to the listener. Registered `IAuthenticationRequestHandler`
 schemes can still terminate the request and send their own response.
+The listener isolates preliminary startup-filter output even if a filter
+calls a handler directly instead of using the authentication service.
 Cleanup callbacks run in either case.
 If an authorization policy stops the request before companion validation,
 its challenge or forbid is sent to the client. During companion

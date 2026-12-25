@@ -958,11 +958,13 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
         [TestCase("handler")]
         [TestCase("custom-handler")]
         [TestCase("untracked")]
+        [TestCase("untracked-rejected")]
         [TestCase("default")]
         public async Task EarlierHeaderAuthenticationCannotSupplyWssPolicyItemsAsync(string mode)
         {
             bool captureRefused = false;
-            bool explicitCapture = mode is not ("middleware" or "default" or "untracked");
+            bool untracked = mode.StartsWith("untracked", StringComparison.Ordinal);
+            bool explicitCapture = !untracked && mode is not ("middleware" or "default");
             string header = CreateJwt(s_jwtSigningKey, subject: "header");
             static void WriteDenial(HttpResponse response)
             {
@@ -983,7 +985,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                     {
                         services.AddSingleton<IStartupFilter>(new AuthenticateHeaderFirst(mode));
                     }
-                    if (mode is "custom-handler" or "untracked")
+                    if (mode == "custom-handler" || untracked)
                     {
                         services.AddAuthentication().AddScheme<SameTokenPolicyOptions, SameTokenPolicyHandler>(
                             mode, options => options.Token = header);
@@ -1011,7 +1013,14 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 {
                     OnChallenge = context =>
                     {
-                        WriteDenial(context.Response);
+                        if (untracked)
+                        {
+                            context.Response.Headers["X-Companion-Challenge"] = "denied";
+                        }
+                        else
+                        {
+                            WriteDenial(context.Response);
+                        }
                         context.HandleResponse();
                         return Task.CompletedTask;
                     },
@@ -1031,12 +1040,16 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                     }
                 }).ConfigureAwait(false);
 
+            bool reject = mode == "untracked-rejected";
+            string offer = reject ? "invalid" : CreateJwt(s_jwtSigningKey, subject: "member");
             using ClientWebSocket socket = await listener.ConnectWebSocketAsync(
-                Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + CreateJwt(s_jwtSigningKey, subject: "member"),
+                Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + offer,
                 new AuthenticationHeaderValue("Bearer", header))
                 .ConfigureAwait(false);
-            Assert.That(socket.HttpStatusCode, Is.EqualTo(HttpStatusCode.SwitchingProtocols));
+            Assert.That(socket.HttpStatusCode, Is.EqualTo(
+                reject ? HttpStatusCode.Unauthorized : HttpStatusCode.SwitchingProtocols));
             Assert.That(captureRefused, Is.EqualTo(explicitCapture));
+            Assert.That(socket.HttpResponseHeaders!.ContainsKey("X-Companion-Challenge"), Is.EqualTo(reject));
             Assert.That(socket.HttpResponseHeaders!.ContainsKey("X-Header-Grant"), Is.False);
             Assert.That(socket.HttpResponseHeaders.ContainsKey("X-Header-Denial"), Is.False);
             Assert.That(socket.HttpResponseHeaders.ContainsKey("X-Header-Starting"), Is.False);
@@ -1065,6 +1078,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                                 request.Response.StatusCode = (int)HttpStatusCode.OK;
                                 break;
                             case "untracked":
+                            case "untracked-rejected":
                                 var direct = request.RequestServices.GetRequiredService<SameTokenPolicyHandler>();
                                 await direct.InitializeAsync(
                                     new AuthenticationScheme(mode, null, typeof(SameTokenPolicyHandler)), request)
@@ -2708,13 +2722,16 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                     return Task.FromResult(AuthenticateResult.NoResult());
                 }
 
-                if (Scheme.Name is "custom-handler" or "untracked")
+                if (Scheme.Name is "custom-handler" or "untracked" or "untracked-rejected")
                 {
                     Context.Items["header-grant"] = true;
-                    if (Scheme.Name == "custom-handler")
+                    Response.Headers["X-Header-Grant"] = "header";
+                    Response.Cookies.Append("grant", "header");
+                    Response.OnStarting(() =>
                     {
-                        Response.Headers["X-Header-Grant"] = "header";
-                    }
+                        Response.Headers["X-Header-Starting"] = "header";
+                        return Task.CompletedTask;
+                    });
                 }
                 var principal = new ClaimsPrincipal(
                     new ClaimsIdentity(

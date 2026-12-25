@@ -51,6 +51,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
         private const string TestIssuer = "https://test-issuer.example";
         private const string TestAudience = "test-audience";
         private static readonly string[] s_readerOnlyRoles = ["reader"];
+        private static readonly string[] s_nestedSchemes = ["first", "second"];
 
         /// <summary>
         /// 64-byte (512-bit) HMAC key — well above the minimum 256-bit
@@ -1515,6 +1516,87 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             await request.Features.Get<ValidatedWssBearerToken>()!.TryPublishHeadersAsync!(static () => true)
                 .ConfigureAwait(false);
             Assert.That(request.Response.Headers.ContainsKey("X-Grant"), Is.False);
+        }
+
+        [Test]
+        public async Task OverlappingNestedCallsRetainTheirOwnRequestScopeAndCallbacksAsync()
+        {
+            var firstReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var secondReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var firstDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var observed = new List<string>();
+            var events = new JwtBearerEvents
+            {
+                OnTokenValidated = async outer =>
+                {
+                    outer.HttpContext.Items["owner"] = "outer";
+                    Task<AuthenticateResult> first = outer.HttpContext.AuthenticateAsync("first");
+                    await firstReady.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                    Task<AuthenticateResult> second = outer.HttpContext.AuthenticateAsync("second");
+                    await first.ConfigureAwait(false);
+                    firstDone.SetResult();
+                    await second.ConfigureAwait(false);
+                    observed.Add((string)outer.HttpContext.Items["owner"]!);
+                }
+            };
+            using ServiceProvider root = BuildServiceProviderWithBearerAuth(events, services =>
+            {
+                services.AddScoped<ScopedPermission>();
+                foreach (string name in s_nestedSchemes)
+                {
+                    services.AddAuthentication().AddJwtBearer(name, options =>
+                    {
+                        ConfigureTestJwtValidation(options);
+                        options.Events = new JwtBearerEvents
+                        {
+                            OnTokenValidated = async context =>
+                            {
+                                HttpContext request = context.HttpContext;
+                                var scoped = request.RequestServices.GetRequiredService<ScopedPermission>();
+                                var accessor = request.RequestServices.GetRequiredService<IHttpContextAccessor>();
+                                request.Items["owner"] = name;
+                                request.Request.Path = $"/{name}";
+                                void Record()
+                                {
+                                    bool same = ReferenceEquals(accessor.HttpContext, request) &&
+                                        ReferenceEquals(scoped, request.RequestServices
+                                            .GetRequiredService<ScopedPermission>());
+                                    observed.Add($"{request.Items["owner"]}:{request.Request.Path}:{same}");
+                                }
+                                request.Response.OnCompleted(() =>
+                                {
+                                    Record();
+                                    return Task.CompletedTask;
+                                });
+                                if (name == "first")
+                                {
+                                    firstReady.SetResult();
+                                    await secondReady.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                                }
+                                else
+                                {
+                                    secondReady.SetResult();
+                                    await firstDone.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                                }
+                                Record();
+                            }
+                        };
+                    });
+                }
+            });
+            using IServiceScope scope = root.CreateScope();
+            string token = CreateJwt(s_signingKeyBytes, TestIssuer, TestAudience, "member");
+            HttpContext request = CreateContext(scope.ServiceProvider, token);
+            var response = new WssValidationResponses(request);
+            response.Begin();
+            bool accepted = await WebApiHttpsStartupContributor.ValidateWssBearerTokenAsync(request, token)
+                .ConfigureAwait(false);
+            await response.CompleteAsync().ConfigureAwait(false);
+            Assert.That(accepted, Is.True);
+            Assert.That(observed, Is.EqualTo(new List<string>
+            {
+                "first:/first:True", "second:/second:True", "outer", "second:/second:True", "first:/first:True"
+            }));
         }
 
         [Test]
