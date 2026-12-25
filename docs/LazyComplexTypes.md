@@ -53,8 +53,12 @@ worker waits. Conversion takes place before callbacks and item caches see the no
 For example, if message 2 is waiting for a type and 3 arrives, do not deliver 3 first. After reconnect,
 the old capture may no longer be usable. The worker can request a fresh copy of 2 with Republish and
 then deliver 3. It must account for both messages already buffered behind a gap and messages still
-in the incoming queue. A model-only refresh is not a session replacement and must not strand a file
-handle or an acknowledgement. If the server no longer retains a message, recovery cannot recreate it.
+in the incoming queue. An empty transfer list means the server has no copies. Reactivation of the same
+session gives no list, so the worker can still try Republish for an interrupted message. If a transfer
+Republish fails transiently, the next Publish or keep-alive lets the worker retry before newer data.
+After three failed attempts, or when the server no longer has a copy, the worker moves on without
+delivering the missing value out of order. The failure observer receives the original conversion error.
+A model-only refresh is not a session replacement and must not strand a file handle or an acknowledgement.
 Bounded client queues and the server retransmission queue are not a guarantee of lossless delivery.
 
 ## Preserve a completed operation

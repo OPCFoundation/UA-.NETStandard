@@ -21,8 +21,5 @@ namespace Opc.Ua
         public const int GlobalDiscoveryServerClient = 10;
         public const int PullDcaConnection = 30;
         public const int ServerPushConfigurationClient = 20;
-
-        /// <summary>Local delivery failures after a completed push operation.</summary>
-        public const int ServerPushConfigurationDelivery = 40;
     }
 }

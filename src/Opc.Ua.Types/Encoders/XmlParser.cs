@@ -2325,12 +2325,9 @@ namespace Opc.Ua
                 this, typeId, fieldName, inVariant, typed, out IExtensionObjectCapturePolicy? policy) &&
                 bodyChild != null)
             {
-                return ExtensionObject.FromCapture(binary
-                    ? new BinaryEncoder.ExtensionObjectCapture(
-                        typeId, ReadBinaryBody(), policy, this, m_nestingLevel, m_namespaceMappings, m_serverMappings)
-                    : new XmlDecoder.ExtensionObjectCapture(
-                        typeId, ReadXmlBody(bodyChild), policy, this, m_nestingLevel,
-                        m_namespaceMappings, m_serverMappings));
+                return XmlDecoder.ExtensionObjectCapture.Create(
+                    typeId, policy, this, m_nestingLevel, m_namespaceMappings, m_serverMappings,
+                    binary ? ReadBinaryBody() : default, binary ? default : ReadXmlBody(bodyChild));
             }
             if (bodyChild == null)
             {

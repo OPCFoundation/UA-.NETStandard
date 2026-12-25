@@ -62,7 +62,7 @@ namespace Opc.Ua
         public const int SubscriptionValueRefresh = 610;
 
         /// <summary>Application value resolution and delivery diagnostics.</summary>
-        public const int SubscriptionValueResolution = 620;
+        public const int SubscriptionServiceDelivery = 620;
 
         /// <summary>
         /// The <see cref="Microsoft.Extensions.Logging.ILogger"/> category name that

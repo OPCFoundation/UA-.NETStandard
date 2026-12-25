@@ -3419,11 +3419,9 @@ namespace Opc.Ua
             if (ExtensionObjectCaptureBase.TrySelectPolicy(
                 this, typeId, fieldName, inVariant, typed, out IExtensionObjectCapturePolicy? policy))
             {
-                return ExtensionObject.FromCapture(binary
-                    ? new BinaryEncoder.ExtensionObjectCapture(
-                        typeId, ReadBinaryBody(), policy, this, m_nestingLevel, m_namespaceMappings, m_serverMappings)
-                    : new ExtensionObjectCapture(
-                        typeId, ReadXmlBody(), policy, this, m_nestingLevel, m_namespaceMappings, m_serverMappings));
+                return ExtensionObjectCapture.Create(
+                    typeId, policy, this, m_nestingLevel, m_namespaceMappings, m_serverMappings,
+                    binary ? ReadBinaryBody() : default, binary ? default : ReadXmlBody());
             }
             if (binary)
             {
@@ -3681,6 +3679,21 @@ namespace Opc.Ua
             protected override IEncodeable? DecodeBody(IServiceMessageContext context, IEncodeableType activator)
             {
                 return Raw.TryGetAsXml(out XmlElement xml) ? DecodeXml(Raw.TypeId, xml, context, this) : null;
+            }
+
+            /// <summary>
+            /// Captures the XML reader's validated body. A ByteString child uses the binary codec,
+            /// even for null bytes, but retains the XML envelope's decoder state.
+            /// </summary>
+            internal static ExtensionObject Create(
+                ExpandedNodeId typeId, IExtensionObjectCapturePolicy policy, IDecoder decoder, uint nestingLevel,
+                ushort[]? namespaceMappings, ushort[]? serverMappings, ByteString bytes, XmlElement xml)
+            {
+                return ExtensionObject.FromCapture(!xml.IsNull
+                    ? new ExtensionObjectCapture(
+                        typeId, xml, policy, decoder, nestingLevel, namespaceMappings, serverMappings)
+                    : new BinaryEncoder.ExtensionObjectCapture(
+                        typeId, bytes, policy, decoder, nestingLevel, namespaceMappings, serverMappings));
             }
 
             /// <summary>

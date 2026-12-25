@@ -3,6 +3,7 @@
 
 using System;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 
 namespace Opc.Ua.Client
 {
@@ -25,9 +26,10 @@ namespace Opc.Ua.Client
         /// </summary>
         /// <typeparam name="T">The expected server response.</typeparam>
         /// <param name="send">Invokes the control operation once.</param>
+        /// <param name="projectFailure">Optionally excludes undeliverable fields from the applied result.</param>
         /// <returns>The server response and any local conversion error.</returns>
         internal static async ValueTask<(T Response, ComplexTypeDeliveryException? Error)> ReceiveAsync<T>(
-            Func<ValueTask<T>> send) where T : class, IServiceResponse
+            Func<ValueTask<T>> send, Func<T, T>? projectFailure = null) where T : class, IServiceResponse
         {
             try
             {
@@ -35,8 +37,25 @@ namespace Opc.Ua.Client
             }
             catch (ComplexTypeDeliveryException ex) when (ex.Response is T received)
             {
-                return (received, ex);
+                return (projectFailure == null ? received : projectFailure(received), ex);
             }
         }
+    }
+
+    /// <summary>
+    /// Shared diagnostics for subscription control operations.
+    /// </summary>
+    internal static partial class SubscriptionServiceDeliveryLog
+    {
+        /// <summary>
+        /// Distinguishes a local delivery failure from a failed wire operation.
+        /// </summary>
+        [LoggerMessage(EventId = ClientEventIds.SubscriptionServiceDelivery + 0, Level = LogLevel.Error,
+            Message = "Subscription {SubscriptionId}: server responded but local delivery failed: {StatusCode}.")]
+        public static partial void SubscriptionServiceDeliveryFailed(
+            this ILogger logger,
+            Exception exception,
+            uint subscriptionId,
+            StatusCode statusCode);
     }
 }

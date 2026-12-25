@@ -275,8 +275,12 @@ namespace Opc.Ua.AI.Tests
             });
         }
 
-        [Test]
-        public async Task ReadResponseAsyncWhenTypedOpenFailsUsesBrowseNameMethodsAsync()
+        /// <summary>
+        /// The fallback file method must return a ByteString, not silently truncate a malformed response.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task ReadResponseAsyncWhenTypedOpenFailsUsesBrowseNameMethodsAsync(bool malformed)
         {
             var harness = new AISessionHarness();
             harness.AddChild(s_transferId, BrowseNames.Response, s_responseFileId);
@@ -300,7 +304,8 @@ namespace Opc.Ua.AI.Tests
                 }
                 if (request.MethodId == instanceRead)
                 {
-                    return CallResult(StatusCodes.Good, [Variant.From(ByteString.From([14, 15]))]);
+                    return CallResult(StatusCodes.Good,
+                        [malformed ? Variant.From(42) : Variant.From(ByteString.From([14, 15]))]);
                 }
                 if (request.MethodId == instanceClose)
                 {
@@ -310,15 +315,20 @@ namespace Opc.Ua.AI.Tests
                 throw new InvalidOperationException($"Unexpected method {request.MethodId}.");
             });
 
-            ByteString result = await harness.Client.Transfer(s_transferId)
-                .ReadResponseAsync(4)
-                .ConfigureAwait(false);
-
-            Assert.Multiple(() =>
+            if (malformed)
             {
+                MethodOutputException? error = await Assert.ThrowsAsync<MethodOutputException>(
+                    async () => await harness.Client.Transfer(s_transferId).ReadResponseAsync(4)
+                        .ConfigureAwait(false)).ConfigureAwait(false);
+                Assert.That(error!.Response.Results[0].OutputArguments[0], Is.EqualTo(Variant.From(42)));
+            }
+            else
+            {
+                ByteString result = await harness.Client.Transfer(s_transferId)
+                    .ReadResponseAsync(4).ConfigureAwait(false);
                 Assert.That(result.Span.ToArray(), Is.EqualTo(new byte[] { 14, 15 }));
-                Assert.That(closeCalls, Is.EqualTo(1));
-            });
+            }
+            Assert.That(closeCalls, Is.EqualTo(1));
         }
 
         [Test]

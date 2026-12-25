@@ -1982,5 +1982,14 @@ namespace Opc.Ua.Gds.Client
             Level = LogLevel.Debug,
             Message = "Failed to close the ConfigurationFile upload handle.")]
         public static partial void FailedToCloseConfigurationFileHandle(this ILogger logger, Exception exception);
+
+        /// <summary>
+        /// Reports a local header failure separately from the received configuration method result.
+        /// </summary>
+        [LoggerMessage(
+            EventId = GdsClientCommonEventIds.ServerPushConfigurationClient + 6,
+            Level = LogLevel.Warning,
+            Message = "Using the received ConfigurationFile method result after local header delivery failed.")]
+        public static partial void ConfigurationFileHeaderDeliveryFailed(this ILogger logger, Exception exception);
     }
 }
