@@ -620,32 +620,32 @@ discovery of unused types separately from the cost of each read.
 #### Example: one server-defined Vector
 
 These are client medians from five alternating Release runs on Windows, .NET 10, against the same
-local reference server built from `master` (`65f923e9f`). Each run used a 5-second warmup and a
+local reference server built from `master` (`4dce71463`). Each run used a 5-second warmup and a
 12-second measurement window. Fresh sessions include connect, one read and disposal. Warm reads
 reuse a session. CPU is process time; bytes are managed allocations, not retained memory.
 
 | Delivery | Fresh CPU (ms) | Fresh elapsed (ms) | Fresh bytes | Warm CPU (us) | Warm elapsed (us) | Warm bytes |
 |---|---:|---:|---:|---:|---:|---:|
-| Full on master | 16.06 | 15.58 | 3,971,948 | 63.14 | 65.46 | 1,904 |
-| Full with this change | 16.43 | 16.15 | 3,977,477 | 64.73 | 67.22 | 1,912 |
-| Materialized | 7.09 | 5.38 | 692,522 | 68.22 | 70.56 | 4,672 |
-| Explicit, receive without resolving | 5.79 | 4.46 | 281,892 | 67.14 | 69.32 | 2,200 |
-| Explicit, resolve every read | 7.48 | 5.56 | 698,472 | 71.75 | 74.68 | 4,616 |
+| Full on master | 15.39 | 15.03 | 3,978,744 | 64.32 | 67.01 | 1,904 |
+| Full with this change | 14.63 | 14.73 | 3,974,219 | 62.71 | 66.70 | 1,912 |
+| Materialized | 7.52 | 5.56 | 692,206 | 67.82 | 71.90 | 4,672 |
+| Explicit, receive without resolving | 5.42 | 4.30 | 281,911 | 63.45 | 65.24 | 2,200 |
+| Explicit, resolve every read | 7.31 | 5.56 | 692,404 | 70.88 | 73.19 | 4,616 |
 
 Materialized allocated 83% less on the first cycle, but about 2.5 times as much per warm read as
 full loading. For this one value the allocation advantage disappears after roughly 1,190 more typed
 reads. Receiving the encoded payload without resolving it cut first-cycle allocations by 93% relative
-to full loading. The median warm working set was 86-91 MiB across modes, so the allocation
+to full loading. The median warm working set was 87-90 MiB across modes, so the allocation
 reduction did not translate into a comparable reduction in resident memory. Timing varied between
-rounds. Full loading added 8 bytes per warm read (+0.42%). Median warm CPU rose 2.5%, but the five
-paired changes ranged from -11% to +5%. Use the workload and your expected session lifetime to decide
+rounds. Full loading added 8 bytes per warm read (+0.42%). Median warm CPU fell 2.5%, but the five
+paired changes ranged from -13% to +3%. Use the workload and your expected session lifetime to decide
 which mode to deploy.
 
 For a client that mostly reads **already registered types**, prefer full or manual loading. With
 `--scenario read --node-type structure --nodes 10 --sessions 1`, ten `BuildInfo` values in one request
-allocated 2,118 bytes with full loading on master, 2,119 with full loading on this branch, 5,709 with
-Explicit and 15,462 with Materialized. Median client CPU per request was 73.70, 72.20, 73.28 and
-81.81 microseconds, respectively.
+allocated 2,119 bytes with full loading on both builds, 5,709 with Explicit and 15,464 with Materialized.
+Median client CPU per request was 68.72 microseconds on master, 66.80 on this branch with full loading,
+69.41 with Explicit and 81.07 with Materialized.
 Materialized retains the encoded bodies and decodes them after receipt to preserve the whole response
 if a codec fails. It shares one lookup for matching bodies but still creates separate application values.
 
