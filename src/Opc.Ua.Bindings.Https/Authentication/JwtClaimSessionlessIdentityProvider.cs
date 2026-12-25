@@ -372,8 +372,10 @@ namespace Opc.Ua.Bindings.WebApi
                     .ToArray());
                 ExpiresAt = expiresAt?.UtcDateTime;
                 var claims = new Dictionary<string, object?>(StringComparer.Ordinal);
-                foreach (IGrouping<string, Claim> group in principal.Claims.GroupBy(
-                    static claim => claim.Type, StringComparer.Ordinal))
+                // The raw claim dictionary cannot represent a different issuer per value.
+                foreach (IGrouping<string, Claim> group in principal.Claims
+                    .Where(claim => string.Equals(claim.Issuer, authority, StringComparison.Ordinal))
+                    .GroupBy(static claim => claim.Type, StringComparer.Ordinal))
                 {
                     string[] values = group.Select(static claim => claim.Value).ToArray();
                     claims.Add(group.Key, values.Length == 1 ? values[0] : Array.AsReadOnly(values));

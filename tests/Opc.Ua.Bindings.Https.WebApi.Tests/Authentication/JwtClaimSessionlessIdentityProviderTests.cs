@@ -109,6 +109,27 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
         }
 
         [Test]
+        public void WssRawClaimsContainOnlyValuesAssertedByTheVerifiedAuthority()
+        {
+            const string issuer = "https://issuer.example";
+            DefaultHttpContext context = BuildContext(SampleJwt, claims:
+            [
+                new Claim("iss", issuer, ClaimValueTypes.String, issuer),
+                new Claim("sub", "member", ClaimValueTypes.String, issuer),
+                new Claim("permission", "read", ClaimValueTypes.String, issuer),
+                new Claim("permission", "write"),
+                new Claim("other", "foreign", ClaimValueTypes.String, "other-issuer"),
+                new Claim("local", "local-only")
+            ]);
+            context.Features.Set(new ValidatedWssBearerToken(null));
+
+            var mapped = (IIdentityClaims)DefaultSessionlessIdentityProvider.Instance.Resolve(context)!;
+            Assert.That(mapped.Claims["permission"], Is.EqualTo("read"));
+            Assert.That(mapped.Claims.ContainsKey("local"), Is.False);
+            Assert.That(mapped.Claims.ContainsKey("other"), Is.False);
+        }
+
+        [Test]
         public void LocallyAddedRoleDoesNotInheritJwtAuthority()
         {
             const string issuer = "https://issuer.example";

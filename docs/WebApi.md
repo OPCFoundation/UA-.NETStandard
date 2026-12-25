@@ -372,7 +372,9 @@ unauthenticated identities and checks that subject, name, scope, role and
 group claims have a consistent authority, even without `iss`. A locally
 added claim does not inherit the JWT issuer. Without `iss`, the mapper
 uses the common asserting authority for role mapping and `ClientUserId`.
-It rejects claims with no identifiable authority or only a local issuer.
+It rejects identities with no identifiable authority or only a local issuer.
+`IIdentityClaims.Claims` includes only raw values asserted by the verified
+authority, not local or third-party additions to the principal.
 The subject, scopes and
 roles remain available through the JWT projection helpers on
 `OperationContext.UserIdentity` after role mapping. Only validated WSS
