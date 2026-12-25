@@ -239,7 +239,6 @@ namespace Opc.Ua.Bindings.WebApi
             string? authority = issuer;
             foreach (ClaimsIdentity identity in principal.Identities)
             {
-                string? identityIssuer = identity.FindFirst("iss")?.Value;
                 foreach (Claim claim in identity.Claims)
                 {
                     if (string.Equals(claim.Type, "iss", StringComparison.OrdinalIgnoreCase) &&
@@ -255,12 +254,9 @@ namespace Opc.Ua.Bindings.WebApi
                         string.Equals(claim.Type, ClaimTypes.Role, StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(claim.Type, "groups", StringComparison.OrdinalIgnoreCase))
                     {
-                        // Locally constructed claims can inherit only their own identity's issuer.
-                        string assertingIssuer = claim.Issuer == ClaimsIdentity.DefaultIssuer
-                            ? identityIssuer ?? ClaimsIdentity.DefaultIssuer
-                            : claim.Issuer;
-                        authority ??= assertingIssuer;
-                        if (!string.Equals(assertingIssuer, authority, StringComparison.Ordinal))
+                        // A locally added grant is not an assertion by the token issuer.
+                        authority ??= claim.Issuer;
+                        if (!string.Equals(claim.Issuer, authority, StringComparison.Ordinal))
                         {
                             return false;
                         }

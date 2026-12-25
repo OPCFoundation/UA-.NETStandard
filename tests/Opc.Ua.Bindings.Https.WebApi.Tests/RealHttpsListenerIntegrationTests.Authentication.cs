@@ -661,6 +661,49 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
         }
 
         [Test]
+        public async Task PreliminaryAuthenticationCannotSupplyCompanionTenantAsync()
+        {
+            bool headerRan = false;
+            bool isolated = false;
+            await using AuthListener listener = await OpenAuthListenerAsync(
+                "bearer",
+                configureBeforeWebApi: app => app.Use((request, next) =>
+                {
+                    request.Request.Headers["X-Tenant"] = "original";
+                    return next(request);
+                }),
+                configureBearer: options => options.Events = new JwtBearerEvents
+                {
+                    OnTokenValidated = context =>
+                    {
+                        if (context.Principal!.HasClaim(ClaimTypes.NameIdentifier, "header"))
+                        {
+                            headerRan = true;
+                            context.Request.Headers["X-Tenant"] = "header";
+                            context.Request.Path = "/header";
+                        }
+                        else
+                        {
+                            isolated = context.Request.Headers["X-Tenant"] == "original" &&
+                                context.Request.Path == "/";
+                        }
+                        return Task.CompletedTask;
+                    }
+                },
+                configureListenerServices: services => services.AddAuthorizationBuilder().SetDefaultPolicy(
+                    new AuthorizationPolicyBuilder().RequireAssertion(auth => auth.Resource is HttpContext request &&
+                        request.Request.Headers["X-Tenant"] == "header").Build())).ConfigureAwait(false);
+            using ClientWebSocket socket = await listener.ConnectWebSocketAsync(
+                Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + CreateJwt(s_jwtSigningKey, subject: "companion"),
+                new AuthenticationHeaderValue("Bearer", CreateJwt(s_jwtSigningKey, subject: "header")))
+                .ConfigureAwait(false);
+
+            Assert.That(headerRan, Is.True);
+            Assert.That(isolated, Is.True);
+            Assert.That(socket.HttpStatusCode, Is.EqualTo(HttpStatusCode.Forbidden));
+        }
+
+        [Test]
         public async Task TokenOpenApiWebSocketUpgradeDoesNotInheritItemsFromHeaderAuthenticationAsync()
         {
             const string grant = "wss-policy-grant";
@@ -1901,21 +1944,43 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             Assert.That(listener.Callback.LastRequest, Is.Null);
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task UpgradeRejectsCredentialsExpiringDuringResponseCallbacksAsync(bool expireDuringCookie)
+        [TestCase("validation", false)]
+        [TestCase("cookie", false)]
+        [TestCase("middleware", false)]
+        [TestCase("startup", false)]
+        [TestCase("startup", true)]
+        public async Task UpgradeRejectsCredentialsExpiringDuringResponseCallbacksAsync(string phase, bool http2)
         {
             var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
             bool started = false;
+            void ExpireOnStarting(IApplicationBuilder app)
+            {
+                app.Use((request, next) =>
+                {
+                    request.Response.OnStarting(async () =>
+                    {
+                        await Task.Yield();
+                        clock.Advance(TimeSpan.FromMinutes(2));
+                    });
+                    return next(request);
+                });
+            }
             await using AuthListener listener = await OpenAuthListenerAsync(
                 "bearer",
                 timeProvider: clock,
-                configureBeforeWebApi: expireDuringCookie
-                    ? app => app.UseCookiePolicy(new CookiePolicyOptions
+                configureListenerServices: phase == "startup"
+                    ? services => services.AddSingleton<IStartupFilter>(
+                        new CaptureBeforeAuthentication(ExpireOnStarting))
+                    : null,
+                configureBeforeWebApi: phase switch
+                {
+                    "middleware" => ExpireOnStarting,
+                    "cookie" => app => app.UseCookiePolicy(new CookiePolicyOptions
                     {
                         OnAppendCookie = _ => clock.Advance(TimeSpan.FromMinutes(2))
-                    })
-                    : null,
+                    }),
+                    _ => null
+                },
                 configureBearer: options => options.Events = new JwtBearerEvents
                 {
                     OnTokenValidated = context =>
@@ -1926,7 +1991,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                             await Task.Yield();
                             context.Response.Headers["X-Verified"] = "discard";
                             started = true;
-                            if (!expireDuringCookie)
+                            if (phase == "validation")
                             {
                                 clock.Advance(TimeSpan.FromMinutes(2));
                             }
@@ -1935,13 +2000,17 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                     }
                 }).ConfigureAwait(false);
             string token = CreateJwt(s_jwtSigningKey, expires: clock.GetUtcNow().UtcDateTime.AddMinutes(1));
+            using HttpMessageInvoker? connection = http2 ? AuthListener.CreateHttp2Connection() : null;
             using ClientWebSocket socket = await listener.ConnectWebSocketAsync(
-                Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + token, authorization: null).ConfigureAwait(false);
+                Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + token, authorization: null, connection)
+                .ConfigureAwait(false);
 
             Assert.That(started, Is.True);
             Assert.That(socket.HttpStatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
             Assert.That(socket.HttpResponseHeaders!.ContainsKey("Set-Cookie"), Is.False);
             Assert.That(socket.HttpResponseHeaders.ContainsKey("X-Verified"), Is.False);
+            Assert.That(socket.HttpResponseHeaders.ContainsKey("Sec-WebSocket-Protocol"), Is.False);
+            Assert.That(socket.HttpResponseHeaders.ContainsKey("Sec-WebSocket-Accept"), Is.False);
         }
 
         // 40 days exceeds a single timer wait, so the expiry wait re-arms.

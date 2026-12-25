@@ -3376,8 +3376,34 @@ namespace Opc.Ua.Bindings
             }
 
 #if NET8_0_OR_GREATER
-            if (context.Features.Get<WebApi.ValidatedWssBearerToken>()?.TryPublishHeadersAsync is { } publishHeaders)
+            bool expiredAtCommit = false;
+            if (context.Features.Get<WebApi.ValidatedWssBearerToken>() is { TryPublishHeadersAsync: { } publishHeaders }
+                validation)
             {
+                if (credentialExpiry is { } deadline)
+                {
+                    HeaderDictionary original = WebApi.WebApiHttpsStartupContributor.CopyHeaders(
+                        context.Response.Headers);
+                    validation.BeforeCommit = () =>
+                    {
+                        validation.BeforeCommit = null;
+                        if (IsCurrent())
+                        {
+                            return;
+                        }
+                        expiredAtCommit = true;
+                        m_logger.OpenApiCredentialExpired(deadline);
+                        context.Response.Headers.Clear();
+                        foreach (var header in original)
+                        {
+                            context.Response.Headers[header.Key] = header.Value;
+                        }
+                        context.Response.StatusCode = (int)HttpStatusCode.Unauthorized;
+                        context.Features.GetRequiredFeature<IHttpResponseFeature>().ReasonPhrase = null;
+                        context.Response.ContentLength = 0;
+                        validation.RestoreRequest?.Invoke();
+                    };
+                }
                 bool published;
                 try
                 {
@@ -3402,6 +3428,13 @@ namespace Opc.Ua.Bindings
             WebSocket ws = await context.WebSockets
                 .AcceptWebSocketAsync(selectedSubProtocol)
                 .ConfigureAwait(false);
+#if NET8_0_OR_GREATER
+            if (expiredAtCommit)
+            {
+                ws.Dispose();
+                return;
+            }
+#endif
             lease.SetAbortAction(ws.Abort);
             lease.CompleteHandshake();
             using var activity = new WebSocketActivity(this, lease);

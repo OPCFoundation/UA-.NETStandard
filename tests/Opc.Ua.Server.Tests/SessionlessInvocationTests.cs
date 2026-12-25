@@ -170,11 +170,11 @@ namespace Opc.Ua.Server.Tests
                 [
                     new ClaimsIdentity(
                     [
-                        new Claim("iss", issuer),
-                        new Claim(ClaimTypes.NameIdentifier, "member"),
-                        new Claim("scope", "browse read"),
-                        new Claim(roleClaim, role),
-                        new Claim("groups", group)
+                        new Claim("iss", issuer, ClaimValueTypes.String, issuer),
+                        new Claim(ClaimTypes.NameIdentifier, "member", ClaimValueTypes.String, issuer),
+                        new Claim("scope", "browse read", ClaimValueTypes.String, issuer),
+                        new Claim(roleClaim, role, ClaimValueTypes.String, issuer),
+                        new Claim("groups", group, ClaimValueTypes.String, issuer)
                     ], "Bearer"),
                     new ClaimsIdentity([new Claim("roles", "Engineer"), new Claim("groups", "plant")])
                 ])

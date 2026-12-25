@@ -95,6 +95,11 @@ namespace Opc.Ua.Bindings.WebApi
         internal Func<Func<bool>, Task<bool>>? TryPublishHeadersAsync { get; init; }
 
         /// <summary>
+        /// Runs at the end of the host's OnStarting callbacks, just before committing the upgrade.
+        /// </summary>
+        internal Action? BeforeCommit { get; set; }
+
+        /// <summary>
         /// Restores the original middleware state on rejection or after the WebSocket closes.
         /// </summary>
         internal Action? RestoreRequest { get; set; }

@@ -324,7 +324,10 @@ uses the real response.
 Accepted callback response headers reach the handshake only after
 admission, credential expiry and OPC UA identity checks pass. The listener
 rechecks expiry after `OnStarting` and before committing the handshake.
-It preserves list-valued headers such as `Vary` from middleware and accepted
+The listener checks again when the host commits the response, after outer
+middleware callbacks. If the credential has expired, it returns 401 without
+the upgrade headers or authentication cookies. It preserves list-valued
+headers such as `Vary` from middleware and accepted
 schemes. It replays surviving `Response.Cookies` operations through the
 original response's cookie policy with the real request as the ambient
 context, in the order left by `Set-Cookie` edits and `OnStarting` callbacks.
@@ -362,7 +365,8 @@ requests without their own authentication token. The default mapper exposes
 the authenticated issuer, roles and groups through `IIdentityClaims` for
 the server's `Role` and `GroupId` mapping rules. The mapper ignores
 unauthenticated identities and checks that subject, name, scope, role and
-group claims have a consistent authority, even without `iss`. The subject, scopes and
+group claims have a consistent authority, even without `iss`. A locally
+added claim does not inherit the JWT issuer. The subject, scopes and
 roles remain available through the JWT projection helpers on
 `OperationContext.UserIdentity` after role mapping. Only validated WSS
 bearer offers use `ClaimTypes.NameIdentifier` as the fallback for a

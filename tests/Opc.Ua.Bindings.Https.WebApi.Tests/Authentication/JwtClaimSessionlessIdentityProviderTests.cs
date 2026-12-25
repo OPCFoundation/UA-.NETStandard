@@ -81,7 +81,8 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
         {
             DefaultHttpContext context = BuildContext(SampleJwt, claims: new Claim("iss", "issuer-a"));
             context.Features.Set(new ValidatedWssBearerToken(null));
-            var second = new ClaimsIdentity([new Claim("roles", "operator")], "second");
+            var second = new ClaimsIdentity(
+                [new Claim("roles", "operator", ClaimValueTypes.String, roleIssuer)], "second");
             if (roleIssuer != null)
             {
                 second.AddClaim(new Claim("iss", roleIssuer));
@@ -100,6 +101,21 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests.Authentication
             {
                 Assert.That(identity, Is.Null);
             }
+        }
+
+        [Test]
+        public void LocallyAddedRoleDoesNotInheritJwtAuthority()
+        {
+            const string issuer = "https://issuer.example";
+            DefaultHttpContext context = BuildContext(SampleJwt, claims:
+            [
+                new Claim("iss", issuer, ClaimValueTypes.String, issuer),
+                new Claim("sub", "member", ClaimValueTypes.String, issuer),
+                new Claim(ClaimTypes.Role, "Engineer")
+            ]);
+            context.Features.Set(new ValidatedWssBearerToken(null));
+
+            Assert.That(DefaultSessionlessIdentityProvider.Instance.Resolve(context), Is.Null);
         }
 
         [Test]

@@ -22,6 +22,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Connections.Features;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Http.Features.Authentication;
@@ -128,7 +129,9 @@ namespace Opc.Ua.Bindings.WebApi
         internal static void ConfigureIsolatedWssAuthentication(IServiceCollection services)
         {
             WssHttpContextAccessor.Configure(services);
-            services.AddScoped<IsolatedTlsConnectionFeature>();
+            services.Insert(0, ServiceDescriptor.Singleton<IStartupFilter, WssHandshakeFilter>());
+            // Each preliminary operation needs a distinct view, disposed with its owning request scope.
+            services.AddTransient<IsolatedTlsConnectionFeature>();
             DecorateAuthenticationService<IAuthenticationService>(
                 services, static inner => new WssAuthenticationService(inner));
             DecorateAuthenticationService<IAuthenticationHandlerProvider>(
@@ -148,6 +151,29 @@ namespace Opc.Ua.Bindings.WebApi
                         descriptor.Lifetime);
                 }
             }
+        }
+
+        // OnStarting runs in reverse order. Register before host startup filters so their
+        // callbacks cannot run after the final credential check.
+        private sealed class WssHandshakeFilter : IStartupFilter
+        {
+            public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+            {
+                app.Use((context, invoke) =>
+                {
+                    if (HttpsTransportListener.IsWssBearerUpgrade(context))
+                    {
+                        context.Response.OnStarting(static state =>
+                        {
+                            var request = (HttpContext)state;
+                            request.Features.Get<ValidatedWssBearerToken>()?.BeforeCommit?.Invoke();
+                            return Task.CompletedTask;
+                        }, context);
+                    }
+                    return invoke(context);
+                });
+                next(app);
+            };
         }
 
         private static void DecorateAuthenticationService<TService>(
@@ -1727,6 +1753,58 @@ namespace Opc.Ua.Bindings.WebApi
             }
         }
 
+        /// <summary>
+        /// Isolates request metadata while retaining middleware's own principal, items and services.
+        /// </summary>
+        internal static IDisposable IsolateHeaderRequest(HttpContext context) => new HeaderRequestScope(context);
+
+        private sealed class HeaderRequestScope : IDisposable
+        {
+            public HeaderRequestScope(HttpContext context)
+            {
+                m_features = context.Features;
+                m_request = m_features.GetRequiredFeature<IHttpRequestFeature>();
+                m_query = m_features.Get<IQueryFeature>();
+                m_cookies = m_features.Get<IRequestCookiesFeature>();
+                m_connection = m_features.Get<IHttpConnectionFeature>();
+                m_identifier = m_features.Get<IHttpRequestIdentifierFeature>();
+                m_tls = m_features.Get<ITlsConnectionFeature>();
+                m_handshake = m_features.Get<ITlsHandshakeFeature>();
+
+                DefaultHttpContext isolated = CreateIsolatedTokenContext(context, context.RequestServices);
+                var request = isolated.Features.GetRequiredFeature<IHttpRequestFeature>();
+                request.RawTarget = m_request.RawTarget;
+                request.Body = m_request.Body;
+                m_features.Set(request);
+                m_features.Set<IQueryFeature>(null);
+                m_features.Set<IRequestCookiesFeature>(null);
+                m_features.Set(isolated.Features.Get<IHttpConnectionFeature>());
+                m_features.Set(isolated.Features.Get<IHttpRequestIdentifierFeature>());
+                m_features.Set(isolated.Features.Get<ITlsConnectionFeature>());
+                m_features.Set(isolated.Features.Get<ITlsHandshakeFeature>());
+            }
+
+            public void Dispose()
+            {
+                m_features.Set(m_request);
+                m_features.Set(m_query);
+                m_features.Set(m_cookies);
+                m_features.Set(m_connection);
+                m_features.Set(m_identifier);
+                m_features.Set(m_tls);
+                m_features.Set(m_handshake);
+            }
+
+            private readonly IFeatureCollection m_features;
+            private readonly IHttpRequestFeature m_request;
+            private readonly IQueryFeature? m_query;
+            private readonly IRequestCookiesFeature? m_cookies;
+            private readonly IHttpConnectionFeature? m_connection;
+            private readonly IHttpRequestIdentifierFeature? m_identifier;
+            private readonly ITlsConnectionFeature? m_tls;
+            private readonly ITlsHandshakeFeature? m_handshake;
+        }
+
         private static DefaultHttpContext CreateIsolatedTokenContext(
             HttpContext context,
             IServiceProvider requestServices,
@@ -1806,7 +1884,10 @@ namespace Opc.Ua.Bindings.WebApi
                 : new IPAddress(address.GetAddressBytes());
         }
 
-        private static HeaderDictionary CopyHeaders(IHeaderDictionary source)
+        /// <summary>
+        /// Copies header storage, including the backing arrays for multi-valued headers.
+        /// </summary>
+        internal static HeaderDictionary CopyHeaders(IHeaderDictionary source)
         {
             var copy = new HeaderDictionary();
             foreach (KeyValuePair<string, StringValues> header in source)

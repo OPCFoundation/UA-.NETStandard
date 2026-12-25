@@ -79,6 +79,7 @@ namespace Opc.Ua.Bindings.WebApi
             try
             {
                 ScratchResponse scratch;
+                using (WebApiHttpsStartupContributor.IsolateHeaderRequest(context))
                 using (new ResponseScope(context))
                 {
                     scratch = responses.Begin(body);
@@ -337,6 +338,7 @@ namespace Opc.Ua.Bindings.WebApi
             {
                 m_context = context;
                 m_original = new ResponseScope(context);
+                m_request = WebApiHttpsStartupContributor.IsolateHeaderRequest(context);
                 m_discarded = new WssValidationResponses(context);
                 m_discarded.Begin();
             }
@@ -344,6 +346,7 @@ namespace Opc.Ua.Bindings.WebApi
             public void Dispose()
             {
                 m_original.Dispose();
+                m_request.Dispose();
                 if (m_discarded.m_completions.Count != 0)
                 {
                     m_context.Response.OnCompleted(m_discarded.CompleteAsync);
@@ -351,6 +354,7 @@ namespace Opc.Ua.Bindings.WebApi
             }
 
             private readonly HttpContext m_context;
+            private readonly IDisposable m_request;
             private readonly ResponseScope m_original;
             private readonly WssValidationResponses m_discarded;
         }
