@@ -200,11 +200,21 @@ The extension method on `IOpcUaServerBuilder` is:
 |---|---|
 | `PrimaryDeploymentId` / `FallbackDeploymentId` | Deployment identifiers published in the address space |
 | `EnableFallback` | Publishes the fallback deployment and `FallsBackTo` reference |
-| `EnableCatalogue` | Publishes catalogue and import-job nodes |
+| `EnableCatalogue` | Publishes the configured inference endpoint under `Sources` |
 | `EnableLearningLoop` | Publishes a `LearningJobType` node for ground-truth sample accounting |
 | `TransferExpiry`, `MaxTransferSize`, `MaxConcurrentTransfers`, `TransferInferenceTimeout` | Bounds for chunked transfers |
 | `AsyncInferenceDelay`, `MaxRetainedJobs` | Bounds and timing for asynchronous inference jobs |
 | `SourceId` | Identifier of the model source |
+
+Use `AIClient.EnumerateSourcesAsync` to find endpoints. A configured model is
+not a catalog import. `AIModelSnapshot.ImportedVersionId` refers to the exact
+catalog Version linked by `ImportedFrom`, not an inference endpoint.
+
+`ListModels` matches a literal, case-sensitive substring of the model name.
+It orders entries by publisher, name and version in Unicode code-point order.
+Pass the same filter and the returned continuation point to fetch the next page.
+If the inventory changes or the server restarts, discard the previous pages and
+start again after `Bad_ContinuationPointInvalid`.
 
 When `EnableLearningLoop` is true, `AINodeManager` publishes one
 `LearningJobType` under `LearningJobs`. Host-level coordinators report

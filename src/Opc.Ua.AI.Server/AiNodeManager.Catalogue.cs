@@ -2,42 +2,27 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua;
 using Opc.Ua.AI;
 using Opc.Ua.AI.Inference;
-using AIRefs = Opc.Ua.AI.ReferenceTypeIds;
+using Opc.Ua.Wot;
 using BrowseNames = Opc.Ua.AI.BrowseNames;
-using ObjectIds = Opc.Ua.ObjectIds;
-using ReferenceTypeIds = Opc.Ua.ReferenceTypeIds;
 
 namespace Opc.Ua.AI.Server
 {
     public sealed partial class AINodeManager
     {
-        private ModelSourceState? m_source;
-
         /// <summary>
-        /// Publishes the source this Server consumes models from.
+        /// Publishes the configured inference endpoint independently of any catalog import.
         /// </summary>
-        /// <remarks>
-        /// <para>
-        /// A source is how the address space says "the models here are not mine".
-        /// It names an endpoint, the dialect that endpoint speaks and - by
-        /// reference, never by value - the credential the Server presents. Without
-        /// it a client browsing a deployment could not tell a model running on this
-        /// machine from one running in somebody else's data centre, which is the
-        /// distinction most operational questions turn on.
-        /// </para>
-        /// <para>
-        /// <c>TestConnection</c> exists so that a commissioning engineer can
-        /// establish that the endpoint, the credential and the network policy are
-        /// right before a deployment depends on them, rather than learning it from
-        /// the first inference that mattered.
-        /// </para>
-        /// </remarks>
         private void BuildCatalogue()
         {
             InferenceBackendOptions options = m_definition.Primary.Options;
@@ -76,21 +61,8 @@ namespace Opc.Ua.AI.Server
                 (context, method, objectId, filter, maxResults, continuationPoint) =>
                     ListModelsAsync(filter, maxResults, continuationPoint, context.CancellationToken);
 
+            // A discovery endpoint is not an exact catalog Version and cannot be an ImportedFrom target.
             Child<FolderState>(m_root!, BrowseNames.Sources).AddChild(m_source);
-
-            // Every model this Server publishes came from that source, and saying so
-            // is what makes the provenance walk terminate somewhere meaningful
-            // instead of at a name.
-            NodeId importedFrom = RefType(AIRefs.ImportedFrom);
-
-            foreach (ModelState? model in new[] { m_primaryModel, m_fallbackModel })
-            {
-                if (model is not null)
-                {
-                    model.AddReference(importedFrom, false, m_source.NodeId);
-                    m_source.AddReference(importedFrom, true, model.NodeId);
-                }
-            }
         }
 
         /// <summary>
@@ -150,30 +122,35 @@ namespace Opc.Ua.AI.Server
             ByteString continuationPoint,
             CancellationToken ct)
         {
-            IReadOnlyList<BackendModel> models = await m_definition.Primary.Provider
-                .ListModelsAsync(
-                    string.IsNullOrEmpty(filter) ? null : filter,
-                    0,
-                    ct)
-                .ConfigureAwait(false);
-
-            // Clause 8.2. The continuation point carries the offset reached so far,
-            // so an enumeration that MaxResults truncated can be resumed rather than
-            // permanently losing everything past the bound - which against a public
-            // catalogue is most of it. An empty point starts at the beginning, and an
-            // empty point returned means the enumeration is complete.
-            int offset = ReadContinuationOffset(continuationPoint);
-            if (offset < 0 || offset > models.Count)
+            int offset = 0;
+            if (continuationPoint.Length != 0)
             {
-                return new ListModelsMethodStateResult
+                if (continuationPoint.Length != sizeof(int) + SHA256.HashSizeInBytes ||
+                    (offset = BinaryPrimitives.ReadInt32LittleEndian(continuationPoint.Memory.Span)) <= 0)
                 {
-                    ServiceResult = StatusCodes.BadContinuationPointInvalid,
-                    Models = ArrayOf<ModelReferenceDataType>.Empty,
-                    NextContinuationPoint = ByteString.Empty
-                };
+                    return InvalidPoint();
+                }
             }
 
-            int take = maxResults == 0 ? models.Count - offset : (int)Math.Min(maxResults, (uint)(models.Count - offset));
+            // Provider filters may differ in case sensitivity or search additional fields.
+            IReadOnlyList<BackendModel> inventory = await m_definition.Primary.Provider
+                .ListModelsAsync(null, 0, ct).ConfigureAwait(false);
+            filter ??= string.Empty;
+            WotCodePointComparer order = WotCodePointComparer.Instance;
+            BackendModel[] ordered = [.. inventory.OrderBy(m => m.Publisher, order)
+                .ThenBy(m => m.Name, order).ThenBy(m => m.Version, order)];
+            BackendModel[] models = filter.Length == 0
+                ? ordered
+                : [.. ordered.Where(m => m.Name.Contains(filter, StringComparison.Ordinal))];
+            if (offset != 0 && (offset >= models.Length ||
+                !CryptographicOperations.FixedTimeEquals(continuationPoint.Memory.Span,
+                    CreateCataloguePoint(ordered, filter, offset).Memory.Span)))
+            {
+                return InvalidPoint();
+            }
+
+            int remaining = models.Length - offset;
+            int take = maxResults == 0 ? remaining : (int)Math.Min(maxResults, (uint)remaining);
             var references = new ModelReferenceDataType[take];
 
             for (int index = 0; index < take; index++)
@@ -192,27 +169,40 @@ namespace Opc.Ua.AI.Server
             {
                 ServiceResult = ServiceResult.Good,
                 Models = new ArrayOf<ModelReferenceDataType>(references),
-                NextContinuationPoint = next < models.Count
-                    ? ByteString.From(BitConverter.GetBytes(next))
+                NextContinuationPoint = next < models.Length
+                    ? CreateCataloguePoint(ordered, filter, next)
                     : ByteString.Empty
             };
+
+            static ListModelsMethodStateResult InvalidPoint()
+            {
+                return new ListModelsMethodStateResult { ServiceResult = StatusCodes.BadContinuationPointInvalid };
+            }
         }
 
         /// <summary>
-        /// Reads the offset a continuation point carries, or -1 when it is malformed.
+        /// Binds the offset to this source, filter and complete ordered identity list without retaining pages.
         /// </summary>
-        private static int ReadContinuationOffset(ByteString continuationPoint)
+        private ByteString CreateCataloguePoint(BackendModel[] inventory, string filter, int offset)
         {
-            ReadOnlyMemory<byte> bytes = continuationPoint.Memory;
-            if (bytes.Length == 0)
+            using var hash = new HMACSHA256(m_cataloguePointKey);
+            using var stream = new CryptoStream(Stream.Null, hash, CryptoStreamMode.Write);
+            using (var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true))
             {
-                return 0;
+                writer.Write(offset);
+                writer.Write(filter);
+                foreach (BackendModel model in inventory)
+                {
+                    writer.Write(model.Publisher);
+                    writer.Write(model.Name);
+                    writer.Write(model.Version);
+                }
             }
-            if (bytes.Length != sizeof(int))
-            {
-                return -1;
-            }
-            return BitConverter.ToInt32(bytes.Span);
+            stream.FlushFinalBlock();
+            byte[] point = new byte[sizeof(int) + SHA256.HashSizeInBytes];
+            BinaryPrimitives.WriteInt32LittleEndian(point, offset);
+            hash.Hash!.CopyTo(point, sizeof(int));
+            return ByteString.From(point);
         }
 
         private static AuthenticationKindEnum ToAuthenticationKind(
@@ -227,5 +217,8 @@ namespace Opc.Ua.AI.Server
                 _ => AuthenticationKindEnum.Anonymous
             };
         }
+
+        private readonly byte[] m_cataloguePointKey = RandomNumberGenerator.GetBytes(SHA256.HashSizeInBytes);
+        private ModelSourceState? m_source;
     }
 }

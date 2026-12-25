@@ -87,7 +87,8 @@ namespace UaLens.Plugins.Companions.Providers
                             new("Digest algorithm", Text(model.DigestAlgorithm)),
                             new("Created", Variant.From(model.CreatedAt)),
                             new("Modified", Variant.From(model.LastModifiedAt)),
-                            new("Source", Variant.From(model.SourceId))
+                            new("Publisher", Text(model.Publisher)),
+                            new("Imported version", Variant.From(model.ImportedVersionId))
                         ],
                         [],
                         "Read-only model metadata. No model download or execution was requested.");

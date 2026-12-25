@@ -685,15 +685,51 @@ namespace Opc.Ua.AI.Tests
                 });
         }
 
+        // TODO: Remove the compatibility checks with the obsolete 2.0 endpoint API.
+#pragma warning disable CS0618
         [Test]
-        public async Task ModelOpenSourceAsyncReturnsNullWhenNoSourceReferenceAsync()
+        public async Task LegacyEndpointIsNotAnImportedVersionAsync()
+        {
+            var h = new AISessionHarness();
+            var publisher = new NodeId(700u, 3);
+            h.AddValueChild(h.ModelNodeId, BrowseNames.Name, new NodeId(9301u, 3), "Legacy");
+            h.AddValueChild(h.ModelNodeId, BrowseNames.Publisher, new NodeId(9310u, 3), publisher);
+            h.AddBrowse(h.ModelNodeId, [h.Ref(s_nodeId, "Endpoint", ObjectTypes.ModelSourceType)]);
+
+            AIModelClient client = h.Client.Model(h.ModelNodeId);
+            AIModelSnapshot snapshot = await client.ReadAsync().ConfigureAwait(false);
+            Assert.That(snapshot.Name, Is.EqualTo("Legacy"));
+            Assert.That(snapshot.Publisher, Is.Null);
+            Assert.That(snapshot.PublisherId, Is.EqualTo(publisher));
+            Assert.That(snapshot.SourceId, Is.EqualTo(s_nodeId));
+            Assert.That(snapshot.ImportedVersionId.IsNull, Is.True);
+            AIModelSourceClient? endpoint = await client.OpenSourceAsync().ConfigureAwait(false);
+            Assert.That(endpoint, Is.Not.Null);
+            Assert.That(endpoint!.SourceNodeId, Is.EqualTo(s_nodeId));
+        }
+
+        [Test]
+        public async Task CatalogVersionCannotBeOpenedAsADiscoveryEndpointAsync()
+        {
+            var h = new AISessionHarness();
+            h.AddBrowse(h.ModelNodeId, [h.Ref(s_nodeId, "v2", ObjectTypes.ModelResourceType)]);
+            AIModelClient client = h.Client.Model(h.ModelNodeId);
+            AIModelSnapshot snapshot = await client.ReadAsync().ConfigureAwait(false);
+            Assert.That(snapshot.ImportedVersionId, Is.EqualTo(s_nodeId));
+            Assert.That(snapshot.SourceId.IsNull, Is.True);
+            Assert.That(await client.OpenSourceAsync().ConfigureAwait(false), Is.Null);
+        }
+#pragma warning restore CS0618
+
+        [Test]
+        public async Task ModelSnapshotHasNoImportedVersionWithoutAnImportReferenceAsync()
         {
             var h = new AISessionHarness();
 
-            AIModelSourceClient? source = await h.Client.Model(h.ModelNodeId)
-                .OpenSourceAsync().ConfigureAwait(false);
+            AIModelSnapshot model = await h.Client.Model(h.ModelNodeId).ReadAsync().ConfigureAwait(false);
 
-            Assert.That(source, Is.Null);
+            Assert.That(model.ImportedVersionId.IsNull, Is.True);
+            Assert.That(model.Publisher, Is.Null);
         }
 
         [Test]
@@ -730,14 +766,15 @@ namespace Opc.Ua.AI.Tests
             var h = new AISessionHarness();
             NodeId modelId = h.ModelNodeId;
             h.AddValueChild(modelId, BrowseNames.ModelId, new NodeId(9300u, 3), "m-full");
-            h.AddValueChild(modelId, BrowseNames.Name, new NodeId(9301u, 3), "FullModel");
+            h.AddValueChild(modelId, BrowseNames.Name, new NodeId(9301u, 3),
+                Variant.From(new LocalizedText("en", "FullModel")));
             h.AddValueChild(modelId, BrowseNames.Version, new NodeId(9302u, 3), "2.0");
             h.AddValueChild(modelId, BrowseNames.Framework, new NodeId(9303u, 3), "ONNX");
             h.AddValueChild(modelId, BrowseNames.Format, new NodeId(9304u, 3), "onnx");
             h.AddValueChild(modelId, BrowseNames.License, new NodeId(9305u, 3), "MIT");
             h.AddValueChild(modelId, BrowseNames.Digest, new NodeId(9306u, 3), ByteString.From([1]));
             h.AddValueChild(modelId, BrowseNames.DigestAlgorithm, new NodeId(9307u, 3), "SHA-256");
-            h.AddValueChild(modelId, BrowseNames.Publisher, new NodeId(9310u, 3), new NodeId(700u, 3));
+            h.AddValueChild(modelId, BrowseNames.Publisher, new NodeId(9310u, 3), "publisher-1");
 
             AIModelSnapshot snapshot = await h.Client.Model(modelId).ReadAsync()
                 .ConfigureAwait(false);
@@ -746,6 +783,8 @@ namespace Opc.Ua.AI.Tests
                 () =>
                 {
                     Assert.That(snapshot.ModelId, Is.EqualTo("m-full"));
+                    Assert.That(snapshot.Name, Is.EqualTo("FullModel"));
+                    Assert.That(snapshot.Publisher, Is.EqualTo("publisher-1"));
                     Assert.That(snapshot.Framework, Is.EqualTo("ONNX"));
                     Assert.That(snapshot.Format, Is.EqualTo("onnx"));
                     Assert.That(snapshot.License, Is.EqualTo("MIT"));

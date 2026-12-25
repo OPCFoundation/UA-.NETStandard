@@ -153,22 +153,21 @@ namespace Opc.Ua.Aot.Tests
         {
             using var harness = new AIClientHarness();
             var cardId = new NodeId("model.card", kInstanceNamespaceIndex);
-            var publisherId = new NodeId("publisher", kInstanceNamespaceIndex);
-            var sourceId = new NodeId("source", kInstanceNamespaceIndex);
+            var versionId = new NodeId("catalog.version", kInstanceNamespaceIndex);
             harness.Channel.AddValue(s_modelId, Ai.BrowseNames.ModelId, "inspection-v2");
-            harness.Channel.AddValue(s_modelId, Ai.BrowseNames.Name, "Inspection");
+            harness.Channel.AddValue(s_modelId, Ai.BrowseNames.Name, Variant.From(new LocalizedText("Inspection")));
             // Missing Version/Framework/License must not shift the later values.
             harness.Channel.AddValue(s_modelId, Ai.BrowseNames.Format, "ONNX");
             harness.Channel.AddValue(s_modelId, Ai.BrowseNames.Digest, ByteString.From([0xA1, 0x00, 0xFE]));
             harness.Channel.AddValue(s_modelId, Ai.BrowseNames.DigestAlgorithm, "SHA-256");
             harness.Channel.AddValue(s_modelId, Ai.BrowseNames.CreatedAt, new DateTimeUtc(2026, 1, 2));
             harness.Channel.AddValue(s_modelId, Ai.BrowseNames.LastModifiedAt, new DateTimeUtc(2026, 2, 3));
-            harness.Channel.AddValue(s_modelId, Ai.BrowseNames.Publisher, publisherId);
+            harness.Channel.AddValue(s_modelId, Ai.BrowseNames.Publisher, "publisher");
             harness.Channel.AddChild(s_modelId, Ai.BrowseNames.Card, cardId, ReferenceTypeIds.HasComponent);
             harness.Channel.AddBrowse(
                 s_modelId,
                 new NodeId(Ai.ReferenceTypes.ImportedFrom, kAiNamespaceIndex),
-                [Reference(sourceId, "Source", Ai.ObjectTypes.ModelSourceType)]);
+                [Reference(versionId, "v2", Ai.ObjectTypes.ModelResourceType)]);
             harness.Channel.AddValue(cardId, Ai.BrowseNames.IntendedUse, "Visual inspection");
             harness.Channel.AddValue(cardId, Ai.BrowseNames.DataJurisdiction, "EU");
             harness.Channel.AddValue(
@@ -191,9 +190,9 @@ namespace Opc.Ua.Aot.Tests
             await Assert.That(snapshot.DigestAlgorithm).IsEqualTo("SHA-256");
             await Assert.That(snapshot.CreatedAt).IsEqualTo(new DateTimeUtc(2026, 1, 2));
             await Assert.That(snapshot.LastModifiedAt).IsEqualTo(new DateTimeUtc(2026, 2, 3));
-            await Assert.That(snapshot.PublisherId).IsEqualTo(publisherId);
+            await Assert.That(snapshot.Publisher).IsEqualTo("publisher");
             await Assert.That(snapshot.CardId).IsEqualTo(cardId);
-            await Assert.That(snapshot.SourceId).IsEqualTo(sourceId);
+            await Assert.That(snapshot.ImportedVersionId).IsEqualTo(versionId);
             await Assert.That(card.NodeId).IsEqualTo(cardId);
             await Assert.That(card.IntendedUse).IsEqualTo("Visual inspection");
             await Assert.That(card.Limitations).IsNull();
