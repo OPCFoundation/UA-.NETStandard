@@ -735,14 +735,35 @@ conditional trials, roles and cleanup. Record the case in
 numbered expected results (`E1`, `E2`, ...) or `E1` for a table's result
 cell, plus `S` and the source line for a separate control. Use the original
 test project, source path, fully qualified method, and exact NUnit display
-names for parameterized cases. Describe what is asserted. A structural
-check is only partial evidence for a procedure that requires a live server.
+names in `variants` for parameterized cases. For parameterized fixtures
+include each fully qualified TRX class name in `fixtures`; every combination
+must pass. For a `TestCaseSource` using `SetName`, include the C# interpolated
+name pattern in `nameTemplate` as well as the exact names in `variants`.
+Describe what is asserted. A structural check is only partial evidence for
+a procedure that requires a live server.
+If it establishes a precondition or part of a result but no complete
+numbered observation, use an empty `observations` list on a partial case.
+CI still requires that supporting test to run and pass.
 Mark the case implemented only after verifying that the linked tests cover
 the whole scenario. Keep incomplete cases open with an owner and next action.
 The `fileSha256` value hashes the reviewed UTF-8 source after stripping the BOM
 and normalizing line endings to LF. Review the assertions again before
 updating a digest. Use `python -B "$ctt\ledger.py" --write` to regenerate
 the Markdown; changes to the report alone will fail validation.
+
+Use the **Open procedures** table in each part as the implementation plan.
+Start with partial cases: extend the existing fixture so that the same
+operation proves the missing outcome, including any required negative
+side effects. For missing cases, add the smallest independent fixture that
+can perform the whole procedure. For blocked cases, establish the named
+prerequisite first. A disabled provider, unavailable archive or outstanding
+specification review is not a passing control.
+
+Record each test's `change` relative to the initial audit: `new`, `enabled`,
+`strengthened`, or `existing` (the default). Include the applicable Windows
+and Linux lanes. A Windows-only method or fixture must carry NUnit's explicit
+`[Platform("Win")]` restriction. Require .NET Framework 4.8 when the project
+and test compile for that target.
 
 The PR workflow checks for lost evidence relative to its base, records
 the exact TRX variants for each required platform, and checks them together
@@ -758,7 +779,12 @@ python -B "$ctt\ledger.py" --receipts $directory --revision $testedSha --run "$r
 ```
 
 Pass `--shards` with the JSON array of matrix entry IDs to check the full
-shard inventory. Add `--strict` for final acceptance: every case must be implemented and
+shard inventory. `--execution-report ctt-execution.json` produces the same
+two lists as the `ctt-execution-<attempt>` CI artifact. Each implemented
+case lists its passing variants by platform. Open cases retain their gap
+and owner even if all their supporting tests passed.
+
+Add `--strict` for final acceptance: every case must be implemented and
 all mapped tests must have passed. The interim regression check allows
 existing gaps but never treats them as automated coverage.
 

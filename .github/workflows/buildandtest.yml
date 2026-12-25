@@ -767,7 +767,15 @@ jobs:
         CTT_SHARDS: ${{ toJSON(fromJSON(needs.discover.outputs.tests).*.id) }}
       run: |
         python3 -B tests/Conformance/CompanionCtt/ledger.py --receipts ctt-receipts \
-          --shards "$CTT_SHARDS" --revision "$GITHUB_SHA" --run "$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT"
+          --shards "$CTT_SHARDS" --revision "$GITHUB_SHA" --run "$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT" \
+          --execution-report ctt-execution.json
+    - name: Publish companion CTT implemented and open case lists
+      if: needs.build-and-test.result == 'success'
+      uses: actions/upload-artifact@v7
+      with:
+        name: ctt-execution-${{ github.run_attempt }}
+        path: ctt-execution.json
+        if-no-files-found: error
     - name: Evaluate job results
       shell: pwsh
       env:
