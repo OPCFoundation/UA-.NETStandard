@@ -373,6 +373,21 @@ namespace Opc.Ua.Client.WebApi
             return SendRequestCoreAsync(request, responseContextFactory, ct);
         }
 
+        /// <inheritdoc/>
+        public void Dispose()
+        {
+            if (m_disposed)
+            {
+                return;
+            }
+            m_disposed = true;
+            m_client?.Dispose();
+            m_client = null;
+            m_settings?.ServerCertificate?.Dispose();
+            m_settings?.ClientCertificate?.Dispose();
+            m_settings?.ClientCertificateChain?.Dispose();
+        }
+
         private static StatusCode MapRequestFailure(HttpRequestException exception)
         {
             // Throttling (HTTP 429/503) never gets here: WebApiClient already
@@ -431,21 +446,6 @@ namespace Opc.Ua.Client.WebApi
             {
                 return client.InvokeServiceAsync<TRequest, TResponse>((TRequest)request, responseContextFactory, ct);
             }
-        }
-
-        /// <inheritdoc/>
-        public void Dispose()
-        {
-            if (m_disposed)
-            {
-                return;
-            }
-            m_disposed = true;
-            m_client?.Dispose();
-            m_client = null;
-            m_settings?.ServerCertificate?.Dispose();
-            m_settings?.ClientCertificate?.Dispose();
-            m_settings?.ClientCertificateChain?.Dispose();
         }
 
         private async ValueTask<IServiceResponse> SendRequestCoreAsync(

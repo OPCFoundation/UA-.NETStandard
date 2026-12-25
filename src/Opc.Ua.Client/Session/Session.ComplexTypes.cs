@@ -357,7 +357,7 @@ namespace Opc.Ua.Client
         /// </summary>
         [LoggerMessage(EventId = ClientEventIds.SubscriptionValueResolution, Level = LogLevel.Error,
             Message = "Subscription {SubscriptionId} message {SequenceNumber} failed local delivery: {StatusCode}.")]
-        internal static partial void ComplexDeliveryFailed(
+        public static partial void ComplexDeliveryFailed(
             this ILogger logger, uint subscriptionId, uint sequenceNumber, StatusCode statusCode);
 
         /// <summary>
@@ -365,14 +365,14 @@ namespace Opc.Ua.Client
         /// </summary>
         [LoggerMessage(EventId = ClientEventIds.SubscriptionValueResolution + 1, Level = LogLevel.Error,
             Message = "The local delivery error handler failed.")]
-        internal static partial void ComplexDeliveryObserverFailed(this ILogger logger, Exception exception);
+        public static partial void ComplexDeliveryObserverFailed(this ILogger logger, Exception exception);
 
         /// <summary>
         /// Distinguishes a local delivery failure from a failed wire operation.
         /// </summary>
         [LoggerMessage(EventId = ClientEventIds.SubscriptionValueResolution + 2, Level = LogLevel.Error,
             Message = "Subscription {SubscriptionId}: server responded but local delivery failed: {StatusCode}.")]
-        internal static partial void SubscriptionServiceDeliveryFailed(
+        public static partial void SubscriptionServiceDeliveryFailed(
             this ILogger logger,
             Exception exception,
             uint subscriptionId,
@@ -383,6 +383,6 @@ namespace Opc.Ua.Client
         /// </summary>
         [LoggerMessage(EventId = ClientEventIds.SubscriptionValueResolution + 3, Level = LogLevel.Warning,
             Message = "Could not decode a model change ({StatusCode}); invalidating the entire node cache.")]
-        internal static partial void ModelChangeRecordDecodeFailed(this ILogger logger, StatusCode statusCode);
+        public static partial void ModelChangeRecordDecodeFailed(this ILogger logger, StatusCode statusCode);
     }
 }

@@ -653,18 +653,6 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
-        /// Releases a failed client without closing a server session borrowed through takeover.
-        /// </summary>
-        internal async ValueTask DisposeAfterInitializationFailureAsync()
-        {
-            if (Volatile.Read(ref m_serverSessionWasTakenOver) != 0)
-            {
-                m_session?.AbandonServerSession();
-            }
-            await DisposeAsync().ConfigureAwait(false);
-        }
-
-        /// <summary>
         /// Gets the inner unmanaged session.
         /// Throws if no session is available.
         /// </summary>
@@ -3997,6 +3985,18 @@ namespace Opc.Ua.Client
         internal ValueTask AbandonServerSessionAsync()
         {
             return DisposeCoreAsync(retainServerSession: true);
+        }
+
+        /// <summary>
+        /// Releases a failed client without closing a server session borrowed through takeover.
+        /// </summary>
+        internal async ValueTask DisposeAfterInitializationFailureAsync()
+        {
+            if (Volatile.Read(ref m_serverSessionWasTakenOver) != 0)
+            {
+                m_session?.AbandonServerSession();
+            }
+            await DisposeAsync().ConfigureAwait(false);
         }
 
         private void OnComplexTypeDeliveryFailed(object? sender, ComplexTypeDeliveryFailedEventArgs e)

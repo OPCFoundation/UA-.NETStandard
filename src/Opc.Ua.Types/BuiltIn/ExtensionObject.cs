@@ -302,52 +302,6 @@ namespace Opc.Ua
             }
         }
 
-        /// <summary>
-        /// Checks identifiers of bodies without a known wire envelope.
-        /// </summary>
-        internal static bool IsMatchingStructureIdentifier(
-            ExpandedNodeId actual,
-            IEncodeable expected,
-            NamespaceTable namespaceUris)
-        {
-            return AreEquivalentStructureIdentifiers(
-                    actual,
-                    expected.TypeId,
-                    namespaceUris) ||
-                AreEquivalentStructureIdentifiers(
-                    actual,
-                    expected.BinaryEncodingId,
-                    namespaceUris) ||
-                AreEquivalentStructureIdentifiers(
-                    actual,
-                    expected.XmlEncodingId,
-                    namespaceUris);
-        }
-
-        /// <summary>
-        /// Compares local and absolute identifiers against the same namespace table.
-        /// </summary>
-        internal static bool AreEquivalentStructureIdentifiers(
-            ExpandedNodeId first,
-            ExpandedNodeId second,
-            NamespaceTable namespaceUris)
-        {
-            if (first.IsNull || second.IsNull)
-            {
-                return false;
-            }
-            if (first == second)
-            {
-                return true;
-            }
-
-            var firstLocal = ExpandedNodeId.ToNodeId(first, namespaceUris);
-            var secondLocal = ExpandedNodeId.ToNodeId(second, namespaceUris);
-            return !firstLocal.IsNull &&
-                !secondLocal.IsNull &&
-                firstLocal == secondLocal;
-        }
-
         /// <inheritdoc/>
         public static bool operator ==(ExtensionObject left, ExtensionObject right)
         {
@@ -594,6 +548,52 @@ namespace Opc.Ua
                 IEncodeable v => new ExtensionObject(typeId, v),
                 _ => new ExtensionObject(typeId)
             };
+        }
+
+        /// <summary>
+        /// Checks identifiers of bodies without a known wire envelope.
+        /// </summary>
+        internal static bool IsMatchingStructureIdentifier(
+            ExpandedNodeId actual,
+            IEncodeable expected,
+            NamespaceTable namespaceUris)
+        {
+            return AreEquivalentStructureIdentifiers(
+                    actual,
+                    expected.TypeId,
+                    namespaceUris) ||
+                AreEquivalentStructureIdentifiers(
+                    actual,
+                    expected.BinaryEncodingId,
+                    namespaceUris) ||
+                AreEquivalentStructureIdentifiers(
+                    actual,
+                    expected.XmlEncodingId,
+                    namespaceUris);
+        }
+
+        /// <summary>
+        /// Compares local and absolute identifiers against the same namespace table.
+        /// </summary>
+        internal static bool AreEquivalentStructureIdentifiers(
+            ExpandedNodeId first,
+            ExpandedNodeId second,
+            NamespaceTable namespaceUris)
+        {
+            if (first.IsNull || second.IsNull)
+            {
+                return false;
+            }
+            if (first == second)
+            {
+                return true;
+            }
+
+            var firstLocal = ExpandedNodeId.ToNodeId(first, namespaceUris);
+            var secondLocal = ExpandedNodeId.ToNodeId(second, namespaceUris);
+            return !firstLocal.IsNull &&
+                !secondLocal.IsNull &&
+                firstLocal == secondLocal;
         }
 
         /// <summary>

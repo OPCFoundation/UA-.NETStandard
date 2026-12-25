@@ -412,6 +412,8 @@ for session-managed discovery, or [Advanced Usage](#advanced-usage) to load spec
 
 ## Lazy complex types in the client
 
+For the implementation sequence and recovery rules, see the [lazy delivery design](LazyComplexTypes.md).
+
 Select a delivery policy once per session. The policy applies to application structures in service results,
 history pages, events and monitored values. The stack still interprets the service message and its control
 structures. For example, a `DataChangeNotification` is a container; the structured value inside each monitored

@@ -610,9 +610,7 @@ namespace Opc.Ua.Client.FileSystem
                     {
                         yield break;
                     }
-                    ByteString current = continuation;
-                    continuation = default;
-                    (_, continuation, references) = await Session.AdvanceBrowseAsync(current, m_logger, ct)
+                    (_, continuation, references) = await AdvancePageAsync(ref continuation, ct)
                         .ConfigureAwait(false);
                 }
             }
@@ -674,9 +672,7 @@ namespace Opc.Ua.Client.FileSystem
                     {
                         return false;
                     }
-                    ByteString current = continuation;
-                    continuation = default;
-                    (_, continuation, references) = await Session.AdvanceBrowseAsync(current, m_logger, ct)
+                    (_, continuation, references) = await AdvancePageAsync(ref continuation, ct)
                         .ConfigureAwait(false);
                 }
             }
@@ -1039,6 +1035,14 @@ namespace Opc.Ua.Client.FileSystem
                 MaxByteStringLength = maxByteStringLength,
                 LastModifiedTime = lastModifiedTime
             };
+        }
+
+        private ValueTask<(ResponseHeader, ByteString, ArrayOf<ReferenceDescription>)> AdvancePageAsync(
+            ref ByteString continuation, CancellationToken ct)
+        {
+            ByteString current = continuation;
+            continuation = default;
+            return Session.AdvanceBrowseAsync(current, m_logger, ct);
         }
 
         private async ValueTask<UaFileInfo> GetOrCreateFileAsync(string path, CancellationToken ct)

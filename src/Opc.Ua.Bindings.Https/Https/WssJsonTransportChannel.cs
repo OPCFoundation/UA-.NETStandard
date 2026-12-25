@@ -202,6 +202,57 @@ namespace Opc.Ua.Bindings
         }
 
         /// <summary>
+        /// Receives one WebSocket message. The size is checked against
+        /// <paramref name="maxMessageSize"/> (zero means unlimited) while the
+        /// frames arrive, so a peer that never ends its message cannot grow
+        /// the buffer beyond the limit before the decoder rejects it.
+        /// </summary>
+        /// <exception cref="ServiceResultException"></exception>
+        internal static async Task<byte[]> ReceiveMessageAsync(
+            WebSocket ws,
+            int maxMessageSize,
+            CancellationToken ct)
+        {
+            using var memory = new MemoryStream();
+            byte[] receiveBuffer = new byte[8192];
+            while (true)
+            {
+                WebSocketReceiveResult result = await ws
+                    .ReceiveAsync(
+                        new ArraySegment<byte>(receiveBuffer),
+                        ct)
+                    .ConfigureAwait(false);
+                if (result.MessageType == WebSocketMessageType.Close)
+                {
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadConnectionClosed,
+                        "Server closed the WebSocket before sending a response.");
+                }
+                if (maxMessageSize > 0 && memory.Length + result.Count > maxMessageSize)
+                {
+                    // OPC 10000-6 §7.5.2: close with status 1009 (MessageTooBig).
+                    // Only the Close frame is sent, briefly bounded, and the socket
+                    // is then aborted instead of waiting for a handshake the peer
+                    // may never answer.
+                    await CloseMessageTooBigAsync(ws).ConfigureAwait(false);
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadEncodingLimitsExceeded,
+                        "MaxMessageSize {0} < {1}",
+                        maxMessageSize,
+                        memory.Length + result.Count);
+                }
+                if (result.Count > 0)
+                {
+                    memory.Write(receiveBuffer, 0, result.Count);
+                }
+                if (result.EndOfMessage)
+                {
+                    return memory.ToArray();
+                }
+            }
+        }
+
+        /// <summary>
         /// Tracks both gate holders and waiters before they can race with disposal.
         /// </summary>
         private bool TryBeginGateOperation()
@@ -267,57 +318,6 @@ namespace Opc.Ua.Bindings
                 ServerUris = settings.ServerUris ?? new StringTable()
             };
             m_url = NormalizeUrl(url);
-        }
-
-        /// <summary>
-        /// Receives one WebSocket message. The size is checked against
-        /// <paramref name="maxMessageSize"/> (zero means unlimited) while the
-        /// frames arrive, so a peer that never ends its message cannot grow
-        /// the buffer beyond the limit before the decoder rejects it.
-        /// </summary>
-        /// <exception cref="ServiceResultException"></exception>
-        internal static async Task<byte[]> ReceiveMessageAsync(
-            WebSocket ws,
-            int maxMessageSize,
-            CancellationToken ct)
-        {
-            using var memory = new MemoryStream();
-            byte[] receiveBuffer = new byte[8192];
-            while (true)
-            {
-                WebSocketReceiveResult result = await ws
-                    .ReceiveAsync(
-                        new ArraySegment<byte>(receiveBuffer),
-                        ct)
-                    .ConfigureAwait(false);
-                if (result.MessageType == WebSocketMessageType.Close)
-                {
-                    throw ServiceResultException.Create(
-                        StatusCodes.BadConnectionClosed,
-                        "Server closed the WebSocket before sending a response.");
-                }
-                if (maxMessageSize > 0 && memory.Length + result.Count > maxMessageSize)
-                {
-                    // OPC 10000-6 §7.5.2: close with status 1009 (MessageTooBig).
-                    // Only the Close frame is sent, briefly bounded, and the socket
-                    // is then aborted instead of waiting for a handshake the peer
-                    // may never answer.
-                    await CloseMessageTooBigAsync(ws).ConfigureAwait(false);
-                    throw ServiceResultException.Create(
-                        StatusCodes.BadEncodingLimitsExceeded,
-                        "MaxMessageSize {0} < {1}",
-                        maxMessageSize,
-                        memory.Length + result.Count);
-                }
-                if (result.Count > 0)
-                {
-                    memory.Write(receiveBuffer, 0, result.Count);
-                }
-                if (result.EndOfMessage)
-                {
-                    return memory.ToArray();
-                }
-            }
         }
 
         private async ValueTask<IServiceResponse> SendRequestCoreAsync(

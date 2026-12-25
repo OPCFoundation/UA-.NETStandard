@@ -394,10 +394,12 @@ namespace Opc.Ua.Core.Tests.Stack.Client
             /// <summary>
             /// Invokes the test method through the typed output guard with the supplied input arguments.
             /// </summary>
-            public ValueTask<ArrayOf<Variant>> CallTypedAsync(ArrayOf<Variant> args)
+            public async ValueTask<ArrayOf<Variant>> CallTypedAsync(ArrayOf<Variant> args)
             {
-                return CallMethodAsync(EnsureTypedOutputsSupported(), new NodeId(2000), "urn:test", "Method",
-                    CancellationToken.None, args);
+                CallResponse response = await CallMethodForProjectionAsync(
+                    EnsureTypedOutputsSupported(), new NodeId(2000), "urn:test", "Method",
+                    CancellationToken.None, args).ConfigureAwait(false);
+                return response.Results[0].OutputArguments;
             }
 
             public ValueTask<(StatusCode CallStatus, ArrayOf<Variant> OutputArguments)> CallWithStatusAsync(

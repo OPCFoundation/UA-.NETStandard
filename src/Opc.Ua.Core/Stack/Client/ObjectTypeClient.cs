@@ -227,30 +227,16 @@ namespace Opc.Ua
         /// <exception cref="ServiceResultException">
         /// Thrown if the call fails or returns a Bad status.
         /// </exception>
-        protected ValueTask<ArrayOf<Variant>> CallMethodAsync(
+        protected async ValueTask<ArrayOf<Variant>> CallMethodAsync(
             NodeId methodId,
             string methodNamespaceUri,
             string methodBrowseName,
             CancellationToken ct,
             params Variant[] args)
         {
-            return CallMethodAsync(Session, methodId, methodNamespaceUri, methodBrowseName, ct, args);
-        }
-
-        /// <summary>
-        /// Calls a method on the session selected by typed output preflight.
-        /// </summary>
-        protected async ValueTask<ArrayOf<Variant>> CallMethodAsync(
-            ISessionClient session,
-            NodeId methodId,
-            string methodNamespaceUri,
-            string methodBrowseName,
-            CancellationToken ct,
-            params ArrayOf<Variant> args)
-        {
-            (_, ArrayOf<Variant> outputArguments) = await CallMethodWithStatusAsync(
-                session, methodId, methodNamespaceUri, methodBrowseName, ct, args).ConfigureAwait(false);
-            return outputArguments;
+            CallResponse response = await CallMethodForProjectionAsync(
+                Session, methodId, methodNamespaceUri, methodBrowseName, ct, args).ConfigureAwait(false);
+            return response.Results[0].OutputArguments;
         }
 
         /// <summary>
@@ -269,30 +255,15 @@ namespace Opc.Ua
         /// <exception cref="ServiceResultException">
         /// The service or operation returned a Bad status.
         /// </exception>
-        protected ValueTask<(StatusCode CallStatus, ArrayOf<Variant> OutputArguments)> CallMethodWithStatusAsync(
+        protected async ValueTask<(StatusCode CallStatus, ArrayOf<Variant> OutputArguments)> CallMethodWithStatusAsync(
             NodeId methodId,
             string methodNamespaceUri,
             string methodBrowseName,
             CancellationToken ct,
             params Variant[] args)
         {
-            return CallMethodWithStatusAsync(Session, methodId, methodNamespaceUri, methodBrowseName, ct, args);
-        }
-
-        /// <summary>
-        /// Keeps the checked session for both the declaration call and any instance-method fallback.
-        /// </summary>
-        protected internal async ValueTask<(StatusCode CallStatus, ArrayOf<Variant> OutputArguments)>
-            CallMethodWithStatusAsync(
-            ISessionClient session,
-            NodeId methodId,
-            string methodNamespaceUri,
-            string methodBrowseName,
-            CancellationToken ct,
-            params ArrayOf<Variant> args)
-        {
             CallResponse response = await CallMethodForProjectionAsync(
-                session, methodId, methodNamespaceUri, methodBrowseName, ct, args).ConfigureAwait(false);
+                Session, methodId, methodNamespaceUri, methodBrowseName, ct, args).ConfigureAwait(false);
             return (response.Results[0].StatusCode, response.Results[0].OutputArguments);
         }
 

@@ -134,10 +134,12 @@ namespace Opc.Ua.Client.Redundancy.Tests
             /// <summary>
             /// Calls ReadStructure through the typed guard so the test can switch leaders during method fallback.
             /// </summary>
-            public ValueTask<ArrayOf<Variant>> InvokeAsync()
+            public async ValueTask<ArrayOf<Variant>> InvokeAsync()
             {
-                return CallMethodAsync(EnsureTypedOutputsSupported(), new NodeId(1234), Namespaces.OpcUa,
-                    "ReadStructure", CancellationToken.None);
+                CallResponse response = await CallMethodForProjectionAsync(
+                    EnsureTypedOutputsSupported(), new NodeId(1234), Namespaces.OpcUa,
+                    "ReadStructure", CancellationToken.None).ConfigureAwait(false);
+                return response.Results[0].OutputArguments;
             }
         }
 

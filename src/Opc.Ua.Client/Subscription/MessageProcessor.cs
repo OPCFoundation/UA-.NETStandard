@@ -72,8 +72,6 @@ namespace Opc.Ua.Client.Subscriptions
         /// </summary>
         protected bool PoolNotifications => AckQueue.PoolNotifications && m_delivery == null;
 
-        private bool RecoveryPending => m_awaitingReactivation || Volatile.Read(ref m_transfer) != null;
-
         /// <summary>
         /// Create subscription
         /// </summary>
@@ -103,6 +101,8 @@ namespace Opc.Ua.Client.Subscriptions
             m_messageCapacity = new SemaphoreSlim(kIncomingMessageCapacity);
             m_messageWorkerTask = ProcessReceivedMessagesAsync(m_cts.Token);
         }
+
+        private bool RecoveryPending => m_awaitingReactivation || Volatile.Read(ref m_transfer) != null;
 
         /// <inheritdoc/>
         public ValueTask DisposeAsync()
@@ -696,8 +696,12 @@ namespace Opc.Ua.Client.Subscriptions
                 foreach (uint sequence in SortAscendingWrapAware(retired.Intersect(
                     incoming.AvailableSequenceNumbers).ToArray()))
                 {
-                    if (await TryRepublishAsync(sequence, sequence, ct).ConfigureAwait(false) &&
-                        sequence == curSeqNum && incoming.Message.NotificationData.Count != 0)
+                    if (!await TryRepublishAsync(sequence, sequence, ct).ConfigureAwait(false))
+                    {
+                        break;
+                    }
+                    AdvanceRecoveredSequence(sequence);
+                    if (sequence == curSeqNum && incoming.Message.NotificationData.Count != 0)
                     {
                         // Republish already owns this sequence's acknowledgement.
                         ReleaseDeferredBodies(incoming.Message);
@@ -894,8 +898,7 @@ namespace Opc.Ua.Client.Subscriptions
                 {
                     break;
                 }
-                LastDataSequenceNumberProcessed = seq;
-                LastSequenceNumberProcessed = seq;
+                AdvanceRecoveredSequence(seq);
             }
         }
 
@@ -918,8 +921,7 @@ namespace Opc.Ua.Client.Subscriptions
                 if (IsNewerSequenceNumber(oldest, seq) &&
                     await TryRepublishAsync(seq, oldest, ct).ConfigureAwait(false))
                 {
-                    LastDataSequenceNumberProcessed = seq;
-                    LastSequenceNumberProcessed = seq;
+                    AdvanceRecoveredSequence(seq);
                 }
             }
             if (!RecoveryPending && TryTakePending(oldest, out IncomingMessage pending))
@@ -1979,18 +1981,7 @@ namespace Opc.Ua.Client.Subscriptions
                         // gate and is recovered later.
                         break;
                     }
-                    if (IsNewerSequenceNumber(
-                        sequenceNumber,
-                        LastDataSequenceNumberProcessed))
-                    {
-                        LastDataSequenceNumberProcessed = sequenceNumber;
-                    }
-                    if (IsNewerSequenceNumber(
-                        sequenceNumber,
-                        LastSequenceNumberProcessed))
-                    {
-                        LastSequenceNumberProcessed = sequenceNumber;
-                    }
+                    AdvanceRecoveredSequence(sequenceNumber);
                     ct.ThrowIfCancellationRequested();
                 }
                 await DrainPendingMessagesAsync(
@@ -2015,6 +2006,18 @@ namespace Opc.Ua.Client.Subscriptions
                     }
                 }
                 m_messageDispatchGate.Release();
+            }
+        }
+
+        private void AdvanceRecoveredSequence(uint sequenceNumber)
+        {
+            if (IsNewerSequenceNumber(sequenceNumber, LastDataSequenceNumberProcessed))
+            {
+                LastDataSequenceNumberProcessed = sequenceNumber;
+            }
+            if (IsNewerSequenceNumber(sequenceNumber, LastSequenceNumberProcessed))
+            {
+                LastSequenceNumberProcessed = sequenceNumber;
             }
         }
 
@@ -2276,10 +2279,12 @@ namespace Opc.Ua.Client.Subscriptions
                     }
                     // Discovery can be cancelled by retirement before transfer posts its marker.
                     // Leave the sequence eligible for retransmission instead of acknowledging it.
-                    waitForTransfer = advertised || error is NotificationConversionError { GenerationRetired: true };
+                    bool needsReactivation = transferred == null &&
+                        error is NotificationConversionError { GenerationRetired: true };
+                    waitForTransfer = advertised || needsReactivation;
                     if (waitForTransfer)
                     {
-                        m_awaitingReactivation = error is NotificationConversionError { GenerationRetired: true };
+                        m_awaitingReactivation = needsReactivation;
                         m_retiredSequences ??= [];
                         if (m_retiredSequences.Count >= kMaxNotDispatched)
                         {

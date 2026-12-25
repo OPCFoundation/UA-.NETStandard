@@ -478,9 +478,17 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             string scenario = Arg("scenario", "read");
             string clientKind = Arg("client", "managed");
             bool complexScenario = scenario is "complex-load" or "complex-read";
-            string complexTypes = Arg("complex-types", complexScenario ? "eager" : "off");
-            if (complexTypes is not ("off" or "eager" or "materialized" or "explicit") ||
-                (complexTypes != "off" && (clientKind != "managed" || scenario is "connect" or "channel")))
+            ComplexReadMode? selection = Arg("complex-types", complexScenario ? "eager" : "off") switch
+            {
+                "off" => ComplexReadMode.Off,
+                "eager" => ComplexReadMode.Eager,
+                "materialized" => ComplexReadMode.Materialized,
+                "explicit" => ComplexReadMode.Explicit,
+                _ => null
+            };
+            if (selection is not ComplexReadMode complexTypes ||
+                (complexTypes != ComplexReadMode.Off &&
+                    (clientKind != "managed" || scenario is "connect" or "channel")))
             {
                 Console.WriteLine(
                     "--complex-types requires a managed workload and off, eager, materialized or explicit.");
@@ -493,7 +501,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                 return 1;
             }
             if (TryGetArg("resolve", out string? resolve) &&
-                (!complexScenario || complexTypes != "explicit" || resolve is not ("0" or "1")))
+                (!complexScenario || complexTypes != ComplexReadMode.Explicit || resolve is not ("0" or "1")))
             {
                 Console.WriteLine("--resolve 0|1 requires complex-load or complex-read with --complex-types explicit.");
                 return 1;
@@ -699,9 +707,9 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                     .WithPoolNotifications(ArgInt("pool-notifications", 0) != 0);
                 return complexTypes switch
                 {
-                    "eager" => builder.WithLoadComplexTypes(),
-                    "materialized" => builder.WithLazyComplexTypes(ComplexTypeDelivery.Materialized),
-                    "explicit" => builder.WithLazyComplexTypes(ComplexTypeDelivery.Explicit),
+                    ComplexReadMode.Eager => builder.WithLoadComplexTypes(),
+                    ComplexReadMode.Materialized => builder.WithLazyComplexTypes(ComplexTypeDelivery.Materialized),
+                    ComplexReadMode.Explicit => builder.WithLazyComplexTypes(ComplexTypeDelivery.Explicit),
                     _ => builder
                 };
             }

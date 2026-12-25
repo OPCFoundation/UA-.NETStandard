@@ -11,6 +11,21 @@ using Opc.Ua.Client;
 namespace Opc.Ua.Perf.ServerLoadHarness
 {
     /// <summary>
+    /// Selects client initialization and the representation the workload must verify.
+    /// </summary>
+    internal enum ComplexReadMode
+    {
+        /// <summary>Leave custom types unregistered.</summary>
+        Off,
+        /// <summary>Load the complete model before the first request.</summary>
+        Eager,
+        /// <summary>Resolve the required types before delivering each response.</summary>
+        Materialized,
+        /// <summary>Receive encoded bodies and optionally resolve them in the workload.</summary>
+        Explicit
+    }
+
+    /// <summary>
     /// Reads the same fixed-size, server-defined Vector on a new session per operation
     /// (complex-load) or on one warmed session (complex-read).
     /// </summary>
@@ -20,7 +35,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
         /// Selects a reusable session or a fresh connection for each measured read.
         /// </summary>
         internal ComplexReadWorkload(
-            ISession? warmSession, Func<ManagedSessionBuilder> createClient, string mode, bool resolve)
+            ISession? warmSession, Func<ManagedSessionBuilder> createClient, ComplexReadMode mode, bool resolve)
         {
             m_warmSession = warmSession;
             m_createClient = createClient;
@@ -81,7 +96,8 @@ namespace Opc.Ua.Perf.ServerLoadHarness
         /// </summary>
         public override string Report(double seconds)
         {
-            return FormattableString.Invariant($"mode={m_mode} resolve={m_resolve} operations={m_completed} ") +
+            string mode = m_mode.ToString().ToLowerInvariant();
+            return FormattableString.Invariant($"mode={mode} resolve={m_resolve} operations={m_completed} ") +
                 FormattableString.Invariant(
                     $"req/s={m_completed / m_seconds:F0} elapsedUs={m_seconds * 1e6 / m_completed:F3} errors=0");
         }
@@ -115,7 +131,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
         private NodeId GetNode(ISession session)
         {
             // Check a second, unrequested type to distinguish a full load from on-demand discovery.
-            bool eager = m_mode == "eager";
+            bool eager = m_mode == ComplexReadMode.Eager;
             if (session.Factory.ContainsEncodeableType(TestData.DataTypeIds.Vector) != eager ||
                 session.Factory.ContainsEncodeableType(TestData.DataTypeIds.ScalarStructureDataType) != eager)
             {
@@ -133,7 +149,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             {
                 throw new InvalidOperationException("Vector read failed: " + sample.StatusCode);
             }
-            if (m_mode is "explicit" or "off")
+            if (m_mode is ComplexReadMode.Explicit or ComplexReadMode.Off)
             {
                 if (!body.TryGetAsBinary(out ByteString bytes) || bytes.Length != 3 * sizeof(double))
                 {
@@ -154,7 +170,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
 
         private readonly ISession? m_warmSession;
         private readonly Func<ManagedSessionBuilder> m_createClient;
-        private readonly string m_mode;
+        private readonly ComplexReadMode m_mode;
         private readonly bool m_resolve;
         private NodeId m_node;
         private int m_epoch;

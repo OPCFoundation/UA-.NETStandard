@@ -150,6 +150,7 @@ needs.
   encodeable implementations for your own structures.
 - [Complex types](ComplexTypes.md) — decode server-defined structures and enumerations at run time.
   Use [lazy loading](ComplexTypes.md#lazy-complex-types-in-the-client) for typed delivery or explicit resolution.
+  See the [lazy delivery design](LazyComplexTypes.md) to follow a value through the client.
 - [Model dependencies](ModelDependencies.md) — compose models that depend on
   other models.
 - [NodeId assignment](NodeIdAssignment.md) — control the identifiers of nodes

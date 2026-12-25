@@ -21,6 +21,14 @@ namespace Opc.Ua.Client
     /// </remarks>
     public class DefaultSessionFactory : ISessionFactory, ISecurityPolicyRegistryProvider
     {
+        /// <summary>
+        /// Creates a new instance of the <see cref="DefaultSessionFactory"/>.
+        /// </summary>
+        public DefaultSessionFactory(ITelemetryContext telemetry)
+        {
+            Telemetry = telemetry;
+        }
+
         /// <inheritdoc/>
         public ITelemetryContext Telemetry { get; init; }
 
@@ -71,14 +79,6 @@ namespace Opc.Ua.Client
         /// used.
         /// </summary>
         public ISecurityPolicyRegistry? SecurityPolicyRegistry { get; init; }
-
-        /// <summary>
-        /// Creates a new instance of the <see cref="DefaultSessionFactory"/>.
-        /// </summary>
-        public DefaultSessionFactory(ITelemetryContext telemetry)
-        {
-            Telemetry = telemetry;
-        }
 
         /// <inheritdoc/>
         /// <exception cref="ArgumentNullException">
