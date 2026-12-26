@@ -208,7 +208,7 @@ namespace Opc.Ua.OpenUsd.Client
         /// </summary>
         internal const int MaxPrimPathLength = 4096;
 
-        private static bool IsValidPrimPath(string primPath)
+        internal static bool IsValidPrimPath(string primPath)
         {
             if (string.IsNullOrEmpty(primPath) || primPath.Length > MaxPrimPathLength)
             {
@@ -235,7 +235,7 @@ namespace Opc.Ua.OpenUsd.Client
         /// </summary>
         /// <param name="propertyName"></param>
         /// <returns></returns>
-        private static bool IsValidPropertyName(string propertyName)
+        internal static bool IsValidPropertyName(string propertyName)
         {
             if (string.IsNullOrEmpty(propertyName))
             {
@@ -327,7 +327,9 @@ namespace Opc.Ua.OpenUsd.Client
             {
                 Variant value = m_values[prim + "|" + prop];
                 Node node = NavigateTo(root, rootOrder, prim);
-                (string usdType, string formatted) = FormatValue(prop, value);
+                (string usdType, string formatted) = value.TryGetValue(out int integer)
+                    ? ("int", integer.ToString(CultureInfo.InvariantCulture))
+                    : FormatValue(prop, value);
                 node.Props.Add((prop, usdType, formatted));
             }
             foreach (string prim in m_transformOrder)

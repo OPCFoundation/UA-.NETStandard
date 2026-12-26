@@ -8,6 +8,9 @@ using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using MQTTnet;
+#if NETFRAMEWORK
+using MQTTnet.Client;
+#endif
 using MQTTnet.Exceptions;
 using MQTTnet.Protocol;
 
@@ -44,11 +47,9 @@ namespace Opc.Ua.WotCon.Bindings.Mqtt
             var completion = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
             if (Interlocked.CompareExchange(ref m_pendingRead, completion, null) is not null)
             {
-                var exception = new ServiceResultException(
+                throw new ServiceResultException(
                     StatusCodes.BadInvalidState,
                     "An MQTT read is already pending on this channel.");
-                completion.SetCanceled(CancellationToken.None);
-                throw exception;
             }
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(m_options.ReadTimeout);
@@ -207,7 +208,12 @@ namespace Opc.Ua.WotCon.Bindings.Mqtt
 
         private Task OnMessageAsync(MqttApplicationMessageReceivedEventArgs args)
         {
-            if (args.ApplicationMessage.Payload.Length > m_bounds.MaxPayloadBytes)
+#if NETFRAMEWORK
+            var messagePayload = new ReadOnlySequence<byte>(args.ApplicationMessage.PayloadSegment.AsMemory());
+#else
+            ReadOnlySequence<byte> messagePayload = args.ApplicationMessage.Payload;
+#endif
+            if (messagePayload.Length > m_bounds.MaxPayloadBytes)
             {
                 TaskCompletionSource<byte[]>? oversized = Interlocked.Exchange(ref m_pendingRead, null);
                 oversized?.TrySetException(new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,
@@ -224,7 +230,7 @@ namespace Opc.Ua.WotCon.Bindings.Mqtt
                 }
                 return Task.CompletedTask;
             }
-            byte[] payload = ToArray(args.ApplicationMessage.Payload);
+            byte[] payload = ToArray(messagePayload);
             TaskCompletionSource<byte[]>? pending = Interlocked.Exchange(ref m_pendingRead, null);
             pending?.TrySetResult(payload);
 

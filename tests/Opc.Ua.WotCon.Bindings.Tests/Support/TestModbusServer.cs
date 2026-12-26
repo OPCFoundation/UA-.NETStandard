@@ -49,7 +49,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests.Support
         {
             foreach (TcpClient client in m_clients.Values)
             {
-                client.Dispose();
+                client.Close();
             }
         }
 
@@ -57,8 +57,11 @@ namespace Opc.Ua.WotCon.Bindings.Tests.Support
         {
             Volatile.Write(ref m_stopped, 1);
             DisconnectClients();
+#if NETFRAMEWORK
             m_listener.Stop();
+#else
             m_listener.Dispose();
+#endif
         }
 
         private async Task AcceptLoopAsync()
@@ -81,7 +84,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests.Support
                 int connectionId = Interlocked.Increment(ref m_acceptedConnectionCount);
                 if (RejectConnections)
                 {
-                    client.Dispose();
+                    client.Close();
                     continue;
                 }
                 m_clients[connectionId] = client;
@@ -120,8 +123,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests.Support
                             Array.Copy(rest, 1, pdu, 0, pdu.Length);
                             byte[] responsePdu = Process(pdu);
                             byte[] frame = BuildFrame(header[0], header[1], unit, responsePdu);
-                            await stream.WriteAsync(frame).ConfigureAwait(false);
-                            await stream.FlushAsync().ConfigureAwait(false);
+                            await WriteFrameAsync(stream, frame).ConfigureAwait(false);
                         }
                     }
                     catch (System.IO.IOException)
@@ -239,13 +241,23 @@ namespace Opc.Ua.WotCon.Bindings.Tests.Support
             return frame;
         }
 
-        private static async Task<byte[]?> ReadExactAsync(NetworkStream stream, int count)
+        /// <summary>
+        /// Reads a complete request segment, or reports that the client disconnected.
+        /// </summary>
+        internal static async Task<byte[]?> ReadExactAsync(
+            NetworkStream stream, int count, CancellationToken cancellationToken = default)
         {
             byte[] buffer = new byte[count];
             int offset = 0;
             while (offset < count)
             {
-                int read = await stream.ReadAsync(buffer.AsMemory(offset, count - offset)).ConfigureAwait(false);
+                int read = await stream
+#if NETFRAMEWORK
+                    .ReadAsync(buffer, offset, count - offset, cancellationToken)
+#else
+                    .ReadAsync(buffer.AsMemory(offset, count - offset), cancellationToken)
+#endif
+                    .ConfigureAwait(false);
                 if (read == 0)
                 {
                     return null;
@@ -253,6 +265,20 @@ namespace Opc.Ua.WotCon.Bindings.Tests.Support
                 offset += read;
             }
             return buffer;
+        }
+
+        /// <summary>
+        /// Sends a complete response frame.
+        /// </summary>
+        internal static async ValueTask WriteFrameAsync(
+            NetworkStream stream, byte[] frame, CancellationToken cancellationToken = default)
+        {
+#if NETFRAMEWORK
+            await stream.WriteAsync(frame, 0, frame.Length, cancellationToken).ConfigureAwait(false);
+#else
+            await stream.WriteAsync(frame, cancellationToken).ConfigureAwait(false);
+#endif
+            await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
         }
 
         private bool IsStopped => Volatile.Read(ref m_stopped) != 0;

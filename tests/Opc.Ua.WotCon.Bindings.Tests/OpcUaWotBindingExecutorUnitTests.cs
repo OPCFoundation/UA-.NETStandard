@@ -37,7 +37,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 SessionFactory = (endpoint, ct) =>
                 {
                     capturedEndpoint = endpoint;
-                    return ValueTask.FromException<ISession>(new InvalidOperationException("stop"));
+                    return new ValueTask<ISession>(Task.FromException<ISession>(new InvalidOperationException("stop")));
                 }
             });
 
@@ -61,7 +61,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 SessionFactory = (endpoint, ct) =>
                 {
                     capturedEndpoint = endpoint;
-                    return ValueTask.FromException<ISession>(new InvalidOperationException("stop"));
+                    return new ValueTask<ISession>(Task.FromException<ISession>(new InvalidOperationException("stop")));
                 }
             });
 
@@ -97,7 +97,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                     SessionFactory = (endpoint, _) =>
                     {
                         capturedEndpoint = endpoint;
-                        return ValueTask.FromException<ISession>(new InvalidOperationException("stop"));
+                        return new ValueTask<ISession>(
+                            Task.FromException<ISession>(new InvalidOperationException("stop")));
                     }
                 })]);
             string document = $$"""

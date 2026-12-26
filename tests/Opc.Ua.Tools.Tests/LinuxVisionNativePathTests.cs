@@ -21,26 +21,32 @@ namespace Opc.Ua.Tools.Tests
         /// <summary>
         /// Exports both package layouts without discarding inherited paths or existing CI variables.
         /// </summary>
-        [TestCase(null, "Release", "net10.0")]
-        [TestCase("", "Debug", "net11.0")]
-        [TestCase("/opt/native", "Release", "net11.0")]
-        [TestCase("/opt/first:/opt/native with spaces", "Debug", "net10.0")]
+        [TestCase(null, "Release", "net10.0", "Opc.Ua.Vision.Tests")]
+        [TestCase("", "Debug", "net11.0", "Opc.Ua.OpenUsd.Tests")]
+        [TestCase("/opt/native", "Release", "net11.0", "Opc.Ua.Vision.Tests", "Opc.Ua.OpenUsd.Tests")]
+        [TestCase("/opt/first:/opt/native with spaces", "Debug", "net10.0", "Opc.Ua.OpenUsd.Tests")]
         public async Task ActionExportsNativeDirectoriesAndPreservesInheritedPathsAsync(
             string? inheritedPath,
             string configuration,
-            string framework)
+            string framework,
+            params string[] nativeProjects)
         {
             string source = await File.ReadAllTextAsync(FindActionPath()).ConfigureAwait(false);
-            string step = FindStep(source.ReplaceLineEndings("\n"));
+            string yaml = source.ReplaceLineEndings("\n");
+            string step = FindStep(yaml, "Configure Linux native library search paths");
+            string setup = FindStep(yaml, "Setup Linux desktop and native rendering dependencies");
             Assert.Multiple(
                 () =>
                 {
                     Assert.That(step, Does.Contain("runner.os == 'Linux'"));
                     Assert.That(step, Does.Contain("contains(inputs.projects, 'Opc.Ua.Vision.Tests')"));
+                    Assert.That(step, Does.Contain("contains(inputs.projects, 'Opc.Ua.OpenUsd.Tests')"));
                     Assert.That(step, Does.Not.Contain("Opc.Ua.Lens"));
                     Assert.That(step, Does.Contain("shell: pwsh"));
                     Assert.That(step, Does.Contain("CI_NATIVE_CONFIGURATION: ${{ inputs.configuration }}"));
                     Assert.That(step, Does.Contain("CI_NATIVE_FRAMEWORK: ${{ inputs.framework }}"));
+                    Assert.That(setup, Does.Contain("contains(inputs.projects, 'Opc.Ua.OpenUsd.Tests')"));
+                    Assert.That(setup, Does.Contain("libopengl0"));
                 });
 
             string[] lines = step.Split('\n');
@@ -69,6 +75,8 @@ namespace Opc.Ua.Tools.Tests
                 process.StartInfo.Environment["GITHUB_WORKSPACE"] = "/work/checkout with spaces";
                 process.StartInfo.Environment["CI_NATIVE_CONFIGURATION"] = configuration;
                 process.StartInfo.Environment["CI_NATIVE_FRAMEWORK"] = framework;
+                process.StartInfo.Environment["CI_TEST_PROJECTS"] = string.Join(
+                    ";", nativeProjects.Append("Opc.Ua.Types.Tests").Select(name => $"tests/{name}/{name}.csproj"));
                 if (inheritedPath is null)
                 {
                     process.StartInfo.Environment.Remove("LD_LIBRARY_PATH");
@@ -96,8 +104,11 @@ namespace Opc.Ua.Tools.Tests
                 string diagnostics = await output.ConfigureAwait(false) + await error.ConfigureAwait(false);
                 Assert.That(process.ExitCode, Is.Zero, diagnostics);
 
-                string directory = $"/work/checkout with spaces/tests/Opc.Ua.Vision.Tests/bin/{configuration}/{framework}";
-                string expected = $"LD_LIBRARY_PATH={directory}:{directory}/runtimes/linux-x64/native";
+                string expected = "LD_LIBRARY_PATH=" + string.Join(":", nativeProjects.Select(name =>
+                {
+                    string directory = $"/work/checkout with spaces/tests/{name}/bin/{configuration}/{framework}";
+                    return $"{directory}:{directory}/runtimes/linux-x64/native";
+                }));
                 if (!string.IsNullOrEmpty(inheritedPath))
                 {
                     expected += ":" + inheritedPath;
@@ -111,14 +122,14 @@ namespace Opc.Ua.Tools.Tests
             }
         }
 
-        private static string FindStep(string source)
+        private static string FindStep(string source, string name)
         {
-            const string marker = "  - name: Configure Linux Vision native library search path\n";
+            string marker = $"  - name: {name}\n";
             int start = source.IndexOf(marker, StringComparison.Ordinal);
             Assert.That(
                 start,
                 Is.GreaterThanOrEqualTo(0),
-                "Linux Vision hosts need the packaged transitive libraries on their loader search path.");
+                $"The action must contain the '{name}' step.");
             int end = source.IndexOf("\n  - name:", start + marker.Length, StringComparison.Ordinal);
             return end < 0 ? source[start..] : source[start..end];
         }

@@ -130,7 +130,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         [Test]
         public async Task ModbusChannelReadsDiscreteInputEndToEnd()
         {
-            using var server = new EphemeralModbusServer((_, pdu) =>
+            await using var server = new EphemeralModbusServer((_, pdu) =>
             {
                 if (pdu.Length >= 1 && pdu[0] == 0x02)
                 {
@@ -219,6 +219,11 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 {
                     bool got = await WaitForNotificationAsync(received).ConfigureAwait(false);
                     Assert.That(got, Is.True, "The observe subscription should deliver at least one notification.");
+                    WotNotification notification = received.First();
+                    Assert.That(notification.Value.StatusCode, Is.EqualTo(StatusCodes.Good));
+                    Assert.That(notification.Value.WrappedValue.TryGetValue(out ushort value), Is.True);
+                    Assert.That(value, Is.EqualTo(0x0042));
+                    Assert.That(server.LastFunctionCode, Is.EqualTo(3), "Observe must poll holding registers.");
                 }
             }
         }
@@ -273,7 +278,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         public async Task ModbusChannelReadMapsModbusExceptionToStatusCode()
         {
             // Server returns Modbus exception 0x02 (illegal data address) for FC 03.
-            using var server = new EphemeralModbusServer((_, pdu) =>
+            await using var server = new EphemeralModbusServer((_, pdu) =>
             {
                 if (pdu.Length >= 1 && pdu[0] == 0x03)
                 {
@@ -302,7 +307,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             // Server holds connection without responding on first request (timeout).
             int connectionCount = 0;
-            using var server = new EphemeralModbusServer((conn, _) =>
+            await using var server = new EphemeralModbusServer((conn, _) =>
             {
                 int c = Interlocked.Increment(ref connectionCount);
                 // Null = hold the connection open forever (provoke client timeout).
@@ -335,7 +340,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         public async Task ModbusChannelWriteMapsModbusExceptionToStatusCode()
         {
             // Server returns Modbus exception 0x03 (illegal data value) for FC 06.
-            using var server = new EphemeralModbusServer((_, pdu) =>
+            await using var server = new EphemeralModbusServer((_, pdu) =>
             {
                 if (pdu.Length >= 1 && pdu[0] == 0x06)
                 {
@@ -363,7 +368,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         [Test]
         public async Task ModbusChannelWriteMapsTimeoutToBadTimeout()
         {
-            using var server = new EphemeralModbusServer((_, _2) => null);
+            await using var server = new EphemeralModbusServer((_, _2) => null);
 
             var options = new ModbusWotBindingOptions { ObserveInterval = TimeSpan.FromSeconds(1) };
             var smallBounds = new WotBindingBounds { DefaultTimeout = TimeSpan.FromMilliseconds(300) };
@@ -411,7 +416,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         [Test]
         public async Task ModbusTcpClientReadsDiscreteInputsSuccessfully()
         {
-            using var server = new EphemeralModbusServer((_, pdu) =>
+            await using var server = new EphemeralModbusServer((_, pdu) =>
             {
                 if (pdu.Length >= 1 && pdu[0] == 0x02)
                 {
@@ -437,7 +442,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         public async Task ModbusTcpClientWritesMultipleCoilsSuccessfully()
         {
             byte[]? capturedPdu = null;
-            using var server = new EphemeralModbusServer((_, pdu) =>
+            await using var server = new EphemeralModbusServer((_, pdu) =>
             {
                 if (pdu.Length >= 1 && pdu[0] == 0x0F)
                 {
@@ -464,7 +469,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         public async Task ModbusTcpClientExceptionResponseThrowsWithCorrectCode()
         {
             // Server returns Modbus exception 0x04 (server device failure) for FC 03.
-            using var server = new EphemeralModbusServer((_, pdu) =>
+            await using var server = new EphemeralModbusServer((_, pdu) =>
             {
                 if (pdu.Length >= 1 && pdu[0] == 0x03)
                 {
@@ -501,7 +506,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             // Server always replies with transaction ID 0x00 0x00, never echoing
             // the client's actual transaction ID.
-            using var server = new BadTxnModbusServer();
+            await using var server = new BadTxnModbusServer();
 
             using var client = new ModbusTcpClient(
                 "127.0.0.1", server.Port, TimeSpan.FromSeconds(2));
@@ -520,7 +525,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             // Server returns an empty PDU [], which builds a frame with length=1
             // (unit byte only, no PDU bytes). The client reads responseLength=0 < 1
             // and must throw.
-            using var server = new EphemeralModbusServer((_, _2) => []);
+            await using var server = new EphemeralModbusServer((_, _2) => []);
 
             using var client = new ModbusTcpClient(
                 "127.0.0.1", server.Port, TimeSpan.FromSeconds(2));
@@ -537,7 +542,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         public async Task ModbusTcpClientUnexpectedFunctionCodeThrowsModbusException()
         {
             // Server replies to FC 0x03 with FC 0x04 (not an exception, just the wrong function).
-            using var server = new EphemeralModbusServer((_, pdu) =>
+            await using var server = new EphemeralModbusServer((_, pdu) =>
             {
                 if (pdu.Length >= 1 && pdu[0] == 0x03)
                 {
@@ -563,7 +568,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         /// connection index and request PDU and returns the response PDU (or
         /// <c>null</c> to hold the connection without responding).
         /// </summary>
-        private sealed class EphemeralModbusServer : IDisposable
+        private sealed class EphemeralModbusServer : IAsyncDisposable
         {
             public EphemeralModbusServer(Func<int, byte[], byte[]?> responder)
             {
@@ -576,25 +581,28 @@ namespace Opc.Ua.WotCon.Bindings.Tests
 
             public int Port { get; }
 
-            public void Dispose()
+            public async ValueTask DisposeAsync()
             {
                 m_cts.Cancel();
+#if NETFRAMEWORK
                 m_listener.Stop();
+#else
                 m_listener.Dispose();
+#endif
                 try
                 {
-                    m_loop.Wait(2000);
+                    await m_loop.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
                 }
-                catch (AggregateException)
+                finally
                 {
-                    // Ignore teardown faults.
+                    m_cts.Dispose();
                 }
-                m_cts.Dispose();
             }
 
             private async Task AcceptLoopAsync()
             {
-                while (!m_cts.IsCancellationRequested)
+                CancellationToken cancellationToken = m_cts.Token;
+                while (!cancellationToken.IsCancellationRequested)
                 {
                     TcpClient client;
                     try
@@ -610,26 +618,28 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                         return;
                     }
                     int conn = m_connections++;
-                    _ = Task.Run(() => ServeAsync(client, conn));
+                    _ = ServeAsync(client, conn, cancellationToken);
                 }
             }
 
-            private async Task ServeAsync(TcpClient client, int connection)
+            private async Task ServeAsync(TcpClient client, int connection, CancellationToken cancellationToken)
             {
                 using (client)
                 using (NetworkStream stream = client.GetStream())
                 {
                     try
                     {
-                        while (!m_cts.IsCancellationRequested)
+                        while (!cancellationToken.IsCancellationRequested)
                         {
-                            byte[]? header = await ReadExactAsync(stream, 6).ConfigureAwait(false);
+                            byte[]? header = await TestModbusServer.ReadExactAsync(stream, 6, cancellationToken)
+                                .ConfigureAwait(false);
                             if (header is null)
                             {
                                 return;
                             }
                             int len = (header[4] << 8) | header[5];
-                            byte[]? rest = await ReadExactAsync(stream, len).ConfigureAwait(false);
+                            byte[]? rest = await TestModbusServer.ReadExactAsync(stream, len, cancellationToken)
+                                .ConfigureAwait(false);
                             if (rest is null)
                             {
                                 return;
@@ -641,13 +651,13 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                             byte[]? responsePdu = m_responder(connection, pdu);
                             if (responsePdu is null)
                             {
-                                await Task.Delay(Timeout.Infinite, m_cts.Token).ConfigureAwait(false);
+                                await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false);
                                 return;
                             }
 
                             byte[] frame = BuildFrame(header[0], header[1], unit, responsePdu);
-                            await stream.WriteAsync(frame).ConfigureAwait(false);
-                            await stream.FlushAsync().ConfigureAwait(false);
+                            await TestModbusServer.WriteFrameAsync(stream, frame, cancellationToken)
+                                .ConfigureAwait(false);
                         }
                     }
                     catch (OperationCanceledException)
@@ -674,23 +684,6 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 return frame;
             }
 
-            private static async Task<byte[]?> ReadExactAsync(NetworkStream stream, int count)
-            {
-                byte[] buffer = new byte[count];
-                int offset = 0;
-                while (offset < count)
-                {
-                    int read = await stream
-                        .ReadAsync(buffer.AsMemory(offset, count - offset)).ConfigureAwait(false);
-                    if (read == 0)
-                    {
-                        return null;
-                    }
-                    offset += read;
-                }
-                return buffer;
-            }
-
             private readonly Func<int, byte[], byte[]?> m_responder;
             private readonly TcpListener m_listener;
             private readonly Task m_loop;
@@ -703,7 +696,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         /// deliberately mismatching any client request to trigger the
         /// transaction-id-mismatch fault path.
         /// </summary>
-        private sealed class BadTxnModbusServer : IDisposable
+        private sealed class BadTxnModbusServer : IAsyncDisposable
         {
             public BadTxnModbusServer()
             {
@@ -715,19 +708,22 @@ namespace Opc.Ua.WotCon.Bindings.Tests
 
             public int Port { get; }
 
-            public void Dispose()
+            public async ValueTask DisposeAsync()
             {
                 m_cts.Cancel();
+#if NETFRAMEWORK
                 m_listener.Stop();
+#else
                 m_listener.Dispose();
+#endif
                 try
                 {
-                    m_loop.Wait(2000);
+                    await m_loop.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
                 }
-                catch (AggregateException)
+                finally
                 {
+                    m_cts.Dispose();
                 }
-                m_cts.Dispose();
             }
 
             private async Task AcceptLoopAsync()
@@ -759,13 +755,13 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                     try
                     {
                         // Read the request but always reply with txn ID 0x0000.
-                        byte[]? header = await ReadExactAsync(stream, 6).ConfigureAwait(false);
+                        byte[]? header = await TestModbusServer.ReadExactAsync(stream, 6).ConfigureAwait(false);
                         if (header is null)
                         {
                             return;
                         }
                         int len = (header[4] << 8) | header[5];
-                        byte[]? rest = await ReadExactAsync(stream, len).ConfigureAwait(false);
+                        byte[]? rest = await TestModbusServer.ReadExactAsync(stream, len).ConfigureAwait(false);
                         if (rest is null)
                         {
                             return;
@@ -774,30 +770,12 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                         // Send a valid holding-register read response but with txn ID 0x00 0x00.
                         byte[] response = [0x00, 0x00, 0x00, 0x00, 0x00, 0x05, unit,
                                            0x03, 0x02, 0x00, 0x00];
-                        await stream.WriteAsync(response).ConfigureAwait(false);
-                        await stream.FlushAsync().ConfigureAwait(false);
+                        await TestModbusServer.WriteFrameAsync(stream, response).ConfigureAwait(false);
                     }
                     catch (IOException)
                     {
                     }
                 }
-            }
-
-            private static async Task<byte[]?> ReadExactAsync(NetworkStream stream, int count)
-            {
-                byte[] buffer = new byte[count];
-                int offset = 0;
-                while (offset < count)
-                {
-                    int read = await stream
-                        .ReadAsync(buffer.AsMemory(offset, count - offset)).ConfigureAwait(false);
-                    if (read == 0)
-                    {
-                        return null;
-                    }
-                    offset += read;
-                }
-                return buffer;
             }
 
             private readonly TcpListener m_listener;

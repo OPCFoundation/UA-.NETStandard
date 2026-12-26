@@ -9,12 +9,13 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Opc.Ua;
 using Opc.Ua.AI.Server;
+using Opc.Ua.Server;
 using Opc.Ua.Vision.Perception;
 using Opc.Ua.Vision.Server;
 
 namespace Vision.VisualInspectionCell
 {
-    internal sealed class VisualInspectionFeedbackSink : IVisionFeedbackSink
+    internal sealed class VisualInspectionFeedbackSink : IVisionInspectionReconciliationSink
     {
         public VisualInspectionFeedbackSink(
             VisualInspectionResultPublisher publisher,
@@ -28,6 +29,39 @@ namespace Vision.VisualInspectionCell
             m_verdictPolicy = verdictPolicy ?? throw new ArgumentNullException(nameof(verdictPolicy));
             m_timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
             m_logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        }
+
+        /// <inheritdoc/>
+        public uint MaxRetainedReconciliations => 16;
+
+        /// <inheritdoc/>
+        public ValueTask<ServiceResult> AuthorizeReconciliationAsync(NodeCallbackContext context, NodeId pipelineId)
+        {
+            context.CancellationToken.ThrowIfCancellationRequested();
+            if (Volatile.Read(ref m_target) is not { } target || target.PipelineNodeId != pipelineId)
+            {
+                return ValueTask.FromResult<ServiceResult>(StatusCodes.BadUserAccessDenied);
+            }
+            ServiceResult channel = RoleAuthorizationGate.CheckEncryptedChannel(context.SystemContext);
+            if (ServiceResult.IsBad(channel))
+            {
+                return ValueTask.FromResult(channel);
+            }
+            if (context.SystemContext is ISessionSystemContext
+                {
+                    SessionId: { IsNull: false },
+                    UserIdentity: { } identity
+                })
+            {
+                foreach (NodeId role in identity.GrantedRoleIds)
+                {
+                    if (role == Opc.Ua.ObjectIds.WellKnownRole_Operator)
+                    {
+                        return ValueTask.FromResult(ServiceResult.Good);
+                    }
+                }
+            }
+            return ValueTask.FromResult<ServiceResult>(StatusCodes.BadUserAccessDenied);
         }
 
         public void Attach(VisualInspectionTarget target)
@@ -69,50 +103,6 @@ namespace Vision.VisualInspectionCell
                     AILearningSampleKind.Positive,
                     cancellationToken).ConfigureAwait(false);
             }
-            return ServiceResult.Good;
-        }
-
-        public async ValueTask<ServiceResult> SubmitInspectionResultAsync(
-            VisionSubmitInspectionResultRequest request,
-            CancellationToken cancellationToken)
-        {
-            if (request == null)
-            {
-                throw new ArgumentNullException(nameof(request));
-            }
-            cancellationToken.ThrowIfCancellationRequested();
-            VisualInspectionTarget target = RequireTarget();
-            if (!request.Pipeline.Equals(target.PipelineNodeId))
-            {
-                return new ServiceResult(StatusCodes.BadNodeIdUnknown,
-                    LocalizedText.From("The pipeline node id does not match the attached inspection pipeline."));
-            }
-            string resultId = string.IsNullOrEmpty(request.ResultId)
-                ? StableResultId(request.Pipeline, request.Characteristics)
-                : request.ResultId;
-            if (!TryGetImageReference(resultId, out VisionImageReferenceDataType? frameReference))
-            {
-                return new ServiceResult(StatusCodes.BadInvalidState,
-                    LocalizedText.From("SubmitImageReference must provide provenance before publishing a result."));
-            }
-            VisionResultEvaluationEnum evaluation = m_verdictPolicy.JudgeCharacteristics(request.Characteristics);
-            PublishedInspectionResult published = await m_publisher.PublishAsync(
-                target,
-                resultId,
-                TimestampOrNow(frameReference.Timestamp),
-                evaluation,
-                request.Characteristics,
-                "agent-edge-off-server",
-                frameReference,
-                string.Empty,
-                cancellationToken).ConfigureAwait(false);
-            if (evaluation == VisionResultEvaluationEnum.NotDecidable)
-            {
-                // An off-server agent supplied evidence, but production policy still remains external:
-                // the server only exposes the dialog and waits for the operator's OPC UA response.
-                m_operatorDialog?.RequestDisposition(published);
-            }
-            m_logger.AgentInspectionPublished(resultId, evaluation);
             return ServiceResult.Good;
         }
 
@@ -178,11 +168,6 @@ namespace Vision.VisualInspectionCell
                 m_imageReferences[request.ResultId] = request.Image;
             }
             return ValueTask.FromResult(ServiceResult.Good);
-        }
-
-        public void AttachOperatorDialog(OperatorDialogController operatorDialog)
-        {
-            m_operatorDialog = operatorDialog ?? throw new ArgumentNullException(nameof(operatorDialog));
         }
 
         public ValueTask HandleOperatorDispositionAsync(
@@ -278,17 +263,6 @@ namespace Vision.VisualInspectionCell
             return StableSampleId(pipeline, resultId, "ground-truth");
         }
 
-        private static string StableResultId(
-            NodeId pipeline,
-            ArrayOf<VisionCharacteristicDataType> characteristics)
-        {
-            string key = characteristics.Count == 0
-                ? "empty"
-                : characteristics[0].CharacteristicId +
-                    ":" +
-                    characteristics[0].Actual.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            return FormattableString.Invariant($"agent-insp-{Sanitize(pipeline.ToString())}-{Sanitize(key)}");
-        }
 
         private static string FrameKey(VisionImageReferenceDataType frame, string fallback)
         {
@@ -339,7 +313,7 @@ namespace Vision.VisualInspectionCell
         private readonly Lock m_lock = new();
         private readonly Dictionary<string, VisionImageReferenceDataType> m_imageReferences = [];
         private VisualInspectionTarget? m_target;
-        private OperatorDialogController? m_operatorDialog;
+
     }
 
     internal static partial class VisualInspectionFeedbackSinkLog
@@ -349,13 +323,6 @@ namespace Vision.VisualInspectionCell
             Message = "Visual inspection feedback sink attached to pipeline {PipelineNodeId}.")]
         public static partial void FeedbackAttached(this ILogger<VisualInspectionFeedbackSink> logger, string pipelineNodeId);
 
-        [LoggerMessage(EventId = VisualInspectionCellEventIds.Feedback + 2,
-            Level = LogLevel.Information,
-            Message = "Published off-server inspection result {ResultId}: {Verdict}.")]
-        public static partial void AgentInspectionPublished(
-            this ILogger<VisualInspectionFeedbackSink> logger,
-            string resultId,
-            VisionResultEvaluationEnum verdict);
 
         [LoggerMessage(EventId = VisualInspectionCellEventIds.Feedback + 3,
             Level = LogLevel.Information,

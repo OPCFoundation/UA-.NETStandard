@@ -320,18 +320,13 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     // structural support; only what the projection selected is organized.
                     continue;
                 }
-                bool hasProvenance = TryReadResolvedFrom(
-                    entry.Value, out string href, out WotAffordanceKind sourceKind,
-                    out string sourceName);
-                if (!hasProvenance)
+                if (!view.TryGetProjectionSelection(kind, entry.Key, out (string Href, string Name) source))
                 {
-                    href = localSourceHref;
-                    sourceKind = kind;
-                    sourceName = entry.Key;
+                    source = (localSourceHref, entry.Key);
                 }
                 ExpandedNodeId authoredId = ReadAuthoredId(entry.Value);
-                var reference = new WotMaterializedAffordanceRef(
-                    href, sourceKind, sourceName, authoredId);
+                var reference = new WotMaterializedAffordanceRef(source.Href, kind, source.Name, authoredId);
+                string href = source.Href;
                 NodeId nodeId = m_nodeIndex.Locate(reference);
                 if (nodeId.IsNull)
                 {
@@ -354,14 +349,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
         }
 
         /// <summary>
-        /// Follows a selection whose source is itself a projection document to
-        /// the Node its ultimate source materialized. <c>uav:resolvedFrom</c> is
-        /// by OPC 10101-2, "the reference the selection was
-        /// made by", so a projection that selects from a projection names the
-        /// intermediate document — and an intermediate materializes a View, not
-        /// Nodes, so the index cannot locate it. <i>OPC UA — WoT Connectivity</i>
-        /// §7.13 resolves such a source depth-first and organizes the Nodes the
-        /// ultimate sources materialized, which is what this walk recovers.
+        /// Follows admitted immediate selections to the Node that a source materialized.
+        /// Published provenance is not a lookup target.
         /// </summary>
         /// <returns>
         /// The located Node and the href it was reached through, or
@@ -395,15 +384,14 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 }
                 if (!TryGetAffordance(view, current.Kind, current.AffordanceName,
                         out JsonElement affordance) ||
-                    !TryReadResolvedFrom(
-                        affordance, out string nextHref, out WotAffordanceKind nextKind,
-                        out string nextName))
+                    !view.TryGetProjectionSelection(
+                        current.Kind, current.AffordanceName, out (string Href, string Name) next))
                 {
                     return (NodeId.Null, href);
                 }
                 current = new WotMaterializedAffordanceRef(
-                    nextHref, nextKind, nextName, ReadAuthoredId(affordance));
-                href = nextHref;
+                    next.Href, current.Kind, next.Name, ReadAuthoredId(affordance));
+                href = next.Href;
                 NodeId located = m_nodeIndex.Locate(current);
                 if (!located.IsNull)
                 {
@@ -443,7 +431,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     return null;
                 }
                 WotConversionResult<WotDocument> resolved = await m_resolver
-                    .ResolveAsync(source, context, cancellationToken)
+                    .ResolveAtAsync(source, href, context, cancellationToken)
                     .ConfigureAwait(false);
                 if (!resolved.Success || resolved.Value is null)
                 {
@@ -492,53 +480,6 @@ namespace Opc.Ua.WotCon.Server.Materialization
             }
         }
 
-        private static bool TryReadResolvedFrom(
-            JsonElement affordance,
-            out string href,
-            out WotAffordanceKind kind,
-            out string name)
-        {
-            href = string.Empty;
-            kind = WotAffordanceKind.Property;
-            name = string.Empty;
-            if (affordance.ValueKind != JsonValueKind.Object ||
-                !affordance.TryGetProperty("uav:resolvedFrom", out JsonElement provenance) ||
-                provenance.ValueKind != JsonValueKind.String)
-            {
-                return false;
-            }
-            string value = provenance.GetString() ?? string.Empty;
-            if (value.Length == 0)
-            {
-                return false;
-            }
-            int hash = value.AsSpan().IndexOf('#');
-            string fragment;
-            if (hash < 0)
-            {
-                href = value;
-                return href.Length != 0;
-            }
-            href = value[..hash];
-            fragment = value[(hash + 1)..].TrimStart('/');
-            int slash = fragment.AsSpan().IndexOf('/');
-            if (slash < 0)
-            {
-                name = UnescapePointer(fragment);
-                return true;
-            }
-            string kindToken = fragment[..slash];
-            name = UnescapePointer(fragment[(slash + 1)..]);
-            kind = kindToken switch
-            {
-                "properties" => WotAffordanceKind.Property,
-                "actions" => WotAffordanceKind.Action,
-                "events" => WotAffordanceKind.Event,
-                _ => WotAffordanceKind.Property
-            };
-            return true;
-        }
-
         private static ExpandedNodeId ReadAuthoredId(JsonElement affordance)
         {
             if (affordance.ValueKind != JsonValueKind.Object ||
@@ -560,17 +501,6 @@ namespace Opc.Ua.WotCon.Server.Materialization
             {
                 return ExpandedNodeId.Null;
             }
-        }
-
-        private static string UnescapePointer(string token)
-        {
-            if (!token.Contains('~', StringComparison.Ordinal))
-            {
-                return token;
-            }
-            return token
-                .Replace("~1", "/", StringComparison.Ordinal)
-                .Replace("~0", "~", StringComparison.Ordinal);
         }
 
         private static bool HasErrors(List<WotDiagnostic> diagnostics)

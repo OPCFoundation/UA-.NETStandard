@@ -1,7 +1,10 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # SiteCompositionServer
 
-A supervisory OPC UA server that owns **no devices** and composes the machines of
-several subordinate servers into a single live 3D scene.
+A supervisory OPC UA server that owns **no devices** and publishes a site
+stage with slots for explicitly selected Objects on other servers.
 
 This is the SCADA-level counterpart to a device server. Where
 [`PumpDeviceIntegrationServer`](../../Di/PumpDeviceIntegrationServer) and
@@ -19,83 +22,58 @@ flowchart TD
   G["GeneratorServer<br/>generator sets"]
 
   C -->|"primary session"| S
-  S -.->|"ComponentEndpointUrl"| P
-  S -.->|"ComponentEndpointUrl"| G
-  C ==>|"federated session"| P
-  C ==>|"federated session"| G
+  S -.->|"application URI + qualified Object ID"| P
+  S -.->|"application URI + qualified Object ID"| G
+  C ==>|"authenticated session"| P
+  C ==>|"authenticated session"| G
 
-  C --> STAGE[["one live stage<br/>machines from three servers"]]
+  C --> STAGE[["site stage + admitted root telemetry"]]
 ```
 
-The site server declares one **cross-server component binding** per subordinate,
-carrying that server's `ComponentServerUri` and `ComponentEndpointUrl`. A
-connector run with `--federate` opens a session to each named server, discovers
-its representations and drives its bindings into the *same* stage.
-
-Nothing is mirrored. The site server never proxies a subordinate's address space:
-it only says where the machines are and lets the connector talk to each owner
-directly, so there is no cache to invalidate and no second copy of the truth.
+Each configured slot declares one `One`/`Child` binding for a remote Object.
+`ComponentServerUri` identifies the OPC UA application, `ComponentExpandedNodeId`
+identifies the Object by namespace URI and identifier, and `ComponentEndpointUrl`
+is only a connection hint. The connector uses the selected Object's attached,
+registered representation, not every representation on the server.
 
 ## Running it
 
-The demo script builds the three servers, publishes the connector and viewport
-side by side, waits for every endpoint, and cleans up when the viewer closes:
+Browse the device servers for the two Object IDs and write them as `nsu=…;s=…`
+or `nsu=…;i=…` ExpandedNodeIds. Provide a connector PKI directory containing the
+verified server certificates under `trusted/certs`. The script starts the three
+sample servers and opens the viewer with those inputs:
 
 ```powershell
-pwsh samples/OpenUsd/SiteCompositionServer/run-site-composition-demo.ps1
+pwsh samples\OpenUsd\SiteCompositionServer\run-site-composition-demo.ps1 `
+    -PumpComponent $pumpObjectId -GeneratorComponent $generatorObjectId -ConnectorPkiPath $pki
 ```
 
 Use `-Renderer D3D12`, `-PumpCount`, `-GeneratorCount`, or `-Keep` to override
 the defaults. `-ViewerBundlePath` can point at an already published connector
 and viewport directory.
 
-To start each process manually, start the two device servers, then the site server:
-
-```
-dotnet run --project samples/Di/PumpDeviceIntegrationServer -- --host localhost --port 62542 --pumps 3
-dotnet run --project samples/OpenUsd/GeneratorServer -- --host localhost --port 62543 --generators 2
-dotnet run --project samples/OpenUsd/SiteCompositionServer -- --host localhost --port 62544
-```
-
-Then render the composed site:
-
-```
-dotnet run --project tools/Opc.Ua.OpenUsd.Connector -- \
-    --server opc.tcp://localhost:62544/SiteCompositionServer \
-    --insecure --federate --view
-```
-
-`--pump-server` and `--generator-server` override the subordinate endpoints.
+For a manual run, pass `--pump-server`, `--pump-server-uri`, and
+`--pump-component` to the site server to configure the pump slot, and use the
+corresponding `--generator-*` options for the generator slot. Omit all three
+options for an unused slot. Pass `--federate --view --pki <directory>` to the
+connector. `--insecure` is not compatible with `--federate`.
 
 ## Why `--federate` is opt-in
 
-The endpoint the connector dials comes from the server being rendered, not from
-the operator, so honouring it is a trust decision — a server could name any
-endpoint it likes. The client library is fail-closed (no session factory, no
-federation) and the command-line connector mirrors that behind an explicit flag.
-Federated sessions are negotiated exactly the way the primary session is, so
-composing a subordinate cannot quietly downgrade security.
-
-Federation is also **best-effort per component**: a subordinate that is down,
-unreachable or refuses the session is logged and skipped. The rest of the scene
-still renders and only that server's machines are missing, because one
-unreachable subordinate taking down the whole stage would be a poor trade.
+The client library does not follow endpoint hints unless configured with a
+remote session factory. The CLI enables that factory only with `--federate`.
+Each remote server must be independently trusted; `--trust-server` applies only
+to the primary server. An unavailable or mismatched peer is skipped without
+authoring its component.
 
 ## What lands where
 
-Each subordinate's machines compose at the prim paths **that subordinate**
-publishes — the pump server's pumps under `/Plant/...`, the generator server's
-sets under `/Powerhouse/...` — because the remote connector drives that server's
-own representation. The `/Site/PumpHall` and `/Site/Powerhouse` scopes in
-`Site.usda` are the site's own placeholders for those areas.
-
-A verified run against three servers produces one override layer containing:
-
-| From | In the stage |
-|---|---|
-| Pump server | `/Plant/Pumps/…` with live impeller rotation and casing colour |
-| Generator server | `/Powerhouse/Generators/GeneratorSet_1…N` with frequency, power, engine hours, fan rotation and thermal colour |
-| Site server | `/Site/…` shell, lighting and the control-room camera |
+Supported static Child placements author root telemetry at `/Site/PumpHall` or
+`/Site/Powerhouse`, not at the remote representation's original path. This
+mode does not import remote geometry, descendant bindings, asset arcs, or
+dynamic components. The stock device scenes include those features, so the
+site no longer renders all of their machines automatically. The site shell and
+camera remain in `Site.usda`.
 
 ## Files
 

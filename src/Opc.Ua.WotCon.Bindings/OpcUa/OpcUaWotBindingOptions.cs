@@ -224,6 +224,35 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
         public TimeSpan ObserveInterval { get; set; } = TimeSpan.FromSeconds(1);
 
         /// <summary>
+        /// Gets or sets the sampling interval in milliseconds when a property omits it.
+        /// Use -1 for the publishing interval or 0 for the fastest practical rate.
+        /// Null uses the configured <see cref="ObserveInterval"/> policy.
+        /// </summary>
+        public double? ObserveSamplingInterval { get; set; }
+
+        /// <summary>
+        /// Gets or sets the queue size when a property omits it.
+        /// </summary>
+        public uint ObserveQueueSize { get; set; } = 1;
+
+        /// <summary>
+        /// Gets or sets the discard policy when a property omits it.
+        /// </summary>
+        public bool ObserveDiscardOldest { get; set; } = true;
+
+        /// <summary>
+        /// Gets or sets whether to enable Percent deadband for new channels.
+        /// </summary>
+        public bool EnablePercentDeadband { get; set; }
+
+        /// <summary>
+        /// Gets or sets whether new Percent channels require a readable live AnalogItem EURange
+        /// before creating or replacing a monitored item. The Binding does not require this
+        /// application policy; by default the Server validates and applies the native filter.
+        /// </summary>
+        public bool RequirePercentDeadbandRangeWitness { get; set; }
+
+        /// <summary>
         /// Gets or sets the maximum interval between revalidations of active browse-path targets.
         /// Session configuration changes also trigger revalidation. Values remain native notifications.
         /// </summary>
@@ -237,8 +266,7 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
         /// <summary>
         /// Gets or sets the bounded monitored-item queue size requested for
         /// event subscriptions, so a burst of events cannot grow the server-side
-        /// queue without bound. Property observe monitored items always request
-        /// a queue size of 1 (only the latest value is relevant).
+        /// queue without bound.
         /// </summary>
         public uint EventQueueSize { get; set; } = 10;
     }

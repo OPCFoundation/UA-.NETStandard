@@ -28,6 +28,7 @@ namespace Opc.Ua.Client
             foreach (SubscriptionState state in subscriptions)
             {
                 state.Encode(encoder);
+                WriteSamplingIntervals(encoder, state);
             }
         }
 
@@ -43,7 +44,7 @@ namespace Opc.Ua.Client
             using var input = new PrefixReplayStream(stream, prefix);
             var decodingContext = new ServiceMessageContext(context, context.Telemetry);
             using var decoder = new BinaryDecoder(input, decodingContext, true);
-            bool legacy = ReadHeader(decoder, prefix, kSubscriptions);
+            int version = ReadHeader(decoder, prefix, kSubscriptions);
             (NamespaceTable namespaces, StringTable servers) = ReadTables(decoder);
             restoredContext = new ServiceMessageContext(context, context.Telemetry);
             // Before reconnect the target has no server namespace table yet.
@@ -74,7 +75,7 @@ namespace Opc.Ua.Client
             for (int i = 0; i < count; i++)
             {
                 SubscriptionState state;
-                if (legacy)
+                if (version == 0)
                 {
                     var old = new SubscriptionStateV0();
                     old.Decode(decoder);
@@ -90,6 +91,10 @@ namespace Opc.Ua.Client
                 {
                     state = RemapSubscription(state, decodingContext, restoredContext);
                     ValidateSubscription(state, restoredContext.NamespaceUris);
+                }
+                if (version >= kExactSamplingVersion)
+                {
+                    state = ReadSamplingIntervals(decoder, state);
                 }
                 states.Add(state);
             }
@@ -127,6 +132,10 @@ namespace Opc.Ua.Client
             using var encoder = new BinaryEncoder(stream, context, true);
             WriteHeader(encoder, context, kConfiguration);
             configuration.Encode(encoder);
+            foreach (SubscriptionState state in configuration.Subscriptions)
+            {
+                WriteSamplingIntervals(encoder, state);
+            }
         }
 
         /// <summary>
@@ -139,13 +148,13 @@ namespace Opc.Ua.Client
             byte[] prefix = ReadPrefix(stream);
             using var input = new PrefixReplayStream(stream, prefix);
             using var decoder = new BinaryDecoder(input, context, true);
-            bool legacy = ReadHeader(decoder, prefix, kConfiguration);
+            int version = ReadHeader(decoder, prefix, kConfiguration);
             (NamespaceTable namespaces, StringTable servers) = ReadTables(decoder);
             context.NamespaceUris = namespaces;
             context.ServerUris = servers;
 
             SessionConfiguration configuration;
-            if (legacy)
+            if (version == 0)
             {
                 var old = new SessionConfigurationV0();
                 old.Decode(decoder);
@@ -155,6 +164,15 @@ namespace Opc.Ua.Client
             {
                 configuration = new SessionConfiguration();
                 configuration.Decode(decoder);
+            }
+            if (version >= kExactSamplingVersion && !configuration.Subscriptions.IsEmpty)
+            {
+                var subscriptions = new SubscriptionState[configuration.Subscriptions.Count];
+                for (int i = 0; i < subscriptions.Length; i++)
+                {
+                    subscriptions[i] = ReadSamplingIntervals(decoder, configuration.Subscriptions[i]);
+                }
+                configuration = configuration with { Subscriptions = ArrayOf.Wrapped(subscriptions) };
             }
             // These are opaque server-issued handles, not address-space nodes.
             // Their namespace indices need not occur in the saved NamespaceArray.
@@ -169,27 +187,28 @@ namespace Opc.Ua.Client
         private static void WriteHeader(BinaryEncoder encoder, IServiceMessageContext context, int kind)
         {
             encoder.WriteInt32(null, kDiscriminator);
-            encoder.WriteInt32(null, kVersion);
+            encoder.WriteInt32(null, kExactSamplingVersion);
             encoder.WriteInt32(null, kind);
             encoder.WriteStringArray(null, context.NamespaceUris.ToArrayOf());
             encoder.WriteStringArray(null, context.ServerUris.ToArrayOf());
         }
 
-        private static bool ReadHeader(BinaryDecoder decoder, byte[] prefix, int expectedKind)
+        private static int ReadHeader(BinaryDecoder decoder, byte[] prefix, int expectedKind)
         {
             int discriminator = BinaryPrimitives.ReadInt32LittleEndian(prefix);
             if (discriminator >= -1)
             {
                 // The replay stream gives ReadStringArray its original length
                 // prefix so all allocation/string checks remain in BinaryDecoder.
-                return true;
+                return 0;
             }
             if (discriminator != kDiscriminator)
             {
                 throw InvalidData("Unknown classic snapshot discriminator.");
             }
             decoder.ReadInt32(null);
-            if (decoder.ReadInt32(null) != kVersion)
+            int version = decoder.ReadInt32(null);
+            if (version is < 1 or > kExactSamplingVersion)
             {
                 throw InvalidData("Unsupported classic snapshot version.");
             }
@@ -197,7 +216,40 @@ namespace Opc.Ua.Client
             {
                 throw InvalidData("The classic snapshot payload kind does not match the loading entry point.");
             }
-            return false;
+            return version;
+        }
+
+        /// <summary>
+        /// Appends exact intervals in the order of the already encoded monitored items.
+        /// </summary>
+        private static void WriteSamplingIntervals(BinaryEncoder encoder, SubscriptionState state)
+        {
+            foreach (MonitoredItemState item in state.MonitoredItems)
+            {
+                encoder.WriteDouble(null, item.SamplingIntervalMilliseconds);
+            }
+        }
+
+        /// <summary>
+        /// Restores intervals after remapping the positional record, without changing its layout.
+        /// </summary>
+        private static SubscriptionState ReadSamplingIntervals(BinaryDecoder decoder, SubscriptionState state)
+        {
+            if (state.MonitoredItems.IsEmpty)
+            {
+                return state;
+            }
+            var items = new MonitoredItemState[state.MonitoredItems.Count];
+            for (int i = 0; i < items.Length; i++)
+            {
+                double interval = decoder.ReadDouble(null);
+                if (double.IsNaN(interval) || double.IsInfinity(interval))
+                {
+                    throw InvalidData("Invalid classic snapshot sampling interval.");
+                }
+                items[i] = state.MonitoredItems[i] with { SamplingIntervalMilliseconds = interval };
+            }
+            return state with { MonitoredItems = ArrayOf.Wrapped(items) };
         }
 
         private static (NamespaceTable Namespaces, StringTable Servers) ReadTables(BinaryDecoder decoder)
@@ -382,7 +434,7 @@ namespace Opc.Ua.Client
         /// Negative namespace-array lengths other than -1 are reserved.
         /// </summary>
         private const int kDiscriminator = -2;
-        private const int kVersion = 1;
+        private const int kExactSamplingVersion = 2;
         private const int kSubscriptions = 1;
         private const int kConfiguration = 2;
     }

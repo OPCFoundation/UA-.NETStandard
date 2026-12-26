@@ -414,6 +414,9 @@ namespace Opc.Ua.Robotics.Tests
                 Assert.That(
                     IntentControllerHost.MapToProgramState(ExecutionStateEnum.Retriable),
                     Is.EqualTo(PartTenStateHalted));
+                Assert.That(
+                    IntentControllerHost.MapToProgramState(ExecutionStateEnum.WaitingForRelease),
+                    Is.EqualTo(PartTenStateRunning));
             });
         }
 
@@ -1190,6 +1193,9 @@ namespace Opc.Ua.Robotics.Tests
                 Steps = new[] { Step("s1", 1, released: true), Step("s2", 2, released: true) }
             });
             await WaitAsync(() => m_executor.Started.Contains("s1")).ConfigureAwait(false);
+            MissionObjectState missionNode = FindOperationByNodeId<MissionObjectState>(mission.Operation)!;
+            string executingStepId = missionNode.CurrentStepId!.Value;
+            ArrayOf<string> executingStepIds = missionNode.ActiveStepIds!.Value;
 
             Assert.That(m_host.Pause(m_context, null), Is.True);
             string firstIntentId = FindOnlyIntentId();
@@ -1208,6 +1214,8 @@ namespace Opc.Ua.Robotics.Tests
                 return queuedIntentId.Length > 0;
             }).ConfigureAwait(false);
 
+            string queuedStepId = missionNode.CurrentStepId!.Value;
+            ArrayOf<string> queuedStepIds = missionNode.ActiveStepIds!.Value;
             Assert.That(m_host.CancelIntent(m_context, null, queuedIntentId), Is.True);
 
             await WaitAsync(() =>
@@ -1220,9 +1228,12 @@ namespace Opc.Ua.Robotics.Tests
                             n.ExecutionState?.Value == ExecutionStateEnum.Cancelled);
                 }
             }).ConfigureAwait(false);
-            MissionObjectState missionNode = FindOperationByNodeId<MissionObjectState>(mission.Operation)!;
             Assert.Multiple(() =>
             {
+                Assert.That(executingStepId, Is.EqualTo("s1"));
+                Assert.That(executingStepIds.Count, Is.EqualTo(1));
+                Assert.That(queuedStepId, Is.Empty);
+                Assert.That(queuedStepIds.IsEmpty, Is.True);
                 Assert.That(missionNode.CurrentStepId!.Value, Is.Empty);
                 Assert.That(missionNode.ExecutionState!.Value, Is.EqualTo(ExecutionStateEnum.Cancelled));
             });
@@ -1386,7 +1397,10 @@ namespace Opc.Ua.Robotics.Tests
                 Step("s9", 9, released: false)
             });
 
-            Assert.That(outcome.Result, Is.EqualTo(MissionUpdateResultEnum.Accepted));
+            Assert.That(
+                outcome.Result,
+                Is.EqualTo(MissionUpdateResultEnum.Accepted),
+                outcome.Message);
             m_executor.Gate!.Release(4);
         }
 

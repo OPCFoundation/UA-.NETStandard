@@ -706,13 +706,17 @@ namespace UaLens.Plugins.Companions.Providers
                 "The bounded observation ended without a terminal program state. The job was not cancelled.";
             if (task.Target.TypeName == "Learning job")
             {
+                bool running = AICompanionTaskAccess.IsLearningJobRunning(context, state.CurrentStateId);
                 AITaskLearningSnapshot learning = await AICompanionTaskAccess.ReadLearningAsync(
-                    context, task.Target.NodeId, token).ConfigureAwait(false);
+                    context, task.Target.NodeId, token, readPhase: running).ConfigureAwait(false);
                 if (learning.Job.JobId != task.SubjectIdentity)
                 {
                     throw StaleTask();
                 }
-                values.Add(new("Learning phase", Variant.From(learning.Job.State.ToString())));
+                if (running)
+                {
+                    values.Add(new("Learning phase", Variant.From(learning.Job.LearningState)));
+                }
                 values.Add(new("Candidate model", Variant.From(learning.Job.CandidateModelId)));
                 outcome += " A learning phase is not training proof; the reference sample is accounting-only.";
             }
@@ -777,9 +781,10 @@ namespace UaLens.Plugins.Companions.Providers
             CompanionContext context, CompanionTarget target, string operationId,
             ArrayOf<CompanionValue> inputs, CancellationToken token)
         {
+            await RequireLearningJobRunningAsync(context, target.NodeId, token).ConfigureAwait(false);
             AITaskLearningSnapshot learning = await AICompanionTaskAccess.ReadLearningAsync(
                 context, target.NodeId, token).ConfigureAwait(false);
-            RequireLearningPhase(operationId, learning.Job.State);
+            RequireLearningPhase(context, operationId, learning.Job.LearningStateId);
             NodeId model = AICompanionTaskAccess.Node(inputs[0].Value);
             NodeId dataset = AICompanionTaskAccess.Node(inputs[1].Value);
             if (model != learning.BaseModelId || dataset != learning.DatasetId)
@@ -820,7 +825,7 @@ namespace UaLens.Plugins.Companions.Providers
                 "The reference LearningSamples job is sample accounting, not a training implementation.",
                 deployment, subjectId: subject, stateId: learning.Job.CandidateModelId,
                 subjectIdentity: learning.Job.JobId ?? string.Empty, modelId: model, datasetId: dataset,
-                phase: (int)learning.Job.State);
+                learningStateId: learning.Job.LearningStateId);
             await AuthorizeLearningAsync(context, task, token).ConfigureAwait(false);
             return task;
         }
@@ -849,17 +854,18 @@ namespace UaLens.Plugins.Companions.Providers
         private async ValueTask<CompanionOperationResult> ExecuteLearningAsync(
             CompanionContext context, AICompanionTaskInput task, CancellationToken token)
         {
+            await RequireLearningJobRunningAsync(context, task.Target.NodeId, token).ConfigureAwait(false);
             AITaskLearningSnapshot learning = await AICompanionTaskAccess.ReadLearningAsync(
                 context, task.Target.NodeId, token).ConfigureAwait(false);
             if (learning.Job.JobId != task.SubjectIdentity ||
-                (int)learning.Job.State != task.Phase ||
+                learning.Job.LearningStateId != task.LearningStateId ||
                 learning.BaseModelId != task.ModelId ||
                 learning.DatasetId != task.DatasetId ||
                 learning.Job.CandidateModelId != task.StateId)
             {
                 throw StaleTask();
             }
-            RequireLearningPhase(task.OperationId, learning.Job.State);
+            RequireLearningPhase(context, task.OperationId, learning.Job.LearningStateId);
             AIDeploymentSnapshot? deployment = task.Deployment is null ? null :
                 await AICompanionTaskAccess.ReadDeploymentAsync(context, task.SubjectId, token).ConfigureAwait(false);
             if (deployment != task.Deployment)
@@ -916,21 +922,38 @@ namespace UaLens.Plugins.Companions.Providers
                 ]);
         }
 
-        private static void RequireLearningPhase(string operationId, Ai.LearningJobStateEnum phase)
+        private static async ValueTask RequireLearningJobRunningAsync(
+            CompanionContext context, NodeId jobId, CancellationToken token)
         {
-            bool allowed = operationId switch
+            if (!await AICompanionTaskAccess.IsLearningJobRunningAsync(context, jobId, token).ConfigureAwait(false))
             {
-                "start-collection" => phase == Ai.LearningJobStateEnum.Idle,
-                "stop-collection" => phase == Ai.LearningJobStateEnum.Collecting,
-                "trigger-training" => phase is Ai.LearningJobStateEnum.Idle or Ai.LearningJobStateEnum.Labelling,
-                "promote-model" => phase == Ai.LearningJobStateEnum.Ready,
-                _ => false
-            };
-            if (!allowed)
+                throw new ServiceResultException(StatusCodes.BadInvalidState, "The learning job is not running.");
+            }
+        }
+
+        private static void RequireLearningPhase(CompanionContext context, string operationId, NodeId phase)
+        {
+            if (!IsLearningPhaseAllowed(context, operationId, phase))
             {
                 throw new ServiceResultException(
                     StatusCodes.BadInvalidState, "The learning phase disallows this task.");
             }
+        }
+
+        private static bool IsLearningPhaseAllowed(CompanionContext context, string operationId, NodeId phase)
+        {
+            ExpandedNodeId state = NodeId.ToExpandedNodeId(phase, context.Session.NamespaceUris);
+            return operationId switch
+            {
+                "start-collection" => state == Ai.ObjectIds.LearningStateMachineType_Idle ||
+                    state == Ai.ObjectIds.LearningStateMachineType_Collecting ||
+                    state == Ai.ObjectIds.LearningStateMachineType_Promoted ||
+                    state == Ai.ObjectIds.LearningStateMachineType_Failed,
+                "stop-collection" or "trigger-training" => state == Ai.ObjectIds.LearningStateMachineType_Collecting ||
+                    state == Ai.ObjectIds.LearningStateMachineType_Labelling,
+                "promote-model" => state == Ai.ObjectIds.LearningStateMachineType_Ready,
+                _ => false
+            };
         }
 
         private static async ValueTask<AIEvaluationRunSnapshot> ReadEvaluationAsync(
@@ -1063,25 +1086,22 @@ namespace UaLens.Plugins.Companions.Providers
         }
 
         private static async ValueTask<ArrayOf<CompanionOperation>> LearningTasksAsync(
-            CompanionContext context, CompanionTarget target, Ai.LearningJobStateEnum phase, CancellationToken token)
+            CompanionContext context, CompanionTarget target, NodeId phase, CancellationToken token)
         {
             var operations = new List<CompanionOperation> { s_observeJob };
-            for (int index = 0; index < s_learningTasks.Count; index++)
+            if (!phase.IsNull &&
+                await AICompanionTaskAccess.IsLearningJobRunningAsync(context, target.NodeId, token)
+                    .ConfigureAwait(false))
             {
-                CompanionOperation task = s_learningTasks[index];
-                bool applicable = task.Id switch
+                for (int index = 0; index < s_learningTasks.Count; index++)
                 {
-                    "start-collection" => phase == Ai.LearningJobStateEnum.Idle,
-                    "stop-collection" => phase == Ai.LearningJobStateEnum.Collecting,
-                    "trigger-training" => phase is Ai.LearningJobStateEnum.Idle or Ai.LearningJobStateEnum.Labelling,
-                    "promote-model" => phase == Ai.LearningJobStateEnum.Ready,
-                    _ => false
-                };
-                if (applicable &&
-                    await AICompanionTaskAccess.CanExecuteAsync(
-                        context, target.NodeId, LearningMethod(task.Id), token).ConfigureAwait(false))
-                {
-                    operations.Add(task);
+                    CompanionOperation task = s_learningTasks[index];
+                    if (IsLearningPhaseAllowed(context, task.Id, phase) &&
+                        await AICompanionTaskAccess.CanExecuteAsync(
+                            context, target.NodeId, LearningMethod(task.Id), token).ConfigureAwait(false))
+                    {
+                        operations.Add(task);
+                    }
                 }
             }
             if (await AICompanionTaskAccess.CanExecuteAsync(

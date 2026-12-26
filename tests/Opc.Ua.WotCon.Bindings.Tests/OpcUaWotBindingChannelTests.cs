@@ -88,6 +88,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         ];
 
         private ServerFixture<ReferenceServer> m_serverFixture = null!;
+        private ClientFixture m_clientFixture = null!;
         private ISession m_session = null!;
         private WotProtocolBinderRegistry m_registry = null!;
         private WotBindingPlan m_plan = null!;
@@ -103,7 +104,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             string pkiRoot = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
 
-            m_serverFixture = new ServerFixture<ReferenceServer>(t => new ReferenceServer(t))
+            m_serverFixture = new ServerFixture<ReferenceServer>(t => new MonitoringRequestServer(t))
             {
                 UriScheme = "opc.tcp",
                 SecurityNone = true,
@@ -112,11 +113,11 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             };
             await m_serverFixture.StartAsync(pkiRoot).ConfigureAwait(false);
 
-            var clientFixture = new ClientFixture(telemetry);
-            await clientFixture.LoadClientConfigurationAsync(pkiRoot).ConfigureAwait(false);
+            m_clientFixture = new ClientFixture(telemetry);
+            await m_clientFixture.LoadClientConfigurationAsync(pkiRoot).ConfigureAwait(false);
             var url = new Uri("opc.tcp://localhost:" +
                 m_serverFixture.Port.ToString(CultureInfo.InvariantCulture));
-            m_session = await clientFixture.ConnectAsync(url, SecurityPolicies.None).ConfigureAwait(false);
+            m_session = await m_clientFixture.ConnectAsync(url, SecurityPolicies.None).ConfigureAwait(false);
 
             m_registry = new WotProtocolBinderRegistry(
                 [new OpcUaBindingPlanner()],
@@ -161,6 +162,10 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             if (m_serverFixture is not null)
             {
                 await m_serverFixture.StopAsync().ConfigureAwait(false);
+            }
+            if (m_clientFixture is not null)
+            {
+                await m_clientFixture.DisposeAsync().ConfigureAwait(false);
             }
         }
 

@@ -74,14 +74,19 @@ This document starts with the bindings that ship today and how to register them,
 | Project, assembly, or namespace | Contents | Availability and dependencies |
 | --- | --- | --- |
 | `src/Opc.Ua.WotCon.Bindings` / `Opc.Ua.WotCon.Bindings` | Stable interfaces, plan model, codecs, the eight planner/validator binders, and registry. No sample binding ships in this library. | Base package `OPCFoundation.NetStandard.Opc.Ua.WotCon.Bindings`; full `net48;net10.0;net11.0` matrix. |
-| `Opc.Ua.WotCon.Bindings.Http` | HTTP executor and options, included in the base Bindings package | `net10.0` and `net11.0`; `HttpClient`. |
-| `Opc.Ua.WotCon.Bindings.Modbus` | Modbus TCP client, executor, addressing, and conversion, included in the base Bindings package | `net10.0` and `net11.0`; sockets only. |
-| `Opc.Ua.WotCon.Bindings.OpcUa` | OPC UA-to-OPC UA executor and options, included in the base Bindings package | `net10.0` and `net11.0`; `Opc.Ua.Client`. |
-| `src/Opc.Ua.WotCon.Bindings.Mqtt` / `Opc.Ua.WotCon.Bindings.Mqtt` | MQTT executor and options | Separate `OPCFoundation.NetStandard.Opc.Ua.WotCon.Bindings.Mqtt` package for `net10.0` and `net11.0`; MQTTnet. |
+| `Opc.Ua.WotCon.Bindings.Http` | HTTP executor and options, included in the base Bindings package | `net48`, `net10.0` and `net11.0`; `HttpClient`. |
+| `Opc.Ua.WotCon.Bindings.Modbus` | Modbus TCP client, executor, addressing, and conversion, included in the base Bindings package | `net48`, `net10.0` and `net11.0`; sockets only. |
+| `Opc.Ua.WotCon.Bindings.OpcUa` | OPC UA-to-OPC UA executor and options, included in the base Bindings package | `net48`, `net10.0` and `net11.0`; `Opc.Ua.Client`. |
+| `src/Opc.Ua.WotCon.Bindings.Mqtt` / `Opc.Ua.WotCon.Bindings.Mqtt` | MQTT executor and options | Separate `OPCFoundation.NetStandard.Opc.Ua.WotCon.Bindings.Mqtt` package for `net48`, `net10.0` and `net11.0`; MQTTnet. |
 | `Opc.Ua.WotCon.Server` | Materialization coordinator integration | References `Opc.Ua.WotCon.Bindings` only. |
 | `samples/WotCon` | Runnable sample guide plus `AggregationClient`, `AggregationServer`, and `FlatTagServer` projects. `AggregationServer/Bindings/MemoryWotBinding.cs` is a reference custom binding only. | Sample applications; the memory binding is deliberately not registered in the sample host. |
 
-The base Bindings package keeps its full TFM matrix, but its concrete HTTP, Modbus, and OPC UA executor namespaces are compiled only for `net10.0` and `net11.0`. MQTT remains separate because it carries an optional external transport dependency. Planner-only use therefore remains available on every base-package TFM. The WoT samples now live under `samples/WotCon`; their project, assembly, and namespace names are `AggregationClient`, `AggregationServer`, and `FlatTagServer` without a `Wot` prefix. The sample guide is [`samples/WotCon/README.md`](../samples/WotCon/README.md).
+The base Bindings package ships all planners and the OPC UA, Modbus TCP,
+and HTTP executors on `net48`, `net10.0`, and `net11.0`. The optional MQTT
+executor targets the same frameworks and ships separately because it carries
+an external transport dependency. The WoT samples live under `samples/WotCon`; see the
+[`samples/WotCon/README.md`](../samples/WotCon/README.md) for their setup and
+target requirements.
 
 The plural `Bindings` name is part of every current artifact and namespace. Do not add new references to the retired singular `Opc.Ua.WotCon.Binding*` names.
 
@@ -119,7 +124,10 @@ Consecutive unhealthy polls back off through an `IChannelReconnectPolicy` — th
 
 The interval itself comes from the form where the protocol binding defines a standard term for it. Modbus does: **`modv:pollingTime`** (milliseconds, per the W3C Modbus binding — distinct from `modv:timeout`, which is a request timeout) is compiled onto `WotOperationDescriptor.PollInterval` and wins over the executor's configured `ObserveInterval`. HTTP has no standard polling term, so it uses `HttpWotBindingOptions.ObserveInterval`. No vendor-specific `uav:` term is introduced for this.
 
-For Modbus TCP, `ModbusTcpClient` treats a faulted socket as disposable state. The next read or write transaction reconnects before sending the MBAP request, so polling backoff controls retry rate while ordinary operations can recover without recreating the binding channel.
+For Modbus TCP, `ModbusTcpClient` closes a faulted socket. On .NET Framework,
+closing the socket also interrupts built-in network I/O on cancellation. The
+next read or write transaction reconnects before sending the MBAP request,
+so ordinary operations can recover without recreating the binding channel.
 
 
 
@@ -127,23 +135,23 @@ Eight planner/validator binders ship in `Opc.Ua.WotCon.Bindings` (`WotBuiltInBin
 
 | Binding | Id | Pinned source | Maturity | Executable |
 | --- | --- | --- | --- | --- |
-| HTTP | `w3c.http` | W3C TD 1.1 (normative HTTP mapping) | REC | yes (`Opc.Ua.WotCon.Bindings.Http`, bundled on net10+) |
+| HTTP | `w3c.http` | W3C TD 1.1 (normative HTTP mapping) | REC | yes (`Opc.Ua.WotCon.Bindings.Http`, bundled on all base-package targets) |
 | CoAP | `w3c.coap` | W3C Binding Templates CoAP | Editor's Draft | planner only |
 | MQTT | `w3c.mqtt` | W3C Binding Templates MQTT | Editor's Draft | yes (`Opc.Ua.WotCon.Bindings.Mqtt`, separate package) |
-| Modbus TCP | `w3c.modbus` | W3C Binding Templates Modbus | Editor's Draft | yes (`Opc.Ua.WotCon.Bindings.Modbus`, bundled on net10+) |
+| Modbus TCP | `w3c.modbus` | W3C Binding Templates Modbus | Editor's Draft | yes (`Opc.Ua.WotCon.Bindings.Modbus`, bundled on all base-package targets) |
 | BACnet | `w3c.bacnet` | W3C Binding Templates BACnet | Editor's Draft | planner only |
 | PROFINET | `w3c.profinet` | WoT PROFINET contribution | Unofficial Draft | planner only |
 | LoRaWAN | `w3c.lorawan` | WoT LoRaWAN contribution | Unofficial Draft | planner only |
-| OPC UA | `opc.opcua` | OPC 10101 (OPC UA for WoT Binding) | OPC specification | yes (`Opc.Ua.WotCon.Bindings.OpcUa`, bundled on net10+) |
+| OPC UA | `opc.opcua` | OPC 10101 (OPC UA for WoT Binding) | OPC specification | yes (`Opc.Ua.WotCon.Bindings.OpcUa`, bundled on all base-package targets) |
 
 Notes:
 
 * The **W3C Binding Templates registry is a pilot and currently empty**; no binder ever reports `RegistryCurrent`. Drafts expose their Editor's Draft maturity; OPC UA exposes the OPC specification maturity.
 * BACnet, PROFINET, LoRaWAN and CoAP perform **schema / document-level planning only** and are reported as **non-executable** — the runtime materializes their nodes but marks the closure degraded so callers know they cannot be driven yet.
 * Each planner validates the href scheme and the currently-defined vocabulary terms of its pinned document, checks `op` compatibility, `contentType` and required fields, produces immutable endpoint/addressing/operation/payload metadata and returns precise errors/warnings with JSON Pointers.
-* OPC UA forms default to `application/octet-stream`. The planner advertises only media types
-  supported by its registered payload codecs; it does not advertise OPC UA Binary until a matching
-  codec is available.
+* OPC UA forms with no `contentType` default to `application/octet-stream`. For an otherwise
+  supported native `opc.tcp` Read, the client also accepts `application/opcua+uabinary` without a WoT
+  payload codec. Neither label selects the endpoint or wire encoding.
 
 ### Runtime integration
 
@@ -399,11 +407,16 @@ Select `PublishedOneZero` to consume a TD using published OPC 10101 v1.00 rules.
 The default, `Current`, uses this runtime's 1.1 draft behavior. The caller selects
 the mode because the same vocabulary appears in both revisions; neither
 `bindingVersion` nor the terms present in a TD change that selection. A published
-TD can therefore be consumed without adding a revision annotation.
+TD can therefore be consumed without adding a revision annotation. An unsupported
+well-formed revision produces a planning warning and is preserved unchanged.
+Numeric form targets require a mapping in the document in either mode; the
+connected Session's namespace table never supplies missing document authority.
+Both modes reject OPC UA form URI fragments and query parameters other than
+the single target `id`.
 
 | Consumer behavior | Published 1.0 (`PublishedOneZero`) | 1.1 draft behavior (`Current`, default) |
 | --- | --- | --- |
-| Numeric namespace identities | Resolves `ns=<index>` target NodeIds and entirely numeric browse-path prefixes through the original document context. The Session's namespace ordering is not document authority; a missing mapping fails planning. | Does not remap target NodeIds through the document context; use portable `nsu=` identities. Rejects entirely numeric browse-path prefixes. |
+| Numeric namespace identities | Resolves `ns=<index>` form targets and entirely numeric browse-path prefixes through the original document context. | Resolves `ns=<index>` form targets through the original document context. Rejects entirely numeric browse-path prefixes. |
 | Call receiver | Requires the action-level `uav:componentOf` array from §7.1.3. Checks each candidate against the endpoint and Method and requires one valid Object receiver. | Uses form-level `uav:callObjectId` when present; otherwise captures the original source Thing Object. Local projection containment cannot identify the receiver. |
 | Explicit receiver selection | Accepts form-level `uav:callObjectId` as an implementation extension. The value must name an owner-array candidate and can select one of several valid owners. | Uses form-level `uav:callObjectId` to select the receiver explicitly. |
 | Object-shaped action inputs and outputs | Reads ordered `InputArguments` and `OutputArguments` from the Server. JSON member order and 1.1 layout annotations do not supply argument order. Missing or inconsistent native metadata fails before `Call`. | Uses the action payload contracts described above, including `argumentLayout` and `fieldOrder`. |
@@ -547,7 +560,9 @@ is a detached deterministic snapshot of published plans. Direct consumers use
 `GetSelectedBindingCapabilitiesAsync`; register `WoTBindingCapabilityDataType`
 with the Session's encodeable factory before decoding it.
 
-The planner binders are opt-in and replaceable. `AddHttpWotBinding`, `AddModbusWotBinding`, and `AddOpcUaWotBinding` come from the base Bindings package on `net10.0+`; `AddMqttWotBinding` requires the separate MQTT package:
+The planner binders are opt-in and replaceable. `AddOpcUaWotBinding`,
+`AddModbusWotBinding`, and `AddHttpWotBinding` come from the base Bindings
+package on all targets. `AddMqttWotBinding` requires the separate MQTT package:
 
 ```csharp
 builder
@@ -580,6 +595,14 @@ to an in-process key/value store.
 * The Modbus binding does not support action invocation or events (Modbus has no such concept); those operations return `BadNotSupported`.
 * The OPC UA executor implements read/write/invoke and **native** observe / event subscription (a `Subscription` / `MonitoredItem` pair per channel, Part 4 §5.12 / §5.13) — see [Operation coverage](#operation-coverage-opc-ua-executor) below.
 * The MQTT executor implements publish/subscribe; request/response RPC with a dedicated response topic is not modelled (actions publish only).
+  It uses MQTT 5 on every target. MQTTnet 4.3.7 on `net48` supports the
+  built-in TCP/TLS connector and MQTT 5 packet limits, but does not expose
+  the custom `StreamProvider` hook available with MQTTnet 5.2 on modern .NET.
+  `PinnedAddressResolver` is available on both versions. It supplies an
+  already-approved numeric address; the original authority and returned
+  address must both pass the endpoint policy. The socket uses that address
+  while TLS keeps the broker's original name. Do not combine this option
+  with `StreamProvider`.
 
 ### Transport security
 
@@ -589,17 +612,67 @@ The executable bindings fail closed and never downgrade a secure form to an inse
 * **HTTP** — the executor-owned `HttpClient` disables automatic redirects and applies a bounded, origin-aware redirect policy: custom header and query credentials are stripped across origins, redirect loops and non-`http(s)` schemes are refused, an `https`→`http` downgrade is refused unless `AllowInsecureRedirectDowngrade` is set, and the hop count is capped by `MaxAutomaticRedirects` (default 5). A caller-supplied client used with a credential-bearing form fails closed unless `HttpWotBindingOptions.CallerClientHandlesRedirectSafety` confirms the client handles redirects without leaking credentials.
 * **Modbus** — `modv:address` must be 0–65535 and the addressed range (`address + quantity - 1`) must stay in the 16-bit space; function-only forms map exactly onto function codes 1, 2, 3, 4, 5, 6, 15 and 16, and op/function (or entity/function) mismatches are rejected. The executor re-validates the range before narrowing to `ushort` / `byte`.
 
+For a loopback-only broker addressed as `mqtts://localhost:8883`, pin the
+approved IP without replacing `localhost` as the TLS certificate name:
+
+```csharp
+var policy = new WotEndpointPolicy { AllowLoopback = true };
+policy.AllowedHosts.Add("localhost");
+policy.AllowedHosts.Add("127.0.0.1");
+
+builder.AddWotEndpointPolicy(policy)
+    .AddMqttWotBinding(options => options.PinnedAddressResolver = (host, port, ct) =>
+    {
+        ct.ThrowIfCancellationRequested();
+        if (host != "localhost" || port != 8883)
+        {
+            throw new ServiceResultException(StatusCodes.BadSecurityChecksFailed,
+                "No approved endpoint matches this broker authority.");
+        }
+        return new ValueTask<IPAddress>(IPAddress.Loopback);
+    });
+```
+
+Configure trust through the credential provider as usual; pinning an address
+does not disable TLS certificate validation or revocation checking.
+
 ### Operation coverage (OPC UA executor)
 
 | Operation | Mechanism |
 | --- | --- |
-| `readproperty` | `Read` service (`ISession.ReadValueAsync`). |
+| `readproperty` | Native `Read` of the Value attribute for whole, ranged, and data-encoding requests. `WotReadResult.OperationResult` gives the item status and resolved diagnostics; `RequestFailure` reports a failed request without an item result. |
 | `writeproperty` | `Write` service; the mapped `StatusCode` is preserved. |
-| `observeproperty` | A native data-change `MonitoredItem` (`AttributeId = Value`, queue size 1) on a dedicated `Subscription`; no client-side polling. |
+| `observeproperty` | A native data-change `MonitoredItem` (`AttributeId = Value`) on a dedicated `Subscription`; no client-side polling. |
 | `invokeaction` | `Call` service; the selected form identifies the Method by `uav:id`, encoded `?id=`, or `uav:browsePath`. Receiver selection follows the [processing-mode table](#published-opc-10101-v100-consumer-mode). |
 | `subscribeevent` | The current runtime uses a native event `MonitoredItem` (`AttributeId = EventNotifier`) with the compiled `WotEventSelection` as its `EventFilter` selection. When no selection is stated, it selects the eight mandatory `BaseEventType` fields. Otherwise it uses the linked EventType and `uav:eventSelectClauses`. `WotNotification.EventFields` contains each selected value keyed by browse path; an empty path supplies `ConditionId`. The event's `Time` / `ReceiveTime` supply the source / server timestamps. |
 
+For ordinary property items already admitted on one selected Session, the internal native Read
+adapter can issue one batch within that Session's Read operation limit. Returned items keep
+their request positions and independent statuses; a failed service request has no item results.
+An ordinary browse-path Read uses the same adapter for one item, with the decode context
+captured during target resolution. It does not publish an item if the admitted Session
+generation has changed. This does not add a WoT multi-property operation.
+
 Both subscription kinds share one code path: a dedicated `Subscription` is created per channel subscription, its `MonitoredItem` is disposed and the subscription removed from the session (`ISession.RemoveSubscriptionAsync`) when the returned `IWotSubscription` is disposed, so no session or subscription is leaked — including when creation fails partway through.
+
+Property observation requires a form that provides `observeproperty`. The
+`observable` hint neither adds Observe when `op` is omitted nor blocks a form
+that explicitly provides it.
+
+Native Read and Observe preserve the server's status, source and server timestamps,
+and their picoseconds. An omitted timestamp stays absent. A Bad item retains its
+status and timestamps but withholds its usable value, and a Bad notification does
+not end the subscription. Pass `WotReadRequest.DiagnosticsMask` to request Read
+diagnostics.
+
+An Observe property can author its sampling interval, queue size, and discard
+policy; omitted values use `OpcUaWotBindingOptions`. The sampling interval is
+sent as a native Double, separate from the server's revised interval. A numeric
+property can request an Absolute deadband or, with `EnablePercentDeadband`, a
+Percent deadband. Percent sends the authored percentage unchanged for the server
+to apply against the live `EURange`. Set `RequirePercentDeadbandRangeWitness`
+to check the live range on the admitted Session before creating or replacing
+the item.
 
 A compiled form's NodeId (`uav:id`, and `uav:callObjectId` for action receivers) is resolved with `NodeId.Parse` for the plain `ns=` / `i=` / `s=` / `g=` / `b=` forms; a portable NodeId carrying an `nsu=` namespace URI is parsed as an `ExpandedNodeId` and resolved against the connected session's namespace table, since `NodeId.Parse` alone cannot resolve a namespace URI without one.
 
@@ -765,11 +838,13 @@ What the runtime does with it:
   document that deliberately selects one field must not subscribe to nine.
 * **Planning stays synchronous.** `IWotBinderRegistry.Prepare` is side-effect free, so the
   resolved selections are carried into it: build the request with
-  `WotBindingPlanRequest.FromDocumentAsync(..., IWotThingResolver, ...)`, or resolve once
-  with `WotBindingPlanRequest.ResolveEventSelectionsAsync` and pass the resulting
-  `WotEventSelectionCatalog` to `WotBindingPlanRequest.FromDocument`. Inside a server the
-  materialization coordinator does this for every closure member, using the same snapshot
-  resolver the conversion uses. An affordance that states a selection and reaches a
+  `WotBindingPlanRequest.FromDocumentAsync(..., IWotThingResolver, ...)`, which checks
+  ordinary document admission before resolving selections. An ordinary TD may omit
+  `version`; if it declares a version object, it must include `version.instance`.
+  Optional `version.model` describes the underlying TM and cannot replace `instance`.
+  This rule does not apply to a TM or a Projection plan. Inside a server, the
+  materialization coordinator uses the same snapshot resolver as conversion.
+  An affordance that states a selection and reaches a
   planner with no resolved selection fails the form with `EventSelectClauseInvalid`
   rather than performing I/O during planning.
 * `OpcUaBindingPlanner` compiles the **effective** selection onto
@@ -1529,9 +1604,12 @@ The base Bindings project sets `IsAotCompatible` for compatible `net10.0` builds
 
 ### Packaging and TFM decisions
 
-Keep protocol abstractions and planners in the base Bindings project when they can compile across the full library matrix without a transport dependency. Place a concrete executor in the base project only when its dependencies are already suitable for the bundled `net10.0+` build, as with HTTP, Modbus TCP, and OPC UA. Use a separate package when the executor introduces an optional external dependency, as MQTT does.
-
-Conditionally exclude executor source on older TFMs rather than reducing the base package's TFM matrix. Public documentation and package README files must state both facts: the package is available on all library TFMs, and the concrete executor namespaces exist only on `net10.0+`.
+Keep protocol abstractions and planners portable across the full library
+matrix. Prefer one executor across compatible targets, as the OPC UA binding
+does with `Opc.Ua.Client`. Where a backend is not shipped for a target, limit
+the exclusion to that executor and its transport-specific tests. Use a separate
+package for optional external dependencies, as MQTT does. Document each
+executor's target frameworks separately from the base package's framework list.
 
 ### Contributor checklist
 
@@ -1571,7 +1649,7 @@ Conditionally exclude executor source on older TFMs rather than reducing the bas
 | Target mapping | Affordance-level direct mapping, `nsu=` mapping, forms-level rejection, action/event rejection, field path requires type, direct/field conflict, duplicate field direction. |
 | Structured mapping | Nested fields, unknown field, non-structure intermediate, array-valued intermediate, one failed field, status/timestamp aggregation. |
 | Materialization | Strict rejection, non-strict degradation, successful activation, failed shadow replacement retaining old generation, old monitored-item drain. |
-| Packaging | Full base TFM matrix, executor source absent before `net10.0`, MQTT separate package, package README and dependency graph. |
+| Packaging | Full base TFM matrix for OPC UA, Modbus TCP, and HTTP executors, MQTT separate package, package README and dependency graph. |
 | AOT/trimming | `net10.0` analyzer-clean build and NativeAOT publish/run smoke test for the concrete executor path. |
 
 ## Related documentation
@@ -2205,7 +2283,7 @@ require application code, or belong to a later mapping.
 
 | Capability | Current limit and follow-up |
 | --- | --- |
-| UA Binary payload serialization | A general UA Binary payload codec is missing. The default octet-stream codec handles bytes and its documented text fallback. Accepting `application/octet-stream` or executing native UA services with typed `Variant` values does not demonstrate UA Binary payload interoperability. |
+| UA Binary payload serialization | `CTT-WOTB-PROTOCOL-014` covers ordinary Client Reads with both media types on a signed native Binary session. The pump sample generator also qualifies the Document role: SerialNumber uses the configured server default (`application/octet-stream`), and Manufacturer explicitly describes UA Binary (`application/opcua+uabinary`). This does not qualify a general UA Binary payload codec or generic host form authoring. |
 | Complete TD/TM/Binding-result schema validation | No complete validator is integrated. Dependency selection remains blocked pending license, dependency, and NativeAOT compatibility review. |
 | External IssuedToken acquisition | The application must supply a provider. Tests verify acquisition-reference handoff, not an identity-provider implementation. The runtime rejects unsupported endpoint or token configurations without downgrading security. |
 | Published 1.0 event mapping | Published OPC 10101 v1.00 defines no UA event mapping. The runtime's 1.1 draft event mapping is tested separately and does not establish published 1.0 event interoperability. |

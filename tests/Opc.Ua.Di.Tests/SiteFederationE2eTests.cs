@@ -2,32 +2,36 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Moq;
 using NUnit.Framework;
 using Opc.Ua.Client;
+using Opc.Ua.OpenUsd;
 using Opc.Ua.OpenUsd.Client;
+using Opc.Ua.OpenUsd.Server;
+using Opc.Ua.OpenUsd.Tests;
+using Opc.Ua.Security.Certificates;
+using Opc.Ua.Server;
+using Opc.Ua.Server.Fluent;
+using Opc.Ua.Server.Hosting;
+using Opc.Ua.Tests;
+using Opc.Ua.XRegistry;
+using SiteComposition;
+using ISession = Opc.Ua.Client.ISession;
 
 namespace Opc.Ua.Di.Tests
 {
     /// <summary>
-    /// End-to-end validation of §5.14 cross-server composition: a supervisory
-    /// <c>SiteCompositionServer</c> that owns no devices declares one cross-server
-    /// component binding per subordinate, and a connector given a
-    /// <see cref="OpenUsdConnectorOptions.RemoteSessionFactory"/> opens a session to
-    /// each named server and drives its bindings into the same stage.
+    /// Exercises exact remote selection with independently signed loopback servers.
     /// </summary>
-    /// <remarks>
-    /// Two servers really run here — the site server and a pump server it points at —
-    /// because the behaviour under test is what happens across a session boundary. The
-    /// interesting cases are the failures: a subordinate that is down, and a connector
-    /// that cannot be constructed for a session that was already opened. Both have to
-    /// leave the rest of the scene standing, and the second must not leak the session.
-    /// </remarks>
     [TestFixture]
     [Category("Pumps")]
     [Category("OpenUsd")]
@@ -35,366 +39,1033 @@ namespace Opc.Ua.Di.Tests
     [NonParallelizable]
     public sealed class SiteFederationE2eTests
     {
-        private const string SitePrimPath = "/Site";
-        private const string PumpHallPrimPath = "/Site/PumpHall";
+        private const string ComponentNamespace = "urn:opcua:tests:openusd:remote-components";
+        private const string DecoyNamespace = "urn:opcua:tests:openusd:selector-decoys";
+        private const string MissingNamespace = "urn:opcua:tests:openusd:missing";
+        private const string MatchingApplication = "FederationMatch";
+        private const string DecoyApplication = "FederationDecoy";
+        private const string SelectedObject = "Selected";
+        private const string DeclaredType = "DeclaredMachineType";
+        private const string Target = "/Site/PumpHall";
+        private const string Property = "selectedReading";
+        private static readonly ExpandedNodeId s_selected = new(new NodeId(SelectedObject, 0), ComponentNamespace);
+        private static readonly byte[] s_existingLayer = "#usda 1.0\n\ndef Xform \"Existing\" {}\n"u8.ToArray();
 
         private ITelemetryContext m_telemetry = null!;
-        private IHost? m_pumpHost;
-        private IHost? m_siteHost;
+        private IHost? m_site;
+        private StagedOpenUsdHost? m_mount;
         private ISession? m_siteSession;
-        private ApplicationConfiguration m_clientConfig = null!;
-        private string m_pumpServerUrl = null!;
-
-        private static int GetFreeTcpPort()
-        {
-            var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
-            listener.Start();
-            int port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
-            listener.Stop();
-            return port;
-        }
+        private ApplicationConfiguration m_client = null!;
+        private string m_remoteEndpoint = null!;
+        private string m_work = null!;
 
         [OneTimeSetUp]
-        public async Task OneTimeSetUpAsync()
+        public async Task SetUpAsync()
         {
             m_telemetry = DefaultTelemetry.Create(b => b.SetMinimumLevel(LogLevel.Warning));
-
-            m_pumpServerUrl = $"opc.tcp://localhost:{GetFreeTcpPort()}/PumpDeviceIntegrationServer";
-            string siteServerUrl = $"opc.tcp://localhost:{GetFreeTcpPort()}/SiteCompositionServer";
-
-            m_pumpHost = BuildServerHost(
-                "SiteFederationPumpServer",
-                m_pumpServerUrl,
-                builder => builder.AddNodeManager<global::Pumps.PumpNodeManagerFactory>());
-            await m_pumpHost.StartAsync().ConfigureAwait(false);
-
-            // The site server names the pump server but never proxies it: the endpoint
-            // is all it publishes, and the connector talks to the owner directly.
-            m_siteHost = BuildServerHost(
-                "SiteFederationSiteServer",
-                siteServerUrl,
-                builder => builder.AddNodeManager<global::SiteComposition.SiteNodeManagerFactory>(),
-                services => services.Configure<global::SiteComposition.SiteCompositionOptions>(
-                    o => o.PumpServerEndpointUrl = m_pumpServerUrl));
-            await m_siteHost.StartAsync().ConfigureAwait(false);
-
-            await CreateClientConfigurationAsync().ConfigureAwait(false);
-            m_siteSession = await ConnectAsync(siteServerUrl, "SiteFederationE2e").ConfigureAwait(false);
+            m_work = Path.Combine(Path.GetTempPath(), "usd-" + Guid.NewGuid().ToString("N")[..8]);
+            Directory.CreateDirectory(m_work);
+            m_remoteEndpoint = $"opc.tcp://localhost:{FreePort()}/federation-device";
+            string siteEndpoint = $"opc.tcp://localhost:{FreePort()}/federation-site";
+            m_mount = await DiOpenUsdMounts.CreateSiteAsync().ConfigureAwait(false);
+            m_site = BuildHost("FedSite", siteEndpoint, secureOnly: true, (services, builder) =>
+            {
+                services.Configure<SiteCompositionOptions>(options =>
+                {
+                    options.PumpServerEndpointUrl = m_remoteEndpoint;
+                    options.PumpServerUri = ApplicationUri(MatchingApplication);
+                    options.PumpComponentId = s_selected;
+                });
+                services.PostConfigure<OpcUaServerOptions>(options =>
+                    options.UserTokenPolicies.Add(new OpcUaUserTokenPolicy { TokenType = UserTokenType.UserName }));
+                builder.AddDiOpenUsdMount(m_mount)
+                    .AddIdentityAuthenticator<PumpOpenUsdE2eTests.TestUserAuthenticator>()
+                    .AddNodeManager<SiteNodeManagerFactory>();
+            });
+            await StartListeningAsync(m_site).ConfigureAwait(false);
+            m_client = await CreateClientAsync().ConfigureAwait(false);
+            await TrustLoopbackEndpointAsync(siteEndpoint).ConfigureAwait(false);
+            m_siteSession = await OpenAsync(siteEndpoint, secured: true, CancellationToken.None, siteReader: true)
+                .ConfigureAwait(false);
         }
 
         [OneTimeTearDown]
-        public async Task OneTimeTearDownAsync()
+        public async Task TearDownAsync()
         {
             if (m_siteSession != null)
             {
-                await m_siteSession.CloseAsync(CancellationToken.None).ConfigureAwait(false);
                 await m_siteSession.DisposeAsync().ConfigureAwait(false);
-                m_siteSession = null;
             }
-            if (m_clientConfig?.CertificateManager is IDisposable manager)
+            if (m_client?.CertificateManager is IAsyncDisposable manager)
             {
-                manager.Dispose();
+                await manager.DisposeAsync().ConfigureAwait(false);
             }
-            if (m_siteHost != null)
+            if (m_site != null)
             {
-                await m_siteHost.StopAsync().ConfigureAwait(false);
-                m_siteHost.Dispose();
-                m_siteHost = null;
+                await m_site.StopAsync().ConfigureAwait(false);
+                m_site.Dispose();
             }
-            if (m_pumpHost != null)
+            if (m_mount != null)
             {
-                await m_pumpHost.StopAsync().ConfigureAwait(false);
-                m_pumpHost.Dispose();
-                m_pumpHost = null;
+                await m_mount.DisposeAsync().ConfigureAwait(false);
             }
-        }
-
-        [Test]
-        public async Task FederationDrivesTheSubordinateServersMachinesIntoTheSiteStageAsync()
-        {
-            var sink = new MockUsdSink();
-            int opened = 0;
-            var options = new OpenUsdConnectorOptions
+            if (Directory.Exists(m_work))
             {
-                RemoteSessionFactory = (endpointUrl, ct) =>
-                {
-                    Interlocked.Increment(ref opened);
-                    return ConnectAsync(endpointUrl, "SiteFederationRemote");
-                }
-            };
-            var connector = new OpenUsdConnector(m_siteSession!, sink, options, m_telemetry);
-            await connector.StartAsync(CancellationToken.None).ConfigureAwait(false);
-            try
-            {
-                Assert.Multiple(() =>
-                {
-                    Assert.That(opened, Is.EqualTo(1),
-                        "The connector must open one session per cross-server component.");
-                    Assert.That(sink.WasPrimComposed(PumpHallPrimPath), Is.True,
-                        "The cross-server placeholder prim was not composed.");
-                    // The subordinate's own machines are composed by the remote
-                    // connector into the same sink - that is what federation buys.
-                    Assert.That(sink.WasPrimComposed("/Plant/Pumps/Pump_1"), Is.True,
-                        "The subordinate server's machines were not federated into the stage.");
-                });
-            }
-            finally
-            {
-                await connector.DisposeAsync().ConfigureAwait(false);
+                Directory.Delete(m_work, recursive: true);
             }
         }
 
         [Test]
-        public async Task AnUnreachableSubordinateLeavesTheRestOfTheSceneStandingAsync()
+        public async Task SitePublishesExactRemoteObjectIdentityAsync()
         {
-            // A subordinate is an independent process that can be down. Letting one
-            // refuse a session abort StartAsync would take the whole stage down with it.
-            var sink = new MockUsdSink();
-            var options = new OpenUsdConnectorOptions
+            await using var connector = new OpenUsdConnector(m_siteSession!, new MockUsdSink());
+            List<OpenUsdConnector.RepresentationInfo> reps =
+                await connector.DiscoverAllRepresentationsAsync(CancellationToken.None).ConfigureAwait(false);
+            OpenUsdConnector.ComponentInfo component = reps.Find(r => r.PrimPath == "/Site")!
+                .Components.Find(c => c.TargetPrimPath == Target)!;
+            using (Assert.EnterMultipleScope())
             {
-                RemoteSessionFactory = (endpointUrl, ct) =>
-                    throw new ServiceResultException(StatusCodes.BadNotConnected)
-            };
-            var connector = new OpenUsdConnector(m_siteSession!, sink, options, m_telemetry);
-
-            await connector.StartAsync(CancellationToken.None).ConfigureAwait(false);
-            try
-            {
-                Assert.Multiple(() =>
-                {
-                    Assert.That(sink.WasPrimComposed(PumpHallPrimPath), Is.True,
-                        "The placeholder prim must still be composed when a subordinate is down.");
-                    Assert.That(sink.WasPrimComposed("/Plant/Pumps/Pump_1"), Is.False,
-                        "No machine can be federated from a server that refused the session.");
-                });
-            }
-            finally
-            {
-                await connector.DisposeAsync().ConfigureAwait(false);
+                Assert.That(component.Enabled, Is.True);
+                Assert.That(component.Cardinality, Is.EqualTo(OpenUsdCardinality.One));
+                Assert.That(component.Arc, Is.EqualTo(OpenUsdCompositionArc.Child));
+                Assert.That(component.ComponentServerUri, Is.EqualTo(ApplicationUri(MatchingApplication)));
+                Assert.That(component.ComponentExpandedNodeId, Is.EqualTo(s_selected));
+                Assert.That(component.ComponentEndpointUrl, Is.EqualTo(m_remoteEndpoint));
             }
         }
 
         [Test]
-        public async Task AFailedRemoteConnectorClosesTheSessionItAlreadyOpenedAsync()
+        public async Task SignedMatchingPeerAuthorsOnlySelectedRootAndTrustedDecoyLeavesLayerUnchangedAsync()
         {
-            // The session is owned by nobody between the factory returning it and the
-            // remote connector being registered. If the constructor throws in that
-            // window the channel and the server-side session would stay alive until the
-            // server's session timeout expires, so the connector closes it explicitly.
-            var sink = new MockUsdSink();
-            var closed = new TaskCompletionSource<bool>(
-                TaskCreationOptions.RunContinuationsAsynchronously);
-
-            var broken = new Mock<ISession>();
-            // The constructor reads NamespaceUris to resolve the OpenUSD namespace
-            // index, so a session that has none fails construction - which is the
-            // window this test exists to cover.
-            broken.SetupGet(s => s.NamespaceUris).Returns((NamespaceTable)null!);
-            broken
-                .Setup(s => s.CloseAsync(It.IsAny<CancellationToken>()))
-                .Returns((CancellationToken _) =>
+            string path = Path.Combine(m_work, "match.usda");
+            var matching = new DeviceObservations();
+            using (IHost host = BuildDevice(MatchingApplication, matching, secureOnly: true))
+            {
+                await StartListeningAsync(host).ConfigureAwait(false);
+                try
                 {
-                    closed.TrySetResult(true);
-                    return Task.FromResult<StatusCode>(StatusCodes.Good);
-                });
-
-            var options = new OpenUsdConnectorOptions
-            {
-                RemoteSessionFactory = (endpointUrl, ct) => Task.FromResult(broken.Object)
-            };
-            var connector = new OpenUsdConnector(m_siteSession!, sink, options, m_telemetry);
-
-            await connector.StartAsync(CancellationToken.None).ConfigureAwait(false);
-            try
-            {
-                Assert.That(
-                    await Task.WhenAny(closed.Task, Task.Delay(TimeSpan.FromSeconds(10)))
-                        .ConfigureAwait(false),
-                    Is.SameAs(closed.Task),
-                    "The remote session was not closed after the remote connector failed to construct.");
-                Assert.That(sink.WasPrimComposed(PumpHallPrimPath), Is.True,
-                    "The placeholder prim must still be composed.");
-            }
-            finally
-            {
-                await connector.DisposeAsync().ConfigureAwait(false);
-            }
-        }
-
-        [Test]
-        public void FederationPropagatesCancellationRatherThanSwallowingIt()
-        {
-            // The broad catch that isolates an unreachable subordinate must never
-            // swallow a cancellation - a cancelled StartAsync has to surface as one.
-            var sink = new MockUsdSink();
-            using var cts = new CancellationTokenSource();
-            var options = new OpenUsdConnectorOptions
-            {
-                RemoteSessionFactory = (endpointUrl, ct) =>
-                {
-                    cts.Cancel();
-                    ct.ThrowIfCancellationRequested();
-                    return Task.FromResult<ISession>(null!);
-                }
-            };
-            var connector = new OpenUsdConnector(m_siteSession!, sink, options, m_telemetry);
-
-            Assert.That(
-                async () => await connector.StartAsync(cts.Token).ConfigureAwait(false),
-                Throws.InstanceOf<OperationCanceledException>());
-        }
-
-        [Test]
-        public async Task WithoutASessionFactoryTheSiteRendersItsShellOnlyAsync()
-        {
-            // Federation is opt-in: the endpoint the connector would dial comes from
-            // the server being rendered rather than from the operator, which makes
-            // honouring it a trust decision.
-            var sink = new MockUsdSink();
-            var connector = new OpenUsdConnector(m_siteSession!, sink);
-
-            await connector.StartAsync(CancellationToken.None).ConfigureAwait(false);
-            try
-            {
-                Assert.Multiple(() =>
-                {
-                    Assert.That(sink.WasPrimComposed(PumpHallPrimPath), Is.True,
-                        "The site shell must render without federation.");
-                    Assert.That(sink.WasPrimComposed("/Plant/Pumps/Pump_1"), Is.False,
-                        "No subordinate machine may be composed without an explicit session factory.");
-                });
-            }
-            finally
-            {
-                await connector.DisposeAsync().ConfigureAwait(false);
-            }
-        }
-
-        [Test]
-        public async Task TheSiteRepresentationDeclaresItsSubordinateEndpointAsync()
-        {
-            var connector = new OpenUsdConnector(m_siteSession!, new MockUsdSink());
-            System.Collections.Generic.List<OpenUsdConnector.RepresentationInfo> reps =
-                await connector.DiscoverAllRepresentationsAsync(CancellationToken.None)
-                    .ConfigureAwait(false);
-
-            OpenUsdConnector.RepresentationInfo? site = reps.Find(r => r.PrimPath == SitePrimPath);
-            Assert.That(site, Is.Not.Null, "The site representation was not discovered.");
-            OpenUsdConnector.ComponentInfo? pumpHall =
-                site!.Components.Find(c => c.TargetPrimPath == PumpHallPrimPath);
-            Assert.That(pumpHall, Is.Not.Null, "The PumpHall component binding was not discovered.");
-            Assert.That(pumpHall!.ComponentEndpointUrl, Is.EqualTo(m_pumpServerUrl));
-        }
-
-        private static IHost BuildServerHost(
-            string applicationName,
-            string endpointUrl,
-            Action<Opc.Ua.Server.Hosting.IOpcUaServerBuilder> configureServer,
-            Action<IServiceCollection>? configureServices = null)
-        {
-            HostApplicationBuilder hostBuilder = Host.CreateApplicationBuilder();
-            hostBuilder.Logging.ClearProviders();
-            hostBuilder.Logging.SetMinimumLevel(LogLevel.Warning);
-            configureServices?.Invoke(hostBuilder.Services);
-            configureServer(hostBuilder.Services
-                .AddOpcUa()
-                .AddServer(o =>
-                {
-                    o.ApplicationName = applicationName;
-                    o.ApplicationUri = $"urn:localhost:OPCFoundation:{applicationName}";
-                    o.AutoAcceptUntrustedCertificates = true;
-                    // The tests drive the server through anonymous sessions.
-                    o.AnonymousAccess = Opc.Ua.Server.Hosting.AnonymousAccess.Unrestricted;
-                    o.EndpointUrls.Add(endpointUrl);
-                    o.UserTokenPolicies.Add(new Opc.Ua.Server.Hosting.OpcUaUserTokenPolicy
+                    await TrustLoopbackEndpointAsync(m_remoteEndpoint).ConfigureAwait(false);
+                    await using var connector = WithRemoteFactory(new UsdFileSink(path), OpenSecuredAsync);
+                    await connector.StartAsync(CancellationToken.None).ConfigureAwait(false);
+                    string layer = await WaitForValueAsync(path).ConfigureAwait(false);
+                    TestContext.Out.WriteLine(layer);
+                    using (Assert.EnterMultipleScope())
                     {
-                        TokenType = UserTokenType.Anonymous
-                    });
-                }));
-            return hostBuilder.Build();
+                        Assert.That(layer, Does.Contain("over \"PumpHall\""));
+                        Assert.That(layer, Does.Contain("double selectedReading = 17"));
+                        Assert.That(layer, Does.Not.Contain("otherReading"));
+                        Assert.That(matching.SelectedReads, Is.GreaterThan(0));
+                        Assert.That(matching.OtherReads, Is.Zero);
+                    }
+                }
+                finally
+                {
+                    await host.StopAsync().ConfigureAwait(false);
+                }
+            }
+
+            var decoy = new DeviceObservations();
+            using IHost decoyHost = BuildDevice(DecoyApplication, decoy, secureOnly: true);
+            await StartListeningAsync(decoyHost).ConfigureAwait(false);
+            try
+            {
+                await TrustLoopbackEndpointAsync(m_remoteEndpoint).ConfigureAwait(false);
+                string decoyPath = Path.Combine(m_work, "decoy.usda");
+                File.WriteAllBytes(decoyPath, s_existingLayer);
+                string? connectedPeer = null;
+                var sink = new CountingSink(new UsdFileSink(decoyPath));
+                await using var connector = WithRemoteFactory(sink, async (endpoint, ct) =>
+                {
+                    ISession opened = await OpenSecuredAsync(endpoint, ct).ConfigureAwait(false);
+                    connectedPeer = opened.ConfiguredEndpoint.Description.Server.ApplicationUri;
+                    return opened;
+                });
+                await connector.StartAsync(CancellationToken.None).ConfigureAwait(false);
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(connectedPeer, Is.EqualTo(ApplicationUri(DecoyApplication)));
+                    Assert.That(decoy.SelectedReads, Is.Zero);
+                    Assert.That(decoy.OtherReads, Is.Zero);
+                    Assert.That(sink.Edits, Is.Zero);
+                    Assert.That(File.ReadAllBytes(decoyPath), Is.EqualTo(s_existingLayer));
+                }
+            }
+            finally
+            {
+                await decoyHost.StopAsync().ConfigureAwait(false);
+            }
         }
 
-        private async Task CreateClientConfigurationAsync()
+        [Test]
+        public async Task NoneOnlyEndpointDoesNotOpenSessionOrAuthorRemoteLayerAsync()
         {
-            string pkiRoot = System.IO.Path.Combine(
-                System.IO.Path.GetTempPath(), "SiteFederationE2e", System.IO.Path.GetRandomFileName());
-            m_clientConfig = new ApplicationConfiguration(m_telemetry)
+            var observations = new DeviceObservations();
+            using IHost host = BuildDevice(MatchingApplication, observations, secureOnly: false);
+            await StartListeningAsync(host).ConfigureAwait(false);
+            try
             {
-                ApplicationName = "SiteFederationE2eClient",
-                ApplicationUri = "urn:localhost:OPCFoundation:SiteFederationE2eClient",
+                string path = Path.Combine(m_work, "none.usda");
+                File.WriteAllBytes(path, s_existingLayer);
+                bool opened = false;
+                var sink = new CountingSink(new UsdFileSink(path));
+                await using var connector = WithRemoteFactory(sink, async (endpoint, ct) =>
+                {
+                    ISession session = await OpenSecuredAsync(endpoint, ct).ConfigureAwait(false);
+                    opened = true;
+                    return session;
+                });
+                await connector.StartAsync(CancellationToken.None).ConfigureAwait(false);
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(opened, Is.False);
+                    Assert.That(observations.SelectedReads, Is.Zero);
+                    Assert.That(sink.Edits, Is.Zero);
+                    Assert.That(File.ReadAllBytes(path), Is.EqualTo(s_existingLayer));
+                }
+            }
+            finally
+            {
+                await host.StopAsync().ConfigureAwait(false);
+            }
+        }
+
+        [Test]
+        public async Task MissingRouteLeavesExistingStageUnchangedAsync()
+        {
+            string path = Path.Combine(m_work, "no-route.usda");
+            File.WriteAllBytes(path, s_existingLayer);
+            await using var connector = new OpenUsdConnector(m_siteSession!, new UsdFileSink(path));
+            await connector.StartAsync(CancellationToken.None).ConfigureAwait(false);
+            Assert.That(File.ReadAllBytes(path), Is.EqualTo(s_existingLayer));
+        }
+
+        [TestCase("missing representation")]
+        [TestCase("ambiguous representation")]
+        [TestCase("disabled duplicate key")]
+        public async Task InvalidRemoteSelectionLeavesExistingStageUnchangedAsync(string scenario)
+        {
+            StatusCode status = scenario switch
+            {
+                "missing representation" => StatusCodes.BadNoMatch,
+                "ambiguous representation" => StatusCodes.BadTooManyMatches,
+                "disabled duplicate key" => StatusCodes.BadConfigurationError,
+                _ => throw new ArgumentOutOfRangeException(nameof(scenario))
+            };
+            var observations = new DeviceObservations { Scenario = scenario };
+            using var logs = new RecordingLoggerProvider(LogLevel.Warning);
+            m_telemetry.LoggerFactory.AddProvider(logs);
+            using IHost host = BuildDevice(MatchingApplication, observations, secureOnly: true);
+            await StartListeningAsync(host).ConfigureAwait(false);
+            try
+            {
+                await TrustLoopbackEndpointAsync(m_remoteEndpoint).ConfigureAwait(false);
+                string path = Path.Combine(m_work, scenario + ".usda");
+                File.WriteAllBytes(path, s_existingLayer);
+                var sink = new CountingSink(new UsdFileSink(path));
+                await using var connector = WithRemoteFactory(sink, OpenSecuredAsync);
+                await connector.StartAsync(CancellationToken.None).ConfigureAwait(false);
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(logs.Records.Any(record =>
+                        record.CategoryName == typeof(OpenUsdConnector).FullName &&
+                        record.Exception is ServiceResultException error && error.StatusCode == status &&
+                        (scenario != "missing representation" ||
+                            record.Message.Contains("is Unresolved", StringComparison.Ordinal))), Is.True,
+                        string.Join(Environment.NewLine, logs.Records.Select(r => $"{r.Message}: {r.Exception}")));
+                    Assert.That(sink.Edits, Is.Zero);
+                    Assert.That(File.ReadAllBytes(path), Is.EqualTo(s_existingLayer));
+                    Assert.That(observations.SelectedReads, Is.GreaterThan(0));
+                    Assert.That(observations.OtherReads, Is.Zero);
+                }
+            }
+            finally
+            {
+                await host.StopAsync().ConfigureAwait(false);
+            }
+        }
+
+        [TestCase("qualified")]
+        [TestCase("many")]
+        [TestCase("URI only")]
+        [TestCase("Object only")]
+        [TestCase("endpoint only")]
+        [TestCase("URI and endpoint")]
+        [TestCase("Object and endpoint")]
+        [TestCase("empty identities")]
+        [TestCase("missing identity namespace")]
+        [TestCase("nonzero server index")]
+        [TestCase("local reference")]
+        [TestCase("local browse path")]
+        [TestCase("wrong AddIn")]
+        [TestCase("wrong type")]
+        [TestCase("unavailable namespace")]
+        [TestCase("missing type")]
+        [TestCase("missing AddIn")]
+        [TestCase("null AddIn")]
+        [TestCase("duplicate sibling")]
+        public async Task RemoteDescriptorSelectionUsesOnlyQualifiedSelectorsAsync(string scenario)
+        {
+            var descriptor = new DeviceObservations { Descriptor = scenario, Endpoint = m_remoteEndpoint };
+            var device = new DeviceObservations
+            {
+                Scenario = scenario is "qualified" or "null AddIn" ? "ambiguous representation" : scenario,
+                SelectorDecoys = true
+            };
+            string primaryUrl = $"opc.tcp://localhost:{FreePort()}/federation-selectors";
+            using IHost primaryHost = BuildHost("FedSelectors", primaryUrl, secureOnly: false, (services, builder) =>
+            {
+                services.AddSingleton(descriptor);
+                builder.AddNodeManager<RemoteDeviceFactory>();
+            });
+            using IHost remoteHost = BuildDevice(MatchingApplication, device, secureOnly: true);
+            await StartListeningAsync(primaryHost).ConfigureAwait(false);
+            await StartListeningAsync(remoteHost).ConfigureAwait(false);
+            try
+            {
+                await using ISession primary = await OpenAsync(primaryUrl, secured: false, CancellationToken.None)
+                    .ConfigureAwait(false);
+                await TrustLoopbackEndpointAsync(m_remoteEndpoint).ConfigureAwait(false);
+                using var logs = new RecordingLoggerProvider(LogLevel.Warning);
+                var telemetry = DefaultTelemetry.Create(
+                    builder => builder.AddProvider(logs).SetMinimumLevel(LogLevel.Warning));
+                string path = Path.Combine(m_work, scenario + "-selectors.usda");
+                File.WriteAllBytes(path, s_existingLayer);
+                var sink = new CountingSink(new UsdFileSink(path));
+                if (scenario is "local reference" or "local browse path")
+                {
+                    await using var baseline = WithRemoteFactory(sink, OpenSecuredAsync);
+                    await baseline.StartAsync(CancellationToken.None).ConfigureAwait(false);
+                    _ = await WaitForValueAsync(path).ConfigureAwait(false);
+                }
+                byte[] before = File.ReadAllBytes(path);
+                int baselineEdits = sink.Edits;
+                int opened = 0;
+                await using var connector = WithRemoteFactory(sink, async (endpoint, ct) =>
+                {
+                    ISession session = await OpenSecuredAsync(endpoint, ct).ConfigureAwait(false);
+                    Interlocked.Increment(ref opened);
+                    int sourceIndex = primary.NamespaceUris.GetIndex(ComponentNamespace);
+                    Assert.That(session.NamespaceUris.GetIndex(ComponentNamespace), Is.Not.EqualTo(sourceIndex));
+                    Assert.That(session.NamespaceUris.GetString((uint)sourceIndex), Is.EqualTo(DecoyNamespace));
+                    return session;
+                }, primary, telemetry);
+                await connector.StartAsync(CancellationToken.None).ConfigureAwait(false);
+                if (scenario == "empty identities")
+                {
+                    string layer = File.ReadAllText(path);
+                    TestContext.Out.WriteLine(layer);
+                    using (Assert.EnterMultipleScope())
+                    {
+                        Assert.That(opened, Is.Zero);
+                        Assert.That(sink.Edits, Is.EqualTo(1));
+                        Assert.That(layer, Does.Contain("over \"PumpHall\""));
+                        Assert.That(layer, Does.Not.Contain("selectedReading"));
+                    }
+                    return;
+                }
+                if (scenario == "qualified")
+                {
+                    string layer = await WaitForValueAsync(path).ConfigureAwait(false);
+                    TestContext.Out.WriteLine(layer);
+                    using (Assert.EnterMultipleScope())
+                    {
+                        Assert.That(layer, Does.Contain("double selectedReading = 17"));
+                        Assert.That(layer, Does.Not.Contain("alternativeReading"));
+                        Assert.That(device.DecoySelectorReads, Is.Zero);
+                    }
+                    return;
+                }
+
+                StatusCode status = scenario switch
+                {
+                    "unavailable namespace" => StatusCodes.BadNoMatch,
+                    "missing type" or "missing AddIn" => StatusCodes.BadNodeIdUnknown,
+                    "null AddIn" => StatusCodes.BadTooManyMatches,
+                    _ => StatusCodes.BadConfigurationError
+                };
+                int expectedOpens = scenario is "many" or "URI only" or "Object only" or "endpoint only" or
+                    "URI and endpoint" or "Object and endpoint" or "missing identity namespace" or
+                    "nonzero server index" or "local reference" or "local browse path" ? 0 : 1;
+                bool unresolved = scenario is "unavailable namespace" or "missing type" or "missing AddIn";
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(logs.Records.Any(record =>
+                        record.Exception is ServiceResultException ex && ex.StatusCode == status &&
+                        (!unresolved || record.Message.Contains("is Unresolved", StringComparison.Ordinal))), Is.True,
+                        string.Join(Environment.NewLine, logs.Records.Select(r => $"{r.Message}: {r.Exception}")));
+                    Assert.That(opened, Is.EqualTo(expectedOpens));
+                    Assert.That(device.OtherReads, Is.Zero);
+                    Assert.That(device.DecoySelectorReads, Is.Zero);
+                    Assert.That(sink.Edits, Is.EqualTo(baselineEdits));
+                    Assert.That(File.ReadAllBytes(path), Is.EqualTo(before));
+                }
+            }
+            finally
+            {
+                await remoteHost.StopAsync().ConfigureAwait(false);
+                await primaryHost.StopAsync().ConfigureAwait(false);
+            }
+        }
+
+        [Test]
+        public async Task ConnectionLostDuringAdmissionDoesNotAuthorAsync()
+        {
+            var selection = new SelectionGate();
+            using IHost host = BuildDevice(
+                MatchingApplication, new DeviceObservations { Gate = selection }, secureOnly: true);
+            await StartListeningAsync(host).ConfigureAwait(false);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            try
+            {
+                await TrustLoopbackEndpointAsync(m_remoteEndpoint).ConfigureAwait(false);
+                string path = Path.Combine(m_work, "lost-channel.usda");
+                File.WriteAllBytes(path, s_existingLayer);
+                ITransportChannel? channel = null;
+                var sink = new CountingSink(new UsdFileSink(path));
+                await using var connector = WithRemoteFactory(sink, async (endpoint, ct) =>
+                {
+                    ISession opened = await OpenSecuredAsync(endpoint, ct).ConfigureAwait(false);
+                    channel = opened.TransportChannel;
+                    return opened;
+                });
+                Task starting = connector.StartAsync(timeout.Token);
+                try
+                {
+                    await selection.ReadEntered.Task.WaitAsync(TimeSpan.FromSeconds(30), timeout.Token)
+                        .ConfigureAwait(false);
+                    await channel!.CloseAsync(timeout.Token).ConfigureAwait(false);
+                }
+                finally
+                {
+                    selection.Release.TrySetResult(true);
+                    await starting.ConfigureAwait(false);
+                }
+                using (Assert.EnterMultipleScope())
+                {
+                    Assert.That(sink.Edits, Is.Zero);
+                    Assert.That(File.ReadAllBytes(path), Is.EqualTo(s_existingLayer));
+                }
+            }
+            finally
+            {
+                await host.StopAsync().ConfigureAwait(false);
+            }
+        }
+
+        private OpenUsdConnector WithRemoteFactory(
+            IUsdSink sink, Func<string, CancellationToken, Task<ISession>> open, ISession? primary = null,
+            ITelemetryContext? telemetry = null)
+        {
+            return new OpenUsdConnector(primary ?? m_siteSession!, sink, new OpenUsdConnectorOptions
+            {
+                RemoteSessionFactory = open,
+                PublishingIntervalMilliseconds = 50,
+                SamplingIntervalMilliseconds = 50
+            }, telemetry ?? m_telemetry);
+        }
+
+        private static async Task<string> WaitForValueAsync(string path)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            while (!timeout.IsCancellationRequested)
+            {
+                if (File.Exists(path))
+                {
+                    using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                    using var reader = new StreamReader(stream);
+                    string layer = await reader.ReadToEndAsync().ConfigureAwait(false);
+                    if (layer.Contains(Property, StringComparison.Ordinal) &&
+                        layer.AsSpan().TrimEnd() is [.., '}'])
+                    {
+                        return layer;
+                    }
+                }
+                await Task.Delay(50, timeout.Token).ConfigureAwait(false);
+            }
+            throw new InvalidOperationException("The selected remote binding did not publish its value.");
+        }
+
+        private IHost BuildDevice(string app, DeviceObservations observations, bool secureOnly)
+        {
+            return BuildHost(app, m_remoteEndpoint, secureOnly, (services, builder) =>
+            {
+                services.AddSingleton(observations);
+                builder.AddNodeManager<RemoteDeviceFactory>();
+            });
+        }
+
+        private static async Task StartListeningAsync(IHost host)
+        {
+            using var logs = new RecordingLoggerProvider(LogLevel.Information);
+            host.Services.GetRequiredService<ILoggerFactory>().AddProvider(logs);
+            await host.StartAsync().ConfigureAwait(false);
+            Task? execution = host.Services.GetServices<IHostedService>().OfType<BackgroundService>()
+                .Single().ExecuteTask;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            while (!timeout.IsCancellationRequested)
+            {
+                if (logs.Records.Any(record => record.EventId.Name == "OPCUAServerListeningAtEndpoint"))
+                {
+                    return;
+                }
+                if (execution?.IsCompleted == true)
+                {
+                    await execution.ConfigureAwait(false);
+                    break;
+                }
+                await Task.Delay(25).ConfigureAwait(false);
+            }
+            throw new InvalidOperationException("The fixture server did not start listening." +
+                Environment.NewLine + string.Join(Environment.NewLine, logs.Records.Select(r => r.Message)));
+        }
+
+        private IHost BuildHost(
+            string app, string endpoint, bool secureOnly, Action<IServiceCollection, IOpcUaServerBuilder> configure)
+        {
+            HostApplicationBuilder builder = Host.CreateApplicationBuilder();
+            builder.Logging.ClearProviders();
+            IOpcUaServerBuilder server = builder.Services.AddOpcUa().AddServer(options =>
+            {
+                options.ApplicationName = app;
+                options.ApplicationUri = ApplicationUri(app);
+                options.PkiRoot = Path.Combine(m_work, app);
+                options.AutoAcceptUntrustedCertificates = true;
+                options.IncludeSignAndEncryptPolicies = secureOnly;
+                options.IncludeUnsecurePolicyNone = !secureOnly;
+                options.EndpointUrls.Add(endpoint);
+            });
+            configure(builder.Services, server);
+            return builder.Build();
+        }
+
+        private async Task<ApplicationConfiguration> CreateClientAsync()
+        {
+            string pki = Path.Combine(m_work, "client");
+            var configuration = new ApplicationConfiguration(m_telemetry)
+            {
+                ApplicationName = "FedClient",
                 ApplicationType = ApplicationType.Client,
+                ApplicationUri = ApplicationUri("FedClient"),
                 SecurityConfiguration = new SecurityConfiguration
                 {
                     ApplicationCertificate = new CertificateIdentifier
                     {
                         StoreType = CertificateStoreType.Directory,
-                        StorePath = System.IO.Path.Combine(pkiRoot, "own"),
-                        SubjectName = "CN=SiteFederationE2eClient, O=OPC Foundation"
+                        StorePath = Path.Combine(pki, "own"),
+                        SubjectName = "CN=FedClient"
                     },
-                    TrustedIssuerCertificates = new CertificateTrustList
-                    {
-                        StoreType = CertificateStoreType.Directory,
-                        StorePath = System.IO.Path.Combine(pkiRoot, "issuer")
-                    },
-                    TrustedPeerCertificates = new CertificateTrustList
-                    {
-                        StoreType = CertificateStoreType.Directory,
-                        StorePath = System.IO.Path.Combine(pkiRoot, "trusted")
-                    },
-                    RejectedCertificateStore = new CertificateTrustList
-                    {
-                        StoreType = CertificateStoreType.Directory,
-                        StorePath = System.IO.Path.Combine(pkiRoot, "rejected")
-                    },
-                    AutoAcceptUntrustedCertificates = true
+                    TrustedIssuerCertificates = MakeStore("issuer"),
+                    TrustedPeerCertificates = MakeStore("trusted"),
+                    RejectedCertificateStore = MakeStore("rejected")
                 },
-                TransportQuotas = new TransportQuotas { MaxMessageSize = 4 * 1024 * 1024 },
-                ClientConfiguration = new ClientConfiguration(),
-                ServerConfiguration = new ServerConfiguration()
+                TransportQuotas = new TransportQuotas { OperationTimeout = 5000 },
+                ClientConfiguration = new ClientConfiguration()
             };
-            await m_clientConfig.ValidateAsync(ApplicationType.Client).ConfigureAwait(false);
+            await configuration.ValidateAsync(ApplicationType.Client).ConfigureAwait(false);
+            var instance = new Configuration.ApplicationInstance(configuration, m_telemetry);
+            await instance.CheckApplicationInstanceCertificatesAsync(true).ConfigureAwait(false);
+            return configuration;
 
-            var appInstance = new Opc.Ua.Configuration.ApplicationInstance(m_clientConfig, m_telemetry);
-            await appInstance.CheckApplicationInstanceCertificatesAsync(true).ConfigureAwait(false);
-
-            m_clientConfig.CertificateManager ??= CertificateManagerFactory.Create(
-                m_clientConfig.SecurityConfiguration, m_telemetry);
-            m_clientConfig.CertificateManager.AcceptError = static (cert, err) => true;
+            CertificateTrustList MakeStore(string name)
+            {
+                return new CertificateTrustList
+                {
+                    StoreType = CertificateStoreType.Directory,
+                    StorePath = Path.Combine(pki, name)
+                };
+            }
         }
 
-        private async Task<ISession> ConnectAsync(string serverUrl, string sessionName)
+        private async Task TrustLoopbackEndpointAsync(string endpoint)
         {
-            // The hosted endpoint opens asynchronously after the host starts.
-            EndpointDescription? endpointDescription = null;
-            for (int attempt = 0; attempt < 40; attempt++)
+            EndpointDescription selected = await DiscoverAsync(endpoint, secured: true, CancellationToken.None)
+                .ConfigureAwait(false);
+            using var certificate = Certificate.FromRawData(selected.ServerCertificate.ToArray());
+            using ICertificateStore store = m_client.SecurityConfiguration.TrustedPeerCertificates
+                .OpenStore(m_telemetry);
+            using CertificateCollection existing = await store.FindByThumbprintAsync(certificate.Thumbprint)
+                .ConfigureAwait(false);
+            if (existing.Count == 0)
             {
-                try
+                await store.AddAsync(certificate).ConfigureAwait(false);
+            }
+        }
+
+        private Task<ISession> OpenSecuredAsync(string endpoint, CancellationToken ct)
+        {
+            return OpenAsync(endpoint, secured: true, ct);
+        }
+
+        private async Task<ISession> OpenAsync(
+            string endpoint, bool secured, CancellationToken ct, bool siteReader = false)
+        {
+            EndpointDescription description = await DiscoverAsync(endpoint, secured, ct).ConfigureAwait(false);
+            if (siteReader && description.SecurityMode != MessageSecurityMode.SignAndEncrypt)
+            {
+                throw new ServiceResultException(StatusCodes.BadSecurityChecksFailed);
+            }
+            var configured = new ConfiguredEndpoint(null, description, EndpointConfiguration.Create(m_client));
+            var identity = siteReader
+                ? new UserIdentity(PumpOpenUsdE2eTests.TestUserAuthenticator.UserName,
+                    System.Text.Encoding.UTF8.GetBytes(PumpOpenUsdE2eTests.TestUserAuthenticator.Password))
+                : new UserIdentity(new AnonymousIdentityToken());
+            return await new DefaultSessionFactory(m_telemetry).CreateAsync(
+                m_client, configured, updateBeforeConnect: false, checkDomain: secured,
+                sessionName: "FederationFixture", sessionTimeout: 30000,
+                identity: identity, preferredLocales: default, ct: ct)
+                .ConfigureAwait(false);
+        }
+
+        private async Task<EndpointDescription> DiscoverAsync(string endpoint, bool secured, CancellationToken ct)
+        {
+            EndpointDescription? result = await CoreClientUtils.SelectEndpointAsync(
+                m_client, endpoint, useSecurity: secured, m_telemetry, ct).ConfigureAwait(false);
+            return result != null &&
+                (!secured || result.SecurityMode is MessageSecurityMode.Sign or MessageSecurityMode.SignAndEncrypt)
+                ? result
+                : throw ServiceResultException.Create(StatusCodes.BadSecurityChecksFailed, "No secured endpoint.");
+        }
+
+        private static string ApplicationUri(string name)
+        {
+            return $"urn:localhost:opcua:tests:{name}";
+        }
+
+        private static int FreePort()
+        {
+            var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            listener.Stop();
+            return port;
+        }
+
+        private sealed class DeviceObservations
+        {
+            public string? Scenario { get; init; }
+
+            public string? Descriptor { get; init; }
+
+            public string? Endpoint { get; init; }
+
+            public bool SelectorDecoys { get; init; }
+
+            public SelectionGate? Gate { get; init; }
+
+            public int SelectedReads;
+            public int OtherReads;
+            public int DecoySelectorReads;
+        }
+
+        private sealed class SelectionGate
+        {
+            public TaskCompletionSource<bool> ReadEntered { get; } =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public TaskCompletionSource<bool> Release { get; } =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        private sealed class CountingSink(IUsdSink sink) : IUsdSink
+        {
+            public int Edits => Volatile.Read(ref m_edits);
+
+            public void SetAttribute(string primPath, string propertyName, Variant value)
+            {
+                Interlocked.Increment(ref m_edits);
+                sink.SetAttribute(primPath, propertyName, value);
+            }
+
+            public void SetTimeSample(string primPath, string propertyName, DateTime time, Variant value)
+            {
+                Interlocked.Increment(ref m_edits);
+                sink.SetTimeSample(primPath, propertyName, time, value);
+            }
+
+            public void ComposePrim(string primPath, OpenUsdCompositionArc arc, string? assetReference, bool active)
+            {
+                Interlocked.Increment(ref m_edits);
+                sink.ComposePrim(primPath, arc, assetReference, active);
+            }
+
+            public IDisposable BeginBatch() => sink.BeginBatch();
+
+            private int m_edits;
+        }
+
+        private static string[] NamespacesFor(DeviceObservations observations)
+        {
+            return observations.Descriptor == null
+                ? [ComponentNamespace, DecoyNamespace, OpenUsd.Namespaces.OpenUSD, XRegistry.Namespaces.xRegistry]
+                : [DecoyNamespace, ComponentNamespace, MissingNamespace,
+                    OpenUsd.Namespaces.OpenUSD, XRegistry.Namespaces.xRegistry];
+        }
+
+        private sealed class RemoteDeviceFactory(DeviceObservations observations) : IAsyncNodeManagerFactory
+        {
+            public ArrayOf<string> NamespacesUris => NamespacesFor(observations);
+
+            public ValueTask<IAsyncNodeManager> CreateAsync(
+                INodeProviderContext server, ApplicationConfiguration configuration,
+                CancellationToken cancellationToken = default)
+            {
+                return new ValueTask<IAsyncNodeManager>(new RemoteDeviceManager(server, configuration, observations));
+            }
+        }
+
+        private sealed class RemoteDeviceManager(
+            INodeProviderContext server, ApplicationConfiguration configuration, DeviceObservations observations) :
+            FluentNodeManagerBase(server, configuration, NamespacesFor(observations))
+        {
+            protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
+            {
+                base.DefineAddressSpace(definition);
+                definition.AddNodes(CreatePredefinedNodes);
+                definition.Configure(ConfigureRemoteDeviceAsync);
+            }
+
+            private static NodeStateCollection CreatePredefinedNodes(ISystemContext context)
+            {
+                var nodes = new NodeStateCollection();
+                nodes.AddOpcUaXRegistry(context);
+                nodes.AddOpcUaOpenUsd(context);
+                var types = nodes.OfType<BaseTypeState>().ToDictionary(type => type.NodeId);
+                var ordered = new NodeStateCollection();
+                var indexing = new HashSet<NodeId>();
+                foreach (NodeState node in nodes)
                 {
-                    endpointDescription = await CoreClientUtils.SelectEndpointAsync(
-                        m_clientConfig, serverUrl, useSecurity: false, m_telemetry, CancellationToken.None)
-                        .ConfigureAwait(false);
-                    if (endpointDescription != null)
+                    if (node is BaseTypeState type)
                     {
-                        break;
+                        IndexType(type);
                     }
                 }
-                catch (Exception)
+                foreach (NodeState node in nodes)
                 {
-                    // not ready yet
+                    if (node is not BaseTypeState)
+                    {
+                        ordered.Add(node);
+                    }
                 }
-                await Task.Delay(500).ConfigureAwait(false);
-            }
-            Assert.That(endpointDescription, Is.Not.Null,
-                $"Server endpoint {serverUrl} did not become available.");
+                return ordered;
 
-            var endpoint = new ConfiguredEndpoint(
-                null, endpointDescription!, EndpointConfiguration.Create(m_clientConfig));
-            var sessionFactory = new DefaultSessionFactory(m_telemetry);
-            return await sessionFactory.CreateAsync(
-                m_clientConfig, endpoint, updateBeforeConnect: false,
-                sessionName: sessionName, sessionTimeout: 60000,
-                identity: new UserIdentity(new AnonymousIdentityToken()),
-                preferredLocales: default, ct: CancellationToken.None).ConfigureAwait(false);
+                void IndexType(BaseTypeState type)
+                {
+                    if (!types.Remove(type.NodeId))
+                    {
+                        return;
+                    }
+                    indexing.Add(type.NodeId);
+                    if (indexing.Contains(type.SuperTypeId))
+                    {
+                        throw new InvalidOperationException($"Cyclic inheritance for {type.BrowseName}.");
+                    }
+                    if (types.TryGetValue(type.SuperTypeId, out BaseTypeState? parent))
+                    {
+                        IndexType(parent);
+                    }
+                    indexing.Remove(type.NodeId);
+                    ordered.Add(type);
+                }
+            }
+
+            private async ValueTask ConfigureRemoteDeviceAsync(
+                AddressSpaceActivationContext activation,
+                CancellationToken cancellationToken)
+            {
+                ushort ns = (ushort)Context.NamespaceUris.GetIndex(OpenUsd.Namespaces.OpenUSD);
+                OpenUsdRootState root = SystemContext.CreateInstanceOfOpenUsdRootType(
+                    null!, new QualifiedName("OpenUSD", ns));
+                root.NodeId = new NodeId("FederationRoot", ns);
+                root.AddReference(Ua.ReferenceTypeIds.HasComponent, true, Ua.ObjectIds.Server);
+                FolderState registry = root.Representations ??
+                    root.CreateOrReplaceRepresentations(SystemContext, null!);
+                FolderState stages = root.Stages ?? root.CreateOrReplaceStages(SystemContext, null!);
+                OpenUsdStageState stage = SystemContext.CreateInstanceOfOpenUsdStageType(
+                    stages, new QualifiedName("DeviceStage", ns));
+                stage.ReferenceTypeId = Ua.ReferenceTypeIds.Organizes;
+                stages.AddChild(stage);
+                SystemContext.AssignInstanceChildNodeIds(root);
+                if (observations.Descriptor is string scenario)
+                {
+                    await AddDescriptorAsync(scenario, stage, registry, ns, cancellationToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    if (observations.SelectorDecoys)
+                    {
+                        await AddTypeAsync(ComponentNamespace, DeclaredType, Ua.ObjectTypeIds.BaseObjectType,
+                            cancellationToken).ConfigureAwait(false);
+                        await AddTypeAsync(ComponentNamespace, "ConcreteMachineType", InNamespace(
+                            DeclaredType, ComponentNamespace), cancellationToken).ConfigureAwait(false);
+                        await AddTypeAsync(DecoyNamespace, DeclaredType, Ua.ObjectTypeIds.BaseObjectType,
+                            cancellationToken).ConfigureAwait(false);
+                    }
+                    await AddOwnerAsync(SelectedObject, stage, registry, ns, selected: true, cancellationToken)
+                        .ConfigureAwait(false);
+                    await AddOwnerAsync("Other", stage, registry, ns, selected: false, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                await activation.Editor.AddNodeAsync(root, cancellationToken).ConfigureAwait(false);
+            }
+
+            public override async ValueTask ReadAsync(
+                OperationContext context, double maxAge, ReadOnlyMemory<ReadOperation> operations,
+                CancellationToken cancellationToken = default)
+            {
+                if (observations.Gate is SelectionGate gate)
+                {
+                    NodeId selected = InNamespace(SelectedObject, ComponentNamespace);
+                    for (int i = 0; i < operations.Length; i++)
+                    {
+                        if (operations.Span[i].Request.NodeId == selected)
+                        {
+                            gate.ReadEntered.TrySetResult(true);
+                            await gate.Release.Task.WaitAsync(TimeSpan.FromSeconds(30), cancellationToken)
+                                .ConfigureAwait(false);
+                            break;
+                        }
+                    }
+                }
+                await base.ReadAsync(context, maxAge, operations, cancellationToken).ConfigureAwait(false);
+            }
+
+            private NodeId InNamespace(string name, string uri) =>
+                new(name, (ushort)Context.NamespaceUris.GetIndex(uri));
+
+            private async Task AddTypeAsync(string uri, string name, NodeId parent, CancellationToken ct)
+            {
+                NodeId id = InNamespace(name, uri);
+                var type = new BaseObjectTypeState
+                {
+                    NodeId = id,
+                    BrowseName = new QualifiedName(name, id.NamespaceIndex),
+                    DisplayName = new LocalizedText(name),
+                    SuperTypeId = parent
+                };
+                if (uri == DecoyNamespace)
+                {
+                    type.OnReadNodeClass = (ISystemContext _, NodeState _, ref NodeClass _) =>
+                    {
+                        Interlocked.Increment(ref observations.DecoySelectorReads);
+                        return ServiceResult.Good;
+                    };
+                }
+                await AddressSpace.AddNodeAsync(type, ct).ConfigureAwait(false);
+            }
+
+            private async Task AddDescriptorAsync(
+                string scenario, OpenUsdStageState stage, FolderState registry, ushort ns, CancellationToken ct)
+            {
+                NodeId id = InNamespace("Site", ComponentNamespace);
+                var site = new BaseObjectState(null)
+                {
+                    NodeId = id,
+                    BrowseName = new QualifiedName("Site", id.NamespaceIndex),
+                    DisplayName = new LocalizedText("Site"),
+                    TypeDefinitionId = Ua.ObjectTypeIds.BaseObjectType
+                };
+                OpenUsdRepresentationState rep = SystemContext.CreateRepresentation(site, stage.NodeId, "/Site", ns);
+                rep.NodeId = InNamespace("SiteRepresentation", ComponentNamespace);
+                SystemContext.AssignInstanceChildNodeIds(rep);
+                OpenUsdComponentBindingState binding = rep.AddComponentBinding(
+                    SystemContext, ns, "Remote", scenario switch
+                    {
+                        "URI only" or "URI and endpoint" or "endpoint only" or "empty identities" =>
+                            ExpandedNodeId.Null,
+                        "missing identity namespace" => new ExpandedNodeId(
+                            InNamespace(SelectedObject, ComponentNamespace)),
+                        "nonzero server index" => new ExpandedNodeId(
+                            new NodeId(SelectedObject, 0), ComponentNamespace, serverIndex: 1),
+                        _ => s_selected
+                    },
+                    Guid.NewGuid(), scenario == "many" ? OpenUsdCardinalityEnum.Many : OpenUsdCardinalityEnum.One,
+                    OpenUsdCompositionArcEnum.Child, Target,
+                    componentServerUri: scenario is "Object only" or "Object and endpoint" or "endpoint only" or
+                        "empty identities" ? null : ApplicationUri(MatchingApplication),
+                    componentEndpointUrl: scenario is "URI only" or "Object only" or "empty identities"
+                        ? null : observations.Endpoint,
+                    componentRepresentation: scenario switch
+                    {
+                        "wrong AddIn" => InNamespace("OtherRepresentation", ComponentNamespace),
+                        "null AddIn" => NodeId.Null,
+                        "empty identities" => InNamespace("LocalRepresentation", ComponentNamespace),
+                        "missing AddIn" => InNamespace("UnavailableRepresentation", ComponentNamespace),
+                        _ => InNamespace("SelectedRepresentation", ComponentNamespace)
+                    },
+                    componentTypeDefinition: scenario switch
+                    {
+                        "wrong type" => Ua.ObjectTypeIds.FolderType,
+                        "unavailable namespace" => InNamespace(DeclaredType, MissingNamespace),
+                        "missing type" => InNamespace("UnavailableType", ComponentNamespace),
+                        "empty identities" => NodeId.Null,
+                        _ => InNamespace(DeclaredType, ComponentNamespace)
+                    });
+                if (scenario == "empty identities")
+                {
+                    binding.CreateOrReplaceComponentServerUri(
+                        SystemContext, SystemContext.CreateOpenUsdComponentBindingType_ComponentServerUri(
+                            binding, forInstance: true)).Value = string.Empty;
+                    binding.CreateOrReplaceComponentEndpointUrl(
+                        SystemContext, SystemContext.CreateOpenUsdComponentBindingType_ComponentEndpointUrl(
+                            binding, forInstance: true)).Value = string.Empty;
+                    var identity = new PropertyState<ExpandedNodeId>.Implementation<VariantBuilder>(binding)
+                    {
+                        BrowseName = new QualifiedName("ComponentExpandedNodeId", ns),
+                        DisplayName = new LocalizedText("ComponentExpandedNodeId"),
+                        ReferenceTypeId = Ua.ReferenceTypeIds.HasProperty,
+                        TypeDefinitionId = Ua.VariableTypeIds.PropertyType,
+                        DataType = Ua.DataTypeIds.ExpandedNodeId,
+                        ValueRank = ValueRanks.Scalar,
+                        Value = ExpandedNodeId.Null
+                    };
+                    binding.AddChild(identity);
+                    SystemContext.AssignInstanceChildNodeIds(binding, binding.NodeId);
+                }
+                if (scenario == "null AddIn")
+                {
+                    binding.CreateOrReplaceComponentRepresentation(
+                        SystemContext, SystemContext.CreateOpenUsdComponentBindingType_ComponentRepresentation(
+                            binding, forInstance: true)).Value = NodeId.Null;
+                }
+                if (scenario == "local reference")
+                {
+                    binding.CreateOrReplaceComponentReferenceType(
+                        SystemContext, SystemContext.CreateOpenUsdComponentBindingType_ComponentReferenceType(
+                            binding, forInstance: true)).Value = Ua.ReferenceTypeIds.HasComponent;
+                }
+                if (scenario == "local browse path")
+                {
+                    binding.CreateOrReplaceComponentBrowsePath(
+                        SystemContext, SystemContext.CreateOpenUsdComponentBindingType_ComponentBrowsePath(
+                            binding, forInstance: true)).Value = new RelativePath
+                            {
+                                Elements = [new RelativePathElement
+                                {
+                                    ReferenceTypeId = Ua.ReferenceTypeIds.HasComponent,
+                                    TargetName = new QualifiedName("LocalDecoy", id.NamespaceIndex)
+                                }]
+                            };
+                }
+                if (scenario is "empty identities" or "local browse path" or "local reference")
+                {
+                    NodeId localId = InNamespace("LocalDecoy", ComponentNamespace);
+                    var local = new BaseObjectState(site)
+                    {
+                        NodeId = localId,
+                        BrowseName = new QualifiedName("LocalDecoy", localId.NamespaceIndex),
+                        DisplayName = new LocalizedText("LocalDecoy"),
+                        ReferenceTypeId = Ua.ReferenceTypeIds.HasComponent,
+                        TypeDefinitionId = Ua.ObjectTypeIds.BaseObjectType
+                    };
+                    site.AddChild(local);
+                    OpenUsdRepresentationState localRep =
+                        SystemContext.CreateRepresentation(local, stage.NodeId, "/Site/LocalDecoy", ns);
+                    localRep.NodeId = InNamespace("LocalRepresentation", ComponentNamespace);
+                    SystemContext.AssignInstanceChildNodeIds(localRep);
+                    if (scenario == "empty identities")
+                    {
+                        localRep.RegisterInDiscovery(registry);
+                    }
+                }
+                rep.RegisterInDiscovery(registry);
+                await AddressSpace.AddNodeAsync(site, ct).ConfigureAwait(false);
+            }
+
+            private async Task AddOwnerAsync(
+                string name, OpenUsdStageState stage, FolderState registry, ushort ns, bool selected,
+                CancellationToken ct)
+            {
+                ushort instances = (ushort)Context.NamespaceUris.GetIndex(ComponentNamespace);
+                var owner = new BaseObjectState(null)
+                {
+                    NodeId = new NodeId(name, instances),
+                    BrowseName = new QualifiedName(name, instances),
+                    DisplayName = new LocalizedText(name),
+                    TypeDefinitionId = observations.SelectorDecoys && selected
+                        ? InNamespace("ConcreteMachineType", ComponentNamespace)
+                        : Ua.ObjectTypeIds.BaseObjectType
+                };
+                owner.OnReadNodeClass = (ISystemContext _, NodeState _, ref NodeClass _) =>
+                {
+                    if (selected)
+                    {
+                        Interlocked.Increment(ref observations.SelectedReads);
+                    }
+                    else
+                    {
+                        Interlocked.Increment(ref observations.OtherReads);
+                    }
+                    return ServiceResult.Good;
+                };
+                var signal = new BaseDataVariableState<double>.Implementation<VariantBuilder>(owner)
+                {
+                    NodeId = new NodeId(name + "Reading", instances),
+                    BrowseName = new QualifiedName("Reading", instances),
+                    DisplayName = new LocalizedText("Reading"),
+                    ReferenceTypeId = Ua.ReferenceTypeIds.HasComponent,
+                    TypeDefinitionId = Ua.VariableTypeIds.BaseDataVariableType,
+                    DataType = Ua.DataTypeIds.Double,
+                    ValueRank = ValueRanks.Scalar,
+                    AccessLevel = AccessLevels.CurrentRead,
+                    UserAccessLevel = AccessLevels.CurrentRead,
+                    Value = selected ? 17 : 98
+                };
+                owner.AddChild(signal);
+                if (selected && observations.Scenario == "missing representation")
+                {
+                    await AddressSpace.AddNodeAsync(owner, ct).ConfigureAwait(false);
+                    return;
+                }
+                string prim = "/" + name;
+                OpenUsdRepresentationState representation =
+                    SystemContext.CreateRepresentation(owner, stage.NodeId, prim, ns);
+                representation.NodeId = new NodeId(name + "Representation", instances);
+                SystemContext.AssignInstanceChildNodeIds(representation);
+                Guid key = Guid.NewGuid();
+                representation.AddLiveBinding(
+                    SystemContext, ns, stage.NodeId, "Reading", key, signal.NodeId, prim,
+                    selected ? Property : "otherReading", "double", OpenUsdRenderTargetKindEnum.Custom, 1);
+                if (selected && observations.Scenario == "disabled duplicate key")
+                {
+                    OpenUsdLiveBindingState duplicate = representation.AddLiveBinding(
+                        SystemContext, ns, stage.NodeId, "Disabled", key, signal.NodeId, prim,
+                        "disabledReading", "double", OpenUsdRenderTargetKindEnum.Custom, 1);
+                    duplicate.CreateOrReplaceEnabled(SystemContext, null!).Value = false;
+                    SystemContext.AssignInstanceChildNodeIds(duplicate, duplicate.NodeId);
+                }
+                representation.RegisterInDiscovery(registry);
+                if ((selected && observations.Scenario is "ambiguous representation" or "duplicate sibling") ||
+                    (!selected && observations.SelectorDecoys))
+                {
+                    OpenUsdRepresentationState alternative = SystemContext.CreateRepresentation(
+                        owner, stage.NodeId, "/Alternative", ns);
+                    alternative.NodeId = selected
+                        ? InNamespace("AlternativeRepresentation", ComponentNamespace)
+                        : InNamespace("SelectedRepresentation", DecoyNamespace);
+                    alternative.BrowseName = new QualifiedName("Alternative", ns);
+                    SystemContext.AssignInstanceChildNodeIds(alternative);
+                    bool duplicate = selected && observations.Scenario == "duplicate sibling";
+                    OpenUsdLiveBindingState alternate = alternative.AddLiveBinding(
+                        SystemContext, ns, stage.NodeId, "Alternative", duplicate ? key : Guid.NewGuid(),
+                        signal.NodeId, "/Alternative",
+                        "alternativeReading", "double", OpenUsdRenderTargetKindEnum.Custom, 1);
+                    if (duplicate)
+                    {
+                        alternate.CreateOrReplaceEnabled(SystemContext, null!).Value = false;
+                        SystemContext.AssignInstanceChildNodeIds(alternate, alternate.NodeId);
+                    }
+                    if (!selected)
+                    {
+                        alternative.OnReadNodeClass = (ISystemContext _, NodeState _, ref NodeClass _) =>
+                        {
+                            Interlocked.Increment(ref observations.DecoySelectorReads);
+                            return ServiceResult.Good;
+                        };
+                    }
+                    alternative.RegisterInDiscovery(registry);
+                }
+                await AddressSpace.AddNodeAsync(owner, ct).ConfigureAwait(false);
+            }
         }
     }
 }

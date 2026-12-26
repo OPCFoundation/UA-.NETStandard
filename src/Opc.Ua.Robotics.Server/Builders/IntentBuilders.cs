@@ -406,24 +406,46 @@ namespace Opc.Ua.Robotics.Server.Builders
 
         public ArrayOf<string> ComputeFacets()
         {
-            return RobotIntentFacetCalculator.Compute(State);
+            return m_attestedFacets == null
+                ? ArrayOf<string>.Empty
+                : [.. RobotIntentFacetCalculator.Compute(State).ToList().Where(m_attestedFacets.Contains)];
         }
 
         internal async ValueTask RegisterAsync(CancellationToken cancellationToken)
         {
             EnsureMutable();
             Validate();
+            EnsureControllerBrowseNameIsUnique();
+            IIntentExecutor executor = ResolveExecutor();
+            if (executor is not IRobotIntentCapabilityProvider provider)
+            {
+                throw IntentControllerHostOptions.ConfigurationError(
+                    State.BrowseName.Name!,
+                    "the selected executor has no controller capability attestation");
+            }
+            RobotIntentProviderCapabilities capabilities = await provider.GetCapabilitiesAsync(
+                State.BrowseName.Name!,
+                cancellationToken).ConfigureAwait(false);
+            if (capabilities == null)
+            {
+                throw IntentControllerHostOptions.ConfigurationError(
+                    State.BrowseName.Name!,
+                    "the selected executor returned no capability attestation");
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            SynchronizeHostOptions();
+            m_hostOptions.ValidateProviderCapabilities(State.BrowseName.Name!, capabilities);
+            m_attestedFacets = new HashSet<string>(capabilities.Facets.ToList(), StringComparer.Ordinal);
+
             State.Capabilities!.SupportedIntents!.Value = m_capabilities.ToArrayOf();
             SetValue(State.Capabilities.AxisCount!, (uint)m_axes.Count);
-            SynchronizeHostOptions();
             EnsureOptionalMethods();
             EnsureMethodArguments();
             WireNotStartedMethodGuards();
-            EnsureControllerBrowseNameIsUnique();
             PublishSupportedFacets();
             m_context.Root.Controllers!.AddChild(State);
             await m_context.Manager.AddressSpace.AddNodeAsync(State, cancellationToken).ConfigureAwait(false);
-            m_host = CreateHost();
+            m_host = CreateHost(executor);
             if (m_safetySource != null)
             {
                 BindSafetySource(m_safetySource);
@@ -453,7 +475,7 @@ namespace Opc.Ua.Robotics.Server.Builders
             SetValue(tool.State.Fitted!, fitted);
         }
 
-        private IntentControllerHost CreateHost()
+        private IIntentExecutor ResolveExecutor()
         {
             IIntentExecutor? executor = m_executor;
             if (executor == null &&
@@ -470,11 +492,12 @@ namespace Opc.Ua.Robotics.Server.Builders
             {
                 executor = registeredExecutor;
             }
-            if (executor == null)
-            {
-                throw new InvalidOperationException(
-                    global::Opc.Ua.Robotics.Server.RobotIntentBuildServiceProvider.MissingExecutorMessage);
-            }
+            return executor ?? throw new InvalidOperationException(
+                global::Opc.Ua.Robotics.Server.RobotIntentBuildServiceProvider.MissingExecutorMessage);
+        }
+
+        private IntentControllerHost CreateHost(IIntentExecutor executor)
+        {
             var host = new IntentControllerHost(
                 State,
                 executor,
@@ -509,10 +532,8 @@ namespace Opc.Ua.Robotics.Server.Builders
         {
             global::Opc.Ua.RobotIntent.IntentCapabilitiesState capabilities = State.Capabilities!;
             m_hostOptions.MissionsSupported = capabilities.MissionsSupported!.Value;
-            m_hostOptions.MissionHorizonSupported =
-                capabilities.MissionsSupported.Value && capabilities.MissionHorizonSupported!.Value;
-            m_hostOptions.MissionBranchingSupported =
-                capabilities.MissionsSupported.Value && capabilities.MissionBranchingSupported!.Value;
+            m_hostOptions.MissionHorizonSupported = capabilities.MissionHorizonSupported!.Value;
+            m_hostOptions.MissionBranchingSupported = capabilities.MissionBranchingSupported!.Value;
             m_hostOptions.BlendingSupported = capabilities.BlendingSupported!.Value;
             m_hostOptions.TrajectorySupported = capabilities.TrajectorySupported!.Value;
             m_hostOptions.ForceControlSupported = capabilities.ForceControlSupported!.Value;
@@ -539,6 +560,9 @@ namespace Opc.Ua.Robotics.Server.Builders
         {
             if (m_hostOptions.MissionsSupported)
             {
+                State.CreateOrReplaceActiveMissions(m_context.Context, null);
+                SetValue(State.ActiveMissions!, ArrayOf.Empty<NodeId>());
+                MarkReadOnly(State.ActiveMissions!);
                 State.AddSubmitMission(m_context.Context)
                     .AddCancelMission(m_context.Context);
                 MarkCommandMethod(State.SubmitMission!);
@@ -632,7 +656,7 @@ namespace Opc.Ua.Robotics.Server.Builders
             }
             if (State.UpdateMission != null)
             {
-                State.UpdateMission.OnCall = (ctx, method, objectId, missionId, updateId, steps) =>
+                State.UpdateMission.OnCall = (ctx, method, objectId, missionId, updateId, steps, transitions) =>
                     new ValueTask<UpdateMissionMethodStateResult>(new UpdateMissionMethodStateResult
                     {
                         ServiceResult = HostNotStartedResult("UpdateMission")
@@ -676,7 +700,6 @@ namespace Opc.Ua.Robotics.Server.Builders
         private void EnsureMethodArguments()
         {
             EnsureRequestControlArguments(State.RequestControl!);
-            EnsureReleaseControlArguments(State.ReleaseControl!);
             EnsureSubmitIntentArguments(State.SubmitIntent!);
             EnsureCancelIntentArguments(State.CancelIntent!);
             EnsureCancelAllArguments(State.CancelAll!);
@@ -716,18 +739,11 @@ namespace Opc.Ua.Robotics.Server.Builders
 
         private void EnsureRequestControlArguments(RequestControlMethodState method)
         {
-            method.CreateOrReplaceInputArguments(m_context.Context, null).Value = [];
             method.CreateOrReplaceOutputArguments(m_context.Context, null).Value =
             [
                 Argument("Granted", global::Opc.Ua.DataTypeIds.Boolean),
                 Argument("CurrentOwner", global::Opc.Ua.DataTypeIds.NodeId)
             ];
-        }
-
-        private void EnsureReleaseControlArguments(MethodState method)
-        {
-            method.CreateOrReplaceInputArguments(m_context.Context, null).Value = [];
-            method.CreateOrReplaceOutputArguments(m_context.Context, null).Value = [];
         }
 
         private void EnsureSubmitIntentArguments(SubmitIntentMethodState method)
@@ -766,7 +782,6 @@ namespace Opc.Ua.Robotics.Server.Builders
 
         private void EnsureAcceptedArguments(MethodState method)
         {
-            method.CreateOrReplaceInputArguments(m_context.Context, null).Value = [];
             method.CreateOrReplaceOutputArguments(m_context.Context, null).Value =
             [
                 Argument("Accepted", global::Opc.Ua.DataTypeIds.Boolean)
@@ -782,6 +797,7 @@ namespace Opc.Ua.Robotics.Server.Builders
             method.CreateOrReplaceOutputArguments(m_context.Context, null).Value =
             [
                 Argument("Accepted", global::Opc.Ua.DataTypeIds.Boolean),
+                Argument("NewIntentId", global::Opc.Ua.DataTypeIds.String),
                 Argument("Operation", global::Opc.Ua.DataTypeIds.NodeId),
                 Argument("Failure", IntentDataType(global::Opc.Ua.RobotIntent.DataTypeIds.IntentFailureEnum)),
                 Argument("Message", global::Opc.Ua.DataTypeIds.LocalizedText)
@@ -813,6 +829,10 @@ namespace Opc.Ua.Robotics.Server.Builders
                 Argument(
                     "Steps",
                     IntentDataType(global::Opc.Ua.RobotIntent.DataTypeIds.MissionStepDataType),
+                    ValueRanks.OneDimension),
+                Argument(
+                    "Transitions",
+                    IntentDataType(global::Opc.Ua.RobotIntent.DataTypeIds.MissionTransitionDataType),
                     ValueRanks.OneDimension)
             ];
             method.CreateOrReplaceOutputArguments(m_context.Context, null).Value =
@@ -897,6 +917,7 @@ namespace Opc.Ua.Robotics.Server.Builders
             State.CreateOrReplaceReady(m_context.Context, null);
             State.CreateOrReplaceControlOwner(m_context.Context, null);
             State.CreateOrReplaceActiveIntent(m_context.Context, null);
+            State.CreateOrReplaceActiveIntents(m_context.Context, null);
             State.CreateOrReplaceActiveMission(m_context.Context, null);
             State.CreateOrReplaceCapabilities(m_context.Context, null);
             State.CreateOrReplaceFrames(m_context.Context, null);
@@ -916,12 +937,14 @@ namespace Opc.Ua.Robotics.Server.Builders
             SetValue(State.MaxQueueDepth!, m_hostOptions.MaxQueueDepth);
             SetValue(State.ControlOwner!, NodeId.Null);
             SetValue(State.ActiveIntent!, NodeId.Null);
+            SetValue(State.ActiveIntents!, ArrayOf.Empty<NodeId>());
             SetValue(State.ActiveMission!, NodeId.Null);
             MarkReadOnly(State.OperationalMode!);
             MarkReadOnly(State.Ready!);
             MarkReadOnly(State.ControlOwner!);
             MarkReadOnly(State.MaxQueueDepth!);
             MarkReadOnly(State.ActiveIntent!);
+            MarkReadOnly(State.ActiveIntents!);
             MarkReadOnly(State.ActiveMission!);
             MarkCommandMethod(State.RequestControl!);
             MarkCommandMethod(State.ReleaseControl!);
@@ -944,9 +967,9 @@ namespace Opc.Ua.Robotics.Server.Builders
             state.CreateOrReplaceMaxTrajectoryPoints(m_context.Context, null);
             SetValue(state.SupportedIntents!, ArrayOf<IntentCapabilityDataType>.Empty);
             SetValue(state.AxisCount!, 0u);
-            SetValue(state.MissionsSupported!, m_hostOptions.MissionsSupported);
-            SetValue(state.MissionHorizonSupported!, m_hostOptions.MissionHorizonSupported);
-            SetValue(state.MissionBranchingSupported!, m_hostOptions.MissionBranchingSupported);
+            SetValue(state.MissionsSupported!, false);
+            SetValue(state.MissionHorizonSupported!, false);
+            SetValue(state.MissionBranchingSupported!, false);
             SetValue(state.BlendingSupported!, false);
             SetValue(state.TrajectorySupported!, false);
             SetValue(state.ForceControlSupported!, false);
@@ -1015,10 +1038,11 @@ namespace Opc.Ua.Robotics.Server.Builders
         private void PublishSupportedFacets()
         {
             State.Capabilities!.CreateOrReplaceSupportedFacets(m_context.Context, null);
+            State.Capabilities.SupportedFacets!.Value = ComputeFacets();
             MarkReadOnly(State.Capabilities.SupportedFacets!);
             BindRead(
                 State.Capabilities.SupportedFacets!,
-                _ => new ValueTask<DataValue>(ToDataValue(RobotIntentFacetCalculator.Compute(State))));
+                _ => new ValueTask<DataValue>(ToDataValue(ComputeFacets())));
         }
 
         private void EnsureControllerBrowseNameIsUnique()
@@ -1260,6 +1284,7 @@ namespace Opc.Ua.Robotics.Server.Builders
         private readonly List<IntentProgramBuilder> m_programs = [];
         private readonly List<IntentRealTimeChannelBuilder> m_realTimeChannels = [];
         private readonly List<IntentCapabilityDataType> m_capabilities = [];
+        private HashSet<string>? m_attestedFacets;
         private readonly IntentControllerHostOptions m_hostOptions = new();
         private IIntentExecutor? m_executor;
         private IRobotIntentSafetySource? m_safetySource;

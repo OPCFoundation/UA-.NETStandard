@@ -215,7 +215,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             if (warning)
             {
                 Assert.That(result.Summary.Outcome, Is.EqualTo(WoTOutcomeEnum.Warning));
-                Assert.That(result.Results.All(row => row.Message!.Contains("durability", StringComparison.Ordinal)),
+                Assert.That(result.Results.All(row => row.Message.Text!.Contains(
+                    "durability", StringComparison.Ordinal)),
                     Is.True);
             }
             using FileWotRegistryStore observer = m_storage.OpenStore();

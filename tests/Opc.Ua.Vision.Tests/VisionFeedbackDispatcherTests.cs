@@ -3,11 +3,15 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Client;
+using Opc.Ua.Server.Hosting;
+using Opc.Ua.Tests;
 using Opc.Ua.Vision.Perception;
 using Opc.Ua.Vision.Server;
 
@@ -40,7 +44,7 @@ namespace Opc.Ua.Vision.Tests
             var harness = new FeedbackHarness(pipelineId: 601, feedbackSink: null);
 
             SubmitDetectionsMethodStateResult result = await harness.InvokeSubmitDetections(
-                purpose: VisionFeedbackPurposeEnum.Reconciliation,
+                purpose: VisionFeedbackPurposeEnum.Trigger,
                 detections: [],
                 frameReference: new VisionImageReferenceDataType(),
                 inlineImage: default).ConfigureAwait(false);
@@ -65,7 +69,7 @@ namespace Opc.Ua.Vision.Tests
             ArrayOf<VisionDetectionDataType> detections = OneDetection();
 
             SubmitDetectionsMethodStateResult result = await harness.InvokeSubmitDetections(
-                purpose: VisionFeedbackPurposeEnum.Reconciliation,
+                purpose: VisionFeedbackPurposeEnum.Overlay,
                 detections: detections,
                 frameReference: frameRef,
                 inlineImage: inline).ConfigureAwait(false);
@@ -75,7 +79,7 @@ namespace Opc.Ua.Vision.Tests
                 Assert.That(ServiceResult.IsGood(result.ServiceResult), Is.True);
                 Assert.That(captured, Is.Not.Null);
                 Assert.That(captured!.Pipeline, Is.EqualTo(harness.PipelineNodeId));
-                Assert.That(captured!.Purpose, Is.EqualTo(VisionFeedbackPurposeEnum.Reconciliation));
+                Assert.That(captured!.Purpose, Is.EqualTo(VisionFeedbackPurposeEnum.Overlay));
                 Assert.That(captured!.InlineImage, Is.EqualTo(inline));
             });
         }
@@ -89,7 +93,7 @@ namespace Opc.Ua.Vision.Tests
             var harness = new FeedbackHarness(pipelineId: 603, feedbackSink: sink.Object);
 
             SubmitDetectionsMethodStateResult result = await harness.InvokeSubmitDetections(
-                purpose: VisionFeedbackPurposeEnum.Reconciliation,
+                purpose: VisionFeedbackPurposeEnum.Trigger,
                 detections: [],
                 frameReference: new VisionImageReferenceDataType(),
                 inlineImage: default).ConfigureAwait(false);
@@ -107,7 +111,7 @@ namespace Opc.Ua.Vision.Tests
             var harness = new FeedbackHarness(pipelineId: 604, feedbackSink: sink.Object);
 
             SubmitDetectionsMethodStateResult result = await harness.InvokeSubmitDetections(
-                purpose: VisionFeedbackPurposeEnum.Reconciliation,
+                purpose: VisionFeedbackPurposeEnum.Trigger,
                 detections: OneDetection(),
                 frameReference: new VisionImageReferenceDataType(),
                 inlineImage: default).ConfigureAwait(false);
@@ -125,7 +129,7 @@ namespace Opc.Ua.Vision.Tests
 
             Assert.That(
                 async () => await harness.InvokeSubmitDetections(
-                    purpose: VisionFeedbackPurposeEnum.Reconciliation,
+                    purpose: VisionFeedbackPurposeEnum.Trigger,
                     detections: OneDetection(),
                     frameReference: new VisionImageReferenceDataType(),
                     inlineImage: default).ConfigureAwait(false),
@@ -195,7 +199,7 @@ namespace Opc.Ua.Vision.Tests
 
             SubmitCorrectionMethodStateResult result = await harness.InvokeSubmitCorrection(
                 resultId: null!,
-                purpose: VisionFeedbackPurposeEnum.Reconciliation,
+                purpose: VisionFeedbackPurposeEnum.GroundTruthLabel,
                 correctedDetections: [],
                 correctedCharacteristics: [],
                 reason: new LocalizedText("en", "no result-id supplied"),
@@ -221,7 +225,7 @@ namespace Opc.Ua.Vision.Tests
 
             SubmitCorrectionMethodStateResult result = await harness.InvokeSubmitCorrection(
                 resultId: "r-1",
-                purpose: VisionFeedbackPurposeEnum.Reconciliation,
+                purpose: VisionFeedbackPurposeEnum.GroundTruthLabel,
                 correctedDetections: OneDetection(),
                 correctedCharacteristics: [],
                 reason: default,
@@ -240,7 +244,7 @@ namespace Opc.Ua.Vision.Tests
 
             SubmitCorrectionMethodStateResult result = await harness.InvokeSubmitCorrection(
                 resultId: "r-1",
-                purpose: VisionFeedbackPurposeEnum.Reconciliation,
+                purpose: VisionFeedbackPurposeEnum.GroundTruthLabel,
                 correctedDetections: OneDetection(),
                 correctedCharacteristics: [],
                 reason: default,
@@ -255,7 +259,7 @@ namespace Opc.Ua.Vision.Tests
             var harness = new FeedbackHarness(pipelineId: 611, feedbackSink: null, feedbackWithSubmitOnly: true);
 
             SubmitDetectionsMethodStateResult result = await harness.InvokeSubmitDetections(
-                purpose: VisionFeedbackPurposeEnum.Reconciliation,
+                purpose: VisionFeedbackPurposeEnum.Trigger,
                 detections: [],
                 frameReference: new VisionImageReferenceDataType(),
                 inlineImage: default).ConfigureAwait(false);
@@ -274,7 +278,7 @@ namespace Opc.Ua.Vision.Tests
             // SceneIsEmpty is a lost payload, not an observation. The strict mock
             // proves the sink is never consulted - the dispatcher owns this rule.
             SubmitDetectionsMethodStateResult result = await harness.InvokeSubmitDetections(
-                purpose: VisionFeedbackPurposeEnum.Reconciliation,
+                purpose: VisionFeedbackPurposeEnum.Trigger,
                 detections: [],
                 frameReference: new VisionImageReferenceDataType(),
                 inlineImage: default).ConfigureAwait(false);
@@ -426,6 +430,192 @@ namespace Opc.Ua.Vision.Tests
                 Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
 
+        [TestCase(0u, 0, true)]
+        [TestCase(0u, 1, false)]
+        [TestCase(4u, 4, true)]
+        [TestCase(4u, 5, false)]
+        public async Task FeedbackOnlyForwardsImagesWithinTheInlineLimit(uint limit, int size, bool accepted)
+        {
+            var sink = new Mock<IVisionFeedbackSink>(MockBehavior.Strict);
+            sink.Setup(s => s.SubmitDetectionsAsync(
+                    It.IsAny<VisionSubmitDetectionsRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ServiceResult.Good);
+            sink.Setup(s => s.SubmitCorrectionAsync(
+                    It.IsAny<VisionSubmitCorrectionRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ServiceResult.Good);
+            var harness = new FeedbackHarness(615, sink.Object, maxInlineSize: limit);
+            ByteString image = size == 0 ? default : ByteString.From(new byte[size]);
+            var frame = new VisionImageReferenceDataType { Uri = "https://example.test/frame" };
+
+            SubmitDetectionsMethodStateResult detections = await harness.InvokeSubmitDetections(
+                VisionFeedbackPurposeEnum.Overlay, OneDetection(), frame, image).ConfigureAwait(false);
+            SubmitCorrectionMethodStateResult correction = await harness.InvokeSubmitCorrection(
+                "result-1", VisionFeedbackPurposeEnum.GroundTruthLabel, default, OneCharacteristic(), default, image)
+                .ConfigureAwait(false);
+
+            StatusCode expected = accepted ? StatusCodes.Good : StatusCodes.BadEncodingLimitsExceeded;
+            Assert.Multiple(() =>
+            {
+                Assert.That(detections.ServiceResult.StatusCode, Is.EqualTo(expected));
+                Assert.That(correction.ServiceResult.StatusCode, Is.EqualTo(expected));
+            });
+            Times times = accepted ? Times.Once() : Times.Never();
+            sink.Verify(s => s.SubmitDetectionsAsync(
+                It.Is<VisionSubmitDetectionsRequest>(request => request.InlineImage == image),
+                It.IsAny<CancellationToken>()), times);
+            sink.Verify(s => s.SubmitCorrectionAsync(
+                It.Is<VisionSubmitCorrectionRequest>(request => request.InlineImage == image),
+                It.IsAny<CancellationToken>()), times);
+            sink.VerifyNoOtherCalls();
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        [Category("Integration")]
+        [NonParallelizable]
+        public async Task SignedOverlayCallsFollowThePublishedRuntimeSetting(bool machineryOwner)
+        {
+            var sink = new Mock<IVisionFeedbackSink>(MockBehavior.Strict);
+            sink.Setup(s => s.SubmitDetectionsAsync(
+                    It.IsAny<VisionSubmitDetectionsRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ServiceResult.Good);
+            sink.Setup(s => s.SubmitImageReferenceAsync(
+                    It.IsAny<VisionSubmitImageReferenceRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ServiceResult.Good);
+            var frame = new VisionImageReferenceDataType { Uri = "https://example.test/overlay-frame" };
+            const VisionFeedbackPurposeEnum overlay = VisionFeedbackPurposeEnum.Overlay;
+            const VisionFeedbackPurposeEnum trigger = VisionFeedbackPurposeEnum.Trigger;
+
+            await VisionSignedWireFixture.WithSessionAsync(context =>
+            {
+                context.Nodes.AddPipeline("OverlayPipeline", pipeline =>
+                    pipeline.WithPipelineId("overlay").UseFeedbackSink(sink.Object));
+                var children = new List<BaseInstanceState>();
+                context.Root.Pipelines!.GetChildren(context.Context, children);
+                return children.OfType<InferencePipelineState>().Single().Feedback!;
+            }, async (session, nodes, ct) =>
+            {
+                PropertyState<bool> setting = nodes.OverlayEnabled!;
+                NodeId settingNodeId = setting.NodeId;
+                DataValue disabled = await session.ReadValueAsync(settingNodeId, ct).ConfigureAwait(false);
+                Assert.That(disabled.WrappedValue.TryGetValue(out bool enabled), Is.True);
+                Assert.That(enabled, Is.False);
+                var feedback = new VisionFeedbackTypeClient(session, nodes.NodeId, NUnitTelemetryContext.Create());
+                ServiceResultException? detections = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                    await feedback.SubmitDetectionsAsync(overlay, [], frame, default, true, ct)
+                        .ConfigureAwait(false)).ConfigureAwait(false);
+                ServiceResultException? image = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                    await feedback.SubmitImageReferenceAsync(overlay, frame, string.Empty, ct).ConfigureAwait(false))
+                    .ConfigureAwait(false);
+                Assert.That(detections!.StatusCode, Is.EqualTo(StatusCodes.BadNotSupported));
+                Assert.That(image!.StatusCode, Is.EqualTo(StatusCodes.BadNotSupported));
+
+                await feedback.SubmitDetectionsAsync(trigger, [], frame, default, true, ct).ConfigureAwait(false);
+                await feedback.SubmitImageReferenceAsync(trigger, frame, string.Empty, ct).ConfigureAwait(false);
+                setting.Value = true;
+                DataValue nowEnabled = await session.ReadValueAsync(settingNodeId, ct).ConfigureAwait(false);
+                Assert.That(nowEnabled.WrappedValue.TryGetValue(out enabled), Is.True);
+                Assert.That(enabled, Is.True);
+                await feedback.SubmitDetectionsAsync(overlay, [], frame, default, true, ct).ConfigureAwait(false);
+                await feedback.SubmitImageReferenceAsync(overlay, frame, string.Empty, ct).ConfigureAwait(false);
+            }, options => options.OverlayEnabled = false, AnonymousAccess.Unrestricted, machineryOwner)
+                .ConfigureAwait(false);
+
+            foreach (VisionFeedbackPurposeEnum purpose in new[] { trigger, overlay })
+            {
+                sink.Verify(s => s.SubmitDetectionsAsync(
+                    It.Is<VisionSubmitDetectionsRequest>(request => request.Purpose == purpose),
+                    It.IsAny<CancellationToken>()), Times.Once);
+                sink.Verify(s => s.SubmitImageReferenceAsync(
+                    It.Is<VisionSubmitImageReferenceRequest>(request => request.Purpose == purpose),
+                    It.IsAny<CancellationToken>()), Times.Once);
+            }
+            sink.VerifyNoOtherCalls();
+        }
+
+        [Test]
+        [Category("Integration")]
+        [NonParallelizable]
+        public async Task SignedFeedbackPublishesItsCapAndDoesNotReplayRejectedSubmissions()
+        {
+            const uint limit = 4;
+            ByteString inline = ByteString.From([1, 2, 3, 4]);
+            ByteString oversized = ByteString.From([1, 2, 3, 4, 5]);
+            var frame = new VisionImageReferenceDataType { Uri = "https://example.test/frame" };
+            const string resultId = "result-1";
+            var sink = new Mock<IVisionFeedbackSink>(MockBehavior.Strict);
+            sink.Setup(s => s.SubmitDetectionsAsync(
+                    It.Is<VisionSubmitDetectionsRequest>(request => request.InlineImage == inline),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ServiceResult.Good);
+            sink.Setup(s => s.SubmitImageReferenceAsync(
+                    It.Is<VisionSubmitImageReferenceRequest>(request =>
+                        request.Image.Uri == frame.Uri && request.ResultId == resultId),
+                    It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ServiceResult.Good);
+
+            await VisionSignedWireFixture.WithSessionAsync(context =>
+            {
+                context.Nodes.AddPipeline("FeedbackPipeline", pipeline =>
+                    pipeline.WithPipelineId("feedback").UseFeedbackSink(sink.Object));
+                var children = new List<BaseInstanceState>();
+                context.Root.Pipelines!.GetChildren(context.Context, children);
+                InferencePipelineState pipeline = children.OfType<InferencePipelineState>().Single();
+                VisionSignedWireFixture.AddRetainedInspectionResult(context, pipeline, resultId);
+                return pipeline.Feedback!;
+            }, async (session, nodes, ct) =>
+            {
+                DataValue advertised = await session.ReadValueAsync(nodes.MaxInlineFeedbackImageSize!.NodeId, ct)
+                    .ConfigureAwait(false);
+                Assert.That(advertised.WrappedValue.TryGetValue(out uint value), Is.True);
+                Assert.That(value, Is.EqualTo(limit));
+                var feedback = new VisionFeedbackTypeClient(session, nodes.NodeId, NUnitTelemetryContext.Create());
+                ServiceResultException? detections = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                    await feedback.SubmitDetectionsAsync(VisionFeedbackPurposeEnum.Overlay,
+                        OneDetection(), frame, oversized, false, ct).ConfigureAwait(false)).ConfigureAwait(false);
+                ServiceResultException? correction = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                    await feedback.SubmitCorrectionAsync(resultId, VisionFeedbackPurposeEnum.GroundTruthLabel,
+                        default, OneCharacteristic(), default, oversized, false, ct).ConfigureAwait(false))
+                    .ConfigureAwait(false);
+                Assert.That(detections!.StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+                Assert.That(correction!.StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+
+                await feedback.SubmitImageReferenceAsync(
+                    VisionFeedbackPurposeEnum.GroundTruthLabel, frame, resultId, ct)
+                    .ConfigureAwait(false);
+                await feedback.SubmitDetectionsAsync(VisionFeedbackPurposeEnum.Overlay,
+                    OneDetection(), frame, inline, false, ct).ConfigureAwait(false);
+            }, options => options.MaxInlineFeedbackImageSize = limit, AnonymousAccess.Unrestricted)
+                .ConfigureAwait(false);
+
+            sink.Verify(s => s.SubmitDetectionsAsync(
+                It.Is<VisionSubmitDetectionsRequest>(request => request.InlineImage == inline),
+                It.IsAny<CancellationToken>()), Times.Once);
+            sink.Verify(s => s.SubmitImageReferenceAsync(
+                It.Is<VisionSubmitImageReferenceRequest>(request =>
+                    request.Image.Uri == frame.Uri && request.ResultId == resultId),
+                It.IsAny<CancellationToken>()), Times.Once);
+            sink.VerifyNoOtherCalls();
+        }
+
+        [Test]
+        public async Task SubmitCorrectionRefusesOverlayWithoutCallingTheSink()
+        {
+            var sink = new Mock<IVisionFeedbackSink>(MockBehavior.Strict);
+            var harness = new FeedbackHarness(pipelineId: 616, feedbackSink: sink.Object);
+
+            SubmitCorrectionMethodStateResult result = await harness.InvokeSubmitCorrection(
+                resultId: "r-1",
+                purpose: VisionFeedbackPurposeEnum.Overlay,
+                correctedDetections: OneDetection(),
+                correctedCharacteristics: [],
+                reason: default,
+                inlineImage: default).ConfigureAwait(false);
+
+            Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadNotSupported));
+            sink.VerifyNoOtherCalls();
+        }
+
         private static ArrayOf<VisionDetectionDataType> OneDetection()
         {
             return new[]
@@ -438,7 +628,7 @@ namespace Opc.Ua.Vision.Tests
         {
             return new[]
             {
-                new VisionCharacteristicDataType { Name = "Diameter" }
+                new VisionCharacteristicDataType { Name = new LocalizedText("Diameter") }
             }.ToArrayOf();
         }
 
@@ -447,18 +637,20 @@ namespace Opc.Ua.Vision.Tests
             public FeedbackHarness(
                 uint pipelineId,
                 IVisionFeedbackSink? feedbackSink,
-                bool feedbackWithSubmitOnly = false)
+                bool feedbackWithSubmitOnly = false,
+                uint maxInlineSize = 4096)
             {
                 PipelineNodeId = new NodeId(pipelineId, 4);
                 var pipeline = new InferencePipelineState(null);
                 var feedback = new VisionFeedbackState(null)
                 {
+                    MaxInlineFeedbackImageSize = PropertyState<uint>.With<VariantBuilder>(null!, maxInlineSize),
                     SubmitDetections = new SubmitDetectionsMethodState(null)
                 };
                 if (!feedbackWithSubmitOnly)
                 {
                     feedback.SubmitCorrection = new SubmitCorrectionMethodState(null);
-                    feedback.SubmitInspectionResult = new SubmitInspectionResultMethodState(null);
+
                     feedback.SubmitImageReference = new SubmitImageReferenceMethodState(null);
                 }
 
@@ -466,7 +658,7 @@ namespace Opc.Ua.Vision.Tests
                     "pipe",
                     PipelineNodeId,
                     pipeline,
-                    new HashSet<string>(StringComparer.Ordinal))
+                    TestCallContext.CreateRetainedResults(pipeline, "r-1", "r-42", "result-1"))
                 {
                     FeedbackSink = feedbackSink
                 };

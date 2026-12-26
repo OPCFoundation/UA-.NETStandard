@@ -18,12 +18,12 @@ namespace Vision.VisualInspectionAgent
         private VisualInspectionAgentSession(
             ISession session,
             IStreamingSubscription streaming,
-            ApplicationConfiguration configuration,
+            ApplicationInstance application,
             ITelemetryContext telemetry)
         {
             Session = session;
             Streaming = streaming;
-            m_configuration = configuration;
+            m_application = application;
             Telemetry = telemetry;
         }
 
@@ -81,49 +81,58 @@ namespace Vision.VisualInspectionAgent
             };
             await configuration.ValidateAsync(ApplicationType.Client, cancellationToken).ConfigureAwait(false);
 
-            var appInstance = new ApplicationInstance(configuration, telemetry);
-            await appInstance.CheckApplicationInstanceCertificatesAsync(true, ct: cancellationToken)
-                .ConfigureAwait(false);
-            await appInstance.DisposeAsync().ConfigureAwait(false);
-            configuration.CertificateManager ??= CertificateManagerFactory.Create(
-                configuration.SecurityConfiguration, telemetry);
-            if (options.Insecure)
+            // The application owns the certificate managers used by the session and its reconnects.
+            var application = new ApplicationInstance(configuration, telemetry);
+            try
             {
-                configuration.CertificateManager.AcceptError = static (_, _) => true;
-                Console.Error.WriteLine("WARNING: --insecure accepts any server certificate for the sample only.");
-            }
+                await application.CheckApplicationInstanceCertificatesAsync(true, ct: cancellationToken)
+                    .ConfigureAwait(false);
+                configuration.CertificateManager ??= CertificateManagerFactory.Create(
+                    configuration.SecurityConfiguration, telemetry);
+                if (options.Insecure)
+                {
+                    configuration.CertificateManager.AcceptError = static (_, _) => true;
+                    Console.Error.WriteLine("WARNING: --insecure accepts any server certificate for the sample only.");
+                }
 
-            EndpointDescription? endpointDescription = await CoreClientUtils.SelectEndpointAsync(
-                configuration,
-                options.ServerUrl,
-                useSecurity: true,
-                discoverTimeout: 15000,
-                telemetry,
-                cancellationToken).ConfigureAwait(false);
-            if (endpointDescription is null)
+                EndpointDescription? endpointDescription = await CoreClientUtils.SelectEndpointAsync(
+                    configuration,
+                    options.ServerUrl,
+                    useSecurity: true,
+                    discoverTimeout: 15000,
+                    telemetry,
+                    cancellationToken).ConfigureAwait(false);
+                if (endpointDescription is null)
+                {
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadTimeout, "Could not reach {0}.", options.ServerUrl);
+                }
+
+                var endpoint = new ConfiguredEndpoint(
+                    null,
+                    endpointDescription,
+                    EndpointConfiguration.Create(configuration));
+                ManagedSession session = await new ManagedSessionBuilder(configuration, telemetry)
+                    .UseEndpoint(endpoint)
+                    .WithSessionName("VisualInspectionAgent")
+                    .WithSessionTimeout(TimeSpan.FromSeconds(60))
+                    .WithUserIdentity(new UserIdentity(new AnonymousIdentityToken()))
+                    .ConnectAsync(cancellationToken).ConfigureAwait(false);
+                return new VisualInspectionAgentSession(session, session.DefaultStreaming, application, telemetry);
+            }
+            catch
             {
-                throw ServiceResultException.Create(StatusCodes.BadTimeout, "Could not reach {0}.", options.ServerUrl);
+                await application.DisposeAsync().ConfigureAwait(false);
+                throw;
             }
-
-            var endpoint = new ConfiguredEndpoint(
-                null,
-                endpointDescription,
-                EndpointConfiguration.Create(configuration));
-            ManagedSession session = await new ManagedSessionBuilder(configuration, telemetry)
-                .UseEndpoint(endpoint)
-                .WithSessionName("VisualInspectionAgent")
-                .WithSessionTimeout(TimeSpan.FromSeconds(60))
-                .WithUserIdentity(new UserIdentity(new AnonymousIdentityToken()))
-                .ConnectAsync(cancellationToken).ConfigureAwait(false);
-            return new VisualInspectionAgentSession(session, session.DefaultStreaming, configuration, telemetry);
         }
 
         public async ValueTask DisposeAsync()
         {
+            await using var application = m_application.ConfigureAwait(false);
+            await using var session = Session.ConfigureAwait(false);
             await Streaming.DisposeAsync().ConfigureAwait(false);
             await Session.CloseAsync(CancellationToken.None).ConfigureAwait(false);
-            await Session.DisposeAsync().ConfigureAwait(false);
-            (m_configuration.CertificateManager as IDisposable)?.Dispose();
         }
 
         private static string GetPrivateStateRoot()
@@ -138,6 +147,6 @@ namespace Vision.VisualInspectionAgent
             return root;
         }
 
-        private readonly ApplicationConfiguration m_configuration;
+        private readonly ApplicationInstance m_application;
     }
 }

@@ -5,6 +5,8 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using Microsoft.Extensions.Logging;
 
+using System;
+
 namespace Opc.Ua.Server
 {
     /// <summary>
@@ -21,13 +23,17 @@ namespace Opc.Ua.Server
         /// <param name="result">The result populated for the Call service response.</param>
         /// <param name="context">The receiving operation's diagnostics mask and string table.</param>
         /// <param name="logger">The contextual logger used when encoding diagnostics.</param>
+        /// <param name="fallback">The optional method-specific projection to smaller successful outputs.</param>
+        /// <param name="messageContext">The binary encoder context for projecting optional outputs.</param>
         public static ServiceResult Apply(
             ServiceResult? operation,
             ArrayOf<ServiceResult> argumentResults,
             ArrayOf<Variant> outputs,
             CallMethodResult result,
             OperationContext? context,
-            ILogger logger)
+            ILogger logger,
+            Func<ArrayOf<Variant>, ArrayOf<Variant>>? fallback = null,
+            IServiceMessageContext? messageContext = null)
         {
             operation ??= ServiceResult.Good;
             if (ServiceResult.IsBad(operation) && operation.StatusCode != StatusCodes.BadInvalidArgument)
@@ -65,15 +71,71 @@ namespace Opc.Ua.Server
             {
                 // the outputs stay referenced until the response is sent: a call whose
                 // results exceed the response byte budget keeps none of them.
-                if (context != null &&
-                    context.Execution.ResponseBytesRemaining >= 0 &&
-                    !context.Execution.TryChargeResponse(ResponseSizeEstimator.Estimate(outputs)))
+                if (context is not null && context.Execution.ResponseBytesRemaining >= 0)
                 {
-                    return StatusCodes.BadResponseTooLarge;
+                    if (fallback is null || messageContext is null)
+                    {
+                        if (!context.Execution.TryChargeResponse(ResponseSizeEstimator.Estimate(outputs)))
+                        {
+                            return StatusCodes.BadResponseTooLarge;
+                        }
+                    }
+                    else if (!TryFitOutputs(context, messageContext, fallback, ref outputs))
+                    {
+                        return StatusCodes.BadResponseTooLarge;
+                    }
                 }
                 result.OutputArguments = outputs;
             }
             return operation;
+        }
+
+        private static bool TryFitOutputs(
+            OperationContext context,
+            IServiceMessageContext messageContext,
+            Func<ArrayOf<Variant>, ArrayOf<Variant>> fallback,
+            ref ArrayOf<Variant> outputs)
+        {
+            long size = EncodeOutputSize(outputs, messageContext, context.Execution.ResponseBytesRemaining);
+            if (context.Execution.TryChargeResponse(size, exhaustOnFailure: false))
+            {
+                return true;
+            }
+            ArrayOf<Variant> smaller = fallback(outputs);
+            if (smaller.IsNull || smaller.Count != outputs.Count)
+            {
+                context.Execution.TryChargeResponse(long.MaxValue);
+                return false;
+            }
+            outputs = smaller;
+            size = EncodeOutputSize(outputs, messageContext, context.Execution.ResponseBytesRemaining);
+            return context.Execution.TryChargeResponse(size);
+        }
+
+        private static long EncodeOutputSize(
+            ArrayOf<Variant> outputs, IServiceMessageContext context, long remaining)
+        {
+            if (ResponseSizeEstimator.Estimate(outputs) > remaining)
+            {
+                return long.MaxValue;
+            }
+            using var stream = new ResponseByteCountingStream
+            {
+                Limit = remaining - ResponseSizeEstimator.MinCallMethodResultSize
+            };
+            using var encoder = new BinaryEncoder(stream, context, leaveOpen: true);
+            try
+            {
+                foreach (Variant output in outputs)
+                {
+                    encoder.WriteVariant(null, output);
+                }
+                return stream.Length + ResponseSizeEstimator.MinCallMethodResultSize;
+            }
+            catch (ServiceResultException ex) when (ex.StatusCode == StatusCodes.BadEncodingLimitsExceeded)
+            {
+                return long.MaxValue;
+            }
         }
 
         /// <summary>

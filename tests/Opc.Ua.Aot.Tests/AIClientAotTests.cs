@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System.Globalization;
 using Opc.Ua.AI.Client;
 using Opc.Ua.Client;
 using Ai = Opc.Ua.AI;
@@ -152,22 +153,21 @@ namespace Opc.Ua.Aot.Tests
         {
             using var harness = new AIClientHarness();
             var cardId = new NodeId("model.card", kInstanceNamespaceIndex);
-            var publisherId = new NodeId("publisher", kInstanceNamespaceIndex);
-            var sourceId = new NodeId("source", kInstanceNamespaceIndex);
+            var versionId = new NodeId("catalog.version", kInstanceNamespaceIndex);
             harness.Channel.AddValue(s_modelId, Ai.BrowseNames.ModelId, "inspection-v2");
-            harness.Channel.AddValue(s_modelId, Ai.BrowseNames.Name, "Inspection");
+            harness.Channel.AddValue(s_modelId, Ai.BrowseNames.Name, Variant.From(new LocalizedText("Inspection")));
             // Missing Version/Framework/License must not shift the later values.
             harness.Channel.AddValue(s_modelId, Ai.BrowseNames.Format, "ONNX");
             harness.Channel.AddValue(s_modelId, Ai.BrowseNames.Digest, ByteString.From([0xA1, 0x00, 0xFE]));
             harness.Channel.AddValue(s_modelId, Ai.BrowseNames.DigestAlgorithm, "SHA-256");
             harness.Channel.AddValue(s_modelId, Ai.BrowseNames.CreatedAt, new DateTimeUtc(2026, 1, 2));
             harness.Channel.AddValue(s_modelId, Ai.BrowseNames.LastModifiedAt, new DateTimeUtc(2026, 2, 3));
-            harness.Channel.AddValue(s_modelId, Ai.BrowseNames.Publisher, publisherId);
+            harness.Channel.AddValue(s_modelId, Ai.BrowseNames.Publisher, "publisher");
             harness.Channel.AddChild(s_modelId, Ai.BrowseNames.Card, cardId, ReferenceTypeIds.HasComponent);
             harness.Channel.AddBrowse(
                 s_modelId,
                 new NodeId(Ai.ReferenceTypes.ImportedFrom, kAiNamespaceIndex),
-                [Reference(sourceId, "Source", Ai.ObjectTypes.ModelSourceType)]);
+                [Reference(versionId, "v2", Ai.ObjectTypes.ModelResourceType)]);
             harness.Channel.AddValue(cardId, Ai.BrowseNames.IntendedUse, "Visual inspection");
             harness.Channel.AddValue(cardId, Ai.BrowseNames.DataJurisdiction, "EU");
             harness.Channel.AddValue(
@@ -190,9 +190,9 @@ namespace Opc.Ua.Aot.Tests
             await Assert.That(snapshot.DigestAlgorithm).IsEqualTo("SHA-256");
             await Assert.That(snapshot.CreatedAt).IsEqualTo(new DateTimeUtc(2026, 1, 2));
             await Assert.That(snapshot.LastModifiedAt).IsEqualTo(new DateTimeUtc(2026, 2, 3));
-            await Assert.That(snapshot.PublisherId).IsEqualTo(publisherId);
+            await Assert.That(snapshot.Publisher).IsEqualTo("publisher");
             await Assert.That(snapshot.CardId).IsEqualTo(cardId);
-            await Assert.That(snapshot.SourceId).IsEqualTo(sourceId);
+            await Assert.That(snapshot.ImportedVersionId).IsEqualTo(versionId);
             await Assert.That(card.NodeId).IsEqualTo(cardId);
             await Assert.That(card.IntendedUse).IsEqualTo("Visual inspection");
             await Assert.That(card.Limitations).IsNull();
@@ -309,8 +309,8 @@ namespace Opc.Ua.Aot.Tests
             // the AIClient constructor must register the factory activators.
             ArrayOf<ExtensionObject> encoded =
             [
-                BinaryStructure(5004, "040000006368617401"),
-                BinaryStructure(5004, "06000000766973696F6E00")
+                BinaryStructure(CapabilityEncodingId, "040000006368617401"),
+                BinaryStructure(CapabilityEncodingId, "06000000766973696F6E00")
             ];
             harness.Channel.EnqueueCall(StatusCodes.Good, [Variant.From(encoded)]);
 
@@ -341,12 +341,14 @@ namespace Opc.Ua.Aot.Tests
             var instanceMethodId = new NodeId("deployment.invoke", kInstanceNamespaceIndex);
             if (instanceFallback)
             {
-                // The generated HasComponent fallback cannot resolve this server's
-                // method; AIClientOperations must resolve its hierarchical browse name.
-                harness.Channel.AddChild(s_deploymentId, Ai.BrowseNames.Invoke, instanceMethodId);
+                // The exact proxy retries against the declared instance Method. The legacy
+                // adapter also tested discovery by the wider hierarchical browse path.
+                harness.Channel.AddChild(s_deploymentId, Ai.BrowseNames.Invoke, instanceMethodId,
+                    IsExactModel ? ReferenceTypeIds.HasComponent : ReferenceTypeIds.HierarchicalReferences);
                 harness.Channel.EnqueueCall(StatusCodes.BadMethodInvalid, []);
             }
-            harness.Channel.EnqueueCall(StatusCodes.Good, InvokeOutputs(unsignedFinishReason: instanceFallback));
+            harness.Channel.EnqueueCall(StatusCodes.Good,
+                InvokeOutputs(unsignedFinishReason: instanceFallback && !IsExactModel));
             ArrayOf<KeyValuePair> parameters =
             [
                 new KeyValuePair { Key = new QualifiedName("temperature"), Value = Variant.From(0.25) }
@@ -363,6 +365,18 @@ namespace Opc.Ua.Aot.Tests
             await Assert.That(result.ResponsePayload).IsEqualTo(ByteString.From([0x7B, 0x7D]));
             await Assert.That(result.ResponseContentType).IsEqualTo("application/json");
             await Assert.That(result.ModelUsed).IsEqualTo(s_modelId);
+            if (IsExactModel)
+            {
+                var identity = result.ModelUsedIdentity ??
+                    throw new InvalidOperationException("The invocation did not return its answering identity.");
+                await Assert.That(identity.ModelId).IsEqualTo("inspection-v2");
+                await Assert.That(identity.Version).IsEqualTo("1.0.0");
+                await Assert.That(identity.Digest).IsEqualTo(ByteString.From(Convert.FromHexString(kModelDigest)));
+                await Assert.That(identity.DigestAlgorithm).IsEqualTo("SHA-256");
+                await Assert.That(identity.DigestProvenance.ToString()).IsEqualTo("DeclaredBySource");
+                await Assert.That(result.ResultIsHeld).IsFalse();
+                await Assert.That(result.ResultTimestamp).IsEqualTo(s_resultTimestamp);
+            }
             Ai.UsageDataType usage = result.Usage ??
                 throw new InvalidOperationException("The invocation did not return its scripted usage.");
             await Assert.That(usage.UnitKind).IsEqualTo("tokens");
@@ -385,21 +399,45 @@ namespace Opc.Ua.Aot.Tests
                     .ConfigureAwait(false);
             }
             await Assert.That(harness.Channel.LastCancellationToken).IsEqualTo(cancellation.Token);
-            await Assert.That(harness.Channel.Paths.Count).IsEqualTo(instanceFallback ? 2 : 0);
             if (instanceFallback)
             {
                 await Assert.That(calls[1].MethodId).IsEqualTo(instanceMethodId);
-                await AssertPathAsync(
-                    harness.Channel.Paths[0],
-                    s_deploymentId,
-                    Ai.BrowseNames.Invoke,
-                    ReferenceTypeIds.HasComponent).ConfigureAwait(false);
-                await AssertPathAsync(
-                    harness.Channel.Paths[1],
-                    s_deploymentId,
-                    Ai.BrowseNames.Invoke,
-                    ReferenceTypeIds.HierarchicalReferences).ConfigureAwait(false);
+                await AssertInvokeFallbackPathsAsync(harness.Channel.Paths).ConfigureAwait(false);
             }
+            else
+            {
+                await Assert.That(harness.Channel.Paths.Count).IsEqualTo(0);
+            }
+        }
+
+        /// <summary>
+        /// Preserves the legacy unsigned compatibility case without weakening the exact binary Enumeration contract.
+        /// </summary>
+        [Test]
+        public async Task InvokeAppliesSelectedFinishReasonWireContractAsync()
+        {
+            using var harness = new AIClientHarness();
+            harness.Channel.EnqueueCall(StatusCodes.Good, InvokeOutputs(unsignedFinishReason: true));
+            AIDeploymentClient deployment = harness.Client.Deployment(s_deploymentId);
+
+            if (IsExactModel)
+            {
+                // Part 6 §5.2.4 encodes Enumeration as Int32, not UInt32.
+                ServiceResultException exception = await Assert.That(
+                    async () => await deployment.InvokeAsync(ByteString.Empty, "application/json", [], 1)
+                        .ConfigureAwait(false)).Throws<ServiceResultException>() ??
+                    throw new InvalidOperationException("The generated proxy accepted an unsigned Enumeration.");
+                await Assert.That(exception.StatusCode).IsEqualTo(StatusCodes.BadUnexpectedError);
+                await Assert.That(exception.Message.Contains("FinishReason", StringComparison.Ordinal)).IsTrue();
+            }
+            else
+            {
+                AIInvokeResult result = await deployment.InvokeAsync(ByteString.Empty, "application/json", [], 1)
+                    .ConfigureAwait(false);
+                await Assert.That(result.FinishReason).IsEqualTo(Ai.FinishReasonEnum.Filtered);
+            }
+            await Assert.That(harness.Channel.Calls.Count).IsEqualTo(1);
+            await Assert.That(harness.Channel.Paths.Count).IsEqualTo(0);
         }
 
         [Test]
@@ -447,17 +485,7 @@ namespace Opc.Ua.Aot.Tests
             await Assert.That(exception.StatusCode).IsEqualTo(StatusCodes.BadMethodInvalid);
             await Assert.That(harness.Channel.Calls.Count).IsEqualTo(1);
             await Assert.That(harness.Channel.Calls[0].ObjectId).IsEqualTo(s_deploymentId);
-            await Assert.That(harness.Channel.Paths.Count).IsEqualTo(2);
-            await AssertPathAsync(
-                harness.Channel.Paths[0],
-                s_deploymentId,
-                Ai.BrowseNames.Invoke,
-                ReferenceTypeIds.HasComponent).ConfigureAwait(false);
-            await AssertPathAsync(
-                harness.Channel.Paths[1],
-                s_deploymentId,
-                Ai.BrowseNames.Invoke,
-                ReferenceTypeIds.HierarchicalReferences).ConfigureAwait(false);
+            await AssertInvokeFallbackPathsAsync(harness.Channel.Paths).ConfigureAwait(false);
         }
 
         [Test]
@@ -574,7 +602,8 @@ namespace Opc.Ua.Aot.Tests
             await Assert.That(safety[0].Category).IsEqualTo("policy");
             await Assert.That(safety[0].Severity).IsEqualTo(Ai.SafetySeverityEnum.High);
             await Assert.That(safety[0].Filtered).IsTrue();
-            await Assert.That(safety[0].Detail).IsEqualTo("blocked");
+            string? detail = Convert.ToString(safety[0].Detail, CultureInfo.InvariantCulture);
+            await Assert.That(detail).IsEqualTo("blocked");
         }
 
         private static async Task AssertInvokeArgumentsAsync(
@@ -604,26 +633,41 @@ namespace Opc.Ua.Aot.Tests
 
         private static ArrayOf<Variant> InvokeOutputs(bool unsignedFinishReason = false)
         {
-            return
+            List<Variant> outputs =
             [
                 Variant.From(ByteString.From([0x7B, 0x7D])),
                 Variant.From("application/json"),
-                Variant.From(s_modelId),
+                Variant.From(s_modelId)
+            ];
+            if (IsExactModel)
+            {
+                // Fixed C1 binary snapshot: strings, digest, algorithm, and DeclaredBySource.
+                outputs.Add(Variant.From(BinaryStructure(48,
+                    "0D000000696E7370656374696F6E2D763205000000312E302E30" +
+                    "20000000" + kModelDigest + "070000005348412D32353601000000")));
+                outputs.Add(Variant.From(false));
+                outputs.Add(Variant.From(s_resultTimestamp));
+            }
+            outputs.AddRange(
+            [
                 Variant.From(
                     BinaryStructure(
-                        5003,
+                        IsExactModel ? 38u : 5003u,
                         "06000000746F6B656E730B0000000000000007000000000000000F00000000000000")),
                 unsignedFinishReason ? Variant.From(3u) : Variant.From(3),
                 Variant.From(ArrayOf.Wrapped([SafetyAssessment()])),
                 Variant.From(0.75),
                 Variant.From(true),
                 Variant.From(new NodeId("transfer", kInstanceNamespaceIndex))
-            ];
+            ]);
+            return outputs.ToArrayOf();
         }
 
         private static ExtensionObject SafetyAssessment()
         {
-            return BinaryStructure(5005, "06000000706F6C696379030000000107000000626C6F636B6564");
+            return IsExactModel
+                ? BinaryStructure(42, "06000000706F6C69637903000000010207000000626C6F636B6564")
+                : BinaryStructure(5005, "06000000706F6C696379030000000107000000626C6F636B6564");
         }
 
         private static ExtensionObject BinaryStructure(uint encodingId, string body)
@@ -636,6 +680,19 @@ namespace Opc.Ua.Aot.Tests
         private static NodeId ValueNodeId(NodeId parent, string name)
         {
             return new NodeId($"{parent}/{name}", kInstanceNamespaceIndex);
+        }
+
+        private static async Task AssertInvokeFallbackPathsAsync(ArrayOf<BrowsePath> paths)
+        {
+            await Assert.That(paths.Count).IsEqualTo(IsExactModel ? 1 : 2);
+            await AssertPathAsync(paths[0], s_deploymentId, Ai.BrowseNames.Invoke, ReferenceTypeIds.HasComponent)
+                .ConfigureAwait(false);
+            if (!IsExactModel)
+            {
+                await AssertPathAsync(
+                    paths[1], s_deploymentId, Ai.BrowseNames.Invoke, ReferenceTypeIds.HierarchicalReferences)
+                    .ConfigureAwait(false);
+            }
         }
 
         private static async Task AssertPathAsync(
@@ -667,7 +724,17 @@ namespace Opc.Ua.Aot.Tests
             };
         }
 
+        private static bool IsExactModel => Ai.ModelVersions.Target switch
+        {
+            "0.4.1" => false,
+            "0.7.0" => true,
+            _ => throw new InvalidOperationException($"No AI fixture for model {Ai.ModelVersions.Target}.")
+        };
+
+        private static uint CapabilityEncodingId => IsExactModel ? 40u : 5004u;
+
         private const string kAiNamespace = "http://opcfoundation.org/UA/AI/";
+        private const string kModelDigest = "000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F";
         private const ushort kAiNamespaceIndex = 4;
         private const ushort kInstanceNamespaceIndex = 3;
         private static readonly NodeId s_rootId = new(Ai.Objects.AiModelManagement, kAiNamespaceIndex);
@@ -675,6 +742,7 @@ namespace Opc.Ua.Aot.Tests
         private static readonly NodeId s_deploymentsFolderId = new("deployments", kInstanceNamespaceIndex);
         private static readonly NodeId s_modelId = new("model.lens", kInstanceNamespaceIndex);
         private static readonly NodeId s_deploymentId = new("deployment.lens", kInstanceNamespaceIndex);
+        private static readonly DateTimeUtc s_resultTimestamp = new(2026, 2, 3);
 
         private sealed class AIClientHarness : IDisposable
         {
@@ -698,7 +766,7 @@ namespace Opc.Ua.Aot.Tests
                     },
                     new ConfiguredEndpoint(null, Channel.EndpointDescription, Channel.EndpointConfiguration));
                 HadAiTypesBeforeConstruction = Session.Factory.TryGetEncodeableType(
-                    new ExpandedNodeId(5004, kAiNamespace),
+                    new ExpandedNodeId(CapabilityEncodingId, kAiNamespace),
                     out _);
                 Client = new AIClient(Session, telemetry);
                 Channel.AddChild(s_rootId, Ai.BrowseNames.Models, s_modelsFolderId);

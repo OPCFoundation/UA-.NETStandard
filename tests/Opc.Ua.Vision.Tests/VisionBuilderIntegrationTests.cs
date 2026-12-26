@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server;
 using Opc.Ua.Vision.Perception;
 using Opc.Ua.Vision.Server;
 
@@ -22,6 +23,19 @@ namespace Opc.Ua.Vision.Tests
     [Category("Vision")]
     public sealed class VisionBuilderIntegrationTests
     {
+        [Test]
+        public async Task ConfiguredSensorWithoutQualifiedMediaDoesNotAdvertiseVisionFacets()
+        {
+            await using var fixture = new VisionServerFixture();
+            await fixture.StartAsync().ConfigureAwait(false);
+            await fixture.Manager.ConfigureVisionAsync(context =>
+                context.Nodes.AddImageSensor("UnqualifiedCamera", sensor =>
+                    sensor.WithSensorId("unqualified-camera")
+                        .WithModality(VisionSensorModalityEnum.Area2D))).ConfigureAwait(false);
+
+            Assert.That(fixture.Manager.ServerProfiles.Count, Is.Zero);
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public async Task MediaInstancesDoNotExposeTypeDeclarationPlaceholders(bool addEndpoints)
@@ -302,13 +316,16 @@ namespace Opc.Ua.Vision.Tests
                     .UseFeedbackSink(feedbackSink));
 
             Assert.That(fixture.Manager.Root.Pipelines, Is.Not.Null);
-            Assert.That(
-                FindChild(fixture.Manager.Root.Pipelines!, "Pipe1"),
-                Is.Not.Null);
+            var pipeline = (InferencePipelineState)FindChild(fixture.Manager.Root.Pipelines!, "Pipe1")!;
+            IServerInternal server = fixture.Server.CurrentInstance;
+            uint advertisedLimit = server.ServerObject.ServerCapabilities!.MaxByteStringLength!.Value;
+            uint encodingLimit = (uint)server.MessageContext.MaxByteStringLength;
+            Assert.That(pipeline.Feedback?.MaxInlineFeedbackImageSize?.Value,
+                Is.EqualTo(Math.Min(advertisedLimit, encodingLimit)));
         }
 
         [Test]
-        public async Task AddPipelineHonoursOffServerInferenceFacet()
+        public async Task OffServerProviderBindingDoesNotByItselfClaimInference()
         {
             await using var fixture = new VisionServerFixture();
             await fixture.StartAsync().ConfigureAwait(false);
@@ -324,6 +341,8 @@ namespace Opc.Ua.Vision.Tests
             Assert.That(
                 FindChild(fixture.Manager.Root.Pipelines!, "Off"),
                 Is.Not.Null);
+            Assert.That(((VisionBuildContext)context).Registry.Pipelines["Off"].IsOnServer, Is.False);
+            Assert.That(fixture.Manager.ServerProfiles.Count, Is.Zero);
         }
 
         [Test]
@@ -583,12 +602,18 @@ namespace Opc.Ua.Vision.Tests
                 Is.Not.Null);
         }
 
-        [Test]
-        public async Task AddClipEndpointWithoutInlineDeliveryIsAllowed()
+        [TestCase(true, false)]
+        [TestCase(false, false)]
+        [TestCase(true, true)]
+        public async Task InlineClipMembersReportTheirInitialAvailabilityTogether(bool enabled, bool exceedServerCap)
         {
             await using var fixture = new VisionServerFixture();
             await fixture.StartAsync().ConfigureAwait(false);
             IVisionBuildContext context = fixture.CreateBuildContext();
+            uint advertisedLimit = fixture.Server.CurrentInstance.ServerObject.ServerCapabilities!
+                .MaxByteStringLength!.Value;
+            Assert.That(advertisedLimit, Is.GreaterThanOrEqualTo(4096u));
+            uint requestedLimit = exceedServerCap ? advertisedLimit + 1u : enabled ? 4096u : 0u;
 
             context.Nodes.AddSensor(
                 "Cam1",
@@ -600,12 +625,20 @@ namespace Opc.Ua.Vision.Tests
                         ep => ep
                             .WithEndpointId("snap-1")
                             .WithClipFormat(VisionClipFormatEnum.Png)
-                            .WithInlineDelivery(false, 0)
+                            .WithInlineDelivery(enabled, requestedLimit)
                             .WithDefaultProfileName("noinline")));
 
-            Assert.That(
-                FindChild(fixture.Manager.Root.Sensors!, "Cam1"),
-                Is.Not.Null);
+            var camera = (VisionSensorState)FindChild(fixture.Manager.Root.Sensors!, "Cam1")!;
+            var clip = (ClipEndpointState)FindChild(camera.Media!.ClipEndpoints!, "Snap")!;
+            StatusCode status = enabled ? StatusCodes.BadNoDataAvailable : StatusCodes.BadNotSupported;
+            Assert.Multiple(() =>
+            {
+                Assert.That(clip.InlineDeliveryEnabled!.Value, Is.EqualTo(enabled));
+                Assert.That(clip.MaxInlineClipSize!.Value, Is.EqualTo(Math.Min(requestedLimit, advertisedLimit)));
+                Assert.That(clip.LatestClip!.StatusCode, Is.EqualTo(status));
+                Assert.That(clip.LatestClipMetadata!.StatusCode, Is.EqualTo(StatusCodes.BadNoDataAvailable));
+                Assert.That(clip.LatestClipEnvelope?.StatusCode, Is.EqualTo(status));
+            });
         }
 
         [Test]

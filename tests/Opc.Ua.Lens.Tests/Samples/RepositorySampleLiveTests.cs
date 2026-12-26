@@ -127,6 +127,12 @@ namespace UaLens.Tests.Samples
                             Assert.That(width, Is.EqualTo(800u));
                             Assert.That(Value(clip, "Inline bytes returned").TryGetValue(out int bytes), Is.True);
                             Assert.That(bytes, Is.GreaterThan(0).And.LessThanOrEqualTo(1024 * 1024));
+                            NodeId mediaNode = await IndustrialCompanionAccess.ResolveChildAsync(
+                                context, sensor.NodeId, VisionTypes.Namespaces.Vision, "Media", false, deadline.Token)
+                                .ConfigureAwait(false);
+                            var vision = new VisionClient(session, telemetry);
+                            Assert.That(await vision.Media(mediaNode).ReadLatestClipMetadataAsync(
+                                clipEndpoint, deadline.Token).ConfigureAwait(false), Is.Not.Null);
                             CompanionOperationResult inference = await RunFixtureTaskAsync(provider, context, pipeline,
                                 "run-inference", [new("timestamp", Variant.From(new DateTimeUtc(2026, 9, 15, 10)))],
                                 deadline.Token)
@@ -137,28 +143,30 @@ namespace UaLens.Tests.Samples
                                 out ArrayOf<VisionTypes.VisionCharacteristicDataType> characteristics,
                                 session.MessageContext), Is.True);
                             Assert.That(characteristics.Count, Is.GreaterThan(0));
-                            NodeId mediaNode = await IndustrialCompanionAccess.ResolveChildAsync(
-                                context, sensor.NodeId, VisionTypes.Namespaces.Vision, "Media", false, deadline.Token)
-                                .ConfigureAwait(false);
-                            VisionTypes.VisionImageReferenceDataType image =
-                                await new VisionClient(session, telemetry).Media(mediaNode).ReadLatestClipMetadataAsync(
-                                    clipEndpoint, deadline.Token).ConfigureAwait(false)
-                                ?? throw new AssertionException("The fixture clip has no published provenance.");
-                            string resultId = "ualens-inspection-" + Guid.NewGuid().ToString("N");
+                            string resultId = VisionWorkflowAccess.Text(Value(inference, "Result ID"));
+                            NodeId resultNode = await VisionWorkflowResults.FindAsync(
+                                context, pipeline.NodeId, resultId, deadline.Token).ConfigureAwait(false);
+                            VisionInspectionResultSnapshot published = await vision.Result(resultNode)
+                                .ReadInspectionAsync(deadline.Token).ConfigureAwait(false);
+                            VisionTypes.VisionImageReferenceDataType image = published.Frame ??
+                                throw new AssertionException("The retained inspection has no frame reference.");
                             await RunFixtureTaskAsync(provider, context, pipeline, "submit-image-reference",
                                 [
                                     new("purpose",
-                                        Variant.From((int)VisionTypes.VisionFeedbackPurposeEnum.Reconciliation)),
+                                        Variant.From((int)VisionTypes.VisionFeedbackPurposeEnum.GroundTruthLabel)),
                                     new("image", Variant.FromStructure(image)), new("resultId", Variant.From(resultId))
                                 ], deadline.Token).ConfigureAwait(false);
-                            await RunFixtureTaskAsync(provider, context, pipeline, "submit-inspection",
+                            CompanionOperationResult reconciliation = await RunFixtureTaskAsync(
+                                provider, context, pipeline, "submit-inspection",
                                 [
                                     new("resultId", Variant.From(resultId)),
                                     new("evaluation", Variant.From((int)VisionTypes.VisionResultEvaluationEnum.Ok)),
                                     new("characteristics", Variant.FromStructure(characteristics))
                                 ], deadline.Token).ConfigureAwait(false);
-                            NodeId resultNode = await VisionWorkflowResults.FindAsync(
-                                context, pipeline.NodeId, resultId, deadline.Token).ConfigureAwait(false);
+                            NodeId record = VisionWorkflowAccess.Node(Value(reconciliation, "Reconciliation"));
+                            ArrayOf<CompanionValue> fields = await VisionWorkflowAccess.PropertiesAsync(
+                                context, record, ["ResultId"], deadline.Token).ConfigureAwait(false);
+                            Assert.That(VisionWorkflowAccess.Text(fields[0].Value), Is.EqualTo(resultId));
                             CompanionOperationResult observed = await VisionWorkflowResults.ReadAsync(
                                 context, resultNode, resultId, sensor.NodeId, pipeline.NodeId, deadline.Token)
                                 .ConfigureAwait(false);

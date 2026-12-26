@@ -3,6 +3,7 @@
 
 using System;
 using System.IO;
+using System.Net;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
@@ -247,7 +248,7 @@ namespace Opc.Ua.WotCon.Bindings.Modbus
         public void Dispose()
         {
             m_stream?.Dispose();
-            m_client?.Dispose();
+            m_socket?.Dispose();
             m_writeLock.Dispose();
         }
 
@@ -338,7 +339,15 @@ namespace Opc.Ua.WotCon.Bindings.Modbus
                 byte[] responsePdu;
                 try
                 {
+#if NETFRAMEWORK
+                    // Closing the owned socket interrupts a Framework NetworkStream request already in flight.
+                    using CancellationTokenRegistration abort = m_socket is { } socket
+                        ? timeout.Token.Register(static state => ((Socket)state!).Dispose(), socket)
+                        : default;
+                    await stream.WriteAsync(frame, 0, frame.Length, timeout.Token).ConfigureAwait(false);
+#else
                     await stream.WriteAsync(frame.AsMemory(), timeout.Token).ConfigureAwait(false);
+#endif
                     await stream.FlushAsync(timeout.Token).ConfigureAwait(false);
 
                     byte[] header = await ReadExactAsync(stream, 7, timeout.Token).ConfigureAwait(false);
@@ -352,6 +361,10 @@ namespace Opc.Ua.WotCon.Bindings.Modbus
                         throw new ModbusException("The Modbus response length is invalid.");
                     }
                     responsePdu = await ReadExactAsync(stream, responseLength, timeout.Token).ConfigureAwait(false);
+#if NETFRAMEWORK
+                    abort.Dispose();
+                    timeout.Token.ThrowIfCancellationRequested();
+#endif
                 }
                 catch (Exception ex) when (
                     ex is OperationCanceledException or IOException or
@@ -362,6 +375,13 @@ namespace Opc.Ua.WotCon.Bindings.Modbus
                     // unknown, desynchronized state. Fault the connection so the
                     // next operation establishes a fresh socket before sending.
                     FaultConnection();
+#if NETFRAMEWORK
+                    if (m_streamConnector is null && timeout.IsCancellationRequested &&
+                        ex is IOException or SocketException or ObjectDisposedException)
+                    {
+                        throw new OperationCanceledException("The Modbus request was cancelled.", ex, timeout.Token);
+                    }
+#endif
                     throw;
                 }
 
@@ -397,9 +417,9 @@ namespace Opc.Ua.WotCon.Bindings.Modbus
         {
             m_faulted = true;
             m_stream?.Dispose();
-            m_client?.Dispose();
+            m_socket?.Dispose();
             m_stream = null;
-            m_client = null;
+            m_socket = null;
         }
 
         private async ValueTask ReconnectCoreAsync(CancellationToken cancellationToken)
@@ -408,11 +428,11 @@ namespace Opc.Ua.WotCon.Bindings.Modbus
             // always starts from a clean, deterministic state.
             if (m_stream is not null)
             {
-                await m_stream.DisposeAsync().ConfigureAwait(false);
+                await DisposeStreamAsync(m_stream).ConfigureAwait(false);
             }
-            m_client?.Dispose();
+            m_socket?.Dispose();
             m_stream = null;
-            m_client = null;
+            m_socket = null;
 
             if (m_streamConnector is not null)
             {
@@ -431,25 +451,39 @@ namespace Opc.Ua.WotCon.Bindings.Modbus
                 }
                 catch
                 {
-                    await stream.DisposeAsync().ConfigureAwait(false);
+                    await DisposeStreamAsync(stream).ConfigureAwait(false);
                     throw;
                 }
                 return;
             }
 
-            var client = new TcpClient { NoDelay = true };
+            var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
             try
             {
-                await client.ConnectAsync(m_host, m_port, cancellationToken).ConfigureAwait(false);
+                await socket.ConnectAsync(new DnsEndPoint(m_host, m_port), cancellationToken).ConfigureAwait(false);
+                m_stream = new NetworkStream(socket);
             }
             catch
             {
-                client.Dispose();
+                socket.Dispose();
                 throw;
             }
-            m_client = client;
-            m_stream = client.GetStream();
+            m_socket = socket;
             m_faulted = false;
+        }
+
+        private static ValueTask DisposeStreamAsync(Stream stream)
+        {
+#if NETFRAMEWORK
+            if (stream is IAsyncDisposable asyncDisposable)
+            {
+                return asyncDisposable.DisposeAsync();
+            }
+            stream.Dispose();
+            return default;
+#else
+            return stream.DisposeAsync();
+#endif
         }
 
         private static async ValueTask<byte[]> ReadExactAsync(
@@ -460,8 +494,13 @@ namespace Opc.Ua.WotCon.Bindings.Modbus
             while (offset < count)
             {
                 int read = await stream
+#if NETFRAMEWORK
+                    .ReadAsync(buffer, offset, count - offset, cancellationToken)
+#else
                     .ReadAsync(buffer.AsMemory(offset, count - offset), cancellationToken)
+#endif
                     .ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
                 if (read == 0)
                 {
                     throw new ModbusException("The Modbus connection was closed by the peer.");
@@ -499,7 +538,7 @@ namespace Opc.Ua.WotCon.Bindings.Modbus
         private readonly TimeSpan m_timeout;
         private readonly Func<string, int, CancellationToken, ValueTask<Stream>>? m_streamConnector;
         private readonly SemaphoreSlim m_writeLock = new(1, 1);
-        private TcpClient? m_client;
+        private Socket? m_socket;
         private Stream? m_stream;
         private int m_transaction;
         private bool m_faulted;

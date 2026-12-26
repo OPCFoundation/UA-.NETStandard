@@ -617,7 +617,7 @@ namespace Opc.Ua.WotCon.Tests.Binding
 
             Assert.That(result.IsSupported, Is.True);
             WotCompiledForm read = result.Entries.First(e => e.Operation == WoTBindingCapabilityEnum.ReadProperty);
-            Assert.That(read.Addressing.Target, Is.EqualTo("ns=2;i=5"));
+            Assert.That(read.Addressing.Target, Is.EqualTo("nsu=urn:test:model-2;i=5"));
             Assert.That(read.Endpoint.Scheme, Is.EqualTo("opc.tcp"));
             Assert.That(read.OperationInfo.Method, Is.EqualTo("Read"));
         }

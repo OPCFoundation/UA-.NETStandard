@@ -216,6 +216,12 @@ other modelled event types, or any custom
 `SimpleAttributeOperand`-based filter; see
 [Alarms and Conditions](AlarmsAndConditions.md).
 
+For an event item the SDK server creates, the `CreateMonitoredItems`
+result includes an `EventFilterResult` with one status per select clause,
+in request order, including when every clause is valid (OPC 10000-4
+§7.22.3). `ModifyMonitoredItems` still returns a filter result only when a
+select or where clause is rejected.
+
 ### Composing streams
 
 `StreamingSubscriptionExtensions` ships four LINQ-style helpers
@@ -1247,6 +1253,15 @@ participate in a triggering relationship; the engine will keep the
 group co-located for the lifetime of the wrapper.
 
 ## Classic → V2 surface mapping
+
+For classic monitored items, set `SamplingIntervalMilliseconds` to request
+fractional milliseconds (for example, `0.5`). Create, modify, and recreation
+send that value as an OPC UA `Duration`. `SamplingInterval` remains the
+whole-millisecond API; setting it replaces the previous request.
+`MonitoredItem.Status.SamplingInterval` reports the server's revised interval
+after a successful create or modify. Versioned SDK saves preserve the exact
+request and still load older whole-millisecond records. Raw positional
+`IEncodeable` snapshots retain their existing whole-millisecond field.
 
 This section is the working reference for porting classic
 (`Opc.Ua.Client.Subscription` / `Opc.Ua.Client.MonitoredItem`) code to

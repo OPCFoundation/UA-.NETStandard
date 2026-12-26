@@ -21,7 +21,7 @@ namespace Opc.Ua.XRegistry
         /// <exception cref="ArgumentNullException">The origin is null.</exception>
         /// <exception cref="ArgumentException">An identity is incomplete, non-portable or contradictory.</exception>
         public XRegistryFederationTarget(
-            RegistryOriginDataType originRegistry,
+            OriginDataType originRegistry,
             string serverUri,
             ExpandedNodeId resourceNodeId,
             string resourceXid)
@@ -100,7 +100,7 @@ namespace Opc.Ua.XRegistry
         /// <summary>
         /// Gets a copy of the pinned origin. Mutating this wire Structure cannot change the binding.
         /// </summary>
-        public RegistryOriginDataType OriginRegistry => new()
+        public OriginDataType OriginRegistry => new()
         {
             OriginUri = m_originUri,
             ServerUri = m_originServerUri,
@@ -145,7 +145,7 @@ namespace Opc.Ua.XRegistry
         /// The observed origin does not match the trusted binding.
         /// </exception>
         /// <param name="originRegistry">The origin registry.</param>
-        public void VerifyOrigin(RegistryOriginDataType originRegistry)
+        public void VerifyOrigin(OriginDataType originRegistry)
         {
             if (originRegistry is null ||
                 !string.Equals(m_originUri, originRegistry.OriginUri, StringComparison.Ordinal) ||

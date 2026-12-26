@@ -15,6 +15,23 @@ namespace Opc.Ua.WotCon.Tests
     [Parallelizable(ParallelScope.All)]
     public sealed class WotConModelPartitionTests
     {
+        /// <summary>
+        /// Verifies that staged Registry and asset declarations are never claimed by both owners.
+        /// </summary>
+        [TestCase(Objects.WoTRegistry, true)]
+        [TestCase(ObjectTypes.ThingDescriptionGroupsType, true)]
+        [TestCase(ObjectTypes.WoTAssetConnectionManagementType, false)]
+        [TestCase(ObjectTypes.WoTAsset2Type, false)]
+        [TestCase(Variables.WoTAssetConfiguration2Type_WoTConfigurationParameterName_Placeholder, false)]
+        public void PinnedDeclarationsHaveOnlyTheirModelOwner(uint id, bool registry)
+        {
+            const ushort modelNamespace = 2;
+            var nodeId = new NodeId(id, modelNamespace);
+
+            Assert.That(WotConModelPartition.IsRegistryNode(nodeId, modelNamespace), Is.EqualTo(registry));
+            Assert.That(WotConModelPartition.IsLegacyNode(nodeId, modelNamespace), Is.EqualTo(!registry));
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void PartitionRejectsMissingNamespaceWithoutMutatingNodes(bool registry)

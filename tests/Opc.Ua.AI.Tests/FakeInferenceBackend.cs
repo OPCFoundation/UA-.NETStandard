@@ -54,6 +54,11 @@ namespace Opc.Ua.AI.Tests
         public bool Reachable { get; set; } = true;
 
         /// <summary>
+        /// Overrides the reported answering model to simulate backend substitution.
+        /// </summary>
+        public string? ReportedModel { get; init; }
+
+        /// <summary>
         /// How a failing call fails. Defaults to an ordinary error; set to
         /// <see cref="InferenceFinish.Filtered"/> to exercise a safety refusal,
         /// which must not be retried anywhere else.
@@ -106,7 +111,7 @@ namespace Opc.Ua.AI.Tests
                 Ok = true,
                 Payload = payload,
                 ContentType = "application/json",
-                ModelUsed = request.Model,
+                ModelUsed = ReportedModel ?? request.Model,
                 UsageUnit = "tokens",
                 InputUnits = 1,
                 OutputUnits = 2,

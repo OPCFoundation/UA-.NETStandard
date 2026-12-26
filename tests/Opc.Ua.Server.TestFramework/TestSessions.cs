@@ -13,11 +13,31 @@ namespace Opc.Ua.Server.TestFramework
     /// The server runs only sessions that a <see cref="SessionManager"/> created; a mocked
     /// <see cref="ISession"/> gets no notification authorization. Tests of subscriptions, monitored
     /// items and other runtime paths use a session from here. The session is not registered with
-    /// any session manager. Change its grants with <see cref="Session.RefreshEffectiveIdentity"/>,
+    /// any session manager. Change its grants with <see cref="RefreshEffectiveIdentity"/>,
     /// as role re-evaluation does.
     /// </remarks>
     public static class TestSessions
     {
+        /// <summary>
+        /// Refreshes the effective identity of a real fixture session without reactivating its channel.
+        /// </summary>
+        /// <param name="session">The runtime session or its read-only view from a fixture server.</param>
+        /// <param name="effectiveIdentity">The effective identity to install for the test.</param>
+        public static void RefreshEffectiveIdentity(ISession session, IUserIdentity effectiveIdentity)
+        {
+            if (session == null)
+            {
+                throw new ArgumentNullException(nameof(session));
+            }
+            if (effectiveIdentity == null)
+            {
+                throw new ArgumentNullException(nameof(effectiveIdentity));
+            }
+            Session runtime = Session.Resolve(session) ??
+                throw new ArgumentException("Expected a runtime fixture session.", nameof(session));
+            runtime.RefreshEffectiveIdentity(effectiveIdentity);
+        }
+
         /// <summary>
         /// Creates an activated session.
         /// </summary>

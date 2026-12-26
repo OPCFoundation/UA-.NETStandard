@@ -390,8 +390,14 @@ namespace Opc.Ua.Wot
             string value, WotDocument document, JsonElement owner, string origin,
             bool vocabulary, out string identity)
         {
+            return TryExpandSemanticIdentity(value, document.GetContextBindings(owner), origin, vocabulary,
+                out identity);
+        }
+
+        private static bool TryExpandSemanticIdentity(
+            string value, WotDocument.ContextBindingScope? scope, string origin, bool vocabulary, out string identity)
+        {
             identity = string.Empty;
-            WotDocument.ContextBindingScope? scope = document.GetContextBindings(owner);
             var visited = new HashSet<(string, WotDocument.ContextBindingScope?)>();
             var prefixes = new HashSet<(string, WotDocument.ContextBindingScope?)>();
             string suffix = string.Empty;
@@ -485,6 +491,84 @@ namespace Opc.Ua.Wot
                 return HasScheme(identity);
             }
             return false;
+        }
+
+        /// <summary>
+        /// Admits compact annotation keys with a known non-reserved vendor namespace.
+        /// </summary>
+        internal static bool TryReadVendorAnnotation(
+            WotDocument document, JsonElement owner, string name, out string prefix, out string namespaceIri)
+        {
+            prefix = string.Empty;
+            namespaceIri = string.Empty;
+            int colon = name.IndexOf(':', StringComparison.Ordinal);
+            if (colon <= 0 || colon == name.Length - 1 ||
+                name.AsSpan(colon + 1).StartsWith("//".AsSpan(), StringComparison.Ordinal))
+            {
+                return false;
+            }
+            prefix = name[..colon];
+            WotDocument.ContextBindingScope? scope = document.GetContextBindings(owner);
+            string origin = document.Id ?? string.Empty;
+            if (!TryExpandVendorPrefix(scope, prefix, origin, out namespaceIri, out _) ||
+                !TryExpandSemanticIdentity(name, scope, origin, true, out string expanded) ||
+                expanded != namespaceIri + name[(colon + 1)..] ||
+                !WotProjection.IsAbsoluteIri(expanded))
+            {
+                return false;
+            }
+
+            int delimiter = expanded.IndexOf('#', StringComparison.Ordinal);
+            if (delimiter < 0)
+            {
+                int query = expanded.IndexOf('?', StringComparison.Ordinal);
+                delimiter = expanded.AsSpan(0, query < 0 ? expanded.Length : query).LastIndexOf('/');
+            }
+            return expanded[..(delimiter + 1)] is not (
+                "https://www.w3.org/2019/wot/td#" or "https://www.w3.org/2019/wot/tm#" or
+                "https://www.w3.org/2019/wot/json-schema#" or "https://www.w3.org/2019/wot/security#" or
+                "https://www.w3.org/2019/wot/hypermedia#" or
+                WotVocabulary.OpcUaNamespace or WotVocabulary.VocabularyNamespace);
+        }
+
+        private static bool TryExpandVendorPrefix(
+            WotDocument.ContextBindingScope? scope, string prefix, string origin,
+            out string namespaceIri, out bool definedOrUnknown)
+        {
+            bool known = WotDocument.TryGetKnownContextPrefix(scope, prefix, out string binding,
+                out bool uncertain, out WotDocument.ContextBindingScope? definitionScope);
+            definedOrUnknown = known || uncertain ||
+                WotDocument.TryGetKnownContextTerm(scope, prefix, out _, out _, out _);
+            namespaceIri = string.Empty;
+            return known && TryExpandSemanticIdentity(binding, definitionScope, origin, true, out namespaceIri) &&
+                WotProjection.IsAbsoluteIri(namespaceIri);
+        }
+
+        private static bool CarryVendorAnnotation(
+            JsonObject target, ResolvedSource source, JsonElement definition, JsonProperty member,
+            string prefix, string namespaceIri, string pointer, List<WotDiagnostic> diagnostics)
+        {
+            WotDocument.ContextBindingScope? scope = source.Document.GetContextBindings(definition);
+            bool hasPrefix = TryExpandVendorPrefix(scope, prefix, source.DocumentHref, out string sourceNamespace,
+                out bool definedOrUnknown);
+            bool hasTerm = WotDocument.TryGetKnownContextTerm(scope, member.Name, out _, out bool uncertain, out _);
+            if ((definedOrUnknown && (!hasPrefix || sourceNamespace != namespaceIri)) || uncertain ||
+                (hasTerm && (!TryExpandSemanticIdentity(member.Name, scope, source.DocumentHref, true,
+                    out string expanded) || expanded != namespaceIri + member.Name[(prefix.Length + 1)..])))
+            {
+                AddError(diagnostics, WotDiagnosticCode.ProjectionContextConflict,
+                    "A vendor annotation would change meaning in the selected affordance's context.", pointer);
+                return false;
+            }
+            if (!hasPrefix)
+            {
+                ((JsonArray)target["@context"]!).Add(new JsonObject
+                {
+                    [prefix] = new JsonObject { ["@id"] = namespaceIri, ["@prefix"] = true }
+                });
+            }
+            target[member.Name] = CloneLiteral(member.Value);
+            return true;
         }
 
         private static bool TryReadKnownContextTerm(

@@ -483,9 +483,9 @@ namespace Opc.Ua.WotCon.Server.Registry
         public string ResourceId { get; }
 
         /// <summary>
-        /// Gets the xRegistry xid (<c>/groups/{group}/resources/{resource}</c>).
+        /// Gets the Resource's collection-qualified xRegistry Xid.
         /// </summary>
-        public string Xid => $"/groups/{GroupId}/resources/{ResourceId}";
+        public string Xid => WotRegistryXids.Resource(GroupId, ResourceId, Kind);
 
         /// <summary>
         /// Gets whether the document is a Thing Description or Thing Model.
@@ -937,9 +937,9 @@ namespace Opc.Ua.WotCon.Server.Registry
         public string GroupId { get; }
 
         /// <summary>
-        /// Gets the xRegistry xid (<c>/groups/{group}</c>).
+        /// Gets the Group's collection-qualified xRegistry Xid.
         /// </summary>
-        public string Xid => $"/groups/{GroupId}";
+        public string Xid => WotRegistryXids.Group(GroupId, Kind);
 
         /// <summary>
         /// Gets the document kind shared by all resources in this group.

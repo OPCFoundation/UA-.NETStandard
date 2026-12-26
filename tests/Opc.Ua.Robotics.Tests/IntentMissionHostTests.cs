@@ -447,12 +447,12 @@ namespace Opc.Ua.Robotics.Tests
         [Test]
         public async Task RetryUsesStableStepIdentityAndMapsItsLatestOperation()
         {
-            m_host = NewHost(Options());
+            m_host = NewHost(Options(retrySupported: true));
             var executed = new List<string>();
             int call = 0;
             m_executor.OnExecute = execution => executed.Add(execution.IntentId);
             m_executor.OutcomeFunc = _ => Interlocked.Increment(ref call) == 1
-                ? IntentOutcome.Fail(IntentFailureEnum.Other, "retry once")
+                ? IntentOutcome.Retriable(IntentFailureEnum.Other, "retry once")
                 : IntentOutcome.Success;
 
             MissionAdmission admission = m_host.SubmitMission(m_context, null, new MissionDataType
@@ -489,24 +489,14 @@ namespace Opc.Ua.Robotics.Tests
             });
         }
 
-        [TestCaseSource(nameof(RevisitedErrorPolicies))]
-        public async Task RevisitedFallbackOrCompensationStepUsesNextStableAttemptIdentity(
-            ErrorPolicyEnum policy,
-            ExecutionStateEnum expectedState)
+        [TestCase(ErrorPolicyEnum.Fallback)]
+        [TestCase(ErrorPolicyEnum.Compensate)]
+        public void RecoveryTargetsCannotDeclareTheirOwnRecovery(ErrorPolicyEnum policy)
         {
             m_host = NewHost(Options());
-            var executed = new List<string>();
-            m_executor.OnExecute = execution => executed.Add(execution.IntentId);
-            m_executor.OutcomeFunc = execution => execution.IntentId switch
-            {
-                "root" => IntentOutcome.Fail(IntentFailureEnum.Other, "root fault"),
-                "recovery" => IntentOutcome.Fail(IntentFailureEnum.Other, "revisit recovery"),
-                _ => IntentOutcome.Success
-            };
-
             MissionAdmission admission = m_host.SubmitMission(m_context, null, new MissionDataType
             {
-                MissionId = "revisit",
+                MissionId = "nested-recovery",
                 Steps =
                 [
                     new MissionStepDataType
@@ -524,35 +514,24 @@ namespace Opc.Ua.Robotics.Tests
                         SequenceId = 2,
                         Released = true,
                         ErrorPolicy = policy,
-                        FallbackStepId = "recovery",
+                        FallbackStepId = "nested",
                         Intent = MoveWithId("recovery")
+                    },
+                    new MissionStepDataType
+                    {
+                        StepId = "nested",
+                        SequenceId = 3,
+                        Released = true,
+                        Intent = MoveWithId("nested")
                     }
                 ]
             });
 
-            Assert.That(admission.Accepted, Is.True);
-            await WaitForCompletion(admission.Operation).ConfigureAwait(false);
-
-            MissionObjectState? node = FindMissionNode(admission.Operation);
-            MissionDataType mission = node!.Mission?.Value is MissionDataType missionData
-                ? missionData
-                : new MissionDataType();
-            MissionStepDataType recovery = mission.Steps[1];
-            ExecutionStateEnum missionState = node.ExecutionState?.Value is ExecutionStateEnum stateValue
-                ? stateValue
-                : ExecutionStateEnum.Accepted;
-
             Assert.Multiple(() =>
             {
-                Assert.That(executed, Is.EqualTo(["root", "recovery", "recovery#attempt-2"]));
-                Assert.That(recovery.Intent!.IntentId, Is.EqualTo("recovery#attempt-2"));
-                Assert.That(recovery.Operation.IsNull, Is.False);
-                Assert.That(recovery.Status, Is.EqualTo(expectedState));
-                Assert.That(
-                    missionState,
-                    Is.EqualTo(policy == ErrorPolicyEnum.Compensate
-                        ? ExecutionStateEnum.Failed
-                        : ExecutionStateEnum.Succeeded));
+                Assert.That(admission.Accepted, Is.False);
+                Assert.That(admission.Failure, Is.EqualTo(IntentFailureEnum.ParameterInvalid));
+                Assert.That(admission.Operation.IsNull, Is.True);
             });
         }
 
@@ -578,6 +557,82 @@ namespace Opc.Ua.Robotics.Tests
             {
                 Assert.That(failure, Is.EqualTo(IntentFailureEnum.SafetyLimitExceeded));
                 Assert.That(message, Does.Contain("joint limit breached"));
+            });
+        }
+
+        [TestCase(ExecutionStateEnum.Succeeded, CompensationOutcomeEnum.Succeeded, IntentFailureEnum.None)]
+        [TestCase(ExecutionStateEnum.Failed, CompensationOutcomeEnum.Failed, IntentFailureEnum.Timeout)]
+        [TestCase(ExecutionStateEnum.Cancelled, CompensationOutcomeEnum.Cancelled, IntentFailureEnum.None)]
+        public async Task MissionResultKeepsTheOriginalFailureAndReportsCompensationSeparately(
+            ExecutionStateEnum compensationState,
+            CompensationOutcomeEnum expectedOutcome,
+            IntentFailureEnum secondaryFailure)
+        {
+            m_host = NewHost(Options());
+            m_executor.OutcomeFunc = execution => execution.IntentId == "primary"
+                ? IntentOutcome.Fail(IntentFailureEnum.SafetyLimitExceeded, "primary fault")
+                : new IntentOutcome { State = compensationState, Failure = secondaryFailure };
+            MissionAdmission admission = m_host.SubmitMission(m_context, null, new MissionDataType
+            {
+                MissionId = "compensation-result",
+                Steps =
+                [
+                    new MissionStepDataType
+                    {
+                        StepId = "primary",
+                        SequenceId = 1,
+                        Released = true,
+                        ErrorPolicy = ErrorPolicyEnum.Compensate,
+                        FallbackStepId = "compensation",
+                        Intent = MoveWithId("primary")
+                    },
+                    new MissionStepDataType
+                    {
+                        StepId = "compensation",
+                        SequenceId = 2,
+                        Released = true,
+                        Intent = MoveWithId("compensation")
+                    }
+                ]
+            });
+
+            Assert.That(admission.Accepted, Is.True, admission.Message);
+            await WaitForCompletion(admission.Operation).ConfigureAwait(false);
+            MissionObjectState node = FindMissionNode(admission.Operation)!;
+            Assert.Multiple(() =>
+            {
+                Assert.That(node.ExecutionState!.Value, Is.EqualTo(ExecutionStateEnum.Failed));
+                Assert.That(ReadFailureEnum(node), Is.EqualTo(IntentFailureEnum.SafetyLimitExceeded));
+                Assert.That(ReadFailureMessage(node), Is.EqualTo("primary fault"));
+                Assert.That(node.Result?.Value, Is.Not.Null);
+            });
+
+            MissionResultDataType result = node.Result!.Value!;
+            MissionDataType mission = node.Mission!.Value!;
+            var part10 = node.FinalResultData?.FindChild(m_context, node.Result.BrowseName)
+                as BaseDataVariableState;
+            Assert.That(part10, Is.Not.Null);
+            Assert.That(part10!.WrappedValue.TryGetStructure<MissionResultDataType>(
+                out MissionResultDataType? part10Result), Is.True);
+            Assert.Multiple(() =>
+            {
+                Assert.That(part10Result!.IsEqual(result), Is.True);
+                Assert.That(node.FinalResultData!.FindChild(
+                    m_context, new QualifiedName("Failure", node.BrowseName.NamespaceIndex)), Is.Null);
+                Assert.That(node.FinalResultData.FindChild(
+                    m_context, new QualifiedName("Message", node.BrowseName.NamespaceIndex)), Is.Null);
+                Assert.That(result.MissionId, Is.EqualTo(admission.MissionId));
+                Assert.That(result.State, Is.EqualTo(ExecutionStateEnum.Failed));
+                Assert.That(result.Failure, Is.EqualTo(IntentFailureEnum.SafetyLimitExceeded));
+                Assert.That(result.FailedStepId, Is.EqualTo("primary"));
+                Assert.That(result.FailedOperation, Is.EqualTo(mission.Steps[0].Operation));
+                Assert.That(result.CompletedSteps, Is.EqualTo(2u));
+                Assert.That(result.StartTime, Is.GreaterThan(DateTimeUtc.MinValue));
+                Assert.That(result.EndTime, Is.GreaterThanOrEqualTo(result.StartTime));
+                Assert.That(result.CompensationStepId, Is.EqualTo("compensation"));
+                Assert.That(result.CompensationOperation, Is.EqualTo(mission.Steps[1].Operation));
+                Assert.That(result.CompensationOutcome, Is.EqualTo(expectedOutcome));
+                Assert.That(result.CompensationFailure, Is.EqualTo(secondaryFailure));
             });
         }
 
@@ -623,14 +678,21 @@ namespace Opc.Ua.Robotics.Tests
             Assert.Multiple(() => Assert.That(state, Is.EqualTo(ExecutionStateEnum.Succeeded)));
         }
 
-        [Test]
-        public async Task CancelledMissionReportsCorrectState()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task CancelledMissionReportsCorrectState(bool waitForExecution)
         {
             m_executor.Gate = new SemaphoreSlim(0);
+            var executionStarted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            m_executor.OnExecute = _ => executionStarted.TrySetResult(true);
             m_host = NewHost(Options());
 
             MissionAdmission admission = m_host.SubmitMission(m_context, null, SimpleMission("cancel-m"));
             Assert.That(admission.Accepted, Is.True);
+            if (waitForExecution)
+            {
+                await executionStarted.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            }
 
             bool cancelled = m_host.CancelMission(m_context, null, "cancel-m", StopModeEnum.QuickStop);
             Assert.That(cancelled, Is.True);
@@ -1081,6 +1143,49 @@ namespace Opc.Ua.Robotics.Tests
                 });
             Assert.That(admission.Accepted, Is.True);
 
+            MissionObjectState node = FindMissionNode(admission.Operation)!;
+            m_executor.Gate.Release();
+            for (int attempt = 0;
+                attempt < 200 && node.ExecutionState!.Value == ExecutionStateEnum.Executing;
+                attempt++)
+            {
+                await Task.Delay(10).ConfigureAwait(false);
+            }
+            Assert.That(node.ExecutionState!.Value, Is.EqualTo(ExecutionStateEnum.WaitingForRelease));
+            Assert.That(node.CurrentStepId!.Value, Is.Empty);
+            MissionDataType waiting = node.Mission?.Value ??
+                throw new AssertionException("The waiting mission must publish its steps.");
+            Assert.That(waiting.Steps[1].Operation.IsNull, Is.True,
+                "The horizon must not create an operation before the step is released.");
+
+            MissionUpdateOutcome refused = m_host.UpdateMission(
+                m_context,
+                null,
+                "updated-horizon",
+                2,
+                [
+                    new MissionStepDataType
+                    {
+                        StepId = "base",
+                        SequenceId = 1,
+                        Released = true,
+                        Intent = Move()
+                    },
+                    new MissionStepDataType
+                    {
+                        StepId = "horizon",
+                        SequenceId = 2,
+                        Released = true,
+                        Intent = new LinearMoveIntentDataType()
+                    }
+                ]);
+            Assert.Multiple(() =>
+            {
+                Assert.That(refused.Result, Is.EqualTo(MissionUpdateResultEnum.Rejected));
+                Assert.That(node.MissionUpdateId!.Value, Is.EqualTo(1));
+                Assert.That(node.ExecutionState!.Value, Is.EqualTo(ExecutionStateEnum.WaitingForRelease));
+            });
+
             MissionUpdateOutcome update = m_host.UpdateMission(
                 m_context,
                 null,
@@ -1102,13 +1207,15 @@ namespace Opc.Ua.Robotics.Tests
                         Intent = Move()
                     }
                 ]);
-            Assert.That(update.Result, Is.EqualTo(MissionUpdateResultEnum.Accepted));
+            Assert.That(
+                update.Result,
+                Is.EqualTo(MissionUpdateResultEnum.Accepted),
+                update.Message);
 
-            m_executor.Gate.Release(2);
+            m_executor.Gate.Release();
             await WaitForCompletion(admission.Operation).ConfigureAwait(false);
 
-            MissionObjectState? node = FindMissionNode(admission.Operation);
-            MissionDataType published = node?.Mission?.Value is MissionDataType value
+            MissionDataType published = node.Mission?.Value is MissionDataType value
                 ? value
                 : new MissionDataType();
             Assert.Multiple(() =>
@@ -1124,7 +1231,7 @@ namespace Opc.Ua.Robotics.Tests
             });
         }
 
-        private IntentControllerHostOptions Options()
+        private IntentControllerHostOptions Options(bool retrySupported = false)
         {
             var options = new IntentControllerHostOptions
             {
@@ -1132,7 +1239,8 @@ namespace Opc.Ua.Robotics.Tests
                 MissionsSupported = true,
                 RetainedTerminalMissions = 32
             };
-            options.Accept(global::Opc.Ua.RobotIntent.DataTypeIds.LinearMoveIntentDataType);
+            options.Accept(global::Opc.Ua.RobotIntent.DataTypeIds.LinearMoveIntentDataType,
+                retrySupported: retrySupported);
             return options;
         }
 
@@ -1231,46 +1339,14 @@ namespace Opc.Ua.Robotics.Tests
             Assert.Fail("Intent did not reach terminal state within 2 seconds");
         }
 
-        private IntentFailureEnum ReadFailureEnum(MissionObjectState node)
+        private static IntentFailureEnum ReadFailureEnum(MissionObjectState node)
         {
-            BaseObjectState? finalResult = node.FinalResultData;
-            if (finalResult == null)
-            {
-                return IntentFailureEnum.None;
-            }
-            if (finalResult.FindChild(
-                m_context,
-                new QualifiedName("Failure", node.BrowseName.NamespaceIndex))
-                is BaseDataVariableState failureVar)
-            {
-                Variant v = failureVar.WrappedValue;
-                if (v.TryGetValue(out int intVal))
-                {
-                    return EnumHelper.Int32ToEnum<IntentFailureEnum>(intVal);
-                }
-            }
-            return IntentFailureEnum.None;
+            return node.Result!.Value!.Failure;
         }
 
-        private string ReadFailureMessage(MissionObjectState node)
+        private static string ReadFailureMessage(MissionObjectState node)
         {
-            BaseObjectState? finalResult = node.FinalResultData;
-            if (finalResult == null)
-            {
-                return string.Empty;
-            }
-            if (finalResult.FindChild(
-                m_context,
-                new QualifiedName("Message", node.BrowseName.NamespaceIndex))
-                is BaseDataVariableState messageVar)
-            {
-                Variant v = messageVar.WrappedValue;
-                if (v.TryGetValue(out LocalizedText text))
-                {
-                    return text.Text ?? string.Empty;
-                }
-            }
-            return string.Empty;
+            return node.Result!.Value!.Message.Text ?? string.Empty;
         }
 
         private async Task WaitForCompletion(NodeId operationNodeId)
@@ -1291,16 +1367,6 @@ namespace Opc.Ua.Robotics.Tests
                 await Task.Delay(10).ConfigureAwait(false);
             }
             Assert.Fail("Mission did not reach terminal state within 2 seconds");
-        }
-
-        private static IEnumerable<TestCaseData> RevisitedErrorPolicies()
-        {
-            yield return new TestCaseData(
-                ErrorPolicyEnum.Fallback,
-                ExecutionStateEnum.Succeeded);
-            yield return new TestCaseData(
-                ErrorPolicyEnum.Compensate,
-                ExecutionStateEnum.Succeeded);
         }
 
         private ServiceMessageContext m_messageContext = null!;

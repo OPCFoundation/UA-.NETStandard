@@ -9,9 +9,7 @@ using Opc.Ua.OpenUsd.Scene;
 namespace Opc.Ua.OpenUsd.Server.Scene
 {
     /// <summary>
-    /// Options controlling how much of a scene is materialized. Each switch corresponds to a
-    /// conformance unit of draft OPC UA — OpenUSD Scene Materialization §12, so a Server
-    /// materializes only what it needs; Scene Structure is the always-on baseline.
+    /// Conformance switches and resource limits for stage materialization.
     /// </summary>
     public sealed class UsdMaterializationOptions
     {
@@ -45,6 +43,37 @@ namespace Opc.Ua.OpenUsd.Server.Scene
         /// that retains a value timeline exposes it through HistoricalAccess (§9 Mode A).
         /// </summary>
         public bool HistorizeLiveAttributes { get; set; } = true;
+
+        /// <summary>
+        /// Maximum depth of the materialized prim hierarchy, inclusive. Root prims are at depth 1.
+        /// A represented variant branch adds one level beneath its owning prim; generated UA
+        /// folders and variant-set objects do not count. Defaults to 64 and accepts 0 (empty
+        /// hierarchy) through 256 to bound recursive materialization.
+        /// </summary>
+        public int MaxHierarchyDepth { get; set; } = 64;
+
+        /// <summary>
+        /// Maximum total authored time samples retained for one stage, inclusive, across all
+        /// attributes of its materialized prims and represented variant branches. Defaults to
+        /// 100,000. A limit of 0 permits only attributes without time samples.
+        /// </summary>
+        public int MaxRetainedTimeSamples { get; set; } = 100_000;
+
+        /// <summary>
+        /// Maximum total authored array slots for one stage, inclusive. Counts attribute
+        /// defaults, retained time samples and represented prim metadata. A fixed group
+        /// inside an array contributes its components, not an extra slot for the group.
+        /// Standalone fixed groups and generated UA arrays do not count.
+        /// Defaults to 1,000,000; zero permits only empty arrays.
+        /// </summary>
+        public int MaxArrayElements { get; set; } = 1_000_000;
+
+        /// <summary>
+        /// Maximum nesting of containers within any represented value, inclusive. The
+        /// outermost array, tuple, matrix or dictionary has depth 1. Scalar leaves do not
+        /// add a level. Defaults to 64 and accepts 1 through 256.
+        /// </summary>
+        public int MaxValueNestingDepth { get; set; } = 64;
 
         /// <summary>
         /// The wall-clock UTC instant that USD time code <c>0</c> maps to, used to relate stage
@@ -219,7 +248,8 @@ namespace Opc.Ua.OpenUsd.Server.Scene
             Dictionary<string, UsdAttributeState> attributesByPath,
             Dictionary<string, UsdHistoricalAccess> historicalAccessByPath,
             IReadOnlyDictionary<UsdAttributeState, IReadOnlyList<UsdTimeSample>> samplesByNode,
-            IReadOnlyDictionary<UsdAttributeState, IReadOnlyList<string>> connectionsByNode)
+            IReadOnlyDictionary<UsdAttributeState, IReadOnlyList<string>> connectionsByNode,
+            UsdStageUpAxis upAxis, UsdStageLinearUnits metersPerUnit)
         {
             Stage = stage;
             PrimsByPath = primsByPath;
@@ -227,6 +257,8 @@ namespace Opc.Ua.OpenUsd.Server.Scene
             HistoricalAccessByPath = historicalAccessByPath;
             SamplesByNode = samplesByNode;
             ConnectionsByNode = connectionsByNode;
+            UpAxis = upAxis;
+            MetersPerUnit = metersPerUnit;
         }
 
         /// <summary>
@@ -281,6 +313,16 @@ namespace Opc.Ua.OpenUsd.Server.Scene
         /// reference for the same placeholder-NodeId reason as <see cref="SamplesByNode"/>.
         /// </summary>
         internal IReadOnlyDictionary<UsdAttributeState, IReadOnlyList<string>> ConnectionsByNode { get; }
+
+        /// <summary>
+        /// Source up-axis authorship, retained independently of the resolved UA Property.
+        /// </summary>
+        internal UsdStageUpAxis UpAxis { get; }
+
+        /// <summary>
+        /// Source linear-unit authorship, retained independently of the resolved UA Property.
+        /// </summary>
+        internal UsdStageLinearUnits MetersPerUnit { get; }
     }
 
     /// <summary>
@@ -298,8 +340,14 @@ namespace Opc.Ua.OpenUsd.Server.Scene
         /// discovery folder.</param>
         /// <param name="stage">The composed scene to materialize.</param>
         /// <param name="ns">The OpenUSD Scene companion namespace index.</param>
-        /// <param name="options">Which conformance units to materialize; defaults to all.</param>
+        /// <param name="options">The conformance switches and resource limits to apply.</param>
         /// <returns>The materialized stage and its prim/attribute indexes.</returns>
+        /// <remarks>Do not modify the source stage or options during materialization.</remarks>
+        /// <exception cref="ArgumentOutOfRangeException">A configured limit is out of range.</exception>
+        /// <exception cref="ServiceResultException">
+        /// <see cref="StatusCodes.BadEncodingLimitsExceeded"/> if the scene exceeds a resource
+        /// limit. No nodes are attached in this case.
+        /// </exception>
         public static UsdMaterializationResult MaterializeUsdStage(
             this ISystemContext context,
             NodeState parent,
@@ -320,6 +368,7 @@ namespace Opc.Ua.OpenUsd.Server.Scene
                 throw new ArgumentNullException(nameof(stage));
             }
             options ??= new UsdMaterializationOptions();
+            ValidateResourceLimits(stage, options);
 
             UsdStageState stageNode = context.CreateInstanceOfUsdStageType(
                 parent, new QualifiedName(stage.StageName, ns));
@@ -329,7 +378,9 @@ namespace Opc.Ua.OpenUsd.Server.Scene
             parent.AddChild(stageNode);
             stageNode.NodeId = context.RequireNodeIdFactory().New(context, stageNode);
 
-            ApplyStageMetadata(context, stageNode, stage);
+            UsdStageUpAxis upAxis = stage.UpAxis;
+            UsdStageLinearUnits metersPerUnit = stage.MetersPerUnit;
+            ApplyStageMetadata(context, stageNode, stage, upAxis, metersPerUnit);
 
             var prims = new Dictionary<string, UsdPrimState>(StringComparer.Ordinal);
             var attributes = new Dictionary<string, UsdAttributeState>(StringComparer.Ordinal);
@@ -372,21 +423,25 @@ namespace Opc.Ua.OpenUsd.Server.Scene
 
             return new UsdMaterializationResult(
                 stageNode, prims, attributes, historicalAccessByPath,
-                recorder.SamplesByNode, recorder.ConnectionsByNode);
+                recorder.SamplesByNode, recorder.ConnectionsByNode, upAxis, metersPerUnit);
         }
 
         private static void ApplyStageMetadata(
-            ISystemContext context, UsdStageState stageNode, UsdStage stage)
+            ISystemContext context, UsdStageState stageNode, UsdStage stage, UsdStageUpAxis upAxis,
+            UsdStageLinearUnits metersPerUnit)
         {
             if (!string.IsNullOrEmpty(stage.DefaultPrim))
             {
                 stageNode.CreateOrReplaceDefaultPrim(context, null!).Value = stage.DefaultPrim;
             }
-            if (!string.IsNullOrEmpty(stage.UpAxis))
+            if (upAxis.ResolvedToken is string resolvedAxis)
             {
-                stageNode.CreateOrReplaceUpAxis(context, null!).Value = stage.UpAxis;
+                stageNode.CreateOrReplaceUpAxis(context, null!).Value = resolvedAxis;
             }
-            stageNode.CreateOrReplaceMetersPerUnit(context, null!).Value = stage.MetersPerUnit;
+            if (metersPerUnit.ResolvedValue is double resolvedScale)
+            {
+                stageNode.CreateOrReplaceMetersPerUnit(context, null!).Value = resolvedScale;
+            }
             if (stage.KilogramsPerUnit.HasValue)
             {
                 stageNode.CreateOrReplaceKilogramsPerUnit(context, null!).Value =

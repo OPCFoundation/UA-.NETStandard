@@ -232,7 +232,7 @@ namespace UaLens.Plugins.Companions.Providers
                 [sPurpose, sDetections, sImage with { Required = false }, sInline,
                     new("sceneIsEmpty", "Observed empty scene", BuiltInType.Boolean,
                         "True only when zero detections is a deliberate observation.")]),
-            Task("submit-inspection", "Submit a reviewed inspection", "SubmitInspectionResult", "Feedback",
+            Task("submit-inspection", "Record an inspection reconciliation", "SubmitInspectionResult", "Feedback",
                 [sResult with { Required = true },
                     Enumeration("evaluation", "Evaluation",
                         Opc.Ua.Vision.Perception.DataTypeIds.VisionResultEvaluationEnum),

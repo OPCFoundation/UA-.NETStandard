@@ -68,7 +68,7 @@ namespace Opc.Ua.WotCon.Tests
                 Assert.That(children[0], Is.TypeOf<WoTBindingState>());
                 var binding = (WoTBindingState)children[0];
                 Assert.That(binding.BindingUri!.Value, Is.EqualTo(MemoryWotBinder.BindingUri));
-                Assert.That(binding.Title!.Value, Is.EqualTo("Sample In-Memory Binding"));
+                Assert.That(binding.Title!.Value, Is.EqualTo(new LocalizedText("Sample In-Memory Binding")));
                 Assert.That(binding.ProfileVersion!.Value, Is.EqualTo("1.0"));
                 Assert.That(binding.DraftMaturity!.Value, Is.Not.Null.And.Not.Empty);
                 Assert.That(binding.Enabled!.Value, Is.False);
@@ -185,7 +185,7 @@ namespace Opc.Ua.WotCon.Tests
             var second = new WoTBindingCapabilityDataType
             {
                 BindingUri = first.BindingUri,
-                Title = "Second version",
+                Title = new LocalizedText("Second version"),
                 ProfileVersion = "2.0",
                 DraftMaturity = first.DraftMaturity,
                 Capabilities = first.Capabilities,
@@ -262,7 +262,7 @@ namespace Opc.Ua.WotCon.Tests
             var capability = new WoTBindingCapabilityDataType
             {
                 BindingUri = original.BindingUri,
-                Title = absentMember == "Title" ? null : original.Title,
+                Title = absentMember == "Title" ? LocalizedText.Null : original.Title,
                 ProfileVersion = absentMember == "ProfileVersion" ? null : original.ProfileVersion,
                 DraftMaturity = absentMember == "DraftMaturity" ? null : original.DraftMaturity,
                 Capabilities = original.Capabilities,
@@ -353,7 +353,7 @@ namespace Opc.Ua.WotCon.Tests
             {
                 BindingUri = first.BindingUri,
                 ProfileVersion = first.ProfileVersion,
-                Title = "Conflicting title",
+                Title = new LocalizedText("Conflicting title"),
                 DraftMaturity = first.DraftMaturity,
                 Capabilities = first.Capabilities,
                 ContentTypes = first.ContentTypes
@@ -440,7 +440,7 @@ namespace Opc.Ua.WotCon.Tests
                 var callerValue = new WoTBindingCapabilityDataType
                 {
                     BindingUri = "urn:test:caller-only",
-                    Title = "Caller mutation",
+                    Title = new LocalizedText("Caller mutation"),
                     ProfileVersion = "caller",
                     Capabilities = [],
                     ContentTypes = []
@@ -457,7 +457,7 @@ namespace Opc.Ua.WotCon.Tests
                     .ConfigureAwait(false);
                 Assert.That(current.Count, Is.EqualTo(1));
                 Assert.That(current[0].BindingUri, Is.EqualTo(MemoryWotBinder.BindingUri));
-                Assert.That(current[0].Title, Is.EqualTo("Sample In-Memory Binding"));
+                Assert.That(current[0].Title, Is.EqualTo(new LocalizedText("Sample In-Memory Binding")));
                 Assert.That(current[0].ProfileVersion, Is.EqualTo("1.0"));
                 Assert.That(current[0].Capabilities.Count, Is.GreaterThan(0));
                 Assert.That(current[0].ContentTypes.ToArray(), Is.EqualTo(s_memoryContentTypes));
@@ -554,8 +554,8 @@ namespace Opc.Ua.WotCon.Tests
                     }
                     Assert.That(response.Results[0].WrappedValue.TryGetValue(out string uri), Is.True);
                     Assert.That(uri, Is.EqualTo(MemoryWotBinder.BindingUri));
-                    Assert.That(response.Results[1].WrappedValue.TryGetValue(out string title), Is.True);
-                    Assert.That(title, Is.EqualTo("Sample In-Memory Binding"));
+                    Assert.That(response.Results[1].WrappedValue.TryGetValue(out LocalizedText title), Is.True);
+                    Assert.That(title, Is.EqualTo(new LocalizedText("Sample In-Memory Binding")));
                     Assert.That(response.Results[2].WrappedValue.TryGetValue(out string version), Is.True);
                     Assert.That(version, Is.EqualTo("1.0"));
                     Assert.That(response.Results[4].WrappedValue.TryGetValue(out bool enabled), Is.True);
@@ -615,7 +615,7 @@ namespace Opc.Ua.WotCon.Tests
                     (string Name, NodeId DataType, int Rank)[] expected =
                     [
                         ("BindingUri", Ua.DataTypeIds.String, ValueRanks.Scalar),
-                        ("Title", Ua.DataTypeIds.String, ValueRanks.Scalar),
+                        ("Title", Ua.DataTypeIds.LocalizedText, ValueRanks.Scalar),
                         ("ProfileVersion", Ua.DataTypeIds.String, ValueRanks.Scalar),
                         ("DraftMaturity", Ua.DataTypeIds.String, ValueRanks.Scalar),
                         ("Enabled", Ua.DataTypeIds.Boolean, ValueRanks.Scalar),
@@ -837,8 +837,8 @@ namespace Opc.Ua.WotCon.Tests
                 Assert.That(publication.Registrations[0].TryGetRegistration(out NodeManagerRegistration? registration),
                     Is.True);
                 var manager = (WotRegistryNodeManager)registration!.NodeManager;
-                ushort ns = (ushort)manager.Server.NamespaceUris.GetIndex(Namespaces.WotCon);
-                NodeState? root = manager.Find(new NodeId(64100u, ns));
+                NodeState? root = manager.Find(
+                    ExpandedNodeId.ToNodeId(ObjectIds.WoTRegistry, manager.Server.NamespaceUris));
                 Assert.That(root, Is.Not.Null);
                 await inspect(manager, root!,
                     new Uri($"{Utils.UriSchemeOpcTcp}://localhost:{fixture.Port}"), directory).ConfigureAwait(false);

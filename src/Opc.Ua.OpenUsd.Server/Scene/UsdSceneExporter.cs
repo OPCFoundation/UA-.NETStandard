@@ -16,10 +16,8 @@ namespace Opc.Ua.OpenUsd.Server.Scene
     public static class UsdSceneExporter
     {
         /// <summary>
-        /// Exports a materialized scene, recovering time samples from the materialization result so
-        /// sampled attributes round-trip (§7.2). This is the recommended overload after a
-        /// materialization, since the samples are held by the result rather than readable from the
-        /// nodes.
+        /// Exports a materialized scene, recovering time samples and Stage metadata authorship from the materialization
+        /// result instead of inferring them from the address space.
         /// </summary>
         /// <param name="context">The server system context.</param>
         /// <param name="result">The materialization result to export.</param>
@@ -32,7 +30,8 @@ namespace Opc.Ua.OpenUsd.Server.Scene
                 throw new ArgumentNullException(nameof(result));
             }
             return ExportUsdStageCore(
-                context, result.Stage, result.SamplesByNode, result.ConnectionsByNode);
+                context, result.Stage, result.SamplesByNode, result.ConnectionsByNode, result.UpAxis,
+                result.MetersPerUnit);
         }
 
         /// <summary>
@@ -53,6 +52,7 @@ namespace Opc.Ua.OpenUsd.Server.Scene
         /// subtree all survive. The browsable <c>UsdConnection</c> edges are used only as a
         /// fallback for a stage that was not materialized by this library, where they cannot
         /// recover authored order or an out-of-subtree target.
+        /// The observed UpAxis and MetersPerUnit do not establish source authorship.
         /// </remarks>
         /// <returns>The reconstructed composed scene.</returns>
         public static UsdStage ExportUsdStage(
@@ -60,14 +60,15 @@ namespace Opc.Ua.OpenUsd.Server.Scene
             UsdStageState stageNode,
             IReadOnlyDictionary<UsdAttributeState, IReadOnlyList<UsdTimeSample>>? timeSamples = null)
         {
-            return ExportUsdStageCore(context, stageNode, timeSamples, null);
+            return ExportUsdStageCore(context, stageNode, timeSamples, null, null, null);
         }
 
         private static UsdStage ExportUsdStageCore(
             ISystemContext context,
             UsdStageState stageNode,
             IReadOnlyDictionary<UsdAttributeState, IReadOnlyList<UsdTimeSample>>? timeSamples,
-            IReadOnlyDictionary<UsdAttributeState, IReadOnlyList<string>>? connectionPaths)
+            IReadOnlyDictionary<UsdAttributeState, IReadOnlyList<string>>? connectionPaths,
+            UsdStageUpAxis? retainedUpAxis, UsdStageLinearUnits? retainedMetersPerUnit)
         {
             if (context is null)
             {
@@ -81,8 +82,9 @@ namespace Opc.Ua.OpenUsd.Server.Scene
             var stage = new UsdStage(stageNode.BrowseName.Name ?? string.Empty)
             {
                 DefaultPrim = ReadString(stageNode.DefaultPrim) ?? string.Empty,
-                UpAxis = ReadString(stageNode.UpAxis) ?? "Z",
-                MetersPerUnit = ReadDouble(stageNode.MetersPerUnit) ?? 1.0,
+                UpAxis = retainedUpAxis ?? UsdStageUpAxis.Uninspected(ReadString(stageNode.UpAxis)),
+                MetersPerUnit = retainedMetersPerUnit ??
+                    UsdStageLinearUnits.Uninspected(ReadDouble(stageNode.MetersPerUnit)),
                 KilogramsPerUnit = ReadDouble(stageNode.KilogramsPerUnit),
                 TimeCodesPerSecond = ReadDouble(stageNode.TimeCodesPerSecond),
                 StartTimeCode = ReadDouble(stageNode.StartTimeCode),
@@ -211,7 +213,7 @@ namespace Opc.Ua.OpenUsd.Server.Scene
             IReadOnlyDictionary<UsdAttributeState, IReadOnlyList<string>>? connectionPaths)
         {
             NodeId connectionTypeId = ExpandedNodeId.ToNodeId(
-                Opc.Ua.OpenUsd.Scene.ReferenceTypeIds.UsdConnection, context.NamespaceUris);
+                UsdSceneMaterializer.ConnectionReferenceType, context.NamespaceUris);
             var references = new List<IReference>();
             foreach ((UsdAttribute attribute, UsdAttributeState node) in pending)
             {
@@ -357,15 +359,11 @@ namespace Opc.Ua.OpenUsd.Server.Scene
                 // The portable georeference AddIns are additive provenance dual-authored by
                 // the materializer; they carry no opinion the vendor schema does not, so they
                 // are not re-emitted (Annex B.4).
-                if (schemaNode is UsdGeoreferenceApiState or UsdGlobeAnchorApiState)
-                {
-                    continue;
-                }
                 string schemaName = ReadString(schemaNode.SchemaName)
                     ?? schemaNode.BrowseName.Name
                     ?? string.Empty;
                 var schema = new UsdApiSchema(schemaName);
-                if (schemaNode is UsdCollectionAPIState collection)
+                if (schemaNode is UsdCollectionApiState collection)
                 {
                     schema.ExpansionRule = ReadString(collection.ExpansionRule) ?? string.Empty;
                 }

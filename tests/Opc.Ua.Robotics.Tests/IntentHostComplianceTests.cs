@@ -149,6 +149,43 @@ namespace Opc.Ua.Robotics.Tests
         }
 
         [Test]
+        public void ParallelMissionSelectsEveryMatchingEdgeInDeclarationOrder()
+        {
+            ContentFilter skipped = NonEmptyFilter();
+            MissionTransitionSelection selected = MissionRules.SelectTransitions(
+                [
+                    Transition("entry", "right", DivergenceKindEnum.Parallel, new ContentFilter()),
+                    Transition("entry", "skipped", DivergenceKindEnum.Parallel, skipped),
+                    Transition("other", "unrelated", DivergenceKindEnum.Parallel, new ContentFilter()),
+                    Transition("entry", "left", DivergenceKindEnum.Parallel, new ContentFilter())
+                ],
+                "entry",
+                condition => (!ReferenceEquals(condition, skipped), null));
+
+            Assert.That(selected.Transitions.Count, Is.EqualTo(2));
+            Assert.That(selected.Transitions[0].ToStepId, Is.EqualTo("right"));
+            Assert.That(selected.Transitions[1].ToStepId, Is.EqualTo("left"));
+            Assert.That(selected.EvaluationError, Is.Null);
+        }
+
+        [Test]
+        public void ParallelMissionConditionErrorDiscardsPreviouslySelectedEdges()
+        {
+            ContentFilter invalid = NonEmptyFilter();
+            MissionTransitionSelection selected = MissionRules.SelectTransitions(
+                [
+                    Transition("entry", "first", DivergenceKindEnum.Parallel, new ContentFilter()),
+                    Transition("entry", "invalid", DivergenceKindEnum.Parallel, invalid)
+                ],
+                "entry",
+                condition => ReferenceEquals(condition, invalid) ? (false, "Invalid condition.") : (true, null));
+
+            Assert.That(selected.Transitions.IsEmpty, Is.True);
+            Assert.That(selected.HasOutgoingTransitions, Is.True);
+            Assert.That(selected.EvaluationError, Is.EqualTo("Invalid condition."));
+        }
+
+        [Test]
         public async Task UnresolvedMissionBranchTerminatesMissionFailed()
         {
             HostHarness harness = CreateHost(DefaultOptions());
@@ -159,6 +196,7 @@ namespace Opc.Ua.Robotics.Tests
             };
 
             MissionAdmission admission = harness.Host.SubmitMission(m_context, null, mission);
+            Assert.That(admission.Accepted, Is.True, admission.Message);
             MissionObjectState missionNode = FindMission(harness, admission.Operation)!;
             await WaitAsync(() => missionNode.ExecutionState!.Value == ExecutionStateEnum.Failed)
                 .ConfigureAwait(false);
@@ -202,6 +240,52 @@ namespace Opc.Ua.Robotics.Tests
             {
                 Assert.That(accepted, Is.True);
                 Assert.That(harness.Executor.LastStopMode, Is.EqualTo(StopModeEnum.QuickStop));
+            });
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task AcceptedMissionCancellationWaitsForExecutorCleanup(bool cancelAll)
+        {
+            HostHarness harness = CreateHost(DefaultOptions());
+            harness.Executor.Gate = new SemaphoreSlim(0);
+            harness.Executor.HonourCancellation = true;
+            var cleanup = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            harness.Executor.CancellationCleanup = cleanup.Task;
+            MissionAdmission admission = harness.Host.SubmitMission(m_context, null, Mission());
+            Assert.That(admission.Accepted, Is.True, admission.Message);
+            MissionObjectState missionNode = FindMission(harness, admission.Operation)!;
+            await WaitAsync(() => harness.Executor.StartedContains("s1")).ConfigureAwait(false);
+
+            try
+            {
+                uint accepted = cancelAll
+                    ? harness.Host.CancelAll(m_context, null, StopModeEnum.QuickStop)
+                    : harness.Host.CancelMission(m_context, null, "m1", StopModeEnum.QuickStop) ? 1u : 0u;
+                await WaitAsync(() => harness.Executor.CancellationObservedCount == 1).ConfigureAwait(false);
+                Assert.Multiple(() =>
+                {
+                    Assert.That(accepted, Is.EqualTo(cancelAll ? 2u : 1u));
+                    Assert.That(missionNode.ExecutionState!.Value, Is.EqualTo(ExecutionStateEnum.Cancelling));
+                    Assert.That(missionNode.ActiveStepIds!.Value.Count, Is.EqualTo(1));
+                    Assert.That(missionNode.Result?.Value, Is.Null);
+                });
+            }
+            finally
+            {
+                cleanup.TrySetResult(true);
+            }
+
+            await WaitAsync(() => missionNode.ExecutionState!.Value == ExecutionStateEnum.Cancelled)
+                .ConfigureAwait(false);
+            MissionResultDataType result = missionNode.Result!.Value!;
+            Assert.Multiple(() =>
+            {
+                Assert.That(result.State, Is.EqualTo(ExecutionStateEnum.Cancelled));
+                Assert.That(result.CompletedSteps, Is.EqualTo(1u));
+                Assert.That(result.FailedStepId, Is.Empty);
+                Assert.That(result.FailedOperation.IsNull, Is.True);
+                Assert.That(missionNode.ActiveStepIds!.Value.IsEmpty, Is.True);
             });
         }
 
@@ -299,16 +383,30 @@ namespace Opc.Ua.Robotics.Tests
         }
 
         [Test]
-        public async Task ActiveMissionIsPublishedWhenTheNodeExists()
+        public async Task ActiveMissionsAndScalarProjectionTrackTheGeneratedNodes()
         {
             HostHarness harness = CreateHost(DefaultOptions(), addActiveMission: true);
-            harness.Executor.Gate = new SemaphoreSlim(0);
+            using var gate = new SemaphoreSlim(0);
+            harness.Executor.Gate = gate;
 
-            MissionAdmission admission = harness.Host.SubmitMission(m_context, null, Mission());
-            await WaitAsync(() => !Equals(harness.ActiveMission!.Value, NodeId.Null)).ConfigureAwait(false);
-
-            Assert.That(harness.ActiveMission!.Value, Is.EqualTo(admission.Operation));
-            harness.Executor.Gate.Release();
+            MissionStepDataType step = Step("s1", 1);
+            MissionAdmission admission = harness.Host.SubmitMission(m_context, null, Mission(step));
+            try
+            {
+                await WaitAsync(() => harness.Controller.ActiveMissions!.Value.Count == 1).ConfigureAwait(false);
+                Assert.Multiple(() =>
+                {
+                    Assert.That(admission.Accepted, Is.True);
+                    Assert.That(harness.Controller.ActiveMissions!.Value[0], Is.EqualTo(admission.Operation));
+                    Assert.That(harness.Controller.ActiveMission!.Value, Is.EqualTo(admission.Operation));
+                });
+            }
+            finally
+            {
+                gate.Release();
+            }
+            await WaitAsync(() => harness.Controller.ActiveMission!.Value.IsNull).ConfigureAwait(false);
+            Assert.That(harness.Controller.ActiveMissions!.Value.Count, Is.Zero);
         }
 
         private HostHarness CreateHost(IntentControllerHostOptions options, bool addActiveMission = false)
@@ -320,25 +418,14 @@ namespace Opc.Ua.Robotics.Tests
                 new QualifiedName("Controller", 1),
                 new LocalizedText("Controller"),
                 true);
-            BaseDataVariableState? activeMission = null;
             if (addActiveMission)
             {
-                activeMission = new BaseDataVariableState(controller)
-                {
-                    NodeId = new NodeId(Guid.NewGuid().ToString(), 1),
-                    BrowseName = new QualifiedName("ActiveMission", 1),
-                    DisplayName = new LocalizedText("ActiveMission"),
-                    ReferenceTypeId = global::Opc.Ua.ReferenceTypeIds.HasComponent,
-                    TypeDefinitionId = global::Opc.Ua.VariableTypeIds.BaseDataVariableType,
-                    DataType = global::Opc.Ua.DataTypeIds.NodeId,
-                    ValueRank = global::Opc.Ua.ValueRanks.Scalar,
-                    Value = NodeId.Null
-                };
-                controller.AddChild(activeMission);
+                controller.CreateOrReplaceActiveMission(m_context, null);
+                controller.CreateOrReplaceActiveMissions(m_context, null);
             }
             var executor = new ScriptedExecutor();
             var added = new List<NodeState>();
-            var harness = new HostHarness(controller, executor, added, activeMission);
+            var harness = new HostHarness(controller, executor, added);
             harness.Host = new IntentControllerHost(
                 controller,
                 executor,
@@ -395,6 +482,7 @@ namespace Opc.Ua.Robotics.Tests
             {
                 StepId = id,
                 SequenceId = sequence,
+                Released = true,
                 Intent = intent
             };
         }
@@ -448,10 +536,9 @@ namespace Opc.Ua.Robotics.Tests
 
         private static ContentFilter NonEmptyFilter()
         {
-            return new ContentFilter
-            {
-                Elements = new[] { new ContentFilterElement { FilterOperator = FilterOperator.IsNull } }
-            };
+            var condition = new ContentFilter();
+            condition.Push(FilterOperator.IsNull, Variant.From(false));
+            return condition;
         }
 
         private static IntentOperationState? FindOperation(HostHarness harness, string intentId)
@@ -493,13 +580,11 @@ namespace Opc.Ua.Robotics.Tests
         private sealed class HostHarness(
             IntentControllerState controller,
             ScriptedExecutor executor,
-            List<NodeState> added,
-            BaseDataVariableState? activeMission) : IDisposable
+            List<NodeState> added) : IDisposable
         {
             public IntentControllerState Controller { get; } = controller;
             public ScriptedExecutor Executor { get; } = executor;
             public List<NodeState> Added { get; } = added;
-            public BaseDataVariableState? ActiveMission { get; } = activeMission;
             public IntentControllerHost Host { get; set; } = null!;
 
             public void Dispose()
@@ -513,6 +598,7 @@ namespace Opc.Ua.Robotics.Tests
             public List<string> Started { get; } = [];
             public SemaphoreSlim? Gate { get; set; }
             public bool HonourCancellation { get; set; }
+            public Task? CancellationCleanup { get; set; }
             public IntentOutcome Outcome { get; set; } = IntentOutcome.Success;
             public StopModeEnum LastStopMode { get; private set; }
             public int CancellationObservedCount => Volatile.Read(ref m_cancellationObservedCount);
@@ -545,6 +631,10 @@ namespace Opc.Ua.Robotics.Tests
                     {
                         LastStopMode = execution.StopMode;
                         Interlocked.Increment(ref m_cancellationObservedCount);
+                        if (CancellationCleanup is { } cleanup)
+                        {
+                            await cleanup.ConfigureAwait(false);
+                        }
                         return new IntentOutcome { State = ExecutionStateEnum.Cancelled };
                     }
                 }

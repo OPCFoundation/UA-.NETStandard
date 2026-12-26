@@ -1,0 +1,531 @@
+<?xml version='1.0' encoding='utf-8'?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:ua="http://opcfoundation.org/UA/2008/02/Types.xsd" xmlns:tns="http://opcfoundation.org/UA/Vision/" targetNamespace="http://opcfoundation.org/UA/Vision/" elementFormDefault="qualified">
+  <xs:annotation>
+    <xs:appinfo>
+      <ua:Model ModelUri="http://opcfoundation.org/UA/Vision/" Version="0.5.0" PublicationDate="2026-08-31T00:00:00Z" ModelVersion="0.5.0"/>
+    </xs:appinfo>
+  </xs:annotation>
+
+  <xs:import namespace="http://opcfoundation.org/UA/2008/02/Types.xsd" schemaLocation="Opc.Ua.Types-1.05.04.xsd"/>
+
+  <xs:simpleType name="VisionRealityKindEnum">
+    <xs:annotation>
+      <xs:documentation>Whether the sensor observes the physical world, a simulation, or both. Every other member of the model has the same meaning for every value of this enumeration.</xs:documentation>
+    </xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="Physical_0"><xs:annotation><xs:documentation>A physical device observing the real world.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Simulated_1"><xs:annotation><xs:documentation>A synthetic sensor rendered by a simulator (for example NVIDIA Isaac Sim); ground truth may be available.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Hybrid_2"><xs:annotation><xs:documentation>A physical device whose output is augmented or replayed through a simulation.</xs:documentation></xs:annotation></xs:enumeration>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:element name="VisionRealityKindEnum" type="tns:VisionRealityKindEnum"/>
+
+  <xs:complexType name="ListOfVisionRealityKindEnum">
+    <xs:sequence>
+      <xs:element name="VisionRealityKindEnum" type="tns:VisionRealityKindEnum" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="ListOfVisionRealityKindEnum" type="tns:ListOfVisionRealityKindEnum" nillable="true"/>
+
+  <xs:simpleType name="VisionStreamProtocolEnum">
+    <xs:annotation>
+      <xs:documentation>Wire protocol of a continuous media stream. OPC 12001-3, 7.9.1 specifies per-sensor RTSP/1.0 availability. DataChannel is reserved; this edition defines no interoperable Vision mapping.</xs:documentation>
+    </xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="Rtsp_0"><xs:annotation><xs:documentation>RTSP. *ProtocolVersion* identifies the version; OPC 12001-3, 7.9.1 specifies required RTSP/1.0 availability (RFC 2326).</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Rtsps_1"><xs:annotation><xs:documentation>RTSP over TLS.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="WebRtc_2"><xs:annotation><xs:documentation>WebRTC.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Srt_3"><xs:annotation><xs:documentation>Secure Reliable Transport.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Hls_4"><xs:annotation><xs:documentation>HTTP Live Streaming.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Mjpeg_5"><xs:annotation><xs:documentation>Motion JPEG over HTTP.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="GenDc_6"><xs:annotation><xs:documentation>GenICam GenDC container stream.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Other_7"><xs:annotation><xs:documentation>A protocol identified by the endpoint URI scheme.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="DataChannel_8"><xs:annotation><xs:documentation>Reserved. This edition defines no interoperable Vision mapping or conformance behavior for this value; *GetStreamEndpoint* returns *Bad_NotSupported* when it is requested.</xs:documentation></xs:annotation></xs:enumeration>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:element name="VisionStreamProtocolEnum" type="tns:VisionStreamProtocolEnum"/>
+
+  <xs:complexType name="ListOfVisionStreamProtocolEnum">
+    <xs:sequence>
+      <xs:element name="VisionStreamProtocolEnum" type="tns:VisionStreamProtocolEnum" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="ListOfVisionStreamProtocolEnum" type="tns:ListOfVisionStreamProtocolEnum" nillable="true"/>
+
+  <xs:simpleType name="VisionClipFormatEnum">
+    <xs:annotation>
+      <xs:documentation>Encoding of a still clip. OPC 12001-3, 7.9.1 specifies per-sensor JPEG availability.</xs:documentation>
+    </xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="Jpeg_0"><xs:annotation><xs:documentation>JPEG (ISO/IEC 10918-1); see OPC 12001-3, 7.9.1 for per-sensor availability.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Png_1"><xs:annotation><xs:documentation>PNG.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Tiff_2"><xs:annotation><xs:documentation>TIFF.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Bmp_3"><xs:annotation><xs:documentation>BMP.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="WebP_4"><xs:annotation><xs:documentation>WebP.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="GenDc_5"><xs:annotation><xs:documentation>GenICam GenDC container.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Other_6"><xs:annotation><xs:documentation>A format identified by the media type of the representation. For URI delivery, the *Server* identifies the delivered representation's media type in its response metadata or in a documented agreement available to the intended *Clients*. For inline delivery, the *Server* identifies that representation's media type through such an agreement.</xs:documentation></xs:annotation></xs:enumeration>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:element name="VisionClipFormatEnum" type="tns:VisionClipFormatEnum"/>
+
+  <xs:complexType name="ListOfVisionClipFormatEnum">
+    <xs:sequence>
+      <xs:element name="VisionClipFormatEnum" type="tns:VisionClipFormatEnum" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="ListOfVisionClipFormatEnum" type="tns:ListOfVisionClipFormatEnum" nillable="true"/>
+
+  <xs:simpleType name="VisionVideoCodecEnum">
+    <xs:annotation>
+      <xs:documentation>Codec carried by a stream endpoint.</xs:documentation>
+    </xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="H264_0"><xs:annotation><xs:documentation>ITU-T H.264 / MPEG-4 Advanced Video Coding.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="H265_1"><xs:annotation><xs:documentation>ITU-T H.265 / High Efficiency Video Coding.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Mjpeg_2"><xs:annotation><xs:documentation>Motion JPEG: a sequence of independently JPEG-compressed images.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Av1_3"><xs:annotation><xs:documentation>AOMedia Video 1.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Raw_4"><xs:annotation><xs:documentation>Uncompressed frames.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Other_5"><xs:annotation><xs:documentation>A codec identified by media negotiation. The *Server* uses *Other* only to report the negotiated codec. See *ConfigureStreamEndpoint* (OPC 12001-3, 7.11.2.3) for validation and *Bad_InvalidArgument*.</xs:documentation></xs:annotation></xs:enumeration>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:element name="VisionVideoCodecEnum" type="tns:VisionVideoCodecEnum"/>
+
+  <xs:complexType name="ListOfVisionVideoCodecEnum">
+    <xs:sequence>
+      <xs:element name="VisionVideoCodecEnum" type="tns:VisionVideoCodecEnum" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="ListOfVisionVideoCodecEnum" type="tns:ListOfVisionVideoCodecEnum" nillable="true"/>
+
+  <xs:simpleType name="VisionEndpointStateEnum">
+    <xs:annotation>
+      <xs:documentation>Runtime lifecycle state of a media endpoint or inference pipeline.</xs:documentation>
+    </xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="Inactive_0"><xs:annotation><xs:documentation>Endpoint declared and not serving; pipeline not bound or disabled.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Ready_1"><xs:annotation><xs:documentation>Media endpoint ready with no active media lease; pipeline ready to infer.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Active_2"><xs:annotation><xs:documentation>Media endpoint serving an active media lease; pipeline producing results.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Degraded_3"><xs:annotation><xs:documentation>Serving or producing results below the configured quality, latency budget, or rate (OPC 12001-3, 7.8.3).</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Faulted_4"><xs:annotation><xs:documentation>Unable to serve media or produce results because of failure.</xs:documentation></xs:annotation></xs:enumeration>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:element name="VisionEndpointStateEnum" type="tns:VisionEndpointStateEnum"/>
+
+  <xs:complexType name="ListOfVisionEndpointStateEnum">
+    <xs:sequence>
+      <xs:element name="VisionEndpointStateEnum" type="tns:VisionEndpointStateEnum" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="ListOfVisionEndpointStateEnum" type="tns:ListOfVisionEndpointStateEnum" nillable="true"/>
+
+  <xs:simpleType name="VisionEndpointAuthenticationEnum">
+    <xs:annotation>
+      <xs:documentation>Authentication mechanism used by the media endpoint, independent of the OPC UA *Session*.</xs:documentation>
+    </xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="None_0"><xs:annotation><xs:documentation>No authentication. Appropriate only on an isolated network.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Basic_1"><xs:annotation><xs:documentation>HTTP/RTSP Basic.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Digest_2"><xs:annotation><xs:documentation>HTTP/RTSP Digest.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Token_3"><xs:annotation><xs:documentation>Bearer credential used by the media transport, distinct from the *SessionToken* that identifies a media lease.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="MutualTls_4"><xs:annotation><xs:documentation>*Client* certificate.</xs:documentation></xs:annotation></xs:enumeration>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:element name="VisionEndpointAuthenticationEnum" type="tns:VisionEndpointAuthenticationEnum"/>
+
+  <xs:complexType name="ListOfVisionEndpointAuthenticationEnum">
+    <xs:sequence>
+      <xs:element name="VisionEndpointAuthenticationEnum" type="tns:VisionEndpointAuthenticationEnum" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="ListOfVisionEndpointAuthenticationEnum" type="tns:ListOfVisionEndpointAuthenticationEnum" nillable="true"/>
+
+  <xs:simpleType name="VisionResultEvaluationEnum">
+    <xs:annotation>
+      <xs:documentation>Overall inspection verdict. The literals correspond by numeric value to *ResultEvaluationEnum* in OPC 40001-101 v1.01.0, 10.3, Table 23. That table defines *NotDecidable* for decisions prevented by measurement uncertainty; Vision also uses it for concluded inspections with no measured characteristics (OPC 12001-3, 7.17).</xs:documentation>
+    </xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="Undefined_0"><xs:annotation><xs:documentation>No verdict available.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Ok_1"><xs:annotation><xs:documentation>Within tolerance / accepted.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="NotOk_2"><xs:annotation><xs:documentation>Out of tolerance / rejected.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="NotDecidable_3"><xs:annotation><xs:documentation>A verdict was not possible, for example when a concluded inspection has no measured characteristics or when a characteristic is *Indeterminate* and none is *OutOfTolerance*.</xs:documentation></xs:annotation></xs:enumeration>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:element name="VisionResultEvaluationEnum" type="tns:VisionResultEvaluationEnum"/>
+
+  <xs:complexType name="ListOfVisionResultEvaluationEnum">
+    <xs:sequence>
+      <xs:element name="VisionResultEvaluationEnum" type="tns:VisionResultEvaluationEnum" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="ListOfVisionResultEvaluationEnum" type="tns:ListOfVisionResultEvaluationEnum" nillable="true"/>
+
+  <xs:simpleType name="VisionToleranceStatusEnum">
+    <xs:annotation>
+      <xs:documentation>Per-characteristic tolerance outcome.</xs:documentation>
+    </xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="InTolerance_0"><xs:annotation><xs:documentation>The whole measurement interval lies within the inclusive tolerance band.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="OutOfTolerance_1"><xs:annotation><xs:documentation>The measurement interval is strictly disjoint from the tolerance band.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Indeterminate_2"><xs:annotation><xs:documentation>The measurement interval intersects the tolerance band but is not wholly within it.</xs:documentation></xs:annotation></xs:enumeration>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:element name="VisionToleranceStatusEnum" type="tns:VisionToleranceStatusEnum"/>
+
+  <xs:complexType name="ListOfVisionToleranceStatusEnum">
+    <xs:sequence>
+      <xs:element name="VisionToleranceStatusEnum" type="tns:VisionToleranceStatusEnum" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="ListOfVisionToleranceStatusEnum" type="tns:ListOfVisionToleranceStatusEnum" nillable="true"/>
+
+  <xs:simpleType name="VisionFeedbackPurposeEnum">
+    <xs:annotation>
+      <xs:documentation>Purpose of the feedback that a *Client* submits to the vision system.</xs:documentation>
+    </xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="Overlay_0"><xs:annotation><xs:documentation>Feedback for rendering the geometry onto the outgoing stream.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Reconciliation_1"><xs:annotation><xs:documentation>Downstream verdict recorded through *SubmitInspectionResult*. Feedback *Methods* with a *Purpose* argument do not accept this value.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="GroundTruthLabel_2"><xs:annotation><xs:documentation>Feedback that declares the payload as a corrected label for possible training.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Trigger_3"><xs:annotation><xs:documentation>Feedback that supplies the payload as an acquisition or processing trigger.</xs:documentation></xs:annotation></xs:enumeration>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:element name="VisionFeedbackPurposeEnum" type="tns:VisionFeedbackPurposeEnum"/>
+
+  <xs:complexType name="ListOfVisionFeedbackPurposeEnum">
+    <xs:sequence>
+      <xs:element name="VisionFeedbackPurposeEnum" type="tns:VisionFeedbackPurposeEnum" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="ListOfVisionFeedbackPurposeEnum" type="tns:ListOfVisionFeedbackPurposeEnum" nillable="true"/>
+
+  <xs:simpleType name="VisionCalibrationMountEnum">
+    <xs:annotation>
+      <xs:documentation>Physical relationship between a camera and the kinematic chain it is calibrated against.</xs:documentation>
+    </xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="EyeInHand_0"><xs:annotation><xs:documentation>Camera mounted on the moving flange or tool.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="EyeToHand_1"><xs:annotation><xs:documentation>Camera fixed in the workspace observing the tool.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Fixed_2"><xs:annotation><xs:documentation>Camera fixed with no associated kinematic chain.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Unknown_3"><xs:annotation><xs:documentation>Mounting arrangement not known.</xs:documentation></xs:annotation></xs:enumeration>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:element name="VisionCalibrationMountEnum" type="tns:VisionCalibrationMountEnum"/>
+
+  <xs:complexType name="ListOfVisionCalibrationMountEnum">
+    <xs:sequence>
+      <xs:element name="VisionCalibrationMountEnum" type="tns:VisionCalibrationMountEnum" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="ListOfVisionCalibrationMountEnum" type="tns:ListOfVisionCalibrationMountEnum" nillable="true"/>
+
+  <xs:simpleType name="VisionFrameRoleEnum">
+    <xs:annotation>
+      <xs:documentation>Role of a coordinate frame. ISO 9787:2013, 3.4–3.7 and 3.12–3.13 define the coordinate systems represented by the shared roles, including *Camera* (3.13 and 5.8). *MechanicalInterface* identifies the frame fixed to the flange. *Tool* identifies the frame whose origin is the tool center point.</xs:documentation>
+    </xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="World_0"><xs:annotation><xs:documentation>A reference frame fixed in the surrounding workspace.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Base_1"><xs:annotation><xs:documentation>A reference frame fixed to the robot base.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="MechanicalInterface_2"><xs:annotation><xs:documentation>A coordinate frame fixed to the robot's mechanical interface (flange). An eye-in-hand extrinsic calibration resolves to that frame.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Tool_3"><xs:annotation><xs:documentation>A tool frame, whose origin is a tool center point.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Object_4"><xs:annotation><xs:documentation>A frame attached to the observed or manipulated physical object.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Other_5"><xs:annotation><xs:documentation>A frame role not identified by the other literals.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Camera_6"><xs:annotation><xs:documentation>A camera frame.</xs:documentation></xs:annotation></xs:enumeration>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:element name="VisionFrameRoleEnum" type="tns:VisionFrameRoleEnum"/>
+
+  <xs:complexType name="ListOfVisionFrameRoleEnum">
+    <xs:sequence>
+      <xs:element name="VisionFrameRoleEnum" type="tns:VisionFrameRoleEnum" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="ListOfVisionFrameRoleEnum" type="tns:ListOfVisionFrameRoleEnum" nillable="true"/>
+
+  <xs:simpleType name="VisionDistortionModelEnum">
+    <xs:annotation>
+      <xs:documentation>Lens distortion model the coefficients belong to.</xs:documentation>
+    </xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="None_0"><xs:annotation><xs:documentation>No distortion.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="BrownConrady_1"><xs:annotation><xs:documentation>Radial polynomial through k6 with tangential terms p1 and p2. Coefficient order: k1, k2, p1, p2, k3, then optional k4, k5, k6.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="KannalaBrandt_2"><xs:annotation><xs:documentation>Four-term angle polynomial in atan of normalized radius.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="RationalPolynomial_3"><xs:annotation><xs:documentation>Radial numerator k1-k3 divided by denominator k4-k6, with tangential terms p1 and p2.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Other_4"><xs:annotation><xs:documentation>No standardized distortion function; a client cannot infer an undistortion mapping.</xs:documentation></xs:annotation></xs:enumeration>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:element name="VisionDistortionModelEnum" type="tns:VisionDistortionModelEnum"/>
+
+  <xs:complexType name="ListOfVisionDistortionModelEnum">
+    <xs:sequence>
+      <xs:element name="VisionDistortionModelEnum" type="tns:VisionDistortionModelEnum" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="ListOfVisionDistortionModelEnum" type="tns:ListOfVisionDistortionModelEnum" nillable="true"/>
+
+  <xs:simpleType name="VisionSensorModalityEnum">
+    <xs:annotation>
+      <xs:documentation>What the sensor measures.</xs:documentation>
+    </xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="Area2D_0"><xs:annotation><xs:documentation>Acquisition of a two-dimensional array of image samples.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Line2D_1"><xs:annotation><xs:documentation>Acquisition of one image line at a time; relative motion can assemble lines into an image.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Depth3D_2"><xs:annotation><xs:documentation>Depth or point-cloud sensing.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Thermal_3"><xs:annotation><xs:documentation>Imaging of emitted infrared radiation.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Multispectral_4"><xs:annotation><xs:documentation>Imaging in several distinct spectral bands.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Event_5"><xs:annotation><xs:documentation>A camera reporting asynchronous changes in pixel brightness; not OPC UA Events.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Other_6"><xs:annotation><xs:documentation>A sensing modality not identified by the other literals.</xs:documentation></xs:annotation></xs:enumeration>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:element name="VisionSensorModalityEnum" type="tns:VisionSensorModalityEnum"/>
+
+  <xs:complexType name="ListOfVisionSensorModalityEnum">
+    <xs:sequence>
+      <xs:element name="VisionSensorModalityEnum" type="tns:VisionSensorModalityEnum" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="ListOfVisionSensorModalityEnum" type="tns:ListOfVisionSensorModalityEnum" nillable="true"/>
+
+  <xs:simpleType name="VisionLampTypeEnum">
+    <xs:annotation>
+      <xs:documentation>Emitter technology of a light source. OPC 40100-2 lists the named values as examples for ILampType.LampType, which is a free *String* in that specification.</xs:documentation>
+    </xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="Led_0"><xs:annotation><xs:documentation>Light-emitting diode.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Fluorescent_1"><xs:annotation><xs:documentation>Fluorescent lamp.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Laser_2"><xs:annotation><xs:documentation>Includes the line and pattern projectors of laser-triangulation and structured-light sensors.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Xenon_3"><xs:annotation><xs:documentation>Xenon lamp.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Halogen_4"><xs:annotation><xs:documentation>Halogen lamp.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Other_5"><xs:annotation><xs:documentation>An emitter technology none of the above names.</xs:documentation></xs:annotation></xs:enumeration>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:element name="VisionLampTypeEnum" type="tns:VisionLampTypeEnum"/>
+
+  <xs:complexType name="ListOfVisionLampTypeEnum">
+    <xs:sequence>
+      <xs:element name="VisionLampTypeEnum" type="tns:VisionLampTypeEnum" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="ListOfVisionLampTypeEnum" type="tns:ListOfVisionLampTypeEnum" nillable="true"/>
+
+  <xs:simpleType name="VisionLightingModeEnum">
+    <xs:annotation>
+      <xs:documentation>How a light source is being driven. The named modes correspond by meaning to ILightingControllerType.Maintenance.LightingMode in OPC 40100-2 v1.00.0, 9.10, Tables 39 and 40: STROBE (0), CONTINUOUS (1), and MODULATED (2) correspond to Vision Strobe (1), Continuous (0), and Modulated (2), respectively.</xs:documentation>
+    </xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="Continuous_0"><xs:annotation><xs:documentation>Constant output, not synchronized to acquisition.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Strobe_1"><xs:annotation><xs:documentation>Pulsed in synchronization with acquisition, which makes short exposures viable on a moving part.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Modulated_2"><xs:annotation><xs:documentation>Driven at a carrier frequency, so the contribution of the illuminator can be separated from ambient light.</xs:documentation></xs:annotation></xs:enumeration>
+      <xs:enumeration value="Other_3"><xs:annotation><xs:documentation>A drive mode none of the above names.</xs:documentation></xs:annotation></xs:enumeration>
+    </xs:restriction>
+  </xs:simpleType>
+  <xs:element name="VisionLightingModeEnum" type="tns:VisionLightingModeEnum"/>
+
+  <xs:complexType name="ListOfVisionLightingModeEnum">
+    <xs:sequence>
+      <xs:element name="VisionLightingModeEnum" type="tns:VisionLightingModeEnum" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="ListOfVisionLightingModeEnum" type="tns:ListOfVisionLightingModeEnum" nillable="true"/>
+
+  <xs:complexType name="VisionPose3DDataType">
+    <xs:annotation>
+      <xs:documentation>A rigid-body pose expressed in a named coordinate frame. Position is meters; Orientation is a unit quaternion ordered (x, y, z, w). Covariance is always encoded and carries a row-major 6 × 6 matrix over (x, y, z, rx, ry, rz) when reported. Translation and small-angle rotation-vector errors use FrameId, with the rotation perturbation multiplying the nominal rotation on the left. An empty array means the uncertainty is not reported, not a zero matrix (OPC 12001-3, 8.1).</xs:documentation>
+    </xs:annotation>
+    <xs:sequence>
+      <xs:element name="FrameId" type="xs:string" minOccurs="0" nillable="true"><xs:annotation><xs:documentation>Identifier of the *CoordinateFrame* in which the pose is expressed.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="Position" type="ua:ListOfDouble" minOccurs="0" nillable="true"><xs:annotation><xs:documentation>Translation (x, y, z) in meters.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="Orientation" type="ua:ListOfDouble" minOccurs="0" nillable="true"><xs:annotation><xs:documentation>Unit quaternion (x, y, z, w).</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="Covariance" type="ua:ListOfDouble" minOccurs="0" nillable="true"><xs:annotation><xs:documentation>Row-major 6x6 covariance over translation and small-angle rotation-vector errors in *FrameId*. The rotation perturbation multiplies the nominal rotation on the left. An empty covariance array means not reported, not a zero covariance matrix (OPC 12001-3, 8.1).</xs:documentation></xs:annotation></xs:element>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="VisionPose3DDataType" type="tns:VisionPose3DDataType"/>
+
+  <xs:complexType name="ListOfVisionPose3DDataType">
+    <xs:sequence>
+      <xs:element name="VisionPose3DDataType" type="tns:VisionPose3DDataType" minOccurs="0" maxOccurs="unbounded" nillable="true"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="ListOfVisionPose3DDataType" type="tns:ListOfVisionPose3DDataType" nillable="true"/>
+
+  <xs:complexType name="VisionBoundingBox2DDataType">
+    <xs:annotation>
+      <xs:documentation>A box in image space. The origin is the outer top-left corner of the top-left pixel; Rotation is degrees clockwise about the box center, so 0 denotes an axis-aligned box.</xs:documentation>
+    </xs:annotation>
+    <xs:sequence>
+      <xs:element name="CenterX" type="xs:double" minOccurs="0"><xs:annotation><xs:documentation>Box center x, in pixels.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="CenterY" type="xs:double" minOccurs="0"><xs:annotation><xs:documentation>Box center y, in pixels.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="Width" type="xs:double" minOccurs="0"><xs:annotation><xs:documentation>Box width, in pixels.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="Height" type="xs:double" minOccurs="0"><xs:annotation><xs:documentation>Box height, in pixels.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="Rotation" type="xs:double" minOccurs="0"><xs:annotation><xs:documentation>Rotation about the center, in degrees.</xs:documentation></xs:annotation></xs:element>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="VisionBoundingBox2DDataType" type="tns:VisionBoundingBox2DDataType"/>
+
+  <xs:complexType name="ListOfVisionBoundingBox2DDataType">
+    <xs:sequence>
+      <xs:element name="VisionBoundingBox2DDataType" type="tns:VisionBoundingBox2DDataType" minOccurs="0" maxOccurs="unbounded" nillable="true"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="ListOfVisionBoundingBox2DDataType" type="tns:ListOfVisionBoundingBox2DDataType" nillable="true"/>
+
+  <xs:complexType name="VisionBoundingBox3DDataType">
+    <xs:annotation>
+      <xs:documentation>An oriented box in three-dimensional space, represented by a center pose and an extent.</xs:documentation>
+    </xs:annotation>
+    <xs:sequence>
+      <xs:element name="Center" type="tns:VisionPose3DDataType" minOccurs="0" nillable="true"><xs:annotation><xs:documentation>Center pose of the box.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="Size" type="ua:ListOfDouble" minOccurs="0" nillable="true"><xs:annotation><xs:documentation>Full side lengths in meters along local x, y, z, oriented by *Center.Orientation*.</xs:documentation></xs:annotation></xs:element>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="VisionBoundingBox3DDataType" type="tns:VisionBoundingBox3DDataType"/>
+
+  <xs:complexType name="ListOfVisionBoundingBox3DDataType">
+    <xs:sequence>
+      <xs:element name="VisionBoundingBox3DDataType" type="tns:VisionBoundingBox3DDataType" minOccurs="0" maxOccurs="unbounded" nillable="true"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="ListOfVisionBoundingBox3DDataType" type="tns:ListOfVisionBoundingBox3DDataType" nillable="true"/>
+
+  <xs:complexType name="VisionImageReferenceDataType">
+    <xs:annotation>
+      <xs:documentation>Descriptor of an acquisition and a representation. The clip envelope can carry this descriptor and the bytes. A *Client* shall verify retrieved bytes when a digest is supplied under the applicable URI rules.</xs:documentation>
+    </xs:annotation>
+    <xs:sequence>
+      <xs:element name="Uri" type="xs:string" minOccurs="0" nillable="true"><xs:annotation><xs:documentation>Location of the encoded image.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="Digest" type="xs:base64Binary" minOccurs="0" nillable="true"><xs:annotation><xs:documentation>Cryptographic digest of the referenced bytes.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="DigestAlgorithm" type="xs:string" minOccurs="0" nillable="true"><xs:annotation><xs:documentation>Permitted algorithm explicitly named for a non-empty *Digest*. SHA-256 is the publisher's default, not a verifier fallback.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="Format" type="tns:VisionClipFormatEnum" minOccurs="0"><xs:annotation><xs:documentation>Container or encoding of the image.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="PixelFormat" type="xs:string" minOccurs="0" nillable="true"><xs:annotation><xs:documentation>Pixel format name defined by GenICam PFNC 2.4, clause 2, for example Mono8, BayerRG12, or RGB8.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="Width" type="xs:unsignedInt" minOccurs="0"><xs:annotation><xs:documentation>Image width in pixels.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="Height" type="xs:unsignedInt" minOccurs="0"><xs:annotation><xs:documentation>Image height in pixels.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="SizeBytes" type="xs:unsignedInt" minOccurs="0"><xs:annotation><xs:documentation>Size in bytes of the encoded image representation.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="Timestamp" type="xs:dateTime" minOccurs="0"><xs:annotation><xs:documentation>Acquisition time of the frame.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="AcquisitionId" type="xs:string" minOccurs="0" nillable="true"><xs:annotation><xs:documentation>Per-sensor identity of the acquisition, or empty when not known.</xs:documentation></xs:annotation></xs:element>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="VisionImageReferenceDataType" type="tns:VisionImageReferenceDataType"/>
+
+  <xs:complexType name="ListOfVisionImageReferenceDataType">
+    <xs:sequence>
+      <xs:element name="VisionImageReferenceDataType" type="tns:VisionImageReferenceDataType" minOccurs="0" maxOccurs="unbounded" nillable="true"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="ListOfVisionImageReferenceDataType" type="tns:ListOfVisionImageReferenceDataType" nillable="true"/>
+
+  <xs:complexType name="VisionIntrinsicsDataType">
+    <xs:annotation>
+      <xs:documentation>Pinhole intrinsics plus a distortion model, in pixel units, valid for the stated image size. For perspective Scene interoperability, the *Server* derives intrinsics as specified in OPC 12001-3, Annex C and B.2.</xs:documentation>
+    </xs:annotation>
+    <xs:sequence>
+      <xs:element name="Fx" type="xs:double" minOccurs="0"><xs:annotation><xs:documentation>Focal length in pixels, x.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="Fy" type="xs:double" minOccurs="0"><xs:annotation><xs:documentation>Focal length in pixels, y.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="Cx" type="xs:double" minOccurs="0"><xs:annotation><xs:documentation>Principal point x, in pixels.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="Cy" type="xs:double" minOccurs="0"><xs:annotation><xs:documentation>Principal point y, in pixels.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="Skew" type="xs:double" minOccurs="0"><xs:annotation><xs:documentation>Pinhole projection skew, in pixels.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="DistortionModel" type="tns:VisionDistortionModelEnum" minOccurs="0"><xs:annotation><xs:documentation>Model the coefficients belong to.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="DistortionCoefficients" type="ua:ListOfDouble" minOccurs="0" nillable="true"><xs:annotation><xs:documentation>Coefficients in the order specified for *DistortionModel*.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="Width" type="xs:unsignedInt" minOccurs="0"><xs:annotation><xs:documentation>Image width these intrinsics are valid for.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="Height" type="xs:unsignedInt" minOccurs="0"><xs:annotation><xs:documentation>Image height these intrinsics are valid for.</xs:documentation></xs:annotation></xs:element>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="VisionIntrinsicsDataType" type="tns:VisionIntrinsicsDataType"/>
+
+  <xs:complexType name="ListOfVisionIntrinsicsDataType">
+    <xs:sequence>
+      <xs:element name="VisionIntrinsicsDataType" type="tns:VisionIntrinsicsDataType" minOccurs="0" maxOccurs="unbounded" nillable="true"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="ListOfVisionIntrinsicsDataType" type="tns:ListOfVisionIntrinsicsDataType" nillable="true"/>
+
+  <xs:complexType name="VisionDetectionDataType">
+    <xs:annotation>
+      <xs:documentation>One detection with class and confidence, and geometry where indicated by the corresponding flags. Annex E.4 of OPC 12001-3 gives ROS concept correspondence; it does not define a complete ROS message conversion.</xs:documentation>
+    </xs:annotation>
+    <xs:sequence>
+      <xs:element name="DetectionId" type="xs:string" minOccurs="0" nillable="true"><xs:annotation><xs:documentation>Identifier unique within the result.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="ClassLabel" type="xs:string" minOccurs="0" nillable="true"><xs:annotation><xs:documentation>Stable class key in the producing model's vocabulary, used for filtering.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="ClassId" type="xs:unsignedInt" minOccurs="0"><xs:annotation><xs:documentation>Numeric class identifier within the model label set.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="Confidence" type="xs:double" minOccurs="0"><xs:annotation><xs:documentation>Score in the range 0.0 to 1.0.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="HasBoundingBox2D" type="xs:boolean" minOccurs="0"><xs:annotation><xs:documentation>TRUE when *BoundingBox2D* is meaningful.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="BoundingBox2D" type="tns:VisionBoundingBox2DDataType" minOccurs="0" nillable="true"><xs:annotation><xs:documentation>Image-space box.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="HasBoundingBox3D" type="xs:boolean" minOccurs="0"><xs:annotation><xs:documentation>TRUE when *BoundingBox3D* is meaningful.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="BoundingBox3D" type="tns:VisionBoundingBox3DDataType" minOccurs="0" nillable="true"><xs:annotation><xs:documentation>Object-space box.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="HasPose" type="xs:boolean" minOccurs="0"><xs:annotation><xs:documentation>TRUE when *Pose* is meaningful.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="Pose" type="tns:VisionPose3DDataType" minOccurs="0" nillable="true"><xs:annotation><xs:documentation>6-DoF pose, for example a grasp pose.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="TrackId" type="xs:string" minOccurs="0" nillable="true"><xs:annotation><xs:documentation>Identifier stable across frames for the same track within the scope and lifetime the exchanging applications agree. An empty *String* indicates that the *Server* did not report a track identifier.</xs:documentation></xs:annotation></xs:element>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="VisionDetectionDataType" type="tns:VisionDetectionDataType"/>
+
+  <xs:complexType name="ListOfVisionDetectionDataType">
+    <xs:sequence>
+      <xs:element name="VisionDetectionDataType" type="tns:VisionDetectionDataType" minOccurs="0" maxOccurs="unbounded" nillable="true"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="ListOfVisionDetectionDataType" type="tns:ListOfVisionDetectionDataType" nillable="true"/>
+
+  <xs:complexType name="VisionCharacteristicDataType">
+    <xs:annotation>
+      <xs:documentation>One measured characteristic of an inspected part. OPC 12001-3, Annex E.3 compares fields with ISO 23952:2020 QIF Results concepts; it does not define a complete QIF conversion.</xs:documentation>
+    </xs:annotation>
+    <xs:sequence>
+      <xs:element name="CharacteristicId" type="xs:string" minOccurs="0" nillable="true"><xs:annotation><xs:documentation>Identifier of the characteristic measured.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="Name" type="ua:LocalizedText" minOccurs="0" nillable="true"><xs:annotation><xs:documentation>Display label of the characteristic with its locale when known, distinct from *CharacteristicId*.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="Nominal" type="xs:double" minOccurs="0"><xs:annotation><xs:documentation>Design or target value.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="Actual" type="xs:double" minOccurs="0"><xs:annotation><xs:documentation>Measured value.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="Deviation" type="xs:double" minOccurs="0"><xs:annotation><xs:documentation>*Actual* minus *Nominal*.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="LowerTolerance" type="xs:double" minOccurs="0"><xs:annotation><xs:documentation>Lower tolerance limit, relative to *Nominal*.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="UpperTolerance" type="xs:double" minOccurs="0"><xs:annotation><xs:documentation>Upper tolerance limit, relative to *Nominal*.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="Uncertainty" type="xs:double" minOccurs="0"><xs:annotation><xs:documentation>Expanded measurement uncertainty in the same unit as *Actual*. See OPC 12001-3, 8.1 for the Vision coverage factor. 0 means uncertainty was not reported, not that it was negligible. A *Server* that does not evaluate uncertainty reports 0.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="Unit" type="ua:EUInformation" minOccurs="0" nillable="true"><xs:annotation><xs:documentation>Engineering unit of *Nominal*, *Actual*, and *Deviation*.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="Status" type="tns:VisionToleranceStatusEnum" minOccurs="0"><xs:annotation><xs:documentation>Per-characteristic outcome.</xs:documentation></xs:annotation></xs:element>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="VisionCharacteristicDataType" type="tns:VisionCharacteristicDataType"/>
+
+  <xs:complexType name="ListOfVisionCharacteristicDataType">
+    <xs:sequence>
+      <xs:element name="VisionCharacteristicDataType" type="tns:VisionCharacteristicDataType" minOccurs="0" maxOccurs="unbounded" nillable="true"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="ListOfVisionCharacteristicDataType" type="tns:ListOfVisionCharacteristicDataType" nillable="true"/>
+
+  <xs:complexType name="VisionStreamSessionDataType">
+    <xs:annotation>
+      <xs:documentation>A leased out-of-band media session. The *Server* returns *Uri* through a *Method* rather than publishing it as a browsable *Variable* because *Uri* may embed a single-use or time-limited credential. *ExpiresAt* bounds the lease.</xs:documentation>
+    </xs:annotation>
+    <xs:sequence>
+      <xs:element name="SessionToken" type="xs:base64Binary" minOccurs="0" nillable="true"><xs:annotation><xs:documentation>Opaque token identifying the lease.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="Uri" type="xs:string" minOccurs="0" nillable="true"><xs:annotation><xs:documentation>Media URI for the out-of-band stream.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="Protocol" type="tns:VisionStreamProtocolEnum" minOccurs="0"><xs:annotation><xs:documentation>Granted out-of-band protocol. The *Server* does not return *DataChannel* in this edition.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="ExpiresAt" type="xs:dateTime" minOccurs="0"><xs:annotation><xs:documentation>Expiry of the stream lease.</xs:documentation></xs:annotation></xs:element>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="VisionStreamSessionDataType" type="tns:VisionStreamSessionDataType"/>
+
+  <xs:complexType name="ListOfVisionStreamSessionDataType">
+    <xs:sequence>
+      <xs:element name="VisionStreamSessionDataType" type="tns:VisionStreamSessionDataType" minOccurs="0" maxOccurs="unbounded" nillable="true"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="ListOfVisionStreamSessionDataType" type="tns:ListOfVisionStreamSessionDataType" nillable="true"/>
+
+  <xs:complexType name="VisionClipEnvelopeDataType">
+    <xs:annotation>
+      <xs:documentation>An image descriptor and its encoded bytes for one acquisition.</xs:documentation>
+    </xs:annotation>
+    <xs:sequence>
+      <xs:element name="Image" type="tns:VisionImageReferenceDataType" minOccurs="0" nillable="true"><xs:annotation><xs:documentation>Descriptor of the encoded image.</xs:documentation></xs:annotation></xs:element>
+      <xs:element name="Bytes" type="xs:base64Binary" minOccurs="0" nillable="true"><xs:annotation><xs:documentation>Encoded image bytes whose digest matches *Image.Digest*.</xs:documentation></xs:annotation></xs:element>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="VisionClipEnvelopeDataType" type="tns:VisionClipEnvelopeDataType"/>
+
+  <xs:complexType name="ListOfVisionClipEnvelopeDataType">
+    <xs:sequence>
+      <xs:element name="VisionClipEnvelopeDataType" type="tns:VisionClipEnvelopeDataType" minOccurs="0" maxOccurs="unbounded" nillable="true"/>
+    </xs:sequence>
+  </xs:complexType>
+  <xs:element name="ListOfVisionClipEnvelopeDataType" type="tns:ListOfVisionClipEnvelopeDataType" nillable="true"/>
+
+</xs:schema>

@@ -33,8 +33,6 @@ namespace Robotics
         private const string CellPrimPath = "/Cell";
         private const string RobotsScopePrimPath = "/Cell/Robots";
         private const string ToolSuffix = "/Base/J1/J2/J3/J4/J5/J6/Flange/Tool";
-        private const uint MotionDeviceTypeId = 1004;
-        private const uint AxisTypeId = 16601;
 
         // Axis table of the reference robot, a KUKA KR 16-2. The limits are the published
         // software limits; the home values are a plausible ready pose and match the
@@ -56,10 +54,10 @@ namespace Robotics
             ("A6", "Base/J1/J2/J3/J4/J5/J6", "xformOp:rotateX", 0.0, -350.0, 350.0)
         ];
 
-        private static readonly (string BrowseName, string PrimPath, bool HasTool, double PhaseSeconds)[] s_robots =
+        private static readonly (string BrowseName, string PrimPath)[] s_robots =
         [
-            ("R1", "/Cell/Robots/R1", true, 0.0),
-            ("R2", "/Cell/Robots/R2", true, 3.0)
+            ("R1", "/Cell/Robots/R1"),
+            ("R2", "/Cell/Robots/R2")
         ];
 
         // TODO: Use a collection expression once net48 is dropped. ConditionalWeakTable is not
@@ -76,7 +74,6 @@ namespace Robotics
         private BaseDataVariableState? m_estopVar;
         private BaseDataVariableState? m_speedOverrideVar;
         private DiNodeManager? m_manager;
-        private NodeId m_r1NodeId;
         private MotionDeviceSystemState? m_robotCell;
         private readonly CellChoreographer m_choreographer;
 
@@ -95,12 +92,16 @@ namespace Robotics
         /// missing registration should fail where it is made, not look like a stopped
         /// robot.
         /// </remarks>
-        public RobotCell(ILogger<RobotCell> logger, CellChoreographer choreographer)
+        public RobotCell(
+            ILogger<RobotCell> logger, CellChoreographer choreographer, IOpenUsdHostedStageProvider? openUsdMounts = null)
         {
             m_logger = logger ?? throw new ArgumentNullException(nameof(logger));
             m_choreographer = choreographer ??
                 throw new ArgumentNullException(nameof(choreographer));
+            m_openUsdMounts = openUsdMounts;
         }
+
+        private readonly IOpenUsdHostedStageProvider? m_openUsdMounts;
 
         private DiNodeManager Manager => m_manager ??
             throw new InvalidOperationException(
@@ -115,14 +116,11 @@ namespace Robotics
             IRoboticsBuildContext context,
             CancellationToken cancellationToken)
         {
-            bool materialised = await ConfigureAddressSpaceAsync(context, cancellationToken).ConfigureAwait(false);
-            if (materialised)
+            if (await ConfigureAddressSpaceAsync(context, cancellationToken).ConfigureAwait(false))
             {
-                ushort usdNs = (ushort)Context.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
-                _ = RunDynamicToolAsync(context.InstanceNamespaceIndex, usdNs);
+                Configure(context.Nodes);
+                m_logger.RoboticsAddressSpaceReady(m_axes.Count + m_robots.Count + 1);
             }
-            Configure(context.Nodes);
-            m_logger.RoboticsAddressSpaceReady(m_axes.Count + m_robots.Count + 1);
         }
 
         /// <summary>
@@ -162,10 +160,8 @@ namespace Robotics
         internal sealed class AxisRuntime
         {
             public BaseDataVariableState Position = null!;
-            public double Home;
             public double Min;
             public double Max;
-            public double PhaseSeconds;
             public int Index;
             public string RobotId = string.Empty;
         }
@@ -197,7 +193,7 @@ namespace Robotics
                 ushort ns = context.InstanceNamespaceIndex;
                 ushort usdNs = (ushort)Context.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
                 OpenUsdRepresentationState? cellRep = null;
-                var robotReps = new List<OpenUsdRepresentationState>();
+                var deviceReps = new List<OpenUsdRepresentationState>();
 
                 await context.AddMotionDeviceSystemAsync(
                     "RobotCell",
@@ -214,20 +210,20 @@ namespace Robotics
                             "Safety",
                             ConfigureSafetyState);
 
-                        foreach ((string BrowseName, string PrimPath, bool HasTool, double PhaseSeconds) robot
-                            in s_robots)
+                        foreach ((string BrowseName, string PrimPath) robot in s_robots)
                         {
                             IMotionDeviceBuilder motionDevice = system.AddMotionDevice(
                                 robot.BrowseName,
-                                builder => BuildRobot(builder, robot, ns, usdNs, robotReps));
+                                builder => BuildRobot(builder, robot, ns, usdNs, deviceReps));
                             controller.Controls(motionDevice).UsesSafetyState(safety);
                         }
 
                         CreateComponentBinding(cellRep, usdNs, "RobotsAggregation",
                             new Guid("a1b2c3d4-0001-4a10-9c01-100000000001"),
                             OpenUsdCardinalityEnum.Many, OpenUsdCompositionArcEnum.Reference,
-                            RobotsScopePrimPath, assetReference: "@robot.usda@</Robot>",
-                            componentTypeDefinition: RoboticsType(MotionDeviceTypeId));
+                            RobotsScopePrimPath, system.State.MotionDevices!.BrowseName,
+                            assetReference: "@robot.usda@</Robot>",
+                            componentTypeDefinition: RoboticsType(Opc.Ua.Robotics.ObjectTypes.MotionDeviceType));
 
                         CreateBinding(cellRep, usdNs, "EmergencyStopBeacon",
                             new Guid("a1b2c3d4-0002-4a10-9c01-100000000002"),
@@ -256,22 +252,20 @@ namespace Robotics
                         "RobotCell was not fully materialised.");
                 }
 
-                OrganiseRepresentation(cellRep);
-                foreach (OpenUsdRepresentationState robotRep in robotReps)
+                await OrganiseRepresentationAsync(cellRep, cancellationToken).ConfigureAwait(false);
+                foreach (OpenUsdRepresentationState deviceRep in deviceReps)
                 {
-                    OrganiseRepresentation(robotRep);
+                    await OrganiseRepresentationAsync(deviceRep, cancellationToken).ConfigureAwait(false);
                 }
                 foreach (OpenUsdRepresentationState axisRep in m_axisReps)
                 {
-                    OrganiseRepresentation(axisRep);
+                    await OrganiseRepresentationAsync(axisRep, cancellationToken).ConfigureAwait(false);
                 }
-
-                Manager.ModelChangeEmissionEnabled = true;
 
                 m_logger.MaterialisedRobotCell(
                     s_robots.Length,
                     m_axes.Count,
-                    1 + robotReps.Count + m_axisReps.Count);
+                    1 + deviceReps.Count + m_axisReps.Count);
                 return true;
             }
             catch (Exception ex)
@@ -307,10 +301,10 @@ namespace Robotics
 
         private void BuildRobot(
             IMotionDeviceBuilder builder,
-            (string BrowseName, string PrimPath, bool HasTool, double PhaseSeconds) robot,
+            (string BrowseName, string PrimPath) robot,
             ushort ns,
             ushort usdNs,
-            List<OpenUsdRepresentationState> robotReps)
+            List<OpenUsdRepresentationState> deviceReps)
         {
             builder.WithComponentName(robot.BrowseName)
                 .WithCategory(MotionDeviceCategoryEnumeration.ARTICULATED_ROBOT)
@@ -320,7 +314,6 @@ namespace Robotics
                 builder.BindSpeedOverrideWrite(WriteSpeedOverrideAsync);
             }
 
-            OpenUsdRepresentationState? robotRep = null;
             IPowerTrainBuilder powerTrain = builder.AddPowerTrain(
                 $"{robot.BrowseName}_PowerTrain",
                 pt => pt.WithComponentName($"{robot.BrowseName}_PowerTrain")
@@ -337,29 +330,15 @@ namespace Robotics
 
             builder.Configure((state, ctx) =>
             {
-                // Keyed on the robot itself, not on whether it carries a tool: both robots
-                // do now, and the dynamic tool demo and the speed-override command target
-                // are deliberately R1's.
                 if (string.Equals(robot.BrowseName, "R1", StringComparison.Ordinal))
                 {
-                    m_r1NodeId = state.NodeId;
                     m_speedOverrideVar = FindRequiredChild<BaseDataVariableState>(
                         state.ParameterSet!,
                         "SpeedOverride");
                     m_speedOverrideVar.OnReadUserAccessLevel = OnReadCommandTargetUserAccessLevel;
-
-                    // Part 5 §9.32.2: only a node carrying a NodeVersion property may
-                    // trigger a ModelChangeEvent, and the framework drops entries for
-                    // nodes that lack one. Mounting the tool adds a reference to this
-                    // robot, so without this the addition is filtered out and no client
-                    // is ever told the gripper appeared - while the *removal* still
-                    // reports, because a deleted node is no longer in the manager's index
-                    // and takes the "not mine, pass it through" path. A connector that
-                    // starts while the tool is detached would then never compose it.
-                    _ = state.EnableModelChangeTracking(ns);
                 }
 
-                robotRep = AttachRepresentation(state, robot.PrimPath, usdNs);
+                OpenUsdRepresentationState robotRep = AttachRepresentation(state, robot.PrimPath, usdNs);
                 m_robots.Add(new RobotRuntime
                 {
                     SourceId = robot.BrowseName,
@@ -367,40 +346,43 @@ namespace Robotics
                     Robot = state,
                     Representation = robotRep
                 });
-                robotReps.Add(robotRep);
-            });
+                deviceReps.Add(robotRep);
+                CreateComponentBinding(robotRep, usdNs, "AxesAggregation",
+                    GuidFor(robot.BrowseName + ":axes"),
+                    OpenUsdCardinalityEnum.Many, OpenUsdCompositionArcEnum.Child,
+                    robot.PrimPath, state.Axes!.BrowseName,
+                    componentTypeDefinition: RoboticsType(Opc.Ua.Robotics.ObjectTypes.AxisType));
 
-            if (robotRep == null)
-            {
-                return;
-            }
+                CreateBinding(robotRep, usdNs, "EmergencyStopWarning",
+                    GuidFor(robot.BrowseName + ":warning"),
+                    m_estopVar!.NodeId, robot.PrimPath + "/Warning", "visibility", "token",
+                    OpenUsdRenderTargetKindEnum.Visibility, 1.0,
+                    bindingTypeId: Opc.Ua.OpenUsd.ObjectTypes.OpenUsdAlarmBindingType,
+                    alarmAspect: OpenUsdAlarmAspectEnum.ActiveState);
 
-            CreateComponentBinding(robotRep, usdNs, "AxesAggregation",
-                GuidFor(robot.BrowseName + ":axes"),
-                OpenUsdCardinalityEnum.Many, OpenUsdCompositionArcEnum.Child,
-                robot.PrimPath, componentTypeDefinition: RoboticsType(AxisTypeId));
-
-            CreateBinding(robotRep, usdNs, "EmergencyStopWarning",
-                GuidFor(robot.BrowseName + ":warning"),
-                m_estopVar!.NodeId, robot.PrimPath + "/Warning", "visibility", "token",
-                OpenUsdRenderTargetKindEnum.Visibility, 1.0,
-                bindingTypeId: Opc.Ua.OpenUsd.ObjectTypes.OpenUsdAlarmBindingType,
-                alarmAspect: OpenUsdAlarmAspectEnum.ActiveState);
-
-            if (robot.HasTool)
-            {
+                var gripper = new BaseObjectState(state)
+                {
+                    SymbolicName = "Gripper",
+                    BrowseName = new QualifiedName("Gripper", ns),
+                    DisplayName = new LocalizedText("Gripper"),
+                    TypeDefinitionId = Opc.Ua.ObjectTypeIds.BaseObjectType,
+                    ReferenceTypeId = Opc.Ua.ReferenceTypeIds.HasComponent
+                };
+                state.AddChild(gripper);
+                string toolPath = robot.PrimPath + ToolSuffix;
+                deviceReps.Add(AttachRepresentation(gripper, toolPath, usdNs));
+                AssignInstanceSubtree(gripper, state);
                 CreateComponentBinding(robotRep, usdNs, "GripperTool",
                     GuidFor(robot.BrowseName + ":tool"),
                     OpenUsdCardinalityEnum.One, OpenUsdCompositionArcEnum.Reference,
-                    robot.PrimPath + ToolSuffix, assetReference: "@tool.usda@</Gripper>",
-                    dynamic: true, changeEventSource: Opc.Ua.ObjectIds.Server,
+                    toolPath, gripper.BrowseName, assetReference: "@tool.usda@</Gripper>",
                     componentTypeDefinition: Opc.Ua.ObjectTypeIds.BaseObjectType);
-            }
+            });
         }
 
         private void BuildAxis(
             IAxisBuilder builder,
-            (string BrowseName, string PrimPath, bool HasTool, double PhaseSeconds) robot,
+            (string BrowseName, string PrimPath) robot,
             (string Name, string LinkPrimPath, string RotateOp, double Home, double Min, double Max) axis,
             int index,
             ushort usdNs)
@@ -418,18 +400,14 @@ namespace Robotics
                 CreateBinding(axisRep, usdNs, "Articulation",
                     GuidFor($"{robot.BrowseName}:{axis.Name}:articulation"),
                     position.NodeId, linkPrim, axis.RotateOp, "double",
-                    OpenUsdRenderTargetKindEnum.Rotation, 1.0,
-                    signalRole: OpenUsdSignalRoleEnum.Observable,
-                    sourceSemanticId: "0173-1#02-BAF564#005");
+                    OpenUsdRenderTargetKindEnum.Rotation, 1.0);
 
                 m_axisReps.Add(axisRep);
                 m_axes.Add(new AxisRuntime
                 {
                     Position = position,
-                    Home = axis.Home,
                     Min = axis.Min,
                     Max = axis.Max,
-                    PhaseSeconds = robot.PhaseSeconds,
                     Index = index,
                     RobotId = robot.BrowseName
                 });
@@ -508,63 +486,6 @@ namespace Robotics
                 }
             }
             return false;
-        }
-
-        private async Task RunDynamicToolAsync(ushort ns, ushort usdNs)
-        {
-            try
-            {
-                if (m_r1NodeId.IsNull)
-                {
-                    return;
-                }
-                await Task.Delay(3000).ConfigureAwait(false);
-                while (!m_r1NodeId.IsNull)
-                {
-                    NodeId toolId = await AddMountedToolAsync(ns, usdNs).ConfigureAwait(false);
-                    if (toolId.IsNull)
-                    {
-                        return;
-                    }
-                    m_logger.GripperToolMounted();
-                    await Task.Delay(12000).ConfigureAwait(false);
-                    _ = await Manager.AddressSpace.RemoveNodeAsync(toolId).ConfigureAwait(false);
-                    m_logger.DetachedGripperTool(toolId);
-                    await Task.Delay(6000).ConfigureAwait(false);
-                }
-            }
-            catch (Exception ex)
-            {
-                m_logger.DynamicToolFailed(ex);
-            }
-        }
-
-        private async Task<NodeId> AddMountedToolAsync(ushort ns, ushort usdNs)
-        {
-            if (m_r1NodeId.IsNull)
-            {
-                return NodeId.Null;
-            }
-            var tool = new BaseObjectState(null)
-            {
-                SymbolicName = "MountedTool",
-                BrowseName = new QualifiedName("MountedTool", ns),
-                DisplayName = new LocalizedText("MountedTool"),
-                TypeDefinitionId = Opc.Ua.ObjectTypeIds.BaseObjectType
-            };
-
-            _ = SystemContext.CreateRepresentation(
-                tool,
-                m_cellStage!.NodeId,
-                s_robots[0].PrimPath + ToolSuffix,
-                usdNs);
-
-            NodeId newId = (await Manager.AddressSpace.AddNodeAsync(
-                tool,
-                new AddNodeOptions { ParentId = m_r1NodeId, NodeIds = NodeIdAssignment.Assign },
-                CancellationToken.None).ConfigureAwait(false)).NodeId;
-            m_logger.AttachedGripperTool(newId);
-            return newId;
         }
 
         internal async ValueTask ConfigurePositioningAsync(PositioningServerContext context)
@@ -851,11 +772,6 @@ namespace Robotics
         public static partial void MaterialisedRobotCell(
             this ILogger logger, int robotCount, int axisCount, int repCount);
 
-        [LoggerMessage(EventId = MinimalRobotServerEventIds.RobotCell + 2,
-            Level = LogLevel.Information,
-            Message = "Dynamic composition: attached gripper tool (NodeId={NodeId}); model-change emitted.")]
-        public static partial void AttachedGripperTool(this ILogger logger, NodeId nodeId);
-
         [LoggerMessage(EventId = MinimalRobotServerEventIds.RobotCell + 3,
             Level = LogLevel.Information,
             Message = "Configured RSL/GPOS positioning for {RobotCount} robots.")]
@@ -865,21 +781,6 @@ namespace Robotics
             Level = LogLevel.Error,
             Message = "Failed to materialise RobotCell.")]
         public static partial void RobotCellFailed(this ILogger logger, Exception exception);
-
-        [LoggerMessage(EventId = MinimalRobotServerEventIds.RobotCell + 6,
-            Level = LogLevel.Information,
-            Message = "Dynamic composition mounted the gripper tool on R1.")]
-        public static partial void GripperToolMounted(this ILogger logger);
-
-        [LoggerMessage(EventId = MinimalRobotServerEventIds.RobotCell + 7,
-            Level = LogLevel.Warning,
-            Message = "Dynamic tool composition failed.")]
-        public static partial void DynamicToolFailed(this ILogger logger, Exception exception);
-
-        [LoggerMessage(EventId = MinimalRobotServerEventIds.RobotCell + 8,
-            Level = LogLevel.Information,
-            Message = "Dynamic composition: detached gripper tool (NodeId={NodeId}); model-change emitted.")]
-        public static partial void DetachedGripperTool(this ILogger logger, NodeId nodeId);
 
         [LoggerMessage(EventId = MinimalRobotServerEventIds.RobotCell + 9,
             Level = LogLevel.Information,

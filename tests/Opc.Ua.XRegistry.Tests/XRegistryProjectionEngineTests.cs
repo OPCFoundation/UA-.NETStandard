@@ -252,7 +252,11 @@ namespace Opc.Ua.XRegistry.Tests
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(harness.Registry.Epoch, Is.Not.Null);
-            Assert.That(harness.Added, Does.Contain(harness.Registry.Epoch));
+            var children = new List<BaseInstanceState>();
+            harness.Registry.GetChildren(harness.Context, children);
+            Assert.That(children, Does.Contain(harness.Registry.Epoch));
+            Assert.That(harness.Added, Does.Not.Contain(harness.Registry.Epoch),
+                "The host owns the mandatory generated child; reconciliation must not publish it again.");
             Assert.That(harness.Registry.Epoch!.Value, Is.EqualTo(1u));
             harness.Strategy.EventSnapshot = EmptyEventSnapshot(5);
             await harness.Engine.ReconcileProjectionAsync(CancellationToken.None).ConfigureAwait(false);
@@ -1431,7 +1435,8 @@ namespace Opc.Ua.XRegistry.Tests
                         Assert.That(harness.Events.Any(evt => evt.GetType() == specialized), Is.True);
                         ResourceUpdatedEventState updated =
                             harness.Events.OfType<ResourceUpdatedEventState>().Single();
-                        Assert.That(updated.Changed!.Value.ToArray(), Does.Contain("meta.deprecated"));
+                        Cloud436EventAssertions.HasNoChangedChild(harness.Context, updated);
+                        Assert.That(updated.Subject!.Value, Is.EqualTo("/groups/schemas/resources/pump"));
                     });
             }
         }
@@ -1586,10 +1591,9 @@ namespace Opc.Ua.XRegistry.Tests
                     Assert.That(
                         harness.Events.Select(evt => evt.GetType()),
                         Is.EquivalentTo(new[] { typeof(ResourceUpdatedEventState) }));
-                    Assert.That(
-                        harness.Events.OfType<ResourceUpdatedEventState>()
-                            .Single().Changed!.Value.ToArray(),
-                        Does.Contain("meta.labels"));
+                    ResourceUpdatedEventState updated = harness.Events.OfType<ResourceUpdatedEventState>().Single();
+                    Cloud436EventAssertions.HasNoChangedChild(harness.Context, updated);
+                    Assert.That(updated.MetaEpoch!.Value, Is.EqualTo(3u));
                 });
 
             harness.Events.Clear();
@@ -1664,7 +1668,8 @@ namespace Opc.Ua.XRegistry.Tests
                 {
                     Assert.That(harness.Events, Has.Count.EqualTo(1));
                     Assert.That(harness.Events[0], Is.SameAs(updated));
-                    Assert.That(updated.Changed!.Value.ToArray(), Is.EqualTo(s_defaultSwitchChanged));
+                    Cloud436EventAssertions.HasNoChangedChild(harness.Context, updated);
+                    Assert.That(updated.Subject!.Value, Is.EqualTo("/groups/schemas/resources/pump"));
                 });
         }
 
@@ -2708,7 +2713,8 @@ namespace Opc.Ua.XRegistry.Tests
                     Assert.That(harness.Events[0], Is.SameAs(updated));
                     Assert.That(updated.Epoch!.Value, Is.EqualTo(7u));
                     Assert.That(updated.MetaEpoch!.Value, Is.EqualTo(4u));
-                    Assert.That(updated.Changed!.Value.ToArray(), Is.EqualTo(expectedChanged));
+                    Cloud436EventAssertions.HasNoChangedChild(harness.Context, updated);
+                    Assert.That(updated.Subject!.Value, Is.EqualTo("/groups/schemas/resources/pump"));
                 });
         }
 
@@ -3136,12 +3142,10 @@ namespace Opc.Ua.XRegistry.Tests
                     XRegistryServerTestHarness.CreateServer(XRegistryWellKnown.XRegistryNamespaceUri);
                 ServerSystemContext context = server.Object.DefaultSystemContext.Copy();
                 context.NamespaceUris.GetIndexOrAppend(XRegistryWellKnown.XRegistryNamespaceUri);
-                var registry = new RegistryState(null)
-                {
-                    NodeId = new NodeId("TestRegistry", 1),
-                    BrowseName = new QualifiedName("TestRegistry", 1),
-                    DisplayName = new LocalizedText("TestRegistry")
-                };
+                RegistryState registry = context.CreateInstanceOfRegistryType(
+                    parent: null!, new QualifiedName("TestRegistry", 1));
+                registry.NodeId = new NodeId("TestRegistry", 1);
+                registry.DisplayName = new LocalizedText("TestRegistry");
                 registry.AddCreateGroup(context)
                     .AddGetOrCreateGroup(context)
                     .AddLabels(context);
@@ -4101,21 +4105,6 @@ namespace Opc.Ua.XRegistry.Tests
             public bool IsDefaultVersion { get; }
         }
 
-        private static readonly string[] s_defaultSwitchChanged =
-        [
-            "alpha",
-            "createdat",
-            "epoch",
-            "format",
-            "isdefault",
-            "labels",
-            "meta.defaultversionid",
-            "modifiedat",
-            "thing",
-            "versionid",
-            "xid",
-            "zeta"
-        ];
 
         private static readonly string[] s_expectedCreatedResourceSubjects =
         [

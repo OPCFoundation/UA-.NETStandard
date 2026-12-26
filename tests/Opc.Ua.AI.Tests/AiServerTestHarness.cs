@@ -3,7 +3,6 @@
 
 using System.Collections.Generic;
 using System.Threading.Tasks;
-using Microsoft.Extensions.Options;
 using Moq;
 using Opc.Ua;
 using Opc.Ua.AI.Inference;
@@ -26,20 +25,37 @@ namespace Opc.Ua.AI.Tests
         /// <summary>
         /// Creates a node manager with its address space already built.
         /// </summary>
-        public static async Task<AINodeManager> CreateAsync(
+        public static Task<AINodeManager> CreateAsync(
             InferenceBackends backends,
             AIOptions? options = null,
             InferenceBackendOptions? backendOptions = null)
         {
-            Mock<IServerInternal> server = CreateServer();
+            backendOptions = backendOptions?.Snapshot() ?? new InferenceBackendOptions { Site = backends.Primary.Site };
+            if (backendOptions.Models.Count == 0)
+            {
+                AddTestModel(backendOptions, "primary-model");
+            }
+            InferenceBackendOptions? fallbackOptions = null;
+            if (backends.Fallback is { } fallback)
+            {
+                fallbackOptions = new InferenceBackendOptions { Site = fallback.Site };
+                AddTestModel(fallbackOptions, "fallback-model");
+            }
 
+            return CreateAsync(new AIServiceDefinition(
+                backends, options ?? new AIOptions(), backendOptions, fallbackOptions));
+        }
+
+        /// <summary>
+        /// Creates the actual node manager using a pre-admitted definition.
+        /// </summary>
+        public static async Task<AINodeManager> CreateAsync(AIServiceDefinition definition)
+        {
 #pragma warning disable CA2000 // the caller disposes the node manager
             var manager = new AINodeManager(
-                server.Object.AsNodeProviderContext(),
+                CreateServer().Object.AsNodeProviderContext(),
                 null!,
-                backends,
-                Options.Create(options ?? new AIOptions()),
-                Options.Create(backendOptions ?? new InferenceBackendOptions()));
+                definition);
 #pragma warning restore CA2000
 
             await manager
@@ -47,6 +63,14 @@ namespace Opc.Ua.AI.Tests
                 .ConfigureAwait(false);
 
             return manager;
+        }
+
+        /// <summary>
+        /// Configures an explicit local test model target without discovering an external provider.
+        /// </summary>
+        public static void AddTestModel(InferenceBackendOptions options, string name = "test-model")
+        {
+            options.Models.Add(new BackendModel { Publisher = "test", Name = name, Version = "1" });
         }
 
         /// <summary>
@@ -73,20 +97,19 @@ namespace Opc.Ua.AI.Tests
         }
 
         /// <summary>
-        /// Seeds the base types the AI model derives from.
+        /// Seeds the Core supertypes used by the AI and xRegistry models.
         /// </summary>
         /// <remarks>
         /// A real Server loads these with the core NodeSet. The type table rejects a
-        /// subtype whose supertype it does not already know, so anything the model
-        /// reaches for has to be here - including the Part 10 program state machine,
-        /// which <c>AiJobType</c> subtypes so that a long inference has a lifecycle
-        /// clients already understand.
+        /// subtype whose supertype it does not already know, so the mock supplies
+        /// the dependencies that a real server would have already registered.
         /// </remarks>
         public static TypeTable CreateTypeTable(NamespaceTable namespaceUris)
         {
             var typeTable = new TypeTable(namespaceUris);
 
             typeTable.AddSubtype(Opc.Ua.ObjectTypeIds.BaseObjectType, NodeId.Null);
+            typeTable.AddSubtype(Opc.Ua.ObjectTypeIds.BaseInterfaceType, Opc.Ua.ObjectTypeIds.BaseObjectType);
             typeTable.AddSubtype(Opc.Ua.ObjectTypeIds.FolderType, Opc.Ua.ObjectTypeIds.BaseObjectType);
             typeTable.AddSubtype(Opc.Ua.ObjectTypeIds.FileType, Opc.Ua.ObjectTypeIds.BaseObjectType);
             typeTable.AddSubtype(
@@ -108,6 +131,9 @@ namespace Opc.Ua.AI.Tests
             typeTable.AddSubtype(Opc.Ua.DataTypeIds.BaseDataType, NodeId.Null);
             typeTable.AddSubtype(Opc.Ua.DataTypeIds.Structure, Opc.Ua.DataTypeIds.BaseDataType);
             typeTable.AddSubtype(Opc.Ua.DataTypeIds.Enumeration, Opc.Ua.DataTypeIds.BaseDataType);
+            typeTable.AddSubtype(Opc.Ua.DataTypeIds.Number, Opc.Ua.DataTypeIds.BaseDataType);
+            typeTable.AddSubtype(Opc.Ua.DataTypeIds.Double, Opc.Ua.DataTypeIds.Number);
+            typeTable.AddSubtype(Opc.Ua.DataTypeIds.Duration, Opc.Ua.DataTypeIds.Double);
 
             typeTable.AddSubtype(Opc.Ua.ReferenceTypeIds.References, NodeId.Null);
             typeTable.AddSubtype(

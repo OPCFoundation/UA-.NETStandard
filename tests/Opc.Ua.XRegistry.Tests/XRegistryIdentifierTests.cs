@@ -24,6 +24,7 @@ namespace Opc.Ua.XRegistry.Tests
         [TestCase("textures/albedo.png", "textures.albedo.png")]
         [TestCase("pkg.usdz[tex/a.png]", "pkg.usdz-tex.a.png")]
         [TestCase("urn:dev:ops:32473-pump-01", "urn.dev.ops.32473-pump-01")]
+        [TestCase("URN:Dev:Ops", "URN.Dev.Ops")]
         [TestCase("https://contoso.org/things/pump-01", "org.contoso.things.pump-01")]
         public void PublishedExamplesConstructTheExpectedIdentifier(
             string sourceIdentity,
@@ -327,6 +328,25 @@ namespace Opc.Ua.XRegistry.Tests
                 [plain.ToUpperInvariant()]);
 
             Assert.That(disambiguated, Is.Not.EqualTo(plain));
+        }
+
+        /// <summary>
+        /// Checks the allocation portion of XREG-CTT-092, not persistent reservation.
+        /// </summary>
+        [Test]
+        public void CaseOnlyCollisionHashesTheNewExactSourceIdentity()
+        {
+            string first = XRegistryIdentifier.FromSourceIdentity("urn:catalog:pump");
+            string second = XRegistryIdentifier.FromSourceIdentity("urn:catalog:Pump", [first], "td.");
+            string collision = XRegistryIdentifier.FromSourceIdentity(
+                "urn:catalog:Pump", ["td." + first], "td.");
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(first, Is.EqualTo("urn.catalog.pump"));
+                Assert.That(second, Is.EqualTo("td.urn.catalog.Pump"));
+                Assert.That(collision, Is.EqualTo("td.urn.catalog.Pump.17af2932"));
+            });
         }
 
         [Test]

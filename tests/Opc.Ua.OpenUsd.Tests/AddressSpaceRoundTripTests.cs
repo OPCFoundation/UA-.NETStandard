@@ -16,8 +16,6 @@ namespace Opc.Ua.OpenUsd.Tests
     [TestFixture]
     public class AddressSpaceRoundTripTests
     {
-        // ---- Headline round trip (§7.2, §7.4) ------------------------------------------
-
         [Test]
         [TestCase("Plant.usda")]
         [TestCase("Cell.usda")]
@@ -43,7 +41,12 @@ namespace Opc.Ua.OpenUsd.Tests
         {
             // Annex B.4: a georeferenced scene still round-trips because the portable AddIns the
             // materializer dual-authors are deliberately not re-emitted on export.
-            var stage = new UsdStage("Geo") { DefaultPrim = "Site", UpAxis = "Z", MetersPerUnit = 1.0 };
+            var stage = new UsdStage("Geo")
+            {
+                DefaultPrim = "Site",
+                UpAxis = UsdStageUpAxis.Authored("Z"),
+                MetersPerUnit = UsdStageLinearUnits.Authored(1.0)
+            };
             var site = new UsdPrim("Site", "Xform");
             site.ApiSchemas.Add(new UsdApiSchema("CesiumGeoreferencePrim"));
             site.Attributes.Add(new UsdAttribute("cesium:anchor:latitude", "double") { Value = UsdValue.From(47.6062) });
@@ -76,8 +79,6 @@ namespace Opc.Ua.OpenUsd.Tests
             string? difference = UsdSceneSignature.FirstDifference(stage, exported);
             Assert.That(difference, Is.Null, difference);
         }
-
-        // ---- Exporter value/connection round trip (§7.2, §5.4) -------------------------
 
         [Test]
         public void Export_ArrayValue_RoundTrips()

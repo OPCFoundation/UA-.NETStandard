@@ -29,15 +29,6 @@ namespace Opc.Ua.Vision.Server
             CancellationToken cancellationToken);
 
         /// <summary>
-        /// Publishes an inspection result, either creating a new result or
-        /// annotating an existing one referenced by
-        /// <see cref="VisionSubmitInspectionResultRequest.ResultId"/>.
-        /// </summary>
-        ValueTask<ServiceResult> SubmitInspectionResultAsync(
-            VisionSubmitInspectionResultRequest request,
-            CancellationToken cancellationToken);
-
-        /// <summary>
         /// Submits a correction to a previously published result.
         /// </summary>
         ValueTask<ServiceResult> SubmitCorrectionAsync(
@@ -54,6 +45,23 @@ namespace Opc.Ua.Vision.Server
     }
 
     /// <summary>
+    /// Enables retained inspection reconciliations on a pipeline's feedback object.
+    /// </summary>
+    public interface IVisionInspectionReconciliationSink : IVisionFeedbackSink
+    {
+        /// <summary>
+        /// Gets the maximum number of retained reconciliation records. Zero disables the Method.
+        /// </summary>
+        uint MaxRetainedReconciliations { get; }
+
+        /// <summary>
+        /// Authorizes this caller to reconcile results in the pipeline, independently of other feedback Methods.
+        /// The server checks whether the result is retained in the pipeline only after authorization succeeds.
+        /// </summary>
+        ValueTask<ServiceResult> AuthorizeReconciliationAsync(NodeCallbackContext context, NodeId pipelineId);
+    }
+
+    /// <summary>
     /// Input to
     /// <see cref="IVisionFeedbackSink.SubmitDetectionsAsync"/>.
     /// </summary>
@@ -64,16 +72,6 @@ namespace Opc.Ua.Vision.Server
         VisionImageReferenceDataType FrameReference,
         ByteString InlineImage,
         bool SceneIsEmpty = false);
-
-    /// <summary>
-    /// Input to
-    /// <see cref="IVisionFeedbackSink.SubmitInspectionResultAsync"/>.
-    /// </summary>
-    public sealed record VisionSubmitInspectionResultRequest(
-        NodeId Pipeline,
-        string ResultId,
-        VisionResultEvaluationEnum Evaluation,
-        ArrayOf<VisionCharacteristicDataType> Characteristics);
 
     /// <summary>
     /// Input to

@@ -21,31 +21,40 @@ namespace Opc.Ua.AI.Server
         /// on any deployment worth having, and blocking a Server thread on one would
         /// make throughput a function of model latency.
         /// </remarks>
-        private void WireDeploymentMethods(DeploymentState deployment)
+        private void WireDeploymentMethods(DeploymentState deployment, AIInferenceBinding binding)
         {
-            Child<InvokeMethodState>(deployment, BrowseNames.Invoke).OnCall =
-                (context, method, objectId, payload, payloadUri, contentType, parameters, timeout) =>
-                    InvokeAsync(
-                        context.SystemContext,
-                        method,
-                        objectId,
-                        payload,
-                        payloadUri,
-                        contentType,
-                        parameters,
-                        timeout,
-                        context.CancellationToken);
+            if (binding.Options.MaxInlinePayloadSize != 0)
+            {
+                InvokeMethodState invoke = Child<InvokeMethodState>(deployment, BrowseNames.Invoke);
+                invoke.OnCall =
+                    (context, method, objectId, payload, payloadUri, contentType, parameters, timeout) =>
+                        InvokeAsync(
+                            context.SystemContext,
+                            method,
+                            objectId,
+                            payload,
+                            payloadUri,
+                            contentType,
+                            parameters,
+                            timeout,
+                            context.CancellationToken);
 
-            Child<InvokeAsyncMethodState>(deployment, BrowseNames.InvokeAsync).OnCall =
-                (context, method, objectId, payload, payloadUri, contentType, parameters) =>
-                    StartJobAsync(
-                        context.SystemContext,
-                        objectId,
-                        payload,
-                        payloadUri,
-                        contentType,
-                        parameters,
-                        context.CancellationToken);
+                if (InlineHoldLastProvider(binding) is not null)
+                {
+                    WireHoldLastParameterResults(invoke);
+                }
+
+                Child<InvokeAsyncMethodState>(deployment, BrowseNames.InvokeAsync).OnCall =
+                    (context, method, objectId, payload, payloadUri, contentType, parameters) =>
+                        StartJobAsync(
+                            context.SystemContext,
+                            objectId,
+                            payload,
+                            payloadUri,
+                            contentType,
+                            parameters,
+                            context.CancellationToken);
+            }
 
             Child<GetCapabilitiesMethodState>(deployment, BrowseNames.GetCapabilities)
                 .OnCall =
@@ -115,6 +124,14 @@ namespace Opc.Ua.AI.Server
                 };
             }
 
+            AIInferenceBinding binding = BindingFor(deployment);
+            if (binding.Provider is IInlineInferenceBackend provider)
+            {
+                return await InvokeWithAnsweringTargetAsync(
+                    context, method, deployment, binding, provider, payload, contentType, parameters, timeout, ct)
+                    .ConfigureAwait(false);
+            }
+
             if (!TryNormalizeParameters(parameters, out Dictionary<string, string>? normalized))
             {
                 return new InvokeMethodStateResult
@@ -125,7 +142,7 @@ namespace Opc.Ua.AI.Server
 
             ReadOnlyMemory<byte> body = payload.Memory;
 
-            if (body.Length > m_backendOptions.MaxInlinePayloadSize)
+            if (body.Length > binding.Options.MaxInlinePayloadSize)
             {
                 BeginTransferMethodStateResult transfer =
                     await BeginTransferAsync(
@@ -207,19 +224,30 @@ namespace Opc.Ua.AI.Server
                 };
             }
 
-            return new InvokeMethodStateResult
+            ct.ThrowIfCancellationRequested();
+            RetainedInferenceModel? answeringModel = RetainConfiguredAnswer(outcome);
+            if (answeringModel is null)
+            {
+                return new InvokeMethodStateResult
+                {
+                    ServiceResult = ServiceResult.Create(
+                        StatusCodes.BadUnexpectedError, "The provider did not identify a registered answering model.")
+                };
+            }
+
+            return ProjectInlineResult(new InvokeMethodStateResult
             {
                 ServiceResult = ServiceResult.Good,
                 ResponsePayload = new ByteString(outcome.Result.Payload.ToArray()),
                 ResponseContentType = outcome.Result.ContentType,
-                ModelUsed = outcome.ModelUsed,
+                ResultTimestamp = DateTime.UtcNow,
                 Usage = ToUsage(outcome.Result),
                 FinishReason = ToFinishReason(outcome.Result.Finish),
                 SafetyAssessment = [],
                 RetryAfter = 0,
                 TransferRequired = false,
                 Transfer = NodeId.Null
-            };
+            }, answeringModel);
         }
 
         /// <summary>
@@ -245,31 +273,40 @@ namespace Opc.Ua.AI.Server
                 };
             }
 
-            IInferenceBackend backend = BackendFor(deployment);
-            BackendProbe probe = await backend.ProbeAsync(ct).ConfigureAwait(false);
+            AIInferenceBinding binding = BindingFor(deployment);
+            BackendProbe probe = await binding.Provider.ProbeAsync(ct).ConfigureAwait(false);
 
             IReadOnlyList<BackendModel> models = probe.Reachable
-                ? await backend.ListModelsAsync(null, 16, ct).ConfigureAwait(false)
+                ? await binding.Provider.ListModelsAsync(binding.Model.Name, 0, ct).ConfigureAwait(false)
                 : Array.Empty<BackendModel>();
 
             var capabilities = new List<CapabilityDataType>
             {
                 new() { Name = "reachable", Supported = probe.Reachable },
-                new() { Name = "inline-payload", Supported = true },
-                new() { Name = "chunked-transfer", Supported = true },
+                new() { Name = "inline-payload", Supported = deployment.Invoke?.OnCall is not null },
+                new() { Name = "chunked-transfer", Supported = deployment.BeginTransfer?.OnCall is not null },
                 new()
                 {
                     Name = "async-inference",
-                    Supported = true
+                    Supported = deployment.InvokeAsync?.OnCall is not null
                 }
             };
 
-            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var seen = new HashSet<string>(StringComparer.Ordinal)
+            {
+                "reachable", "inline-payload", "chunked-transfer", "async-inference"
+            };
             foreach (BackendModel model in models)
             {
+                if (model.Publisher != binding.Model.Publisher ||
+                    model.Name != binding.Model.Name ||
+                    model.Version != binding.Model.Version)
+                {
+                    continue;
+                }
                 foreach (string capability in model.Capabilities)
                 {
-                    if (seen.Add(capability))
+                    if (!string.IsNullOrWhiteSpace(capability) && seen.Add(capability))
                     {
                         capabilities.Add(new CapabilityDataType
                         {

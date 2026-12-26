@@ -115,19 +115,6 @@ namespace Opc.Ua.Vision.Intent.Tests.Infrastructure
             return ServiceResult.Good;
         }
 
-        public ValueTask<ServiceResult> SubmitInspectionResultAsync(
-            VisionSubmitInspectionResultRequest request,
-            CancellationToken cancellationToken)
-        {
-            if (request == null)
-            {
-                throw new ArgumentNullException(nameof(request));
-            }
-            cancellationToken.ThrowIfCancellationRequested();
-            return new ValueTask<ServiceResult>(new ServiceResult(
-                StatusCodes.BadNotSupported,
-                LocalizedText.From("The test pipeline publishes DetectionResultType only.")));
-        }
 
         public async ValueTask<ServiceResult> SubmitCorrectionAsync(
             VisionSubmitCorrectionRequest request,

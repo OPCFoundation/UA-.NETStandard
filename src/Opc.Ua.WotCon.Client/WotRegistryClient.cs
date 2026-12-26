@@ -170,11 +170,7 @@ namespace Opc.Ua.WotCon.Client
                 throw new ArgumentException("Group id is required.", nameof(groupId));
             }
             NodeId groupNodeId = await Proxy.CreateGroupAsync(groupId, ct).ConfigureAwait(false);
-            groupId = await WotProvisioningContract.ReadAssignedIdentifierAsync(Session, groupNodeId, "GroupId", ct)
-                .ConfigureAwait(false);
-            bool distinct = await UsesDistinctHierarchyAsync(ct).ConfigureAwait(false);
-            return await OpenGroupClientAsync(Session, groupNodeId, groupId, Telemetry, ct, distinct)
-                .ConfigureAwait(false);
+            return await OpenQualifiedGroupAsync(null, groupNodeId, ct).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -195,11 +191,7 @@ namespace Opc.Ua.WotCon.Client
             }
             (NodeId groupNodeId, bool created) = await Proxy
                 .GetOrCreateGroupAsync(groupId, ct).ConfigureAwait(false);
-            groupId = await WotProvisioningContract.ReadAssignedIdentifierAsync(Session, groupNodeId, "GroupId", ct)
-                .ConfigureAwait(false);
-            bool distinct = await UsesDistinctHierarchyAsync(ct).ConfigureAwait(false);
-            WotRegistryGroupClient group = await OpenGroupClientAsync(
-                Session, groupNodeId, groupId, Telemetry, ct, distinct).ConfigureAwait(false);
+            WotRegistryGroupClient group = await OpenQualifiedGroupAsync(null, groupNodeId, ct).ConfigureAwait(false);
             return (group, created);
         }
 
@@ -249,7 +241,7 @@ namespace Opc.Ua.WotCon.Client
         /// </summary>
         /// <exception cref="ArgumentException"><paramref name="groupId"/> is null or empty.</exception>
         /// <exception cref="ServiceResultException">The group was not found below the registry object.</exception>
-        public async ValueTask<WotRegistryGroupClient> OpenGroupAsync(
+        public ValueTask<WotRegistryGroupClient> OpenGroupAsync(
             string groupId,
             CancellationToken ct = default)
         {
@@ -257,20 +249,7 @@ namespace Opc.Ua.WotCon.Client
             {
                 throw new ArgumentException("Group id is required.", nameof(groupId));
             }
-            ushort ns = Session.NamespaceUris.GetIndexOrAppend(Namespaces.WotCon);
-            NodeId groupNodeId = await WotConBrowsePathResolver.ResolveChildAsync(
-                Session,
-                RegistryNodeId,
-                Ua.ReferenceTypeIds.Organizes,
-                ns,
-                groupId,
-                StatusCodes.BadNoMatch,
-                $"Group '{groupId}' not found in the registry.",
-                ct).ConfigureAwait(false);
-            return await OpenGroupClientAsync(
-                Session, groupNodeId, groupId, Telemetry, ct,
-                await UsesDistinctHierarchyAsync(ct).ConfigureAwait(false))
-                .ConfigureAwait(false);
+            return OpenQualifiedGroupAsync(groupId, default, ct);
         }
 
         /// <summary>
@@ -568,16 +547,30 @@ namespace Opc.Ua.WotCon.Client
             NodeId groupNodeId,
             string groupId,
             ITelemetryContext telemetry,
-            CancellationToken ct,
-            bool usesDistinctHierarchy = false)
+            CancellationToken ct)
         {
             WoTDocumentKindEnum kind = await ResolveGroupKindAsync(session, groupNodeId, ct)
                 .ConfigureAwait(false);
+            return CreateGroupClient(session, groupNodeId, groupId, kind, telemetry);
+        }
+
+        private async ValueTask<WotRegistryGroupClient> OpenQualifiedGroupAsync(
+            string? groupId, NodeId expectedNode, CancellationToken ct)
+        {
+            (NodeId node, string assigned, WoTDocumentKindEnum kind) = await WotRegistryCollectionResolver.GroupAsync(
+                Session, RegistryNodeId, groupId, expectedNode, ct).ConfigureAwait(false);
+            return CreateGroupClient(Session, node, assigned, kind, Telemetry);
+        }
+
+        private static WotRegistryGroupClient CreateGroupClient(
+            ISession session, NodeId groupNodeId, string groupId, WoTDocumentKindEnum kind,
+            ITelemetryContext telemetry)
+        {
             GroupTypeClient proxy = kind == WoTDocumentKindEnum.ThingModel
                 ? new ThingModelGroupTypeClient(session, groupNodeId, telemetry)
                 : new ThingDescriptionGroupTypeClient(session, groupNodeId, telemetry);
             return new WotRegistryGroupClient(
-                session, groupNodeId, groupId, kind, proxy, telemetry, usesDistinctHierarchy);
+                session, groupNodeId, groupId, kind, proxy, telemetry);
         }
 
         private static async ValueTask<WoTDocumentKindEnum> ResolveGroupKindAsync(

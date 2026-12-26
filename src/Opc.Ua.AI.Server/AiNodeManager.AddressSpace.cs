@@ -34,6 +34,7 @@ namespace Opc.Ua.AI.Server
                 }
                 catch (Exception ex)
                 {
+                    EndLocalDatasetBinding();
                     // The Server reports a start-up failure as a bare status code, so
                     // without this the one piece of information needed to fix it -
                     // where it happened - is discarded before anyone sees it.
@@ -77,6 +78,10 @@ namespace Opc.Ua.AI.Server
                 BuildCatalogue();
             }
 
+            ArrayOf<AILocalEvaluationPublication.Run> evaluationRuns = PrepareLocalEvaluations();
+            DatasetState? dataset = BuildLocalDataset();
+            BuildLocalEvaluations(evaluationRuns, dataset);
+
             // One call: AddPredefinedNode walks the children, so the tree has to be
             // finished before it is registered, not registered as it is built.
             AddressSpace.AddNode(m_root);
@@ -98,45 +103,14 @@ namespace Opc.Ua.AI.Server
         /// </remarks>
         private void BuildModels()
         {
-            IList<BackendModel> declared = m_backendOptions.Models;
-
-            BackendModel primary = declared.Count > 0 ? declared[0] : DefaultModel;
-            m_primaryModel = CreateModel(primary, "PrimaryModel");
-
-            if (!m_options.EnableFallback)
+            m_primaryModel = CreateModel(m_definition.Primary.Model, "PrimaryModel");
+            if (m_definition.Fallback is { } fallback)
             {
-                return;
+                m_fallbackModel = CreateModel(fallback.Model, "FallbackModel");
             }
-
-            BackendModel secondary = declared.Count > 1
-                ? declared[1]
-                : primary with
-                {
-                    Name = primary.Name + "-compact",
-                    // A synthesised stand-in is a DIFFERENT artefact, so it cannot
-                    // inherit the primary's digest. A provenance walk from a fallback
-                    // answer would otherwise terminate at the primary's digest and
-                    // attribute the answer to weights that never ran - which is
-                    // precisely the comparison a digest exists to support.
-                    Digest = default,
-                    DigestAlgorithm = string.Empty,
-                    Version = primary.Version,
-                    Quantization = "unspecified"
-                };
-
-            m_fallbackModel = CreateModel(secondary, "FallbackModel");
         }
 
-        private static BackendModel DefaultModel { get; } = new()
-        {
-            Publisher = "sample",
-            Name = "primary-model",
-            Version = "1.0.0",
-            TaskKind = "chat",
-            Framework = "rest-chat-completions"
-        };
-
-        private ModelState CreateModel(BackendModel source, string browseName)
+        private ModelState CreateModel(BackendModel source, string browseName, InferenceModelIdentity? identity = null)
         {
             // Constructed without a parent on purpose. AddChild assigns the parent
             // AND the reference type that makes the child browsable, but it only
@@ -154,8 +128,7 @@ namespace Opc.Ua.AI.Server
                 new LocalizedText(source.Name));
 
             Child<PropertyState<string>>(model, BrowseNames.ModelId).Value =
-                FormattableString.Invariant(
-                    $"{source.Publisher}/{source.Name}:{source.Version}");
+                identity?.ModelId ?? ConfiguredModelId(source);
             Child<PropertyState<LocalizedText>>(model, BrowseNames.Name).Value =
                 new LocalizedText(source.Name);
             Child<PropertyState<string>>(model, BrowseNames.Version).Value = source.Version;
@@ -180,8 +153,21 @@ namespace Opc.Ua.AI.Server
             Child<PropertyState<string>>(model, BrowseNames.DigestAlgorithm).Value =
                 source.DigestAlgorithm;
 
+            Child<PropertyState<DigestProvenanceEnum>>(model, BrowseNames.DigestProvenance).Value =
+                identity?.DigestProvenance ?? ConfiguredDigestProvenance(source);
+
             Child<FolderState>(m_root!, BrowseNames.Models).AddChild(model);
             return model;
+        }
+
+        private static string ConfiguredModelId(BackendModel model)
+        {
+            return FormattableString.Invariant($"{model.Publisher}/{model.Name}:{model.Version}");
+        }
+
+        private static DigestProvenanceEnum ConfiguredDigestProvenance(BackendModel model)
+        {
+            return model.Digest.IsEmpty ? DigestProvenanceEnum.NotAvailable : DigestProvenanceEnum.DeclaredBySource;
         }
 
         /// <summary>
@@ -197,12 +183,11 @@ namespace Opc.Ua.AI.Server
         private void BuildDeployments()
         {
             m_primary = CreateDeployment(
-                m_options.PrimaryDeploymentId,
                 "PrimaryDeployment",
                 m_primaryModel!,
-                m_backendOptions);
+                m_definition.Primary);
 
-            if (!m_options.EnableFallback || m_fallbackModel is null)
+            if (m_definition.Fallback is not { } fallback)
             {
                 return;
             }
@@ -213,10 +198,9 @@ namespace Opc.Ua.AI.Server
             // get a Server routing payloads off the machine while telling every
             // client InferenceLocation=OnServer and EgressPermitted=false.
             m_fallback = CreateDeployment(
-                m_options.FallbackDeploymentId,
                 "FallbackDeployment",
-                m_fallbackModel,
-                m_fallbackBackendOptions);
+                m_fallbackModel!,
+                fallback);
 
             Child<PropertyState<FallbackPolicyEnum>>(m_primary, BrowseNames.FallbackPolicy)
                 .Value = FallbackPolicyEnum.FallBackTo;
@@ -236,24 +220,24 @@ namespace Opc.Ua.AI.Server
         /// </remarks>
         private NodeId RefType(ExpandedNodeId referenceTypeId)
         {
-            return ExpandedNodeId.ToNodeId(referenceTypeId, Server.NamespaceUris);
+            return ExpandedNodeId.ToNodeId(referenceTypeId, Context.NamespaceUris);
         }
 
         private DeploymentState CreateDeployment(
-            string deploymentId,
             string browseName,
             ModelState model,
-            InferenceBackendOptions backend)
+            AIInferenceBinding binding)
         {
+            InferenceBackendOptions backend = binding.Options;
             InferenceLocationEnum site = MapSite(backend.Site);
             var deployment = new DeploymentState(null);
             SystemContext.CreateInstance(
                 deployment,
                 new QualifiedName(browseName, NamespaceIndex),
-                new LocalizedText(deploymentId));
+                new LocalizedText(binding.DeploymentId));
 
             Child<PropertyState<string>>(deployment, BrowseNames.DeploymentId).Value =
-                deploymentId;
+                binding.DeploymentId;
             Child<PropertyState<InferenceLocationEnum>>(
                 deployment, BrowseNames.InferenceLocation).Value = site;
             Child<PropertyState<DeploymentStateEnum>>(deployment, BrowseNames.State).Value =
@@ -263,8 +247,13 @@ namespace Opc.Ua.AI.Server
 
             // Fail is the safe default: a caller told that nothing happened can
             // decide what to do, and deciding is frequently its job.
-            Child<PropertyState<FallbackPolicyEnum>>(
-                deployment, BrowseNames.FallbackPolicy).Value = FallbackPolicyEnum.Fail;
+            bool holdLast = InlineHoldLastProvider(binding) is not null;
+            Child<PropertyState<FallbackPolicyEnum>>(deployment, BrowseNames.FallbackPolicy).Value =
+                holdLast ? FallbackPolicyEnum.HoldLast : FallbackPolicyEnum.Fail;
+            if (holdLast)
+            {
+                Child<PropertyState<DateTimeUtc>>(deployment, BrowseNames.LastSuccessAt);
+            }
 
             // Where the data goes. Egress is not made false by encryption, which
             // answers who can read data in flight and not where the data went.
@@ -300,7 +289,7 @@ namespace Opc.Ua.AI.Server
             model.AddReference(RefType(AIRefs.UsesModel), true, deployment.NodeId);
 
             Child<FolderState>(m_root!, BrowseNames.Deployments).AddChild(deployment);
-            WireDeploymentMethods(deployment);
+            WireDeploymentMethods(deployment, binding);
             return deployment;
         }
 

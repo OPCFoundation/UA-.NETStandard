@@ -10,6 +10,7 @@ using Microsoft.Extensions.Logging;
 using Opc.Ua;
 using Opc.Ua.OpenUsd;
 using Opc.Ua.OpenUsd.Server;
+using Opc.Ua.Server;
 
 namespace Robotics
 {
@@ -31,71 +32,41 @@ namespace Robotics
         {
             try
             {
-                ushort ns = (ushort)Context.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
-
-                OpenUsdRootState root = SystemContext.CreateInstanceOfOpenUsdRootType(
-                    null!, new QualifiedName("OpenUSD", ns));
-                root.NodeId = new NodeId("OpenUSD", ns);
-
-                FolderState stages = root.Stages
-                    ?? root.CreateOrReplaceStages(SystemContext, null!);
-                _ = root.Representations
-                    ?? root.CreateOrReplaceRepresentations(SystemContext, null!);
-
-                m_cellStage = SystemContext.CreateInstanceOfOpenUsdStageType(
-                    stages, new QualifiedName("RobotCellStage", ns));
-                m_cellStage.ReferenceTypeId = ReferenceTypeIds.Organizes;
-                stages.AddChild(m_cellStage);
-                m_cellStage.CreateOrReplaceRootLayerIdentifier(SystemContext, null!)
-                    .Value = CellRootLayerIdentifier;
-
-                // §5.2 Twin-BOM content integrity: the digest is computed over the
-                // *resolved root-layer content*, never over the identifier string, so a
-                // connector can detect tampering of the bytes it actually composes.
-                List<ServedAsset> servedAssets = LoadServedAssets();
-                byte[] rootLayerBytes = servedAssets
-                    .Find(a => a.Kind == OpenUsdAssetKindEnum.RootLayer)!.Bytes;
-                byte[] digest;
-#pragma warning disable CA1850 // Prefer static HashData (net48/netstandard2.0 compatibility)
-                using (var sha = System.Security.Cryptography.SHA256.Create())
-                {
-                    digest = sha.ComputeHash(rootLayerBytes);
-                }
-#pragma warning restore CA1850
-                m_cellStage.CreateOrReplaceRootLayerDigest(
-                    SystemContext,
-                    SystemContext.CreateOpenUsdStageType_RootLayerDigest(m_cellStage, forInstance: true))
-                    .Value = (ByteString)digest;
-                m_cellStage.CreateOrReplaceRootLayerDigestAlgorithm(
-                    SystemContext,
-                    SystemContext.CreateOpenUsdStageType_RootLayerDigestAlgorithm(m_cellStage, forInstance: true))
-                    .Value = OpenUsdDigestAlgorithmEnum.Sha256;
-
-                // Per the companion spec §4.2 the OpenUSD facility SHALL be a component
-                // of the Server Object (i=2253) so any conformant connector can Browse
-                // Server -> OpenUSD -> Representations. Record the inverse reference
-                // here; the matching forward reference from the Server Object is added
-                // via the externalReferences dictionary in LinkOpenUsdRootToServer.
-                root.AddReference(ReferenceTypeIds.HasComponent, true, Opc.Ua.ObjectIds.Server);
-
-                // §5.15 asset content delivery (OU-AssetDelivery): serve this stage's
-                // artist-authored USD layer closure so a connector can render the twin
-                // with no external asset resolver.
-                UsdAssetDelivery.AttachStageAssets(SystemContext, m_cellStage, ns, servedAssets, "robots");
-
-                SystemContext.AssignInstanceChildNodeIds(root);
-                await Manager.AddressSpace.AddNodeAsync(root, cancellationToken)
-                    .ConfigureAwait(false);
-
-                m_openUsdRoot = root;
-                await LinkOpenUsdRootToServerAsync(cancellationToken).ConfigureAwait(false);
-                m_logger.MaterialisedOpenUsdFacility(root.NodeId, m_cellStage.NodeId);
+                (m_openUsdRoot, m_cellStage) = await OpenUsdHostedStageBootstrap.PublishAsync(
+                    m_openUsdMounts, "robots", CellRootLayerIdentifier, LoadServedAssets(),
+                    [(CellRootLayerIdentifier, ["robot.usda"]), ("robot.usda", ["tool.usda"])],
+                    cancellationToken).ConfigureAwait(false);
+                m_logger.MaterialisedOpenUsdFacility(m_openUsdRoot.NodeId, m_cellStage.NodeId);
             }
             catch (Exception ex)
             {
                 m_cellStage = null;
                 m_openUsdRoot = null;
                 m_logger.OpenUsdFacilityFailed(ex);
+            }
+        }
+
+        /// <summary>
+        /// Allows the sample's anonymous viewers to stream its bundled layers, without
+        /// enabling anonymous Call on other Objects or changing command permissions.
+        /// </summary>
+        private static void AllowReadOnlyAssetCalls(ArrayOf<OpenUsdAssetState> assets)
+        {
+            ArrayOf<RolePermissionType> permissions = ServerDefaultRolePermissions.AnonymousReadOnly;
+            foreach (RolePermissionType permission in permissions)
+            {
+                if (permission.RoleId == Opc.Ua.ObjectIds.WellKnownRole_Anonymous)
+                {
+                    permission.Permissions |= (uint)PermissionType.Call;
+                }
+            }
+
+            foreach (OpenUsdAssetState asset in assets)
+            {
+                asset.RolePermissions = permissions;
+                asset.Open!.RolePermissions = permissions;
+                asset.Read!.RolePermissions = permissions;
+                asset.Close!.RolePermissions = permissions;
             }
         }
 
@@ -125,28 +96,6 @@ namespace Robotics
             return ms.ToArray();
         }
 
-        private async ValueTask LinkOpenUsdRootToServerAsync(
-            CancellationToken cancellationToken)
-        {
-            if (m_openUsdRoot == null)
-            {
-                return;
-            }
-
-            var references = new IReference[]
-            {
-                new NodeStateReference(
-                    ReferenceTypeIds.HasComponent,
-                    false,
-                    m_openUsdRoot.NodeId)
-            };
-            await Context.AddressSpace.AddReferencesAsync(
-                Opc.Ua.ObjectIds.Server,
-                references,
-                cancellationToken).ConfigureAwait(false);
-            m_logger.LinkedOpenUsdFacility();
-        }
-
         /// <summary>
         /// Attaches an OpenUsdRepresentation AddIn to an Object and registers it in the
         /// discovery registry (Server/OpenUSD/Representations, Organizes). Returns the
@@ -169,19 +118,20 @@ namespace Robotics
         /// representation, so a generic connector discovers it without domain knowledge.
         /// </summary>
         /// <param name="rep"></param>
-        private void OrganiseRepresentation(OpenUsdRepresentationState rep)
+        private ValueTask OrganiseRepresentationAsync(
+            OpenUsdRepresentationState rep, CancellationToken cancellationToken)
         {
             FolderState? registry = m_openUsdRoot?.Representations;
             if (registry == null)
             {
-                return;
+                return default;
             }
-            registry.AddReference(ReferenceTypeIds.Organizes, false, rep.NodeId);
-            rep.AddReference(ReferenceTypeIds.Organizes, true, registry.NodeId);
+            return Manager.AddressSpace.AddReferenceAsync(rep.NodeId, ReferenceTypeIds.Organizes, true,
+                registry.NodeId, cancellationToken);
         }
 
         /// <summary>
-        /// Instantiates the OpenUsdLiveBinding <Binding> placeholder as a concrete
+        /// Instantiates the OpenUsdLiveBinding &lt;Binding&gt; placeholder as a concrete
         /// browsable child of a representation and sets its members (spec §5.4/§5.10/§5.11).
         /// Thin adapter over the reusable Opc.Ua.OpenUsd.Server authoring API: binds the
         /// cell stage and forwards. The binding-authoring logic lives in the SDK
@@ -199,7 +149,6 @@ namespace Robotics
         /// <param name="scale"></param>
         /// <param name="bindingTypeId"></param>
         /// <param name="signalRole"></param>
-        /// <param name="sourceSemanticId"></param>
         /// <param name="alarmAspect"></param>
         /// <param name="commandTargetNodeId"></param>
         /// <param name="commandTriggerPropertyName"></param>
@@ -211,7 +160,6 @@ namespace Robotics
             OpenUsdRenderTargetKindEnum? kind, double scale,
             uint bindingTypeId = Opc.Ua.OpenUsd.ObjectTypes.OpenUsdValueChangeBindingType,
             OpenUsdSignalRoleEnum signalRole = OpenUsdSignalRoleEnum.Observable,
-            string? sourceSemanticId = null,
             OpenUsdAlarmAspectEnum? alarmAspect = null,
             NodeId commandTargetNodeId = default,
             string? commandTriggerPropertyName = null)
@@ -219,18 +167,14 @@ namespace Robotics
             OpenUsdLiveBindingState binding = rep.AddLiveBinding(
                 SystemContext, ns, m_cellStage!.NodeId, name, bindingDefinitionId, sourceNodeId,
                 targetPrimPath, targetPropertyName, targetUsdTypeName, kind, scale,
-                bindingTypeId, signalRole, sourceSemanticId, alarmAspect,
-                commandTargetNodeId, commandTriggerPropertyName);
+                bindingTypeId, signalRole, alarmAspect: alarmAspect,
+                commandTargetNodeId: commandTargetNodeId, commandTriggerPropertyName: commandTriggerPropertyName);
             AssignInstanceSubtree(binding, rep);
             return binding;
         }
 
         /// <summary>
-        /// Instantiates the OpenUsdComponentBinding <Component> placeholder on a
-        /// representation and sets its members (spec §5.12–5.14).
-        /// Thin adapter over the reusable Opc.Ua.OpenUsd.Server authoring API: the
-        /// component/composition-binding logic lives in the SDK
-        /// (OpenUsdRepresentationAuthoring.AddComponentBinding), not in this sample.
+        /// Declares a static local component or collection selected by its qualified BrowseName.
         /// </summary>
         /// <param name="rep"></param>
         /// <param name="ns"></param>
@@ -239,22 +183,30 @@ namespace Robotics
         /// <param name="cardinality"></param>
         /// <param name="arc"></param>
         /// <param name="targetPrimPath"></param>
-        /// <param name="componentRepresentation"></param>
+        /// <param name="componentBrowseName">The child Object for One or the container for Many.</param>
         /// <param name="assetReference"></param>
-        /// <param name="dynamic"></param>
-        /// <param name="changeEventSource"></param>
         /// <param name="componentTypeDefinition"></param>
         private void CreateComponentBinding(
             OpenUsdRepresentationState rep, ushort ns, string name, Guid bindingDefinitionId,
             OpenUsdCardinalityEnum cardinality, OpenUsdCompositionArcEnum arc, string targetPrimPath,
-            NodeId componentRepresentation = default, string? assetReference = null,
-            bool dynamic = false, NodeId changeEventSource = default,
+            QualifiedName componentBrowseName, string? assetReference = null,
             NodeId componentTypeDefinition = default)
         {
             OpenUsdComponentBindingState binding = rep.AddComponentBinding(
                 SystemContext, ns, name, bindingDefinitionId, cardinality, arc, targetPrimPath,
-                componentRepresentation, assetReference, dynamic, changeEventSource,
-                componentTypeDefinition: componentTypeDefinition);
+                assetReference: assetReference, componentTypeDefinition: componentTypeDefinition);
+            binding.CreateOrReplaceComponentBrowsePath(
+                SystemContext,
+                SystemContext.CreateOpenUsdComponentBindingType_ComponentBrowsePath(binding, forInstance: true))
+                .Value = new RelativePath
+                {
+                    Elements = [new RelativePathElement
+                    {
+                        ReferenceTypeId = ReferenceTypeIds.HasComponent,
+                        IncludeSubtypes = true,
+                        TargetName = componentBrowseName
+                    }]
+                };
             AssignInstanceSubtree(binding, rep);
         }
     }
@@ -274,9 +226,5 @@ namespace Robotics
             this ILogger logger,
             Exception exception);
 
-        [LoggerMessage(EventId = MinimalRobotServerEventIds.OpenUsdRepresentation + 3,
-            Level = LogLevel.Information,
-            Message = "Linked OpenUSD facility under the Server Object (i=2253).")]
-        public static partial void LinkedOpenUsdFacility(this ILogger logger);
     }
 }

@@ -20,10 +20,12 @@ Thing Model documents.
 - [Packages](#packages)
 - [Core concepts](#core-concepts)
   - [Structural identity and content lookup](#structural-identity-and-content-lookup)
+  - [State-store publication contract](#state-store-publication-contract)
   - [Opaque-NodeId fast path](#opaque-nodeid-fast-path)
   - [Registration lifecycle and auto-bootstrap](#registration-lifecycle-and-auto-bootstrap)
   - [Resource Meta and default-Version views](#resource-meta-and-default-version-views)
   - [Source-derived identifier allocation](#source-derived-identifier-allocation)
+  - [Registry text comparisons](#registry-text-comparisons)
   - [File open modes](#file-open-modes)
   - [Resource storage](#resource-storage)
   - [Transport security](#transport-security)
@@ -82,6 +84,86 @@ formats the registry does not handle. This key is an implementation fast path, n
 It is tracked per Version and reference-counted, so equal bytes in different Versions share one
 Opaque node while replacing or deleting one Version releases only that Version's reference.
 
+The collection-aware contracts in `Opc.Ua.XRegistry` are independent of the live browse
+projection. `XRegistryEntityKey` uses a stable, host-supplied Registry scope;
+`XRegistryCollectionKey` adds the exact effective Model plural key under that Registry or Group.
+A collection's `BrowseName` may differ from its `CollectionName`. For example, a folder named
+`Schemas` can hold the model key `schemas`. The entity path uses `schemas`, not the folder name.
+Exact keys do not fold case, include type or instance `NodeId` values, or identify content.
+
+`XRegistryCollectionSelection` selects an implicit collection from the effective Model, never
+from the caller's visible subset. `XRegistryVersionSelection` keeps an exact Version key
+separate from a request for the logical Resource's usable default. The caller checks authority,
+retention, and default eligibility in the same committed revision before passing a candidate.
+`XRegistryResourcePlacement` supplies the domain-selected types without affecting key equality.
+A metadata-only Resource is not the `/meta` view of a payload Resource, and an exact metadata
+Version need not have a separate OPC UA Object. The contracts do not establish runtime
+ownership, ancestry, or browse visibility.
+
+The normal `Opc.Ua.XRegistry.Tests` project runs the Binary and Compact JSON
+contract fixtures and the collection projection checks against the checked-in
+RC. These checks complement the signed registration and recovery fixtures in
+`Opc.Ua.XRegistry.RegistrationHandoff.Tests`. The
+[historical model handoff](../tests/Opc.Ua.XRegistry.Tests/ModelHandoff/README.md)
+remains an independent comparison, not a prerequisite for the normal build.
+
+The same probe can stage a local payload Resource beneath its exact Group and
+Resource collection. The caller supplies the concrete types, instance NodeIds,
+retained Version keys, and any usable default designation. The projection keeps
+the logical identity distinct from every Version, including when their names are
+equal. It refuses foreign placements and does not substitute another Version
+when the requested one is absent. The probe does not decode opaque checkpoint
+manifests, authorize a selection, bind FileType operations, or publish a graph.
+The stock server does not compile this Resource stage either.
+
+### State-store publication contract
+
+`IXRegistryStateStore` defines one durable authority. Its checkpoint pairs a complete
+state image with immutable payload references by exact Version. The state revision and
+backend decision ID are separate from entity epochs and wire transaction IDs. A retained
+lease keeps the original bytes accessible through the existing resource-store owner.
+`XRegistryStateView` refuses payload resolution if the retained revision or reauthorized
+view differs, rather than substituting current state or another Version.
+
+The store rechecks the expected revision and operation authorization under the same
+transaction or fence used to publish. It must make the bytes and complete checkpoint
+durable before publishing and acknowledge only after the required barriers. A missing
+or contradictory decision is indeterminate, not a refusal; an observed publication
+without proven durability is also not a successful response. Resolve either through an
+exact decision lookup before any retry or cleanup. The browse projection, handle
+transfer, and events follow the durable decision and are not a second commit authority.
+This contract does not install a durable backend or change the existing runtime path.
+
+`FileXRegistryStateStore` is an opt-in local backend for an exclusively owned journal
+and a dedicated directory of preexisting immutable payloads. The caller explicitly
+initializes a new journal and supplies a semantic checkpoint validator; normal recovery
+never initializes, truncates, or falls back to an earlier frame. The journal stores
+the manifest, collection reservations, exact payload references, and decision token
+in each checksummed frame. The store flushes the selected file to disk before it
+acknowledges a decision. An incomplete or corrupt tail blocks recovery, while a
+complete but uncertain append can be reconciled through exact decision lookup.
+
+The caller must ensure durability of the initial directory entry and preexisting
+payloads and exclude other writers. Ordinary publication cannot add a blob.
+`FileXRegistryStateStore.PublishWithPayloadAsync` can add one new exact-Version
+payload with an unused blob key. The candidate must supply the matching immutable
+reference, length and SHA-256, and the caller must supply fenced preflight. The
+checkpoint and payload together must fit the 16 MiB frame limit. The store
+stages the bytes in the established journal, flushes them before writing the
+frame checksum, and flushes again before acknowledging the decision. It does
+not create or replace a separate blob file. A torn frame, even after its bytes
+were flushed, blocks recovery rather than exposing a staged payload.
+Journals without staged payloads keep the original frame format. Once a staged
+payload is written, the journal requires a reader that understands the new frame
+format. Reads rescan journal evidence; this is a bounded local staging path, not
+a large-blob or high-throughput store.
+
+Read `PayloadStore` outside publication callbacks and use blob keys from
+validated checkpoints. Reopening retains both the selected and historical
+committed payloads; a key that no committed checkpoint references is not
+readable. The backend does not delete blobs, remove collections, compact history,
+or claim process-kill, power-loss, or distributed qualifications.
+
 ### Opaque-NodeId fast path
 
 A registered resource is reachable at an **Opaque `NodeId`** in the registry namespace whose
@@ -103,7 +185,47 @@ has happened.
 
 ### Registration lifecycle and auto-bootstrap
 
-The registry serves the model's own Methods. A registry root (`RegistryType`) is materialized from
+The RC Registration owner supports one declared Group
+collection per Registry and one declared Resource collection per Group. Set
+`GroupsAttributeName`, `ResourcesAttributeName`, and `RegistrationModel` from the
+effective domain Model. The Registration owner must load all four concrete
+ObjectType declarations before activating the root; it does not invent types.
+The existing Registration Methods publish logical Resources under the generated
+Resource collection and return the exact Version under `Versions`. The logical
+`VersionId` identifies the selected default, not the logical Resource itself.
+This changes local placement. It does not install a
+durable state authority or enable Federation.
+
+For a facility that already defines a typed Registry component, set
+`XRegistryServerOptions.RegistrationMount` instead of `RegistrationModel`.
+Supply the facility node source, assigned Registry NodeId and concrete TypeDefinition,
+and every effective-model Group collection key. The same manager registers the
+facility subtree and binds the generated Group collections by their exact
+namespace-qualified BrowseNames. The source supplies the Registry identity, epoch,
+edition, and read-only Model and Capabilities files. The manager does not create
+a second Registry or synthesize missing collections or files.
+
+`FindGroupCollectionIdAsync` resolves a Registry-scoped Model key to the owned
+collection's NodeId. A mount does not enable standalone group Methods or
+federation admission. To opt in to initial Group admission, configure an
+`IXRegistryLocalGroupDomain` and an `IXRegistryStateStore`. The owner requires a
+retained allocation table for the exact mounted collection. It commits the
+Group's definition, allocation, and initial empty Resource tables without
+replacing other records or payloads. Only then does it place the generated Group
+and return its assigned identity. Recovery requires fresh authorization and an
+identical retained definition. This does not expose a wire Method.
+
+To opt in to local payload admission, supply an
+`IXRegistryLocalPayloadDomain` and an `IXRegistryPayloadStateStore`. The domain
+authorizes the exact request and revision, composes the complete manifest, and
+provides generated read-only file nodes. The owner requires existing qualified
+Group and Resource collection nodes and retained allocation evidence for both.
+It publishes the allocation, manifest and immutable bytes together before placing
+the logical Resource and its first exact Version. An identical request can
+reattach a retained selection after reopen without another commit. This does
+not enable a UA Method, automatic Group creation or subsequent Versions.
+
+The standalone registry serves the model's own Methods. Its root (`RegistryType`) is materialized from
 the compiled model. Each Group organizes stable logical Resources; each logical Resource has a
 typed `ResourceVersionsType` container that organizes its exact Version files (`ResourceType`).
 The logical Resource is also a `ResourceType`, but is not one of its own Versions.
@@ -200,7 +322,7 @@ percent-decoded, but that lossy operation must never change the registry's exact
 authority key.
 
 A domain registry first reuses its durable exact-authority mapping. For a new
-allocation, the helper compares occupied identifiers case-insensitively. It tries
+allocation, the helper compares occupied identifiers by folding ASCII A–Z. It tries
 the readable token, then SHA-256 suffixes of 8, 16, 32 and 64 lowercase hexadecimal
 digits over the original UTF-8 identity. Each suffix reserves its space within
 the 128-character limit. Full-hash collisions use positive decimal ordinals;
@@ -220,6 +342,38 @@ existing creation transaction's cancellation token before the store's commit
 point. Complete the reservation only after commit and reconciliation; otherwise
 dispose it. Session cleanup after a completed store commit does not roll back the
 committed generation.
+
+### Registry text comparisons
+
+Use `RegistryTextFolding.AsciiTokenComparer` for defined flags, views and
+capability tokens. Use `UnicodeTextComparer` for arbitrary case-insensitive
+model text, including `ifvalues` branch selection and duplicate-key checks.
+The comparer does not change stored key spelling. Exact authority keys, entity
+selectors, Browse paths and document identity do not use either comparer.
+
+Unicode comparison uses Unicode 17.0.0 default full folding without
+normalization or locale-specific rules. For example, `Straße` matches
+`STRASSE`, but `é` does not match `e` followed by a combining acute accent.
+`MatchesWildcard` applies the same folding to Core string filters. `*`
+matches zero or more characters of a present value, and `\*` matches a literal
+asterisk. This helper does not define sort collation or enable filter and
+model operations by itself.
+
+The table is compiled into the shared library. The direct, DI and fluent
+registry paths use the same comparison, with no runtime globalization table
+or data file download. To regenerate the table, download the pinned
+[`CaseFolding.txt`](https://www.unicode.org/Public/17.0.0/ucd/CaseFolding.txt)
+and run:
+
+```powershell
+.\tests\Opc.Ua.XRegistry.Tests\ModelHandoff\New-RegistryCaseFoldTable.ps1 `
+    -CaseFoldingPath '.\CaseFolding.txt' `
+    -OutputPath '.\src\Opc.Ua.XRegistry\RegistryTextFolding.g.cs'
+```
+
+The generator rejects an input that does not match the pinned SHA-256.
+The [package README](../src/Opc.Ua.XRegistry/NugetREADME.md#unicode-data-notice)
+carries the Unicode data notice.
 
 ### File open modes
 
@@ -392,6 +546,12 @@ ownership/Xid and FileType/Versions capability before publication. Missing or un
 fails with `Bad_NotSupported`; it never falls back to a content link. A disabled proxy needs none of
 these optional settings.
 
+With the staged collection-qualified model, native verification requires both a single inverse
+owner at each collection hop and a unique forward entry for the bound Group and Resource names
+in their respective collections. It checks the target's type before comparing its BrowseName:
+a `Versions` folder is rejected as `Bad_TypeMismatch`, and ambiguous membership as
+`Bad_BrowseNameDuplicated`, before any document read.
+
 An existing `XRegistryClient`, including `WotRegistryClient`, implements the native provider over its
 already connected Session. Establish that Session using the application's endpoint authorization and
 certificate trust policy, independently of proxy/document metadata. Pin the expected ApplicationUri,
@@ -456,7 +616,66 @@ Direct construction remains supported. The application owns the provider's Sessi
 The node manager captures its configuration at construction; later mutation of the options or
 of an `OriginRegistry` copy cannot replace the captured authority.
 
+#### Registry-owned Proxy admission
+
+The federation manager does not create a Proxy object itself.
+After provider verification it passes an `XRegistryProxyAdmissionRequest`
+(the verified target, locator, `FederationProxyGroupId`, `FederationProxyResourceId` and format)
+to the configured `FederationProxyOwner`. Without an owner an enabled proxy fails startup with
+`Bad_NotSupported` before any remote verification.
+
+`XRegistryRegistrationNodeManager` implements `IXRegistryFederationProxyOwner`. It denies with
+`Bad_NotSupported` unless both `StateStore` and `FederationAdmissionPolicy` are configured. For each
+attempt it requires an existing Group (no implicit Group creation) and a free local identifier,
+captures the selected checkpoint, asks the policy to authorize that exact revision, and reserves the
+ResourceId under the policy's source authority key in the retained assignment table. A collection
+without retained assignment evidence is unverified and is refused. The candidate checkpoint uses the
+policy's complete manifest and is published with the policy re-run inside the store fence. Only a
+`Durable` decision places the logical Proxy (`Xid`, BrowseName, `ExternalReference`, read-only
+`OriginRegistry`, `ResourceUrl`, `Format`) under the Group's Resource collection; it never has a local
+`Versions` folder or `VersionId`. A failed or ambiguous publication returns `Indeterminate` and places
+nothing; resolve it with `LookupDecisionAsync`. `UpdateEndpointAsync` reverifies, then records the
+relocation durably before changing `ResourceUrl`. Start the Registration manager before the
+federation manager.
+
+The policy is the sole owner of the opaque manifest. Its contract is narrowed so the Registry owner never
+parses it: `ComposeManifest(current, binding)` must write the typed `XRegistryProxyBinding` (local key,
+verified target, locator, format and the source authority key of the retained assignment) and keep every
+other record, and `ReadProxyBindings(checkpoint)` must read them back exactly. The owner reads each candidate
+back and refuses to publish one that loses or alters a binding. Policies can embed the versioned
+`XRegistryProxyBindingCodec` record set in their own manifest framing; the journal format is unchanged.
+
+After restart, `ReadFederationProxyBindingsAsync` returns the bindings of the selected checkpoint, each
+checked against the retained assignment, without placing anything. `RestoreFederationProxyAsync(binding,
+verifier)` requires the exact binding to be selected durable state before any remote contact, then remote
+re-verification through the recorded locator (a failure returns `NotVerified` and places nothing), then
+policy authorization of the current revision. It re-exposes the logical Proxy without publishing a revision.
+Federation startup with the same configured binding takes the same path after its own verification.
+Withdrawal of a binding and removal on shutdown are not yet implemented.
+
+Standalone Groups are persisted by a separate `GroupAdmissionPolicy` (`IXRegistryGroupAdmissionPolicy`)
+over the same manifest. `AdmitRegistryGroupAsync(groupId)` authorizes the exact revision, reserves the
+GroupId under the policy's source authority key in the retained Group collection assignment (refused when
+that collection has no retained evidence), records empty retained evidence for the Group's Resource
+collection and publishes the typed `XRegistryGroupBinding`; only a `Durable` decision places the Group.
+After restart, `ReadRegistryGroupBindingsAsync` returns the selected records, each checked against both
+retained collections, and `RestoreRegistryGroupAsync(record)` re-exposes the exact selected record after
+policy authorization of the current revision, without publishing a revision. A configured Group name, an
+unselected candidate, a changed record or an unreadable manifest restores nothing. Codec format 2 carries
+Group records ahead of Proxy bindings; format 1 still decodes as having no Groups. Each owner refuses a
+candidate that loses the other's records. Restoring a Group does not restore its Proxies, which still
+need remote re-verification. Deleting a durably admitted Group returns `Bad_NotSupported` because durable
+Group withdrawal is not implemented. Groups created through the `CreateGroup` Methods stay non-durable,
+and Group `Epoch`, timestamps and labels are not persisted.
+
 #### Following and relocating a proxy
+
+The client walks four direct inverse `Organizes`
+references from the pinned logical Resource to the pinned Registry. It verifies
+the concrete types, qualified entity BrowseNames and each folder's exact
+`CollectionName` before using the Resource. Folder BrowseNames may differ from
+the model keys. A flat path or an alternative owning ReferenceType is not used
+by the verifier.
 
 Use the independently selected remote client and trusted binding to follow metadata obtained from
 the local referencing Session:
@@ -482,7 +701,8 @@ invalidates it; it cannot redirect a later Open/Read to another peer. Acquire a
 fresh verified binding after authorized same-origin relocation or table changes.
 
 The client validates the actual scalar declarations as well as their values: `OriginRegistry`
-must declare `RegistryOriginDataType`, `ExternalReference` must declare `ExpandedNodeId`, and
+must declare the generated xRegistry Origin type used by the client build,
+`ExternalReference` must declare `ExpandedNodeId`, and
 `ResourceUrl` and the remote Group/Resource `Xid` must declare `String`. Wrong DataTypes or ranks
 fail with `Bad_TypeMismatch`, even if the encoded value would otherwise look valid.
 
@@ -554,8 +774,9 @@ var options = new XRegistryServerOptions
 
 Incomplete enabled configuration throws during node-manager construction. `SourceUrl` is the
 configured registry URL, independently of the OPC UA endpoint and event `SourceNode`; `Subject` is
-the changed entity xid. The generic stack leaves `CorrelationId` absent because its Method responses
-do not return a corresponding correlation value.
+the changed entity xid. The RC exposes the optional transaction property as `TxId`
+instead of `CorrelationId`. The generic stack leaves it absent when the Method
+does not return a corresponding transaction identity.
 
 `SourceNode` identifies the native AddressSpace source rather than the registry URL. A version event
 uses that Version's exact `ResourceType` file. A Resource event uses the stable logical Resource,
@@ -696,9 +917,8 @@ handles and label mutations.
 See [Async server support](AsyncServerSupport.md) for the async base's hosting and notification
 contracts.
 
-> **Note:** the model occupies NodeIds 63000-63999 in the registry namespace. The instance
-> identifiers in `XRegistryWellKnown` live above that range so a materialized instance can never
-> collide with a model node.
+> **Note:** the instance identifiers in `XRegistryWellKnown` are outside the
+> model's allocated range in the registry namespace.
 
 ### Resource-exhaustion bounds
 
@@ -728,6 +948,10 @@ classDiagram
     note for SchemaRegistryClient "Domain registry"
     note for WotRegistryClient "Domain registry"
 ```
+
+Tools that decode xRegistry structures on an existing session can call
+`session.MessageContext.Factory.EnsureXRegistryTypes()`. This registers the encodings
+from the compiled model; it does not negotiate compatibility with a different wire layout.
 
 `ResolveResourceAsync` reads through `ReadBytesAsync`, so a document larger than
 the session's `MaxByteStringLength` is fetched with
@@ -864,8 +1088,7 @@ namespace, so the client-side lookup logic is shared.
 | `FirstDynamicInstance` | 100000 | Start of the range allocated to runtime groups and resources |
 
 Everything else — the ObjectTypes, their Methods and their Variables — comes from the compiled model
-via the generated `ObjectTypeIds`, `MethodIds` and `VariableIds` classes. The model occupies
-63000–63999, so the instance identifiers above can never collide with it.
+via the generated `ObjectTypeIds`, `MethodIds` and `VariableIds` classes.
 
 ## Related documentation
 

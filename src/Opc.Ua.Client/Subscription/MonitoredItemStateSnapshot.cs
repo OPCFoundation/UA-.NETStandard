@@ -130,6 +130,17 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
         public partial int SamplingIntervalMs { get; init; }
 
         /// <summary>
+        /// Exact requested interval carried by the versioned SDK persistence formats.
+        /// </summary>
+        internal long? ExactSamplingIntervalTicks { get; init; }
+
+        /// <summary>
+        /// The exact requested interval, or the whole milliseconds saved by older formats.
+        /// </summary>
+        internal long RequestedSamplingIntervalTicks =>
+            ExactSamplingIntervalTicks ?? (long)SamplingIntervalMs * TimeSpan.TicksPerMillisecond;
+
+        /// <summary>
         /// <see cref="MonitoredItemOptions.Filter"/> surrogate.
         /// Polymorphic; encoded via <see cref="ExtensionObject"/> so the
         /// concrete <see cref="DataChangeFilter"/> /
@@ -207,7 +218,7 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                 IndexRange = string.IsNullOrEmpty(IndexRange) ? null : IndexRange,
                 Encoding = Encoding.IsNull ? null : Encoding,
                 MonitoringMode = (MonitoringMode)MonitoringMode,
-                SamplingInterval = TimeSpan.FromMilliseconds(SamplingIntervalMs),
+                SamplingInterval = TimeSpan.FromTicks(RequestedSamplingIntervalTicks),
                 Filter = Filter,
                 QueueSize = QueueSize,
                 DiscardOldest = DiscardOldest,
@@ -271,6 +282,7 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                 SamplingIntervalMs = (int)Math.Min(
                     int.MaxValue,
                     Math.Max(-1, options.SamplingInterval.TotalMilliseconds)),
+                ExactSamplingIntervalTicks = options.SamplingInterval.Ticks,
                 Filter = options.Filter,
                 QueueSize = options.QueueSize,
                 DiscardOldest = options.DiscardOldest,

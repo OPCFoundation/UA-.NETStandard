@@ -82,6 +82,7 @@ namespace Opc.Ua.Client
                     for (int j = 0; j < subscription.MonitoredItems.Count; j++)
                     {
                         MonitoredItemStateSnapshot item = subscription.MonitoredItems[j];
+                        encoder.WriteInt64(null, item.RequestedSamplingIntervalTicks);
                         encoder.WriteBoolean(null, item.HasRevisedSettings);
                         if (item.HasRevisedSettings)
                         {
@@ -174,7 +175,7 @@ namespace Opc.Ua.Client
             {
                 subscriptions.Add(decoder.ReadEncodeable<SubscriptionStateSnapshot>(null));
             }
-            if (version >= kVersion)
+            if (version >= kRuntimeStateVersion)
             {
                 for (int i = 0; i < subscriptions.Count; i++)
                 {
@@ -206,6 +207,7 @@ namespace Opc.Ua.Client
                     for (int j = 0; j < itemCount; j++)
                     {
                         MonitoredItemStateSnapshot item = subscription.MonitoredItems[j];
+                        long? exactInterval = version >= kVersion ? decoder.ReadInt64(null) : null;
                         bool hasItemSettings = decoder.ReadBoolean(null);
                         TimeSpan revisedSamplingInterval = TimeSpan.Zero;
                         uint revisedQueueSize = 0;
@@ -230,6 +232,7 @@ namespace Opc.Ua.Client
                         }
                         items[j] = item with
                         {
+                            ExactSamplingIntervalTicks = exactInterval,
                             HasRevisedSettings = hasItemSettings,
                             RevisedSamplingInterval = revisedSamplingInterval,
                             RevisedQueueSize = revisedQueueSize,
@@ -269,8 +272,13 @@ namespace Opc.Ua.Client
         private const int kVersion1 = 1;
 
         /// <summary>
-        /// The current record format version.
+        /// The first format with server-revised runtime settings.
         /// </summary>
-        private const int kVersion = 2;
+        private const int kRuntimeStateVersion = 2;
+
+        /// <summary>
+        /// The current format, with exact requested sampling ticks.
+        /// </summary>
+        private const int kVersion = 3;
     }
 }

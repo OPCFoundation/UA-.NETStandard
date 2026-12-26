@@ -221,7 +221,7 @@ namespace Robotics
 
         private static string PrimPathOf(string robotId)
         {
-            foreach ((string browseName, string primPath, bool _, double _) in s_robots)
+            foreach ((string browseName, string primPath) in s_robots)
             {
                 if (string.Equals(browseName, robotId, StringComparison.Ordinal))
                 {

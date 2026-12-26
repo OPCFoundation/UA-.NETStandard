@@ -89,6 +89,11 @@ namespace Opc.Ua.WotCon.Bindings
         public ImmutableArray<string> Operations { get; }
 
         /// <summary>
+        /// Gets whether the document extractor supplied default operations instead of authored operations.
+        /// </summary>
+        internal bool UsesDefaultOperations { get; init; }
+
+        /// <summary>
         /// Gets the form target <c>href</c>, if any.
         /// </summary>
         public string? Href { get; }
@@ -136,6 +141,11 @@ namespace Opc.Ua.WotCon.Bindings
         /// This is also available for declaration-only Thing Models.
         /// </summary>
         public Wot.WotPayloadSchema? PayloadSchema { get; internal init; }
+
+        /// <summary>
+        /// Gets the advertised Percent-deadband engineering endpoints interpreted in document scope.
+        /// </summary>
+        internal (double? Minimum, double? Maximum)? AdvertisedEngineeringRange { get; init; }
 
         /// <summary>
         /// Gets whether the form declares the supplied case-insensitive <c>op</c>.
@@ -364,6 +374,8 @@ namespace Opc.Ua.WotCon.Bindings
                     TargetMapping)
                 {
                     PayloadSchema = PayloadSchema,
+                    UsesDefaultOperations = UsesDefaultOperations,
+                    AdvertisedEngineeringRange = AdvertisedEngineeringRange,
                     BrowsePathTarget = BrowsePathTarget,
                     BrowsePathError = BrowsePathError,
                     HasBrowsePathCapture = HasBrowsePathCapture,
@@ -371,13 +383,13 @@ namespace Opc.Ua.WotCon.Bindings
                     SourceCallEndpoint = SourceCallEndpoint,
                     SourceCallError = SourceCallError,
                     SourceComponentOf = SourceComponentOf,
-                    HasPublishedTargetCapture = HasPublishedTargetCapture,
+                    TargetCaptureMode = TargetCaptureMode,
                     PublishedCallObjectId = PublishedCallObjectId,
                     PublishedCallObjectIdError = PublishedCallObjectIdError,
-                    PublishedNodeId = PublishedNodeId,
-                    PublishedHrefNodeId = PublishedHrefNodeId,
-                    PublishedHrefNodeIdInPath = PublishedHrefNodeIdInPath,
-                    PublishedTargetError = PublishedTargetError
+                    CapturedFormNodeId = CapturedFormNodeId,
+                    CapturedHrefNodeId = CapturedHrefNodeId,
+                    CapturedHrefNodeIdInPath = CapturedHrefNodeIdInPath,
+                    TargetCaptureError = TargetCaptureError
                 };
             }
             return true;

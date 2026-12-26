@@ -2,9 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Collections.Generic;
-using System.Threading;
-using Opc.Ua.AI.Inference;
 
 namespace Opc.Ua.AI.Server
 {
@@ -43,6 +40,15 @@ namespace Opc.Ua.AI.Server
         /// substituted model in <c>ModelUsed</c> looks perfectly healthy.
         /// </remarks>
         public bool EnableFallback { get; set; } = true;
+
+        /// <summary>
+        /// Gets or sets the operator-attested, known jurisdiction for both trusted exact inline providers.
+        /// </summary>
+        /// <remarks>
+        /// This must name a documented jurisdiction and match both backend declarations exactly.
+        /// Null leaves exact inline fallback disabled. The stock on-premises and unknown labels are not accepted.
+        /// </remarks>
+        public string? ExactInlineFallbackJurisdiction { get; set; }
 
         /// <summary>
         /// Whether to publish a catalogue and an import job (scenario 4.4).
@@ -104,5 +110,13 @@ namespace Opc.Ua.AI.Server
         /// Identifier of the model source this Server consumes from.
         /// </summary>
         public string SourceId { get; set; } = "model-source";
+
+        /// <summary>
+        /// Captures the scalar settings for a server definition.
+        /// </summary>
+        internal AIOptions Snapshot()
+        {
+            return (AIOptions)MemberwiseClone();
+        }
     }
 }

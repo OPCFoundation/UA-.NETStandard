@@ -37,20 +37,30 @@ namespace Opc.Ua.XRegistry.Tests
             var secondNode = (ResourceState)manager.Find(second.ResourceNodeId)!;
             var children = new List<BaseInstanceState>();
             group.GetChildren(manager.SystemContext, children);
+            Assert.That(children.OfType<ResourceState>(), Is.Empty);
+            ResourceCollectionState collection = children.OfType<ResourceCollectionState>().Single();
+            Assert.That(collection.CollectionName!.Value, Is.EqualTo("resources"));
+            Assert.That(collection.ReferenceTypeId, Is.EqualTo(ReferenceTypeIds.Organizes));
+            children.Clear();
+            collection.GetChildren(manager.SystemContext, children);
             ResourceState[] resources = [.. children.OfType<ResourceState>()];
 
             Assert.That(resources, Has.Length.EqualTo(1),
                 "A Group exposes one logical Resource, not one flattened child per Version.");
             ResourceState logical = resources[0];
             Assert.That(logical.NodeId, Is.Not.EqualTo(firstNode.NodeId).And.Not.EqualTo(secondNode.NodeId));
-            Assert.That(logical.ResourceId!.Value, Is.EqualTo("pump"));
+            ushort ns = (ushort)manager.SystemContext.NamespaceUris.GetIndex(XRegistryWellKnown.XRegistryNamespaceUri);
+            Assert.That(logical.BrowseName, Is.EqualTo(new QualifiedName("pump", ns)));
+            Assert.That(logical.Parent, Is.SameAs(collection));
+            Assert.That(firstNode.BrowseName, Is.EqualTo(new QualifiedName(firstVersion, ns)));
+            Assert.That(secondNode.BrowseName, Is.EqualTo(new QualifiedName("v8", ns)));
+            Assert.That(firstNode.VersionId, Is.Null);
+            Assert.That(secondNode.VersionId, Is.Null);
             Assert.That(logical.VersionId!.Value, Is.EqualTo("v8"));
             Assert.That(logical.Versions, Is.InstanceOf<ResourceVersionsState>());
             Assert.That(logical.Versions!.Parent, Is.SameAs(logical));
             Assert.That(firstNode.Parent, Is.SameAs(logical.Versions));
             Assert.That(secondNode.Parent, Is.SameAs(logical.Versions));
-            Assert.That(firstNode.VersionId!.Value, Is.EqualTo(firstVersion));
-            Assert.That(secondNode.VersionId!.Value, Is.EqualTo("v8"));
 
             DeleteMethodStateResult versionDeleted = await firstNode.Delete!.OnCall!(
                 new NodeCallbackContext(manager.SystemContext), firstNode.Delete, firstNode.NodeId,
@@ -146,14 +156,15 @@ namespace Opc.Ua.XRegistry.Tests
                 Assert.That(ServiceResult.IsGood(repeatedMeta.ServiceResult), Is.True);
                 Assert.That(missingMeta.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadNotFound));
                 Assert.That(logical.MetaEpoch.Value, Is.EqualTo(metaEpoch + 1));
-                Assert.That(first.MetaEpoch!.Value, Is.EqualTo(metaEpoch + 1));
-                Assert.That(second.MetaEpoch!.Value, Is.EqualTo(metaEpoch + 1));
+                Assert.That(first.MetaEpoch, Is.Null);
+                Assert.That(second.MetaEpoch, Is.Null);
+                Assert.That(first.MetaLabels, Is.Null);
+                Assert.That(second.MetaLabels, Is.Null);
+                Assert.That(Label(manager.SystemContext, logical.MetaLabels!, "owner"), Is.EqualTo("plant-1"));
                 Assert.That(logical.MetaModifiedAt.Value, Is.EqualTo(changedMetaTime));
                 Assert.That(first.Epoch.Value, Is.EqualTo(2u));
                 Assert.That(second.Epoch.Value, Is.EqualTo(2u));
                 Assert.That(second.ModifiedAt.Value, Is.EqualTo(versionTime));
-                Assert.That(Label(manager.SystemContext, first.MetaLabels!, "owner"), Is.EqualTo("plant-1"));
-                Assert.That(Label(manager.SystemContext, second.MetaLabels!, "owner"), Is.EqualTo("plant-1"));
                 Assert.That(events, Is.Empty);
             });
 
@@ -186,7 +197,6 @@ namespace Opc.Ua.XRegistry.Tests
                 Assert.That(first.Epoch.Value, Is.EqualTo(2u));
                 Assert.That(second.Epoch.Value, Is.EqualTo(3u));
                 Assert.That(second.ModifiedAt.Value, Is.EqualTo(afterRemoval));
-                Assert.That(Label(manager.SystemContext, first.MetaLabels!, "owner"), Is.Null);
                 Assert.That(Label(manager.SystemContext, logical.MetaLabels!, "owner"), Is.Null);
                 Assert.That(events.Select(evt => evt.GetType()), eventsEnabled
                     ? Is.EquivalentTo(new[] { typeof(ResourceUpdatedEventState) })

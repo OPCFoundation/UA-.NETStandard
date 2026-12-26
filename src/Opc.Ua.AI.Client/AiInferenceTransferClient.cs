@@ -130,7 +130,10 @@ namespace Opc.Ua.AI.Client
             }
         }
 
-        public ValueTask AbortAsync(CancellationToken cancellationToken = default)
+        /// <summary>
+        /// Requests cancellation and reports whether the server accepted it.
+        /// </summary>
+        public ValueTask<bool> AbortAsync(CancellationToken cancellationToken = default)
         {
             return m_proxy.AbortAsync(cancellationToken);
         }

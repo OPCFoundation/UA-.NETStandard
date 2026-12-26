@@ -157,27 +157,6 @@ namespace Opc.Ua.Vision.Tests
         }
 
         [Test]
-        public async Task AddingImageSensorPublishesFacetProfilesOnServer()
-        {
-            await using var fixture = new VisionServerFixture();
-            await fixture.StartAsync().ConfigureAwait(false);
-            IVisionBuildContext context = fixture.CreateBuildContext();
-
-            context.Nodes.AddImageSensor("Cam1", sensor => sensor
-                .WithSensorId("cam-1")
-                .WithModality(VisionSensorModalityEnum.Area2D)
-                .WithRealityKind(VisionRealityKindEnum.Physical)
-                .WithResolution(640u, 480u)
-                .WithPixelFormat("Mono8"));
-
-            fixture.Manager.PublishServerProfiles();
-
-            ArrayOf<string> profiles = fixture.Manager.ServerProfiles;
-            Assert.That(profiles.Count, Is.GreaterThan(0),
-                "Adding a sensor must derive at least one facet on the server profile array.");
-        }
-
-        [Test]
         public async Task DisposeAsyncCanBeCalledMultipleTimesWithoutThrowing()
         {
             var fixture = new VisionServerFixture();

@@ -183,7 +183,7 @@ namespace Opc.Ua.Mcp.Tools
             return new VisionCharacteristicDataType
             {
                 CharacteristicId = GetString(element, "characteristicId") ?? string.Empty,
-                Name = GetString(element, "name") ?? string.Empty,
+                Name = new LocalizedText(GetString(element, "nameLocale"), GetString(element, "name")),
                 Nominal = GetDouble(element, "nominal", 0.0),
                 Actual = GetDouble(element, "actual", 0.0),
                 Deviation = GetDouble(element, "deviation", 0.0),

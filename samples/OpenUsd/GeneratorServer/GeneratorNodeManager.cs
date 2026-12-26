@@ -17,6 +17,7 @@ using Opc.Ua.Generators;
 using Opc.Ua.IA;
 using Opc.Ua.Machinery;
 using Opc.Ua.OpenUsd;
+using Opc.Ua.OpenUsd.Server;
 using Opc.Ua.Server;
 using Opc.Ua.Server.Fluent;
 using Opc.Ua.Server.NodeManager;
@@ -203,8 +204,6 @@ namespace Generators
             nodes.AddOpcUaIA(context);
             nodes.AddOpcUaMachinery(context);
             nodes.AddOpcUaGenerators(context);
-            nodes.AddOpcUaXRegistry(context);
-            nodes.AddOpcUaOpenUsd(context);
             return nodes;
         }
 
@@ -512,6 +511,7 @@ namespace Generators
     {
         private readonly IDiPostSetupRunner? m_postSetupRunner;
         private readonly IOptions<GeneratorDeviceIntegrationOptions>? m_options;
+        private readonly IOpenUsdHostedStageProvider? m_openUsdMounts;
 
         /// <summary>
         /// Initialises a factory without DI-hosting integration.
@@ -525,12 +525,15 @@ namespace Generators
         /// </summary>
         /// <param name="postSetupRunner">The DI post-setup pipeline.</param>
         /// <param name="options">Sample options.</param>
+        /// <param name="openUsdMounts">Explicit host Registry mounts for staged asset delivery.</param>
         public GeneratorNodeManagerFactory(
             IDiPostSetupRunner? postSetupRunner,
-            IOptions<GeneratorDeviceIntegrationOptions>? options)
+            IOptions<GeneratorDeviceIntegrationOptions>? options,
+            IOpenUsdHostedStageProvider? openUsdMounts = null)
         {
             m_postSetupRunner = postSetupRunner;
             m_options = options;
+            m_openUsdMounts = openUsdMounts;
         }
 
         /// <inheritdoc/>
@@ -550,7 +553,10 @@ namespace Generators
         {
 #pragma warning disable CA2000 // ownership transferred to server
             IAsyncNodeManager nodeManager =
-                new GeneratorNodeManager(server, configuration, m_postSetupRunner, m_options);
+                new GeneratorNodeManager(server, configuration, m_postSetupRunner, m_options)
+                {
+                    OpenUsdMounts = m_openUsdMounts
+                };
 #pragma warning restore CA2000
             return new ValueTask<IAsyncNodeManager>(nodeManager);
         }

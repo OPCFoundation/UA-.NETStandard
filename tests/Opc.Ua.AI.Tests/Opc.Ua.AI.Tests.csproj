@@ -1,3 +1,5 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -35,6 +37,12 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Common\Main.cs" />
+    <Compile Include="..\Common\CompanionEnumContract.cs" Link="CompanionEnumContract.cs" />
+    <Compile Include="..\Opc.Ua.AI.ModelHandoff\GeneratedAiContractTests.cs" Link="GeneratedAiContractTests.cs" />
+    <None Include="..\..\src\Opc.Ua.AI\Model\Opc.Ua.AI.NodeSet2.xml"
+          Link="Models\Opc.Ua.AI.NodeSet2.xml" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\Opc.Ua.XRegistry\Opc.Ua.XRegistry.NodeSet2.xml"
+          Link="Models\Opc.Ua.XRegistry.NodeSet2.xml" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Opc.Ua.AI.Server\Opc.Ua.AI.Server.csproj" />

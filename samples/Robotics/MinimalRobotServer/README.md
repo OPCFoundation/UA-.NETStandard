@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # MinimalRobotServer
 
 A minimal, self-contained .NET console OPC UA server that demonstrates the **OPC 40010
@@ -18,9 +21,11 @@ A `MotionDeviceSystem` **"RobotCell"** (prim `/Cell`) composed recursively of:
 
 - **Two 6-axis articulated robots** (`MotionDeviceType` `R1`, `R2` → `/Cell/Robots/R1`,
   `/Cell/Robots/R2`), aggregated 1..n with a `Many` / `Reference` `<Component>`
-  binding (Reference — not Instance — so each robot articulates independently).
+  binding selecting the Robotics `MotionDevices` folder (Reference, not Instance, so each
+  robot articulates independently).
 - **Six axes per robot** (`AxisType` `A1..A6`), aggregated with a nested `Many` /
-  `Child` `<Component>` binding. Each Axis' `ParameterSet/ActualPosition` (degrees)
+  `Child` `<Component>` binding selecting that robot's Robotics `Axes` folder. Each Axis'
+  `ParameterSet/ActualPosition` (degrees) is its binding's only source selector and
   drives one joint `xformOp:rotate{Z|Y|X}` on the (pre-authored) `robot.usda`
   kinematic chain — the live articulation (`RenderTargetKind = Rotation`). The axis
   limits are those of the reference robot (see below). The axis values come from an arm
@@ -28,11 +33,13 @@ A `MotionDeviceSystem` **"RobotCell"** (prim `/Cell`) composed recursively of:
   canned pose list.
 - A cell **EmergencyStop** safety state driving a beacon and per-robot warning halo
   visibility (`UaAlarmToUsd`, `Visibility`).
-- An opt-in **SpeedOverride** command on R1 (`UsdToUaCommand`, fail-closed).
-  R2's speed override is read-only and cannot redirect a write into R1.
-- A **gripper tool** on each robot's flange, plus one mounted on R1 at runtime (`One` / `Reference`,
-  `Dynamic = true`) via a model-change event. R1 carries a `NodeVersion` property so that
-  mounting it is reportable at all — see [Dynamic components need a NodeVersion](#dynamic-components-need-a-nodeversion).
+- A **SpeedOverride** command descriptor for the R1 simulation variable. The sample
+  does not configure command execution. A signed login and `--enable-commands` are
+  not independent authorization for that binding and target. R2's speed override is read-only.
+- A permanent simulated **gripper** on each flange (`One` / `Reference`), selected via
+  each robot's qualified `Gripper` child. The sample does not advertise Dynamic composition.
+  Dynamic tool changes require an owned Dynamic One implementation that can retract only
+  the removed component's authored opinions.
 - A **`CellTwin` folder** under `Objects` carrying the state that is neither a device nor
   an axis: a `ThreeDCartesianCoordinates` position and a `ThreeDOrientation` heading per
   workpiece, driving `/Cell/Parts/PartNN` (`Translation` and `Rotation`), and a jaw
@@ -45,7 +52,7 @@ A `MotionDeviceSystem` **"RobotCell"** (prim `/Cell`) composed recursively of:
   poses come from the shared CellChoreographer, so the robots agree on where each other
   is - see [The transfer cycle](#the-transfer-cycle).
 
-All 15 representations (1 system + 2 robots + 12 axes) are discoverable through the
+All 17 representations (1 system + 2 robots + 12 axes + 2 grippers) are discoverable through the
 well-known `Server/OpenUSD/Representations` registry.
 
 ## The transfer cycle
@@ -126,26 +133,6 @@ cleared from there. `RobotAssetContractTests` asserts this for every bound prim.
 
 The gripper jaws are one Xform each, owning their carrier *and* their finger. Driving the
 carrier alone would slide it out from under the finger it is bolted to.
-
-### Dynamic components need a NodeVersion
-
-Part 5 §9.32.2 allows only a node that carries a **`NodeVersion`** property to trigger a
-`ModelChangeEvent`, and `AsyncCustomNodeManager` drops entries for nodes that lack one. A
-`Dynamic` component binding is reconciled from those events, so the node whose references
-change — here the robot the tool is mounted on — has to expose `NodeVersion`, via
-`EnableModelChangeTracking`. Without it the mount is filtered out and no client is ever told
-the gripper appeared.
-
-The failure was asymmetric. **Removal**
-kept reporting, because a deleted node is no longer in the manager's index and so takes the
-"not mine, pass it through" branch of the filter; only **addition** was dropped. A connector
-that happened to start while the tool was mounted therefore looked correct and could still
-deactivate it, while one that started in the six-second gap never composed the tool at all
-and never recovered.
-
-`DynamicToolIsComposedAsync` asserts the transition — the prim observed both active and
-inactive across more than one full cycle — rather than a momentary state, so it cannot pass
-on a connector that only ever hears about one direction.
 
 ### The opening view
 
@@ -274,27 +261,30 @@ Then drive it with the **same** generic connector used for pumps
 ```
 dotnet run --project tools/Opc.Ua.OpenUsd.Connector -- \
     --server opc.tcp://localhost:62830/MinimalRobotServer \
-    --out <path>/live.usda --insecure --seconds 10
+    --fetch-assets <path> --out <path>/live.usda --trust-server --seconds 10
 ```
 
 Compose `live.usda` over the base `Cell.usda` (see the example `stage.usda`) and open
 it in `usdview` / NVIDIA Omniverse to see the two arms articulate live. The example
 USD assets, descriptor, writer, and a step-by-step guide live alongside the OpenUSD
 binding specification, under its `examples/robotics/` directory.
+Anonymous viewers can call `Open`, `Read`, and `Close` on the sample's immutable
+served layers. This permission does not allow other calls or command dispatch.
 
 To watch the cell animate without leaving the connector, install the optional
 `Opc.Ua.OpenUsd.Connector.Viewer` assembly beside it and add `--view`:
 
 ```
 dotnet run --project tools/Opc.Ua.OpenUsd.Connector -- \
-    --server opc.tcp://localhost:62830/MinimalRobotServer --insecure --view
+    --server opc.tcp://localhost:62830/MinimalRobotServer --trust-server --view
 ```
 
 That fetches this server's served asset closure, composes `stage.usda`, opens a viewport, and streams
 the same subscribed values into both the override layer and the rendered stage, so the joints move on
 screen as the simulation runs. See [`docs/OpenUsd.md`](../../../docs/OpenUsd.md#rendering-the-twin-live).
 
-The robot motion is configured through `RobotMobilityOptions`. RSL
+Confirm the local sample certificate before trusting it; for a pretrusted endpoint omit
+`--trust-server`. The robot motion is configured through `MobileRobotPositionOptions`. RSL
 Position/Orientation values author `xformOp:translate` and
 `xformOp:rotateXYZ`; GPOS longitude, latitude, and elevation author the
 `inputs:longitude`, `inputs:latitude`, and `inputs:elevation` attributes. See

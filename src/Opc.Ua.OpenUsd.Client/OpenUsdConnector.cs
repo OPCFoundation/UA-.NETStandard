@@ -120,7 +120,7 @@ namespace Opc.Ua.OpenUsd.Client
 
             /// <summary>
             /// §5.4 <c>Enabled</c>: <c>false</c> is a tombstone that suppresses an
-            /// inherited binding. Absent means enabled, so the default is true.
+            /// inherited binding. Discovered telemetry requires an explicit Good Boolean.
             /// </summary>
             public bool Enabled { get; set; } = true;
 
@@ -148,6 +148,16 @@ namespace Opc.Ua.OpenUsd.Client
             /// §5.8 step (1) unit requested for the target value.
             /// </summary>
             public EUInformation? TargetEngineeringUnits { get; set; }
+
+            /// <summary>
+            /// Identifies the telemetry declaration even when it has no active source.
+            /// </summary>
+            internal NodeId DescriptorNodeId { get; set; }
+
+            /// <summary>
+            /// Holds the admitted affine conversion for ordinary scalar telemetry.
+            /// </summary>
+            internal (double Multiplier, double Bias)? TelemetryUnitConversion { get; set; }
         }
 
         public sealed class ComponentInfo
@@ -167,6 +177,24 @@ namespace Opc.Ua.OpenUsd.Client
             public string? ComponentEndpointUrl { get; set; }
 
             /// <summary>
+            /// URI-qualified identifier of the concrete Object on the remote Server.
+            /// </summary>
+            public ExpandedNodeId ComponentExpandedNodeId { get; set; }
+
+            /// <summary>
+            /// Non-null when the remote descriptor cannot be interpreted safely.
+            /// </summary>
+            internal string? RemoteConfigurationError { get; set; }
+
+            /// <summary>
+            /// Whether this descriptor requests remote selection rather than local composition.
+            /// </summary>
+            internal bool HasRemoteSelection => RemoteConfigurationError != null ||
+                !ComponentExpandedNodeId.IsNull ||
+                !string.IsNullOrEmpty(ComponentServerUri) ||
+                !string.IsNullOrEmpty(ComponentEndpointUrl);
+
+            /// <summary>
             /// §5.12 <c>Enabled</c>: <c>false</c> is a tombstone that suppresses an
             /// inherited component binding. Absent means enabled, so the default is true.
             /// </summary>
@@ -176,6 +204,26 @@ namespace Opc.Ua.OpenUsd.Client
             /// §5.12 declaration identity — half of the effective binding key.
             /// </summary>
             public Guid BindingDefinitionId { get; set; }
+
+            /// <summary>
+            /// Gets the declared local RelativePath, or null when it is absent or unpopulated.
+            /// </summary>
+            internal RelativePath? ComponentBrowsePath { get; set; }
+
+            /// <summary>
+            /// Gets whether the representation Property was present, independently of its NodeId value.
+            /// </summary>
+            internal bool HasComponentRepresentation { get; set; }
+
+            /// <summary>
+            /// Gets the status of the local selector declarations read during discovery.
+            /// </summary>
+            internal StatusCode LocalSelectorStatus { get; set; }
+
+            /// <summary>
+            /// Gets the qualified name-source Property NodeId, or null when the Property is absent.
+            /// </summary>
+            internal NodeId TargetPrimNameSourceProperty { get; set; }
         }
 
         public sealed class RepresentationInfo
@@ -329,89 +377,148 @@ namespace Opc.Ua.OpenUsd.Client
                 {
                     Dictionary<string, NodeId> bp = await ChildrenByNameAsync(childId, ct)
                         .ConfigureAwait(false);
-                    var b = new BindingInfo
-                    {
-                        SourceNodeId = await ReadNodeIdAsync(bp, "SourceNodeId", ct).ConfigureAwait(false),
-                        PrimPath = await ReadStringAsync(bp, "TargetPrimPath", ct).ConfigureAwait(false),
-                        PropertyName = await ReadStringAsync(bp, "TargetPropertyName", ct).ConfigureAwait(false),
-                        Kind = (OpenUsdRenderTargetKind)await ReadInt32Async(bp, "RenderTargetKind", ct)
-                            .ConfigureAwait(false),
-                        Scale = await ReadDoubleAsync(bp, "Scale", 1.0, ct).ConfigureAwait(false),
-                        Offset = await ReadDoubleAsync(bp, "Offset", 0.0, ct).ConfigureAwait(false),
-                        Intent = intent,
-                        SignalRole = (OpenUsdSignalRole)await ReadInt32Async(bp, "SignalRole", ct)
-                            .ConfigureAwait(false),
-                        SourceSemanticId = await ReadStringAsync(bp, "SourceSemanticId", ct)
-                            .ConfigureAwait(false),
-                        TimeSampled = await ReadBoolAsync(bp, "TimeSampled", ct).ConfigureAwait(false),
-                        CommandTargetNodeId = await ReadNodeIdAsync(bp, "CommandTargetNodeId", ct)
-                            .ConfigureAwait(false),
-                        CommandTriggerPropertyName = await ReadStringAsync(bp, "CommandTriggerPropertyName", ct)
-                            .ConfigureAwait(false),
-                        // §5.4: Enabled = false is a tombstone; an absent property means enabled.
-                        Enabled = await ReadBoolAsync(bp, "Enabled", true, ct).ConfigureAwait(false),
-                        BindingDefinitionId = await ReadGuidAsync(bp, "BindingDefinitionId", ct)
-                            .ConfigureAwait(false),
-                        SourceBrowsePath = await ReadRelativePathAsync(bp, "SourceBrowsePath", ct)
-                            .ConfigureAwait(false),
-                        CommandMethodId = await ReadNodeIdAsync(bp, "CommandMethodId", ct)
-                            .ConfigureAwait(false),
-                        SourceEngineeringUnits = await ReadEuInformationAsync(
-                            bp, "SourceEngineeringUnits", ct).ConfigureAwait(false),
-                        TargetEngineeringUnits = await ReadEuInformationAsync(
-                            bp, "TargetEngineeringUnits", ct).ConfigureAwait(false)
-                    };
-                    if (bp.ContainsKey("AlarmAspect"))
-                    {
-                        b.AlarmAspect = (OpenUsdAlarmAspect)await ReadInt32Async(bp, "AlarmAspect", ct)
-                            .ConfigureAwait(false);
-                    }
-                    // §5.7: an absolute TargetPrimPath is used as-is; a relative one is
-                    // joined to the representation's PrimPath, never authored at the
-                    // layer root; an empty one resolves to the representation's own prim.
-                    b.PrimPath = JoinPrimPath(info.PrimPath, b.PrimPath ?? string.Empty);
-                    // §5.7 source resolution precedence.
-                    await ResolveBindingSourceAsync(info, b, ct).ConfigureAwait(false);
-                    info.Bindings.Add(b);
+                    info.Bindings.Add(await ReadLiveBindingAsync(info, childId, bp, intent, ct).ConfigureAwait(false));
                 }
-                else if (typeDef == m_componentTypeId)
+                else if (typeDef == m_componentTypeId ||
+                    (!typeDef.IsNull && await m_session.NodeCache.IsTypeOfAsync(typeDef, m_componentTypeId, ct)
+                        .ConfigureAwait(false)))
                 {
                     Dictionary<string, NodeId> cp = await ChildrenByNameAsync(childId, ct)
                         .ConfigureAwait(false);
                     var c = new ComponentInfo
                     {
                         NodeId = childId,
-                        Cardinality = (OpenUsdCardinality)await ReadInt32Async(cp, "Cardinality", ct)
-                            .ConfigureAwait(false),
                         Arc = (OpenUsdCompositionArc)await ReadInt32Async(cp, "CompositionArc", ct)
-                            .ConfigureAwait(false),
-                        ComponentReferenceType = await ReadNodeIdAsync(cp, "ComponentReferenceType", ct)
-                            .ConfigureAwait(false),
-                        ComponentTypeDefinition = await ReadNodeIdAsync(cp, "ComponentTypeDefinition", ct)
                             .ConfigureAwait(false),
                         TargetPrimPath = await ReadStringAsync(cp, "TargetPrimPath", ct).ConfigureAwait(false),
                         TargetPrimNameSource = await ReadStringAsync(cp, "TargetPrimNameSource", ct)
                             .ConfigureAwait(false),
                         ComponentAssetReference = await ReadStringAsync(cp, "ComponentAssetReference", ct)
                             .ConfigureAwait(false),
-                        ComponentRepresentation = await ReadNodeIdAsync(cp, "ComponentRepresentation", ct)
-                            .ConfigureAwait(false),
                         Dynamic = await ReadBoolAsync(cp, "Dynamic", ct).ConfigureAwait(false),
                         ChangeEventSource = await ReadNodeIdAsync(cp, "ChangeEventSource", ct)
-                            .ConfigureAwait(false),
-                        ComponentServerUri = await ReadStringAsync(cp, "ComponentServerUri", ct)
-                            .ConfigureAwait(false),
-                        ComponentEndpointUrl = await ReadStringAsync(cp, "ComponentEndpointUrl", ct)
                             .ConfigureAwait(false),
                         // §5.4/§5.12: Enabled = false is a tombstone; absent means enabled.
                         Enabled = await ReadBoolAsync(cp, "Enabled", true, ct).ConfigureAwait(false),
                         BindingDefinitionId = await ReadGuidAsync(cp, "BindingDefinitionId", ct)
                             .ConfigureAwait(false)
                     };
+                    if (cp.ContainsKey("ComponentServerUri") || cp.ContainsKey("ComponentEndpointUrl") ||
+                        cp.ContainsKey("ComponentExpandedNodeId"))
+                    {
+                        await ReadRemoteComponentAsync(c, ct).ConfigureAwait(false);
+                    }
+                    if (!c.HasRemoteSelection)
+                    {
+                        await ReadLocalComponentSelectorsAsync(c, ct).ConfigureAwait(false);
+                    }
                     info.Components.Add(c);
                 }
             }
             return info;
+        }
+
+        private async Task<BindingInfo> ReadLiveBindingAsync(
+            RepresentationInfo info, NodeId descriptorId, Dictionary<string, NodeId> properties,
+            OpenUsdIntentProfile intent, CancellationToken ct)
+        {
+            bool telemetry = intent == OpenUsdIntentProfile.UaToUsdTelemetry;
+            ArrayOf<ReferenceDescription> telemetryProperties = default;
+            if (telemetry)
+            {
+                try
+                {
+                    telemetryProperties = await BrowseTelemetryPropertiesAsync(descriptorId, ct).ConfigureAwait(false);
+                    if (!await ReadTelemetryEnabledAsync(telemetryProperties, ct).ConfigureAwait(false))
+                    {
+                        return await InactiveTelemetryAsync().ConfigureAwait(false);
+                    }
+                }
+                catch (ServiceResultException ex) when (m_remotePeer is null)
+                {
+                    m_logger.BindingMetadataRejected(descriptorId, ex.StatusCode);
+                    return await InactiveTelemetryAsync().ConfigureAwait(false);
+                }
+            }
+            var binding = new BindingInfo
+            {
+                DescriptorNodeId = descriptorId,
+                SourceNodeId = telemetry ? NodeId.Null :
+                    await ReadNodeIdAsync(properties, "SourceNodeId", ct).ConfigureAwait(false),
+                PrimPath = telemetry ? null :
+                    await ReadStringAsync(properties, "TargetPrimPath", ct).ConfigureAwait(false),
+                PropertyName = telemetry ? null :
+                    await ReadStringAsync(properties, "TargetPropertyName", ct).ConfigureAwait(false),
+                Kind = (OpenUsdRenderTargetKind)await ReadInt32Async(properties, "RenderTargetKind", ct)
+                    .ConfigureAwait(false),
+                Scale = telemetry ? 1.0 : await ReadDoubleAsync(properties, "Scale", 1.0, ct).ConfigureAwait(false),
+                Offset = telemetry ? 0.0 : await ReadDoubleAsync(properties, "Offset", 0.0, ct).ConfigureAwait(false),
+                Intent = intent,
+                SignalRole = (OpenUsdSignalRole)await ReadInt32Async(properties, "SignalRole", ct)
+                    .ConfigureAwait(false),
+                SourceSemanticId = telemetry ? null :
+                    await ReadStringAsync(properties, "SourceSemanticId", ct).ConfigureAwait(false),
+                TimeSampled = await ReadBoolAsync(properties, "TimeSampled", ct).ConfigureAwait(false),
+                CommandTargetNodeId = await ReadNodeIdAsync(properties, "CommandTargetNodeId", ct)
+                    .ConfigureAwait(false),
+                CommandTriggerPropertyName = await ReadStringAsync(properties, "CommandTriggerPropertyName", ct)
+                    .ConfigureAwait(false),
+                Enabled = telemetry || await ReadBoolAsync(properties, "Enabled", true, ct).ConfigureAwait(false),
+                BindingDefinitionId = await ReadGuidAsync(properties, "BindingDefinitionId", ct).ConfigureAwait(false),
+                SourceBrowsePath = telemetry ? null : await ReadRelativePathAsync(properties, "SourceBrowsePath", ct)
+                    .ConfigureAwait(false),
+                CommandMethodId = await ReadNodeIdAsync(properties, "CommandMethodId", ct).ConfigureAwait(false),
+                SourceEngineeringUnits = telemetry ? null :
+                    await ReadEuInformationAsync(properties, "SourceEngineeringUnits", ct)
+                    .ConfigureAwait(false),
+                TargetEngineeringUnits = telemetry ? null :
+                    await ReadEuInformationAsync(properties, "TargetEngineeringUnits", ct)
+                    .ConfigureAwait(false)
+            };
+            if (properties.ContainsKey("AlarmAspect"))
+            {
+                binding.AlarmAspect = (OpenUsdAlarmAspect)await ReadInt32Async(properties, "AlarmAspect", ct)
+                    .ConfigureAwait(false);
+            }
+            if (telemetry)
+            {
+                try
+                {
+                    await ReadTelemetryTargetAsync(binding, telemetryProperties, info.PrimPath, ct)
+                        .ConfigureAwait(false);
+                    if (UsesQualifiedScalarUnits(binding))
+                    {
+                        await ReadTelemetryUnitsAsync(binding, telemetryProperties, ct).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        binding.SourceEngineeringUnits =
+                            await ReadEuInformationAsync(properties, "SourceEngineeringUnits", ct).ConfigureAwait(false);
+                        binding.TargetEngineeringUnits =
+                            await ReadEuInformationAsync(properties, "TargetEngineeringUnits", ct).ConfigureAwait(false);
+                    }
+                    await ReadQualifiedLiveMetadataAsync(binding, telemetryProperties, ct).ConfigureAwait(false);
+                }
+                catch (ServiceResultException ex) when (m_remotePeer is null)
+                {
+                    m_logger.BindingMetadataRejected(descriptorId, ex.StatusCode);
+                    return binding;
+                }
+            }
+            else
+            {
+                binding.PrimPath = JoinPrimPath(info.PrimPath, binding.PrimPath ?? string.Empty);
+            }
+            await ResolveBindingSourceAsync(info, binding, ct).ConfigureAwait(false);
+            return binding;
+
+            async Task<BindingInfo> InactiveTelemetryAsync() => new()
+            {
+                DescriptorNodeId = descriptorId,
+                Intent = intent,
+                Enabled = false,
+                BindingDefinitionId = await ReadGuidAsync(properties, "BindingDefinitionId", ct).ConfigureAwait(false)
+            };
         }
 
         /// <summary>
@@ -621,13 +728,46 @@ namespace Opc.Ua.OpenUsd.Client
                 }
             }
 
+            await SubscribeLiveBindingsAsync(reps, ct).ConfigureAwait(false);
+
+            // Catch up after subscribing, so a change between initial resolution and
+            // event admission cannot leave a local component stale.
+            bool anyDynamic = false;
+            NodeId eventSource = ObjectIds.Server;
+            foreach (RepresentationInfo rep in reps)
+            {
+                foreach (ComponentInfo c in rep.Components)
+                {
+                    await ComposeComponentAsync(rep, c, ct).ConfigureAwait(false);
+                    if (c.Dynamic && !c.HasRemoteSelection)
+                    {
+                        anyDynamic = true;
+                        if (!c.ChangeEventSource.IsNull)
+                        {
+                            eventSource = c.ChangeEventSource;
+                        }
+                    }
+                }
+            }
+            if (anyDynamic)
+            {
+                await SubscribeModelChangesAsync(eventSource, ct).ConfigureAwait(false);
+                await RunRecomposeAsync().ConfigureAwait(false);
+            }
+        }
+
+        private async Task SubscribeLiveBindingsAsync(
+            List<RepresentationInfo> reps,
+            CancellationToken ct,
+            bool publishingEnabled = true)
+        {
             var subscription = new Subscription(m_session.MessageContext.Telemetry)
             {
                 DisplayName = "OpenUsdConnector",
                 PublishingInterval = m_options.PublishingIntervalMilliseconds,
                 KeepAliveCount = 10,
                 LifetimeCount = 100,
-                PublishingEnabled = true,
+                PublishingEnabled = publishingEnabled,
                 Priority = 255
             };
             m_subscription = subscription;
@@ -670,37 +810,6 @@ namespace Opc.Ua.OpenUsd.Client
             }
             await subscription.ApplyChangesAsync(ct).ConfigureAwait(false);
             m_logger.LiveBindingsSubscribed(bindingCount, reps.Count, monitoredCount);
-
-            // Compose each representation's components into the USD prim tree (§5.12):
-            // author child/reference/instance prims and federate to remote servers
-            // (§5.14). If any component is Dynamic, watch model-change events (§5.13).
-            bool anyDynamic = false;
-            NodeId eventSource = ObjectIds.Server;
-            foreach (RepresentationInfo rep in reps)
-            {
-                foreach (ComponentInfo c in rep.Components)
-                {
-                    await ComposeComponentAsync(rep, c, ct).ConfigureAwait(false);
-                    if (c.Dynamic)
-                    {
-                        anyDynamic = true;
-                        if (!c.ChangeEventSource.IsNull)
-                        {
-                            eventSource = c.ChangeEventSource;
-                        }
-                    }
-                }
-            }
-            if (anyDynamic)
-            {
-                await SubscribeModelChangesAsync(eventSource, ct).ConfigureAwait(false);
-
-                // The components above were composed from the address space as it stood
-                // *before* this subscription existed, so a change in between was seen by
-                // neither. Re-resolve once now that both are in place. The resolve is
-                // idempotent and serialized with the event-driven ones.
-                await RunRecomposeAsync().ConfigureAwait(false);
-            }
         }
 
         /// <summary>
@@ -780,7 +889,23 @@ namespace Opc.Ua.OpenUsd.Client
 
         private void OnNotification(MonitoredItem item, MonitoredItemNotificationEventArgs e)
         {
-            if (item.Handle is not BindingInfo b)
+            if (m_remotePeer != null)
+            {
+                lock (m_remoteAuthoringGate)
+                {
+                    if (m_remoteAuthoringEnabled)
+                    {
+                        ApplyLiveValues(item);
+                    }
+                }
+                return;
+            }
+            ApplyLiveValues(item);
+        }
+
+        private void ApplyLiveValues(MonitoredItem item)
+        {
+            if (item.Handle is not BindingInfo b || m_remotePeer is { IsCurrent: false })
             {
                 return;
             }
@@ -789,6 +914,10 @@ namespace Opc.Ua.OpenUsd.Client
             using IDisposable batch = m_sink.BeginBatch();
             foreach (DataValue dv in item.DequeueValues())
             {
+                if (m_remotePeer is { IsCurrent: false })
+                {
+                    return;
+                }
                 if (StatusCode.IsNotGood(dv.StatusCode))
                 {
                     continue;
@@ -1020,6 +1149,15 @@ namespace Opc.Ua.OpenUsd.Client
         private static bool TryScalar(BindingInfo b, Variant raw, out double result)
         {
             result = 0.0;
+            if (b.TelemetryUnitConversion is { } units)
+            {
+                if (!TryToDouble(raw, out double scalar) || !scalar.IsFinite())
+                {
+                    return false;
+                }
+                result = (((scalar * units.Multiplier) + units.Bias) * b.Scale) + b.Offset;
+                return result.IsFinite();
+            }
             double factor = UnitFactor(b);
             if (double.IsNaN(factor) || !TryToDouble(raw, out double d))
             {
@@ -1712,12 +1850,21 @@ namespace Opc.Ua.OpenUsd.Client
 
         private async Task<DataValue> ReadAsync(NodeId nodeId, CancellationToken ct)
         {
+            m_remotePeer?.RequireCurrent();
             var toRead = new ReadValueId[]
             {
                 new() { NodeId = nodeId, AttributeId = Attributes.Value }
             };
             ReadResponse response = await m_session.ReadAsync(
                 null, 0, TimestampsToReturn.Neither, toRead, ct).ConfigureAwait(false);
+            if (m_remotePeer != null)
+            {
+                m_remotePeer.RequireCurrent();
+                if (response.Results.Count != 1 || StatusCode.IsNotGood(response.Results[0].StatusCode))
+                {
+                    throw Unresolved("A remote OpenUSD Property did not return a Good value.");
+                }
+            }
             return response.Results[0];
         }
 

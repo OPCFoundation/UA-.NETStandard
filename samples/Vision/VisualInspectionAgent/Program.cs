@@ -91,32 +91,36 @@ namespace Vision.VisualInspectionAgent
             for (int cycle = 1; cycle <= m_options.Cycles; cycle++)
             {
                 string cycleId = StableCycleId(cycle);
-                string fixture = FixtureFor(cycle);
+                int fixtureIndex = (cycle - 1) % FixtureCount;
+                string fixture = FixtureFor(fixtureIndex);
                 Console.WriteLine(FormattableString.Invariant(
-                    $"[{cycleId}] State=Capture; fixture={fixture}; cycle/order/result id are correlated."));
+                    $"[{cycleId}] State=Capture; fixture={fixture}."));
 
-                InspectionEvidence evidence = await CaptureAndMeasureWithFallbackAsync(
+                DateTimeUtc acquisition = AcquisitionFor(fixtureIndex);
+                string resultId = await cell.Pipeline.RunInferenceAsync(acquisition, cancellationToken)
+                    .ConfigureAwait(false);
+                ArrayOf<MeasuredCharacteristic> measurements = await CaptureAndMeasureAsync(
                     cell,
                     cycleId,
                     fixture,
+                    resultId,
+                    acquisition,
                     cancellationToken).ConfigureAwait(false);
-                InspectionDecision decision = m_policy.Judge(fixture, evidence.Measurements);
-                await cell.Feedback.SubmitImageReferenceAsync(
-                    VisionFeedbackPurposeEnum.Reconciliation,
-                    evidence.Frame,
-                    cycleId,
-                    cancellationToken).ConfigureAwait(false);
-                await cell.Feedback.SubmitInspectionResultAsync(
-                    cycleId,
+                InspectionDecision decision = m_policy.Judge(fixture, measurements);
+                NodeId reconciliation = await cell.Feedback.SubmitInspectionResultAsync(
+                    resultId,
                     decision.Evaluation,
                     decision.Characteristics,
                     cancellationToken).ConfigureAwait(false);
+                await VerifyReconciliationAsync(reconciliation, resultId, decision.Evaluation, cancellationToken)
+                    .ConfigureAwait(false);
                 Console.WriteLine(FormattableString.Invariant(
-                    $"[{cycleId}] Verdict={decision.Evaluation}; result submitted to Vision Feedback."));
+                    $"[{cycleId}] Verdict={decision.Evaluation}; result={resultId}; reconciliation={reconciliation}."));
 
                 if (decision.Evaluation == VisionResultEvaluationEnum.NotDecidable)
                 {
-                    await HoldForOperatorAsync(cell, cycleId, decision, cancellationToken).ConfigureAwait(false);
+                    await HoldForOperatorAsync(cell, cycleId, resultId, decision, cancellationToken)
+                        .ConfigureAwait(false);
                     continue;
                 }
 
@@ -206,43 +210,49 @@ namespace Vision.VisualInspectionAgent
             }
         }
 
-        private async Task<InspectionEvidence> CaptureAndMeasureAsync(
+        private async Task<ArrayOf<MeasuredCharacteristic>> CaptureAndMeasureAsync(
             VisualInspectionCellContext cell,
             string cycleId,
             string fixture,
+            string resultId,
+            DateTimeUtc acquisition,
             CancellationToken cancellationToken)
         {
+            NodeId resultNodeId = await cell.Pipeline.ResolveResultNodeIdAsync(resultId, cancellationToken)
+                .ConfigureAwait(false);
+            if (resultNodeId.IsNull)
+            {
+                throw new InvalidOperationException("RunInference did not publish its result under the pipeline.");
+            }
+            var vision = new VisionClient(m_sample.Session, m_sample.Telemetry);
+            VisionInspectionResultSnapshot result = await vision.Result(resultNodeId)
+                .ReadInspectionAsync(cancellationToken).ConfigureAwait(false);
+            string expectedUri = $"opcua-inline://visual-inspection-cell/fixtures/{fixture}";
+            if (result.ResultId != resultId || result.PipelineId != cell.Pipeline.PipelineNodeId ||
+                result.SensorId != cell.Snapshot.SensorId || result.Frame is not { } frame ||
+                frame.Timestamp != acquisition || frame.Uri != expectedUri || string.IsNullOrEmpty(frame.AcquisitionId))
+            {
+                throw new InvalidOperationException("The retained result does not match the fixture acquisition.");
+            }
             VisionClipResult clip = await cell.Media.GetClipAsync(
                 cell.ClipEndpoint,
-                fixture,
-                DateTimeUtc.From(DateTime.UnixEpoch),
+                resultId,
+                DateTimeUtc.MinValue,
                 VisionClipFormatEnum.Png,
                 requestInline: true,
                 cancellationToken).ConfigureAwait(false);
 
-            if (clip.HasInlineImage)
+            if (!clip.HasInlineImage || clip.Image.Uri != frame.Uri || clip.Image.Timestamp != frame.Timestamp ||
+                clip.Image.AcquisitionId != frame.AcquisitionId ||
+                clip.Image.Width != frame.Width || clip.Image.Height != frame.Height ||
+                clip.Image.SizeBytes != frame.SizeBytes || (uint)clip.InlineImage.Length != frame.SizeBytes ||
+                clip.Image.Digest != frame.Digest || frame.DigestAlgorithm != "SHA-256" ||
+                !SHA256.HashData(clip.InlineImage.Span).AsSpan().SequenceEqual(frame.Digest.Span))
             {
-                ArrayOf<MeasuredCharacteristic> measurements = await InvokeAIForMeasurementsAsync(
-                    cell,
-                    cycleId,
-                    fixture,
-                    clip.Image,
-                    cancellationToken).ConfigureAwait(false);
-                Console.WriteLine(FormattableString.Invariant(
-                    $"[{cycleId}] Measurements from AI Invoke: {FormatMeasurements(measurements)}."));
-                return new InspectionEvidence(clip.Image, measurements);
+                throw new InvalidOperationException("The returned clip does not match the retained result's frame.");
             }
-
-            throw new InvalidOperationException("The cell did not return an inline fixture image.");
-        }
-
-        private async Task<InspectionEvidence> CaptureAndMeasureFromFixtureAsync(
-            VisualInspectionCellContext cell,
-            string cycleId,
-            string fixture,
-            CancellationToken cancellationToken)
-        {
-            VisionImageReferenceDataType frame = CreateFixtureImageReference(fixture);
+            Console.WriteLine(FormattableString.Invariant(
+                $"[{cycleId}] Matched fixture clip to acquisition {frame.AcquisitionId}."));
             ArrayOf<MeasuredCharacteristic> measurements = await InvokeAIForMeasurementsAsync(
                 cell,
                 cycleId,
@@ -251,25 +261,32 @@ namespace Vision.VisualInspectionAgent
                 cancellationToken).ConfigureAwait(false);
             Console.WriteLine(FormattableString.Invariant(
                 $"[{cycleId}] Measurements from AI Invoke: {FormatMeasurements(measurements)}."));
-            return new InspectionEvidence(frame, measurements);
+            return measurements;
         }
 
-        private async Task<InspectionEvidence> CaptureAndMeasureWithFallbackAsync(
-            VisualInspectionCellContext cell,
-            string cycleId,
-            string fixture,
+        private async Task VerifyReconciliationAsync(
+            NodeId record,
+            string resultId,
+            VisionResultEvaluationEnum evaluation,
             CancellationToken cancellationToken)
         {
-            try
+            NodeId result = await FindChildByBrowseNameAsync(
+                record, Opc.Ua.Vision.Perception.BrowseNames.ResultId, NodeClass.Variable, cancellationToken)
+                .ConfigureAwait(false);
+            NodeId verdict = await FindChildByBrowseNameAsync(
+                record, Opc.Ua.Vision.Perception.BrowseNames.Evaluation, NodeClass.Variable, cancellationToken)
+                .ConfigureAwait(false);
+            if (result.IsNull || verdict.IsNull)
             {
-                return await CaptureAndMeasureAsync(cell, cycleId, fixture, cancellationToken).ConfigureAwait(false);
+                throw new InvalidOperationException("The reconciliation record is missing its result or verdict.");
             }
-            catch (ServiceResultException ex) when (ex.StatusCode == StatusCodes.BadNodeIdUnknown)
+            DataValue id = await m_sample.Session.ReadValueAsync(result, cancellationToken).ConfigureAwait(false);
+            DataValue value = await m_sample.Session.ReadValueAsync(verdict, cancellationToken).ConfigureAwait(false);
+            if (!StatusCode.IsGood(id.StatusCode) || !StatusCode.IsGood(value.StatusCode) ||
+                !id.WrappedValue.TryGetValue(out string? recordedId) || recordedId != resultId ||
+                !value.WrappedValue.TryGetValue(out int recorded) || recorded != (int)evaluation)
             {
-                Console.WriteLine(FormattableString.Invariant(
-                    $"[{cycleId}] Cell clip endpoint rejected direct fixture capture ({ex.StatusCode}); using the packaged fixture image reference and still invoking the cell AI deployment."));
-                return await CaptureAndMeasureFromFixtureAsync(cell, cycleId, fixture, cancellationToken)
-                    .ConfigureAwait(false);
+                throw new InvalidOperationException("The reconciliation record does not match the submitted verdict.");
             }
         }
 
@@ -299,17 +316,6 @@ namespace Vision.VisualInspectionAgent
                         $"[{cycleId}] AI deployment Invoke returned {result.ResponseContentType}; evidence only."));
                     return ParseMeasurements(result.ResponsePayload);
                 }
-                catch (ServiceResultException ex) when (ex.StatusCode == StatusCodes.BadNotImplemented)
-                {
-                    AIInvokeResult result = await InvokeAIMethodByInstanceNodeAsync(
-                        cell.Snapshot.DeploymentId,
-                        ByteString.From(Encoding.UTF8.GetBytes(payload)),
-                        "application/vnd.opcfoundation.visual-inspection.measurements+json",
-                        cancellationToken).ConfigureAwait(false);
-                    Console.WriteLine(FormattableString.Invariant(
-                        $"[{cycleId}] AI deployment Invoke instance method returned {result.ResponseContentType}; evidence only."));
-                    return ParseMeasurements(result.ResponsePayload);
-                }
                 catch (Exception ex) when (attempt < MaxOperationalAttempts && IsOperationalFailure(ex))
                 {
                     Console.WriteLine(FormattableString.Invariant(
@@ -318,55 +324,6 @@ namespace Vision.VisualInspectionAgent
             }
 
             throw new InvalidOperationException("AI Invoke failed after bounded retries; holding without a quality verdict.");
-        }
-
-        private async Task<AIInvokeResult> InvokeAIMethodByInstanceNodeAsync(
-            NodeId deploymentId,
-            ByteString payload,
-            string contentType,
-            CancellationToken cancellationToken)
-        {
-            NodeId methodId = await FindChildByBrowseNameAsync(
-                deploymentId,
-                "Invoke",
-                NodeClass.Method,
-                cancellationToken).ConfigureAwait(false);
-            if (methodId.IsNull)
-            {
-                throw new ServiceResultException(StatusCodes.BadMethodInvalid);
-            }
-            var request = new CallMethodRequest
-            {
-                ObjectId = deploymentId,
-                MethodId = methodId,
-                InputArguments =
-                [
-                    Variant.From(payload),
-                    Variant.From(string.Empty),
-                    Variant.From(contentType),
-                    Variant.FromStructure(ArrayOf<Opc.Ua.KeyValuePair>.Empty),
-                    Variant.From(5000.0)
-                ]
-            };
-            CallResponse response = await m_sample.Session.CallAsync(
-                null,
-                [request],
-                cancellationToken).ConfigureAwait(false);
-            CallMethodResult result = response.Results[0];
-            if (StatusCode.IsBad(result.StatusCode))
-            {
-                throw new ServiceResultException(result.StatusCode);
-            }
-            ArrayOf<Variant> output = result.OutputArguments;
-            return new AIInvokeResult
-            {
-                ResponsePayload = output.Count > 0 && output[0].TryGetValue(out ByteString responsePayload)
-                    ? responsePayload
-                    : ByteString.Empty,
-                ResponseContentType = output.Count > 1 && output[1].TryGetValue(out string responseContentType)
-                    ? responseContentType
-                    : string.Empty
-            };
         }
 
         private async Task CompleteInspectionJobAsync(
@@ -480,6 +437,7 @@ namespace Vision.VisualInspectionAgent
         private async Task HoldForOperatorAsync(
             VisualInspectionCellContext cell,
             string cycleId,
+            string resultId,
             InspectionDecision decision,
             CancellationToken cancellationToken)
         {
@@ -517,7 +475,7 @@ namespace Vision.VisualInspectionAgent
 
             bool retractAll = disposition == OperatorDisposition.AcceptAsNotOk;
             await cell.Feedback.SubmitCorrectionAsync(
-                cycleId,
+                resultId,
                 VisionFeedbackPurposeEnum.GroundTruthLabel,
                 [],
                 retractAll ? [] : decision.Characteristics,
@@ -527,7 +485,7 @@ namespace Vision.VisualInspectionAgent
                 cancellationToken).ConfigureAwait(false);
             ulong afterFirst = await ReadSamplesCollectedAsync(cell, cancellationToken).ConfigureAwait(false);
             await cell.Feedback.SubmitCorrectionAsync(
-                cycleId,
+                resultId,
                 VisionFeedbackPurposeEnum.GroundTruthLabel,
                 [],
                 retractAll ? [] : decision.Characteristics,
@@ -738,57 +696,6 @@ namespace Vision.VisualInspectionAgent
             return parsed.ToArrayOf();
         }
 
-        private static VisionImageReferenceDataType CreateFixtureImageReference(string fixture)
-        {
-            string path = Path.Combine(FixtureDirectory, fixture);
-            var png = ByteString.From(File.ReadAllBytes(path));
-            return new VisionImageReferenceDataType
-            {
-                Uri = FormattableString.Invariant($"opcua-inline://visual-inspection-cell/fixtures/{fixture}"),
-                Digest = ByteString.From(SHA256.HashData(png.Span)),
-                DigestAlgorithm = "SHA-256",
-                Format = VisionClipFormatEnum.Png,
-                PixelFormat = "RGB8",
-                Width = 800,
-                Height = 600,
-                SizeBytes = (uint)png.Length,
-                Timestamp = DateTimeUtc.From(DateTime.UnixEpoch)
-            };
-        }
-
-        private static string FixtureDirectory
-        {
-            get
-            {
-                string output = Path.Combine(AppContext.BaseDirectory, "Fixtures");
-                if (Directory.Exists(output))
-                {
-                    return output;
-                }
-
-                string project = Path.GetFullPath(Path.Combine(
-                    AppContext.BaseDirectory,
-                    "..",
-                    "..",
-                    "..",
-                    "..",
-                    "..",
-                    "VisualInspectionCell",
-                    "Fixtures"));
-                if (Directory.Exists(project))
-                {
-                    return project;
-                }
-
-                return Path.Combine(
-                    Environment.CurrentDirectory,
-                    "samples",
-                    "Vision",
-                    "VisualInspectionCell",
-                    "Fixtures");
-            }
-        }
-
         private static string ReadRequiredString(JsonElement element, string name)
         {
             if (element.TryGetProperty(name, out JsonElement property) &&
@@ -844,9 +751,17 @@ namespace Vision.VisualInspectionAgent
             return FormattableString.Invariant($"vis-agent-cycle-{cycle:000}");
         }
 
-        private static string FixtureFor(int cycle)
+        private static DateTimeUtc AcquisitionFor(int fixtureIndex)
         {
-            return ((cycle - 1) % 3) switch
+            // The cell chooses the fixture from the UA timestamp modulo the fixture count.
+            DateTimeUtc now = DateTime.UtcNow;
+            long offset = (now.Value % FixtureCount - fixtureIndex + FixtureCount) % FixtureCount;
+            return now.Subtract(TimeSpan.FromTicks(offset));
+        }
+
+        private static string FixtureFor(int fixtureIndex)
+        {
+            return fixtureIndex switch
             {
                 0 => "bracket-ok.png",
                 1 => "bracket-not-ok.png",
@@ -869,6 +784,7 @@ namespace Vision.VisualInspectionAgent
         private const string OperatorDialogBrowseName = "OperatorDispositionDialog";
         private const string InspectionOrderId = "VIS-INSP-BRACKET-001";
         private const string ReworkRejectOrderId = "VIS-REWORK-REJECT-001";
+        private const int FixtureCount = 3;
         private const ulong Isa95ReturnStatusSuccess = 1UL;
         private const ulong Isa95ReturnStatusUnableToAccept = 0x10UL;
         private const int MaxOperationalAttempts = 2;
@@ -888,8 +804,4 @@ namespace Vision.VisualInspectionAgent
         AIDeploymentClient Deployment,
         Isa95JobControlV2Client JobControl,
         NodeId OperatorDialogId);
-
-    internal sealed record InspectionEvidence(
-        VisionImageReferenceDataType Frame,
-        ArrayOf<MeasuredCharacteristic> Measurements);
 }

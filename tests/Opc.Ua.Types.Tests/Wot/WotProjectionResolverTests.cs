@@ -11,6 +11,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.Wot;
 
@@ -434,6 +435,275 @@ namespace Opc.Ua.Types.Tests.Wot
                 result.Diagnostics.Any(d =>
                     d.Code == WotDiagnosticCode.ProjectionDigestMismatch),
                 Is.False);
+        }
+
+        /// <summary>
+        /// Exercises frozen CTT-WOTP-MERGE-001 with independently observed predicate identities.
+        /// </summary>
+        [TestCase("additive")]
+        [TestCase("conflict")]
+        [TestCase("separate")]
+        [TestCase("unbound")]
+        [TestCase("reserved")]
+        public async Task ResolvesFrozenProjectionAnnotationMerge(string scenario)
+        {
+            const string location = "https://source.example/sensor.td.jsonld";
+            const string pointer = location + "#/properties/original";
+            const string sourceNamespace = "https://source.example/vocab#";
+            const string otherNamespace = "https://plan.example/vocab#";
+            const string sourceJson = """
+                {
+                  "@context": [
+                    "https://www.w3.org/2022/wot/td/v1.1",
+                    { "uav": "http://opcfoundation.org/UA/WoT-Binding/", "ext": "https://source.example/vocab#" }
+                  ],
+                  "title": "Source",
+                  "properties": {
+                    "original": {
+                      "@type": ["urn:merge:SourceClass", "uav:variable"],
+                      "type": "integer",
+                      "forms": [{ "href": "https://source.example/read", "op": "readproperty" }],
+                      "ext:sourceTag": 17
+                    }
+                  }
+                }
+                """;
+            string digest = "sha-256:" + Sha256Hex(sourceJson);
+            string? planNamespace = scenario switch
+            {
+                "additive" => sourceNamespace,
+                "reserved" => "https://www.w3.org/2019/wot/json-schema#",
+                "unbound" => null,
+                _ => otherNamespace
+            };
+            string binding = planNamespace is null ? string.Empty : $", \"ext\": \"{planNamespace}\"";
+            bool separate = scenario == "separate";
+            const string reviewTag = "\"ext:reviewTag\": { \"note\": \"reviewed\", \"rank\": 2 }";
+            string planJson = $$"""
+                {
+                  "@context": [
+                    "https://www.w3.org/2022/wot/td/v1.1",
+                    { "uav": "http://opcfoundation.org/UA/WoT-Binding/"{{binding}} }
+                  ],
+                  "@type": ["Thing", "uav:projection"],
+                  "title": "View",
+                  {{(separate ? reviewTag + "," : string.Empty)}}
+                  "uav:scenario": "urn:merge:scenario",
+                  "uav:projects": [{
+                    "uav:sourceName": "sensor", "href": "{{location}}",
+                    "type": "application/td+json", "uav:sourceDigest": "{{digest}}"
+                  }],
+                  "properties": {
+                    "reading": {
+                      {{(separate ? string.Empty : reviewTag + ",")}}
+                      "tm:ref": "{{pointer}}", "@type": "urn:merge:AddedClass"
+                    }
+                  }
+                }
+                """;
+            using var plan = WotDocument.Parse(Encoding.UTF8.GetBytes(planJson));
+            WotConversionResult<WotDocument> result = await Resolver((location, sourceJson))
+                .ResolveAsync(plan).ConfigureAwait(false);
+            using WotDocument? resolved = result.Value;
+
+            if (scenario is "conflict" or "unbound" or "reserved")
+            {
+                Assert.That(result.Success, Is.False);
+                Assert.That(resolved, Is.Null);
+                WotDiagnostic diagnostic = result.Diagnostics.Single();
+                Assert.That(diagnostic.Severity, Is.EqualTo(WotDiagnosticSeverity.Error));
+                Assert.That(diagnostic.Code, Is.EqualTo(scenario == "conflict"
+                    ? WotDiagnosticCode.ProjectionContextConflict
+                    : WotDiagnosticCode.ProjectionAnnotationNotPermitted), diagnostic.ToString());
+                if (scenario == "conflict")
+                {
+                    Assert.That(diagnostic.Location?.Reference, Is.EqualTo("/properties/reading/ext:reviewTag"));
+                }
+                return;
+            }
+
+            Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
+            WotDocument view = resolved.Required();
+            JsonElement property = view.Properties["reading"];
+            Assert.That(property.GetProperty("uav:resolvedFrom").GetString(), Is.EqualTo(pointer));
+            Assert.That(property.TryGetProperty("tm:ref", out _), Is.False);
+            Assert.That(property.GetProperty("@type").EnumerateArray()
+                .Select(token => ExpandMergeTerm(view, property, token.GetString()!)),
+                Is.EquivalentTo(s_mergeTypes));
+            Assert.That(ExpandMergeTerm(view, property, "ext:sourceTag"), Is.EqualTo(sourceNamespace + "sourceTag"));
+            Assert.That(property.GetProperty("ext:sourceTag").GetInt32(), Is.EqualTo(17));
+            JsonElement reviewOwner = separate ? view.RootElement : property;
+            JsonElement otherOwner = separate ? property : view.RootElement;
+            Assert.That(otherOwner.TryGetProperty("ext:reviewTag", out _), Is.False);
+            Assert.That(ExpandMergeTerm(view, reviewOwner, "ext:reviewTag"),
+                Is.EqualTo(planNamespace + "reviewTag"));
+            JsonElement review = reviewOwner.GetProperty("ext:reviewTag");
+            Assert.That(review.EnumerateObject().Count(), Is.EqualTo(2));
+            Assert.That(review.GetProperty("note").GetString(), Is.EqualTo("reviewed"));
+            Assert.That(review.GetProperty("rank").GetInt32(), Is.EqualTo(2));
+        }
+
+        private static string ExpandMergeTerm(WotDocument view, JsonElement owner, string term)
+        {
+            if (term.StartsWith("urn:", StringComparison.Ordinal) ||
+                term.StartsWith("https://", StringComparison.Ordinal) ||
+                term.StartsWith("http://", StringComparison.Ordinal))
+            {
+                return term;
+            }
+            int colon = term.IndexOf(':', StringComparison.Ordinal);
+            Assert.That(colon, Is.GreaterThan(0), term);
+            Assert.That(view.TryGetContextPrefix(term[..colon], out string prefix, owner), Is.True, term);
+            return prefix + term[(colon + 1)..];
+        }
+
+        /// <summary>
+        /// Exercises frozen CTT-WOTP-PIN-002 over original, noncanonical manifest source bytes.
+        /// </summary>
+        [Test]
+        public async Task ResolvesFrozenProjectionPinFromOriginalBytes()
+        {
+            const string location = "https://source.example/catalog/pump.td.json";
+            const string pointer = location + "#/properties/pumpSpeed";
+            const string documentation = "https://source.example/catalog/pump-manual";
+            const string mediaType = "application/td+json";
+            string originalText = MinimalPumpJson + " ";
+            byte[] originalBytes = Encoding.UTF8.GetBytes(originalText);
+            byte[] changedBytes = originalBytes.ToArray();
+            changedBytes[^1] = (byte)'\t';
+            using var original = WotDocument.Parse(originalBytes);
+            using var changed = WotDocument.Parse(changedBytes);
+            byte[] canonical = original.ToCanonicalUtf8();
+            Assert.That(canonical, Is.Not.EqualTo(originalBytes));
+            Assert.That(changed.ToCanonicalUtf8(), Is.EqualTo(canonical));
+            string pin = "sha-256:" + Sha256Hex(originalText);
+
+            var projection = (JsonObject)JsonNode.Parse(DigestProjection(pin))!;
+            var entry = (JsonObject)projection["uav:projects"]![0]!;
+            entry["href"] = location;
+            entry.Remove("uav:selectAll");
+            projection["properties"] = new JsonObject
+            {
+                ["speed"] = new JsonObject { ["tm:ref"] = pointer }
+            };
+            projection["links"] = new JsonArray(new JsonObject { ["rel"] = "describedby", ["href"] = documentation });
+            using var plan = WotDocument.Parse(Encoding.UTF8.GetBytes(projection.ToJsonString()));
+            var source = new Mock<IWotThingResolver>(MockBehavior.Strict);
+            source.SetupSequence(resolver => resolver.ResolveThingAsync(
+                    location, It.IsAny<WotResolutionContext>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(WotResolverResult.FromBytes(originalBytes, mediaType))
+                .ReturnsAsync(WotResolverResult.FromBytes(changedBytes, mediaType))
+                .ReturnsAsync(WotResolverResult.FromBytes(canonical, mediaType))
+                .ReturnsAsync(WotResolverResult.FromBytes(originalBytes, mediaType));
+            var resolver = new WotProjectionResolver(source.Object);
+
+            WotConversionResult<WotDocument> matching = await resolver.ResolveAsync(plan).ConfigureAwait(false);
+            using WotDocument? resolved = matching.Value;
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                WotConversionResult<WotDocument> mismatch = await resolver.ResolveAsync(plan).ConfigureAwait(false);
+                using WotDocument? rejected = mismatch.Value;
+                Assert.That(mismatch.Success, Is.False);
+                Assert.That(rejected, Is.Null);
+                WotDiagnostic diagnostic = mismatch.Diagnostics.Single();
+                Assert.That(diagnostic.Severity, Is.EqualTo(WotDiagnosticSeverity.Error));
+                Assert.That(diagnostic.Code, Is.EqualTo(WotDiagnosticCode.ProjectionDigestMismatch));
+                Assert.That(diagnostic.Location?.Reference, Is.EqualTo(location));
+            }
+            Assert.That(matching.Success, Is.True, string.Join("; ", matching.Diagnostics));
+            WotDocument view = resolved.Required();
+            Assert.That(view.Properties.Keys.Single(), Is.EqualTo("speed"));
+            JsonElement selected = view.Properties["speed"];
+            Assert.That(selected.GetProperty("type").GetString(), Is.EqualTo("number"));
+            Assert.That(selected.GetProperty("uav:resolvedFrom").GetString(), Is.EqualTo(pointer));
+            Assert.That(selected.TryGetProperty("tm:ref", out _), Is.False);
+            Assert.That(view.RootElement.TryGetProperty("uav:projects", out _), Is.False);
+            Assert.That(view.TypeTokens, Does.Not.Contain("uav:projection"));
+            JsonElement retained = view.Links.Single(link =>
+                link.GetProperty("rel").GetString() == "uav:resolvedSource");
+            Assert.That(retained.GetProperty("href").GetString(), Is.EqualTo(location));
+            Assert.That(retained.GetProperty("uav:sourceDigest").GetString(), Is.EqualTo(pin));
+            JsonElement manual = view.Links.Single(link => link.GetProperty("rel").GetString() == "describedby");
+            Assert.That(manual.GetProperty("href").GetString(), Is.EqualTo(documentation));
+
+            ((JsonArray)projection["links"]!).Add(new JsonObject
+            {
+                ["rel"] = "uav:resolvedSource",
+                ["href"] = location,
+                ["uav:sourceDigest"] = pin
+            });
+            using var planWithAuthoredLink = WotDocument.Parse(Encoding.UTF8.GetBytes(projection.ToJsonString()));
+            WotConversionResult<WotDocument> authored = await resolver.ResolveAsync(planWithAuthoredLink)
+                .ConfigureAwait(false);
+            using WotDocument? rejectedAuthoredLink = authored.Value;
+            Assert.That(authored.Success, Is.False);
+            Assert.That(rejectedAuthoredLink, Is.Null);
+            WotDiagnostic authoredLinkDiagnostic = authored.Diagnostics.Single();
+            Assert.That(authoredLinkDiagnostic.Code, Is.EqualTo(WotDiagnosticCode.ProjectionManifestInvalid));
+            Assert.That(authoredLinkDiagnostic.Location?.Reference, Is.EqualTo("/links"));
+            source.Verify(value => value.ResolveThingAsync(
+                location, It.IsAny<WotResolutionContext>(), It.IsAny<CancellationToken>()), Times.Exactly(4));
+            source.VerifyNoOtherCalls();
+        }
+
+        /// <summary>
+        /// Exercises PIN-005 step 2 with a contributing unpinned source and two distinct verified pins.
+        /// </summary>
+        [Test]
+        public async Task ContributingUnpinnedSourceDoesNotAcquireARetainedDigest()
+        {
+            const string mediaType = "application/td+json";
+            const string pointer = "#/properties/pumpSpeed";
+            (string Name, string Uri, bool Pinned)[] entries =
+            [
+                ("first", "https://sources.invalid/first.td.json", true),
+                ("unpinned", "https://sources.invalid/unpinned.td.json", false),
+                ("second", "https://sources.invalid/second.td.json", true)
+            ];
+            var projection = (JsonObject)JsonNode.Parse(DigestProjection(string.Empty))!;
+            var manifest = new JsonArray();
+            var properties = new JsonObject();
+            var expectedPins = new List<(string, string, string)>();
+            var source = new Mock<IWotThingResolver>(MockBehavior.Strict);
+            foreach ((string name, string uri, bool pinned) in entries)
+            {
+                string text = MinimalPumpJson.Replace("urn:pump", uri, StringComparison.Ordinal) + "\t";
+                var entry = new JsonObject { ["uav:sourceName"] = name, ["href"] = uri, ["type"] = mediaType };
+                if (pinned)
+                {
+                    string digest = "sha-256:" + Sha256Hex(text);
+                    entry["uav:sourceDigest"] = digest;
+                    expectedPins.Add(("uav:resolvedSource", uri, digest));
+                }
+                manifest.Add(entry);
+                properties.Add(name, new JsonObject { ["tm:ref"] = uri + pointer });
+                source.Setup(resolver => resolver.ResolveThingAsync(
+                        uri, It.IsAny<WotResolutionContext>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(WotResolverResult.FromBytes(Encoding.UTF8.GetBytes(text), mediaType));
+            }
+            projection["uav:projects"] = manifest;
+            projection["properties"] = properties;
+            using var plan = WotDocument.Parse(Encoding.UTF8.GetBytes(projection.ToJsonString()));
+
+            WotConversionResult<WotDocument> result = await new WotProjectionResolver(source.Object)
+                .ResolveAsync(plan).ConfigureAwait(false);
+
+            using WotDocument? resolved = result.Value;
+            Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
+            WotDocument view = resolved.Required();
+            Assert.That(view.Properties, Has.Count.EqualTo(entries.Length));
+            foreach ((string name, string uri, bool _) in entries)
+            {
+                JsonElement selected = view.Properties[name];
+                Assert.That(selected.GetProperty("uav:resolvedFrom").GetString(), Is.EqualTo(uri + pointer));
+                Assert.That(selected.TryGetProperty("uav:sourceDigest", out _), Is.False);
+                source.Verify(provider => provider.ResolveThingAsync(
+                    uri, It.IsAny<WotResolutionContext>(), It.IsAny<CancellationToken>()), Times.Once);
+            }
+            Assert.That(view.Links.Select(link =>
+                (link.GetProperty("rel").GetString(), link.GetProperty("href").GetString(),
+                    link.GetProperty("uav:sourceDigest").GetString())), Is.EquivalentTo(expectedPins));
+            source.VerifyNoOtherCalls();
         }
 
         /// <summary>
@@ -1893,6 +2163,9 @@ namespace Opc.Ua.Types.Tests.Wot
           }
         }
         """;
+
+        private static readonly string[] s_mergeTypes =
+            ["urn:merge:SourceClass", "http://opcfoundation.org/UA/WoT-Binding/variable", "urn:merge:AddedClass"];
 
         private const string MinimalPumpJson = /*lang=json,strict*/ """
         {

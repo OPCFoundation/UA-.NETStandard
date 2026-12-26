@@ -24,9 +24,11 @@ namespace Opc.Ua.WotCon.Tests.Materialization
     [Category("Integration")]
     public sealed class WotDeletePolicyTests : IAsyncDisposable
     {
-        private const string ModelXid = "/groups/thingmodels/resources/tm-a";
-        private const string InstanceXid = "/groups/thingdescriptions/resources/td-a";
-        private const string SecondInstanceXid = "/groups/thingdescriptions/resources/td-b";
+        private const string Models = "/thingmodelgroups/thingmodels/thingmodels";
+        private const string Descriptions = "/thingdescriptiongroups/thingdescriptions/thingdescriptions";
+        private const string ModelXid = Models + "/tm-a";
+        private const string InstanceXid = Descriptions + "/td-a";
+        private const string SecondInstanceXid = Descriptions + "/td-b";
 
         // CA2213: not owned here - the prepared test runtime creates this registry and disposes it.
 #pragma warning disable CA2213
@@ -298,7 +300,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
 
             Assert.That(
                 result.Unloaded,
-                Is.EqualTo(new[] { SecondInstanceXid, "/groups/thingmodels/resources/tm-b" })
+                Is.EqualTo(new[] { SecondInstanceXid, Models + "/tm-b" })
                     .AsCollection);
         }
 

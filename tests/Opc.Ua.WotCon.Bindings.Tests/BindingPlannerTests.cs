@@ -25,15 +25,16 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         }
 
         /// <summary>
-        /// Verifies the OPC UA binding advertises only content types handled by its codec registry.
+        /// Verifies the binding advertises UA Binary for native Reads without adding a payload codec.
         /// </summary>
         [Test]
-        public void OpcUaBindingAdvertisesOnlyCodecSupportedContentTypes()
+        public void OpcUaBindingAdvertisesUaBinaryWithoutRegisteringACodec()
         {
             var contentTypes = new OpcUaBindingPlanner().Capability.ContentTypes;
 
             Assert.That(contentTypes, Does.Contain("application/octet-stream"));
-            Assert.That(contentTypes, Does.Not.Contain("application/opcua+uabinary"));
+            Assert.That(contentTypes, Does.Contain(Profiles.OpcUaBinaryContentType));
+            Assert.That(new WotPayloadCodecRegistry().TrySelect(Profiles.OpcUaBinaryContentType, out _), Is.False);
         }
 
         /// <summary>
@@ -86,23 +87,24 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         }
 
         /// <summary>
-        /// Verifies the OPC UA planner rejects a media type without a matching payload codec.
+        /// Verifies codec-free admission does not extend to other transports or operations.
         /// </summary>
-        [Test]
-        public void OpcUaPlannerRejectsApplicationOpcUaUaBinaryWithoutCodec()
+        [TestCase("opc.https", "readproperty")]
+        [TestCase("opc.wss", "readproperty")]
+        [TestCase("opc.tcp", "writeproperty")]
+        public void OpcUaPlannerRejectsUaBinaryWithoutCodecOutsideNativeRead(string scheme, string op)
         {
             WotBindingCompilation result = new OpcUaBindingPlanner().Compile(
                 MakePropertyForm(
-                    /*lang=json,strict*/
-                                         """
+                    $$"""
                 {
-                  "href": "opc.tcp://server.example.com:4840",
+                  "href": "{{scheme}}://server.example.com:4840",
                   "uav:id": "ns=2;i=1001",
-                  "op": "readproperty",
+                  "op": "{{op}}",
                   "contentType": "application/opcua+uabinary"
                 }
                 """,
-                    ops: ["readproperty"]),
+                    ops: [op]),
                 DefaultContext());
 
             Assert.That(result.IsSupported, Is.False);
@@ -111,10 +113,36 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         }
 
         /// <summary>
-        /// Verifies that published URI target vectors match OPC UA planning.
+        /// Verifies that a native Read remains usable without admitting the other operations on its form.
         /// </summary>
         [Test]
-        public void PublishedUriTargetVectorsMatchOpcUaPlanning()
+        public void OpcUaPlannerKeepsOnlyNativeReadOnMixedUaBinaryFormWithoutCodec()
+        {
+            WotBindingCompilation result = new OpcUaBindingPlanner().Compile(
+                MakePropertyForm(
+                    """
+                    {
+                      "href": "opc.tcp://server.example.com:4840",
+                      "uav:id": "ns=2;i=1001",
+                      "op": ["readproperty", "writeproperty"],
+                      "contentType": "application/opcua+uabinary"
+                    }
+                    """,
+                    ops: ["readproperty", "writeproperty"]),
+                DefaultContext());
+
+            Assert.That(result.IsSupported, Is.True);
+            Assert.That(result.HasErrors, Is.False);
+            Assert.That(result.Entries.Single().Operation, Is.EqualTo(WoTBindingCapabilityEnum.ReadProperty));
+            Assert.That(result.Diagnostics.Single().Code, Is.EqualTo(WotBindingDiagnosticCode.UnsupportedContentType));
+        }
+
+        /// <summary>
+        /// Verifies that both processing profiles use the current OPC UA form URI grammar.
+        /// </summary>
+        [TestCase(WotBindingProcessingMode.Current)]
+        [TestCase(WotBindingProcessingMode.PublishedOneZero)]
+        public void UriTargetVectorsUseCurrentOpcUaGrammar(WotBindingProcessingMode mode)
         {
             foreach (JsonElement test in WotSpecVectors.Cases("uriTargets"))
             {
@@ -132,8 +160,14 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 WotBindingCompilation result = new OpcUaBindingPlanner().Compile(
                     MakePropertyForm(form.ToJsonString(), affordanceJson: affordance.ToJsonString(),
                         ops: ["readproperty"]),
-                    new WotBindingPlanContext(baseUri: test.GetProperty("base").GetString()));
+                    new WotBindingPlanContext(baseUri: test.GetProperty("base").GetString(), processingMode: mode));
 
+                if (test.GetProperty("id").GetString() == "id-is-one-query-component")
+                {
+                    Assert.That(result.IsSupported, Is.False);
+                    Assert.That(result.Diagnostics.Single().Code, Is.EqualTo(WotBindingDiagnosticCode.InvalidFieldValue));
+                    continue;
+                }
                 Assert.That(result.IsSupported, Is.True,
                     test.GetProperty("id").GetString() + ": " + string.Join("; ", result.Diagnostics));
                 Assert.That(result.Entries, Has.Length.EqualTo(1));

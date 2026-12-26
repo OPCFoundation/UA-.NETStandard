@@ -102,9 +102,10 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Assert.That(result.Summary.Succeeded, Is.EqualTo(2u));
             Assert.That(result.Summary.Failed, Is.Zero);
             Assert.That(result.Summary.Outcome, Is.EqualTo(WoTOutcomeEnum.Warning));
-            Assert.That(result.Results.Count(row => row.Message!.Contains("durability", StringComparison.Ordinal)),
+            Assert.That(result.Results.Count(row => row.Message.Text?.Contains("durability", StringComparison.Ordinal)
+                == true),
                 Is.EqualTo(1));
-            Assert.That(result.Results.Single(row => row.Generation == 1).Message, Does.Contain("durability"));
+            Assert.That(result.Results.Single(row => row.Generation == 1).Message.Text, Does.Contain("durability"));
             Assert.That((await ReadNodeClassAsync(Root(first)).ConfigureAwait(false)).StatusCode,
                 Is.EqualTo(StatusCodes.Good));
             Assert.That((await ReadNodeClassAsync(Root(second)).ConfigureAwait(false)).StatusCode,

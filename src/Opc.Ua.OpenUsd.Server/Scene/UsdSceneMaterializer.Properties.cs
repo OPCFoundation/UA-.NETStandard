@@ -11,6 +11,15 @@ namespace Opc.Ua.OpenUsd.Server.Scene
 {
     public static partial class UsdSceneMaterializer
     {
+        /// <summary>
+        /// Qualified Scene connection ReferenceType from the opt-in generated model.
+        /// </summary>
+        internal static ExpandedNodeId ConnectionReferenceType =>
+            Opc.Ua.OpenUsd.Scene.ReferenceTypeIds.HasUsdConnection;
+
+        private static ExpandedNodeId RelationshipTargetReferenceType =>
+            Opc.Ua.OpenUsd.Scene.ReferenceTypeIds.HasUsdRelationshipTarget;
+
         private const string kCesiumLatitude = "cesium:anchor:latitude";
         private const string kCesiumLongitude = "cesium:anchor:longitude";
         private const string kCesiumHeight = "cesium:anchor:height";
@@ -163,7 +172,7 @@ namespace Opc.Ua.OpenUsd.Server.Scene
                     resolved.Add(target.NodeId);
                     node.AddReference(
                         ExpandedNodeId.ToNodeId(
-                            Opc.Ua.OpenUsd.Scene.ReferenceTypeIds.UsdRelationshipTarget,
+                            RelationshipTargetReferenceType,
                             context.NamespaceUris),
                         false,
                         target.NodeId);
@@ -178,7 +187,7 @@ namespace Opc.Ua.OpenUsd.Server.Scene
             Dictionary<string, UsdAttributeState> attributes)
         {
             NodeId connectionTypeId = ExpandedNodeId.ToNodeId(
-                Opc.Ua.OpenUsd.Scene.ReferenceTypeIds.UsdConnection, context.NamespaceUris);
+                ConnectionReferenceType, context.NamespaceUris);
             foreach ((UsdAttributeState node, UsdAttribute source) in pending)
             {
                 // ConnectionPaths is the connection counterpart of UsdRelationshipType's
@@ -515,8 +524,6 @@ namespace Opc.Ua.OpenUsd.Server.Scene
             FolderState folder = primNode.CreateOrReplaceAppliedSchemas(context, null!);
             EnsureNodeId(context, folder);
 
-            bool sawGeoreference = false;
-            bool sawGlobeAnchor = false;
 
             foreach (UsdApiSchema schema in prim.ApiSchemas)
             {
@@ -527,7 +534,7 @@ namespace Opc.Ua.OpenUsd.Server.Scene
                 UsdApiSchemaState node;
                 if (string.Equals(schema.FamilyName, "CollectionAPI", StringComparison.Ordinal))
                 {
-                    UsdCollectionAPIState collection = context.CreateInstanceOfUsdCollectionAPIType(
+                    UsdCollectionApiState collection = context.CreateInstanceOfUsdCollectionApiType(
                         folder, new QualifiedName(browseName, ns));
                     if (!string.IsNullOrEmpty(schema.ExpansionRule))
                     {
@@ -547,74 +554,12 @@ namespace Opc.Ua.OpenUsd.Server.Scene
                 Attach(context, folder, node, Opc.Ua.ReferenceTypeIds.HasAddIn);
                 node.CreateOrReplaceSchemaName(context, null!).Value = schema.SchemaName;
 
-                sawGeoreference |= string.Equals(
-                    schema.FamilyName, kCesiumGeoreference, StringComparison.Ordinal);
-                sawGlobeAnchor |= string.Equals(
-                    schema.FamilyName, kCesiumGlobeAnchor, StringComparison.Ordinal);
             }
 
-            // A real Cesium stage authors the georeference as a *typed* prim
-            // (def CesiumGeoreferencePrim "World" { ... }; §5.8, Annex B.1), which the reader
-            // records in prim.TypeName rather than in ApiSchemas. The apiSchemas spelling used
-            // by the Annex B.3 snippet is honoured above; either spelling must trigger the
-            // portable dual-authoring so a generic client always finds a vendor-neutral anchor.
-            sawGeoreference |= string.Equals(
-                prim.TypeName, kCesiumGeoreference, StringComparison.Ordinal);
-            sawGlobeAnchor |= string.Equals(
-                prim.TypeName, kCesiumGlobeAnchor, StringComparison.Ordinal);
-
-            if (!options.DualAuthorPortableGeoreference)
-            {
-                return;
-            }
-            // A materializer that recognises a vendor georeference schema should additionally
-            // populate the portable schema, so a generic client obtains the anchor from one
-            // well-known type while a vendor-aware client still reads the native one (§5.8).
-            if (sawGeoreference)
-            {
-                AuthorPortableGeoreference(context, folder, prim, ns);
-            }
-            if (sawGlobeAnchor)
-            {
-                AuthorPortableGlobeAnchor(context, folder, prim, ns);
-            }
+            // Vendor attributes remain available. Coordinates alone do not establish the
+            // RC2 governing CRS, height convention, or tangent plane.
         }
 
-        private static void AuthorPortableGeoreference(
-            ISystemContext context, FolderState folder, UsdPrim prim, ushort ns)
-        {
-            if (!TryReadAnchor(prim, out double latitude, out double longitude, out double height))
-            {
-                return;
-            }
-            UsdGeoreferenceApiState node = context.CreateInstanceOfUsdGeoreferenceApiType(
-                folder, new QualifiedName(Opc.Ua.OpenUsd.Scene.BrowseNames.UsdGeoreferenceApiType, ns));
-            Attach(context, folder, node, Opc.Ua.ReferenceTypeIds.HasAddIn);
-            node.CreateOrReplaceSchemaName(context, null!).Value =
-                Opc.Ua.OpenUsd.Scene.BrowseNames.UsdGeoreferenceApiType;
-            node.CreateOrReplaceLatitude(context, null!).Value = latitude;
-            node.CreateOrReplaceLongitude(context, null!).Value = longitude;
-            node.CreateOrReplaceHeight(context, null!).Value = height;
-            node.CreateOrReplaceEpsgCode(context, null!).Value = kEpsgWgs84;
-            node.CreateOrReplaceTangentPlane(context, null!).Value = "ENU";
-        }
-
-        private static void AuthorPortableGlobeAnchor(
-            ISystemContext context, FolderState folder, UsdPrim prim, ushort ns)
-        {
-            if (!TryReadAnchor(prim, out double latitude, out double longitude, out double height))
-            {
-                return;
-            }
-            UsdGlobeAnchorApiState node = context.CreateInstanceOfUsdGlobeAnchorApiType(
-                folder, new QualifiedName(Opc.Ua.OpenUsd.Scene.BrowseNames.UsdGlobeAnchorApiType, ns));
-            Attach(context, folder, node, Opc.Ua.ReferenceTypeIds.HasAddIn);
-            node.CreateOrReplaceSchemaName(context, null!).Value =
-                Opc.Ua.OpenUsd.Scene.BrowseNames.UsdGlobeAnchorApiType;
-            node.CreateOrReplaceLatitude(context, null!).Value = latitude;
-            node.CreateOrReplaceLongitude(context, null!).Value = longitude;
-            node.CreateOrReplaceHeight(context, null!).Value = height;
-        }
 
         private static bool TryReadAnchor(
             UsdPrim prim, out double latitude, out double longitude, out double height)

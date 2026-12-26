@@ -315,7 +315,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             {
                 Assert.That(result.Results.Single().Outcome, Is.EqualTo(WoTOutcomeEnum.Failed));
                 Assert.That(result.Results.Single().Phase, Is.EqualTo(WoTPhaseEnum.DependencyResolution));
-                Assert.That(result.Results.Single().Message, Does.Contain("urn:oversized").And.Contain("exceeded 8"));
+                Assert.That(result.Results.Single().Message.Text,
+                    Does.Contain("urn:oversized").And.Contain("exceeded 8"));
                 Assert.That(resolver.RequestedNamespaces, Does.Contain("urn:oversized"));
                 Assert.That(m_host.Operations, Is.Empty);
                 Assert.That(result.NewGeneration, Is.Zero);

@@ -726,8 +726,8 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
         private static bool HasVersionSubject(
             EventFieldList fields, EventFilter filter, string resourceId, string versionId)
         {
-            string expected =
-                $"/groups/{WotRegistryGroups.ThingDescriptions}/resources/{resourceId}/versions/{versionId}";
+            string expected = $"/thingdescriptiongroups/{WotRegistryGroups.ThingDescriptions}/" +
+                $"thingdescriptions/{resourceId}/versions/{versionId}";
             return string.Equals(
                 AsString(FieldByBrowseName(fields, filter, XRegistryModel.BrowseNames.Subject)),
                 expected, StringComparison.Ordinal);

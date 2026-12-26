@@ -3,7 +3,9 @@
 
 using System;
 using System.IO;
+using System.Linq;
 using System.Net.Sockets;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using FlatTagServer;
@@ -13,6 +15,8 @@ using Microsoft.Extensions.Logging;
 using NUnit.Framework;
 using Opc.Ua;
 using Opc.Ua.Client;
+using Opc.Ua.WotCon.Bindings;
+using Opc.Ua.WotCon.Bindings.Planners;
 
 namespace Opc.Ua.WotCon.Samples.Tests
 {
@@ -217,19 +221,33 @@ namespace Opc.Ua.WotCon.Samples.Tests
                 Is.False);
         }
 
-        [TestCase("Pump1", "SN-001")]
-        [TestCase("Pump2", "SN-002")]
-        public async Task BothPumpsExposeTypedIdentityPropertiesAsync(string pumpName, string serialNumber)
+        /// <summary>
+        /// Reads the targets from the generated identity forms on the native sample source, without a projection.
+        /// </summary>
+        [TestCase("sample-pump-identification.json", "SN-001")]
+        [TestCase("sample-pump-pump-2-identification.json", "SN-002")]
+        [Category("CTT-WOTB-PROTOCOL-014")]
+        public async Task GeneratedPumpIdentityFormsReadTypedValuesFromFlatTagServerAsync(
+            string documentName, string serialNumber)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
             ManagedSession session = m_source!.Session;
-            ushort ns = ResolveNamespace(session, kSourceANamespaceUri);
-            DataValue manufacturer = await session.ReadValueAsync(
-                new NodeId(pumpName + ".Identification.Manufacturer", ns), timeout.Token).ConfigureAwait(false);
-            DataValue serial = await session.ReadValueAsync(
-                new NodeId(pumpName + ".Identification.SerialNumber", ns), timeout.Token).ConfigureAwait(false);
-            DataValue uri = await session.ReadValueAsync(
-                new NodeId(pumpName + ".Identification.ProductInstanceUri", ns), timeout.Token).ConfigureAwait(false);
+            EndpointDescription endpoint = session.ConfiguredEndpoint.Description;
+            Assert.That(endpoint.TransportProfileUri, Is.EqualTo(Profiles.UaTcpTransport));
+            string path = Path.Combine(WotSampleEnvironment.FindDocumentsDirectory(), "sample-pump", documentName);
+            string json = await File.ReadAllTextAsync(path, timeout.Token).ConfigureAwait(false);
+            var registry = new WotProtocolBinderRegistry([new OpcUaBindingPlanner()]);
+            WotBindingPlan plan = registry.Prepare(WotBindingPlanRequest.FromDocument(
+                Path.GetFileNameWithoutExtension(documentName),
+                WoTDocumentKindEnum.ThingDescription,
+                Encoding.UTF8.GetBytes(json.Replace("${SOURCE_A_ENDPOINT}", endpoint.EndpointUrl,
+                    StringComparison.Ordinal))));
+            Assert.That(plan.Diagnostics.Where(diagnostic => diagnostic.IsError), Is.Empty);
+
+            DataValue manufacturer = await ReadFormAsync("Manufacturer", Profiles.OpcUaBinaryContentType)
+                .ConfigureAwait(false);
+            DataValue serial = await ReadFormAsync("SerialNumber", "application/octet-stream").ConfigureAwait(false);
+            DataValue uri = await ReadFormAsync("ProductInstanceUri", "application/octet-stream").ConfigureAwait(false);
 
             Assert.Multiple(() =>
             {
@@ -243,6 +261,16 @@ namespace Opc.Ua.WotCon.Samples.Tests
                 Assert.That(uri.WrappedValue.TryGetValue(out string? identity), Is.True);
                 Assert.That(identity, Is.EqualTo("urn:simdevice:SimPump:PumpX-2000:" + serialNumber));
             });
+
+            Task<DataValue> ReadFormAsync(string property, string contentType)
+            {
+                WotCompiledForm form = plan.CompiledForms.Single(candidate => candidate.AffordanceName == property);
+                Assert.That(form.Operation, Is.EqualTo(WoTBindingCapabilityEnum.ReadProperty));
+                Assert.That(form.Endpoint.BaseUri, Is.EqualTo(endpoint.EndpointUrl));
+                Assert.That(form.Payload.ContentType, Is.EqualTo(contentType));
+                NodeId target = ExpandedNodeId.Parse(form.Addressing.Target, session.NamespaceUris);
+                return session.ReadValueAsync(target, timeout.Token);
+            }
         }
 
         private static async Task CompleteOperatorAttentionAsync(

@@ -1,11 +1,14 @@
 #!/usr/bin/env pwsh
+# SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+# SPDX-License-Identifier: MIT
+
 <#
 .SYNOPSIS
     Runs the federated pump and generator OpenUSD site-composition demo.
 
 .DESCRIPTION
     Builds and starts the pump, generator, and site OPC UA servers, publishes the
-    connector and optional viewport side by side, and opens the composed live site.
+    connector and optional viewport side by side, and opens the site stage.
     Closing the viewer stops the servers and removes the isolated run directory unless
     -Keep is supplied.
 
@@ -14,6 +17,15 @@
 
 .PARAMETER GeneratorCount
     Number of simulated generator sets.
+
+.PARAMETER PumpComponent
+    URI-qualified ExpandedNodeId of one pump representation's owning Object.
+
+.PARAMETER GeneratorComponent
+    URI-qualified ExpandedNodeId of one generator representation's owning Object.
+
+.PARAMETER ConnectorPkiPath
+    Connector PKI directory with verified certificates for the three servers.
 
 .PARAMETER PumpPort
     Local OPC UA TCP port used by the pump server.
@@ -43,14 +55,20 @@
     Leaves the three servers running and keeps logs, stage assets, and publish output.
 
 .EXAMPLE
-    pwsh samples/OpenUsd/SiteCompositionServer/run-site-composition-demo.ps1
-
-.EXAMPLE
     pwsh samples/OpenUsd/SiteCompositionServer/run-site-composition-demo.ps1 `
-        -Renderer D3D12 -Keep
+        -PumpComponent $pumpObjectId -GeneratorComponent $generatorObjectId -ConnectorPkiPath $pki
 #>
 [CmdletBinding()]
 param(
+    [Parameter(Mandatory)]
+    [ValidatePattern('^nsu=.+;[isgb]=.+$')]
+    [string]$PumpComponent,
+    [Parameter(Mandatory)]
+    [ValidatePattern('^nsu=.+;[isgb]=.+$')]
+    [string]$GeneratorComponent,
+    [Parameter(Mandatory)]
+    [ValidateScript({ Test-Path -LiteralPath $_ -PathType Container })]
+    [string]$ConnectorPkiPath,
     [ValidateRange(1, 100)]
     [int]$PumpCount = 3,
     [ValidateRange(1, 100)]
@@ -303,14 +321,18 @@ try {
         '--host', 'localhost',
         '--port', $SitePort,
         '--pump-server', $pumpEndpoint,
-        '--generator-server', $generatorEndpoint
+        '--pump-server-uri', 'urn:localhost:OPCFoundation:PumpDeviceIntegrationServer',
+        '--pump-component', "`"$PumpComponent`"",
+        '--generator-server', $generatorEndpoint,
+        '--generator-server-uri', 'urn:localhost:OPCFoundation:GeneratorServer',
+        '--generator-component', "`"$GeneratorComponent`""
     ) -ReadyMarker "OPC UA server listening at $siteEndpoint"
 
     Step 'Opening the federated live site'
     $viewerArguments = @(
         $connectorDll,
         '--server', $siteEndpoint,
-        '--insecure',
+        '--pki', (Resolve-Path -LiteralPath $ConnectorPkiPath).Path,
         '--federate',
         '--view',
         '--renderer', $Renderer,

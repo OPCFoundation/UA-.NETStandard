@@ -523,6 +523,12 @@ released Machine Vision models.
 > `http://opcfoundation.org/UA/Vision/` and its NodeIds are provisional.
 > Do not confuse its result/pose types and VIS-* facets with OPC 40100.
 
+The generated contracts use OPC 12001-3 draft 0.5.0. See the
+[pinned artifacts and conformance evidence](../src/Opc.Ua.Vision/Model/Perception.md).
+The draft assigns new NodeIds and carries locale and text together in
+`VisionCharacteristicDataType.Name`; `CharacteristicId` remains a string.
+The model declarations alone do not establish runtime conformance.
+
 ## Packages
 
 | Package | What it gives you | Depends on |
@@ -616,16 +622,15 @@ force:
   does not prescribe them. `RunInference`,
   `StartContinuous` and `Stop` all delegate to the provider; the Server
   publishes the resulting `DetectionResultType` / `InspectionResultType` /
-  `SegmentationResultType` under the pipeline's `Results` folder and
-  advertises `VIS-Inference-OnServer`.
+  `SegmentationResultType` under the pipeline's `Results` folder.
 - **`InferenceLocation = EdgeOffServer`** — the pipeline exposes a
   `VisionFeedbackType` object bound to an `IVisionFeedbackSink`; an
   off-Server agent (a vision-language model over MCP, an edge inference
   service, another Server) is expected to look at the current frame and
-  call `SubmitDetections` / `SubmitInspectionResult` /
-  `SubmitCorrection` / `SubmitImageReference`. The Server publishes those
-  results into the address space unchanged, and advertises
-  `VIS-Inference-OffServer`.
+  call `SubmitDetections`, `SubmitCorrection` or `SubmitImageReference`.
+  The sink controls how accepted detections are published.
+
+Binding either provider path does not advertise an inference facet by itself.
 
 Choose `OnServer` when the inference implementation runs within the server,
 including deterministic algorithms or local model execution. The bin-picking
@@ -654,7 +659,7 @@ flowchart LR
     Provider -->|result id + result node| Results
 
     Edge -->|reads frame| Server
-    Edge -->|SubmitDetections / SubmitInspectionResult| Server
+    Edge -->|SubmitDetections| Server
     Server -->|EdgeOffServer delegates| Sink
     Sink -->|published result| Results
 
@@ -769,7 +774,7 @@ hosting surface:
 | `AddVision(Action<VisionServerOptions>?)` | Registers the standalone `VisionNodeManager` and its factory; accepts an optional options delegate |
 | `AddVisionMediaProvider<TProvider>(string sensorBrowseName)` | Registers a media provider type — resolved from DI — for the sensor with the given BrowseName |
 | `AddVisionMediaProvider(string sensorBrowseName, IVisionMediaProvider provider)` | Registers a media provider instance for the sensor with the given BrowseName |
-| `AddVisionInferenceProvider<TProvider>(string pipelineBrowseName, bool onServer)` | Registers an inference provider type — resolved from DI — for the pipeline; `onServer` controls the advertised `VIS-Inference-OnServer` / `VIS-Inference-OffServer` facet (§8.2) |
+| `AddVisionInferenceProvider<TProvider>(string pipelineBrowseName, bool onServer)` | Registers an inference provider type and its intended location; neither setting establishes an inference facet. |
 | `AddVisionInferenceProvider(string pipelineBrowseName, bool onServer, IVisionInferenceProvider provider)` | Registers an inference provider instance |
 | `AddVisionFeedbackSink<TSink>(string pipelineBrowseName)` | Registers a feedback sink type — resolved from DI — for the pipeline's `Feedback` object |
 | `AddVisionFeedbackSink(string pipelineBrowseName, IVisionFeedbackSink sink)` | Registers a feedback sink instance |
@@ -790,8 +795,8 @@ lambda in `Program.cs`.
 | Property | Purpose |
 |---|---|
 | `InstanceNamespaceUri` | The application-owned namespace URI used for the instances the configurator materialises. Must be distinct from the OPC UA base namespace and from `http://opcfoundation.org/UA/Vision/`. Defaults to `urn:opcfoundation:UA:Vision:Instances`. |
-| `SpecificationVersion` | The value the Server reports on `Vision.SpecificationVersion`. Defaults to `"0.1.0"`. |
-| `AdditionalFacets` | The facets the Server declares beyond those the facet calculator derives structurally — the escape hatch for facets whose requirements are behavioural (an interop facet that the host meets by contract). |
+
+
 | `MachineVisionParts` | Opt-in `Control`, `Assets`, or `All` for the released OPC 40100 models. Defaults to `None`, selecting the Perception model without released-model instances. |
 
 ## Build context
@@ -869,6 +874,19 @@ precedence rule. When the parent is added later in the configurator,
 overload (`WithParent(NodeId)`) skips the deferred resolution when the
 caller already has one.
 
+For supplied frame snapshots, `VisionCoordinateFrameMath.TransformFromTo`
+composes the two branches to a common ancestor and inverts the target branch.
+A root has no parent-relative transform. A missing required transform or one
+labelled with the wrong parent prevents conversion; a transform above the
+common ancestor is not required. The calculation does not establish that the
+snapshots were sampled together or apply to a particular acquisition.
+
+When configuring a static frame or extrinsic calibration transform, supply a
+finite quaternion with a norm within `1e-6` of one and either zero or 36
+covariance entries. The builders copy the supplied vectors before publishing
+them and reject violations of these checks without normalizing the pose. Empty covariance
+means uncertainty is not reported.
+
 Roles: `World`, `Base`, `MechanicalInterface`, `Tool`, `Object`, `Station`,
 `Camera`, `Custom`. `Camera` is the non-ISO addition Vision introduces
 for the sensor's own frame.
@@ -902,11 +920,16 @@ leaves them unset, the builders publish these defaults:
 - For calibrations, an unknown `PerformedAt` (the null `DateTime`) and `Valid` `true`.
 - The null `NodeId` for the `SourceFrame`, `TargetFrame`, `Sensor` and `Deployment` references.
 
-`WithFrameId(frameId)` also adds a `MountedOn` reference to the
-`CoordinateFrameType` instance with the matching `FrameId` when one has
-been registered under `Vision/Frames`. This is the recommended way to
-attach a sensor to a frame; `MountedOn(NodeId)` and `HasScenePrim(NodeId)`
-are the fallbacks for mounts that are not vision frames.
+A sensor can have one valid intrinsic calibration and one valid extrinsic
+calibration. Set `WithValid(false)` to retain a historical calibration. The
+builder rejects a second valid calibration of the same kind before adding
+the sensor to the address space.
+
+`WithFrameId(frameId)` infers a `MountedOn` reference to the matching
+`CoordinateFrameType` under `Vision/Frames`. An explicit `MountedOn(NodeId)`
+replaces that inferred mount. A mount between nodes registered in the same
+manager is browsable in both directions. `HasScenePrim(NodeId)` identifies
+the corresponding OpenUSD prim; it does not set the sensor's mount.
 
 ### Pipelines
 
@@ -958,10 +981,20 @@ The provider abstractions live in `Opc.Ua.Vision.Server`:
   a deterministic detector, a GPU inference engine, an in-process
   simulation or refuses everything with `Bad_NotSupported` (the
   `EdgeOffServer` case).
-- **`IVisionFeedbackSink`** — receives `SubmitDetections`,
-  `SubmitInspectionResult`, `SubmitCorrection` and
-  `SubmitImageReference`. Off-Server agents publish through this path
-  and the Server records what it did not compute.
+- **`IVisionFeedbackSink`** — receives `SubmitDetections`, `SubmitCorrection`
+  and `SubmitImageReference`. A sink that implements `IVisionInspectionReconciliationSink`
+  and supplies a positive `MaxRetainedReconciliations` also enables `SubmitInspectionResult`.
+  The sink authorizes each reconciliation independently. The server checks that the result
+  is retained by this pipeline, appends an immutable record, and returns its NodeId. Repeating
+  the call creates a new record; at the limit the server removes the oldest record first.
+
+When a feedback sink is bound, the server publishes `MaxInlineFeedbackImageSize`.
+Set `VisionServerOptions.MaxInlineFeedbackImageSize` to lower the limit, or to zero
+to allow feedback only without inline bytes. The advertised value cannot exceed the
+server's ByteString limits. If a method receives a larger image, it returns
+`Bad_EncodingLimitsExceeded` without calling the sink. The client can separately
+submit an image descriptor with `SubmitImageReference`; doing so does not accept or
+replay rejected feedback. The complete request remains subject to transport limits.
 
 Every provider is registered as a DI singleton and constructed with the
 same lifetime as the server host — the framework never re-creates them
@@ -1010,15 +1043,41 @@ into a `VisionInlineClipState` enum so a caller can branch cleanly:
 | `Overflow` | `Bad_EncodingLimitsExceeded` | The last acquisition exceeded the effective inline size limit; §6.4 rule 3 requires no truncation |
 | `Faulted` | Other | The endpoint reported a different error |
 
-`GetClip` is always the safe path — it returns the by-reference
-descriptor, and returns the inline bytes as well when the caller passes
-`requestInline: true` and the still fits. `LatestClip` and
+`GetClip` returns the by-reference descriptor and includes bytes only when requested and the still
+fits the effective cap. The builder bounds its advertised `MaxInlineClipSize` by the server's
+ByteString limits, and the dispatcher reapplies those limits at delivery. The Binary TCP response
+also has to fit the negotiated channel limit, including the other results in the same response.
+`GetClip` keeps the descriptor without bytes when the reference fits and retains the size error
+when no usable reference fits. A Read or a new Publish can omit oversized inline values with
+`Bad_EncodingLimitsExceeded`, without modifying the stored clip or dropping its separately
+requested metadata. An envelope is never returned with bytes that do not match its digest.
+Disabling inline publication does not prevent an otherwise eligible method response from
+including bytes, and does not suppress metadata. `LatestClip` and
 `LatestClipMetadata` are the "read the latest" variant of the same
 contract. Crucially, `LatestClipMetadata` remains readable even when
 `LatestClip` reports `Bad_NotSupported` — the metadata carries the URI,
 timestamp, digest and pixel format the caller needs to walk the still
 out of band, and reporting `Bad_NotSupported` on the metadata read would
 be wrong.
+
+When configured, `LatestClipEnvelope` publishes the acquisition descriptor and matching bytes
+together. The server snapshots the clip descriptor and any eligible inline bytes before returning
+or publishing them, so later provider buffer reuse does not change the acquisition. It verifies
+the envelope size and declared digest before publishing a value. An invalid envelope reports
+`Bad_SecurityChecksFailed` without retaining the previous envelope.
+Distinct acquisition identifiers remain distinguishable even when the image bytes and timestamps
+are the same.
+
+```csharp
+VisionClipEnvelopeReading reading = await media.ReadLatestClipEnvelopeAsync(clipEndpointId, ct);
+if (reading.Envelope is { } envelope)
+{
+    Console.WriteLine($"Verified acquisition {envelope.Image.AcquisitionId}: {envelope.Bytes.Length} bytes");
+}
+```
+
+The client also checks the envelope's source timestamp. If the read is unavailable or invalid,
+its result has no bytes; inspect `State` and `StatusCode`, or read `LatestClipMetadata` separately.
 
 ```mermaid
 stateDiagram-v2
@@ -1077,15 +1136,15 @@ Registry initialization does not repair missing native libraries or
 nonportable native-library search paths.
 Linux capture hosts also need the system graphics libraries, including
 `libOpenGL.so.0` and the Vulkan loader. The shared CI action provisions
-these prerequisites for both the Vision and desktop test shards.
+these prerequisites for the Vision, OpenUSD, and desktop test shards.
 
 RID-less Linux hosts must also expose the application output directory and its
 `runtimes/linux-x64/native` directory through `LD_LIBRARY_PATH` **before** starting
 the process. .NET's native probing paths do not resolve the bundled OpenUSD
 libraries' transitive ELF dependencies, such as `libAlembic.so.1.8`. The shared
-CI action configures both paths for Linux Vision batches and preserves inherited
-search paths. This host configuration does not establish native package portability
-or rendering qualification.
+CI action configures both paths for Vision and OpenUSD on Linux and preserves
+inherited search paths. This host configuration does not establish native package
+portability or rendering qualification.
 
 The intent is that a client can rely on the address space always being
 walkable, even when the process has no way to produce pixels. The
@@ -1093,41 +1152,46 @@ walkable, even when the process has no way to produce pixels. The
 when the frame is unavailable rather than falsely reporting a rendering
 bug.
 
-## Facets supported
+## Facet discovery
 
-`VisionServerOptions.AdditionalFacets` is additive on top of the facets
-the address-space calculator derives structurally. **Supported** means the
-stock builder and calculator can claim the facet from the materialised address
-space. **Partial** means the model surface exists, but the host must attest the
-facet through `AdditionalFacets` because the calculator cannot verify the
-behaviour or provider-owned result nodes. **Not supported** means the stock
-server does not currently claim that facet.
+The shared conformance catalog publishes the standalone manager's claims in
+`Server.ServerCapabilities.ServerProfileArray` as
+`http://opcfoundation.org/UA/Vision/Facet/VIS-*`. It advertises `VIS-Base`,
+`VIS-Media-Rtsp` and `VIS-Media-Jpeg` together or none of them. Every published
+sensor must have a distinct nonempty `SensorId`, the required sensor members,
+and its own registered, serving RTSP/1.0 and JPEG endpoints with callable media
+methods. Set each endpoint's initial service state to match the provider;
+inactive and faulted endpoints do not qualify.
+Endpoint identifiers must be unique within the sensor.
+Endpoints on different sensors cannot complete each other's requirements.
+An empty `ProtocolVersion` means RTSP/1.0; an RTSP/2.0-only endpoint does not qualify.
 
-| Facet | Support | Structural requirement or limitation |
-|---|---|---|
-| `VIS-Base` | Supported | A registered sensor contributes the base Vision server shape. |
-| `VIS-Sensor-Params` | Supported | A sensor includes manufacturer, model or serial-number parameters. |
-| `VIS-Optics` | Supported | A sensor has an `Optics` child. |
-| `VIS-Media-Rtsp` | Supported | A stream endpoint uses `VisionStreamProtocolEnum.Rtsp`. |
-| `VIS-Media-Jpeg` | Supported | A clip endpoint uses `VisionClipFormatEnum.Jpeg`. |
-| `VIS-Media-Inline` | Supported | A clip endpoint has `InlineDeliveryEnabled = true`. |
-| `VIS-Media-DataChannel` | Not supported | There is no stock data-channel endpoint builder or calculator rule. |
-| `VIS-Endpoint-Config` | Supported | At least one stream endpoint is materialised. |
-| `VIS-Calibration` | Supported | An intrinsic or extrinsic calibration is materialised. |
-| `VIS-Result-Detection` | Partial | Providers and sinks can publish detection results, but result ownership is provider-side and not structurally derived. |
-| `VIS-Result-Inspection` | Partial | `SubmitInspectionResult` exists, but the calculator does not infer inspection-result publication. |
-| `VIS-Result-Segmentation` | Not supported | The stock conformance URI list and feedback surface do not claim a segmentation-result facet. |
-| `VIS-Feedback` | Supported | A pipeline has a `Feedback` object bound to a sink. |
-| `VIS-Inference-OnServer` | Supported | A pipeline was registered with `onServer: true`. |
-| `VIS-Inference-OffServer` | Supported | A pipeline was registered with `onServer: false`. |
-| `VIS-Simulation` | Supported | A sensor has `RealityKind = Simulated` or `Hybrid`. |
-| `VIS-Learning` | Partial | A `LearningJob` NodeId binding does not advertise this facet. A host that implements the required job behavior and `SamplesCollected` accounting can attest it through `VisionServerOptions.AdditionalFacets`. |
-| `VIS-Interop-Scene` | Supported | A sensor carries a `HasScenePrim` reference. |
-| `VIS-Interop-40100` | Opt-in, application-specific | The released models are implemented separately; a host explicitly binds shared behavior and attests its draft interop facet through `AdditionalFacets`. See [Machine Vision](Vision.md). |
-| `VIS-Interop-RobotIntent` | Partial | The host must attest cross-model behaviour through `AdditionalFacets`. |
+The bound provider must implement `IVisionBaselineMediaProvider` and report
+the qualified, available endpoints by sensor and endpoint identifier. An ordinary
+`IVisionMediaProvider` can serve media but does not publish a conformance claim.
+Wire and media qualification belongs to the provider and its deployment; the SDK
+does not probe external endpoints or issue leases to evaluate discovery.
+Bind the provider directly with `UseMediaProvider` or by sensor browse name with
+`AddVisionMediaProvider`. `ConfigureVisionAsync` reevaluates registered sensors and
+republishes the shared catalog, including withdrawals.
 
-The Server publishes the composed set on
-`Server.ServerCapabilities.ServerProfileArray`.
+The SDK does not advertise optional Vision facets based on nodes, provider
+bindings or caller-supplied names alone. In particular, inference requires
+qualified AI Base and learning requires qualified AI Learning Capture and
+Promotion, in addition to the Vision behavior. A deployment or learning job
+NodeId does not prove those dependencies. OPC 40100 claims remain separate.
+
+| CTT case | Executable scope |
+|---|---|
+| `CTT-VIS-Base-05` | `VisionFacetDiscoveryTests.HostedFluentAndNamedDiExposeIdenticalFacetsAndCallableMedia` reads the three profile URIs over an OPC UA Session. It does not qualify the actual media endpoints. |
+| `CTT-VIS-Base-03`, `CTT-VIS-Base-04`, `CTT-VIS-Base-06`, `CTT-VIS-Media-Rtsp-02` | `VisionFacetDiscoveryTests.IneligibleSensorsSuppressEveryVisionClaim` checks the advertisement gate for duplicate IDs, RTSP/2.0, unavailable or incomplete per-sensor media, and unqualified providers. `DirectCompositionPublishesAndWithdrawsOnlyTheQualifiedBaseline` checks republishing and preservation of unrelated profiles, not aggregate facet conformance. |
+| `CTT-VIS-Media-Rtsp-02` | The hosted test obtains a lease for the named endpoint and checks its advertised version against a loopback RTSP `OPTIONS` exchange. The fixture does not test stream playback or deployed provider qualification. |
+| `CTT-VIS-Media-Rtsp-03` | Direct dispatcher tests verify preferred-protocol selection, fallback to an eligible out-of-band endpoint, and refusal of explicit incompatible endpoints or the reserved `DataChannel` request without invoking the provider. |
+| `CTT-VIS-Endpoint-Config-08`, `-09` | Direct dispatcher tests verify that `SelectEndpoint` validates both local endpoint references before calling the provider or changing either preferred pointer, including a local endpoint with no URI. |
+| `CTT-VIS-Media-Jpeg-02`, `-03` | The hosted test selects the registered JPEG endpoint through `GetClip`, fetches the returned URI over loopback HTTP, and checks the exact JPEG and digest. A controlled provider supplies the timestamp and retained-result fixtures; this does not qualify a deployment's media acquisition or retention. |
+| `CTT-VIS-Media-Jpeg-04` | Direct tests refuse both or neither selector before invoking the provider. The hosted media test also refuses a call containing both selectors over a Session. The by-reference regression verifies that unrequested inline bytes are not returned. |
+| `CTT-VIS-Media-Inline-04` | The hosted client reads and verifies the envelope from a `GetClip` acquisition. In-process tests distinguish two acquisitions with identical timestamps and bytes; client tests reject inconsistent descriptors, digests and source timestamps. Subscription and restart scenarios are not covered. |
+| `CTT-VIS-Media-Inline-05`, `-09` | Direct tests distinguish an oversized method response from a published inline overflow, and verify that the variable enable switch does not control method delivery. Transport-specific limits and the full hosted procedures are not covered by these tests. |
 
 ## Using the client libraries
 
@@ -1204,6 +1268,35 @@ enumerated as an instance of the closest declared Vision base type. The
 lower-level `DiscoverSensorsAsync` / `DiscoverPipelinesAsync` /
 `DiscoverFramesAsync` return `ArrayOf<NodeId>` for callers that already
 know how to render the picker themselves.
+
+### Identifying the leased stream endpoint
+
+`GetStreamLeaseAsync` returns both the lease and the actual endpoint. This matters when you leave
+the endpoint unspecified: the server may select another out-of-band protocol if the requested one
+is unavailable. Use the protocol in `lease.Session` and release its token when finished.
+
+An empty profile uses the selected endpoint's `DefaultProfileName` when configured,
+or the provider's default otherwise. An explicit profile is passed through unchanged.
+
+The provider must supply a future `ExpiresAt` and enforce that deadline on the
+out-of-band session even if the client never releases the lease. The server rejects
+a missing or elapsed expiry and asks the provider to release the invalid lease token.
+The hosted loopback fixture exercises RTSP SETUP, PLAY and interleaved media, checking that
+the provider closes the active transport on expiry without a release request. It also checks
+explicit release and repeated cleanup. This does not qualify a deployed stream provider.
+
+```csharp
+VisionStreamLeaseResult lease = await media.GetStreamLeaseAsync(
+    NodeId.Null, string.Empty, VisionStreamProtocolEnum.Rtsp, ct);
+try
+{
+    Console.WriteLine($"Endpoint {lease.EndpointNodeId} uses {lease.Session.Protocol}");
+}
+finally
+{
+    await media.ReleaseStreamEndpointAsync(lease.Session.SessionToken, CancellationToken.None);
+}
+```
 
 ### Reading a detection
 
@@ -1314,19 +1407,27 @@ ArrayOf<VisionDetectionDataType> detections = new[]
 }.ToArrayOf();
 
 await feedback.SubmitDetectionsAsync(
-    VisionFeedbackPurposeEnum.Reconciliation,
+    VisionFeedbackPurposeEnum.Overlay,
     detections,
     frameReference: null,
     inlineImage: ByteString.Empty,
     cancellationToken: ct);
 ```
 
-The `Purpose` values `Overlay`, `Reconciliation`, `GroundTruthLabel`
-and `Trigger` are all defined; a Server refuses the ones it does not
-permit with `Bad_NotSupported`. `SubmitCorrection` accepts *at most
-one* of the two `corrected*` arrays non-empty — passing both is an
-argument error (§9.5). `SubmitInspectionResult` requires at least one
-characteristic.
+Reconciliation uses `SubmitInspectionResult`, which does not take a `Purpose` argument.
+`SubmitDetections` and `SubmitImageReference` reject `Reconciliation` with `Bad_NotSupported`.
+`SubmitCorrection` accepts only `GroundTruthLabel` and at most one non-empty `corrected*`
+array (§9.5). `SubmitInspectionResult` accepts measurements when available and returns
+the reconciliation NodeId from a supporting server.
+
+Corrections, reconciliations, and linked image submissions must identify a retained result
+in the same pipeline. Unknown, evicted, and other-pipeline results return `Bad_NotFound`.
+`SubmitImageReference` can also submit an unassociated image with an empty result identifier.
+
+Set `VisionServerOptions.OverlayEnabled` to publish a feedback object's initial overlay
+state. When the property is false, `SubmitDetections` and `SubmitImageReference` reject
+`Overlay` without calling the sink; other permitted purposes are unaffected. By default
+the property is not declared and the sink decides whether to accept overlays.
 
 > **Reporting an empty scene, and retracting a false positive.**
 > `SubmitDetections` takes a `SceneIsEmpty` flag and `SubmitCorrection`
@@ -1447,9 +1548,8 @@ responsibility for learning counters.
 - **Learning jobs are modelled but not driven, and `SamplesCollected` is
   not counted here.** `InferencePipelineType` carries an optional
   `LearningJob` property containing a `NodeId`. Binding it does not
-  automatically advertise `VIS-Learning`. A host that implements the
-  required learning-job behavior, including `SamplesCollected` accounting,
-  can declare the facet through `VisionServerOptions.AdditionalFacets`.
+  advertise `VIS-Learning`. Qualified learning requires the job behavior,
+  including `SamplesCollected` accounting, and the AI learning facets.
   The standalone `VisionNodeManager` does not itself run training; a host
   provides a learning-job provider through the extension pattern.
   This has one named conformance consequence: §9.4
@@ -1475,6 +1575,10 @@ responsibility for learning counters.
   for backend detection.
 
 ## Visual inspection: a cross-companion cell
+
+The off-server inspection cycle requires a server that implements
+`SubmitInspectionResult` with a retained reconciliation record. The SDK
+sample server does not currently offer that method.
 
 Inspection is the part of the specification that composes with the most
 other models, so it is documented here in full rather than in isolation.

@@ -51,8 +51,12 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
             m_logger = context.Telemetry.CreateLogger<OpcUaWotBindingChannel>();
             m_context = context;
             m_eventSource = eventSource;
-            if (form.Addressing.BrowsePathTarget is not null ||
-                form.Addressing.Metadata.ContainsKey("sourceCallReceiver"))
+            m_enabledPercentForm = options.EnablePercentDeadband &&
+                form.OperationInfo.OpcUaMonitoring?.PercentDeadband is not null;
+            m_requirePercentDeadbandRangeWitness = m_enabledPercentForm && options.RequirePercentDeadbandRangeWitness;
+            m_trackSessionConfiguration = m_enabledPercentForm || form.Addressing.BrowsePathTarget is not null ||
+                form.Addressing.Metadata.ContainsKey("sourceCallReceiver");
+            if (m_trackSessionConfiguration)
             {
                 m_session.SessionConfigurationChanged += OnPathConfigurationChanged;
             }
@@ -67,7 +71,7 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
         /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
         public ValueTask<WotReadResult> ReadAsync(CancellationToken cancellationToken = default)
         {
-            return ReadCoreAsync(default, default, null, cancellationToken);
+            return ReadCoreAsync(default, default, null, DiagnosticsMasks.None, cancellationToken);
         }
 
         /// <summary>
@@ -82,7 +86,8 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
             {
                 throw new ArgumentNullException(nameof(request));
             }
-            return ReadCoreAsync(request.IndexRange, request.DataEncoding, request.Context, cancellationToken);
+            return ReadCoreAsync(
+                request.IndexRange, request.DataEncoding, request.Context, request.DiagnosticsMask, cancellationToken);
         }
 
         /// <summary>
@@ -152,22 +157,69 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
             {
                 throw new ArgumentNullException(nameof(onNotification));
             }
+            if (Form.Operation != WoTBindingCapabilityEnum.ObserveProperty)
+            {
+                throw new ServiceResultException(
+                    StatusCodes.BadNotSupported, "The selected form does not provide property observation.");
+            }
+            WotOpcUaMonitoringRequest? monitoring = Form.OperationInfo.OpcUaMonitoring;
+            if (monitoring?.PercentDeadband is not null && !m_enabledPercentForm)
+            {
+                throw new ServiceResultException(StatusCodes.BadNotSupported, "Percent deadband is not supported.");
+            }
+            if (Form.TargetMapping.FieldPath is not null &&
+                (monitoring?.PercentDeadband is not null || monitoring?.AbsoluteDeadband is not null))
+            {
+                throw new ServiceResultException(
+                    StatusCodes.BadNotSupported, "Deadband cannot be applied to a Structure field mapping.");
+            }
+            double? samplingInterval = monitoring?.SamplingInterval ?? m_options.ObserveSamplingInterval;
+            if (samplingInterval is double interval &&
+                (double.IsNaN(interval) || double.IsInfinity(interval) || (interval < 0 && interval != -1)))
+            {
+                throw new ServiceResultException(
+                    StatusCodes.BadConfigurationError,
+                    "The configured Observe sampling interval must be -1 or a finite nonnegative number.");
+            }
+            DataChangeFilter? filter = null;
+            if (monitoring?.AbsoluteDeadband is double deadband)
+            {
+                filter = new DataChangeFilter
+                {
+                    Trigger = DataChangeTrigger.StatusValue,
+                    DeadbandType = (uint)DeadbandType.Absolute,
+                    DeadbandValue = deadband
+                };
+            }
+            PathSessionState? percentAdmission = monitoring?.PercentDeadband is not null
+                ? CapturePathSessionState() : null;
             ResolvedPathTarget target = await ResolveTargetAsync(NodeClass.Variable, cancellationToken)
                 .ConfigureAwait(false);
+            if (monitoring?.PercentDeadband is { } percent)
+            {
+                percentAdmission = target.State ?? percentAdmission ??
+                    throw new ServiceResultException(
+                        StatusCodes.BadInvalidState, "The Percent deadband route was not admitted.");
+                filter = await CreatePercentDeadbandFilterAsync(target.NodeId, percent, percentAdmission,
+                    cancellationToken).ConfigureAwait(false);
+            }
             // Native data-change subscription: the server samples and reports
             // changes (Part 4 §5.12); no client-side polling is involved.
             return await CreateMonitoredSubscriptionAsync(
                 target,
                 NodeClass.Variable,
                 Attributes.Value,
-                filter: null,
-                queueSize: 1,
+                filter,
+                queueSize: monitoring?.QueueSize ?? m_options.ObserveQueueSize,
                 translate: (_, notificationValue, sourceContext) =>
                     notificationValue is MonitoredItemNotification change
-                    ? new WotNotification(change.Value).WithContext(sourceContext)
+                    ? new WotNotification(WithholdBadPayload(change.Value)).WithContext(sourceContext)
                     : null,
                 onNotification,
-                cancellationToken).ConfigureAwait(false);
+                cancellationToken,
+                samplingInterval: samplingInterval,
+                discardOldest: monitoring?.DiscardOldest ?? m_options.ObserveDiscardOldest,
+                percentAdmission: percentAdmission).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -215,8 +267,7 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
         public ValueTask DisposeAsync()
         {
             m_eventSource?.DisposeBinding();
-            if (Form.Addressing.BrowsePathTarget is not null ||
-                Form.Addressing.Metadata.ContainsKey("sourceCallReceiver"))
+            if (m_trackSessionConfiguration)
             {
                 m_session.SessionConfigurationChanged -= OnPathConfigurationChanged;
             }
@@ -268,6 +319,7 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
             NumericRange indexRange,
             QualifiedName dataEncoding,
             IServiceMessageContext? inputContext,
+            DiagnosticsMasks diagnosticsMask,
             CancellationToken cancellationToken)
         {
             try
@@ -285,39 +337,70 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
                             StatusCodes.BadDataEncodingInvalid, "The data encoding must be a QualifiedName.");
                     }
                 }
+                ArrayOf<ReadValueId> requests =
+                [
+                    new ReadValueId
+                    {
+                        NodeId = target.NodeId,
+                        AttributeId = Attributes.Value,
+                        IndexRange = indexRange.ToString(),
+                        DataEncoding = dataEncoding
+                    }
+                ];
                 ValidatePathSessionState(target.State);
-                DataValue value;
-                if (indexRange.IsNull && dataEncoding.IsNull)
+                if (Form.TargetMapping.FieldPath is null && target.State is { } admittedState)
                 {
-                    value = await m_session.ReadValueAsync(target.NodeId, cancellationToken).ConfigureAwait(false);
+                    NativeReadOutcome outcome = await ReadNativeAsync(
+                        m_session, requests, diagnosticsMask, admittedState.CreateContext(), cancellationToken)
+                        .ConfigureAwait(false);
+                    if (outcome.RequestFailure is { } failure)
+                    {
+                        return WotReadResult.FromRequestFailure(failure);
+                    }
+                    ValidatePathSessionState(admittedState);
+                    return outcome.OperationResults[0];
                 }
-                else
+                RequestHeader? header = diagnosticsMask == DiagnosticsMasks.None
+                    ? null : new RequestHeader { ReturnDiagnostics = (uint)diagnosticsMask };
+                ReadResponse response;
+                try
                 {
-                    ArrayOf<ReadValueId> requests =
-                    [
-                        new ReadValueId
-                        {
-                            NodeId = target.NodeId,
-                            AttributeId = Attributes.Value,
-                            IndexRange = indexRange.ToString(),
-                            DataEncoding = dataEncoding
-                        }
-                    ];
-                    ReadResponse response = await m_session.ReadAsync(
-                        null, 0, TimestampsToReturn.Both, requests, cancellationToken).ConfigureAwait(false);
-                    ClientBase.ValidateResponse(response.Results, requests);
-                    ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, requests);
-                    value = response.Results[0];
+                    response = await m_session.ReadAsync(
+                        header, 0, TimestampsToReturn.Both, requests, cancellationToken).ConfigureAwait(false);
                 }
+                catch (ServiceResultException ex)
+                {
+                    return WotReadResult.FromRequestFailure(ex.Result);
+                }
+                ResponseHeader responseHeader = response.ResponseHeader;
+                if (StatusCode.IsBad(responseHeader.ServiceResult))
+                {
+                    ValidateDiagnosticIndexes(responseHeader.ServiceDiagnostics, responseHeader.StringTable.Count);
+                    return WotReadResult.FromRequestFailure(new ServiceResult(
+                        responseHeader.ServiceResult, responseHeader.ServiceDiagnostics, responseHeader.StringTable));
+                }
+                ClientBase.ValidateResponse(response.Results, requests);
+                ClientBase.ValidateDiagnosticInfos(response.DiagnosticInfos, requests);
+                foreach (DiagnosticInfo? diagnostic in response.DiagnosticInfos)
+                {
+                    ValidateDiagnosticIndexes(diagnostic, responseHeader.StringTable.Count);
+                }
+                DataValue value = response.Results[0];
                 ValidatePathSessionState(target.State);
-                return new WotReadResult(value.StatusCode, value)
-                    .WithContext(target.State?.CreateContext() ?? CreateSourceContext());
+                return WotReadResult.FromOperation(
+                    value,
+                    ClientBase.GetResult(value.StatusCode, 0, response.DiagnosticInfos, responseHeader),
+                    target.State?.CreateContext() ?? CreateSourceContext());
             }
             catch (ServiceResultException ex)
             {
-                StatusCode status = ex.StatusCode;
-                return new WotReadResult(status, DataValue.FromStatusCode(status), ex.Message);
+                return new WotReadResult(ex.StatusCode, DataValue.Null, ex.Message);
             }
+        }
+
+        private static DataValue WithholdBadPayload(in DataValue value)
+        {
+            return StatusCode.IsBad(value.StatusCode) ? value.WithWrappedValue(Variant.Null) : value;
         }
 
         private async ValueTask<WotWriteResult> WriteCoreAsync(
@@ -485,7 +568,7 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
                     !IsValidIndex(diagnostic.LocalizedText, stringCount))
                 {
                     throw new ServiceResultException(
-                        StatusCodes.BadDecodingError, "The server returned invalid Call diagnostic indexes or depth.");
+                        StatusCodes.BadDecodingError, "The server returned invalid diagnostic indexes or depth.");
                 }
             }
         }
@@ -518,7 +601,10 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
             Func<MonitoredItem, IEncodeable, IServiceMessageContext, WotNotification?> translate,
             Action<WotNotification> onNotification,
             CancellationToken cancellationToken,
-            ArrayOf<WotResolvedEventSelectClause> captureRequirements = default)
+            ArrayOf<WotResolvedEventSelectClause> captureRequirements = default,
+            double? samplingInterval = null,
+            bool discardOldest = true,
+            PathSessionState? percentAdmission = null)
         {
             int interval = NormalizeInterval(m_options.ObserveInterval);
             var subscription = new Subscription(m_session.MessageContext.Telemetry)
@@ -535,6 +621,7 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
             try
             {
                 ValidatePathSessionState(target.State);
+                ValidatePathSessionState(percentAdmission);
                 await subscription.CreateAsync(cancellationToken).ConfigureAwait(false);
 
                 var item = new MonitoredItem(subscription.DefaultItem)
@@ -543,9 +630,9 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
                     NodeClass = nodeClass,
                     AttributeId = attributeId,
                     DisplayName = Form.AffordanceName,
-                    SamplingInterval = interval,
+                    SamplingIntervalMilliseconds = samplingInterval ?? interval,
                     QueueSize = queueSize,
-                    DiscardOldest = true,
+                    DiscardOldest = discardOldest,
                     MonitoringMode = target.State is not null
                         ? MonitoringMode.Disabled
                         : subscription.DefaultItem.MonitoringMode
@@ -575,7 +662,9 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
                     captureRequirements);
 
                 subscription.AddItem(item);
+                ValidatePathSessionState(percentAdmission);
                 await subscription.ApplyChangesAsync(cancellationToken).ConfigureAwait(false);
+                ValidatePathSessionState(percentAdmission);
 
                 if (!item.Created)
                 {
@@ -1017,6 +1106,9 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
         private readonly string m_nodeId;
         private readonly ILogger m_logger;
         private readonly WotEventSource? m_eventSource;
+        private readonly bool m_enabledPercentForm;
+        private readonly bool m_requirePercentDeadbandRangeWitness;
+        private readonly bool m_trackSessionConfiguration;
     }
 
     /// <summary>

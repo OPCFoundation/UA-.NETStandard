@@ -12,6 +12,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua.Wot;
 using Opc.Ua.WotCon.Server.Materialization;
+using Opc.Ua.XRegistry;
 using Opc.Ua.XRegistry.Server;
 
 namespace Opc.Ua.WotCon.Server.Registry
@@ -141,8 +142,7 @@ namespace Opc.Ua.WotCon.Server.Registry
                         $"The registry already holds the maximum of {Bounds.MaxGroups} groups.");
                 }
                 long generation = snapshot.Generation + 1;
-                var group = new WotResourceGroup(
-                    groupId, kind, name: name, epoch: generation);
+                var group = new WotResourceGroup(groupId, kind, name: name, epoch: generation);
                 WotRegistrySnapshot next = snapshot.WithGroup(group, generation);
                 await CommitAndPublishAsync(
                         snapshot, next, [group.Xid], projectionOnly: false, cancellationToken)
@@ -459,8 +459,8 @@ namespace Opc.Ua.WotCon.Server.Registry
             string assignedVersionId = explicitVersionId is null
                 ? NextVersionId(existing)
                 : ValidateExplicitVersionId(explicitVersionId, nameof(versionId));
-            if (existing?.Versions.Any(version => string.Equals(
-                    version.VersionId, assignedVersionId, StringComparison.OrdinalIgnoreCase)) == true)
+            if (existing?.Versions.Any(version =>
+                    RegistryTextFolding.AsciiTokenComparer.Equals(version.VersionId, assignedVersionId)) == true)
             {
                 throw new ServiceResultException(
                     StatusCodes.BadNodeIdExists,
@@ -900,14 +900,19 @@ namespace Opc.Ua.WotCon.Server.Registry
                 {
                     return FailedValidation(projectionError);
                 }
+                if (document.GetOrdinaryVersionDiagnostic(WotDocumentKinds.ToDocumentRole(kind)) is { } versionError)
+                {
+                    return FailedValidation(versionError.Message);
+                }
                 return new WoTValidationOutcomeDataType
                 {
                     FormatValidated = false,
                     FormatOutcome = WoTOutcomeEnum.Skipped,
-                    FormatReason = "Syntax and document admission were checked; full format validation was not performed.",
+                    FormatReason = new LocalizedText(
+                        "Syntax and document admission were checked; full format validation was not performed."),
                     CompatibilityValidated = false,
                     CompatibilityOutcome = WoTOutcomeEnum.Skipped,
-                    CompatibilityReason = "No compatibility validation was performed.",
+                    CompatibilityReason = new LocalizedText("No compatibility validation was performed."),
                     ValidatedAt = DateTime.UtcNow,
                     VocabularyVersion = WotNodeSetConverter.VocabularyNamespace
                 };
@@ -1004,6 +1009,11 @@ namespace Opc.Ua.WotCon.Server.Registry
                 if (projectionError is not null)
                 {
                     return Rejected(m_snapshot.Generation, projectionError);
+                }
+                if (document.GetOrdinaryVersionDiagnostic(WotDocumentKinds.ToDocumentRole(request.Kind)) is
+                    { } versionError)
+                {
+                    return Rejected(m_snapshot.Generation, versionError.Message);
                 }
                 documentId = WotRegistryIdentity.ReadSourceId(document.RootElement);
                 // Admission checked the plan's ordinary root role against the stored TD/TM kind.
@@ -1132,10 +1142,8 @@ namespace Opc.Ua.WotCon.Server.Registry
                     if (current is null)
                     {
                         ValidateExplicitVersionId(versionId, nameof(request.VersionId));
-                        if (existing?.Versions.Any(version => string.Equals(
-                                version.VersionId,
-                                versionId,
-                                StringComparison.OrdinalIgnoreCase)) == true)
+                        if (existing?.Versions.Any(version =>
+                                RegistryTextFolding.AsciiTokenComparer.Equals(version.VersionId, versionId)) == true)
                         {
                             throw new ServiceResultException(
                                 StatusCodes.BadNodeIdExists,
@@ -3182,7 +3190,7 @@ namespace Opc.Ua.WotCon.Server.Registry
                 {
                     return supplied;
                 }
-                if (group.Resources.Keys.Any(id => string.Equals(id, supplied, StringComparison.OrdinalIgnoreCase)))
+                if (group.Resources.Keys.Any(id => RegistryTextFolding.AsciiTokenComparer.Equals(id, supplied)))
                 {
                     throw InvalidAuthority("The supplied resource identifier collides with an existing assignment.");
                 }
@@ -3242,7 +3250,7 @@ namespace Opc.Ua.WotCon.Server.Registry
             string normalized = NormalizeSegment(groupId, nameof(groupId));
             foreach (WotResourceGroup group in m_snapshot.Groups.Values)
             {
-                if (string.Equals(group.GroupId, normalized, StringComparison.OrdinalIgnoreCase) &&
+                if (RegistryTextFolding.AsciiTokenComparer.Equals(group.GroupId, normalized) &&
                     (group.CatalogUri is not null ||
                         !string.Equals(group.GroupId, normalized, StringComparison.Ordinal)))
                 {
@@ -3335,7 +3343,7 @@ namespace Opc.Ua.WotCon.Server.Registry
             {
                 FormatValidated = true,
                 FormatOutcome = WoTOutcomeEnum.Failed,
-                FormatReason = reason,
+                FormatReason = new LocalizedText(reason),
                 CompatibilityValidated = false,
                 CompatibilityOutcome = WoTOutcomeEnum.Skipped,
                 ValidatedAt = DateTime.UtcNow,

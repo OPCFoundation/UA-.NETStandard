@@ -14,6 +14,7 @@ using Opc.Ua.Vision.Client;
 using Opc.Ua.Vision.Perception;
 using UaLens.Plugins.Companions;
 using UaLens.Plugins.Companions.Providers;
+using PerceptionMethodIds = Opc.Ua.Vision.Perception.MethodIds;
 
 namespace UaLens.Tests.Companions
 {
@@ -79,18 +80,21 @@ namespace UaLens.Tests.Companions
                 Set(endpoint, "EndpointUri", Variant.From("https://localhost/media/7"));
                 Set(endpoint, "Authentication", Variant.From(0));
             }
-            AddMethod(Media, "GetStreamEndpoint", 6044);
-            AddMethod(Media, "ReleaseStreamEndpoint", 6047);
-            AddMethod(Media, "ConfigureStreamEndpoint", 6049);
-            AddMethod(Media, "SelectEndpoint", 6051);
-            AddMethod(Media, "GetClip", 6053);
-            AddMethod(Feedback, "SubmitDetections", 6157);
-            AddMethod(Feedback, "SubmitInspectionResult", 6159);
-            AddMethod(Feedback, "SubmitCorrection", 6161);
-            AddMethod(Feedback, "SubmitImageReference", 6163);
-            AddMethod(Pipeline, "RunInference", 6172);
-            AddMethod(Pipeline, "StartContinuous", 6175);
-            AddMethod(Pipeline, "Stop", 6176);
+            AddMethod(Media, "GetStreamEndpoint", PerceptionMethodIds.VisionMediaManagementType_GetStreamEndpoint);
+            AddMethod(Media, "ReleaseStreamEndpoint",
+                PerceptionMethodIds.VisionMediaManagementType_ReleaseStreamEndpoint);
+            AddMethod(Media, "ConfigureStreamEndpoint",
+                PerceptionMethodIds.VisionMediaManagementType_ConfigureStreamEndpoint);
+            AddMethod(Media, "SelectEndpoint", PerceptionMethodIds.VisionMediaManagementType_SelectEndpoint);
+            AddMethod(Media, "GetClip", PerceptionMethodIds.VisionMediaManagementType_GetClip);
+            AddMethod(Feedback, "SubmitDetections", PerceptionMethodIds.VisionFeedbackType_SubmitDetections);
+            AddMethod(Feedback, "SubmitInspectionResult",
+                PerceptionMethodIds.VisionFeedbackType_SubmitInspectionResult);
+            AddMethod(Feedback, "SubmitCorrection", PerceptionMethodIds.VisionFeedbackType_SubmitCorrection);
+            AddMethod(Feedback, "SubmitImageReference", PerceptionMethodIds.VisionFeedbackType_SubmitImageReference);
+            AddMethod(Pipeline, "RunInference", PerceptionMethodIds.InferencePipelineType_RunInference);
+            AddMethod(Pipeline, "StartContinuous", PerceptionMethodIds.InferencePipelineType_StartContinuous);
+            AddMethod(Pipeline, "Stop", PerceptionMethodIds.InferencePipelineType_Stop);
             if (registerTypes)
             {
                 _ = new VisionClient(Fixture.Session.Object, Fixture.Context.Telemetry);
@@ -388,7 +392,7 @@ namespace UaLens.Tests.Companions
             return new VisionCharacteristicDataType
             {
                 CharacteristicId = id,
-                Name = "Length",
+                Name = new LocalizedText("Length"),
                 Nominal = 10,
                 Actual = 10.25,
                 Deviation = 0.25,
@@ -424,9 +428,9 @@ namespace UaLens.Tests.Companions
             };
         }
 
-        private void AddMethod(NodeId parent, string name, uint identifier)
+        private void AddMethod(NodeId parent, string name, ExpandedNodeId identifier)
         {
-            var node = new NodeId(identifier, Fixture.NamespaceIndex);
+            NodeId node = ExpandedNodeId.ToNodeId(identifier, Fixture.NamespaceUris);
             Fixture.Children[(parent, name)] = node;
             Fixture.Values[(node, Attributes.Executable)] = new DataValue(Variant.From(true));
             Fixture.Values[(node, Attributes.UserExecutable)] = new DataValue(Variant.From(true));

@@ -39,7 +39,7 @@ namespace Opc.Ua.WotCon.Client
             await WotProvisioningContract.VerifyGroupAsync(Session, RegistryNodeId, false, ct).ConfigureAwait(false);
             (NodeId nodeId, string assignedId) = await Proxy.CreateDocumentGroupAsync(kind, catalogUri, ct)
                 .ConfigureAwait(false);
-            return await OpenGroupClientAsync(Session, nodeId, assignedId, Telemetry, ct, usesDistinctHierarchy: true)
+            return await OpenGroupClientAsync(Session, nodeId, assignedId, Telemetry, ct)
                 .ConfigureAwait(false);
         }
 
@@ -59,7 +59,7 @@ namespace Opc.Ua.WotCon.Client
             (NodeId nodeId, string assignedId, bool created) = await Proxy.GetOrCreateDocumentGroupAsync(
                 kind, catalogUri, ct).ConfigureAwait(false);
             WotRegistryGroupClient group = await OpenGroupClientAsync(
-                Session, nodeId, assignedId, Telemetry, ct, usesDistinctHierarchy: true).ConfigureAwait(false);
+                Session, nodeId, assignedId, Telemetry, ct).ConfigureAwait(false);
             return (group, created);
         }
     }

@@ -95,15 +95,16 @@ namespace Opc.Ua.AI.Server
 
             Child<PropertyState<string>>(m_learningJob, BrowseNames.JobId).Value =
                 "learning-samples";
-            Child<PropertyState<LearningJobStateEnum>>(m_learningJob, BrowseNames.State).Value =
-                LearningJobStateEnum.Collecting;
             Child<PropertyState<NodeId>>(m_learningJob, BrowseNames.BaseModel).Value =
                 m_primaryModel?.NodeId ?? NodeId.Null;
             Child<PropertyState<ulong>>(m_learningJob, BrowseNames.SamplesCollected).Value = 0;
 
-            m_learningJob.CurrentState!.Value = new LocalizedText("Running");
-            m_learningJob.CurrentState.Id!.Value =
-                global::Opc.Ua.ObjectIds.ProgramStateMachineType_Running;
+            m_learningJob.CurrentState!.Value = new LocalizedText(global::Opc.Ua.BrowseNames.Running);
+            m_learningJob.CurrentState.Id!.Value = m_learningJob.GetStateNodeId(AiJobTypeIds.StateIds.Running);
+            FiniteStateVariableState learningState = m_learningJob.LearningState!.CurrentState!;
+            learningState.Value = new LocalizedText(BrowseNames.Collecting);
+            learningState.Id!.Value =
+                m_learningJob.LearningState.GetStateNodeId(LearningStateMachineTypeIds.StateIds.Collecting);
 
             Child<FolderState>(m_root!, BrowseNames.LearningJobs).AddChild(m_learningJob);
         }

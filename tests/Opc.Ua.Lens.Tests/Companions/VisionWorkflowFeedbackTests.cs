@@ -38,12 +38,13 @@ namespace UaLens.Tests.Companions
         }
 
         [Test]
-        public async Task ImageProvenanceIsDispatchedBeforeInspectionPublishesItsResult()
+        public async Task ReconciliationReturnsItsNodeIdAfterSubmittingImageProvenance()
         {
             var fixture = new VisionWorkflowTestSupport();
             NodeId folder = AddEmptyResultFolder(fixture);
             (IPreparedCompanionProvider provider, Mock<IVisionExecutionPolicy> policy) = CreateProvider(fixture);
-            const string resultId = "inspection-upcoming-7";
+            const string resultId = "inspection-retained-7";
+            var reconciliation = new NodeId("reconciliation-7", fixture.Feedback.NamespaceIndex);
             bool provenanceReceived = false;
             fixture.OnCall = (request, _) =>
             {
@@ -66,7 +67,7 @@ namespace UaLens.Tests.Companions
                 {
                     Assert.That(request.MethodId,
                         Is.EqualTo(fixture.Fixture.Children[(fixture.Feedback, "SubmitInspectionResult")]));
-                    Assert.That(provenanceReceived, Is.True, "The sample requires provenance before publication.");
+                    Assert.That(provenanceReceived, Is.True);
                     Assert.That(request.InputArguments[0].TryGetValue(out string? id), Is.True);
                     Assert.That(id, Is.EqualTo(resultId));
                     Assert.That(request.InputArguments[1].TryGetValue(out int evaluation), Is.True);
@@ -78,6 +79,10 @@ namespace UaLens.Tests.Companions
                     Assert.That(measurements[0].CharacteristicId, Is.EqualTo("length-7"));
                     Assert.That(measurements[0].Nominal, Is.EqualTo(10));
                     Assert.That(measurements[0].Actual, Is.EqualTo(10.25));
+                    return ValueTask.FromResult(new CallMethodResult
+                    {
+                        OutputArguments = [Variant.From(reconciliation)]
+                    });
                 }
                 return ValueTask.FromResult(new CallMethodResult { OutputArguments = [] });
             };
@@ -107,6 +112,9 @@ namespace UaLens.Tests.Companions
                 Is.EqualTo(fixture.Fixture.Children[(fixture.Feedback, "SubmitInspectionResult")]));
             AssertAccepted(imageResult, fixture.Pipeline, imageTask);
             AssertAccepted(inspectionResult, fixture.Pipeline, inspectionTask);
+            Assert.That(CellProviderTestSession.Field(inspectionResult.Values, "Reconciliation")
+                .TryGetValue(out NodeId returned), Is.True);
+            Assert.That(returned, Is.EqualTo(reconciliation));
             policy.Verify(execution => execution.AuthorizeAsync(
                 fixture.Context, It.IsAny<VisionWorkflowTask>(), It.IsAny<CancellationToken>()), Times.Exactly(4));
             VerifyNoResultBrowse(fixture, folder);

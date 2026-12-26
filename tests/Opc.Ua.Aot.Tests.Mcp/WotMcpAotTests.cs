@@ -84,14 +84,16 @@ namespace Opc.Ua.Aot.Tests
                 .IsEqualTo(StatusCodes.GoodResultsMayBeIncomplete.Code);
             await Assert.That(result["outputArguments"]![0]!["Value"]!.GetValue<bool>()).IsFalse();
             await Assert.That(result["outputArguments"]![1]!["Value"]!.GetValue<uint>()).IsEqualTo(0u);
+            const string reason = "supported with caveats";
             var validation = new WoTValidationOutcomeDataType
             {
                 FormatValidated = true,
                 FormatOutcome = WoTOutcomeEnum.Warning,
-                FormatReason = "supported with caveats"
+                FormatReason = new LocalizedText("en", reason)
             };
             var encoded = McpCompanionJson.Encode(validation, context)!;
-            await Assert.That(encoded["FormatReason"]!.GetValue<string>()).IsEqualTo("supported with caveats");
+            await Assert.That(encoded["FormatReason"]!["Text"]!.GetValue<string>()).IsEqualTo(reason);
+            await Assert.That(encoded["FormatReason"]!["Locale"]!.GetValue<string>()).IsEqualTo("en");
         }
     }
 

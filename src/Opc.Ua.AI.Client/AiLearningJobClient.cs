@@ -4,6 +4,7 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using UaBrowseNames = Opc.Ua.BrowseNames;
 
 namespace Opc.Ua.AI.Client
 {
@@ -30,16 +31,18 @@ namespace Opc.Ua.AI.Client
         public async ValueTask<AILearningJobSnapshot> ReadAsync(
             CancellationToken cancellationToken = default)
         {
-            string[] members =
-            [
-                BrowseNames.JobId,
-                BrowseNames.State,
-                BrowseNames.Progress,
-                BrowseNames.CandidateModel,
-                BrowseNames.TargetDeployment
-            ];
-            ArrayOf<NodeId> nodes = await m_operations.ResolveChildrenAsync(
-                JobNodeId, members, cancellationToken).ConfigureAwait(false);
+            ArrayOf<NodeId> jobMembers = await m_operations.ResolveChildrenAsync(
+                JobNodeId,
+                [BrowseNames.JobId, BrowseNames.Progress, BrowseNames.CandidateModel],
+                cancellationToken).ConfigureAwait(false);
+            LearningStateMachineTypeClient? learningState = await m_proxy.GetLearningStateAsync(
+                m_operations.Telemetry, cancellationToken).ConfigureAwait(false);
+            NodeId currentState = await m_operations.ResolveChildAsync(
+                learningState?.ObjectId ?? NodeId.Null, UaBrowseNames.CurrentState, 0, cancellationToken)
+                .ConfigureAwait(false);
+            NodeId currentStateId = await m_operations.ResolveChildAsync(
+                currentState, UaBrowseNames.Id, 0, cancellationToken).ConfigureAwait(false);
+            ArrayOf<NodeId> nodes = [jobMembers[0], jobMembers[1], jobMembers[2], currentState, currentStateId];
             ArrayOf<DataValue> values = await m_operations.ReadValuesAsync(nodes, cancellationToken)
                 .ConfigureAwait(false);
             int cursor = 0;
@@ -47,10 +50,10 @@ namespace Opc.Ua.AI.Client
             {
                 NodeId = JobNodeId,
                 JobId = ReadString(nodes, values, ref cursor, 0),
-                State = ReadEnum<LearningJobStateEnum>(nodes, values, ref cursor, 1),
-                Progress = ReadDouble(nodes, values, ref cursor, 2),
-                CandidateModelId = ReadNodeId(nodes, values, ref cursor, 3),
-                TargetDeploymentId = ReadNodeId(nodes, values, ref cursor, 4)
+                Progress = ReadDouble(nodes, values, ref cursor, 1),
+                CandidateModelId = ReadNodeId(nodes, values, ref cursor, 2),
+                LearningState = ReadLearningState(nodes, values, ref cursor, 3),
+                LearningStateId = ReadNodeId(nodes, values, ref cursor, 4)
             };
         }
 
@@ -92,25 +95,26 @@ namespace Opc.Ua.AI.Client
             {
                 return NodeId.Null;
             }
-            return AIClientOperations.TryReadNodeId(values[cursor++], out NodeId nodeId)
+            DataValue value = values[cursor++];
+            return StatusCode.IsGood(value.StatusCode) && AIClientOperations.TryReadNodeId(value, out NodeId nodeId)
                 ? nodeId
                 : NodeId.Null;
         }
 
-        private static TEnum ReadEnum<TEnum>(
+        private static LocalizedText ReadLearningState(
             ArrayOf<NodeId> nodes,
             ArrayOf<DataValue> values,
             ref int cursor,
             int index)
-            where TEnum : struct, Enum
         {
             if (nodes[index].IsNull)
             {
-                return default;
+                return LocalizedText.Null;
             }
-            return AIClientOperations.TryReadEnum(values[cursor++], out TEnum result)
-                ? result
-                : default;
+            DataValue value = values[cursor++];
+            return StatusCode.IsGood(value.StatusCode) && value.WrappedValue.TryGetValue(out LocalizedText state)
+                ? state
+                : LocalizedText.Null;
         }
 
         private readonly AIClientOperations m_operations;

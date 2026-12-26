@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using Opc.Ua.Server;
 using Opc.Ua.Vision.Perception;
 
 namespace Opc.Ua.Vision.Server.Builders
@@ -223,19 +224,12 @@ namespace Opc.Ua.Vision.Server.Builders
 
         public IVisionFrameBuilder WithTransform(VisionPose3DDataType transform)
         {
-            if (transform == null)
-            {
-                throw new ArgumentNullException(nameof(transform));
-            }
-            m_frame.CreateOrReplaceTransform(m_context.Context, null);
-            var pose = new VisionPose3DDataType
-            {
-                FrameId = string.IsNullOrEmpty(transform.FrameId) ? m_parentFrameId : transform.FrameId,
-                Position = transform.Position,
-                Orientation = transform.Orientation,
-                Covariance = transform.Covariance
-            };
-            m_frame.Transform!.Value = pose;
+            VisionPose3DDataType pose = VisionCoordinateFrameMath.CaptureForPublication(transform, m_parentFrameId);
+            var variable = m_frame.CreateOrReplaceTransform(m_context.Context, null);
+            variable.DataType = ExpandedNodeId.ToNodeId(
+                Perception.DataTypeIds.VisionPose3DDataType, m_context.Context.NamespaceUris);
+            variable.ValueRank = ValueRanks.Scalar;
+            variable.Value = pose;
             m_transform = pose;
             return this;
         }
@@ -340,7 +334,6 @@ namespace Opc.Ua.Vision.Server.Builders
         {
             Sensor.CreateOrReplaceManufacturer(BuildContext.Context, null);
             Sensor.Manufacturer!.Value = new LocalizedText(manufacturer ?? string.Empty);
-            m_hasSensorParams = true;
             return Self;
         }
 
@@ -348,7 +341,6 @@ namespace Opc.Ua.Vision.Server.Builders
         {
             Sensor.CreateOrReplaceModel(BuildContext.Context, null);
             Sensor.Model!.Value = new LocalizedText(model ?? string.Empty);
-            m_hasSensorParams = true;
             return Self;
         }
 
@@ -356,7 +348,6 @@ namespace Opc.Ua.Vision.Server.Builders
         {
             Sensor.CreateOrReplaceSerialNumber(BuildContext.Context, null);
             Sensor.SerialNumber!.Value = serialNumber ?? string.Empty;
-            m_hasSensorParams = true;
             return Self;
         }
 
@@ -382,7 +373,6 @@ namespace Opc.Ua.Vision.Server.Builders
                 Sensor.AddReference(
                     VisionSensorBuilderBase<TSelf, TSensor>.VisionReferenceTypeIds(BuildContext, "HasScenePrim"),
                     false, scenePrimNodeId);
-                m_hasScenePrim = true;
             }
             return Self;
         }
@@ -391,9 +381,7 @@ namespace Opc.Ua.Vision.Server.Builders
         {
             if (!mountNodeId.IsNull)
             {
-                Sensor.AddReference(
-                    VisionSensorBuilderBase<TSelf, TSensor>.VisionReferenceTypeIds(BuildContext, "MountedOn"),
-                    false, mountNodeId);
+                m_mountNodeId = mountNodeId;
             }
             return Self;
         }
@@ -407,7 +395,6 @@ namespace Opc.Ua.Vision.Server.Builders
             Sensor.CreateOrReplaceOptics(BuildContext.Context, null);
             var opticsBuilder = new VisionOpticsBuilder(BuildContext, Sensor.Optics!);
             configure(opticsBuilder);
-            m_hasOptics = true;
             return Self;
         }
 
@@ -420,7 +407,6 @@ namespace Opc.Ua.Vision.Server.Builders
             Sensor.CreateOrReplaceIllumination(BuildContext.Context, null);
             var illuminationBuilder = new VisionIlluminationBuilder(BuildContext, Sensor.Illumination!);
             configure(illuminationBuilder);
-            m_hasIllumination = true;
             return Self;
         }
 
@@ -444,11 +430,7 @@ namespace Opc.Ua.Vision.Server.Builders
             VisionMandatoryProperties.Initialize(BuildContext.Context, calibration);
             var builder = new VisionIntrinsicCalibrationBuilder(BuildContext, calibration);
             configure(builder);
-            calibrations.AddChild(calibration);
-            Sensor.AddReference(
-                VisionSensorBuilderBase<TSelf, TSensor>.VisionReferenceTypeIds(BuildContext, "HasCalibration"),
-                false, calibration.NodeId);
-            m_hasCalibration = true;
+            AttachCalibration(calibrations, calibration);
             return Self;
         }
 
@@ -472,12 +454,8 @@ namespace Opc.Ua.Vision.Server.Builders
             VisionMandatoryProperties.Initialize(BuildContext.Context, calibration);
             var builder = new VisionExtrinsicCalibrationBuilder(BuildContext, calibration);
             configure(builder);
-            calibrations.AddChild(calibration);
-            Sensor.AddReference(
-                VisionSensorBuilderBase<TSelf, TSensor>.VisionReferenceTypeIds(BuildContext, "HasCalibration"),
-                false, calibration.NodeId);
-            m_hasCalibration = true;
-            m_hasExtrinsicCalibration = true;
+            AttachCalibration(calibrations, calibration);
+            m_extrinsicCalibrations.Add(builder);
             return Self;
         }
 
@@ -502,6 +480,7 @@ namespace Opc.Ua.Vision.Server.Builders
                 qualifiedName);
             endpoint.ReferenceTypeId = ReferenceTypeIds.Organizes;
             VisionMandatoryProperties.Initialize(BuildContext.Context, endpoint);
+            endpoint.CreateOrReplaceProtocolVersion(BuildContext.Context, null).Value = string.Empty;
             var builder = new VisionStreamEndpointBuilder(BuildContext, endpoint);
             configure(builder);
             endpoints.AddChild(endpoint);
@@ -546,24 +525,20 @@ namespace Opc.Ua.Vision.Server.Builders
 
         internal void Finalize(FolderState parent)
         {
+            if (m_mediaProvider == null && BuildContext.GetMediaProvider(m_browseName) is { } provider)
+            {
+                UseMediaProvider(provider);
+            }
             Sensor.CreateOrReplaceRealityKind(BuildContext.Context, null).Value = m_realityKind;
             Sensor.CreateOrReplaceModality(BuildContext.Context, null).Value = m_modality;
             parent.AddChild(Sensor);
-            HashSet<string> facets = ComputeFacets();
             var registration = new SensorRegistration(
                 m_browseName,
                 Sensor.NodeId,
                 Sensor,
                 m_modality,
                 m_realityKind,
-                facets,
-                m_mediaProvider)
-            {
-                HasIntrinsicCalibration = m_hasCalibration,
-                HasExtrinsicCalibration = m_hasExtrinsicCalibration,
-                HasOptics = m_hasOptics,
-                HasIllumination = m_hasIllumination
-            };
+                m_mediaProvider);
             for (int ii = 0; ii < m_streamEndpoints.Count; ii++)
             {
                 registration.StreamEndpoints.Add(m_streamEndpoints[ii]);
@@ -572,15 +547,23 @@ namespace Opc.Ua.Vision.Server.Builders
             {
                 registration.ClipEndpoints.Add(m_clipEndpoints[ii]);
             }
-            OnFinalize(registration);
+
             Registry.AddSensor(registration);
-            if (!string.IsNullOrEmpty(m_frameId) &&
+            foreach (VisionExtrinsicCalibrationBuilder calibration in m_extrinsicCalibrations)
+            {
+                calibration.RegisterDeferredFrames();
+            }
+            NodeId mountNodeId = m_mountNodeId;
+            if (mountNodeId.IsNull && !string.IsNullOrEmpty(m_frameId) &&
                 Registry.TryGetFrameByFrameId(m_frameId, out FrameRegistration? mountFrame) &&
                 mountFrame != null)
             {
-                Sensor.AddReference(
-                    VisionSensorBuilderBase<TSelf, TSensor>.VisionReferenceTypeIds(BuildContext, "MountedOn"),
-                    false, mountFrame.NodeId);
+                mountNodeId = mountFrame.NodeId;
+            }
+            if (!mountNodeId.IsNull)
+            {
+                BuildContext.EnqueueMount(Sensor, mountNodeId,
+                    VisionSensorBuilderBase<TSelf, TSensor>.VisionReferenceTypeIds(BuildContext, "MountedOn"));
             }
             if (Sensor.Media is VisionMediaManagementState media)
             {
@@ -596,42 +579,16 @@ namespace Opc.Ua.Vision.Server.Builders
                 return;
             }
             ISystemContext context = BuildContext.Context;
-            DeclareMedia(
-                media.CreateOrReplaceGetStreamEndpoint(context, null),
-                Perception.MethodIds.VisionMediaManagementType_GetStreamEndpoint,
-                VisionMethodArguments.Declare);
-            DeclareMedia(
-                media.CreateOrReplaceReleaseStreamEndpoint(context, null),
-                Perception.MethodIds.VisionMediaManagementType_ReleaseStreamEndpoint,
-                VisionMethodArguments.Declare);
-            DeclareMedia(
-                media.CreateOrReplaceConfigureStreamEndpoint(context, null),
-                Perception.MethodIds.VisionMediaManagementType_ConfigureStreamEndpoint,
-                VisionMethodArguments.Declare);
-            DeclareMedia(
-                media.CreateOrReplaceSelectEndpoint(context, null),
-                Perception.MethodIds.VisionMediaManagementType_SelectEndpoint,
-                VisionMethodArguments.Declare);
-            DeclareMedia(
-                media.CreateOrReplaceGetClip(context, null),
-                Perception.MethodIds.VisionMediaManagementType_GetClip,
-                VisionMethodArguments.Declare);
-        }
-
-        private void DeclareMedia<TMethod>(
-            TMethod method,
-            ExpandedNodeId declarationId,
-            Action<ISystemContext, TMethod> declare)
-            where TMethod : MethodState
-        {
-            declare(BuildContext.Context, method);
-            method.ReferenceTypeId = ReferenceTypeIds.HasComponent;
-            method.MethodDeclarationId = ExpandedNodeId.ToNodeId(
-                declarationId, BuildContext.Context.NamespaceUris);
-        }
-
-        protected virtual void OnFinalize(SensorRegistration registration)
-        {
+            media.CreateOrReplaceGetStreamEndpoint(
+                context, context.CreateVisionMediaManagementType_GetStreamEndpoint(media, forInstance: true));
+            media.CreateOrReplaceReleaseStreamEndpoint(
+                context, context.CreateVisionMediaManagementType_ReleaseStreamEndpoint(media, forInstance: true));
+            media.CreateOrReplaceConfigureStreamEndpoint(
+                context, context.CreateVisionMediaManagementType_ConfigureStreamEndpoint(media, forInstance: true));
+            media.CreateOrReplaceSelectEndpoint(
+                context, context.CreateVisionMediaManagementType_SelectEndpoint(media, forInstance: true));
+            media.CreateOrReplaceGetClip(
+                context, context.CreateVisionMediaManagementType_GetClip(media, forInstance: true));
         }
 
         protected VisionMediaManagementState EnsureMedia()
@@ -641,59 +598,32 @@ namespace Opc.Ua.Vision.Server.Builders
             return Sensor.Media!;
         }
 
+        private void AttachCalibration<TCalibration>(FolderState calibrations, TCalibration calibration)
+            where TCalibration : VisionCalibrationState
+        {
+            if (calibration.Valid is { Value: true })
+            {
+                var existing = new List<BaseInstanceState>();
+                calibrations.GetChildren(BuildContext.Context, existing);
+                foreach (BaseInstanceState child in existing)
+                {
+                    if (child is TCalibration { Valid.Value: true })
+                    {
+                        throw ServiceResultException.Create(StatusCodes.BadConfigurationError,
+                            "Sensor '{0}' already has a valid calibration of the same kind.", m_browseName);
+                    }
+                }
+            }
+            calibrations.AddChild(calibration);
+            Sensor.AddReference(
+                VisionSensorBuilderBase<TSelf, TSensor>.VisionReferenceTypeIds(BuildContext, "HasCalibration"),
+                false, calibration.NodeId);
+        }
+
         private FolderState EnsureCalibrationsFolder()
         {
             Sensor.CreateOrReplaceCalibrations(BuildContext.Context, null);
             return Sensor.Calibrations!;
-        }
-
-        private HashSet<string> ComputeFacets()
-        {
-            var facets = new HashSet<string>(StringComparer.Ordinal)
-            {
-                VisionConformanceUris.FacetNames.Base
-            };
-            if (m_hasSensorParams)
-            {
-                facets.Add(VisionConformanceUris.FacetNames.SensorParams);
-            }
-            if (m_hasOptics)
-            {
-                facets.Add(VisionConformanceUris.FacetNames.Optics);
-            }
-            if (m_hasCalibration || m_hasExtrinsicCalibration)
-            {
-                facets.Add(VisionConformanceUris.FacetNames.Calibration);
-            }
-            for (int ii = 0; ii < m_streamEndpoints.Count; ii++)
-            {
-                if (m_streamEndpoints[ii].StreamProtocol?.Value == VisionStreamProtocolEnum.Rtsp)
-                {
-                    facets.Add(VisionConformanceUris.FacetNames.MediaRtsp);
-                }
-                facets.Add(VisionConformanceUris.FacetNames.EndpointConfig);
-            }
-            for (int ii = 0; ii < m_clipEndpoints.Count; ii++)
-            {
-                if (m_clipEndpoints[ii].ClipFormat?.Value == VisionClipFormatEnum.Jpeg)
-                {
-                    facets.Add(VisionConformanceUris.FacetNames.MediaJpeg);
-                }
-                if (m_clipEndpoints[ii].InlineDeliveryEnabled?.Value == true)
-                {
-                    facets.Add(VisionConformanceUris.FacetNames.MediaInline);
-                }
-            }
-            if (m_realityKind is VisionRealityKindEnum.Simulated or
-                VisionRealityKindEnum.Hybrid)
-            {
-                facets.Add(VisionConformanceUris.FacetNames.Simulation);
-            }
-            if (m_hasScenePrim)
-            {
-                facets.Add(VisionConformanceUris.FacetNames.InteropScene);
-            }
-            return facets;
         }
 
         private static NodeId VisionReferenceTypeIds(VisionBuildContext context, string referenceName)
@@ -713,16 +643,12 @@ namespace Opc.Ua.Vision.Server.Builders
         private readonly string m_browseName;
         private readonly List<StreamEndpointState> m_streamEndpoints = [];
         private readonly List<ClipEndpointState> m_clipEndpoints = [];
+        private readonly List<VisionExtrinsicCalibrationBuilder> m_extrinsicCalibrations = [];
         private VisionSensorModalityEnum m_modality;
         private VisionRealityKindEnum m_realityKind = VisionRealityKindEnum.Physical;
         private string m_frameId = string.Empty;
+        private NodeId m_mountNodeId;
         private IVisionMediaProvider? m_mediaProvider;
-        private bool m_hasSensorParams;
-        private bool m_hasOptics;
-        private bool m_hasIllumination;
-        private bool m_hasCalibration;
-        private bool m_hasExtrinsicCalibration;
-        private bool m_hasScenePrim;
     }
 
     internal sealed class VisionGenericSensorBuilder :
@@ -778,18 +704,11 @@ namespace Opc.Ua.Vision.Server.Builders
         {
             Sensor.CreateOrReplaceIntrinsics(BuildContext.Context, null);
             Sensor.Intrinsics!.Value = intrinsics ?? throw new ArgumentNullException(nameof(intrinsics));
-            m_hasIntrinsics = true;
             return this;
-        }
-
-        protected override void OnFinalize(SensorRegistration registration)
-        {
-            registration.HasIntrinsicCalibration = registration.HasIntrinsicCalibration || m_hasIntrinsics;
         }
 
         private new ImageSensorState Sensor => base.Sensor!;
 
-        private bool m_hasIntrinsics;
     }
 
     internal sealed class VisionDepth3DSensorBuilder :
@@ -945,6 +864,12 @@ namespace Opc.Ua.Vision.Server.Builders
             return this;
         }
 
+        public IVisionIntrinsicCalibrationBuilder WithValid(bool valid)
+        {
+            m_calibration.Valid!.Value = valid;
+            return this;
+        }
+
         public IVisionIntrinsicCalibrationBuilder WithIntrinsics(VisionIntrinsicsDataType intrinsics)
         {
             m_calibration.CreateOrReplaceIntrinsics(m_context.Context, null);
@@ -987,6 +912,12 @@ namespace Opc.Ua.Vision.Server.Builders
             return this;
         }
 
+        public IVisionExtrinsicCalibrationBuilder WithValid(bool valid)
+        {
+            m_calibration.Valid!.Value = valid;
+            return this;
+        }
+
         public IVisionExtrinsicCalibrationBuilder WithMount(VisionCalibrationMountEnum mount)
         {
             m_calibration.CreateOrReplaceMount(m_context.Context, null);
@@ -1004,24 +935,13 @@ namespace Opc.Ua.Vision.Server.Builders
             m_calibration.TargetFrame!.Value = targetNodeId;
             m_sourceFrameId = sourceFrame ?? string.Empty;
             m_targetFrame = targetFrame ?? string.Empty;
-            m_context.Registry.AddDeferredExtrinsicResolution(m_calibration, m_sourceFrameId, m_targetFrame);
             return this;
         }
 
         public IVisionExtrinsicCalibrationBuilder WithTransform(VisionPose3DDataType transform)
         {
-            if (transform == null)
-            {
-                throw new ArgumentNullException(nameof(transform));
-            }
-            m_calibration.CreateOrReplaceTransform(m_context.Context, null);
-            m_calibration.Transform!.Value = new VisionPose3DDataType
-            {
-                FrameId = string.IsNullOrEmpty(transform.FrameId) ? m_targetFrame : transform.FrameId,
-                Position = transform.Position,
-                Orientation = transform.Orientation,
-                Covariance = transform.Covariance
-            };
+            VisionPose3DDataType pose = VisionCoordinateFrameMath.CaptureForPublication(transform, m_targetFrame);
+            m_calibration.CreateOrReplaceTransform(m_context.Context, null).Value = pose;
             return this;
         }
 
@@ -1030,6 +950,17 @@ namespace Opc.Ua.Vision.Server.Builders
             m_calibration.CreateOrReplaceResidualError(m_context.Context, null);
             m_calibration.ResidualError!.Value = residualError;
             return this;
+        }
+
+        /// <summary>
+        /// Defers unresolved frame references only after the parent sensor is accepted.
+        /// </summary>
+        internal void RegisterDeferredFrames()
+        {
+            if (!string.IsNullOrEmpty(m_sourceFrameId) || !string.IsNullOrEmpty(m_targetFrame))
+            {
+                m_context.Registry.AddDeferredExtrinsicResolution(m_calibration, m_sourceFrameId, m_targetFrame);
+            }
         }
 
         private readonly VisionBuildContext m_context;
@@ -1064,6 +995,19 @@ namespace Opc.Ua.Vision.Server.Builders
         {
             m_endpoint.CreateOrReplaceStreamProtocol(m_context.Context, null);
             m_endpoint.StreamProtocol!.Value = protocol;
+            return this;
+        }
+
+        public IVisionStreamEndpointBuilder WithState(VisionEndpointStateEnum state)
+        {
+            VisionMandatoryProperties.SetEndpointState(m_context.Context, m_endpoint, state);
+            return this;
+        }
+
+        public IVisionStreamEndpointBuilder WithProtocolVersion(string protocolVersion)
+        {
+            m_endpoint.CreateOrReplaceProtocolVersion(m_context.Context, null).Value =
+                protocolVersion ?? throw new ArgumentNullException(nameof(protocolVersion));
             return this;
         }
 
@@ -1137,6 +1081,12 @@ namespace Opc.Ua.Vision.Server.Builders
             return this;
         }
 
+        public IVisionClipEndpointBuilder WithState(VisionEndpointStateEnum state)
+        {
+            VisionMandatoryProperties.SetEndpointState(m_context.Context, m_endpoint, state);
+            return this;
+        }
+
         public IVisionClipEndpointBuilder WithQuality(uint quality)
         {
             m_endpoint.CreateOrReplaceQuality(m_context.Context, null);
@@ -1159,16 +1109,13 @@ namespace Opc.Ua.Vision.Server.Builders
             m_endpoint.CreateOrReplaceMaxInlineClipSize(m_context.Context, null);
             m_endpoint.CreateOrReplaceLatestClip(m_context.Context, null);
             m_endpoint.CreateOrReplaceLatestClipMetadata(m_context.Context, null);
+            m_endpoint.CreateOrReplaceLatestClipEnvelope(m_context.Context, null);
             m_endpoint.InlineDeliveryEnabled!.Value = enabled;
-            m_endpoint.MaxInlineClipSize!.Value = maxInlineClipSize;
-            if (!enabled)
-            {
-                m_endpoint.LatestClip!.StatusCode = StatusCodes.BadNotSupported;
-            }
-            else
-            {
-                m_endpoint.LatestClip!.StatusCode = StatusCodes.BadNoDataAvailable;
-            }
+            m_endpoint.MaxInlineClipSize!.Value = VisionMethodDispatcher.BoundInlineImageSize(
+                maxInlineClipSize, m_context.Manager.Context.ServerObject, m_context.Manager.Context.MessageContext);
+            StatusCode inlineStatus = enabled ? StatusCodes.BadNoDataAvailable : StatusCodes.BadNotSupported;
+            m_endpoint.LatestClip!.StatusCode = inlineStatus;
+            m_endpoint.LatestClipEnvelope!.StatusCode = inlineStatus;
             m_endpoint.LatestClipMetadata!.StatusCode = StatusCodes.BadNoDataAvailable;
             return this;
         }
@@ -1261,24 +1208,14 @@ namespace Opc.Ua.Vision.Server.Builders
         {
             parent.AddChild(m_pipeline);
             EnsureMethods();
-            var facets = new HashSet<string>(StringComparer.Ordinal);
-            if (m_inferenceProvider != null)
-            {
-                facets.Add(m_inferenceOnServer
-                    ? VisionConformanceUris.FacetNames.InferenceOnServer
-                    : VisionConformanceUris.FacetNames.InferenceOffServer);
-            }
-            if (m_feedbackSink != null)
-            {
-                facets.Add(VisionConformanceUris.FacetNames.Feedback);
-            }
             var registration = new PipelineRegistration(
                 m_browseName,
                 m_pipeline.NodeId,
                 m_pipeline,
-                facets)
+                m_context.Manager.AddressSpace)
             {
                 InferenceProvider = m_inferenceProvider,
+                IsOnServer = m_inferenceOnServer,
                 FeedbackSink = m_feedbackSink
             };
             m_registry.AddPipeline(registration);
@@ -1286,6 +1223,20 @@ namespace Opc.Ua.Vision.Server.Builders
             if (m_pipeline.Feedback is VisionFeedbackState feedback)
             {
                 m_dispatcher.AttachFeedbackMethods(m_pipeline.NodeId, feedback);
+                if (m_feedbackSink is IVisionInspectionReconciliationSink reconciliationSink &&
+                    feedback is
+                    {
+                        Reconciliations: { } records,
+                        MaxRetainedReconciliations: { } limit,
+                        SubmitInspectionResult: { } submit
+                    })
+                {
+                    registration.Reconciliation = new VisionReconciliationPublisher(
+                        registration, records, reconciliationSink, limit.Value,
+                        m_context.Manager.AddressSpace, m_context.Manager.Context.TimeProvider);
+                    m_registry.AdoptResource(registration.Reconciliation);
+                    submit.OnCall = registration.Reconciliation.SubmitAsync;
+                }
             }
         }
 
@@ -1297,18 +1248,12 @@ namespace Opc.Ua.Vision.Server.Builders
                 FolderState results = m_pipeline.CreateOrReplaceResults(context, null);
                 results.ReferenceTypeId = ReferenceTypeIds.HasComponent;
                 results.TypeDefinitionId = ObjectTypeIds.FolderType;
-                Declare(
-                    m_pipeline.CreateOrReplaceRunInference(context, null),
-                    Perception.MethodIds.InferencePipelineType_RunInference,
-                    VisionMethodArguments.Declare);
-                Declare(
-                    m_pipeline.CreateOrReplaceStartContinuous(context, null),
-                    Perception.MethodIds.InferencePipelineType_StartContinuous,
-                    VisionMethodArguments.DeclareStartContinuous);
-                Declare(
-                    m_pipeline.CreateOrReplaceStop(context, null),
-                    Perception.MethodIds.InferencePipelineType_Stop,
-                    VisionMethodArguments.DeclareStop);
+                m_pipeline.CreateOrReplaceRunInference(
+                    context, context.CreateInferencePipelineType_RunInference(m_pipeline, forInstance: true));
+                m_pipeline.CreateOrReplaceStartContinuous(
+                    context, context.CreateInferencePipelineType_StartContinuous(m_pipeline, forInstance: true));
+                m_pipeline.CreateOrReplaceStop(
+                    context, context.CreateInferencePipelineType_Stop(m_pipeline, forInstance: true));
             }
             if (m_feedbackSink != null)
             {
@@ -1317,35 +1262,47 @@ namespace Opc.Ua.Vision.Server.Builders
                 feedback.ReferenceTypeId = ReferenceTypeIds.HasComponent;
                 feedback.TypeDefinitionId = ExpandedNodeId.ToNodeId(
                     Perception.ObjectTypeIds.VisionFeedbackType, context.NamespaceUris);
-                Declare(
-                    feedback.CreateOrReplaceSubmitDetections(context, null),
-                    Perception.MethodIds.VisionFeedbackType_SubmitDetections,
-                    VisionMethodArguments.Declare);
-                Declare(
-                    feedback.CreateOrReplaceSubmitInspectionResult(context, null),
-                    Perception.MethodIds.VisionFeedbackType_SubmitInspectionResult,
-                    VisionMethodArguments.Declare);
-                Declare(
-                    feedback.CreateOrReplaceSubmitCorrection(context, null),
-                    Perception.MethodIds.VisionFeedbackType_SubmitCorrection,
-                    VisionMethodArguments.Declare);
-                Declare(
-                    feedback.CreateOrReplaceSubmitImageReference(context, null),
-                    Perception.MethodIds.VisionFeedbackType_SubmitImageReference,
-                    VisionMethodArguments.Declare);
+                INodeProviderContext server = m_context.Manager.Context;
+                uint inlineLimit = VisionMethodDispatcher.BoundInlineImageSize(
+                    m_context.MaxInlineFeedbackImageSize ?? uint.MaxValue, server.ServerObject, server.MessageContext);
+                feedback.CreateOrReplaceMaxInlineFeedbackImageSize(context, null).Value = inlineLimit == uint.MaxValue
+                    ? (uint)DefaultEncodingLimits.MaxByteStringLength
+                    : inlineLimit;
+                if (m_context.OverlayEnabled is { } overlayEnabled)
+                {
+                    PropertyState<bool> overlay = feedback.CreateOrReplaceOverlayEnabled(context, null);
+                    overlay.Value = overlayEnabled;
+                    overlay.AccessLevel = AccessLevels.CurrentRead;
+                    overlay.UserAccessLevel = AccessLevels.CurrentRead;
+                }
+                feedback.CreateOrReplaceSubmitDetections(
+                    context, context.CreateVisionFeedbackType_SubmitDetections(feedback, forInstance: true));
+                feedback.CreateOrReplaceSubmitCorrection(
+                    context, context.CreateVisionFeedbackType_SubmitCorrection(feedback, forInstance: true));
+                feedback.CreateOrReplaceSubmitImageReference(
+                    context, context.CreateVisionFeedbackType_SubmitImageReference(feedback, forInstance: true));
+                IVisionInspectionReconciliationSink? reconciliationSink =
+                    m_feedbackSink as IVisionInspectionReconciliationSink;
+                uint capacity = reconciliationSink?.MaxRetainedReconciliations ?? 0;
+                if (reconciliationSink != null && capacity > 0)
+                {
+                    if (m_pipeline.Results == null)
+                    {
+                        FolderState results = m_pipeline.CreateOrReplaceResults(context, null);
+                        results.ReferenceTypeId = ReferenceTypeIds.HasComponent;
+                        results.TypeDefinitionId = ObjectTypeIds.FolderType;
+                    }
+                    FolderState records = feedback.CreateOrReplaceReconciliations(context, null);
+                    records.ReferenceTypeId = ReferenceTypeIds.HasComponent;
+                    records.TypeDefinitionId = ObjectTypeIds.FolderType;
+                    PropertyState<uint> limit = feedback.CreateOrReplaceMaxRetainedReconciliations(context, null);
+                    limit.Value = capacity;
+                    limit.AccessLevel = AccessLevels.CurrentRead;
+                    limit.UserAccessLevel = AccessLevels.CurrentRead;
+                    feedback.CreateOrReplaceSubmitInspectionResult(
+                        context, context.CreateVisionFeedbackType_SubmitInspectionResult(feedback, forInstance: true));
+                }
             }
-        }
-
-        private void Declare<TMethod>(
-            TMethod method,
-            ExpandedNodeId declarationId,
-            Action<ISystemContext, TMethod> declare)
-            where TMethod : MethodState
-        {
-            declare(m_context.Context, method);
-            method.ReferenceTypeId = ReferenceTypeIds.HasComponent;
-            method.MethodDeclarationId = ExpandedNodeId.ToNodeId(
-                declarationId, m_context.Context.NamespaceUris);
         }
 
         private readonly VisionBuildContext m_context;
@@ -1389,6 +1346,19 @@ namespace Opc.Ua.Vision.Server.Builders
             endpoint.CreateOrReplaceState(context, null).Value = VisionEndpointStateEnum.Inactive;
             endpoint.CreateOrReplaceAuthentication(context, null).Value = VisionEndpointAuthenticationEnum.None;
             endpoint.CreateOrReplaceSecureTransport(context, null).Value = false;
+        }
+
+        /// <summary>
+        /// Sets the provider's initial endpoint state, rejecting undefined literals.
+        /// </summary>
+        public static void SetEndpointState(
+            ISystemContext context, MediaEndpointState endpoint, VisionEndpointStateEnum state)
+        {
+            if (!Enum.IsDefined(typeof(VisionEndpointStateEnum), state))
+            {
+                throw new ArgumentOutOfRangeException(nameof(state));
+            }
+            endpoint.CreateOrReplaceState(context, null).Value = state;
         }
 
         /// <summary>

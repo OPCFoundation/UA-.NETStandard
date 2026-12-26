@@ -449,17 +449,16 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
 
             Assert.That(result.Outcome, Is.EqualTo(WoTOutcomeEnum.Success));
             Assert.That(evt, Is.Not.Null);
-            Variant changedField = FieldByBrowseName(
-                evt.Value,
-                filter,
-                XRegistryModel.BrowseNames.Changed);
-            Assert.That(changedField.TryGetValue(out ArrayOf<string> changed), Is.True);
-            string[] changedNames = changed.ToArray()!;
+            WotResource current = m_registry.Current.FindResource(
+                WotRegistryGroups.ThingDescriptions, "placeholder-default")!;
+            AssertCloud436ResourceUpdate(evt.Value, filter, current);
             Assert.Multiple(() =>
             {
-                Assert.That(changedNames, Is.EqualTo(s_placeholderDefaultSwitchChanged));
-                Assert.That(changedNames, Does.Not.Contain("contenttype"));
-                Assert.That(changedNames, Does.Not.Contain("format"));
+                Assert.That(before.DefaultVersionId, Is.EqualTo("v1"));
+                Assert.That(current.DefaultVersionId, Is.EqualTo("v2"));
+                Assert.That(current.DefaultVersion!.HasContent, Is.False);
+                Assert.That(current.DefaultVersion!.ContentType, Is.Null.Or.Empty);
+                Assert.That(current.DefaultVersion!.Format, Is.Null.Or.Empty);
             });
 
             await DeleteSubscriptionAsync(services, subscriptionId).ConfigureAwait(false);
@@ -540,30 +539,29 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
 
             Assert.That(result.Outcome, Is.EqualTo(WoTOutcomeEnum.Success));
             Assert.That(evt, Is.Not.Null);
-            Variant changedField = FieldByBrowseName(
-                evt.Value,
-                resourceFilter,
-                XRegistryModel.BrowseNames.Changed);
-            Assert.That(changedField.TryGetValue(out ArrayOf<string> changed), Is.True);
-            string[] changedNames = changed.ToArray()!;
             WotResource current = m_registry.Current.FindResource(
                 WotRegistryGroups.ThingDescriptions,
                 "metadata-event")!;
+            AssertCloud436ResourceUpdate(evt.Value, resourceFilter, current);
             Assert.Multiple(() =>
             {
-                Assert.That(changedNames, Does.Contain("name"));
-                Assert.That(changedNames, Does.Contain("description"));
-                Assert.That(
-                    AsUInt32(FieldByBrowseName(
-                        evt.Value,
-                        resourceFilter,
-                        XRegistryModel.BrowseNames.MetaEpoch)),
-                    Is.EqualTo(checked((uint)current.MetaEpoch)));
                 Assert.That(current.Name, Is.EqualTo("New name"));
                 Assert.That(current.Description, Is.EqualTo("New description"));
             });
 
             await DeleteSubscriptionAsync(services, resourceSubscriptionId).ConfigureAwait(false);
+        }
+
+        private static void AssertCloud436ResourceUpdate(
+            EventFieldList notification, EventFilter filter, WotResource resource)
+        {
+            Assert.That(filter.SelectClauses.ToList().Exists(clause =>
+                clause.BrowsePath.ToList().Exists(name => name.Name == LegacyChangedBrowseName)), Is.False);
+            Assert.That(FieldByBrowseName(notification, filter, LegacyChangedBrowseName).IsNull, Is.True);
+            Assert.That(AsString(FieldByBrowseName(notification, filter, XRegistryModel.BrowseNames.Subject)),
+                Is.EqualTo(resource.Xid));
+            Assert.That(AsUInt32(FieldByBrowseName(notification, filter, XRegistryModel.BrowseNames.MetaEpoch)),
+                Is.EqualTo(checked((uint)resource.MetaEpoch)));
         }
 
         private static class Field
@@ -769,19 +767,9 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
         }
 
         private const uint ClientHandle = 77;
-        private static readonly string[] s_placeholderDefaultSwitchChanged =
-        [
-            "createdat",
-            "epoch",
-            "isdefault",
-            "meta.defaultversionid",
-            "meta.epoch",
-            "meta.modifiedat",
-            "modifiedat",
-            "thing",
-            "versionid",
-            "xid"
-        ];
+
+        // Cloud436 removed this field; older editions retain the exact Changed assertions.
+        private const string LegacyChangedBrowseName = "Changed";
 
         /// <summary>
         /// A converter that emits a minimal valid projection for a resource, but

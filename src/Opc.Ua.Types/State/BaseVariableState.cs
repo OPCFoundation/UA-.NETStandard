@@ -480,6 +480,15 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Whether an inline value may be omitted with BadEncodingLimitsExceeded when a response cannot fit it.
+        /// </summary>
+        /// <remarks>
+        /// Set only for optional inline data whose metadata or reference is exposed separately.
+        /// The stored value and other readers are not changed by omission from one response.
+        /// </remarks>
+        public bool OmitValueOnResponseOverflow { get; set; }
+
+        /// <summary>
         /// The type of access granted to the current user.
         /// </summary>
         /// <value>The user access level.</value>

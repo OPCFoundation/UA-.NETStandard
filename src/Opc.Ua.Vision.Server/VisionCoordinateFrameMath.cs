@@ -22,13 +22,9 @@ namespace Opc.Ua.Vision.Server
     /// the root.
     /// </para>
     /// <para>
-    /// Covariance is not composed; the spec's sentinel rules mean the
-    /// composed covariance is only accurate when every intermediate pose
-    /// carries a full 6×6 matrix in the same order as its position and
-    /// orientation. Callers can inspect
-    /// <see cref="ArrayOf{T}.IsNull"/> on
-    /// <see cref="VisionPose3DDataType.Covariance"/> to decide whether to
-    /// suppress the composed covariance.
+    /// Covariance is not composed. The returned empty
+    /// <see cref="VisionPose3DDataType.Covariance"/> means uncertainty
+    /// is not reported, not that it is zero.
     /// </para>
     /// </remarks>
     public static class VisionCoordinateFrameMath
@@ -44,9 +40,9 @@ namespace Opc.Ua.Vision.Server
         public const int OrientationLength = 4;
 
         /// <summary>
-        /// Snapshot of one coordinate frame, containing the frame id, the
-        /// optional parent frame id and the transform from this frame to
-        /// its parent.
+        /// Snapshot of one coordinate frame, including its optional parent
+        /// and the available transform to that parent. A root frame has no
+        /// parent-relative transform.
         /// </summary>
         /// <remarks>
         /// <see cref="Transform"/>'s <c>FrameId</c> is the parent frame
@@ -58,7 +54,7 @@ namespace Opc.Ua.Vision.Server
             string FrameId,
             VisionFrameRoleEnum Role,
             string ParentFrameId,
-            VisionPose3DDataType Transform);
+            VisionPose3DDataType? Transform);
 
         /// <summary>
         /// Returns the identity pose in <paramref name="frameId"/>.
@@ -142,19 +138,19 @@ namespace Opc.Ua.Vision.Server
         }
 
         /// <summary>
-        /// Walks <paramref name="frames"/> starting from
-        /// <paramref name="sourceFrameId"/> up to <paramref name="targetFrameId"/>
-        /// and composes the transforms it visits into the pose of
-        /// <paramref name="sourceFrameId"/> expressed in
-        /// <paramref name="targetFrameId"/>.
+        /// Composes the pose of <paramref name="sourceFrameId"/> expressed in
+        /// <paramref name="targetFrameId"/> from their branches to a common ancestor.
         /// </summary>
+        /// <remarks>
+        /// Only transforms below the common ancestor contribute. This operation
+        /// does not establish that the supplied snapshots were sampled together.
+        /// </remarks>
         /// <exception cref="ArgumentNullException">
         /// One of the required arguments is null.
         /// </exception>
         /// <exception cref="ServiceResultException">
-        /// The source and target frames are not connected in the tree, or
-        /// a cycle is detected, or a frame identifier violates §5.12's
-        /// non-empty rule.
+        /// A frame cannot be resolved, the branches are disconnected or cyclic,
+        /// or a required transform is missing or names the wrong parent frame.
         /// </exception>
         public static VisionPose3DDataType TransformFromTo(
             IReadOnlyDictionary<string, CoordinateFrameSnapshot> frames,
@@ -177,43 +173,104 @@ namespace Opc.Ua.Vision.Server
                     StatusCodes.BadInvalidArgument,
                     "Coordinate frame identifiers must be non-empty (§5.12).");
             }
+            List<CoordinateFrameSnapshot> sourceToRoot = WalkToRoot(frames, sourceFrameId);
             if (string.Equals(sourceFrameId, targetFrameId, StringComparison.Ordinal))
             {
                 return Identity(targetFrameId);
             }
-
-            List<CoordinateFrameSnapshot> sourceToRoot = WalkToRoot(frames, sourceFrameId);
             List<CoordinateFrameSnapshot> targetToRoot = WalkToRoot(frames, targetFrameId);
 
-            int commonSourceIndex = sourceToRoot.Count - 1;
-            int commonTargetIndex = targetToRoot.Count - 1;
-            while (commonSourceIndex > 0 &&
-                commonTargetIndex > 0 &&
-                string.Equals(
-                    sourceToRoot[commonSourceIndex].FrameId,
-                    targetToRoot[commonTargetIndex].FrameId,
-                    StringComparison.Ordinal))
+            int sourceEdge = sourceToRoot.Count - 1;
+            int targetEdge = targetToRoot.Count - 1;
+            if (!string.Equals(
+                sourceToRoot[sourceEdge].FrameId, targetToRoot[targetEdge].FrameId, StringComparison.Ordinal))
             {
-                commonSourceIndex--;
-                commonTargetIndex--;
+                throw ServiceResultException.Create(
+                    StatusCodes.BadNoMatch,
+                    "Coordinate frames '{0}' and '{1}' do not share a common ancestor.",
+                    sourceFrameId, targetFrameId);
+            }
+            while (sourceEdge >= 0 && targetEdge >= 0 && string.Equals(
+                sourceToRoot[sourceEdge].FrameId, targetToRoot[targetEdge].FrameId, StringComparison.Ordinal))
+            {
+                sourceEdge--;
+                targetEdge--;
             }
 
-            VisionPose3DDataType pose = Identity(sourceToRoot[0].FrameId);
-            for (int ii = 0; ii <= commonSourceIndex; ii++)
+            VisionPose3DDataType sourceToAncestor = ComposeBranch(sourceToRoot, sourceEdge);
+            VisionPose3DDataType targetToAncestor = ComposeBranch(targetToRoot, targetEdge);
+            VisionPose3DDataType sourceToTarget = Compose(Invert(targetToAncestor), sourceToAncestor);
+            sourceToTarget.FrameId = targetFrameId;
+            return sourceToTarget;
+        }
+
+        /// <summary>
+        /// Captures and validates the owned transform that a builder will publish.
+        /// </summary>
+        internal static VisionPose3DDataType CaptureForPublication(
+            VisionPose3DDataType transform, string fallbackFrameId)
+        {
+            if (transform == null)
             {
-                pose = Compose(sourceToRoot[ii].Transform, pose);
+                throw new ArgumentNullException(nameof(transform));
             }
-            for (int ii = commonTargetIndex; ii >= 0; ii--)
+            var snapshot = new VisionPose3DDataType
             {
-                pose = Compose(Invert(targetToRoot[ii].Transform), pose);
-            }
-            return new VisionPose3DDataType
-            {
-                FrameId = targetFrameId,
-                Position = pose.Position,
-                Orientation = pose.Orientation,
-                Covariance = []
+                FrameId = string.IsNullOrEmpty(transform.FrameId) ? fallbackFrameId : transform.FrameId,
+                Position = transform.Position.ToArray().ToArrayOf(),
+                Orientation = transform.Orientation.ToArray().ToArrayOf(),
+                Covariance = transform.Covariance.ToArray().ToArrayOf()
             };
+            if (!IsUnitOrientation(snapshot.Orientation.Span))
+            {
+                throw new ServiceResultException(StatusCodes.BadConfigurationError,
+                    "A Vision transform must have a finite unit quaternion in Orientation.");
+            }
+            if (snapshot.Covariance.Count is not (0 or 36))
+            {
+                throw new ServiceResultException(StatusCodes.BadConfigurationError,
+                    "A Vision transform must have zero or 36 Covariance entries.");
+            }
+            return snapshot;
+        }
+
+        private static bool IsUnitOrientation(ReadOnlySpan<double> orientation)
+        {
+            if (orientation.Length != OrientationLength)
+            {
+                return false;
+            }
+            double normSquared = 0;
+            foreach (double component in orientation)
+            {
+                normSquared += component * component;
+            }
+            return Math.Abs(Math.Sqrt(normSquared) - 1) <= 1e-6;
+        }
+
+        private static VisionPose3DDataType ComposeBranch(List<CoordinateFrameSnapshot> chain, int lastEdge)
+        {
+            VisionPose3DDataType pose = Identity(chain[0].FrameId);
+            for (int ii = 0; ii <= lastEdge; ii++)
+            {
+                CoordinateFrameSnapshot frame = chain[ii];
+                if (frame.Transform is not { } transform)
+                {
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadNoMatch,
+                        "Coordinate frame '{0}' does not supply a transform to its parent '{1}'.",
+                        frame.FrameId, frame.ParentFrameId);
+                }
+                if (!string.Equals(transform.FrameId, frame.ParentFrameId, StringComparison.Ordinal))
+                {
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadInvalidArgument,
+                        "The transform of frame '{0}' is not expressed in its parent frame '{1}'.",
+                        frame.FrameId, frame.ParentFrameId);
+                }
+                pose = Compose(transform, pose);
+            }
+            return pose;
         }
 
         private static List<CoordinateFrameSnapshot> WalkToRoot(
@@ -225,12 +282,19 @@ namespace Opc.Ua.Vision.Server
             string current = frameId;
             while (!string.IsNullOrEmpty(current))
             {
-                if (!frames.TryGetValue(current, out CoordinateFrameSnapshot? snapshot))
+                if (!frames.TryGetValue(current, out CoordinateFrameSnapshot? snapshot) || snapshot is null)
                 {
                     throw ServiceResultException.Create(
                         StatusCodes.BadNodeIdUnknown,
                         "Coordinate frame '{0}' is not registered in the tree.",
                         current);
+                }
+                if (!string.Equals(snapshot.FrameId, current, StringComparison.Ordinal))
+                {
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadInvalidArgument,
+                        "The snapshot registered for coordinate frame '{0}' is labelled '{1}'.",
+                        current, snapshot.FrameId);
                 }
                 if (!visited.Add(current))
                 {

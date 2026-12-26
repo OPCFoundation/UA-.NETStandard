@@ -6,6 +6,15 @@ using Opc.Ua.Vision.Perception;
 namespace Opc.Ua.Vision.Client
 {
     /// <summary>
+    /// The granted stream session and the endpoint the server actually selected.
+    /// </summary>
+    /// <param name="Session">The granted session, including its protocol, URI and release token.</param>
+    /// <param name="EndpointNodeId">
+    /// The selected stream endpoint, or null NodeId if the server did not name one.
+    /// </param>
+    public sealed record VisionStreamLeaseResult(VisionStreamSessionDataType Session, NodeId EndpointNodeId);
+
+    /// <summary>
     /// The result of a <c>GetClip</c> call. §6.4 defines the by-reference default and
     /// the optional inline delivery: <see cref="Image"/> always carries a URI, and
     /// <see cref="InlineImage"/> is populated only when the caller asked for inline
@@ -67,6 +76,17 @@ namespace Opc.Ua.Vision.Client
     public sealed record VisionInlineClipReading(
         ByteString Bytes,
         VisionImageReferenceDataType? Metadata,
+        StatusCode StatusCode,
+        VisionInlineClipState State);
+
+    /// <summary>
+    /// An acquisition envelope read whose bytes are available only after integrity verification.
+    /// </summary>
+    /// <param name="Envelope">The verified descriptor and bytes, or null when unavailable or invalid.</param>
+    /// <param name="StatusCode">The server status or the client's validation error.</param>
+    /// <param name="State">The classified inline availability.</param>
+    public sealed record VisionClipEnvelopeReading(
+        VisionClipEnvelopeDataType? Envelope,
         StatusCode StatusCode,
         VisionInlineClipState State);
 

@@ -12,6 +12,15 @@ namespace Opc.Ua.OpenUsd.Client
     /// </summary>
     internal static partial class OpenUsdConnectorLog
     {
+        /// <summary>
+        /// Reports a binding left unresolved because its source or conversion metadata is invalid.
+        /// </summary>
+        [LoggerMessage(EventId = OpenUsdEventIds.Connector + 23, Level = LogLevel.Warning,
+            Message = "OpenUSD telemetry binding {DescriptorId} has invalid activation or binding metadata " +
+                "({StatusCode}).")]
+        public static partial void BindingMetadataRejected(
+            this ILogger logger, NodeId descriptorId, StatusCode statusCode);
+
         [LoggerMessage(EventId = OpenUsdEventIds.Connector + 0, Level = LogLevel.Debug,
             Message = "Composed {Count} component(s) for '{TargetPrimPath}'.")]
         public static partial void ComponentsResolved(this ILogger logger, int count, string targetPrimPath);
@@ -29,8 +38,7 @@ namespace Opc.Ua.OpenUsd.Client
         public static partial void CrossServerFederated(this ILogger logger, [NetworkAddress] string endpointUrl);
 
         [LoggerMessage(EventId = OpenUsdEventIds.Connector + 6, Level = LogLevel.Warning,
-            Message = "Could not federate the cross-server component hosted at {EndpointUrl}. " +
-                "That server's machines are absent from the stage; the rest of the scene is unaffected.")]
+            Message = "OpenUSD remote component at {EndpointUrl} is Unresolved.")]
         public static partial void CrossServerFederationFailed(
             this ILogger logger, [NetworkAddress] string endpointUrl, Exception exception);
 
@@ -59,5 +67,43 @@ namespace Opc.Ua.OpenUsd.Client
                 "{SourceNodeId} is not one the {Kind} profile accepts, so the prim will not follow it.")]
         public static partial void LiveUpdateUnresolved(
             this ILogger logger, string primPath, string propertyName, string sourceNodeId, string kind);
+
+        /// <summary>
+        /// Reports an invalid or unsupported local component selector.
+        /// </summary>
+        [LoggerMessage(EventId = OpenUsdEventIds.Connector + 15, Level = LogLevel.Error,
+            Message = "OpenUSD component descriptor {DescriptorId} was not composed ({StatusCode}): {Reason}")]
+        public static partial void ComponentSelectorRejected(
+            this ILogger logger, NodeId descriptorId, StatusCode statusCode, string reason);
+
+        /// <summary>
+        /// Reports a static Many descriptor whose local container cannot be resolved.
+        /// </summary>
+        [LoggerMessage(EventId = OpenUsdEventIds.Connector + 18, Level = LogLevel.Warning,
+            Message = "OpenUSD component descriptor {DescriptorId} is unresolved: no local component container.")]
+        public static partial void ComponentContainerUnresolved(this ILogger logger, NodeId descriptorId);
+
+        /// <summary>
+        /// Reports a remote descriptor that did not pass configuration checks.
+        /// </summary>
+        [LoggerMessage(EventId = OpenUsdEventIds.Connector + 10, Level = LogLevel.Warning,
+            Message = "OpenUSD remote component {ComponentId} has a configuration error.")]
+        public static partial void RemoteConfigurationInvalid(this ILogger logger, NodeId componentId, Exception error);
+
+        /// <summary>
+        /// Reports a static One descriptor with no matching local component.
+        /// </summary>
+        [LoggerMessage(EventId = OpenUsdEventIds.Connector + 19, Level = LogLevel.Warning,
+            Message = "OpenUSD component descriptor {DescriptorId} is unresolved: no matching local component.")]
+        public static partial void ComponentOneUnresolved(this ILogger logger, NodeId descriptorId);
+
+        /// <summary>
+        /// Identifies the selected Object and any named AddIn after authoring a static One component.
+        /// </summary>
+        [LoggerMessage(EventId = OpenUsdEventIds.Connector + 20, Level = LogLevel.Debug,
+            Message = "OpenUSD component descriptor {DescriptorId} composed {ComponentId} " +
+                "with direct representation selector {RepresentationId}.")]
+        public static partial void ComponentOneComposed(
+            this ILogger logger, NodeId descriptorId, NodeId componentId, NodeId representationId);
     }
 }

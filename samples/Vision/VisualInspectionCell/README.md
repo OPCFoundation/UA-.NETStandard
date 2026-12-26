@@ -22,6 +22,11 @@ the production decision loop. The paired
 [VisualInspectionAgent](../VisualInspectionAgent) connects as an external
 orchestrator and drives the cycle with typed clients.
 
+The cell exposes `SubmitInspectionResult` on the inspection pipeline. It
+requires the existing Operator role over an encrypted channel and reconciles
+only results retained by that pipeline. It keeps up to 16 reconciliation
+records in acceptance order.
+
 ```mermaid
 graph TD
     Server["VisualInspectionCell server"]
@@ -119,7 +124,10 @@ it is not invented to force a result.
 The fixture clip endpoint and pipeline advertise `Ready` after their in-process
 providers are attached. `GetClip` selects a fixture by its file name or a known
 published ResultId; `RunInference` requires an explicit acquisition timestamp for
-stable result correlation. The sample does not implement continuous inference.
+stable result correlation. A retained clip keeps its acquisition ID, digest, and
+bounds. If the fixture bytes have changed, the cell refuses to serve them for that
+acquisition. Inline reads also publish the verified acquisition in
+`LatestClipEnvelope`. The sample does not implement continuous inference.
 
 ## Deliberately not implemented
 

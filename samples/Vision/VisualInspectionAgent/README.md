@@ -10,17 +10,24 @@ SPDX-License-Identifier: MIT
 clients for Vision, AI Model Management, ISA-95 Job Control V2, and Alarms &
 Conditions; it does not call server internals.
 
+The agent asks the pipeline to retain a result for the selected fixture
+acquisition. It gets the clip by that result ID and verifies it against the
+retained frame. `SubmitInspectionResult` uses the same result ID and returns a
+reconciliation node the agent reads back before acting on the verdict.
+
 The model path never owns the production verdict. The agent captures a fixture
 image, measures characteristics, routes the measurements through the AI
 companion deployment's `Invoke` method for provenance, and then applies the
 recipe rule locally before touching job control.
+For a fixture selected by `ResultId`, the agent leaves the `GetClip` timestamp
+unspecified; the server rejects requests that provide both selectors.
 
 ```mermaid
 flowchart TD
-    Start["Start cycle"] --> Capture["Get fixture PNG from FixtureImages"]
+    Start["Start cycle"] --> Capture["Run pipeline and get retained fixture clip"]
     Capture --> Measure["Measure BoreDiameter, SlotWidth, EdgeOffset"]
     Measure --> Invoke["Call deployment Invoke for provenance"]
-    Invoke --> Judge["Apply deterministic recipe rule"]
+    Invoke --> Judge["Apply recipe rule and reconcile retained result"]
     Judge --> Decision{"Verdict"}
     Decision -->|"Ok"| CompleteOk["Complete and close inspection job"]
     CompleteOk --> NextInspection["StoreAndStart VIS-INSP-BRACKET-001"]

@@ -94,15 +94,16 @@ namespace Opc.Ua.OpenUsd.Server.Tests
         }
 
         [Test]
-        public void RepresentedInterfacePlaceholderIsMountedWithHasAddIn()
+        public void RepresentedInterfaceDeclarationIsMountedWithHasAddIn()
         {
             (SystemContext context, ushort ns) = OpenUsdAuthoringHarness.NewContext();
             var represented = new IOpenUsdRepresentedState(null);
 
-            OpenUsdRepresentationState rep = represented.AddOpenUsdRepresentation_Placeholder(
-                context,
-                new QualifiedName("OpenUsdRepresentation", ns));
+            represented.AddOpenUsdRepresentation(context);
+            OpenUsdRepresentationState rep = represented.OpenUsdRepresentation!;
 
+            Assert.That(rep.BrowseName, Is.EqualTo(new QualifiedName("OpenUsdRepresentation", ns)));
+            Assert.That(rep.Parent, Is.SameAs(represented));
             Assert.That(rep.ReferenceTypeId, Is.EqualTo(ReferenceTypeIds.HasAddIn));
         }
 

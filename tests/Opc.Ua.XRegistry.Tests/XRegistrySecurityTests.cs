@@ -145,7 +145,8 @@ namespace Opc.Ua.XRegistry.Tests
                 await CreateAddressSpaceAsync(options => options.ResourceStore = store).ConfigureAwait(false);
             using XRegistryRegistrationNodeManager manager = registry;
             CreateGroupMethodStateResult group = await manager.OnCreateGroupAsync(
-                manager.SystemContext, null!, NodeId.Null, "handle-tests", CancellationToken.None)
+                manager.SystemContext, null!, RegistrationTestOwner.RootId(manager), "handle-tests",
+                CancellationToken.None)
                 .ConfigureAwait(false);
             ServerSystemContext remote = SessionlessContext(server, "remote");
             using OperationContext remoteOperation = remote.OperationContext!;
@@ -242,7 +243,8 @@ namespace Opc.Ua.XRegistry.Tests
         private static async ValueTask<ResourceState> CreateHandleResourceAsync(XRegistryRegistrationNodeManager manager)
         {
             CreateGroupMethodStateResult group = await manager.OnCreateGroupAsync(
-                manager.SystemContext, null!, NodeId.Null, "handle-tests", CancellationToken.None)
+                manager.SystemContext, null!, RegistrationTestOwner.RootId(manager), "handle-tests",
+                CancellationToken.None)
                 .ConfigureAwait(false);
             CreateResourceMethodStateResult created = await manager.OnCreateResourceAsync(
                 manager.SystemContext, null!, group.GroupNodeId, "document", "1", false, CancellationToken.None)
@@ -421,7 +423,7 @@ namespace Opc.Ua.XRegistry.Tests
             using XRegistryRegistrationNodeManager nm = nodeManager;
 
             CreateGroupMethodStateResult result = await nm.OnCreateGroupAsync(
-                ContextWith(server, MessageSecurityMode.Sign), null!, NodeId.Null, "schemas",
+                ContextWith(server, MessageSecurityMode.Sign), null!, RegistrationTestOwner.RootId(nm), "schemas",
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode.Code,
@@ -436,7 +438,8 @@ namespace Opc.Ua.XRegistry.Tests
             using XRegistryRegistrationNodeManager nm = nodeManager;
 
             CreateGroupMethodStateResult result = await nm.OnCreateGroupAsync(
-                ContextWith(server, MessageSecurityMode.SignAndEncrypt), null!, NodeId.Null, "schemas",
+                ContextWith(server, MessageSecurityMode.SignAndEncrypt), null!, RegistrationTestOwner.RootId(nm),
+                "schemas",
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result.ServiceResult), Is.True);
@@ -450,7 +453,7 @@ namespace Opc.Ua.XRegistry.Tests
             using XRegistryRegistrationNodeManager nm = nodeManager;
 
             GetOrCreateGroupMethodStateResult result = await nm.OnGetOrCreateGroupAsync(
-                ContextWith(server, MessageSecurityMode.None), null!, NodeId.Null, "schemas",
+                ContextWith(server, MessageSecurityMode.None), null!, RegistrationTestOwner.RootId(nm), "schemas",
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode.Code,
@@ -464,7 +467,7 @@ namespace Opc.Ua.XRegistry.Tests
                 await CreateAddressSpaceAsync().ConfigureAwait(false);
             using XRegistryRegistrationNodeManager nm = nodeManager;
             CreateGroupMethodStateResult group = await nm.OnCreateGroupAsync(
-                nm.SystemContext, null!, NodeId.Null, "schemas", CancellationToken.None)
+                nm.SystemContext, null!, RegistrationTestOwner.RootId(nm), "schemas", CancellationToken.None)
                 .ConfigureAwait(false);
 
             CreateResourceMethodStateResult result = await nm.OnCreateResourceAsync(
@@ -482,7 +485,7 @@ namespace Opc.Ua.XRegistry.Tests
                 await CreateAddressSpaceAsync().ConfigureAwait(false);
             using XRegistryRegistrationNodeManager nm = nodeManager;
             CreateGroupMethodStateResult group = await nm.OnCreateGroupAsync(
-                nm.SystemContext, null!, NodeId.Null, "schemas", CancellationToken.None)
+                nm.SystemContext, null!, RegistrationTestOwner.RootId(nm), "schemas", CancellationToken.None)
                 .ConfigureAwait(false);
 
             GetOrCreateResourceMethodStateResult result = await nm.OnGetOrCreateResourceAsync(
@@ -563,7 +566,7 @@ namespace Opc.Ua.XRegistry.Tests
                 await CreateAddressSpaceAsync().ConfigureAwait(false);
             using XRegistryRegistrationNodeManager nm = nodeManager;
             CreateGroupMethodStateResult group = await nm.OnCreateGroupAsync(
-                nm.SystemContext, null!, NodeId.Null, "schemas", CancellationToken.None)
+                nm.SystemContext, null!, RegistrationTestOwner.RootId(nm), "schemas", CancellationToken.None)
                 .ConfigureAwait(false);
             CreateResourceMethodStateResult created = await nm.OnCreateResourceAsync(
                 nm.SystemContext, null!, group.GroupNodeId, "r1", "1", false, CancellationToken.None)
@@ -615,7 +618,7 @@ namespace Opc.Ua.XRegistry.Tests
                 await CreateAddressSpaceAsync().ConfigureAwait(false);
             using XRegistryRegistrationNodeManager nm = nodeManager;
             CreateGroupMethodStateResult group = await nm.OnCreateGroupAsync(
-                nm.SystemContext, null!, NodeId.Null, "schemas", CancellationToken.None)
+                nm.SystemContext, null!, RegistrationTestOwner.RootId(nm), "schemas", CancellationToken.None)
                 .ConfigureAwait(false);
             CreateResourceMethodStateResult created = await nm.OnCreateResourceAsync(
                 nm.SystemContext, null!, group.GroupNodeId, "r1", "1", false, CancellationToken.None)
@@ -645,7 +648,7 @@ namespace Opc.Ua.XRegistry.Tests
                 await CreateAddressSpaceAsync().ConfigureAwait(false);
             using XRegistryRegistrationNodeManager nm = nodeManager;
             CreateGroupMethodStateResult group = await nm.OnCreateGroupAsync(
-                nm.SystemContext, null!, NodeId.Null, "schemas", CancellationToken.None)
+                nm.SystemContext, null!, RegistrationTestOwner.RootId(nm), "schemas", CancellationToken.None)
                 .ConfigureAwait(false);
             var groupState = (GroupState)nm.Find(group.GroupNodeId)!;
             ServerSystemContext signedOnly = ContextWith(server, MessageSecurityMode.Sign);
@@ -679,7 +682,7 @@ namespace Opc.Ua.XRegistry.Tests
                     .ConfigureAwait(false);
             using XRegistryRegistrationNodeManager nm = nodeManager;
             CreateGroupMethodStateResult group = await nm.OnCreateGroupAsync(
-                nm.SystemContext, null!, NodeId.Null, "schemas", CancellationToken.None)
+                nm.SystemContext, null!, RegistrationTestOwner.RootId(nm), "schemas", CancellationToken.None)
                 .ConfigureAwait(false);
             CreateResourceMethodStateResult created = await nm.OnCreateResourceAsync(
                 nm.SystemContext, null!, group.GroupNodeId, "r1", "1", false, CancellationToken.None)
@@ -710,7 +713,7 @@ namespace Opc.Ua.XRegistry.Tests
                 await CreateAddressSpaceAsync().ConfigureAwait(false);
             using XRegistryRegistrationNodeManager nm = nodeManager;
             CreateGroupMethodStateResult group = await nm.OnCreateGroupAsync(
-                nm.SystemContext, null!, NodeId.Null, "schemas", CancellationToken.None)
+                nm.SystemContext, null!, RegistrationTestOwner.RootId(nm), "schemas", CancellationToken.None)
                 .ConfigureAwait(false);
             CreateResourceMethodStateResult created = await nm.OnCreateResourceAsync(
                 nm.SystemContext, null!, group.GroupNodeId, "r1", "1", false, CancellationToken.None)
@@ -748,7 +751,7 @@ namespace Opc.Ua.XRegistry.Tests
                     .ConfigureAwait(false);
             using XRegistryRegistrationNodeManager nm = nodeManager;
             CreateGroupMethodStateResult group = await nm.OnCreateGroupAsync(
-                nm.SystemContext, null!, NodeId.Null, "schemas", CancellationToken.None)
+                nm.SystemContext, null!, RegistrationTestOwner.RootId(nm), "schemas", CancellationToken.None)
                 .ConfigureAwait(false);
             CreateResourceMethodStateResult created = await nm.OnCreateResourceAsync(
                 nm.SystemContext, null!, group.GroupNodeId, "r1", "1", false, CancellationToken.None)
@@ -839,7 +842,7 @@ namespace Opc.Ua.XRegistry.Tests
             Mock<IServerInternal> server = XRegistryServerTestHarness.CreateServer(options.RegistryNamespaceUri);
             AsyncCustomNodeManager owner = seeded
                 ? new XRegistryFastPathNodeManager(server.Object.AsNodeProviderContext(), null!, options)
-                : new XRegistryRegistrationNodeManager(server.Object.AsNodeProviderContext(), null!, options);
+                : new RegistrationTestOwner(server.Object.AsNodeProviderContext(), null!, options);
             try
             {
                 await owner.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
@@ -867,7 +870,8 @@ namespace Opc.Ua.XRegistry.Tests
             ServerSystemContext context = ContextWith(server, MessageSecurityMode.SignAndEncrypt);
             using OperationContext operation = context.OperationContext!;
             GetOrCreateGroupMethodStateResult group = await registry.OnGetOrCreateGroupAsync(
-                context, null!, NodeId.Null, "schemas", CancellationToken.None).ConfigureAwait(false);
+                context, null!, RegistrationTestOwner.RootId(registry), "schemas", CancellationToken.None)
+                .ConfigureAwait(false);
             Assert.That(group.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
             CreateResourceMethodStateResult created = await registry.OnCreateResourceAsync(
                 context, null!, group.GroupNodeId, resourceId, "1", true, CancellationToken.None).ConfigureAwait(false);
@@ -924,7 +928,7 @@ namespace Opc.Ua.XRegistry.Tests
 
             Mock<IServerInternal> server =
                 XRegistryServerTestHarness.CreateServer(options.RegistryNamespaceUri);
-            var nm = new XRegistryRegistrationNodeManager(server.Object.AsNodeProviderContext(), null!, options);
+            var nm = new RegistrationTestOwner(server.Object.AsNodeProviderContext(), null!, options);
             await nm.CreateAddressSpaceAsync(
                 new Dictionary<NodeId, IList<IReference>>(),
                 CancellationToken.None).ConfigureAwait(false);

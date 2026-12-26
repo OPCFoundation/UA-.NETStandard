@@ -41,9 +41,9 @@ namespace Opc.Ua.WotCon.Bindings
         internal string? SourceComponentOf { get; private init; }
 
         /// <summary>
-        /// Gets whether published-mode target identities were captured from the original document.
+        /// Gets the mode used to capture target identities from the original document.
         /// </summary>
-        internal bool HasPublishedTargetCapture { get; private init; }
+        internal WotBindingProcessingMode? TargetCaptureMode { get; private init; }
 
         /// <summary>
         /// Gets the canonical form-level Call receiver captured for published processing.
@@ -56,24 +56,24 @@ namespace Opc.Ua.WotCon.Bindings
         internal string? PublishedCallObjectIdError { get; private init; }
 
         /// <summary>
-        /// Gets the canonical form-level target NodeId captured for published processing.
+        /// Gets the form-level target NodeId resolved through the original document.
         /// </summary>
-        internal string? PublishedNodeId { get; private init; }
+        internal string? CapturedFormNodeId { get; private init; }
 
         /// <summary>
-        /// Gets the canonical href target NodeId captured for published processing.
+        /// Gets the href target NodeId resolved through the original document.
         /// </summary>
-        internal string? PublishedHrefNodeId { get; private init; }
+        internal string? CapturedHrefNodeId { get; private init; }
 
         /// <summary>
-        /// Gets whether the published href target came from its path rather than an id query.
+        /// Gets whether the href target came from its path rather than an id query.
         /// </summary>
-        internal bool PublishedHrefNodeIdInPath { get; private init; }
+        internal bool CapturedHrefNodeIdInPath { get; private init; }
 
         /// <summary>
-        /// Gets the published target capture error, if any.
+        /// Gets the target capture diagnostic, if any.
         /// </summary>
-        internal string? PublishedTargetError { get; private init; }
+        internal WotBindingDiagnostic? TargetCaptureError { get; private init; }
 
         private WotBrowsePathTarget? BrowsePathTarget { get; init; }
 
@@ -117,31 +117,22 @@ namespace Opc.Ua.WotCon.Bindings
             {
                 componentOf = capturedComponentOf;
             }
-            string? publishedNodeId = null;
-            string? publishedHrefNodeId = null;
-            bool publishedHrefNodeIdInPath = false;
-            string? publishedTargetError = null;
-            string? publishedCallObjectId = null;
-            string? publishedCallObjectIdError = null;
-            if (allowNumericNamespacePrefixes)
-            {
-                _ = TryCapturePublishedTargets(
-                    document,
-                    JsonPointer,
-                    Href,
-                    Kind == WotAffordanceKind.Action,
-                    out publishedNodeId,
-                    out publishedHrefNodeId,
-                    out publishedHrefNodeIdInPath,
-                    out publishedTargetError,
-                    out publishedCallObjectId,
-                    out publishedCallObjectIdError);
-            }
+            CaptureTargets(
+                document,
+                allowNumericNamespacePrefixes,
+                out string? nodeId,
+                out string? hrefNodeId,
+                out bool hrefNodeIdInPath,
+                out WotBindingDiagnostic? targetError,
+                out string? publishedCallObjectId,
+                out string? publishedCallObjectIdError);
             return new WotAffordanceForm(
                 Kind, AffordanceName, Operations, Href, ContentType, Subprotocol, SecuritySchemes,
                 JsonPointer, FormElement, AffordanceElement, TargetMapping)
             {
                 PayloadSchema = PayloadSchema,
+                UsesDefaultOperations = UsesDefaultOperations,
+                AdvertisedEngineeringRange = AdvertisedEngineeringRange,
                 BrowsePathTarget = target,
                 BrowsePathError = error,
                 HasBrowsePathCapture = true,
@@ -149,25 +140,24 @@ namespace Opc.Ua.WotCon.Bindings
                 SourceCallEndpoint = hasReceiver ? endpoint : null,
                 SourceCallError = hasReceiver ? null : receiverError,
                 SourceComponentOf = componentOf,
-                HasPublishedTargetCapture = allowNumericNamespacePrefixes,
+                TargetCaptureMode = allowNumericNamespacePrefixes
+                    ? WotBindingProcessingMode.PublishedOneZero : WotBindingProcessingMode.Current,
                 PublishedCallObjectId = publishedCallObjectId,
                 PublishedCallObjectIdError = publishedCallObjectIdError,
-                PublishedNodeId = publishedNodeId,
-                PublishedHrefNodeId = publishedHrefNodeId,
-                PublishedHrefNodeIdInPath = publishedHrefNodeIdInPath,
-                PublishedTargetError = publishedTargetError
+                CapturedFormNodeId = nodeId,
+                CapturedHrefNodeId = hrefNodeId,
+                CapturedHrefNodeIdInPath = hrefNodeIdInPath,
+                TargetCaptureError = targetError
             };
         }
 
-        private static bool TryCapturePublishedTargets(
+        private void CaptureTargets(
             WotDocument document,
-            string jsonPointer,
-            string? href,
-            bool isAction,
+            bool legacy,
             out string? nodeId,
             out string? hrefNodeId,
             out bool hrefNodeIdInPath,
-            out string? error,
+            out WotBindingDiagnostic? error,
             out string? callObjectId,
             out string? callObjectIdError)
         {
@@ -177,75 +167,114 @@ namespace Opc.Ua.WotCon.Bindings
             error = null;
             callObjectId = null;
             callObjectIdError = null;
-            if (!document.TryEvaluatePointer(jsonPointer, out JsonElement sourceForm) ||
+            if (!document.TryEvaluatePointer(JsonPointer, out JsonElement sourceForm) ||
                 sourceForm.ValueKind != JsonValueKind.Object)
             {
-                error = "The original form context is unavailable for published NodeId resolution.";
-                return false;
+                error = InvalidTarget("The original form context is unavailable for NodeId resolution.", "uav:id");
+                return;
             }
-            if (isAction && sourceForm.TryGetProperty("uav:callObjectId", out JsonElement receiver))
+            if (legacy && Kind == WotAffordanceKind.Action &&
+                sourceForm.TryGetProperty("uav:callObjectId", out JsonElement receiver))
             {
                 if (receiver.ValueKind != JsonValueKind.String ||
                     receiver.GetString() is not { } value ||
-                    !TryCanonicalPublishedNodeId(
+                    !TryCanonicalTargetNodeId(
                         document, sourceForm, value, out callObjectId, out callObjectIdError))
                 {
                     callObjectIdError ??= "The form uav:callObjectId must be a resolvable published NodeId.";
                 }
             }
-            if (!TryResolveOpcUaAddress(document, href, out string? effectiveHref))
+            if (!TryResolveOpcUaAddress(document, Href, out string? href))
             {
-                return true;
+                return;
             }
-            href = effectiveHref;
             if (sourceForm.TryGetProperty("uav:id", out JsonElement identity))
             {
-                if (identity.ValueKind != JsonValueKind.String ||
-                    identity.GetString() is not { } value ||
-                    !TryCanonicalPublishedNodeId(document, sourceForm, value, out nodeId, out error))
+                string? value = identity.ValueKind == JsonValueKind.String ? identity.GetString() : null;
+                if (legacy && value is null)
                 {
-                    error ??= "The form uav:id must be a resolvable published NodeId.";
-                    return false;
+                    error = InvalidTarget("The form uav:id must be a resolvable published NodeId.", "uav:id");
+                    return;
+                }
+                if (value is not null &&
+                    !TryResolveTargetIdentity(document, sourceForm, value, legacy, out nodeId, out string? reason))
+                {
+                    error = InvalidTarget(reason!, "uav:id");
+                    return;
                 }
             }
-            if (string.IsNullOrEmpty(href))
+            if (href is null)
             {
-                return true;
+                return;
             }
             try
             {
-                string? target = WotPortableIdentity.ReadUriTargetNodeId(href, out _);
-                if (target is not null)
+                string? target = ReadOpcUaTargetQuery(href, out _);
+                if (target is null && TryReadHrefPathNodeId(href, out string pathTarget))
                 {
-                    if (!TryCanonicalPublishedNodeId(document, sourceForm, target, out hrefNodeId, out error))
-                    {
-                        error ??= "The href id query must be a resolvable published NodeId.";
-                        return false;
-                    }
-                }
-                else if (TryReadHrefPathNodeId(href, out string pathTarget))
-                {
-                    if (!TryCanonicalPublishedNodeId(
-                        document, sourceForm, pathTarget, out hrefNodeId, out error))
-                    {
-                        error ??= "The href path target must be a resolvable published NodeId.";
-                        return false;
-                    }
+                    target = pathTarget;
                     hrefNodeIdInPath = true;
+                }
+                if (target is not null &&
+                    !TryResolveTargetIdentity(document, sourceForm, target, legacy, out hrefNodeId, out string? reason))
+                {
+                    error = InvalidTarget(reason!, "href");
+                    return;
                 }
             }
             catch (FormatException exception)
             {
-                error = exception.Message;
-                return false;
+                error = InvalidTarget(exception.Message, "href");
+                return;
             }
-            if (nodeId is not null && hrefNodeId is not null &&
+            if (legacy && nodeId is not null && hrefNodeId is not null &&
                 !string.Equals(nodeId, hrefNodeId, StringComparison.Ordinal))
             {
-                error = "The form uav:id and href target identify different NodeIds.";
-                return false;
+                error = InvalidTarget("The form uav:id and href target identify different NodeIds.", "uav:id");
             }
-            return true;
+        }
+
+        /// <summary>
+        /// Reads the single target selector allowed in an OPC UA form URI.
+        /// </summary>
+        internal static string? ReadOpcUaTargetQuery(string href, out string endpoint)
+        {
+            if (href.Contains('#', StringComparison.Ordinal))
+            {
+                throw new FormatException("An OPC UA form URI cannot contain a fragment.");
+            }
+            int query = href.IndexOf('?', StringComparison.Ordinal);
+            endpoint = query < 0 ? href : href[..query];
+            if (query < 0)
+            {
+                return null;
+            }
+            string component = href[(query + 1)..];
+            int separator = component.IndexOf('=', StringComparison.Ordinal);
+            if (separator < 0 || component.Contains('&', StringComparison.Ordinal) ||
+                !string.Equals(Uri.UnescapeDataString(component[..separator]), "id", StringComparison.Ordinal))
+            {
+                throw new FormatException("An OPC UA form URI can contain only one id query parameter.");
+            }
+            return Uri.UnescapeDataString(component[(separator + 1)..]);
+        }
+
+        private WotBindingDiagnostic InvalidTarget(string message, string field)
+        {
+            return WotBindingDiagnostic.Error(
+                WotBindingDiagnosticCode.InvalidFieldValue, message, Pointer(field), field);
+        }
+
+        private static bool TryResolveTargetIdentity(
+            WotDocument document, JsonElement scope, string value, bool legacy, out string? identity, out string? error)
+        {
+            if (!legacy && !WotPortableIdentity.IsSessionLocalNodeId(value))
+            {
+                identity = value.Length == 0 ? null : value;
+                error = null;
+                return true;
+            }
+            return TryCanonicalTargetNodeId(document, scope, value, out identity, out error, requireAbsolute: !legacy);
         }
 
         private static bool TryResolveOpcUaAddress(WotDocument document, string? href, out string? effectiveHref)
@@ -261,14 +290,18 @@ namespace Opc.Ua.WotCon.Bindings
                 return Uri.TryCreate(baseAddress, UriKind.Absolute, out Uri? baseUri) &&
                     IsOpcUaScheme(baseUri.Scheme);
             }
-            if (Uri.TryCreate(href, UriKind.Absolute, out Uri? absolute))
+            // Treat a leading slash as a URI reference, not an implicit file URI on Unix.
+            if (!Uri.TryCreate(href, UriKind.RelativeOrAbsolute, out Uri? reference))
             {
-                effectiveHref = absolute.AbsoluteUri;
-                return IsOpcUaScheme(absolute.Scheme);
+                return false;
+            }
+            if (reference.IsAbsoluteUri)
+            {
+                effectiveHref = reference.AbsoluteUri;
+                return IsOpcUaScheme(reference.Scheme);
             }
             if (Uri.TryCreate(baseAddress, UriKind.Absolute, out Uri? source) &&
-                Uri.TryCreate(href, UriKind.Relative, out Uri? relative) &&
-                Uri.TryCreate(source, relative, out Uri? resolved) &&
+                Uri.TryCreate(source, reference, out Uri? resolved) &&
                 IsOpcUaScheme(resolved.Scheme))
             {
                 effectiveHref = resolved.AbsoluteUri;
@@ -314,12 +347,13 @@ namespace Opc.Ua.WotCon.Bindings
             return true;
         }
 
-        private static bool TryCanonicalPublishedNodeId(
+        private static bool TryCanonicalTargetNodeId(
             WotDocument document,
             JsonElement carryingNode,
             string value,
             out string? canonical,
-            out string? error)
+            out string? error,
+            bool requireAbsolute = false)
         {
             canonical = null;
             error = null;
@@ -332,7 +366,7 @@ namespace Opc.Ua.WotCon.Bindings
             }
             if (!value.StartsWith("ns=", StringComparison.Ordinal))
             {
-                error = "A published target NodeId must use portable syntax or a mapped ns=<index> form.";
+                error = "A target NodeId must use portable syntax or a mapped ns=<index> form.";
                 return false;
             }
             int separator = value.IndexOf(';', StringComparison.Ordinal);
@@ -358,7 +392,7 @@ namespace Opc.Ua.WotCon.Bindings
                 nodeId.NamespaceIndex != 0 ||
                 nodeId.IsNull)
             {
-                error = "A published numeric target NodeId is malformed or null.";
+                error = "A numeric target NodeId is malformed or null.";
                 return false;
             }
             if (namespaceIndex == 0)
@@ -369,7 +403,7 @@ namespace Opc.Ua.WotCon.Bindings
             if (!document.TryGetContextPrefix(
                 namespaceIndex.ToString(CultureInfo.InvariantCulture),
                 out string namespaceUri,
-                carryingNode))
+                carryingNode) || (requireAbsolute && !Uri.TryCreate(namespaceUri, UriKind.Absolute, out _)))
             {
                 error = $"The original document context does not map namespace index {namespaceIndex}.";
                 return false;

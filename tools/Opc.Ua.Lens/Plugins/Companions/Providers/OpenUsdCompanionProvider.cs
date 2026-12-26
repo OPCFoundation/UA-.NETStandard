@@ -277,7 +277,6 @@ namespace UaLens.Plugins.Companions.Providers
             {
                 EnableCommands = false,
                 RemoteSessionFactory = null,
-                RequireAssetDigests = true,
                 MaxAssetBytes = MaxAssetBytes,
                 MaxTotalAssetBytes = MaxTotalAssetBytes
             };

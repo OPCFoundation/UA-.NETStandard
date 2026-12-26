@@ -964,9 +964,17 @@ namespace Opc.Ua.WotCon.Server.Materialization
 
             // Adjacency (source depends on target): target must be ordered first.
             var adjacency = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            // Every admitted projection has a nonempty projects manifest. Only organizing another
+            // projection orders activation; ordinary semantic grouping can still be reciprocal.
+            var projections = new HashSet<string>(StringComparer.Ordinal);
             foreach (WotResource member in members)
             {
                 adjacency[member.Xid] = [];
+                if (edges.TryGetValue(member.Xid, out List<WotDependency>? outgoing) &&
+                    outgoing.Exists(edge => edge.RefType == "uav:projects"))
+                {
+                    projections.Add(member.Xid);
+                }
             }
             foreach (WotResource member in members)
             {
@@ -985,7 +993,9 @@ namespace Opc.Ua.WotCon.Server.Materialization
                             $"referenced by '{edge.SourceXid}'.");
                     }
                     else if (edge.TargetXid is not null && memberXids.Contains(edge.TargetXid) &&
-                        IsOrderingReference(edge.RefType) &&
+                        (IsOrderingReference(edge.RefType) ||
+                            (edge.RefType == "ua:Organizes" && projections.Contains(member.Xid) &&
+                                projections.Contains(edge.TargetXid))) &&
                         (edge.TargetXid != member.Xid || edge.RefType != "uav:dataTypeSubtypeOf"))
                     {
                         adjacency[member.Xid].Add(edge.TargetXid);

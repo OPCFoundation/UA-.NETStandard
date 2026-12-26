@@ -51,13 +51,13 @@ namespace Opc.Ua.Vision.Server
         public ArrayOf<string> ServerProfiles => [];
 
         /// <summary>
-        /// Gives a released control or asset runtime the lifetime of its owning manager.
+        /// Gives an owned Vision resource the lifetime of its node manager.
         /// </summary>
-        internal void AdoptMachineVisionResource(IAsyncDisposable resource)
+        internal void AdoptResource(IAsyncDisposable resource)
         {
             lock (m_resourceGate)
             {
-                m_machineVisionResources.Add(resource);
+                m_ownedResources.Add(resource);
                 if (resource is IConformanceContributor contributor)
                 {
                     m_machineVisionContributors.Add(contributor);
@@ -66,16 +66,16 @@ namespace Opc.Ua.Vision.Server
         }
 
         /// <summary>
-        /// Releases all released-model runtimes and removes their conformance contributions.
+        /// Releases owned Vision resources and removes their conformance contributions.
         /// </summary>
         /// <exception cref="AggregateException"></exception>
-        internal async ValueTask DisposeMachineVisionResourcesAsync()
+        internal async ValueTask DisposeOwnedResourcesAsync()
         {
             IAsyncDisposable[] resources;
             lock (m_resourceGate)
             {
-                resources = [.. m_machineVisionResources];
-                m_machineVisionResources.Clear();
+                resources = [.. m_ownedResources];
+                m_ownedResources.Clear();
                 m_machineVisionContributors.Clear();
             }
             List<Exception>? failures = null;
@@ -92,7 +92,7 @@ namespace Opc.Ua.Vision.Server
             }
             if (failures != null)
             {
-                throw new AggregateException("Machine Vision resource disposal failed.", failures);
+                throw new AggregateException("Vision resource disposal failed.", failures);
             }
         }
 
@@ -108,29 +108,6 @@ namespace Opc.Ua.Vision.Server
 
         public IReadOnlyDictionary<string, FrameRegistration> FramesByFrameId => m_framesByFrameId;
 
-        public bool AnySensorHasFacet(string facetName)
-        {
-            foreach (KeyValuePair<string, SensorRegistration> pair in m_sensorsByBrowseName)
-            {
-                if (pair.Value.Facets.Contains(facetName))
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        public bool AnyPipelineHasFacet(string facetName)
-        {
-            foreach (KeyValuePair<string, PipelineRegistration> pair in m_pipelinesByBrowseName)
-            {
-                if (pair.Value.Facets.Contains(facetName))
-                {
-                    return true;
-                }
-            }
-            return false;
-        }
 
         public void AddSensor(SensorRegistration registration)
         {
@@ -255,7 +232,7 @@ namespace Opc.Ua.Vision.Server
 
         private readonly Dictionary<string, SensorRegistration> m_sensorsByBrowseName = new(StringComparer.Ordinal);
         private readonly Lock m_resourceGate = new();
-        private readonly List<IAsyncDisposable> m_machineVisionResources = [];
+        private readonly List<IAsyncDisposable> m_ownedResources = [];
         private readonly List<IConformanceContributor> m_machineVisionContributors = [];
         private readonly Dictionary<NodeId, SensorRegistration> m_sensorsByNodeId = [];
         private readonly Dictionary<string, PipelineRegistration> m_pipelinesByBrowseName = new(StringComparer.Ordinal);
@@ -292,7 +269,6 @@ namespace Opc.Ua.Vision.Server
             VisionSensorState sensor,
             VisionSensorModalityEnum modality,
             VisionRealityKindEnum realityKind,
-            HashSet<string> facets,
             IVisionMediaProvider? mediaProvider)
         {
             BrowseName = browseName;
@@ -300,7 +276,6 @@ namespace Opc.Ua.Vision.Server
             Sensor = sensor;
             Modality = modality;
             RealityKind = realityKind;
-            Facets = facets;
             MediaProvider = mediaProvider;
         }
 
@@ -314,21 +289,11 @@ namespace Opc.Ua.Vision.Server
 
         public VisionRealityKindEnum RealityKind { get; set; }
 
-        public HashSet<string> Facets { get; }
-
         public IVisionMediaProvider? MediaProvider { get; set; }
 
         public List<StreamEndpointState> StreamEndpoints { get; } = [];
 
         public List<ClipEndpointState> ClipEndpoints { get; } = [];
-
-        public bool HasIntrinsicCalibration { get; set; }
-
-        public bool HasExtrinsicCalibration { get; set; }
-
-        public bool HasOptics { get; set; }
-
-        public bool HasIllumination { get; set; }
     }
 
     /// <summary>
@@ -340,12 +305,12 @@ namespace Opc.Ua.Vision.Server
             string browseName,
             NodeId nodeId,
             InferencePipelineState pipeline,
-            HashSet<string> facets)
+            IAddressSpaceEditor? addressSpace = null)
         {
             BrowseName = browseName;
             NodeId = nodeId;
             Pipeline = pipeline;
-            Facets = facets;
+            m_addressSpace = addressSpace;
         }
 
         public string BrowseName { get; }
@@ -354,11 +319,44 @@ namespace Opc.Ua.Vision.Server
 
         public InferencePipelineState Pipeline { get; }
 
-        public HashSet<string> Facets { get; }
-
         public IVisionInferenceProvider? InferenceProvider { get; set; }
 
+        /// <summary>
+        /// Indicates the configured location of the provider, not an advertised inference facet.
+        /// </summary>
+        public bool IsOnServer { get; init; } = true;
+
         public IVisionFeedbackSink? FeedbackSink { get; set; }
+
+        /// <summary>
+        /// The owned reconciliation publisher, when enabled for this pipeline.
+        /// </summary>
+        internal VisionReconciliationPublisher? Reconciliation { get; set; }
+
+        /// <summary>
+        /// Checks for a currently registered result retained under this pipeline's own Results folder.
+        /// </summary>
+        internal bool HasRetainedResult(ISystemContext context, string resultId)
+        {
+            if (m_addressSpace == null || Pipeline.Results is not { } results)
+            {
+                return false;
+            }
+            var children = new List<BaseInstanceState>();
+            results.GetChildren(context, children);
+            foreach (BaseInstanceState child in children)
+            {
+                if (child is VisionResultState result &&
+                    string.Equals(result.ResultId?.Value, resultId, StringComparison.Ordinal) &&
+                    ReferenceEquals(m_addressSpace.Find(result.NodeId), result))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private readonly IAddressSpaceEditor? m_addressSpace;
     }
 
     /// <summary>

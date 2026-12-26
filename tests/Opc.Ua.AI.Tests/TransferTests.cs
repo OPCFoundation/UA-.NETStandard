@@ -267,12 +267,19 @@ namespace Opc.Ua.AI.Tests
 
             // Abort while it is in flight. This removes the entry and disposes the
             // buffers the completing call is about to write into.
-            transfer.Abort!.OnCall!(
-                new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
-                new MethodCall(transfer.Abort, transfer.NodeId, ArrayOf<Variant>.Empty, []))
-                .AsTask().Wait(TimeSpan.FromSeconds(5));
-
-            backend.Release();
+            MethodState abort = transfer.Abort!;
+            try
+            {
+                ServiceResult discarded = await abort.OnCall!(
+                    new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
+                    new MethodCall(abort, transfer.NodeId, [], []))
+                    .AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                Assert.That(discarded.StatusCode, Is.EqualTo(StatusCodes.Good));
+            }
+            finally
+            {
+                backend.Release();
+            }
 
             ExecuteMethodStateResult result = await executing.ConfigureAwait(false);
 

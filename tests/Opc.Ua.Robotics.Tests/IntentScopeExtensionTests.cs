@@ -974,25 +974,56 @@ namespace Opc.Ua.Robotics.Tests
         }
 
         [Test]
-        public async Task ARetryPolicyReattemptsUpToTheConfiguredBound()
+        public void RetryPolicyIsRefusedForAnIntentWithoutRetryCapability()
         {
-            IntentControllerHostOptions options = Options();
+            using IntentControllerHost host = NewHost();
+            MissionStepDataType step = Step("s1", 1);
+            step.ErrorPolicy = ErrorPolicyEnum.Retry;
+            MissionAdmission admission = host.SubmitMission(m_context, null, new MissionDataType
+            {
+                MissionId = "m1",
+                Steps = [step]
+            });
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(admission.Accepted, Is.False);
+                Assert.That(admission.Failure, Is.EqualTo(IntentFailureEnum.CapabilityNotSupported));
+                Assert.That(admission.Operation.IsNull, Is.True);
+            });
+        }
+
+        [TestCase(ExecutionStateEnum.Failed, false, 1)]
+        [TestCase(ExecutionStateEnum.Retriable, false, 3)]
+        [TestCase(ExecutionStateEnum.Retriable, true, 3)]
+        public async Task RetryPolicyOnlyRepeatsRetriableAttemptsWithinTheOriginalLimit(
+            ExecutionStateEnum attemptState,
+            bool lowerLimitAfterStart,
+            int expectedAttempts)
+        {
+            IntentControllerHostOptions options = Options(retrySupported: true);
             options.MaxStepRetries = 2;
             using IntentControllerHost host = NewHost(options);
-            m_executor.AlwaysFail = true;
+            m_executor.Outcome = attemptState == ExecutionStateEnum.Retriable
+                ? IntentOutcome.Retriable(IntentFailureEnum.Other)
+                : IntentOutcome.Fail(IntentFailureEnum.Other);
+            if (lowerLimitAfterStart)
+            {
+                m_executor.OnExecute = _ => options.MaxStepRetries = 0;
+            }
 
             MissionStepDataType step = Step("s1", 1);
             step.ErrorPolicy = ErrorPolicyEnum.Retry;
 
-            host.SubmitMission(m_context, null, new MissionDataType
+            MissionAdmission admission = host.SubmitMission(m_context, null, new MissionDataType
             {
                 MissionId = "m1",
                 Steps = new[] { step }
             });
 
+            Assert.That(admission.Accepted, Is.True, admission.Message);
             await WaitAsync(() => MissionReached(ExecutionStateEnum.Failed)).ConfigureAwait(false);
-            Assert.That(m_executor.Started, Has.Length.EqualTo(3),
-                "one attempt plus two retries");
+            Assert.That(m_executor.Started, Has.Length.EqualTo(expectedAttempts));
         }
 
         [Test]
@@ -1041,11 +1072,188 @@ namespace Opc.Ua.Robotics.Tests
             host.SubmitMission(m_context, null, new MissionDataType
             {
                 MissionId = "m1",
-                Steps = new[] { first, Step("s2", 2), Step("s3", 3) }
+                Steps = [first, Step("s2", 2), Step("s3", 3), Step("s4", 4)]
             });
 
-            await WaitAsync(() => m_executor.Started.Length >= 2).ConfigureAwait(false);
-            Assert.That(m_executor.Started.Take(2), Is.EqualTo(["s1", "s3"]));
+            await WaitAsync(() => MissionReached(ExecutionStateEnum.Succeeded)).ConfigureAwait(false);
+            Assert.That(m_executor.Started, Is.EqualTo(["s1", "s3", "s4"]));
+        }
+
+        [TestCase(ErrorPolicyEnum.Fallback)]
+        [TestCase(ErrorPolicyEnum.Compensate)]
+        public async Task SuccessfulSequentialMissionSkipsDedicatedRecovery(ErrorPolicyEnum policy)
+        {
+            using IntentControllerHost host = NewHost();
+            MissionStepDataType first = Step("s1", 1);
+            first.ErrorPolicy = policy;
+            first.FallbackStepId = "recovery";
+
+            MissionAdmission admission = host.SubmitMission(m_context, null, new MissionDataType
+            {
+                MissionId = "skip-unused-recovery",
+                Steps = [first, Step("recovery", 2), Step("s3", 3)]
+            });
+
+            Assert.That(admission.Accepted, Is.True, admission.Message);
+            await WaitAsync(() => MissionReached(ExecutionStateEnum.Succeeded)).ConfigureAwait(false);
+            Assert.That(m_executor.Started, Is.EqualTo(["s1", "s3"]));
+        }
+
+        [Test]
+        public void SequentialFallbackCannotLeadBackToItsOwner()
+        {
+            using IntentControllerHost host = NewHost();
+            MissionStepDataType owner = Step("owner", 3);
+            owner.ErrorPolicy = ErrorPolicyEnum.Fallback;
+            owner.FallbackStepId = "recovery";
+
+            MissionAdmission admission = host.SubmitMission(m_context, null, new MissionDataType
+            {
+                MissionId = "cyclic-fallback",
+                Steps = [Step("s1", 1), Step("recovery", 2), owner, Step("s4", 4)]
+            });
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(admission.Accepted, Is.False);
+                Assert.That(admission.Failure, Is.EqualTo(IntentFailureEnum.ParameterInvalid));
+                Assert.That(admission.Operation.IsNull, Is.True);
+            });
+        }
+
+        [Test]
+        public async Task HorizonReleaseUsesThePendingRecoveryStepIdentity()
+        {
+            IntentControllerHostOptions options = Options();
+            options.MissionHorizonSupported = true;
+            using IntentControllerHost host = NewHost(options);
+            m_executor.FailFirst = true;
+            MissionStepDataType first = Step("s1", 1);
+            first.ErrorPolicy = ErrorPolicyEnum.Fallback;
+            first.FallbackStepId = "recovery";
+            MissionStepDataType pending = Step("recovery", 3);
+            pending.Released = false;
+            MissionAdmission admission = host.SubmitMission(m_context, null, new MissionDataType
+            {
+                MissionId = "move-recovery",
+                Steps = [first, pending]
+            });
+
+            Assert.That(admission.Accepted, Is.True, admission.Message);
+            await WaitAsync(() => MissionReached(ExecutionStateEnum.WaitingForRelease)).ConfigureAwait(false);
+            MissionStepDataType replacement = Step("s2", 2);
+            replacement.ErrorPolicy = ErrorPolicyEnum.Compensate;
+            replacement.FallbackStepId = "unused-recovery";
+            MissionUpdateOutcome update = host.UpdateMission(m_context, null, admission.MissionId, 1,
+                [first, replacement, Step("recovery", 3), Step("unused-recovery", 4), Step("s5", 5)]);
+
+            Assert.That(update.Result, Is.EqualTo(MissionUpdateResultEnum.Accepted), update.Message);
+            await WaitAsync(() => MissionReached(ExecutionStateEnum.Succeeded)).ConfigureAwait(false);
+            Assert.That(m_executor.Started, Is.EqualTo(["s1", "recovery", "s5"]));
+        }
+
+        [Test]
+        public async Task HorizonCannotTurnAReleasedOrdinaryStepIntoRecovery()
+        {
+            IntentControllerHostOptions options = Options();
+            options.MissionHorizonSupported = true;
+            using IntentControllerHost host = NewHost(options);
+            MissionStepDataType first = Step("s1", 1);
+            MissionStepDataType pending = Step("s2", 2);
+            pending.Released = false;
+            MissionAdmission admission = host.SubmitMission(m_context, null, new MissionDataType
+            {
+                MissionId = "protected-recovery-role",
+                Steps = [first, pending]
+            });
+
+            Assert.That(admission.Accepted, Is.True, admission.Message);
+            await WaitAsync(() => MissionReached(ExecutionStateEnum.WaitingForRelease)).ConfigureAwait(false);
+            MissionStepDataType replacement = Step("s2", 2);
+            replacement.ErrorPolicy = ErrorPolicyEnum.Compensate;
+            replacement.FallbackStepId = "s1";
+            MissionUpdateOutcome update = host.UpdateMission(m_context, null, admission.MissionId, 1,
+                [first, replacement]);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(update.Result, Is.EqualTo(MissionUpdateResultEnum.BaseConflict));
+                Assert.That(m_executor.Started, Is.EqualTo(["s1"]));
+                Assert.That(MissionReached(ExecutionStateEnum.WaitingForRelease), Is.True);
+            });
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task HorizonGraphRevisionPreservesTheBaseAndPendingBranch(bool tryConflictsFirst)
+        {
+            IntentControllerHostOptions options = Options();
+            options.MissionHorizonSupported = true;
+            using IntentControllerHost host = NewHost(options);
+            MissionStepDataType entry = Step("entry", 1);
+            MissionStepDataType baseEnd = Step("base-end", 2);
+            MissionStepDataType route = Step("route", 3);
+            MissionStepDataType oldEnd = Step("old", 4);
+            MissionStepDataType unused = Step("unused", 5);
+            route.Released = false;
+            oldEnd.Released = false;
+            unused.Released = false;
+            MissionTransitionDataType begin = Transition("entry", "base-end");
+            MissionTransitionDataType wait = Transition("base-end", "route");
+            MissionTransitionDataType oldEdge = Transition("route", "old");
+            ArrayOf<MissionTransitionDataType> originalTransitions = [begin, wait, oldEdge];
+            MissionAdmission admission = host.SubmitMission(m_context, null, new MissionDataType
+            {
+                MissionId = "revise-graph",
+                Steps = [entry, baseEnd, route, oldEnd, unused],
+                Transitions = originalTransitions
+            });
+
+            Assert.That(admission.Accepted, Is.True, admission.Message);
+            await WaitAsync(() => MissionReached(ExecutionStateEnum.WaitingForRelease)).ConfigureAwait(false);
+            if (tryConflictsFirst)
+            {
+                ArrayOf<MissionStepDataType> unchanged = [entry, baseEnd, route, oldEnd, unused];
+                MissionUpdateOutcome reordered = host.UpdateMission(m_context, null, admission.MissionId, 1,
+                    unchanged, [wait, begin, oldEdge]);
+                MissionUpdateOutcome added = host.UpdateMission(m_context, null, admission.MissionId, 1,
+                    unchanged, [begin, wait, oldEdge, Transition("unused", "base-end")]);
+                MissionUpdateOutcome missingTarget = host.UpdateMission(m_context, null, admission.MissionId, 1,
+                    [entry, baseEnd, oldEnd, unused], [begin, wait, oldEdge]);
+                MissionTransitionDataType invalidEdge = Transition("route", "old");
+                var invalidCondition = new ContentFilter();
+                invalidCondition.Push(FilterOperator.Cast,
+                    Variant.From(1), Variant.From(global::Opc.Ua.DataTypeIds.String));
+                invalidEdge.Condition = invalidCondition;
+                MissionUpdateOutcome invalid = host.UpdateMission(m_context, null, admission.MissionId, 1,
+                    unchanged, [begin, wait, invalidEdge]);
+                MissionObjectState waiting = m_executor.Added.OfType<MissionObjectState>().Single();
+                Assert.Multiple(() =>
+                {
+                    Assert.That(reordered.Result, Is.EqualTo(MissionUpdateResultEnum.BaseConflict));
+                    Assert.That(added.Result, Is.EqualTo(MissionUpdateResultEnum.BaseConflict));
+                    Assert.That(missingTarget.Result, Is.EqualTo(MissionUpdateResultEnum.Rejected));
+                    Assert.That(invalid.Result, Is.EqualTo(MissionUpdateResultEnum.Rejected));
+                    Assert.That(invalid.Message, Does.Contain("invalid condition"));
+                    Assert.That(waiting.MissionUpdateId!.Value, Is.Zero);
+                    Assert.That(waiting.Mission!.Value!.Transitions, Is.EqualTo(originalTransitions));
+                });
+            }
+
+            MissionTransitionDataType newEdge = Transition("route", "new");
+            if (tryConflictsFirst)
+            {
+                var alwaysTrue = new ContentFilter();
+                alwaysTrue.Push(FilterOperator.IsNull, Variant.Null);
+                newEdge.Condition = alwaysTrue;
+            }
+            MissionUpdateOutcome update = host.UpdateMission(m_context, null, admission.MissionId, 1,
+                [entry, baseEnd, Step("unused", 3), Step("route", 4), Step("new", 5)],
+                [Transition("entry", "base-end"), Transition("base-end", "route"), newEdge]);
+
+            Assert.That(update.Result, Is.EqualTo(MissionUpdateResultEnum.Accepted), update.Message);
+            await WaitAsync(() => MissionReached(ExecutionStateEnum.Succeeded)).ConfigureAwait(false);
+            Assert.That(m_executor.Started, Is.EqualTo(["entry", "base-end", "route", "new"]));
         }
 
         [Test]
@@ -1068,23 +1276,35 @@ namespace Opc.Ua.Robotics.Tests
             Assert.That(m_executor.Started, Is.EqualTo(["s1", "s3"]));
         }
 
-        [Test]
-        public async Task TransitionsAreIgnoredWhenBranchingIsNotSupported()
+        [TestCase("s3", DivergenceKindEnum.Alternative)]
+        [TestCase("missing", DivergenceKindEnum.Alternative)]
+        [TestCase("s3", DivergenceKindEnum.Parallel)]
+        public async Task TransitionsAreIgnoredWhenBranchingIsNotSupported(
+            string target,
+            DivergenceKindEnum divergence)
         {
             IntentControllerHostOptions options = Options();
             options.MissionBranchingSupported = false;
             using IntentControllerHost host = NewHost(options);
 
-            host.SubmitMission(m_context, null, new MissionDataType
+            MissionTransitionDataType transition = Transition("s1", target);
+            transition.DivergenceKind = divergence;
+            MissionAdmission admission = host.SubmitMission(m_context, null, new MissionDataType
             {
                 MissionId = "m1",
                 Steps = new[] { Step("s1", 1), Step("s2", 2), Step("s3", 3) },
-                Transitions = new[] { Transition("s1", "s3") }
+                Transitions = [transition]
             });
 
-            await WaitAsync(() => m_executor.Started.Length >= 3).ConfigureAwait(false);
-            Assert.That(m_executor.Started, Is.EqualTo(["s1", "s2", "s3"]),
-                "a host that declares no branching runs the steps in order");
+            Assert.That(admission.Accepted, Is.True, admission.Message);
+            await WaitAsync(() => MissionReached(ExecutionStateEnum.Succeeded)).ConfigureAwait(false);
+            MissionDataType mission = m_executor.Added.OfType<MissionObjectState>().Single().Mission?.Value ??
+                throw new AssertionException("An admitted mission must publish its definition.");
+            Assert.Multiple(() =>
+            {
+                Assert.That(m_executor.Started, Is.EqualTo(["s1", "s2", "s3"]));
+                Assert.That(mission.Transitions.IsEmpty, Is.True);
+            });
         }
 
         [Test]
@@ -1101,7 +1321,7 @@ namespace Opc.Ua.Robotics.Tests
             Assert.That(m_executor.Started, Is.EqualTo(["s1", "s2"]));
         }
 
-        private static IntentControllerHostOptions Options()
+        private static IntentControllerHostOptions Options(bool retrySupported = false)
         {
             var options = new IntentControllerHostOptions
             {
@@ -1110,7 +1330,7 @@ namespace Opc.Ua.Robotics.Tests
                 MaxQueueDepth = 8,
                 ForceControlSupported = true
             };
-            options.Accept(RiDataTypeIds.LinearMoveIntentDataType);
+            options.Accept(RiDataTypeIds.LinearMoveIntentDataType, retrySupported: retrySupported);
             options.Accept(RiDataTypeIds.TrajectoryIntentDataType);
             options.Accept(RiDataTypeIds.CartesianPathIntentDataType);
             options.Accept(RiDataTypeIds.ForceIntentDataType);
@@ -1393,7 +1613,6 @@ namespace Opc.Ua.Robotics.Tests
             public ConcurrentQueue<NodeState> Added { get; } = new();
             public string[] Started => [.. StartedQueue];
             public bool FailFirst { get; set; }
-            public bool AlwaysFail { get; set; }
             public IntentOutcome Outcome { get; set; } = IntentOutcome.Success;
             public IntentDataType? LastIntent { get; private set; }
             public Action<IntentExecution>? OnExecute { get; set; }
@@ -1405,7 +1624,7 @@ namespace Opc.Ua.Robotics.Tests
                 StartedQueue.Enqueue(execution.Intent.IntentId ?? execution.IntentId);
                 LastIntent = execution.Intent;
                 OnExecute?.Invoke(execution);
-                if (AlwaysFail || (FailFirst && call == 1))
+                if (FailFirst && call == 1)
                 {
                     return new ValueTask<IntentOutcome>(
                         IntentOutcome.Fail(IntentFailureEnum.Other, "scripted failure"));

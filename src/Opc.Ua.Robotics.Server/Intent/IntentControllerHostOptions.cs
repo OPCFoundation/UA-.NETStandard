@@ -189,17 +189,6 @@ namespace Opc.Ua.RobotIntent.Server
         public IList<DeclaredChannel> Channels { get; } = [];
 
         /// <summary>
-        /// Evaluates a transition condition.
-        /// </summary>
-        /// <remarks>
-        /// When none is supplied, an EMPTY ContentFilter is true and a non-empty one is
-        /// false. That is deterministic and states its own limitation: an
-        /// unconditional edge works, and an edge nobody can evaluate is simply not
-        /// taken rather than being taken by accident.
-        /// </remarks>
-        public Func<ContentFilter, bool>? ConditionEvaluator { get; set; }
-
-        /// <summary>
         /// One entry per intent type this host accepts.
         /// </summary>
         /// <remarks>
@@ -209,22 +198,6 @@ namespace Opc.Ua.RobotIntent.Server
         /// which is how a capability list silently stops matching anything.
         /// </remarks>
         public IList<DeclaredCapability> Capabilities { get; } = [];
-
-        /// <summary>
-        /// The evaluator actually used, defaulted as described above.
-        /// </summary>
-        public bool EvaluateCondition(ContentFilter? condition)
-        {
-            // A filter with no elements is unconditional. Testing only for a NULL
-            // filter is not enough: an encoded ContentFilter arrives with an empty
-            // element array, and treating that as unevaluatable makes every
-            // unconditional transition silently untaken.
-            if (condition == null || condition.Elements.IsNull || condition.Elements.IsEmpty)
-            {
-                return true;
-            }
-            return ConditionEvaluator?.Invoke(condition) ?? false;
-        }
 
         /// <summary>
         /// Declares support for an intent type.
@@ -245,6 +218,78 @@ namespace Opc.Ua.RobotIntent.Server
                 RetrySupported = retrySupported
             });
             return this;
+        }
+
+        /// <summary>
+        /// Verifies that configuration requests are a subset of the selected controller's execution capabilities.
+        /// </summary>
+        internal void ValidateProviderCapabilities(string controllerName, RobotIntentProviderCapabilities capabilities)
+        {
+            var byType = new Dictionary<ExpandedNodeId, DeclaredCapability>();
+            foreach (DeclaredCapability capability in capabilities.Intents)
+            {
+                if (capability == null || capability.IntentType.IsNull || byType.ContainsKey(capability.IntentType))
+                {
+                    throw ConfigurationError(controllerName, "the provider returned missing or duplicate intent types");
+                }
+                byType.Add(capability.IntentType, capability);
+            }
+
+            foreach (DeclaredCapability requested in Capabilities)
+            {
+                if (!byType.TryGetValue(requested.IntentType, out DeclaredCapability? supported))
+                {
+                    throw ConfigurationError(controllerName, $"the provider did not attest {requested.IntentType}");
+                }
+                if ((requested.CancelSupported && !supported.CancelSupported) ||
+                    (requested.PauseSupported && !supported.PauseSupported) ||
+                    (requested.RetrySupported && !supported.RetrySupported) ||
+                    !ContainsAll(supported.SupportedBufferModes, requested.SupportedBufferModes) ||
+                    !ContainsAll(supported.SupportedBlockingModes, requested.SupportedBlockingModes))
+                {
+                    throw ConfigurationError(
+                        controllerName,
+                        $"the provider did not attest all requested modes or features for {requested.IntentType}");
+                }
+            }
+
+            if (MissionHorizonSupported && !MissionsSupported ||
+                MissionBranchingSupported && !MissionsSupported)
+            {
+                throw ConfigurationError(controllerName, "mission horizon and branching require mission support");
+            }
+            if ((BlendingSupported && !capabilities.BlendingSupported) ||
+                (TrajectorySupported && !capabilities.TrajectorySupported) ||
+                (ForceControlSupported && !capabilities.ForceControlSupported))
+            {
+                throw ConfigurationError(controllerName, "the provider did not attest a requested execution feature");
+            }
+            if (RealTimeChannelsSupported || Channels.Count != 0 || ArbitratesWithRealTimeChannel)
+            {
+                throw ConfigurationError(controllerName, "real-time channels require a bound fencing provider");
+            }
+        }
+
+        private static bool ContainsAll<T>(ArrayOf<T> supported, ArrayOf<T> requested)
+        {
+            var values = new HashSet<T>(supported.ToList());
+            foreach (T value in requested)
+            {
+                if (!values.Contains(value))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        internal static ServiceResultException ConfigurationError(string controllerName, string reason)
+        {
+            return ServiceResultException.Create(
+                StatusCodes.BadConfigurationError,
+                "IntentController '{0}' cannot be published: {1}.",
+                controllerName,
+                reason);
         }
     }
 
@@ -969,46 +1014,73 @@ namespace Opc.Ua.RobotIntent.Server
         }
 
         /// <summary>
-        /// Checks the step graph against clause 7.4.
+        /// Checks the graph and recovery edges after the step sequence has been validated.
         /// </summary>
-        /// <remarks>
-        /// A transition naming a step that does not exist, or a step whose outgoing
-        /// transitions mix Alternative with Parallel, is refused rather than resolved
-        /// by guessing: a mission that branches somewhere the author did not intend is
-        /// worse than one that will not start.
-        /// </remarks>
         public static Check ValidateTransitions(
-            ArrayOf<MissionStepDataType> steps, ArrayOf<MissionTransitionDataType> transitions)
+            ArrayOf<MissionStepDataType> steps,
+            ArrayOf<MissionTransitionDataType> transitions,
+            NamespaceTable namespaceUris,
+            out Dictionary<int, int> recoveryOwners)
         {
-            var ids = new HashSet<string>(StringComparer.Ordinal);
+            var indices = new Dictionary<string, int>(steps.Count, StringComparer.Ordinal);
             for (int ii = 0; ii < steps.Count; ii++)
             {
-                ids.Add(steps[ii]?.StepId ?? string.Empty);
+                indices.Add(steps[ii].StepId ?? string.Empty, ii);
             }
 
+            recoveryOwners = [];
             for (int ii = 0; ii < steps.Count; ii++)
             {
                 MissionStepDataType step = steps[ii];
-                if (step == null)
+                if (step.ErrorPolicy is not (ErrorPolicyEnum.Fallback or ErrorPolicyEnum.Compensate))
                 {
                     continue;
                 }
-                bool needsFallback = step.ErrorPolicy is ErrorPolicyEnum.Fallback
-                    or ErrorPolicyEnum.Compensate;
-                if (needsFallback && !ids.Contains(step.FallbackStepId ?? string.Empty))
+                if (string.IsNullOrEmpty(step.FallbackStepId) ||
+                    !indices.TryGetValue(step.FallbackStepId, out int target))
                 {
                     return Check.Fail(
                         $"Step '{step.StepId}' declares {step.ErrorPolicy} but its " +
                         "FallbackStepId names no step of this mission.");
                 }
+                if (!transitions.IsEmpty && target == 0)
+                {
+                    return Check.Fail("The entry step cannot be a recovery target.");
+                }
+                if (transitions.IsEmpty && step.ErrorPolicy == ErrorPolicyEnum.Fallback && target < ii)
+                {
+                    return Check.Fail($"The continuation of recovery step '{step.FallbackStepId}' leads back " +
+                        $"to its owner '{step.StepId}'.");
+                }
+                if (steps[target].ErrorPolicy != ErrorPolicyEnum.Abort)
+                {
+                    return Check.Fail($"Recovery step '{step.FallbackStepId}' must declare Abort.");
+                }
+                if (!recoveryOwners.TryAdd(target, ii))
+                {
+                    return Check.Fail($"Recovery step '{step.FallbackStepId}' must have exactly one owner.");
+                }
             }
 
-            if (transitions.IsNull || transitions.IsEmpty)
+            if (transitions.IsEmpty)
             {
                 return Check.Pass;
             }
 
-            var divergence = new Dictionary<string, DivergenceKindEnum>(StringComparer.Ordinal);
+            var outgoing = new List<int>?[steps.Count];
+            var incoming = new int[steps.Count];
+            void AddEdge(int from, int to)
+            {
+                (outgoing[from] ??= []).Add(to);
+                incoming[to]++;
+            }
+
+            foreach (KeyValuePair<int, int> recovery in recoveryOwners)
+            {
+                AddEdge(recovery.Value, recovery.Key);
+            }
+
+            var divergence = new Dictionary<int, DivergenceKindEnum>();
             for (int ii = 0; ii < transitions.Count; ii++)
             {
                 MissionTransitionDataType edge = transitions[ii];
@@ -1016,31 +1088,36 @@ namespace Opc.Ua.RobotIntent.Server
                 {
                     return Check.Fail($"Transitions[{ii}] is null.");
                 }
-                if (!ids.Contains(edge.FromStepId ?? string.Empty))
+                if (!indices.TryGetValue(edge.FromStepId ?? string.Empty, out int from))
                 {
                     return Check.Fail(
                         $"Transitions[{ii}].FromStepId '{edge.FromStepId}' names no step " +
                         "of this mission.");
                 }
-                if (!ids.Contains(edge.ToStepId ?? string.Empty))
+                if (!indices.TryGetValue(edge.ToStepId ?? string.Empty, out int to))
                 {
                     return Check.Fail(
                         $"Transitions[{ii}].ToStepId '{edge.ToStepId}' names no step " +
                         "of this mission.");
                 }
-                string from = edge.FromStepId ?? string.Empty;
-                if (edge.DivergenceKind == DivergenceKindEnum.Parallel)
+                if (to == 0)
                 {
-                    return Check.Fail(
-                        "Parallel mission divergence requires concurrent branch execution, which this " +
-                        "serial host does not support.");
+                    return Check.Fail("The entry step cannot have an incoming transition.");
+                }
+                if (recoveryOwners.ContainsKey(to))
+                {
+                    return Check.Fail($"A normal transition cannot target recovery step '{edge.ToStepId}'.");
+                }
+                if (edge.DivergenceKind is not (DivergenceKindEnum.Alternative or DivergenceKindEnum.Parallel))
+                {
+                    return Check.Fail($"Transitions[{ii}] has an unsupported divergence kind.");
                 }
                 if (divergence.TryGetValue(from, out DivergenceKindEnum seen))
                 {
                     if (seen != edge.DivergenceKind)
                     {
                         return Check.Fail(
-                            $"Step '{from}' mixes {seen} and {edge.DivergenceKind} " +
+                            $"Step '{edge.FromStepId}' mixes {seen} and {edge.DivergenceKind} " +
                             "divergence on its outgoing transitions.");
                     }
                 }
@@ -1048,28 +1125,148 @@ namespace Opc.Ua.RobotIntent.Server
                 {
                     divergence[from] = edge.DivergenceKind;
                 }
+                Check condition = MissionConditionProfile.Validate(edge.Condition, namespaceUris);
+                if (!condition.Ok)
+                {
+                    return Check.Fail($"Transitions[{ii}] has an invalid condition: {condition.Message}");
+                }
+                AddEdge(from, to);
+            }
+
+            var ready = new Queue<int>();
+            for (int ii = 0; ii < incoming.Length; ii++)
+            {
+                if (incoming[ii] == 0)
+                {
+                    ready.Enqueue(ii);
+                }
+            }
+            int visited = 0;
+            while (ready.Count != 0)
+            {
+                int step = ready.Dequeue();
+                visited++;
+                if (outgoing[step] is not { } successors)
+                {
+                    continue;
+                }
+                foreach (int successor in successors)
+                {
+                    if (--incoming[successor] == 0)
+                    {
+                        ready.Enqueue(successor);
+                    }
+                }
+            }
+            return visited == steps.Count
+                ? Check.Pass
+                : Check.Fail("Normal and recovery transitions must not form a cycle.");
+        }
+
+        /// <summary>
+        /// Finds the next ordinary step in sequence order, excluding dedicated recovery targets.
+        /// </summary>
+        public static int NextNormalIndex(int index, int count, Dictionary<int, int> recoveryOwners)
+        {
+            while (index < count && recoveryOwners.ContainsKey(index))
+            {
+                index++;
+            }
+            return index;
+        }
+
+        /// <summary>
+        /// Selects the ordered subsequence whose source or target touches the committed base.
+        /// </summary>
+        public static ArrayOf<MissionTransitionDataType> ProtectedTransitions(
+            ArrayOf<MissionTransitionDataType> transitions,
+            HashSet<string> baseIds)
+        {
+            if (transitions.IsEmpty || baseIds.Count == 0)
+            {
+                return [];
+            }
+            var protectedTransitions = new List<MissionTransitionDataType>();
+            foreach (MissionTransitionDataType edge in transitions)
+            {
+                if (edge != null &&
+                    (baseIds.Contains(edge.FromStepId ?? string.Empty) ||
+                     baseIds.Contains(edge.ToStepId ?? string.Empty)))
+                {
+                    protectedTransitions.Add(edge);
+                }
+            }
+            return [.. protectedTransitions];
+        }
+
+        /// <summary>
+        /// Compares transition definitions in their decision order.
+        /// </summary>
+        public static bool TransitionsEqual(
+            ArrayOf<MissionTransitionDataType> left,
+            ArrayOf<MissionTransitionDataType> right)
+        {
+            if (left.Count != right.Count)
+            {
+                return false;
+            }
+            for (int ii = 0; ii < left.Count; ii++)
+            {
+                if (left[ii]?.IsEqual(right[ii]) != true)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Checks preserved references even when the controller no longer evaluates the stored graph.
+        /// </summary>
+        public static Check ValidateTransitionReferences(
+            ArrayOf<MissionStepDataType> steps,
+            ArrayOf<MissionTransitionDataType> transitions)
+        {
+            if (transitions.IsEmpty)
+            {
+                return Check.Pass;
+            }
+            var stepIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (MissionStepDataType step in steps)
+            {
+                stepIds.Add(step.StepId ?? string.Empty);
+            }
+            foreach (MissionTransitionDataType edge in transitions)
+            {
+                if (!stepIds.Contains(edge.FromStepId ?? string.Empty) ||
+                    !stepIds.Contains(edge.ToStepId ?? string.Empty))
+                {
+                    return Check.Fail(
+                        $"A preserved transition from '{edge.FromStepId}' to '{edge.ToStepId}' " +
+                        "would lose a referenced step.");
+                }
             }
             return Check.Pass;
         }
 
         /// <summary>
-        /// The first transition out of a step whose condition holds.
+        /// Selects the transitions whose conditions hold for the completed step.
         /// </summary>
         /// <remarks>
-        /// Evaluated in array order so that two clients reading one mission predict the
-        /// same branch. An empty ContentFilter is always true, which is what makes a
-        /// default branch expressible without a special case.
+        /// Alternative divergence stops at the first match; parallel divergence evaluates every
+        /// outgoing condition before committing the selection. Both preserve declaration order.
         /// </remarks>
-        public static MissionTransitionSelection SelectTransition(
+        public static MissionTransitionSelection SelectTransitions(
             ArrayOf<MissionTransitionDataType> transitions,
             string fromStepId,
-            Func<ContentFilter, bool> evaluate)
+            Func<ContentFilter?, (bool Matches, string? Error)> evaluate)
         {
             if (transitions.IsNull)
             {
                 return MissionTransitionSelection.Terminus;
             }
             bool hasOutgoingTransitions = false;
+            List<MissionTransitionDataType>? parallelSelections = null;
             for (int ii = 0; ii < transitions.Count; ii++)
             {
                 MissionTransitionDataType edge = transitions[ii];
@@ -1078,10 +1275,23 @@ namespace Opc.Ua.RobotIntent.Server
                     continue;
                 }
                 hasOutgoingTransitions = true;
-                if (evaluate(edge.Condition))
+                (bool matches, string? error) = evaluate(edge.Condition);
+                if (error != null)
                 {
-                    return MissionTransitionSelection.Selected(edge);
+                    return new MissionTransitionSelection([], true, error);
                 }
+                if (matches)
+                {
+                    if (edge.DivergenceKind != DivergenceKindEnum.Parallel)
+                    {
+                        return new MissionTransitionSelection([edge], true);
+                    }
+                    (parallelSelections ??= []).Add(edge);
+                }
+            }
+            if (parallelSelections is not null)
+            {
+                return new MissionTransitionSelection([.. parallelSelections], true);
             }
             return hasOutgoingTransitions
                 ? MissionTransitionSelection.NoConditionMatched
@@ -1163,18 +1373,23 @@ namespace Opc.Ua.RobotIntent.Server
         }
     }
 
+    /// <summary>
+    /// The ordered result of a mission graph decision.
+    /// </summary>
     internal sealed record MissionTransitionSelection(
-        MissionTransitionDataType? Transition,
-        bool HasOutgoingTransitions)
+        ArrayOf<MissionTransitionDataType> Transitions,
+        bool HasOutgoingTransitions,
+        string? EvaluationError = null)
     {
-        public static MissionTransitionSelection Terminus { get; } = new(null, false);
+        /// <summary>
+        /// The step has no outgoing transitions.
+        /// </summary>
+        public static MissionTransitionSelection Terminus { get; } = new([], false);
 
-        public static MissionTransitionSelection NoConditionMatched { get; } = new(null, true);
-
-        public static MissionTransitionSelection Selected(MissionTransitionDataType transition)
-        {
-            return new MissionTransitionSelection(transition, true);
-        }
+        /// <summary>
+        /// The step has outgoing transitions, but none of their conditions matched.
+        /// </summary>
+        public static MissionTransitionSelection NoConditionMatched { get; } = new([], true);
     }
 }
 

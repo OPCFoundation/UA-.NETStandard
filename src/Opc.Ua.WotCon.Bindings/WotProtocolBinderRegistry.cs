@@ -119,8 +119,10 @@ namespace Opc.Ua.WotCon.Bindings
             }
             if (request.Forms.IsEmpty)
             {
-                return request.ProjectedAffordances.IsEmpty && !request.IsDeclarationContext ? WotBindingPlan.Empty :
-                    new WotBindingPlan(request.ResourceXid, [], [], [], [])
+                return request.ProjectedAffordances.IsEmpty && !request.IsDeclarationContext &&
+                    request.RevisionDiagnostic is null ? WotBindingPlan.Empty :
+                    new WotBindingPlan(request.ResourceXid, [], [], [],
+                        request.RevisionDiagnostic is { } warning ? [warning] : [])
                         .WithProjectedAffordances(request.ProjectedAffordances)
                         .WithDeclarationContext(request.IsDeclarationContext);
             }
@@ -130,6 +132,10 @@ namespace Opc.Ua.WotCon.Bindings
             ImmutableArray<WotAffordanceForm>.Builder unsupported = ImmutableArray.CreateBuilder<WotAffordanceForm>();
             ImmutableArray<WotBindingDiagnostic>.Builder diagnostics =
                 ImmutableArray.CreateBuilder<WotBindingDiagnostic>();
+            if (request.RevisionDiagnostic is { } revisionDiagnostic)
+            {
+                diagnostics.Add(revisionDiagnostic);
+            }
             var participating = new Dictionary<string, WoTBindingCapabilityDataType>(StringComparer.Ordinal);
 
             foreach (WotAffordanceForm authored in request.Forms)

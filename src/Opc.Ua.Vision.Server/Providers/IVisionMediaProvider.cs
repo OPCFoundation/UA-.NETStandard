@@ -23,10 +23,14 @@ namespace Opc.Ua.Vision.Server
         /// profile.
         /// </summary>
         /// <returns>
-        /// A session descriptor with a URI, expiry time and a per-session
+        /// A session descriptor with a URI, future expiry time and a per-session
         /// token the caller uses in
         /// <see cref="ReleaseStreamAsync"/>.
         /// </returns>
+        /// <remarks>
+        /// The provider owns the out-of-band session and must expire it at the
+        /// returned time even if the caller never invokes <see cref="ReleaseStreamAsync"/>.
+        /// </remarks>
         ValueTask<VisionStreamLease> GetStreamAsync(
             VisionStreamRequest request,
             CancellationToken cancellationToken);
@@ -64,10 +68,9 @@ namespace Opc.Ua.Vision.Server
         /// inline bytes.
         /// </summary>
         /// <remarks>
-        /// The Server enforces §6.4 rules over the returned response:
-        /// inline delivery is refused when the clip endpoint has
-        /// <c>InlineDeliveryEnabled</c> set to <c>false</c>, or when the
-        /// encoded byte count exceeds <c>MaxInlineClipSize</c>.
+        /// The server omits oversized bytes from a successful GetClip response
+        /// without discarding its descriptor. <c>InlineDeliveryEnabled</c> controls
+        /// variable publication, not this Method's result.
         /// </remarks>
         ValueTask<VisionClipResult> GetClipAsync(
             VisionClipRequest request,
@@ -75,8 +78,37 @@ namespace Opc.Ua.Vision.Server
     }
 
     /// <summary>
+    /// Supplies qualified, credential-free baseline media for a composed Vision sensor.
+    /// </summary>
+    /// <remarks>
+    /// Implement this only after qualifying the bound endpoint and its UA media methods
+    /// together against the applicable VIS-Media requirements. The provider must not
+    /// return credential-bearing URIs. These checks report actual service availability
+    /// for the named sensor and endpoint and must not perform I/O or start media.
+    /// An ordinary media provider does not advertise any facet.
+    /// </remarks>
+    public interface IVisionBaselineMediaProvider : IVisionMediaProvider
+    {
+        /// <summary>
+        /// Reports whether the named stream endpoint serves qualified RTSP/1.0.
+        /// </summary>
+        bool IsRtsp10Available(string sensorId, string endpointId);
+
+        /// <summary>
+        /// Reports whether the named clip endpoint serves qualified JPEG clips.
+        /// </summary>
+        bool IsJpegAvailable(string sensorId, string endpointId);
+    }
+
+    /// <summary>
     /// Input to <see cref="IVisionMediaProvider.GetStreamAsync"/>.
     /// </summary>
+    /// <param name="Endpoint">The eligible stream endpoint selected by the server, never null.</param>
+    /// <param name="ProfileName">
+    /// The requested profile or the selected endpoint's configured default name.
+    /// Empty asks the provider to use its own default for that endpoint.
+    /// </param>
+    /// <param name="PreferredProtocol">The selected endpoint's protocol, including any server-selected fallback.</param>
     public readonly record struct VisionStreamRequest(
         NodeId Endpoint,
         string ProfileName,
@@ -85,6 +117,11 @@ namespace Opc.Ua.Vision.Server
     /// <summary>
     /// Result of <see cref="IVisionMediaProvider.GetStreamAsync"/>.
     /// </summary>
+    /// <param name="ServiceResult">The provider's result.</param>
+    /// <param name="Session">The granted session for the selected protocol.</param>
+    /// <param name="EndpointOut">
+    /// The request endpoint, or a null NodeId to use the endpoint already selected by the server.
+    /// </param>
     public sealed record VisionStreamLease(
         ServiceResult ServiceResult,
         VisionStreamSessionDataType Session,
@@ -104,6 +141,11 @@ namespace Opc.Ua.Vision.Server
     /// <summary>
     /// Input to <see cref="IVisionMediaProvider.GetClipAsync"/>.
     /// </summary>
+    /// <param name="Endpoint">The eligible clip endpoint selected by the server, never null.</param>
+    /// <param name="ResultId">The retained result identifier, or empty when selecting by time.</param>
+    /// <param name="Timestamp">The time selector, or UA zero time when selecting by result identifier.</param>
+    /// <param name="Format">The requested clip encoding.</param>
+    /// <param name="RequestInline">Whether the caller requests inline delivery.</param>
     public readonly record struct VisionClipRequest(
         NodeId Endpoint,
         string ResultId,
@@ -117,10 +159,16 @@ namespace Opc.Ua.Vision.Server
     /// <remarks>
     /// <see cref="InlineImage"/> should be the default (null) <see cref="ByteString"/>
     /// when the caller did not request inline bytes or when the provider
-    /// cannot supply them; the Server surfaces
-    /// <see cref="StatusCodes.BadEncodingLimitsExceeded"/> if the payload
-    /// exceeds the clip endpoint's declared limit.
+    /// cannot supply them. If the payload exceeds the endpoint's limit, the
+    /// server omits it from the Method response and reports overflow on the
+    /// enabled inline publication variable.
     /// </remarks>
+    /// <param name="ServiceResult">The provider's result.</param>
+    /// <param name="Image">The image reference.</param>
+    /// <param name="EndpointOut">
+    /// The request endpoint, or a null NodeId to use the endpoint already selected by the server.
+    /// </param>
+    /// <param name="InlineImage">The encoded clip when requested and available.</param>
     public sealed record VisionClipResult(
         ServiceResult ServiceResult,
         VisionImageReferenceDataType Image,

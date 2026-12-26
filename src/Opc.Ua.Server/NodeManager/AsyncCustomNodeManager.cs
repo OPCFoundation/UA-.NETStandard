@@ -1946,7 +1946,9 @@ namespace Opc.Ua.Server
             {
                 return false;
             }
-            NodeState? displaced = PredefinedNodes.AddOrReplace(nodeId, node);
+            NodeState? displaced = Server.TryGetManagedNodeHost() is { } managedNodes
+                ? managedNodes.ReplaceManagedNode(this, PredefinedNodes, nodeId, node)
+                : PredefinedNodes.AddOrReplace(nodeId, node);
             // event verdicts keep no instance of the event type, so they see the new node only
             // through the address space version. Items bound to this or an earlier replaced
             // instance check their role permissions by NodeId, so a replacement by another
@@ -2265,6 +2267,8 @@ namespace Opc.Ua.Server
             {
                 CaptureDeletionSubtree(node, deletedNodes);
             }
+            using IDisposable? mutation = reservationOwner?.BeginManagedNodeMutation(
+                this, deletedNodes.Select(candidate => candidate.NodeId).ToArrayOf());
             List<NodeState> removedNotifiers = GetSubtreeNotifiers(contextToUse, node);
             IReadOnlyList<MonitoredItemSourceRelease> detachedItems =
                 await ReleaseSourcesForNodeDeletionAsync(
@@ -3903,7 +3907,14 @@ namespace Opc.Ua.Server
                 {
                     if (!candidate.NodeId.IsNull)
                     {
-                        PredefinedNodes.TryRemove(candidate.NodeId, candidate);
+                        if (Server.TryGetNodeManager() is MasterNodeManager reservationOwner)
+                        {
+                            reservationOwner.TryRemoveManagedNode(this, PredefinedNodes, candidate);
+                        }
+                        else
+                        {
+                            PredefinedNodes.TryRemove(candidate.NodeId, candidate);
+                        }
                     }
 
                     NodeId previousNodeId = context.AssignInstanceNodeId(candidate);
@@ -4178,12 +4189,19 @@ namespace Opc.Ua.Server
             List<LocalReference> referencesToRemove,
             CancellationToken cancellationToken = default)
         {
+            NodeId[] subtreeNodeIds = [node.NodeId, .. GetDescendantNodeIds(context, node)];
+            using IDisposable? mutation =
+                Server.TryGetManagedNodeHost()?.BeginManagedNodeMutation(
+                    this, subtreeNodeIds.ToArrayOf());
             TypeTable typeTree = Server.TypeTree;
             long registrationVersion = node is BaseTypeState ? typeTree.GetRegistrationVersion(node.NodeId) : 0;
             ChangePreparer.StagingServer? stagingServer = ChangePreparer.GetServer(this);
             bool wasServing = stagingServer is null ||
                 (!stagingServer.IsStaging && !stagingServer.IsDetached);
-            if (!PredefinedNodes.TryRemove(node.NodeId, node))
+            bool removed = Server.TryGetNodeManager() is MasterNodeManager reservationOwner
+                ? reservationOwner.TryRemoveManagedNode(this, PredefinedNodes, node)
+                : PredefinedNodes.TryRemove(node.NodeId, node);
+            if (!removed)
             {
                 return;
             }
@@ -4263,6 +4281,23 @@ namespace Opc.Ua.Server
                 if (retainedParent != null && PredefinedNodes.ContainsKey(retainedParent.NodeId))
                 {
                     m_localAddressSpace?.NotifyAdded(retainedParent);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Captures every descendant identifier before a local subtree mutation begins.
+        /// </summary>
+        private static IEnumerable<NodeId> GetDescendantNodeIds(ISystemContext context, NodeState node)
+        {
+            var children = new List<BaseInstanceState>();
+            node.GetChildren(context, children);
+            foreach (BaseInstanceState child in children)
+            {
+                yield return child.NodeId;
+                foreach (NodeId descendant in GetDescendantNodeIds(context, child))
+                {
+                    yield return descendant;
                 }
             }
         }
@@ -4648,6 +4683,9 @@ namespace Opc.Ua.Server
         {
             NodeState[] notifiers = [.. RootNotifiers.Values];
             NodeState[] nodes = [.. PredefinedNodes.Values];
+            using IDisposable? mutation =
+                Server.TryGetManagedNodeHost()?.BeginManagedNodeMutation(
+                    this, nodes.Select(node => node.NodeId).ToArrayOf());
             ISystemContext context = SystemContext;
             foreach (NodeState node in nodes)
             {
@@ -4670,7 +4708,10 @@ namespace Opc.Ua.Server
                 ChangePreparer.StagingServer? stagingServer = ChangePreparer.GetServer(this);
                 bool wasServing = stagingServer is null ||
                     (!stagingServer.IsStaging && !stagingServer.IsDetached);
-                if (!PredefinedNodes.TryRemove(node.NodeId, node))
+                bool removed = Server.TryGetNodeManager() is MasterNodeManager reservationOwner
+                    ? reservationOwner.TryRemoveManagedNode(this, PredefinedNodes, node)
+                    : PredefinedNodes.TryRemove(node.NodeId, node);
+                if (!removed)
                 {
                     continue;
                 }
@@ -5730,6 +5771,7 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
+                    node = source;
                     // the value of a validated node is read without stamping its timestamps.
                     (error, value) = await ReadNodeAttributeAsync(
                         systemContext, middleware, source, nodeToRead, indexRange, value, cancellationToken)
@@ -5816,7 +5858,11 @@ namespace Opc.Ua.Server
 
                 if (responseBytesLeft >= 0)
                 {
-                    responseBytes += ResponseSizeEstimator.EstimateValue(value);
+                    responseBytes += ResponseSizeEstimator.EstimateValue(
+                        nodeToRead.AttributeId == Attributes.Value &&
+                        node is BaseVariableState { OmitValueOnResponseOverflow: true }
+                            ? ResponseSizeEstimator.OmitInlineValue(value)
+                            : value);
                     if (responseBytes > responseBytesLeft)
                     {
                         return;
@@ -6044,7 +6090,8 @@ namespace Opc.Ua.Server
 
                 if (responseBytesLeft >= 0)
                 {
-                    responseBytes += ResponseSizeEstimator.EstimateValue(value);
+                    responseBytes += ResponseSizeEstimator.EstimateValue(
+                        variable.OmitValueOnResponseOverflow ? ResponseSizeEstimator.OmitInlineValue(value) : value);
                     if (responseBytes > responseBytesLeft)
                     {
                         return;
@@ -9002,7 +9049,8 @@ namespace Opc.Ua.Server
             ).ConfigureAwait(false);
 
             return MethodCallResultBuilder.Apply(
-                callResult, argumentErrors, outputArguments, result, systemContext?.OperationContext, m_logger);
+                callResult, argumentErrors, outputArguments, result, systemContext?.OperationContext, m_logger,
+                method.OnResponseBudgetFallback, Server.MessageContext);
         }
 
         /// <summary>

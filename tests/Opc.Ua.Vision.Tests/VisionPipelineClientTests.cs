@@ -276,18 +276,37 @@ namespace Opc.Ua.Vision.Tests
             Assert.That(ex!.ParamName, Is.EqualTo("resultId"));
         }
 
-        [Test]
-        public async Task SubmitInspectionResultRejectsEmptyCharacteristics()
+        /// <summary>
+        /// CTT-VIS-Feedback-16 response shape: a successful remote call returns a reconciliation NodeId.
+        /// </summary>
+        [TestCase(true, true)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public async Task SubmitInspectionResultRequiresAReconciliationNodeId(bool hasRecord, bool hasMeasurements)
         {
-            VisionFeedbackClient feedback = await BuildFeedbackAsync().ConfigureAwait(false);
-
-            ArgumentException? ex = await Assert.ThrowsAsync<ArgumentException>(async () =>
-                await feedback.SubmitInspectionResultAsync(
-                    "r-1",
-                    VisionResultEvaluationEnum.Ok,
-                    []).ConfigureAwait(false));
-
-            Assert.That(ex!.ParamName, Is.EqualTo("characteristics"));
+            var harness = new VisionSessionHarness();
+            harness.ConfigureVisionFolders();
+            harness.AddPipeline();
+            harness.AddChild(harness.PipelineNodeId, Perception.BrowseNames.Feedback, harness.FeedbackNodeId);
+            var record = new NodeId("reconciliation-17", harness.FeedbackNodeId.NamespaceIndex);
+            harness.ConfigureCall(StatusCodes.Good, Variant.From(hasRecord ? record : NodeId.Null));
+            VisionFeedbackClient? feedback = await harness.Client.Pipeline(harness.PipelineNodeId)
+                .OpenFeedbackAsync().ConfigureAwait(false);
+            ArrayOf<VisionCharacteristicDataType> observations = hasMeasurements
+                ? [new() { CharacteristicId = "fixture/12", Name = new LocalizedText("fr-CA", "Diametre") }]
+                : [];
+            if (hasRecord)
+            {
+                Assert.That(await feedback!.SubmitInspectionResultAsync(
+                    "result-1", VisionResultEvaluationEnum.Ok, observations).ConfigureAwait(false), Is.EqualTo(record));
+            }
+            else
+            {
+                ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                    await feedback!.SubmitInspectionResultAsync(
+                        "result-1", VisionResultEvaluationEnum.Ok, observations).ConfigureAwait(false));
+                Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadDecodingError));
+            }
         }
 
         [Test]

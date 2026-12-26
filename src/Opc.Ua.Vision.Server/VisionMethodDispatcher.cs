@@ -1,10 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using Opc.Ua.Server;
 using Opc.Ua.Vision.Perception;
+using Opc.Ua.Wot;
 
 namespace Opc.Ua.Vision.Server
 {
@@ -27,7 +31,11 @@ namespace Opc.Ua.Vision.Server
             media.ReleaseStreamEndpoint?.OnCall = CreateReleaseStreamEndpointHandler(sensorNodeId);
             media.ConfigureStreamEndpoint?.OnCall = CreateConfigureStreamEndpointHandler(sensorNodeId);
             media.SelectEndpoint?.OnCall = CreateSelectEndpointHandler(sensorNodeId);
-            media.GetClip?.OnCall = CreateGetClipHandler(sensorNodeId);
+            if (media.GetClip is { } getClip)
+            {
+                getClip.OnCall = CreateGetClipHandler(sensorNodeId);
+                getClip.OnResponseBudgetFallback = WithoutInlineClip;
+            }
         }
 
         public void AttachPipelineMethods(NodeId pipelineNodeId, InferencePipelineState pipeline)
@@ -39,16 +47,30 @@ namespace Opc.Ua.Vision.Server
 
         public void AttachFeedbackMethods(NodeId pipelineNodeId, VisionFeedbackState feedback)
         {
-            feedback.SubmitDetections?.OnCall = CreateSubmitDetectionsHandler(pipelineNodeId);
-            feedback.SubmitInspectionResult?.OnCall = CreateSubmitInspectionHandler(pipelineNodeId);
-            feedback.SubmitCorrection?.OnCall = CreateSubmitCorrectionHandler(pipelineNodeId);
-            feedback.SubmitImageReference?.OnCall = CreateSubmitImageReferenceHandler(pipelineNodeId);
+            feedback.SubmitDetections?.OnCall = CreateSubmitDetectionsHandler(pipelineNodeId, feedback);
+            feedback.SubmitCorrection?.OnCall = CreateSubmitCorrectionHandler(pipelineNodeId, feedback);
+            feedback.SubmitImageReference?.OnCall = CreateSubmitImageReferenceHandler(pipelineNodeId, feedback);
+        }
+
+        /// <summary>
+        /// Applies the advertised and effective server ByteString caps without enlarging the configured cap.
+        /// </summary>
+        internal static uint BoundInlineImageSize(
+            uint limit, ServerObjectState? serverObject, IServiceMessageContext? messageContext)
+        {
+            uint advertised = serverObject?.ServerCapabilities?.MaxByteStringLength?.Value ?? 0;
+            if (advertised > 0)
+            {
+                limit = Math.Min(limit, advertised);
+            }
+            int encoding = messageContext?.MaxByteStringLength ?? 0;
+            return encoding > 0 ? Math.Min(limit, (uint)encoding) : limit;
         }
 
         private GetStreamEndpointMethodStateMethodCallHandler CreateGetStreamEndpointHandler(NodeId sensorNodeId)
         {
             return (context, method, objectId, endpoint, profileName, protocol) =>
-                DispatchGetStreamEndpointAsync(sensorNodeId, endpoint, profileName, protocol, context.CancellationToken);
+                DispatchGetStreamEndpointAsync(sensorNodeId, endpoint, profileName, protocol, context);
         }
 
         private async ValueTask<GetStreamEndpointMethodStateResult> DispatchGetStreamEndpointAsync(
@@ -56,10 +78,14 @@ namespace Opc.Ua.Vision.Server
             NodeId endpoint,
             string profileName,
             VisionStreamProtocolEnum protocol,
-            CancellationToken cancellationToken)
+            NodeCallbackContext context)
         {
-            IVisionMediaProvider? provider = ResolveMediaProvider(sensorNodeId);
-            if (provider == null)
+            if (!IsOutOfBand(protocol))
+            {
+                return new GetStreamEndpointMethodStateResult { ServiceResult = StatusCodes.BadNotSupported };
+            }
+            if (!m_registry.TryGetSensor(sensorNodeId, out SensorRegistration? sensor) ||
+                sensor?.MediaProvider is not { } provider)
             {
                 m_logger.MediaProviderMissing(sensorNodeId);
                 return new GetStreamEndpointMethodStateResult
@@ -67,16 +93,48 @@ namespace Opc.Ua.Vision.Server
                     ServiceResult = StatusCodes.BadNotSupported
                 };
             }
+            (StreamEndpointState? selected, StatusCode status) = SelectEndpoint(
+                sensor.StreamEndpoints,
+                endpoint,
+                sensor.Sensor.Media?.PreferredStreamEndpoint?.Value ?? NodeId.Null,
+                stream => stream.StreamProtocol?.Value is { } offered && IsOutOfBand(offered)
+                    ? offered == protocol ? 0 : 1
+                    : -1,
+                context.SystemContext.NamespaceUris);
+            if (selected?.StreamProtocol?.Value is not { } selectedProtocol)
+            {
+                return new GetStreamEndpointMethodStateResult { ServiceResult = status };
+            }
             try
             {
+                string effectiveProfile = string.IsNullOrEmpty(profileName)
+                    ? selected.DefaultProfileName?.Value ?? string.Empty
+                    : profileName;
                 VisionStreamLease lease = await provider.GetStreamAsync(
-                    new VisionStreamRequest(endpoint, profileName, protocol),
-                    cancellationToken).ConfigureAwait(false);
+                    new VisionStreamRequest(selected.NodeId, effectiveProfile, selectedProtocol),
+                    context.CancellationToken).ConfigureAwait(false);
+                string? invalidLease = ServiceResult.IsGood(lease.ServiceResult)
+                    ? GetInvalidLeaseReason(lease, selected.NodeId, selectedProtocol, context.Server)
+                    : null;
+                if (invalidLease != null)
+                {
+                    if (!lease.Session.SessionToken.IsEmpty)
+                    {
+                        ServiceResult cleanup = await provider.ReleaseStreamAsync(
+                            lease.Session.SessionToken, CancellationToken.None).ConfigureAwait(false);
+                        if (ServiceResult.IsBad(cleanup))
+                        {
+                            throw ServiceResultException.Create(
+                                cleanup.StatusCode, "The provider could not release an invalid stream lease.");
+                        }
+                    }
+                    throw new ServiceResultException(StatusCodes.BadInternalError, invalidLease);
+                }
                 return new GetStreamEndpointMethodStateResult
                 {
                     ServiceResult = lease.ServiceResult,
                     Session = lease.Session,
-                    EndpointOut = lease.EndpointOut
+                    SelectedEndpoint = ServiceResult.IsGood(lease.ServiceResult) ? selected.NodeId : NodeId.Null
                 };
             }
             catch (System.OperationCanceledException)
@@ -93,6 +151,19 @@ namespace Opc.Ua.Vision.Server
                     ServiceResult = StatusCodes.BadInternalError
                 };
             }
+        }
+
+        private static string? GetInvalidLeaseReason(
+            VisionStreamLease lease, NodeId endpoint, VisionStreamProtocolEnum protocol, IServerInternal? server)
+        {
+            if ((!lease.EndpointOut.IsNull && lease.EndpointOut != endpoint) || lease.Session.Protocol != protocol)
+            {
+                return "The provider did not lease the selected endpoint and protocol.";
+            }
+            TimeProvider clock = (server as ITimeProviderProvider)?.TimeProvider ?? TimeProvider.System;
+            return lease.Session.ExpiresAt <= DateTimeUtc.From(clock.GetUtcNow())
+                ? "The provider did not supply a future stream lease expiry."
+                : null;
         }
 
         private ReleaseStreamEndpointMethodStateMethodCallHandler CreateReleaseStreamEndpointHandler(NodeId sensorNodeId)
@@ -174,8 +245,8 @@ namespace Opc.Ua.Vision.Server
             return async (context, method, objectId, streamEndpoint, clipEndpoint) =>
             {
                 CancellationToken ct = context.CancellationToken;
-                IVisionMediaProvider? provider = ResolveMediaProvider(sensorNodeId);
-                if (provider == null)
+                if (!m_registry.TryGetSensor(sensorNodeId, out SensorRegistration? sensor) ||
+                    sensor?.MediaProvider is not { } provider)
                 {
                     m_logger.MediaProviderMissing(sensorNodeId);
                     return new SelectEndpointMethodStateResult
@@ -183,13 +254,20 @@ namespace Opc.Ua.Vision.Server
                         ServiceResult = StatusCodes.BadNotSupported
                     };
                 }
+                StatusCode status = ValidatePreference(streamEndpoint, sensor.StreamEndpoints, sensor.ClipEndpoints);
+                if (StatusCode.IsGood(status))
+                {
+                    status = ValidatePreference(clipEndpoint, sensor.ClipEndpoints, sensor.StreamEndpoints);
+                }
+                if (StatusCode.IsBad(status))
+                {
+                    return new SelectEndpointMethodStateResult { ServiceResult = status };
+                }
                 try
                 {
                     ServiceResult result = await provider.SelectEndpointAsync(streamEndpoint, clipEndpoint, ct)
                         .ConfigureAwait(false);
-                    if (ServiceResult.IsGood(result) &&
-                        m_registry.TryGetSensor(sensorNodeId, out SensorRegistration? sensor) &&
-                        sensor?.Sensor.Media is VisionMediaManagementState media)
+                    if (ServiceResult.IsGood(result) && sensor.Sensor.Media is { } media)
                     {
                         if (media.PreferredStreamEndpoint != null && !streamEndpoint.IsNull)
                         {
@@ -225,9 +303,18 @@ namespace Opc.Ua.Vision.Server
         {
             return async (context, method, objectId, endpoint, resultId, timestamp, format, requestInline) =>
             {
+                if (string.IsNullOrEmpty(resultId) == timestamp.IsNull)
+                {
+                    return new GetClipMethodStateResult
+                    {
+                        ServiceResult = ServiceResult.Create(
+                            StatusCodes.BadInvalidArgument, "Specify exactly one of ResultId and Timestamp.")
+                    };
+                }
+
                 CancellationToken ct = context.CancellationToken;
-                IVisionMediaProvider? provider = ResolveMediaProvider(sensorNodeId);
-                if (provider == null)
+                if (!m_registry.TryGetSensor(sensorNodeId, out SensorRegistration? sensor) ||
+                    sensor?.MediaProvider is not { } provider)
                 {
                     m_logger.MediaProviderMissing(sensorNodeId);
                     return new GetClipMethodStateResult
@@ -235,22 +322,60 @@ namespace Opc.Ua.Vision.Server
                         ServiceResult = StatusCodes.BadNotSupported
                     };
                 }
-                ClipEndpointState? clipEndpoint = FindClipEndpoint(sensorNodeId, endpoint);
-                if (clipEndpoint != null && requestInline && !IsInlineDeliveryEnabled(clipEndpoint))
+                (ClipEndpointState? clipEndpoint, StatusCode status) =
+                    SelectEndpoint(
+                        sensor.ClipEndpoints,
+                        endpoint,
+                        sensor.Sensor.Media?.PreferredClipEndpoint?.Value ?? NodeId.Null,
+                        clip => clip.ClipFormat?.Value == format ? 0 : -1,
+                        context.SystemContext.NamespaceUris);
+                if (clipEndpoint == null)
                 {
-                    return new GetClipMethodStateResult
-                    {
-                        ServiceResult = StatusCodes.BadNotSupported
-                    };
+                    return new GetClipMethodStateResult { ServiceResult = status };
                 }
+                IServerInternal? server = context.Server;
+                uint inlineLimit = BoundInlineImageSize(clipEndpoint.MaxInlineClipSize?.Value ?? 0,
+                    server?.ServerObject, server?.MessageContext);
+                bool requestProviderBytes = requestInline && inlineLimit != 0;
                 try
                 {
                     VisionClipResult clipResult = await provider.GetClipAsync(
-                        new VisionClipRequest(endpoint, resultId, timestamp, format, requestInline),
+                        new VisionClipRequest(clipEndpoint.NodeId, resultId, timestamp, format, requestProviderBytes),
                         ct).ConfigureAwait(false);
-                    GetClipMethodStateResult result = EnforceInlineLimit(clipEndpoint, clipResult);
-                    PublishLatestClip(context.SystemContext, clipEndpoint, result, timestamp);
-                    return result;
+                    if (ServiceResult.IsGood(clipResult.ServiceResult) &&
+                        !clipResult.EndpointOut.IsNull && clipResult.EndpointOut != clipEndpoint.NodeId)
+                    {
+                        return new GetClipMethodStateResult
+                        {
+                            ServiceResult = ServiceResult.Create(
+                                StatusCodes.BadInternalError, "The provider returned a different clip endpoint.")
+                        };
+                    }
+                    VisionImageReferenceDataType image = clipResult.Image;
+                    ByteString inline = default;
+                    if (ServiceResult.IsGood(clipResult.ServiceResult))
+                    {
+                        if (image.Clone() is not VisionImageReferenceDataType snapshot)
+                        {
+                            throw new InvalidOperationException("The provider's clip descriptor could not be copied.");
+                        }
+                        image = snapshot;
+                        image.Digest = image.Digest.Copy();
+                        bool oversize = clipResult.InlineImage.Length > inlineLimit ||
+                            image.SizeBytes > inlineLimit;
+                        if (!oversize)
+                        {
+                            inline = clipResult.InlineImage.Copy();
+                        }
+                        PublishLatestClip(context.SystemContext, clipEndpoint, image, inline, oversize);
+                    }
+                    return new GetClipMethodStateResult
+                    {
+                        ServiceResult = clipResult.ServiceResult,
+                        Image = image,
+                        SelectedEndpoint = clipEndpoint.NodeId,
+                        InlineImage = requestProviderBytes ? inline : default
+                    };
                 }
                 catch (System.OperationCanceledException)
                 {
@@ -267,6 +392,19 @@ namespace Opc.Ua.Vision.Server
                     };
                 }
             };
+        }
+
+        private static ArrayOf<Variant> WithoutInlineClip(ArrayOf<Variant> outputs)
+        {
+            if (outputs.Count == 3 &&
+                outputs[0].TryGetStructure<VisionImageReferenceDataType>(out VisionImageReferenceDataType? image) &&
+                Uri.TryCreate(image?.Uri, UriKind.Absolute, out _) &&
+                outputs[2].TryGetValue(out ByteString inline) &&
+                !inline.IsEmpty)
+            {
+                return [outputs[0], outputs[1], Variant.From(default(ByteString))];
+            }
+            return default;
         }
 
         private RunInferenceMethodStateMethodCallHandler CreateRunInferenceHandler(NodeId pipelineNodeId)
@@ -389,10 +527,15 @@ namespace Opc.Ua.Vision.Server
             };
         }
 
-        private SubmitDetectionsMethodStateMethodCallHandler CreateSubmitDetectionsHandler(NodeId pipelineNodeId)
+        private SubmitDetectionsMethodStateMethodCallHandler CreateSubmitDetectionsHandler(
+            NodeId pipelineNodeId, VisionFeedbackState feedback)
         {
             return async (context, method, objectId, purpose, detections, frameRef, inlineImage, sceneIsEmpty) =>
             {
+                if (RefusesFeedbackPurpose(feedback, purpose))
+                {
+                    return new SubmitDetectionsMethodStateResult { ServiceResult = StatusCodes.BadNotSupported };
+                }
                 CancellationToken ct = context.CancellationToken;
                 IVisionFeedbackSink? sink = ResolveFeedbackSink(pipelineNodeId);
                 if (sink == null)
@@ -401,6 +544,13 @@ namespace Opc.Ua.Vision.Server
                     return new SubmitDetectionsMethodStateResult
                     {
                         ServiceResult = StatusCodes.BadNotSupported
+                    };
+                }
+                if (ExceedsInlineFeedbackLimit(feedback, context.Server, inlineImage))
+                {
+                    return new SubmitDetectionsMethodStateResult
+                    {
+                        ServiceResult = StatusCodes.BadEncodingLimitsExceeded
                     };
                 }
                 if (detections.Count == 0 != sceneIsEmpty)
@@ -450,64 +600,30 @@ namespace Opc.Ua.Vision.Server
             };
         }
 
-        private SubmitInspectionResultMethodStateMethodCallHandler CreateSubmitInspectionHandler(NodeId pipelineNodeId)
-        {
-            return async (context, method, objectId, resultId, evaluation, characteristics) =>
-            {
-                CancellationToken ct = context.CancellationToken;
-                IVisionFeedbackSink? sink = ResolveFeedbackSink(pipelineNodeId);
-                if (sink == null)
-                {
-                    m_logger.FeedbackSinkMissing(pipelineNodeId);
-                    return new SubmitInspectionResultMethodStateResult
-                    {
-                        ServiceResult = StatusCodes.BadNotSupported
-                    };
-                }
-                try
-                {
-                    ServiceResult result = await sink.SubmitInspectionResultAsync(
-                        new VisionSubmitInspectionResultRequest(
-                            pipelineNodeId,
-                            resultId ?? string.Empty,
-                            evaluation,
-                            characteristics),
-                        ct).ConfigureAwait(false);
-                    if (ServiceResult.IsGood(result))
-                    {
-                        m_logger.FeedbackAccepted("SubmitInspectionResult", pipelineNodeId);
-                    }
-                    return new SubmitInspectionResultMethodStateResult { ServiceResult = result };
-                }
-                catch (System.OperationCanceledException)
-                {
-                    throw;
-                }
-#pragma warning disable CA1031 // Do not catch general exception types.
-                catch (System.Exception ex)
-#pragma warning restore CA1031
-                {
-                    m_logger.MethodFailed("SubmitInspectionResult", ex);
-                    return new SubmitInspectionResultMethodStateResult
-                    {
-                        ServiceResult = StatusCodes.BadInternalError
-                    };
-                }
-            };
-        }
-
-        private SubmitCorrectionMethodStateMethodCallHandler CreateSubmitCorrectionHandler(NodeId pipelineNodeId)
+        private SubmitCorrectionMethodStateMethodCallHandler CreateSubmitCorrectionHandler(
+            NodeId pipelineNodeId, VisionFeedbackState feedback)
         {
             return async (context, method, objectId, resultId, purpose, detections, characteristics, reason, inlineImage, retractAll) =>
             {
+                if (purpose != VisionFeedbackPurposeEnum.GroundTruthLabel)
+                {
+                    return new SubmitCorrectionMethodStateResult { ServiceResult = StatusCodes.BadNotSupported };
+                }
                 CancellationToken ct = context.CancellationToken;
-                IVisionFeedbackSink? sink = ResolveFeedbackSink(pipelineNodeId);
-                if (sink == null)
+                if (!m_registry.TryGetPipeline(pipelineNodeId, out PipelineRegistration? pipeline) ||
+                    pipeline is not { FeedbackSink: { } sink })
                 {
                     m_logger.FeedbackSinkMissing(pipelineNodeId);
                     return new SubmitCorrectionMethodStateResult
                     {
                         ServiceResult = StatusCodes.BadNotSupported
+                    };
+                }
+                if (ExceedsInlineFeedbackLimit(feedback, context.Server, inlineImage))
+                {
+                    return new SubmitCorrectionMethodStateResult
+                    {
+                        ServiceResult = StatusCodes.BadEncodingLimitsExceeded
                     };
                 }
                 if (string.IsNullOrEmpty(resultId))
@@ -543,6 +659,10 @@ namespace Opc.Ua.Vision.Server
                     {
                         ServiceResult = StatusCodes.BadInvalidArgument
                     };
+                }
+                if (!pipeline.HasRetainedResult(context.SystemContext, resultId))
+                {
+                    return new SubmitCorrectionMethodStateResult { ServiceResult = StatusCodes.BadNotFound };
                 }
                 try
                 {
@@ -580,19 +700,42 @@ namespace Opc.Ua.Vision.Server
             };
         }
 
-        private SubmitImageReferenceMethodStateMethodCallHandler CreateSubmitImageReferenceHandler(NodeId pipelineNodeId)
+        private static bool ExceedsInlineFeedbackLimit(
+            VisionFeedbackState feedback, IServerInternal? server, ByteString image)
+        {
+            return !image.IsEmpty && image.Length > BoundInlineImageSize(
+                feedback.MaxInlineFeedbackImageSize?.Value ?? 0, server?.ServerObject, server?.MessageContext);
+        }
+
+        private static bool RefusesFeedbackPurpose(VisionFeedbackState feedback, VisionFeedbackPurposeEnum purpose)
+        {
+            return purpose == VisionFeedbackPurposeEnum.Reconciliation ||
+                (purpose == VisionFeedbackPurposeEnum.Overlay && feedback.OverlayEnabled?.Value == false);
+        }
+
+        private SubmitImageReferenceMethodStateMethodCallHandler CreateSubmitImageReferenceHandler(
+            NodeId pipelineNodeId, VisionFeedbackState feedback)
         {
             return async (context, method, objectId, purpose, image, resultId) =>
             {
+                if (RefusesFeedbackPurpose(feedback, purpose))
+                {
+                    return new SubmitImageReferenceMethodStateResult { ServiceResult = StatusCodes.BadNotSupported };
+                }
                 CancellationToken ct = context.CancellationToken;
-                IVisionFeedbackSink? sink = ResolveFeedbackSink(pipelineNodeId);
-                if (sink == null)
+                if (!m_registry.TryGetPipeline(pipelineNodeId, out PipelineRegistration? pipeline) ||
+                    pipeline is not { FeedbackSink: { } sink })
                 {
                     m_logger.FeedbackSinkMissing(pipelineNodeId);
                     return new SubmitImageReferenceMethodStateResult
                     {
                         ServiceResult = StatusCodes.BadNotSupported
                     };
+                }
+                if (!string.IsNullOrEmpty(resultId) &&
+                    !pipeline.HasRetainedResult(context.SystemContext, resultId))
+                {
+                    return new SubmitImageReferenceMethodStateResult { ServiceResult = StatusCodes.BadNotFound };
                 }
                 try
                 {
@@ -640,100 +783,181 @@ namespace Opc.Ua.Vision.Server
                 : null;
         }
 
-        private ClipEndpointState? FindClipEndpoint(NodeId sensorNodeId, NodeId endpointNodeId)
+        private static bool IsOutOfBand(VisionStreamProtocolEnum protocol)
         {
-            if (endpointNodeId.IsNull ||
-                !m_registry.TryGetSensor(sensorNodeId, out SensorRegistration? sensor) ||
-                sensor == null)
-            {
-                return null;
-            }
-            for (int ii = 0; ii < sensor.ClipEndpoints.Count; ii++)
-            {
-                ClipEndpointState clip = sensor.ClipEndpoints[ii];
-                if (clip.NodeId == endpointNodeId)
-                {
-                    return clip;
-                }
-            }
-            return null;
+            return (uint)protocol <= (uint)VisionStreamProtocolEnum.Other;
         }
 
-        private static bool IsInlineDeliveryEnabled(ClipEndpointState clip)
+        private static StatusCode ValidatePreference(
+            NodeId requested,
+            IReadOnlyList<MediaEndpointState> expected,
+            IReadOnlyList<MediaEndpointState> other)
         {
-            return clip.InlineDeliveryEnabled?.Value == true;
+            if (requested.IsNull)
+            {
+                return StatusCodes.Good;
+            }
+            foreach (MediaEndpointState endpoint in expected)
+            {
+                if (endpoint.NodeId == requested)
+                {
+                    return string.IsNullOrEmpty(endpoint.EndpointUri?.Value)
+                        ? StatusCodes.BadNotSupported
+                        : StatusCodes.Good;
+                }
+            }
+            foreach (MediaEndpointState endpoint in other)
+            {
+                if (endpoint.NodeId == requested)
+                {
+                    return StatusCodes.BadTypeMismatch;
+                }
+            }
+            return StatusCodes.BadNotFound;
+        }
+
+        private static (TEndpoint? Endpoint, StatusCode Status) SelectEndpoint<TEndpoint>(
+            IReadOnlyList<TEndpoint> endpoints,
+            NodeId requested,
+            NodeId preferred,
+            Func<TEndpoint, int> protocolRank,
+            NamespaceTable namespaceUris)
+            where TEndpoint : MediaEndpointState
+        {
+            TEndpoint? selected = null;
+            int selectedRank = int.MaxValue;
+            for (int ii = 0; ii < endpoints.Count; ii++)
+            {
+                TEndpoint candidate = endpoints[ii];
+                int rank = string.IsNullOrEmpty(candidate.EndpointUri?.Value) ? -1 : protocolRank(candidate);
+                if (!requested.IsNull)
+                {
+                    if (candidate.NodeId == requested)
+                    {
+                        return rank == 0 ? (candidate, StatusCodes.Good) : (null, StatusCodes.BadNotSupported);
+                    }
+                    continue;
+                }
+                if (rank < 0 || rank > selectedRank)
+                {
+                    continue;
+                }
+                if (selected == null || rank < selectedRank || candidate.NodeId == preferred ||
+                    (selected.NodeId != preferred && CompareEndpoints(candidate, selected, namespaceUris) < 0))
+                {
+                    selected = candidate;
+                    selectedRank = rank;
+                }
+            }
+            return selected != null
+                ? (selected, StatusCodes.Good)
+                : (null, requested.IsNull ? StatusCodes.BadNotSupported : StatusCodes.BadNotFound);
+        }
+
+        private static int CompareEndpoints(
+            MediaEndpointState left, MediaEndpointState right, NamespaceTable namespaceUris)
+        {
+            WotCodePointComparer comparer = WotCodePointComparer.Instance;
+            int order = comparer.Compare(namespaceUris.GetString(left.BrowseName.NamespaceIndex),
+                namespaceUris.GetString(right.BrowseName.NamespaceIndex));
+            if (order != 0)
+            {
+                return order;
+            }
+            order = comparer.Compare(left.BrowseName.Name, right.BrowseName.Name);
+            if (order != 0)
+            {
+                return order;
+            }
+            NodeId a = left.NodeId;
+            NodeId b = right.NodeId;
+            order = comparer.Compare(
+                namespaceUris.GetString(a.NamespaceIndex), namespaceUris.GetString(b.NamespaceIndex));
+            if (order != 0)
+            {
+                return order;
+            }
+            order = a.IdType.CompareTo(b.IdType);
+            if (order != 0)
+            {
+                return order;
+            }
+            return a.IdType switch
+            {
+                IdType.String when a.TryGetValue(out string first) && b.TryGetValue(out string second) =>
+                    comparer.Compare(first, second),
+                IdType.Opaque when a.TryGetValue(out ByteString first) && b.TryGetValue(out ByteString second) =>
+                    first.Span.SequenceCompareTo(second.Span),
+                _ => a.WithNamespaceIndex(0).CompareTo(b.WithNamespaceIndex(0))
+            };
         }
 
         /// <summary>
-        /// Publishes a clip that <c>GetClip</c> just produced onto the endpoint's
-        /// <c>LatestClip</c> and <c>LatestClipMetadata</c> variables.
+        /// Publishes the descriptor and updates the inline value independently of the Method response.
         /// </summary>
-        /// <remarks>
-        /// Without this the two variables are created by the builder and then never
-        /// written, so <c>LatestClip</c> reports <c>Bad_NoDataAvailable</c> for the life of
-        /// the Server and a consumer that follows the model - read the published frame
-        /// first, call the method only if there is none - never gets a frame at all. A
-        /// clip the Server has just encoded is by definition the latest one, so the
-        /// dispatcher publishes it here rather than leaving every provider to remember to.
-        /// </remarks>
-        private static void PublishLatestClip(
+        private void PublishLatestClip(
             ISystemContext context,
-            ClipEndpointState? clip,
-            GetClipMethodStateResult result,
-            DateTimeUtc timestamp)
+            ClipEndpointState clip,
+            VisionImageReferenceDataType image,
+            ByteString inline,
+            bool oversize)
         {
-            if (clip == null || !IsInlineDeliveryEnabled(clip) || ServiceResult.IsBad(result.ServiceResult))
+            bool enabled = clip.InlineDeliveryEnabled?.Value == true;
+            StatusCode inlineStatus = !enabled ? StatusCodes.BadNotSupported
+                : oversize ? StatusCodes.BadEncodingLimitsExceeded
+                : inline.IsEmpty ? StatusCodes.BadNoDataAvailable : StatusCodes.Good;
+            VisionClipEnvelopeDataType? envelope = null;
+            StatusCode envelopeStatus = inlineStatus;
+            if (clip.LatestClipEnvelope != null && StatusCode.IsGood(inlineStatus))
             {
-                return;
-            }
-            ByteString inline = result.InlineImage;
-            if (inline.IsNull || inline.IsEmpty)
-            {
-                return;
-            }
-            DateTimeUtc sourceTimestamp = timestamp;
-            if (clip.LatestClip != null)
-            {
-                clip.LatestClip.Value = inline;
-                clip.LatestClip.StatusCode = StatusCodes.Good;
-                clip.LatestClip.Timestamp = sourceTimestamp;
-                clip.LatestClip.ClearChangeMasks(context, false);
-            }
-            if (clip.LatestClipMetadata != null)
-            {
-                clip.LatestClipMetadata.Value = result.Image;
-                clip.LatestClipMetadata.StatusCode = StatusCodes.Good;
-                clip.LatestClipMetadata.Timestamp = sourceTimestamp;
-                clip.LatestClipMetadata.ClearChangeMasks(context, false);
-            }
-        }
-
-        private static GetClipMethodStateResult EnforceInlineLimit(
-            ClipEndpointState? clip,
-            VisionClipResult providerResult)
-        {
-            ByteString inline = providerResult.InlineImage;
-            if (!inline.IsNull &&
-                !inline.IsEmpty &&
-                clip?.MaxInlineClipSize is PropertyState<uint> limit &&
-                limit.Value > 0u &&
-                inline.Length > (int)limit.Value)
-            {
-                return new GetClipMethodStateResult
+                var candidate = new VisionClipEnvelopeDataType
                 {
-                    ServiceResult = StatusCodes.BadEncodingLimitsExceeded,
-                    Image = providerResult.Image,
-                    EndpointOut = providerResult.EndpointOut,
-                    InlineImage = default
+                    Image = image,
+                    Bytes = inline
                 };
+                if (VisionClipEnvelopeIntegrity.Matches(candidate))
+                {
+                    envelope = candidate;
+                }
+                else
+                {
+                    envelopeStatus = StatusCodes.BadSecurityChecksFailed;
+                }
             }
-            return new GetClipMethodStateResult
+            lock (m_clipPublicationLock)
             {
-                ServiceResult = providerResult.ServiceResult,
-                Image = providerResult.Image,
-                EndpointOut = providerResult.EndpointOut,
-                InlineImage = inline
-            };
+                if (clip.LatestClipMetadata is { } current &&
+                    StatusCode.IsGood(current.StatusCode) &&
+                    current.Value is { } currentImage && currentImage.Timestamp > image.Timestamp)
+                {
+                    return;
+                }
+                if (clip.LatestClip != null)
+                {
+                    clip.LatestClip.OmitValueOnResponseOverflow = true;
+                    clip.LatestClip.Value = enabled ? inline : default;
+                    clip.LatestClip.StatusCode = inlineStatus;
+                    clip.LatestClip.Timestamp = image.Timestamp;
+                }
+                if (clip.LatestClipMetadata != null)
+                {
+                    clip.LatestClipMetadata.Value = image;
+                    clip.LatestClipMetadata.StatusCode = StatusCodes.Good;
+                    clip.LatestClipMetadata.Timestamp = image.Timestamp;
+                }
+                if (clip.LatestClipEnvelope != null)
+                {
+                    clip.LatestClipEnvelope.OmitValueOnResponseOverflow = true;
+                    clip.LatestClipEnvelope.WrappedValue = envelope == null
+                        ? Variant.Null
+                        : Variant.FromStructure(envelope);
+                    clip.LatestClipEnvelope.StatusCode = envelopeStatus;
+                    clip.LatestClipEnvelope.Timestamp = image.Timestamp;
+                }
+                clip.LatestClip?.ClearChangeMasks(context, false);
+                clip.LatestClipMetadata?.ClearChangeMasks(context, false);
+                clip.LatestClipEnvelope?.ClearChangeMasks(context, false);
+            }
         }
 
         private static NodeId ReadPipelineSensor(InferencePipelineState pipeline)
@@ -750,5 +974,6 @@ namespace Opc.Ua.Vision.Server
 
         private readonly VisionRegistry m_registry;
         private readonly ILogger m_logger;
+        private readonly Lock m_clipPublicationLock = new();
     }
 }

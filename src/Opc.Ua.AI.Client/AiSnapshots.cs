@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
+
 namespace Opc.Ua.AI.Client
 {
     public sealed record AINodeEntry(
@@ -35,9 +37,45 @@ namespace Opc.Ua.AI.Client
 
         public NodeId CardId { get; init; } = NodeId.Null;
 
-        public NodeId PublisherId { get; init; } = NodeId.Null;
+        /// <summary>
+        /// Gets the producer's stable string identifier, if published.
+        /// </summary>
+        public string? Publisher { get; init; }
 
-        public NodeId SourceId { get; init; } = NodeId.Null;
+        /// <summary>
+        /// Gets the exact local catalog Version reported by ImportedFrom, or a null NodeId when absent.
+        /// </summary>
+        public NodeId ImportedVersionId { get; init; } = NodeId.Null;
+
+        /// <summary>
+        /// Gets the publisher node from a legacy model, not a string producer identifier.
+        /// </summary>
+        [Obsolete("Use Publisher for the producer identifier in AI 0.7.0.")]
+        public NodeId PublisherId
+        {
+            get => LegacyPublisherId;
+            init => LegacyPublisherId = value;
+        }
+
+        /// <summary>
+        /// Gets the discovery endpoint from a legacy model, never a catalog Version.
+        /// </summary>
+        [Obsolete("Use ImportedVersionId for catalog provenance or AIClient.EnumerateSourcesAsync for endpoints.")]
+        public NodeId SourceId
+        {
+            get => LegacySourceId;
+            init => LegacySourceId = value;
+        }
+
+        /// <summary>
+        /// Gets the publisher only when the server returned a NodeId.
+        /// </summary>
+        internal NodeId LegacyPublisherId { get; init; } = NodeId.Null;
+
+        /// <summary>
+        /// Gets the legacy ModelSourceType target, if present.
+        /// </summary>
+        internal NodeId LegacySourceId { get; init; } = NodeId.Null;
     }
 
     public sealed record AIModelCardSnapshot
@@ -165,13 +203,19 @@ namespace Opc.Ua.AI.Client
 
         public string? JobId { get; init; }
 
-        public LearningJobStateEnum State { get; init; }
+        /// <summary>
+        /// Localized CurrentState of the learning substate machine, or null when unavailable.
+        /// </summary>
+        public LocalizedText LearningState { get; init; } = LocalizedText.Null;
+
+        /// <summary>
+        /// Identifier of the current learning phase, or null when it is unavailable.
+        /// </summary>
+        public NodeId LearningStateId { get; init; } = NodeId.Null;
 
         public double Progress { get; init; }
 
         public NodeId CandidateModelId { get; init; } = NodeId.Null;
-
-        public NodeId TargetDeploymentId { get; init; } = NodeId.Null;
     }
 
     public sealed record AIEvaluationRunSnapshot

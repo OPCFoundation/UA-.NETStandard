@@ -150,7 +150,7 @@ namespace Opc.Ua.Vision.Server
                 await runtime.RefreshStepsAsync().ConfigureAwait(false);
                 if (context is VisionBuildContext visionContext)
                 {
-                    visionContext.Registry.AdoptMachineVisionResource(runtime);
+                    visionContext.Registry.AdoptResource(runtime);
                 }
                 published = true;
                 return runtime;

@@ -581,7 +581,7 @@ model maturity.
 | Explicit endpoint operations | `wot_discover_endpoints`, `wot_test_connection` |
 | Legacy asset lifecycle and TD files | `wot_create_asset`, `wot_create_asset_for_endpoint`, `wot_delete_asset`, `wot_upload_thing_description`, `wot_download_thing_description` |
 | WoT registry operations | `wot_validate_resource`, `wot_set_enabled`, `wot_set_default_version`, `wot_refresh`, `wot_observe_events` |
-| Generic registry reads | `xregistry_discover`, `xregistry_list`, `xregistry_read`, `xregistry_resolve_content`, `xregistry_observe_events` |
+| Generic registry reads | `xregistry_discover`, `xregistry_list`, `xregistry_read`, `xregistry_resolve_content`, `xregistry_observe_events`. `xregistry_list` reads Groups and Resources from the model's typed collections. |
 | Generic registry creation, content and labels | `xregistry_create_group`, `xregistry_create_resource`, `xregistry_upload_document`, `xregistry_download_document`, `xregistry_set_label`, `xregistry_remove_label` |
 | Explicit deletion scopes | `xregistry_delete_group`, `xregistry_delete_resource`, `xregistry_delete_version` |
 | Document processing | `wot_inspect_document`, `wot_validate_document`, `wot_plan_bindings`, `wot_to_nodeset`, `wot_from_nodeset` |
@@ -593,9 +593,8 @@ generic service catalogue.
 
 Registry operations distinguish a logical Resource from a concrete Version.
 Deleting a Resource removes its versions; deleting a Version removes only that
-version. Tools check the hierarchy and concurrency token before dispatch. Ambiguous legacy
-flat layouts remain inspectable but cannot be used to disguise a whole-resource
-deletion as a single-version deletion.
+version. Tools check the hierarchy and concurrency token before dispatch and
+reject flat Resource layouts from earlier model editions.
 
 Mutations require `SignAndEncrypt`. Where a method supports an expected epoch or
 generation, callers supply it explicitly; zero requires an explicit

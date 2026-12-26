@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # AI Model Management sample
 
 An OPC UA Server that exposes AI models — hosted somewhere else, or running on
@@ -54,10 +57,18 @@ contract to answer:
 python samples/AI/verify_backend.py 5273
 ```
 
-Then, in two more terminals:
+Set the declared model in the Server terminal before starting it:
 
 ```powershell
+$env:InferenceBackend__Models__0__Publisher = "opc-foundation-sample"
+$env:InferenceBackend__Models__0__Name = "verify-model"
+$env:InferenceBackend__Models__0__Version = "1"
 dotnet run --project samples/AI/ModelManagementServer
+```
+
+In another terminal:
+
+```powershell
 dotnet run --project samples/AI/ModelManagementClient
 ```
 
@@ -83,6 +94,11 @@ host can replace `IChatClientFactory` with one that creates the chat client
 from its own SDK or local runtime. Use `RestChatCompletions` for deployments
 whose contract is the REST shape itself rather than the
 `Microsoft.Extensions.AI` abstraction.
+
+For a real endpoint, use its configured model name and metadata in the model
+settings above. A fallback is optional. To configure one, enable
+`FallbackInferenceBackend` and give it its own endpoint, provider and model
+metadata. The server does not derive a fallback model from the primary.
 
 ## The control plane is OPC UA
 

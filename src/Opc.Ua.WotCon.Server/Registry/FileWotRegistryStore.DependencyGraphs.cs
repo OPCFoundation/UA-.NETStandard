@@ -119,11 +119,8 @@ namespace Opc.Ua.WotCon.Server.Registry
             public WotDependencySnapshot.ValidatedGraph Read(
                 DependencySnapshotDto observation)
             {
-                if (observation.GraphIndex is not { } index)
-                {
-                    return Parse(observation.Edges, observation.Targets);
-                }
-                if (observation.Edges is not null || observation.Targets is not null ||
+                if (observation.GraphIndex is not { } index ||
+                    observation.Edges is not null || observation.Targets is not null ||
                     graphs is null || index < 0 || index >= graphs.Length)
                 {
                     throw new InvalidDataException("A dependency observation has an invalid shared graph reference.");

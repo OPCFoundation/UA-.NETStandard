@@ -17,11 +17,7 @@ namespace Opc.Ua.AI.Tests
     /// Verifies that a result can be traced back to the artefact that produced it.
     /// </summary>
     /// <remarks>
-    /// The walk is result to <c>ModelUsed</c>, model to <c>Digest</c>, and model to
-    /// the source it was <c>ImportedFrom</c>. Every link has to be present and
-    /// resolvable, because a chain that breaks anywhere answers nothing at all: the
-    /// question it exists for - "which weights produced this output" - has no
-    /// partial answer.
+    /// A configured inference backend is not an exact imported catalog Version.
     /// </remarks>
     [TestFixture]
     [Category("AIModelManagement")]
@@ -29,66 +25,82 @@ namespace Opc.Ua.AI.Tests
     [SetUICulture("en-us")]
     public sealed class ProvenanceTests
     {
-        [Test]
-        public async Task AResultResolvesToAModelThatCarriesItsIdentityAsync()
+        /// <summary>
+        /// The answering binding, not the requested deployment, owns the registered model snapshot.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task AResultResolvesToAModelThatCarriesItsIdentityAsync(bool fallsBack)
         {
-            using AINodeManager nm = await CreateAsync().ConfigureAwait(false);
+            using AINodeManager nm = await AIServerTestHarness.CreateAsync(
+                new InferenceBackends(
+                    new FakeInferenceBackend("primary") { Healthy = !fallsBack },
+                    new FakeInferenceBackend("fallback"))).ConfigureAwait(false);
 
             var deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
 
-            InvokeMethodStateResult result = await deployment.Invoke!.OnCall!(
-                new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
-                deployment.Invoke,
-                nm.PrimaryDeploymentId,
-                ByteString.From(Encoding.UTF8.GetBytes("{}")),
-                string.Empty,
-                "application/json",
-                ArrayOf<Opc.Ua.KeyValuePair>.Empty,
-                5000).ConfigureAwait(false);
+            InvokeMethodStateResult result = await InvokeAsync(nm, deployment).ConfigureAwait(false);
 
-            Assert.That(result.ModelUsed, Is.Not.EqualTo(NodeId.Null));
+            Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            NodeId answeringDeployment = fallsBack
+                ? TargetOf(nm, deployment, ReferenceTypeIds.FallsBackTo)
+                : deployment.NodeId;
+            NodeId answeringModel = TargetOf(
+                nm, nm.FindPredefinedNode<DeploymentState>(answeringDeployment), ReferenceTypeIds.UsesModel);
+            Assert.That(result.ModelUsed, Is.EqualTo(answeringModel).And.Not.EqualTo(NodeId.Null));
 
-            // The step that matters: the NodeId a caller was handed must resolve.
             var model = nm.FindPredefinedNode<ModelState>(result.ModelUsed);
+            Assert.That(result.ModelUsedIdentity, Is.Not.Null);
+            Assert.That(nm.TryGetRetainedInferenceModel(result.ModelUsed, out RetainedInferenceModel? retained),
+                Is.True);
+            InferenceModelIdentity identity = retained!.CopyIdentity();
 
             Assert.Multiple(() =>
             {
-                Assert.That(model, Is.Not.Null);
-                Assert.That(model.ModelId, Is.Not.Null);
-                Assert.That(model.ModelId!.Value, Is.Not.Empty);
-                Assert.That(model.Digest, Is.Not.Null, "the walk terminates at a digest");
-                Assert.That(model.DigestAlgorithm, Is.Not.Null);
+                Assert.That(retained.DeploymentNodeId, Is.EqualTo(answeringDeployment));
+                Assert.That(result.ModelUsedIdentity!.ModelId, Is.EqualTo(model.ModelId!.Value).And.Not.Empty);
+                Assert.That(result.ModelUsedIdentity.Version, Is.EqualTo(model.Version!.Value));
+                Assert.That(result.ModelUsedIdentity.Digest, Is.EqualTo(model.Digest!.Value));
+                Assert.That(result.ModelUsedIdentity.DigestAlgorithm, Is.EqualTo(model.DigestAlgorithm!.Value));
+                Assert.That(result.ModelUsedIdentity.DigestProvenance, Is.EqualTo(model.DigestProvenance!.Value));
+                Assert.That(identity.ModelId, Is.EqualTo(result.ModelUsedIdentity.ModelId));
+                Assert.That(identity.Version, Is.EqualTo(result.ModelUsedIdentity.Version));
+                Assert.That(result.ResultIsHeld, Is.False);
+                Assert.That(result.ResultTimestamp.IsNull, Is.False);
             });
         }
 
+        /// <summary>
+        /// A backend substitution without an admitted model declaration cannot be reported as a successful answer.
+        /// </summary>
         [Test]
-        public async Task EveryPublishedModelIsReachableFromTheSourceItCameFromAsync()
+        public async Task UnknownReportedAnswerDoesNotClaimTheConfiguredModelAsync()
+        {
+            using AINodeManager nm = await AIServerTestHarness.CreateAsync(
+                new InferenceBackends(new FakeInferenceBackend("primary") { ReportedModel = "unadmitted" }),
+                new AIOptions { EnableFallback = false }).ConfigureAwait(false);
+            var deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
+
+            InvokeMethodStateResult result = await InvokeAsync(nm, deployment).ConfigureAwait(false);
+
+            Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
+            Assert.That(nm.TryGetRetainedInferenceModel(
+                TargetOf(nm, deployment, ReferenceTypeIds.UsesModel), out _), Is.False);
+        }
+
+        [Test]
+        public async Task ConfiguredModelsDoNotClaimAnImportFromTheDiscoveryEndpointAsync()
         {
             using AINodeManager nm = await CreateAsync().ConfigureAwait(false);
 
-            var deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
-            NodeId modelId = TargetOf(
-                nm, deployment, Opc.Ua.AI.ReferenceTypeIds.UsesModel);
-
-            Assert.That(modelId, Is.Not.EqualTo(NodeId.Null), "UsesModel must be present");
-
-            var model = nm.FindPredefinedNode<ModelState>(modelId);
-            NodeId sourceId = TargetOf(
-                nm, model, Opc.Ua.AI.ReferenceTypeIds.ImportedFrom);
-
-            Assert.That(
-                sourceId,
-                Is.Not.EqualTo(NodeId.Null),
-                "a model this Server did not author must say where it came from");
-
-            var source = nm.FindPredefinedNode<ModelSourceState>(sourceId);
-
-            Assert.Multiple(() =>
+            foreach (NodeId id in new[] { nm.PrimaryDeploymentId, nm.FallbackDeploymentId })
             {
-                Assert.That(source, Is.Not.Null);
-                Assert.That(source.EndpointUri, Is.Not.Null);
-                Assert.That(source.SourceId!.Value, Is.Not.Empty);
-            });
+                var deployment = nm.FindPredefinedNode<DeploymentState>(id);
+                NodeId modelId = TargetOf(nm, deployment, ReferenceTypeIds.UsesModel);
+                Assert.That(modelId.IsNull, Is.False, "UsesModel must be present");
+                var model = nm.FindPredefinedNode<ModelState>(modelId);
+                Assert.That(TargetOf(nm, model, ReferenceTypeIds.ImportedFrom).IsNull, Is.True);
+            }
         }
 
         [Test]
@@ -154,6 +166,19 @@ namespace Opc.Ua.AI.Tests
                 new InferenceBackends(
                     new FakeInferenceBackend("primary"),
                     new FakeInferenceBackend("fallback")));
+        }
+
+        private static ValueTask<InvokeMethodStateResult> InvokeAsync(AINodeManager manager, DeploymentState deployment)
+        {
+            return deployment.Invoke!.OnCall!(
+                new NodeCallbackContext(manager.SystemContext, CancellationToken.None),
+                deployment.Invoke,
+                deployment.NodeId,
+                ByteString.From(Encoding.UTF8.GetBytes("{}")),
+                string.Empty,
+                "application/json",
+                ArrayOf<Opc.Ua.KeyValuePair>.Empty,
+                5000);
         }
 
         /// <summary>

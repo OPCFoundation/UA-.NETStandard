@@ -36,8 +36,6 @@ namespace Robotics.IntentEnabledRobot
                 throw new ArgumentNullException(nameof(context));
             }
 
-            nodes.AddOpcUaXRegistry(context);
-            nodes.AddOpcUaOpenUsd(context);
         }
     }
 }

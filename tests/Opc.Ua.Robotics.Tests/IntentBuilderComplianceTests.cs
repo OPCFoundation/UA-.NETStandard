@@ -331,8 +331,14 @@ namespace Opc.Ua.Robotics.Tests
             }
         }
 
-        private sealed class RecordingExecutor : IIntentExecutor
+        private sealed class RecordingExecutor : IIntentExecutor, IRobotIntentCapabilityProvider
         {
+            public ValueTask<RobotIntentProviderCapabilities> GetCapabilitiesAsync(
+                string controllerName, CancellationToken cancellationToken)
+            {
+                return TestIntentExecutor.AttestFixtureCapabilitiesAsync(cancellationToken);
+            }
+
             public ConcurrentQueue<string> StartedIds { get; } = new();
 
             public ValueTask<IntentOutcome> ExecuteAsync(

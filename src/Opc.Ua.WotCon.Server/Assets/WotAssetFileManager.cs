@@ -375,7 +375,7 @@ namespace Opc.Ua.WotCon.Server.Assets
             return ServiceResult.Good;
         }
 
-        private async ValueTask<CloseAndUpdateIWoTAssetTypeWoTFileMethodStateResult> OnCloseAndUpdateAsync(
+        private async ValueTask<CloseAndUpdateMethodStateResult> OnCloseAndUpdateAsync(
             ISystemContext context,
             MethodState method,
             NodeId objectId,
@@ -384,7 +384,7 @@ namespace Opc.Ua.WotCon.Server.Assets
         {
             ServiceResult result = await CloseAndUpdateAsync(context, fileHandle, cancellationToken)
                 .ConfigureAwait(false);
-            return new CloseAndUpdateIWoTAssetTypeWoTFileMethodStateResult
+            return new CloseAndUpdateMethodStateResult
             {
                 ServiceResult = result
             };

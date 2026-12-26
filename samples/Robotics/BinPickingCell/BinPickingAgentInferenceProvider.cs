@@ -302,25 +302,6 @@ namespace Vision.BinPickingCell
             return ServiceResult.Good;
         }
 
-        /// <inheritdoc/>
-        public ValueTask<ServiceResult> SubmitInspectionResultAsync(
-            VisionSubmitInspectionResultRequest request,
-            CancellationToken cancellationToken)
-        {
-            if (request == null)
-            {
-                throw new ArgumentNullException(nameof(request));
-            }
-            cancellationToken.ThrowIfCancellationRequested();
-            // The bin-picking cell is a detection cell, not an inspection cell. A model
-            // submitting an inspection is confused about what pipeline this is, so refuse
-            // rather than accept-and-silently-discard.
-            return ValueTask.FromResult(new ServiceResult(
-                StatusCodes.BadNotSupported,
-                LocalizedText.From(
-                    "This pipeline exposes DetectionResultType results only. Use " +
-                    "SubmitDetections or SubmitCorrection with corrected detections.")));
-        }
 
         /// <inheritdoc/>
         public async ValueTask<ServiceResult> SubmitCorrectionAsync(

@@ -626,6 +626,18 @@ credentials are required for nuget.org; the GitHub Packages feed needs a classic
 
 The full set of packages [`nuget-publish.yml`](../.github/workflows/nuget-publish.yml) produces is pinned in [`.azurepipelines/expected-packages.txt`](../.azurepipelines/expected-packages.txt). `.azurepipelines/validate-source-generator-packages.ps1` fails the build when the packed output does not match it, so adding, removing or renaming a shipped package has to be done deliberately in the same pull request. That script also validates the analyzer packages: their `analyzers/dotnet/roslyn<major>.<minor>/cs` layout, that they carry their runtime closure privately, that the model generator's auto-imported `build/<PackageId>.props` is named after the package id, and — end to end — that a standalone project consuming the packed generator with a NodeSet actually gets code generated.
 
+For the full unsigned package set, leave `CustomTestTarget` unset and use the same
+configuration and `--artifacts-path` for restore, build, and pack. Keep single-framework
+validation in a separate artifacts directory. Mixing an all-framework restore with
+a single-framework `pack --no-build` can leave dependency groups without matching
+assemblies (`NU5128`).
+
+The analyzer pack targets resolve each variant from its MSBuild target path. The
+migration package always ships the shim for `net48`, `net10.0`, and `net11.0`. To
+pack only that package after a single-framework build, first restore and build
+`tools/Opc.Ua.MigrationAnalyzer.Core/Opc.Ua.MigrationAnalyzer.Core.csproj` with
+`CustomTestTarget` unset.
+
 ### Supported target frameworks
 
 The class libraries currently target:
@@ -693,6 +705,88 @@ branch, select that branch when running the CodeQL workflow from the Actions tab
 and the weekly full-validation workflow.
 
 The only Azure Pipelines definition left on `master` is the manually queued, opt-in [`.azurepipelines/onefuzz.yml`](../.azurepipelines/onefuzz.yml), kept because submission to the internal OneFuzz service requires the Azure DevOps-only `onefuzz-task`; it has no push, PR or schedule trigger. The other PowerShell helpers that remain under [`.azurepipelines/`](../.azurepipelines) are used by the GitHub Actions workflows; the directory keeps its historical name so those paths stay stable. Branches that still carry their own `azure-pipelines.yml` (`master378`, the 1.x `release/*` lines and the frozen `release/2.0.0`) keep their Azure validation; see [Azure Pipelines on other branches](#azure-pipelines-on-other-branches).
+
+### Companion CTT evidence
+
+The [companion CTT ledger](CompanionCtt.md) tracks the authored `ctt-tests.md`
+procedures at the revisions listed in
+[`sources.json`](../tests/Conformance/CompanionCtt/sources.json). This is
+separate from the licensed reference-server CTT regression workflow.
+The ordinary check needs Python 3.10 or later, Git and the checkout. It does
+not access member repositories.
+
+```powershell
+$ctt = 'tests\Conformance\CompanionCtt'
+python -B -m unittest discover -s $ctt
+python -B "$ctt\ledger.py"
+```
+
+For an authorized source audit, place the exact original bytes of each
+`source/<part>/ctt-tests.md` in a local directory outside the checkout as
+`<part>.md`. Run `python -B "$ctt\catalog.py" $archive` to verify all source
+and index hashes. `--write` restores these indexes from the pinned inputs.
+Do not check in the original text, private test vectors, or runner logs.
+A new edition requires explicit review of the model pins, changed procedures
+and their evidence, not just a regenerated inventory.
+
+Review the fixture, preconditions, every action and observable result,
+conditional trials, roles and cleanup. Record the case in
+[`evidence.json`](../tests/Conformance/CompanionCtt/evidence.json). Use the
+numbered expected results (`E1`, `E2`, ...) or `E1` for a table's result
+cell, plus `S` and the source line for a separate control. Use the original
+test project, source path, fully qualified method, and exact NUnit display
+names in `variants` for parameterized cases. For parameterized fixtures
+include each fully qualified TRX class name in `fixtures`; every combination
+must pass. For a `TestCaseSource` using `SetName`, include the C# interpolated
+name pattern in `nameTemplate` as well as the exact names in `variants`.
+Describe what is asserted. A structural check is only partial evidence for
+a procedure that requires a live server.
+If it establishes a precondition or part of a result but no complete
+numbered observation, use an empty `observations` list on a partial case.
+CI still requires that supporting test to run and pass.
+Mark the case implemented only after verifying that the linked tests cover
+the whole scenario. Keep incomplete cases open with an owner and next action.
+The `fileSha256` value hashes the reviewed UTF-8 source after stripping the BOM
+and normalizing line endings to LF. Review the assertions again before
+updating a digest. Use `python -B "$ctt\ledger.py" --write` to regenerate
+the Markdown; changes to the report alone will fail validation.
+
+Use the **Open procedures** table in each part as the implementation plan.
+Start with partial cases: extend the existing fixture so that the same
+operation proves the missing outcome, including any required negative
+side effects. For missing cases, add the smallest independent fixture that
+can perform the whole procedure. For blocked cases, establish the named
+prerequisite first. A disabled provider, unavailable archive or outstanding
+specification review is not a passing control.
+
+Record each test's `change` relative to the initial audit: `new`, `enabled`,
+`strengthened`, or `existing` (the default). Include the applicable Windows
+and Linux lanes. A Windows-only method or fixture must carry NUnit's explicit
+`[Platform("Win")]` restriction. Require .NET Framework 4.8 when the project
+and test compile for that target.
+
+The PR workflow checks for lost evidence relative to its base, records
+the exact TRX variants for each required platform, and checks them together
+in the build-and-test summary. A missing, skipped or duplicate execution is
+not a pass. CI requires a receipt from every non-macOS test shard, even
+one with no mapped tests. Rerun the full workflow rather than mixing
+receipts from different attempts. To replay a run, check out the tested
+commit, put its `companion-ctt-*` JSON artifacts in a directory and use
+the workflow run ID and attempt number:
+
+```powershell
+python -B "$ctt\ledger.py" --receipts $directory --revision $testedSha --run "$runId.$attempt"
+```
+
+Pass `--shards` with the JSON array of matrix entry IDs to check the full
+shard inventory. `--execution-report ctt-execution.json` produces the same
+two lists as the `ctt-execution-<attempt>` CI artifact. Each implemented
+case lists its passing variants by platform. Open cases retain their gap
+and owner even if all their supporting tests passed.
+
+Add `--strict` for final acceptance: every case must be implemented and
+all mapped tests must have passed. The interim regression check allows
+existing gaps but never treats them as automated coverage.
 
 ### What runs where
 

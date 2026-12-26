@@ -1,3 +1,7 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+SPDX-License-Identifier: MIT
+-->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -34,6 +38,8 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="TUnit" />
+    <Compile Include="..\Opc.Ua.Types.Tests\Wot\WotPureTestInputs.cs" Link="WotPureTestInputs.cs" />
+    <Compile Include="..\Opc.Ua.Types.Tests\Wot\WotTypeModelTestInputs.cs" Link="WotTypeModelTestInputs.cs" />
   </ItemGroup>
   <ItemGroup>
     <AdditionalFiles Include="..\Opc.Ua.Server.Tests\Programs\Assets\DomainDownloadModel.xml">

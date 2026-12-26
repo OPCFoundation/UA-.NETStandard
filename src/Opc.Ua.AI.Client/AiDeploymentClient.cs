@@ -87,32 +87,34 @@ namespace Opc.Ua.AI.Client
             string payloadUri = "",
             CancellationToken cancellationToken = default)
         {
-            try
+            var result = await m_proxy.InvokeAsync(
+                payload,
+                payloadUri ?? string.Empty,
+                contentType ?? string.Empty,
+                parameters,
+                timeout,
+                cancellationToken).ConfigureAwait(false);
+            if (result.modelUsedIdentity is null || result.resultTimestamp.IsNull)
             {
-                return await InvokeProxyAsync(
-                    payload,
-                    contentType,
-                    parameters,
-                    timeout,
-                    payloadUri,
-                    cancellationToken)
-                    .ConfigureAwait(false);
+                throw new ServiceResultException(
+                    StatusCodes.BadUnexpectedError,
+                    "Invoke did not return a model identity snapshot and result timestamp.");
             }
-            catch (ServiceResultException ex) when (ex.StatusCode == StatusCodes.BadMethodInvalid)
+            return new AIInvokeResult
             {
-                ArrayOf<Variant> outputs = await m_operations.CallAsync(
-                    DeploymentNodeId,
-                    BrowseNames.Invoke,
-                    [
-                        Variant.From(payload),
-                        Variant.From(payloadUri ?? string.Empty),
-                        Variant.From(contentType ?? string.Empty),
-                        Variant.FromStructure(parameters),
-                        Variant.From(timeout)
-                    ],
-                    cancellationToken).ConfigureAwait(false);
-                return CreateInvokeResult(outputs);
-            }
+                ResponsePayload = result.responsePayload,
+                ResponseContentType = result.responseContentType,
+                ModelUsed = result.modelUsed,
+                ModelUsedIdentity = result.modelUsedIdentity,
+                ResultIsHeld = result.resultIsHeld,
+                ResultTimestamp = result.resultTimestamp,
+                Usage = result.usage,
+                FinishReason = result.finishReason,
+                SafetyAssessment = result.safetyAssessment,
+                RetryAfter = result.retryAfter,
+                TransferRequired = result.transferRequired,
+                TransferId = result.transfer
+            };
         }
 
         public ValueTask<NodeId> InvokeAsyncAsync(
@@ -210,44 +212,6 @@ namespace Opc.Ua.AI.Client
             }
         }
 
-        private async ValueTask<AIInvokeResult> InvokeProxyAsync(
-            ByteString payload,
-            string contentType,
-            ArrayOf<global::Opc.Ua.KeyValuePair> parameters,
-            double timeout,
-            string payloadUri,
-            CancellationToken cancellationToken)
-        {
-            (
-                ByteString responsePayload,
-                string responseContentType,
-                NodeId modelUsed,
-                UsageDataType usage,
-                FinishReasonEnum finishReason,
-                ArrayOf<SafetyAssessmentDataType> safetyAssessment,
-                double retryAfter,
-                bool transferRequired,
-                NodeId transfer) = await m_proxy.InvokeAsync(
-                    payload,
-                    payloadUri ?? string.Empty,
-                    contentType ?? string.Empty,
-                    parameters,
-                    timeout,
-                    cancellationToken).ConfigureAwait(false);
-            return new AIInvokeResult
-            {
-                ResponsePayload = responsePayload,
-                ResponseContentType = responseContentType,
-                ModelUsed = modelUsed,
-                Usage = usage,
-                FinishReason = finishReason,
-                SafetyAssessment = safetyAssessment,
-                RetryAfter = retryAfter,
-                TransferRequired = transferRequired,
-                TransferId = transfer
-            };
-        }
-
         private async ValueTask<NodeId> InvokeAsyncCoreAsync(
             ByteString payload,
             string contentType,
@@ -280,80 +244,6 @@ namespace Opc.Ua.AI.Client
             }
         }
 
-        private AIInvokeResult CreateInvokeResult(ArrayOf<Variant> outputs)
-        {
-            return new AIInvokeResult
-            {
-                ResponsePayload = TryGetByteString(outputs, 0, out ByteString responsePayload)
-                    ? responsePayload
-                    : ByteString.Empty,
-                ResponseContentType = TryGetString(outputs, 1, out string? responseContentType)
-                    ? responseContentType
-                    : null,
-                ModelUsed = TryGetNodeId(outputs, 2, out NodeId modelUsed) ? modelUsed : NodeId.Null,
-                Usage = TryGetStructure(outputs, 3, out UsageDataType usage) ? usage : null,
-                FinishReason = TryGetEnum(outputs, 4, out FinishReasonEnum finishReason)
-                    ? finishReason
-                    : default,
-                SafetyAssessment = TryGetStructureArray(outputs, 5, out ArrayOf<SafetyAssessmentDataType> safety)
-                    ? safety
-                    : ArrayOf<SafetyAssessmentDataType>.Empty,
-                RetryAfter = TryGetDouble(outputs, 6, out double retryAfter) ? retryAfter : 0,
-                TransferRequired = TryGetBoolean(outputs, 7, out bool transferRequired) && transferRequired,
-                TransferId = TryGetNodeId(outputs, 8, out NodeId transfer) ? transfer : NodeId.Null
-            };
-        }
-
-        private bool TryGetStructure<T>(ArrayOf<Variant> outputs, int index, out T value)
-            where T : class, IEncodeable
-        {
-#pragma warning disable CS8600 // TryGetValue uses [MaybeNullWhen(false)] on encodeable overloads.
-            if (index < outputs.Count &&
-                outputs[index].TryGetValue(out T result, m_operations.Session.MessageContext))
-#pragma warning restore CS8600
-            {
-                value = result;
-                return true;
-            }
-            value = null!;
-            return false;
-        }
-
-        private bool TryGetStructureArray<T>(ArrayOf<Variant> outputs, int index, out ArrayOf<T> value)
-            where T : class, IEncodeable
-        {
-            if (index < outputs.Count &&
-                outputs[index].TryGetValue(out ArrayOf<T> result, m_operations.Session.MessageContext))
-            {
-                value = result;
-                return true;
-            }
-            value = ArrayOf<T>.Empty;
-            return false;
-        }
-
-        private static bool TryGetString(ArrayOf<Variant> outputs, int index, out string? value)
-        {
-            if (index < outputs.Count && outputs[index].TryGetValue(out string? result))
-            {
-                value = result;
-                return true;
-            }
-            value = null;
-            return false;
-        }
-
-        private static bool TryGetByteString(ArrayOf<Variant> outputs, int index, out ByteString value)
-        {
-            if (index < outputs.Count && outputs[index].TryGetValue(out ByteString result))
-            {
-                value = result;
-                return true;
-            }
-            value = ByteString.Empty;
-            return false;
-        }
-
         private static bool TryGetNodeId(ArrayOf<Variant> outputs, int index, out NodeId value)
         {
             if (index < outputs.Count && outputs[index].TryGetValue(out NodeId result))
@@ -373,34 +263,6 @@ namespace Opc.Ua.AI.Client
                 return true;
             }
             value = false;
-            return false;
-        }
-
-        private static bool TryGetDouble(ArrayOf<Variant> outputs, int index, out double value)
-        {
-            if (index < outputs.Count && outputs[index].TryGetValue(out double result))
-            {
-                value = result;
-                return true;
-            }
-            value = 0;
-            return false;
-        }
-
-        private static bool TryGetEnum<TEnum>(ArrayOf<Variant> outputs, int index, out TEnum value)
-            where TEnum : struct, Enum
-        {
-            if (index < outputs.Count && outputs[index].TryGetValue(out int intValue))
-            {
-                value = (TEnum)Enum.ToObject(typeof(TEnum), intValue);
-                return true;
-            }
-            if (index < outputs.Count && outputs[index].TryGetValue(out uint uintValue))
-            {
-                value = (TEnum)Enum.ToObject(typeof(TEnum), uintValue);
-                return true;
-            }
-            value = default;
             return false;
         }
 

@@ -229,9 +229,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 "A View that selected a member but organized none must not report plain Success.");
             Assert.That(projection.LoadState, Is.EqualTo(WoTLoadStateEnum.Active),
                 "Omission is not a failure; the resource still reaches Active.");
-            Assert.That(projection.Message, Does.Contain("Affordance 'value'"));
-            Assert.That(projection.Message, Does.Contain("urn:src-4"));
-            Assert.That(projection.Message, Does.Contain("omitted"),
+            Assert.That(projection.Message.Text, Does.Contain("Affordance 'value'"));
+            Assert.That(projection.Message.Text, Does.Contain("urn:src-4"));
+            Assert.That(projection.Message.Text, Does.Contain("omitted"),
                 "The omission must be reported in the load-result Message.");
         }
 
@@ -262,9 +262,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 result.Results.Single(r => r.ResourceId == "view-partial");
             Assert.That(projection.Outcome, Is.EqualTo(WoTOutcomeEnum.Warning));
             Assert.That(projection.LoadState, Is.EqualTo(WoTLoadStateEnum.Active));
-            Assert.That(projection.Message, Does.Contain("Affordance 'valueB'"));
-            Assert.That(projection.Message, Does.Contain("omitted"));
-            Assert.That(projection.Message, Does.Contain("urn:src-partial-b"));
+            Assert.That(projection.Message.Text, Does.Contain("Affordance 'valueB'"));
+            Assert.That(projection.Message.Text, Does.Contain("omitted"));
+            Assert.That(projection.Message.Text, Does.Contain("urn:src-partial-b"));
         }
 
         /// <summary>
@@ -289,10 +289,10 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Assert.That(view.Omissions.Count, Is.Zero);
             WoTResourceLoadResultDataType projection =
                 result.Results.Single(r => r.ResourceId == "view-clean");
-            Assert.That(projection.Outcome, Is.EqualTo(WoTOutcomeEnum.Success), projection.Message);
-            Assert.That(projection.LoadState, Is.EqualTo(WoTLoadStateEnum.Active), projection.Message);
-            Assert.That(projection.Message, Does.Contain("organizing 1 Node(s)"));
-            Assert.That(projection.Message, Does.Not.Contain("omitted"));
+            Assert.That(projection.Outcome, Is.EqualTo(WoTOutcomeEnum.Success), projection.Message.Text);
+            Assert.That(projection.LoadState, Is.EqualTo(WoTLoadStateEnum.Active), projection.Message.Text);
+            Assert.That(projection.Message.Text, Does.Contain("organizing 1 Node(s)"));
+            Assert.That(projection.Message.Text, Does.Not.Contain("omitted"));
         }
 
         /// <summary>
@@ -615,5 +615,438 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         private ViewSourceConverter m_converter = null!;
         private LifecycleWotViewProjectionHost m_viewHost = null!;
         private WotMaterializationCoordinator m_coordinator = null!;
+    }
+
+    /// <summary>
+    /// Exercises the coordinator without starting the server used by the lifecycle fixture.
+    /// Only the storage decision and the native publication boundary are in-memory substitutes.
+    /// </summary>
+    [TestFixture]
+    [Category("WoT")]
+    public sealed class WotProjectionMixedDependencyTests
+    {
+        /// <summary>
+        /// A single organizer selection pulls in the child and publishes its occurrence.
+        /// </summary>
+        [Test]
+        public async Task OrganizerPublishesIndependentChildAsync()
+        {
+            using var registry = new WotRegistryService(new PreparedMemoryStore());
+            await registry.InitializeAsync().ConfigureAwait(false);
+            var observer = new FakeWotProjectionHost();
+            using WotMaterializationCoordinator coordinator = CreateCoordinator(registry, observer);
+            await RegisterAsync(registry, "meter", kMeter).ConfigureAwait(false);
+            await RegisterAsync(registry, "selector", Selection("urn:meter")).ConfigureAwait(false);
+            await RegisterAsync(registry, "organizer", kOrganizer).ConfigureAwait(false);
+
+            await AssertPublishedAsync(coordinator, registry, observer).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Document resolution imports only the selected local property. Registry activation must still
+        /// reject the reverse organizing edge before publishing any part of the View graph.
+        /// </summary>
+        [Test]
+        [Category("CTT-WOTC-PROJECTION-ORDERING-001")]
+        [Category("CTT-WOTP-GROUP-001")]
+        public async Task SelectingLocalPropertyOfOrganizerResolvesButCannotActivateAsync()
+        {
+            const string selector = """
+                {
+                  "@context":["https://www.w3.org/2022/wot/td/v1.1",{
+                    "tm":"https://www.w3.org/2019/wot/tm#","uav":"http://opcfoundation.org/UA/WoT-Binding/"}],
+                  "@type":["Thing","uav:projection"],"id":"urn:selector","title":"Instrument",
+                  "security":"open","securityDefinitions":{"open":{"scheme":"nosec"}},
+                  "uav:scenario":"urn:plant:instrument",
+                  "uav:projects":[{"uav:sourceName":"input","href":"urn:organizer","type":"application/td+json"}],
+                  "properties":{"AReading":{"tm:ref":"urn:organizer#/properties/Reading"}}
+                }
+                """;
+            const string organizer = """
+                {
+                  "@context":["https://www.w3.org/2022/wot/td/v1.1",{
+                    "ua":"http://opcfoundation.org/UA/","uav":"http://opcfoundation.org/UA/WoT-Binding/"}],
+                  "@type":["Thing","uav:projection"],"id":"urn:organizer","title":"Plant",
+                  "security":"open","securityDefinitions":{"open":{"scheme":"nosec"}},
+                  "uav:scenario":"urn:plant:overview",
+                  "uav:projects":[{"uav:sourceName":"meter","href":"urn:meter","type":"application/td+json",
+                    "uav:selectAll":true}],
+                  "properties":{"Reading":{"type":"integer","forms":[{"href":"https://plant.test/local"}]}},
+                  "links":[{"rel":"ua:Organizes","href":"urn:selector","type":"application/td+json",
+                    "uav:refName":"instrument"}]
+                }
+                """;
+            using var registry = new WotRegistryService(new PreparedMemoryStore());
+            await registry.InitializeAsync().ConfigureAwait(false);
+            var observer = new FakeWotProjectionHost();
+            using WotMaterializationCoordinator coordinator = CreateCoordinator(registry, observer);
+            await RegisterAsync(registry, "meter", kMeter).ConfigureAwait(false);
+            WotResource a = await RegisterAsync(registry, "selector", selector).ConfigureAwait(false);
+            WotResource b = await RegisterAsync(registry, "organizer", organizer).ConfigureAwait(false);
+            WotRefreshRequest request = Select("selector");
+            using (WotRefreshCapture capture = await coordinator.CaptureAsync(request).ConfigureAwait(false))
+            {
+                var resolver = new WotProjectionResolver(
+                    new SnapshotThingResolver(capture.Inputs.Registry, capture.Inputs.Contents));
+                using WotDocument first = await ResolveAsync(a).ConfigureAwait(false);
+                using WotDocument second = await ResolveAsync(b).ConfigureAwait(false);
+                Assert.That(first.Properties.Keys.Single(), Is.EqualTo("AReading"));
+                Assert.That(first.Properties["AReading"].GetProperty("type").GetString(), Is.EqualTo("integer"));
+                Assert.That(first.Properties["AReading"].GetProperty("uav:resolvedFrom").GetString(),
+                    Is.EqualTo("urn:organizer#/properties/Reading"));
+                Assert.That(second.Properties.Keys, Has.Exactly(2).Items);
+                Assert.That(second.Properties["Reading"].GetProperty("type").GetString(), Is.EqualTo("integer"));
+                Assert.That(second.Properties["reading"].GetProperty("type").GetString(), Is.EqualTo("number"));
+
+                async Task<WotDocument> ResolveAsync(WotResource resource)
+                {
+                    ByteString bytes = capture.Inputs.GetContent(resource, resource.DefaultVersion!);
+                    using var plan = WotDocument.Parse(bytes.Span.ToArray());
+                    WotConversionResult<WotDocument> result = await resolver.ResolveAsync(plan).ConfigureAwait(false);
+                    Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
+                    return result.Value!;
+                }
+            }
+
+            ByteString graph = registry.Current.CanonicalViewGraphState;
+            WotRefreshResult refresh = await coordinator.RefreshAsync(request).ConfigureAwait(false);
+            WoTResourceLoadResultDataType row = refresh.Results.Single(r => r.Xid == a.Xid);
+            Assert.That(row.Outcome, Is.EqualTo(WoTOutcomeEnum.Failed));
+            Assert.That(row.Phase, Is.EqualTo(WoTPhaseEnum.DependencyResolution));
+            Assert.That(row.Message.Text, Does.Contain("cycle").IgnoreCase);
+            Assert.That(coordinator.CommittedPublication.Views.Count, Is.Zero);
+            Assert.That(registry.Current.CanonicalViewGraphState, Is.EqualTo(graph));
+            Assert.That(observer.Operations, Is.Empty);
+        }
+
+        /// <summary>
+        /// Each plan resolves on its own. From either endpoint the same pair must be captured as a
+        /// strongly connected component and both exact Versions must report the same dependency attempt.
+        /// </summary>
+        [TestCase("organizer")]
+        [TestCase("selector")]
+        [Category("CTT-WOTC-PROJECTION-ORDERING-001")]
+        public async Task RefreshTracksMixedSelectionBackEdgeAndItsRemovalAsync(string target)
+        {
+            using var registry = new WotRegistryService(new PreparedMemoryStore());
+            await registry.InitializeAsync().ConfigureAwait(false);
+            var observer = new FakeWotProjectionHost();
+            using WotMaterializationCoordinator coordinator = CreateCoordinator(registry, observer);
+            WotResource meter = await RegisterAsync(registry, "meter", kMeter).ConfigureAwait(false);
+            WotResource selector = await RegisterAsync(registry, "selector", Selection("urn:organizer"))
+                .ConfigureAwait(false);
+            WotResource organizer = await RegisterAsync(registry, "organizer", kOrganizer).ConfigureAwait(false);
+            WotRefreshRequest request = Select(target);
+            request.RequestId = "mixed-" + target;
+            (string, string, string)[] edges =
+            [
+                (organizer.Xid, "ua:Organizes", selector.Xid),
+                (selector.Xid, "uav:projects", organizer.Xid),
+                (organizer.Xid, "uav:projects", meter.Xid)
+            ];
+            using (WotRefreshCapture capture = await coordinator.CaptureAsync(request).ConfigureAwait(false))
+            {
+                Assert.That(capture.Inputs.Selection.ToList().Single().Resource.ResourceId, Is.EqualTo(target));
+                WotDependencyClosure closure = capture.Inputs.Closures.ToList().Single();
+                Assert.That(closure.AcquisitionFailures, Is.Empty);
+                Assert.That(closure.HasMissingDependency, Is.False);
+                Assert.That(closure.Dependencies.All(edge => edge.Resolved), Is.True);
+                Assert.That(closure.Dependencies.Select(edge => (edge.SourceXid, edge.RefType, edge.TargetXid)),
+                    Is.EquivalentTo(edges));
+                WotDependencyComponent pair = closure.StronglyConnectedComponents.ToList()
+                    .Single(component => component.Members.Count == 2);
+                Assert.That(pair.Members.ToList().Select(member => member.Xid),
+                    Is.EquivalentTo(new[] { organizer.Xid, selector.Xid }));
+                var resolver = new WotProjectionResolver(
+                    new SnapshotThingResolver(capture.Inputs.Registry, capture.Inputs.Contents));
+                foreach (WotResource resource in new[] { organizer, selector })
+                {
+                    Assert.That(resource.ActiveVersionId, Is.Null);
+                    ByteString bytes = capture.Inputs.GetContent(resource, resource.DefaultVersion!);
+                    using var document = WotDocument.Parse(bytes.Span.ToArray());
+                    Assert.That(WotProjection.IsProjection(document), Is.True);
+                    WotConversionResult<WotDocument> result = await resolver.ResolveAsync(document)
+                        .ConfigureAwait(false);
+                    using WotDocument? resolved = result.Value;
+                    Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
+                    Assert.That(resolved!.Properties.Keys.Single(), Is.EqualTo("reading"));
+                    Assert.That(resolved.Properties["reading"].GetProperty("uav:resolvedFrom").GetString(),
+                        Is.EqualTo("urn:meter#/properties/reading"));
+                }
+            }
+
+            uint generation = registry.Current.RefreshGeneration;
+            ByteString graph = registry.Current.CanonicalViewGraphState;
+            WotRefreshResult refresh = await coordinator.RefreshAsync(request).ConfigureAwait(false);
+            WotRegistrySnapshot snapshot = coordinator.CommittedPublication.RegistrySnapshot;
+            Assert.That(snapshot, Is.SameAs(registry.Current));
+            Assert.That(refresh.NewGeneration, Is.EqualTo(generation));
+            Assert.That(snapshot.CanonicalViewGraphState, Is.EqualTo(graph));
+            Assert.That(coordinator.CommittedPublication.Views.Count, Is.Zero);
+            Assert.That(observer.Operations, Is.Empty);
+            foreach (WotResource resource in new[] { organizer, selector })
+            {
+                WoTResourceLoadResultDataType row = refresh.Results.Single(r => r.Xid == resource.Xid);
+                Assert.That(row.Outcome, Is.EqualTo(WoTOutcomeEnum.Failed));
+                Assert.That(row.Phase, Is.EqualTo(WoTPhaseEnum.DependencyResolution));
+                Assert.That(row.Message.Text, Does.Contain("cycle").IgnoreCase);
+                Assert.That(row.RootNodeId.IsNull, Is.True);
+                Assert.That(snapshot.FindResourceByXid(resource.Xid)!.ActiveVersionId, Is.Null);
+                Assert.That(row.GroupId, Is.EqualTo(resource.GroupId));
+                Assert.That(row.ResourceId, Is.EqualTo(resource.ResourceId));
+                Assert.That(row.VersionId, Is.EqualTo("v1"));
+                Assert.That(row.ContentDigest, Is.EqualTo(resource.DefaultVersion!.Digest));
+                WotDependencySnapshot attempt = snapshot.FindResourceByXid(resource.Xid)!
+                    .DefaultVersion!.LastDependencyAttempt!;
+                Assert.That(attempt.RequestId, Is.EqualTo(request.RequestId));
+                Assert.That(attempt.SourceVersionId, Is.EqualTo("v1"));
+                Assert.That(attempt.Edges.ToList().Select(edge => (edge.SourceXid, edge.RefType, edge.TargetXid)),
+                    Is.EquivalentTo(edges));
+                Assert.That(attempt.Targets, Has.Count.EqualTo(3));
+                foreach (WotDependencyTargetPin pin in attempt.Targets)
+                {
+                    WotDependency edge = attempt.Edges[(int)pin.EdgeIndex];
+                    WotResource destination = snapshot.FindResourceByXid(edge.TargetXid!)!;
+                    Assert.That(pin.VersionXid, Is.EqualTo(destination.Xid + "/versions/v1"));
+                    Assert.That(pin.ContentDigest, Is.EqualTo(destination.DefaultVersion!.Digest));
+                }
+            }
+
+            // Only the child's source changes. Keep the organizing relation and the requested parent version.
+            await RegisterAsync(registry, "selector", Selection("urn:meter"), "v2").ConfigureAwait(false);
+            await AssertPublishedAsync(coordinator, registry, observer).ConfigureAwait(false);
+            WotResource corrected = registry.Current.FindResourceByXid(selector.Xid)!;
+            Assert.That(corrected.ActiveVersionId, Is.EqualTo("v2"));
+            WotDependencySnapshot active = corrected.ActiveVersion!.DependencySnapshot!;
+            Assert.That(active.SourceVersionId, Is.EqualTo("v2"));
+            Assert.That(active.Edges.ToList().Select(edge => (edge.SourceXid, edge.RefType, edge.TargetXid)),
+                Is.EquivalentTo(new[]
+                {
+                    (organizer.Xid, "ua:Organizes", selector.Xid),
+                    (selector.Xid, "uav:projects", meter.Xid),
+                    (organizer.Xid, "uav:projects", meter.Xid)
+                }));
+        }
+
+        private static WotRefreshRequest Select(string resourceId)
+        {
+            return new WotRefreshRequest
+            {
+                Selection =
+                [
+                    new WoTResourceSelectorDataType
+                    {
+                        Kind = WoTDocumentKindEnum.ThingDescription,
+                        GroupId = WotRegistryGroups.ThingDescriptions,
+                        ResourceId = resourceId,
+                        VersionId = "v1"
+                    }
+                ],
+                Options = new WoTRefreshOptionsDataType { Atomicity = WoTAtomicityEnum.PerRegistry }
+            };
+        }
+
+        private static async Task AssertPublishedAsync(
+            WotMaterializationCoordinator coordinator, WotRegistryService registry, FakeWotProjectionHost observer)
+        {
+            uint generation = registry.Current.RefreshGeneration;
+            int operations = observer.Operations.Count;
+            WotRefreshResult refresh = await coordinator.RefreshAsync(Select("organizer")).ConfigureAwait(false);
+            Assert.That(refresh.Summary.Failed, Is.Zero,
+                string.Join("; ", refresh.Results.Select(row => row.Message.Text)));
+            Assert.That(refresh.NewGeneration, Is.EqualTo(generation + 1));
+            Assert.That(observer.Operations, Has.Count.EqualTo(operations + 1));
+            Assert.That(observer.AddCount, Is.EqualTo(1));
+            WotCommittedPublicationState committed = coordinator.CommittedPublication;
+            Assert.That(committed.RegistrySnapshot, Is.SameAs(registry.Current));
+            WotResource parent = registry.Current.FindResource(WotRegistryGroups.ThingDescriptions, "organizer")!;
+            WotResource child = registry.Current.FindResource(WotRegistryGroups.ThingDescriptions, "selector")!;
+            Assert.That(committed.Views.ToList().Select(view => view.ResourceXid),
+                Is.EquivalentTo(new[] { parent.Xid, child.Xid }));
+            WotCanonicalViewState graph = WotCanonicalViewState.Parse(
+                committed.RegistrySnapshot.CanonicalViewGraphState);
+            WotCanonicalViewNode group = graph.Nodes.ToList().Single(n => n.Role == WotCanonicalViewNodeRole.Group);
+            Assert.That(group.ResourceXid, Is.EqualTo(parent.Xid));
+            Assert.That(group.BrowseName.Name, Is.EqualTo("instrument"));
+            WotCanonicalViewNode root = graph.Nodes.ToList()
+                .Single(n => n.Role == WotCanonicalViewNodeRole.ProjectionRoot);
+            Assert.That(root.NodeIdValue,
+                Is.EqualTo(graph.Views.ToList().Single(v => v.ResourceXid == child.Xid).ViewNodeId));
+            var reading = new ExpandedNodeId("Meter/reading", kMeterNamespace);
+            foreach (WotResource resource in new[] { parent, child })
+            {
+                WoTResourceLoadResultDataType row = refresh.Results.Single(r => r.Xid == resource.Xid);
+                Assert.That(row.Outcome, Is.EqualTo(WoTOutcomeEnum.Success), row.Message.Text);
+                Assert.That(row.LoadState, Is.EqualTo(WoTLoadStateEnum.Active));
+                Assert.That(row.RootNodeId.IsNull, Is.False);
+                Assert.That(resource.RootNodeId, Is.EqualTo(row.RootNodeId));
+                WotCanonicalViewPublication view = graph.Views.ToList().Single(v => v.ResourceXid == resource.Xid);
+                Assert.That(view.Active, Is.True);
+                Assert.That(view.Omissions, Is.Empty);
+                ExpandedNodeId[] members = resource.Xid == parent.Xid
+                    ? [reading, group.NodeId, root.NodeId] : [reading];
+                Assert.That(view.Membership.ToList(), Is.EquivalentTo(members));
+            }
+        }
+
+        private static async Task<WotResource> RegisterAsync(
+            WotRegistryService registry, string id, string description, string version = "v1")
+        {
+            WotRegistryMutationResult result = await registry.UpsertResourceAsync(new WotUpsertResourceRequest
+            {
+                GroupId = WotRegistryGroups.ThingDescriptions,
+                ResourceId = id,
+                VersionId = version,
+                Kind = WoTDocumentKindEnum.ThingDescription,
+                Format = "WoT-TD/1.1",
+                ContentType = "application/td+json",
+                Content = ByteString.From(Encoding.UTF8.GetBytes(description))
+            }).ConfigureAwait(false);
+            Assert.That(result.Outcome, Is.EqualTo(WoTOutcomeEnum.Success), result.Message);
+            return result.Resource!;
+        }
+
+        private static WotMaterializationCoordinator CreateCoordinator(
+            WotRegistryService registry, FakeWotProjectionHost observer)
+        {
+            var namespaces = new NamespaceTable();
+            namespaces.GetIndexOrAppend(Namespaces.WotCon);
+            ushort meterIndex = namespaces.GetIndexOrAppend(kMeterNamespace);
+            var context = new WotCanonicalViewGraphContext("urn:plant", Namespaces.WotCon, namespaces,
+                [new WotCanonicalViewSource(new NodeId("Meter/reading", meterIndex), NodeClass.Variable)]);
+            var views = new Moq.Mock<IWotPreparedViewProjectionHost>(Moq.MockBehavior.Strict);
+            views.SetupGet(host => host.SupportsPreparedPublication).Returns(true);
+            WotPreparedViewGraphState? graph = null;
+            views.Setup(host => host.PrepareAsync(
+                Moq.It.IsAny<ArrayOf<WotViewProjectionRequest>>(), Moq.It.IsAny<ArrayOf<WotViewProjectionHandle>>(),
+                Moq.It.IsAny<WotCommittedPublicationState>(), Moq.It.IsAny<CancellationToken>()))
+                .Returns((ArrayOf<WotViewProjectionRequest> updates, ArrayOf<WotViewProjectionHandle> removals,
+                    WotCommittedPublicationState previous, CancellationToken _) =>
+                {
+                    ByteString image = previous.RegistrySnapshot.CanonicalViewGraphState;
+                    WotCanonicalViewState? baseline = image.Length == 0 ? null : WotCanonicalViewState.Parse(image);
+                    var retired = removals.ToList().Select(view => view.ResourceXid)
+                        .Except(updates.ToList().Select(view => view.ResourceXid), StringComparer.Ordinal);
+                    WotCanonicalViewPreparation prepared = WotProjectionViewBuilder.PrepareCanonicalGraph(
+                        context, baseline, updates, retired.ToArrayOf());
+                    graph = new WotPreparedViewGraphState(
+                        prepared.State.ToByteString(),
+                        prepared.State.Views.ConvertAll(view => new WotViewProjectionHandle(
+                            view.ResourceXid, ExpandedNodeId.ToNodeId(view.ViewNodeId, namespaces),
+                            view.MaterializedNodeCount, omissions: view.Omissions)),
+                        prepared.AffectedResourceXids, namespaces.ToArrayOf());
+                    return new ValueTask<IWotPreparedViewPublication>(Moq.Mock.Of<IWotPreparedViewPublication>());
+                });
+            var publication = new Moq.Mock<IWotProjectionPublication>(Moq.MockBehavior.Strict);
+            publication.SetupGet(owner => owner.IsCurrent).Returns(true);
+            publication.Setup(owner => owner.DisposeAsync()).Returns(default(ValueTask));
+            publication.Setup(owner => owner.PrepareAsync(
+                Moq.It.IsAny<ArrayOf<WotProjectionChange>>(), Moq.It.IsAny<IWotPreparedViewPublication>(),
+                Moq.It.IsAny<CancellationToken>()))
+                .Returns((ArrayOf<WotProjectionChange> changes, IWotPreparedViewPublication _, CancellationToken _) =>
+                {
+                    var prepared = new Moq.Mock<IWotPreparedProjectionPublication>(Moq.MockBehavior.Strict);
+                    prepared.SetupGet(unit => unit.ViewGraph).Returns(graph);
+                    prepared.SetupGet(unit => unit.Projections).Returns(changes.ConvertAll(change =>
+                        new WotProjectionHandle(change.Document!.ClosureKey, (change.Current?.Generation ?? 0) + 1,
+                            null, [new NodeId("Meter", meterIndex)], 2)));
+                    prepared.SetupGet(unit => unit.CleanupFailure).Returns((Exception?)null);
+                    prepared.Setup(unit => unit.DisposeAsync()).Returns(default(ValueTask));
+                    prepared.Setup(unit => unit.CommitAsync(
+                        Moq.It.IsAny<Func<CancellationToken, ValueTask>>(), Moq.It.IsAny<Action>(),
+                        Moq.It.IsAny<CancellationToken>())).Returns(async (
+                            Func<CancellationToken, ValueTask> decide, Action publish, CancellationToken token) =>
+                        {
+                            await decide(token).ConfigureAwait(false);
+                            publish();
+                            observer.RecordCommitted(changes);
+                        });
+                    return new ValueTask<IWotPreparedProjectionPublication>(prepared.Object);
+                });
+            var capture = new Moq.Mock<IWotProjectionPublicationCapture>(Moq.MockBehavior.Strict);
+            capture.Setup(owner => owner.BeginAsync(null, Moq.It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask<IWotProjectionPublication>(publication.Object));
+            var host = new Moq.Mock<IWotInvocationProjectionHost>(Moq.MockBehavior.Strict);
+            host.SetupGet(owner => owner.SupportsPreparedPublication).Returns(true);
+            host.SetupGet(owner => owner.SupportedAtomicities).Returns([WoTAtomicityEnum.PerRegistry]);
+            host.Setup(owner => owner.CapturePublication()).Returns(capture.Object);
+            return new WotMaterializationCoordinator(registry, host.Object, viewProjectionHost: views.Object)
+            {
+                ServerNamespaceUris = namespaces,
+                RegistryOrigin = new WotRegistryOrigin("urn:plant:registry")
+            };
+        }
+
+        private sealed class PreparedMemoryStore : IWotRegistryPreparedStore
+        {
+            public bool SupportsPreparedCommits => true;
+
+            public ValueTask<WotRegistrySnapshot> LoadAsync(CancellationToken cancellationToken) =>
+                m_store.LoadAsync(cancellationToken);
+
+            public ValueTask CommitAsync(WotRegistrySnapshot snapshot, CancellationToken cancellationToken) =>
+                m_store.CommitAsync(snapshot, cancellationToken);
+
+            public async ValueTask<IWotRegistryValidatedGeneration> CaptureValidatedGenerationAsync(
+                CancellationToken cancellationToken)
+            {
+                WotRegistrySnapshot snapshot = await m_store.LoadAsync(cancellationToken).ConfigureAwait(false);
+                return Moq.Mock.Of<IWotRegistryValidatedGeneration>(generation => generation.Snapshot == snapshot);
+            }
+
+            public ValueTask<IWotRegistryPreparedCommit> PrepareCommitAsync(
+                WotRegistrySnapshot intendedSnapshot, IWotRegistryValidatedGeneration expectedGeneration,
+                WotRegistryCommitScope scope, CancellationToken cancellationToken)
+            {
+                WotRegistrySnapshot expected = expectedGeneration.Snapshot;
+                var pending = new Moq.Mock<IWotRegistryPreparedCommit>(Moq.MockBehavior.Strict);
+                pending.SetupGet(commit => commit.IntendedSnapshot).Returns(intendedSnapshot);
+                pending.Setup(commit => commit.DisposeAsync()).Returns(default(ValueTask));
+                pending.Setup(commit => commit.CommitAsync(Moq.It.IsAny<CancellationToken>()))
+                    .Returns(async (CancellationToken token) =>
+                    {
+                        Assert.That(await m_store.LoadAsync(token).ConfigureAwait(false), Is.SameAs(expected));
+                        await m_store.CommitAsync(intendedSnapshot, token).ConfigureAwait(false);
+                    });
+                return new ValueTask<IWotRegistryPreparedCommit>(pending.Object);
+            }
+
+            private readonly InMemoryWotRegistryStore m_store = new();
+        }
+
+        private static string Selection(string source) => $$"""
+            {
+              "@context":["https://www.w3.org/2022/wot/td/v1.1",{"uav":"http://opcfoundation.org/UA/WoT-Binding/"}],
+              "@type":["Thing","uav:projection"],"id":"urn:selector","title":"Instrument",
+              "security":"open","securityDefinitions":{"open":{"scheme":"nosec"} },
+              "uav:scenario":"urn:plant:instrument",
+              "uav:projects":[{"uav:sourceName":"input","href":"{{source}}","type":"application/td+json",
+                "uav:selectAll":true}]
+            }
+            """;
+
+        private const string kOrganizer = """
+            {
+              "@context":["https://www.w3.org/2022/wot/td/v1.1",{
+                "ua":"http://opcfoundation.org/UA/","uav":"http://opcfoundation.org/UA/WoT-Binding/"}],
+              "@type":["Thing","uav:projection"],"id":"urn:organizer","title":"Plant",
+              "security":"open","securityDefinitions":{"open":{"scheme":"nosec"}},
+              "uav:scenario":"urn:plant:overview",
+              "uav:projects":[{"uav:sourceName":"meter","href":"urn:meter","type":"application/td+json",
+                "uav:selectAll":true}],
+              "links":[{"rel":"ua:Organizes","href":"urn:selector","type":"application/td+json",
+                "uav:refName":"instrument"}]
+            }
+            """;
+
+        private const string kMeterNamespace = $"urn:wot:{WotRegistryGroups.ThingDescriptions}/meter";
+        private const string kMeter = $$"""
+            {
+              "@context":["https://www.w3.org/2022/wot/td/v1.1",{"uav":"http://opcfoundation.org/UA/WoT-Binding/"}],
+              "@type":"uav:object","id":"urn:meter","title":"Meter","uav:id":"nsu={{kMeterNamespace}};s=Meter",
+              "properties":{"reading":{"type":"number","uav:id":"nsu={{kMeterNamespace}};s=Meter/reading",
+                "forms":[{"href":"https://meter.test/reading"}]} }
+            }
+            """;
     }
 }

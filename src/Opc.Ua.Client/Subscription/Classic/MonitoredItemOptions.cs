@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
+
 namespace Opc.Ua.Client
 {
     /// <summary>
@@ -27,7 +29,6 @@ namespace Opc.Ua.Client
             AttributeId = Attributes.Value;
             Encoding = QualifiedName.Null;
             MonitoringMode = MonitoringMode.Reporting;
-            SamplingInterval = -1;
             DiscardOldest = true;
         }
 
@@ -118,8 +119,38 @@ namespace Opc.Ua.Client
         /// server-revised value for final timing. Very small intervals increase
         /// load; very large intervals reduce data freshness.
         /// </summary>
-        [DataTypeField(Order = 9)]
-        public partial int SamplingInterval { get; init; }
+        public int SamplingInterval
+        {
+            get => (int)Math.Max(int.MinValue, Math.Min(int.MaxValue, m_samplingInterval));
+            init => m_samplingInterval = value;
+        }
+
+        /// <summary>
+        /// Requested sampling interval in milliseconds, including fractional milliseconds.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">The interval is not finite.</exception>
+        public double SamplingIntervalMilliseconds
+        {
+            get => m_samplingInterval;
+            init
+            {
+                if (double.IsNaN(value) || double.IsInfinity(value))
+                {
+                    throw new ArgumentOutOfRangeException(nameof(value));
+                }
+                m_samplingInterval = value;
+            }
+        }
+
+        /// <summary>
+        /// Preserves the whole-millisecond field of the positional classic record.
+        /// </summary>
+        [DataTypeField(Order = 9, Name = nameof(SamplingInterval))]
+        internal int SerializedSamplingInterval
+        {
+            get => SamplingInterval;
+            set => m_samplingInterval = value;
+        }
 
         /// <summary>
         /// Optional server side filter controlling which data changes or events
@@ -154,5 +185,7 @@ namespace Opc.Ua.Client
         /// </summary>
         [DataTypeField(Order = 12)]
         public partial bool DiscardOldest { get; init; }
+
+        private double m_samplingInterval = -1;
     }
 }

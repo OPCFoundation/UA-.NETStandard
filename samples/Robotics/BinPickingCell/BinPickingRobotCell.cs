@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Opc.Ua;
+using Opc.Ua.OpenUsd.Server;
 using Opc.Ua.Robotics.Server;
 using Opc.Ua.Robotics.Server.Builders;
 using Opc.Ua.RobotIntent;
@@ -51,13 +52,15 @@ namespace Vision.BinPickingCell
             SimulatedArmExecutor executor,
             BinPickingPalletizerKinematics kinematics,
             BinPickingWorldState worldState,
-            IBinPickingTargetProvider targetProvider)
+            IBinPickingTargetProvider targetProvider,
+            IOpenUsdHostedStageProvider? openUsdMounts = null)
         {
             m_logger = logger ?? throw new ArgumentNullException(nameof(logger));
             m_executor = executor ?? throw new ArgumentNullException(nameof(executor));
             m_kinematics = kinematics ?? throw new ArgumentNullException(nameof(kinematics));
             m_worldState = worldState ?? throw new ArgumentNullException(nameof(worldState));
             m_targetProvider = targetProvider ?? throw new ArgumentNullException(nameof(targetProvider));
+            m_openUsdMounts = openUsdMounts;
             m_toolDownOrientation = executor.CurrentSnapshot.ToolPose.Orientation;
             m_executor.SnapshotChanged += OnSnapshotChanged;
             m_executor.ResolveLocationPosition = TryResolveLocationPosition;
@@ -68,6 +71,8 @@ namespace Vision.BinPickingCell
             m_executor.Diagnostic = message => m_logger.ArmTravel(message);
             UpdateMovingObstacles();
         }
+
+        private readonly IOpenUsdHostedStageProvider? m_openUsdMounts;
 
         internal ServerSystemContext SystemContext => m_systemContext ??
             throw new InvalidOperationException(
@@ -126,12 +131,12 @@ namespace Vision.BinPickingCell
                 .WithReady(true)
                 .WithMaxQueueDepth(16)
                 .Accepts<JointMoveIntentDataType>(cancelSupported: true)
-                .Accepts<LinearMoveIntentDataType>(cancelSupported: true, pauseSupported: true)
+                .Accepts<LinearMoveIntentDataType>()
                 .Accepts<PickIntentDataType>(cancelSupported: false)
                 .Accepts<PlaceIntentDataType>(cancelSupported: true)
                 .Accepts<GraspIntentDataType>(cancelSupported: false)
                 .Accepts<ReleaseIntentDataType>(cancelSupported: true)
-                .Accepts<WaitIntentDataType>(cancelSupported: true, pauseSupported: true);
+                .Accepts<WaitIntentDataType>();
 
             controller.State.Capabilities!.MissionsSupported!.Value = true;
             controller.State.Capabilities.BlendingSupported!.Value = false;

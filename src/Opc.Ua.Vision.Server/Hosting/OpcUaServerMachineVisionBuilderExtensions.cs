@@ -94,7 +94,9 @@ namespace Microsoft.Extensions.DependencyInjection
                 {
                     MachineVisionParts = selected.MachineVisionParts,
                     SpecificationVersion = selected.SpecificationVersion,
-                    AdditionalFacets = selected.AdditionalFacets,
+                    MaxInlineFeedbackImageSize = selected.MaxInlineFeedbackImageSize,
+                    OverlayEnabled = selected.OverlayEnabled,
+
                     InstanceNamespaceUri =
                         machinery.Context.NamespaceUris.GetString(machinery.InstanceNamespaceIndex) ??
                         throw new InvalidOperationException("The Machinery instance namespace is not registered.")
@@ -143,7 +145,7 @@ namespace Microsoft.Extensions.DependencyInjection
 
             public ValueTask DisposeAsync()
             {
-                return m_registry.DisposeMachineVisionResourcesAsync();
+                return m_registry.DisposeOwnedResourcesAsync();
             }
 
             private readonly VisionServerOptions m_options;

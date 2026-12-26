@@ -96,6 +96,31 @@ in NodeSet source order, including names used by instance nodes.
 Existing document IDs are preserved. Titles remain the source DisplayNames;
 `uav:id` remains the namespace-qualified native node identity.
 
+### Server-level Thing Descriptions
+
+The NodeSet2 command does not export live Server applications. A producer
+can use `WotServerThingDescriptionExporter.ExportAsync` from
+`Opc.Ua.WotCon.Client` with the selected Server's authenticated UA TCP
+Session and the Sessions for any known distinct instances in its export
+scope. The exporter reads `ServerArray[0]` over the captured Session and
+checks the exact URI against the channel certificate. It never uses the
+discovery URL, the exporter application's URI, or a namespace index.
+The producer establishes Session trust and supplies one Session per other
+application instance. The exporter is available through `AddWotConClient`
+or direct construction:
+
+```csharp
+var exporter = new WotServerThingDescriptionExporter();
+ByteString td = await exporter.ExportAsync(
+    selectedServerBindingProvider, otherServerBindingProviders, draft.RootElement, ct);
+```
+
+For `urn:example:server:Pump`, a Server-level TD without an authored ID
+receives `urn:opcua:wot:server:urn%3Aexample%3Aserver%3APump`. Missing,
+invalid, or conflicting identity prevents generation. The lower-level
+`WotThingDescriptionExport.TryWrite` helper leaves authored root IDs and
+individual-Node TDs unchanged. The generated ID is not a retrieval location.
+
 ### Names and publisher metadata
 
 The exporter writes `uav:fullName` and `uav:typeName` independently of the

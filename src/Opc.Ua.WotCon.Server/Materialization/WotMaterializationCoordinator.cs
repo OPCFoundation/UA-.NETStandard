@@ -306,7 +306,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     LoadState = selected.Resource.LoadState,
                     Generation = m_generation,
                     ContentDigest = selected.Version is null ? ByteString.Empty : selected.Version.Digest,
-                    Message = "The selected Version is disabled or has no committed content."
+                    Message = new LocalizedText("The selected Version is disabled or has no committed content.")
                 });
                 skipped++;
             }
@@ -1230,9 +1230,9 @@ namespace Opc.Ua.WotCon.Server.Materialization
                         MaterializedNodeCount = (uint)(perMemberNodeCount.TryGetValue(
                             member.Xid, out int c) ? c : 0),
                         ContentDigest = DigestOf(member),
-                        Message = "Dry run; no projection committed. Candidate generation " +
+                        Message = new LocalizedText("Dry run; no projection committed. Candidate generation " +
                             generation.ToString(CultureInfo.InvariantCulture) +
-                            "."
+                            ".")
                     });
                 }
                 return new ClosureOutcome(
@@ -1394,9 +1394,9 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     MaterializedNodeCount = (uint)nodeCount,
                     RootNodeId = rootNodeId,
                     ContentDigest = DigestOf(member),
-                    Message = projectionWarning.Length != 0
+                    Message = new LocalizedText(projectionWarning.Length != 0
                         ? "Projected with warning: " + projectionWarning
-                        : degraded ? DescribeDegradedBindings(degradationReasons) : "Projected."
+                        : degraded ? DescribeDegradedBindings(degradationReasons) : "Projected.")
                 });
                 projections.Add(new WotResourceProjection(
                     member.GroupId,
@@ -1529,8 +1529,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
                             if (removalFailure is not null)
                             {
                                 result.Outcome = WoTOutcomeEnum.Warning;
-                                result.Message += " Removal committed; cleanup failed: " +
-                                    DescribeCommittedFailure(removalFailure);
+                                result.Message = AppendLoadDiagnostic(result.Message,
+                                    "Removal committed; cleanup failed: " + DescribeCommittedFailure(removalFailure));
                             }
                             results.Add(result);
                         }
@@ -1895,7 +1895,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 MaterializedNodeCount = (uint)(localNodeCount + plan.MaterializedNodeCount),
                 RootNodeId = viewNodeId,
                 ContentDigest = DigestOf(member),
-                Message = message
+                Message = new LocalizedText(message)
             });
             viewProjections.Add(new WotResourceProjection(
                 member.GroupId,
@@ -2062,7 +2062,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
         /// closure then fails strictly or materializes degraded, and the
         /// failure names the affordance rather than being swallowed here.
         /// </remarks>
-        private async ValueTask<WotBindingPlanRequest> BuildPlanRequestAsync(
+        private ValueTask<WotBindingPlanRequest> BuildPlanRequestAsync(
             WotResource resource,
             WotResourceVersion version,
             ByteString content,
@@ -2070,18 +2070,10 @@ namespace Opc.Ua.WotCon.Server.Materialization
             IReadOnlyDictionary<string, ByteString> contentCache,
             CancellationToken cancellationToken)
         {
-            byte[] utf8 = content.Span.ToArray();
             var thingResolver = new SnapshotThingResolver(snapshot, contentCache);
-            WotEventSelectionCatalog catalog = await WotBindingPlanRequest
-                .ResolveEventSelectionsAsync(
-                    utf8,
-                    thingResolver,
-                    m_converterOptions.MaxJsonDepth,
-                    null,
-                    cancellationToken)
-                .ConfigureAwait(false);
-            return WotBindingPlanRequest.FromDocument(
-                resource.Xid, resource.Kind, utf8, catalog, m_converterOptions.MaxJsonDepth);
+            return WotBindingPlanRequest.FromDocumentAsync(
+                resource.Xid, resource.Kind, content.Memory, thingResolver, m_converterOptions.MaxJsonDepth,
+                cancellationToken: cancellationToken);
         }
 
         private string BinderVersion
@@ -2548,7 +2540,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 Generation = generation,
                 MaterializedNodeCount = 0,
                 ContentDigest = DigestOf(resource),
-                Message = message ?? string.Empty
+                Message = new LocalizedText(message)
             };
         }
 
@@ -2568,7 +2560,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 Generation = generation,
                 MaterializedNodeCount = (uint)resource.MaterializedNodeCount,
                 ContentDigest = DigestOf(resource),
-                Message = "Content digest unchanged."
+                Message = new LocalizedText("Content digest unchanged.")
             };
         }
 
@@ -2588,9 +2580,9 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 Generation = generation,
                 MaterializedNodeCount = 0,
                 ContentDigest = member.ContentDigest,
-                Message = "Dry run; projection would be retired at candidate generation " +
+                Message = new LocalizedText("Dry run; projection would be retired at candidate generation " +
                     generation.ToString(CultureInfo.InvariantCulture) +
-                    "."
+                    ".")
             };
         }
 
@@ -2623,10 +2615,11 @@ namespace Opc.Ua.WotCon.Server.Materialization
             {
                 FormatValidated = false,
                 FormatOutcome = WoTOutcomeEnum.Skipped,
-                FormatReason = "Projection succeeded; full format validation was not performed.",
+                FormatReason = new LocalizedText("Projection succeeded; full format validation was not performed."),
                 CompatibilityValidated = false,
                 CompatibilityOutcome = WoTOutcomeEnum.Skipped,
-                CompatibilityReason = "Projection success does not establish compatibility validation.",
+                CompatibilityReason = new LocalizedText(
+                    "Projection success does not establish compatibility validation."),
                 ValidatedAt = DateTime.UtcNow,
                 VocabularyVersion = WotNodeSetConverter.VocabularyNamespace
             };
@@ -2640,10 +2633,10 @@ namespace Opc.Ua.WotCon.Server.Materialization
             {
                 FormatValidated = !compatibility,
                 FormatOutcome = compatibility ? WoTOutcomeEnum.Skipped : WoTOutcomeEnum.Failed,
-                FormatReason = compatibility ? string.Empty : reason ?? string.Empty,
+                FormatReason = compatibility ? LocalizedText.Null : new LocalizedText(reason),
                 CompatibilityValidated = compatibility,
                 CompatibilityOutcome = compatibility ? WoTOutcomeEnum.Failed : WoTOutcomeEnum.Skipped,
-                CompatibilityReason = compatibility ? reason ?? string.Empty : string.Empty,
+                CompatibilityReason = compatibility ? new LocalizedText(reason) : LocalizedText.Null,
                 ValidatedAt = DateTime.UtcNow,
                 VocabularyVersion = WotNodeSetConverter.VocabularyNamespace
             };

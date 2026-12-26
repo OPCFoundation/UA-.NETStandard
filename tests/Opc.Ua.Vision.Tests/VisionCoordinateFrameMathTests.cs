@@ -262,7 +262,7 @@ namespace Opc.Ua.Vision.Tests
                     "base",
                     VisionFrameRoleEnum.Base,
                     string.Empty,
-                    VisionCoordinateFrameMath.Identity("base"))
+                    null)
             };
 
             VisionPose3DDataType pose = VisionCoordinateFrameMath.TransformFromTo(frames, "base", "base");
@@ -285,7 +285,7 @@ namespace Opc.Ua.Vision.Tests
                 s_doubleValues4);
             var frames = new Dictionary<string, VisionCoordinateFrameMath.CoordinateFrameSnapshot>(StringComparer.Ordinal)
             {
-                ["base"] = new("base", VisionFrameRoleEnum.Base, string.Empty, VisionCoordinateFrameMath.Identity("base")),
+                ["base"] = new("base", VisionFrameRoleEnum.Base, string.Empty, null),
                 ["flange"] = new("flange", VisionFrameRoleEnum.MechanicalInterface, "base", flangeInBase),
                 ["camera"] = new("camera", VisionFrameRoleEnum.Camera, "flange", cameraInFlange)
             };
@@ -297,8 +297,87 @@ namespace Opc.Ua.Vision.Tests
             Assert.That(poseCameraInBase.FrameId, Is.EqualTo("base"));
         }
 
+        [TestCase("image", "root", 1.0, -2.0, 3.0, 0.5, 0.5, 0.5, 0.5)]
+        [TestCase("root", "image", 2.0, -3.0, -1.0, -0.5, -0.5, -0.5, 0.5)]
+        [TestCase("image", "gallery", 0.0, 3.0, 2.0, k_quarterTurn, 0.0, 0.0, k_quarterTurn)]
+        [TestCase("image", "label", -1.0, -1.0, -4.0, 0.0, 0.0, k_quarterTurn, k_quarterTurn)]
+        public void TransformFromToMatchesIndependentQuarterTurnVectors(
+            string source, string target,
+            double x, double y, double z, double qx, double qy, double qz, double qw)
+        {
+            VisionPose3DDataType actual = VisionCoordinateFrameMath.TransformFromTo(CreateBranchTree(), source, target);
+
+            AssertPositionEqual(actual, x, y, z);
+            AssertOrientationEqual(actual, qx, qy, qz, qw);
+            Assert.That(actual.FrameId, Is.EqualTo(target));
+            Assert.That(actual.Covariance.Count, Is.Zero);
+        }
+
         [Test]
-        public void TransformFromToDetectsCycleAndThrowsBadInvalidArgument()
+        public void TransformFromToDoesNotRequireATransformAboveTheCommonAncestor()
+        {
+            Dictionary<string, VisionCoordinateFrameMath.CoordinateFrameSnapshot> frames = CreateBranchTree();
+            frames["gallery"] = frames["gallery"] with { Transform = null };
+
+            VisionPose3DDataType actual = VisionCoordinateFrameMath.TransformFromTo(frames, "image", "label");
+
+            AssertPositionEqual(actual, -1.0, -1.0, -4.0);
+            AssertOrientationEqual(actual, 0.0, 0.0, k_quarterTurn, k_quarterTurn);
+        }
+
+        [Test]
+        public void TransformFromToRejectsDisconnectedTrees()
+        {
+            Dictionary<string, VisionCoordinateFrameMath.CoordinateFrameSnapshot> frames = CreateBranchTree();
+            frames.Add("other", new("other", VisionFrameRoleEnum.Other, string.Empty, null));
+
+            ServiceResultException error = Assert.Throws<ServiceResultException>(
+                () => VisionCoordinateFrameMath.TransformFromTo(frames, "image", "other"))!;
+
+            Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadNoMatch));
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void TransformFromToRejectsMissingOrMislabelledRequiredEdges(bool missing)
+        {
+            Dictionary<string, VisionCoordinateFrameMath.CoordinateFrameSnapshot> frames = CreateBranchTree();
+            frames["label"] = frames["label"] with
+            {
+                Transform = missing ? null : MakePose("gallery", [2, 0, 0], [0, k_quarterTurn, 0, k_quarterTurn])
+            };
+
+            ServiceResultException error = Assert.Throws<ServiceResultException>(
+                () => VisionCoordinateFrameMath.TransformFromTo(frames, "image", "label"))!;
+
+            Assert.That(error.StatusCode,
+                Is.EqualTo(missing ? StatusCodes.BadNoMatch : StatusCodes.BadInvalidArgument));
+        }
+
+        [Test]
+        public void TransformFromToDoesNotReturnIdentityForAnUnknownFrame()
+        {
+            ServiceResultException error = Assert.Throws<ServiceResultException>(
+                () => VisionCoordinateFrameMath.TransformFromTo(CreateBranchTree(), "ghost", "ghost"))!;
+
+            Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
+        }
+
+        [Test]
+        public void TransformFromToRejectsASnapshotWithADifferentFrameId()
+        {
+            Dictionary<string, VisionCoordinateFrameMath.CoordinateFrameSnapshot> frames = CreateBranchTree();
+            frames["image"] = frames["image"] with { FrameId = "other" };
+
+            ServiceResultException error = Assert.Throws<ServiceResultException>(
+                () => VisionCoordinateFrameMath.TransformFromTo(frames, "image", "root"))!;
+
+            Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
+        }
+
+        [TestCase("a")]
+        [TestCase("b")]
+        public void TransformFromToDetectsCycleAndThrowsBadInvalidArgument(string target)
         {
             VisionPose3DDataType identity = VisionCoordinateFrameMath.Identity(string.Empty);
             var frames = new Dictionary<string, VisionCoordinateFrameMath.CoordinateFrameSnapshot>(StringComparer.Ordinal)
@@ -308,7 +387,7 @@ namespace Opc.Ua.Vision.Tests
             };
 
             ServiceResultException ex = Assert.Throws<ServiceResultException>(
-                () => VisionCoordinateFrameMath.TransformFromTo(frames, "a", "b"))!;
+                () => VisionCoordinateFrameMath.TransformFromTo(frames, "a", target))!;
 
             Assert.That(ex.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
         }
@@ -393,6 +472,25 @@ namespace Opc.Ua.Vision.Tests
                 Assert.That(VisionCoordinateFrameMath.OrientationLength, Is.EqualTo(4));
             });
         }
+
+        private static Dictionary<string, VisionCoordinateFrameMath.CoordinateFrameSnapshot> CreateBranchTree()
+        {
+            // Rotations are about +Z, +X, -Z, and +Y respectively.
+            return new Dictionary<string, VisionCoordinateFrameMath.CoordinateFrameSnapshot>(StringComparer.Ordinal)
+            {
+                ["root"] = new("root", VisionFrameRoleEnum.World, string.Empty, null),
+                ["gallery"] = new("gallery", VisionFrameRoleEnum.Other, "root",
+                    MakePose("root", [4, -2, 1], [0, 0, k_quarterTurn, k_quarterTurn])),
+                ["image"] = new("image", VisionFrameRoleEnum.Other, "gallery",
+                    MakePose("gallery", [0, 3, 2], [k_quarterTurn, 0, 0, k_quarterTurn])),
+                ["display"] = new("display", VisionFrameRoleEnum.Other, "gallery",
+                    MakePose("gallery", [1, 1, 1], [0, 0, -k_quarterTurn, k_quarterTurn])),
+                ["label"] = new("label", VisionFrameRoleEnum.Other, "display",
+                    MakePose("display", [2, 0, 0], [0, k_quarterTurn, 0, k_quarterTurn]))
+            };
+        }
+
+        private const double k_quarterTurn = 0.7071067811865476;
 
         private static VisionPose3DDataType MakePose(string frameId, double[] position, double[] quaternion)
         {

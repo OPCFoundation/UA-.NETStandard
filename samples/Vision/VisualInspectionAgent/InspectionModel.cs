@@ -143,7 +143,7 @@ namespace Vision.VisualInspectionAgent
                 characteristics.Add(new VisionCharacteristicDataType
                 {
                     CharacteristicId = recipe.CharacteristicId,
-                    Name = recipe.Name,
+                    Name = new LocalizedText(recipe.Name),
                     Nominal = recipe.Nominal,
                     Actual = measurement.Actual,
                     Deviation = measurement.Actual - recipe.Nominal,

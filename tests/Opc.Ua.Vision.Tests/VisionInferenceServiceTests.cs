@@ -591,7 +591,7 @@ namespace Opc.Ua.Vision.Tests
                 {
                     new()
                     {
-                        Name = "diameter",
+                        Name = new LocalizedText("diameter"),
                         Status = VisionToleranceStatusEnum.InTolerance,
                         Deviation = 0.01
                     }
@@ -606,7 +606,7 @@ namespace Opc.Ua.Vision.Tests
                     Assert.That(summary.RecipeId, Is.EqualTo("recipe-1"));
                     Assert.That(summary.TotalCharacteristics, Is.EqualTo(2));
                     Assert.That(summary.Items.Count, Is.EqualTo(1));
-                    Assert.That(summary.Items[0].Name, Is.EqualTo("diameter"));
+                    Assert.That(summary.Items[0].Name.Text, Is.EqualTo("diameter"));
                 });
         }
 

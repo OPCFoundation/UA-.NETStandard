@@ -25,6 +25,7 @@ authoring and runtime integration.
 ## Contents
 
 - [Conversion providers](#conversion-providers)
+  - [Shared WoT and OpenUSD test corpus](#shared-wot-and-openusd-test-corpus)
   - [DataType declaration inputs](#datatype-declaration-inputs)
 - [Which specification revision this tracks](#which-specification-revision-this-tracks)
 - [Importable output](#importable-output)
@@ -67,6 +68,115 @@ An embedded `uav:nodeSet` needs no external model fetch. Required models absent
 from both the converted document and the caller's resolver remain diagnostics.
 These conversion contracts do not establish Full-profile or full JSON Schema
 conformance.
+
+### Shared WoT and OpenUSD test corpus
+
+The `WOT-BINDING-COMMON` handoff uses the frozen
+[`WOT-CONTEXT-FIXTURE` corpus](../tests/Opc.Ua.Types.Tests/Wot/Assets/wot-metaverse-boundary-vectors.json).
+Consumers share `tests\Common\WotSpecVectors.cs` and embed the same asset under
+the logical name `wot-metaverse-boundary-vectors.json`. Call
+`MetaverseBoundaryEdition(revision, sha256, edition)` with revision `1.0.0` and
+SHA-256 `308b24ff894086c2fe9157f91c753584d5458fc0cc4d12186549aced74d8db76`.
+Select `wot-current` for the authored managed inputs or
+`openusd-binding-normative` for the separate OpenUSD Binding edition.
+The loader rejects an unknown revision, hash or edition instead of substituting
+another entry. The `received` and `parentReceived` strings represent exact
+UTF-8 bytes after decoding the JSON string. Do not reserialize them, remove
+whitespace or strip a BOM before checking a source pin.
+
+The Binding edition entry is provenance metadata, not runtime admission.
+One of its historical source digests could not be reproduced: the Git blob
+`74d66f6efafce96e05deb0425bf671a8c1a7582e` for `cloudevents/extensions/opcua.md`
+at `6ac67d40c38e63621d32f29c9f1a0d69c2d583da` hashes to
+`62d5c3871177f9a4152c2005af212d273e9de39e2e5a0df9b54cd86246d21e86`, not to the
+recorded `1e6df1cde4c49086522bb311944f77e666e238aef2d9d2bf6ce57e8ef6e73977`.
+The original corpus is unchanged. Do not use that entry as verified source-byte
+evidence until the discrepancy is reconciled.
+
+`WotMetaverseBoundaryContractTests` provides only these managed observations:
+
+| Authored observation | Executable scope |
+|---|---|
+| WoT Connectivity [`CTT-WOTC-VERSION-102`][wot-captured-floor-ctt] expected 3-5, 7, 10 and 13 (admission only); [`CTT-WOTC-VERSION-103`][wot-captured-source-ctt] expected 4-5 (exact source and diagnostics only) | `CapturedSourceUsesExactPin` checks the supplied identity, profile, line, floor and original bytes against the frozen capture. `RawReplayDoesNotWaiveCapturedCompatibility` and `RawReplayRejectsAReplacementAndChangedBytes` check exact replay, rejection of a same-digest replacement and the separate compatibility gate. These checks do not acquire a snapshot, query providers, or run `Refresh`. |
+| WoT ModelMapping [`CTT-WOTB-CORRESPONDENCE-001`][wot-c8-declaration] expected 1 (direct affordance only) | `AdmittedSourceVerifiesOnlyItsAuthorizedDeclaration` verifies the original occurrence and parent pins and resolves the encoded pointer to the authorized declaration. A same-typed sibling assignment does not verify. |
+| WoT Projection [`CTT-WOTB-VALIDATION-035`][wot-c8-source-pin] expected 1-3 | `ImportedProjectionRequiresExactBytesAndRetainsOrigin` resolves the selected property from the exact authored source bytes and rejects a whitespace-only change with a diagnostic identifying that source. It does not test the parsed-only case. |
+| WoT Projection [`CTT-WOTP-MERGE-002`][wot-c8-source-origin] expected 1-3 (resolver observations) | `ImportedProjectionRequiresExactBytesAndRetainsOrigin` checks that the imported reference keeps the original URI and pointer, using the containing source rather than the Projection location, and that the local property has no invented upstream origin. This does not publish the resolved view. |
+| Managed source schema, no CTT credit | `SourceSchemaUsesItsOwnTypedAnnotations` observes the scalar `UInt16` and source-context BrowseName; a detached schema is rejected. It does not verify declaration correspondence or author native annotations. |
+
+The remaining vectors do not by themselves prove live selection, native
+capture acquisition, captured Projection, or plan-local composition.
+Generated publication records,
+native and AOT execution, and the OpenUSD Binding B-W7 adapter, publisher,
+application receipt, consumer and MQTT5/Stage paths are also unassessed. No
+complete CTT case or conformance unit is claimed.
+
+[wot-c8-source-pin]: https://github.com/OPCF-Members/OPC10100-WoT/blob/6d9d1af97816c60a9ddd0030afd70af4b8b42d20/source/WoT-Projections/ctt-tests.md#ctt-wotb-validation-035
+[wot-c8-source-origin]: https://github.com/OPCF-Members/OPC10100-WoT/blob/6d9d1af97816c60a9ddd0030afd70af4b8b42d20/source/WoT-Projections/ctt-tests.md#ctt-wotp-merge-002
+[wot-c8-declaration]: https://github.com/OPCF-Members/OPC10100-WoT/blob/6d9d1af97816c60a9ddd0030afd70af4b8b42d20/source/WoT-ModelMapping/ctt-tests.md#ctt-wotb-correspondence-001
+
+### Captured source admission
+
+An `IWotThingResolver` can use `WotResolverResult.AdmitCapturedIncrementalThing`
+or `WotResolverResult.AdmitCapturedSemVerThing` to check an acquired result.
+Both require the exact binding, trusted publication facts, and original bytes.
+They verify that the source, Thing identifier, and exact revision match and
+check both SHA-256 digests before deciding compatibility. A failure is terminal;
+the check never looks up an alternate version.
+
+The Incremental check applies the required line and optional numeric floor.
+The SemVer check applies the effective precedence floor and caps TD targets at
+the floor's major version, including prereleases of the next major. It does not
+cap TM targets and does not apply the live-selection `AllowPrerelease` option.
+The caller can explicitly reject prerelease captures.
+
+The caller still verifies the manifest, derives occurrence requirements, and
+establishes publication authority. Capture admission does not resolve a channel,
+validate the document, or re-fetch an independently admitted resolved Thing
+Description. The scoped tests do not run the live Refresh procedure:
+
+| Authored case | Exact CU selectors | Scoped checks |
+|---|---|---|
+| [`CTT-WOTC-VERSION-102`][wot-captured-floor-ctt] | `WOTC-VersionLifecycle`, `WOTC-DependencySnapshots`, `WOTC-Refresh` | Expected 3: `CapturedSemVerUsesEffectiveFloorAndOnlyCapsTd` checks the floor and TD cap, including next-major prereleases. Expected 11: `RejectsMalformedOrGeneratedSemVerFloor` checks malformed floor values, not occurrence grammar. |
+| [`CTT-WOTC-VERSION-103`][wot-captured-source-ctt] | `WOTC-Refresh`, `WOTC-DependencySnapshots` | Expected 4–5: `RejectsUnverifiedSemVerCaptureWithoutSubstitution` and `CapturedPrereleaseFollowsPrecedenceAndExplicitCallerAcceptance` check exact identity, digest and caller acceptance. |
+
+[wot-captured-floor-ctt]: https://github.com/OPCF-Members/OPC10100-WoT/blob/6d9d1af97816c60a9ddd0030afd70af4b8b42d20/source/WoT-Connectivity/ctt-tests.md#ctt-wotc-version-102
+[wot-captured-source-ctt]: https://github.com/OPCF-Members/OPC10100-WoT/blob/6d9d1af97816c60a9ddd0030afd70af4b8b42d20/source/WoT-Connectivity/ctt-tests.md#ctt-wotc-version-103
+
+### Raw exact replay
+
+`WotResolverResult.AdmitRawExactReplay` is a separate, byte-only check. Supply
+the caller's source-scoped `WotRawReplayPin` (exact Version, SHA-256 digest, or
+both), the independently authenticated source revision and digest, the acquired
+bytes, and the authorization decision for that revision. If both retained pin
+fields are present, both must match. Replay uses no provider and cannot silently
+substitute another revision or source.
+
+Replay does not parse the document, infer a version profile, or apply a floor,
+line, cap, or prerelease requirement. A successful replay result does not waive
+any of the separate capture checks. The Types tests
+`ExactReplayDoesNotWaiveCapturedIncrementalAcceptance` and
+`ExactReplayDoesNotWaiveCapturedSemVerCap` address the replay/acceptance
+distinctions in [`CTT-WOTC-VERSION-102`][wot-captured-floor-ctt] (expected
+results 7, 10 and 13 as applicable) and
+[`CTT-WOTC-VERSION-103`][wot-captured-source-ctt] (expected result 4), not live
+retrieval, Refresh, or service authorization.
+
+`WotProjectionResolver.ResolveCapturedCompositionAsync` takes caller-authorized
+captured TDs with original document locations, authenticated publication facts,
+and exact bytes. It checks each manifest pin and the matching Incremental or
+SemVer requirements before resolving direct read-only HTTP(S) scalar member
+bindings. It does not retrieve sources or forms. Contributing captures retain
+their original property pointers and verified source links. A selected nested
+TD plan may enumerate exact captured scalar properties through one plan layer.
+The resolver verifies all of that plan's selections and declared pins before
+binding the outer members, and retains the contributing nested plan's links
+even when the outer plan does not bind every selected property.
+
+A contributing scalar TD may carry simple `uav:resolvedSource` links. Relative
+links use the containing document's acquired location, not its runtime `base`.
+An independent exact retained revision and `AuthorizeRetainedPinVerification`
+are required to verify each inherited link. The bounded path does not admit
+additional link facts, deeper inherited closure, local composition or repeats.
 
 ### DataType declaration inputs
 
@@ -212,7 +322,7 @@ them.
 | `uav:containedIn` (Section 6.3) | **Default** / **Fails** | Absent: no parent is recorded. Malformed (not a non-empty string, or naming the type itself, which is a cycle): `InvalidContainment` error. The reciprocal "the named composite exists" check is cross-document and out of scope for the single-document converter, which validates range and self-cycle only. Present and valid: preserved via residue. |
 | `uav:unitProperty` (Section 6.4) | **Default** / **Fails** | Absent: the affordance names no unit Property. Malformed (not a canonical RFC 6901 pointer of the form `/properties/<name>`, naming the affordance that carries it, or resolving to something other than a sibling property affordance whose DataSchema `type` is `string`): `InvalidUnitPointer` error. Present and valid: the named affordance becomes the annotated Variable's own `EngineeringUnits` Property (`HasProperty`), unless it states its own `uav:componentOf`. |
 | `uav:engineeringUnits` (Section 6.4.1) | **Default** / **Fails** | Absent: no `EUInformation` value is materialized. Malformed (not an object carrying `namespaceUri`, an integer `unitId` and `displayName`): `InvalidEngineeringUnits` error. Present and valid: the affordance's Variable gets `DataType` `EUInformation` (`i=887`) — unless `uav:mapToType` pins another — and a `Value` holding the `EUInformation` in its default XML encoding (`i=888`). |
-| `minimum` / `maximum` (Section 6.4.1) | **Default** / **Fails** | Absent, or only one of the two: no `EURange` Property is materialized. `minimum` above `maximum`: `InvalidRangeValue` error. Present and valid: an `EURange` Property (`Range` `i=884`, `HasTypeDefinition` `PropertyType`, `HasModellingRule` `Mandatory`, NodeId `ns=1;s=/nsu=<escaped model NamespaceUri>;<rootLocal>/nsu=<escaped model NamespaceUri>;<propertyLocal>/EURange` (Annex G.1)) holding the interval, or the value of the `EURange` affordance the document authored itself. |
+| `minimum` / `maximum` and `uav:euRange` | **Default** / **Fails** | A property with `@type: uav:separateEngineeringRange` has payload-only bounds; `uav:euRange` carries any engineering endpoints. The revision string alone does not change established legacy bounds. Reversed bounds, non-finite engineering endpoints, and disagreement with an established native `EURange` are reported. No native `EURange` Property is created from range metadata alone. |
 | `uav:instrumentRange` (Section 6.4.1) | **Default** / **Fails** | Absent: no `InstrumentRange` Property. Malformed, or an engineering range not contained in it: `InvalidRangeValue` error. Present and valid: an `InstrumentRange` Property (`Range` `i=884`, `HasModellingRule` `Optional`) holding the interval. |
 | `uav:scaleFactor` (Section 6.4) | **Default** / **Fails** | Absent: identity scaling (factor `1`). Malformed (not a non-zero number): `InvalidModelVocabularyValue` error. Present and valid: preserved via residue. It is a static presentation and transport transform, never derived from — nor used to derive — `EngineeringUnits`, `EURange` or `InstrumentRange`. |
 | `uav:decimalPlaces` (Section 6.4) | **Default** / **Fails** | Absent: no rounding is recorded. Malformed (not an integer greater than or equal to zero; `2.0` is rejected as a non-integer literal): `InvalidModelVocabularyValue` error. Present and valid: preserved via residue. |
@@ -227,6 +337,44 @@ them.
 | `uav:browsePathAnchor` (Section 5.1.4) | **Default** / **Fails** | Absent: a relative `uav:browsePath` resolves against the nearest enclosing `uav:id`. Malformed (not an ExpandedNodeId): `ValidationError` error; the session-local `ns=<index>` form is reported `NonPortableIdentity` (an error unless `AllowNonPortableIdentifiers` is set). Present and valid: preserved via residue. |
 
 ## Portable identity and preservation semantics
+
+Use `WotNodeSetConverter.FromNodeSetTypeModel` to emit a standalone type
+Thing Model with its logical `id`. When no authored ID exists, the converter
+derives the ID from the resolved native type's namespace and typed identifier.
+The namespace must match exactly one direct `Model` entry; `RequiredModel`
+entries do not establish ownership. A NodeSet without a matching `Models` entry
+cannot generate a standalone type model. This ID identifies the type, not a revision,
+and does not authorize publication.
+
+For a standalone type model with no authored `version.model`, the converter
+uses the owner's first non-empty `Version`, `ModelVersion`, or
+`PublicationDate`, in that order. No revision metadata means the converter
+omits `version.model` and reports a warning. A supplied NodeSet2 byte sequence
+preserves the original date attribute spelling; an in-memory NodeSet uses the
+date's NodeSet2 serialization. Authored IDs and version members are retained.
+
+Use `FromNodeSetTypeModelDocumentsAsync` to apply the same rules to a verified
+set. It keeps document order, hrefs and typed links, and rejects the whole set
+if a logical ID identifies two distinct native types, even when the version
+labels differ. This conversion does not publish the resulting documents.
+
+`WotDeclarationCorrespondence.VerifyDirectAffordance` checks an
+`uav:instanceOfDeclaration` assertion on a direct TD property, action, or
+event. Supply the admitted TD's location and occurrence pointer, plus the
+applicable parent TM's exact location, SHA-256 pin, and received bytes. The
+authority must establish the full assignment for that exact TD representation
+and occurrence, including whether an empty assignment is valid under the
+effective model. The verifier checks same-kind declaration pointers and exact
+set equality without doing retrieval or inferring an assignment from names or
+types. An omitted assertion is returned as unknown, not as an empty assignment.
+
+`VerifyForwardComponent` uses the same fact for a forward standard component
+link to an admitted Object TD. The application supplies the exact child TD
+pin and bytes; a correspondence assertion on the link must select a component
+template's `uav:declaration`, not the referenced type. The fact retains both
+document pins even when the role assertion is omitted. It verifies one
+authored edge, not an ancestor path. Custom reference types and declarations
+stored in inherited or imported models are outside this verifier's scope.
 
 The following sections describe generated NodeId identity and the distinct
 measurements used for preserved JSON values.
@@ -810,10 +958,12 @@ provider in DI; direct converter calls have the same fallback. A quantity kind
 returned by `UnitMappingProvider` takes precedence over contextual enrichment;
 an authored QUDT annotation takes precedence over either provider.
 
-`unit`, `uav:unitProperty`, `uav:engineeringUnits`, `minimum`/`maximum` and
-`uav:instrumentRange` are **mapped**, not carried: each names a Property Node
-of an `AnalogUnitType` or `AnalogItemType` Variable, and both directions
-materialize it.
+The converter maps units, engineering endpoints and instrument limits to
+distinct OPC UA facts. On a property affordance, the expanded type
+`http://opcfoundation.org/UA/WoT-Binding/separateEngineeringRange` makes
+`minimum` and `maximum` payload-only constraints. Aliases resolve in that
+property's JSON-LD context. Siblings and unmarked legacy bounds retain their
+meaning regardless of the Binding revision string.
 
 The [export tool](WotExportTool.md#payload-schemas-and-engineering-metadata)
 uses named value schemas with separate `uav:euRange` engineering metadata and
@@ -859,10 +1009,13 @@ a fact about the machine representation rather than an engineering range.
 **WoT to NodeSet.** `uav:engineeringUnits` materializes the `EUInformation`
 value; `uav:unitProperty` makes the affordance it names a `HasProperty` child of
 the annotated Variable, unless that affordance states its own `uav:componentOf`;
-`minimum`/`maximum` and `uav:instrumentRange` materialize `EURange` and
-`InstrumentRange` Properties (`Range` `i=884`, `PropertyType`), or fill in the
-value of the Node an authored `EURange`/`InstrumentRange` affordance already
-produced.
+`uav:instrumentRange` materializes the `InstrumentRange` Property. Valid legacy
+engineering bounds or explicit `uav:euRange` fill an established, declared
+`EURange` only. In `uav:euRange`, an omitted endpoint is unknown, an empty
+object has two unknown endpoints, and a missing annotation advertises no
+separate range. Without native ownership evidence the converter retains this
+JSON as residue instead of creating a Property. A preserved native value
+remains authoritative and contradictory supplied endpoints are reported.
 
 `uav:scaleFactor` and `uav:decimalPlaces` stay readable annotations carried
 through residue. Section 6.4 describes them as a static presentation and

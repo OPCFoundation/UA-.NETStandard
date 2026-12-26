@@ -180,9 +180,8 @@ namespace Opc.Ua.Vision.Server.Builders
         TSelf WithDeviceUri(string deviceUri);
 
         /// <summary>
-        /// Sets the sensor's <c>FrameId</c>. If a frame with that id has
-        /// been registered under <c>Vision/Frames</c>, the Server also
-        /// adds a <c>MountedOn</c> reference to it.
+        /// Sets the sensor's <c>FrameId</c>. If a frame with that id is registered under
+        /// <c>Vision/Frames</c> and no explicit mount was set, adds <c>MountedOn</c> to it.
         /// </summary>
         TSelf WithFrameId(string frameId);
 
@@ -192,9 +191,8 @@ namespace Opc.Ua.Vision.Server.Builders
         TSelf HasScenePrim(NodeId scenePrimNodeId);
 
         /// <summary>
-        /// Adds a <c>MountedOn</c> reference to another node — used when
-        /// the mount is not a coordinate frame with a matching
-        /// <c>FrameId</c>.
+        /// Selects the <c>MountedOn</c> coordinate frame by node identifier,
+        /// replacing any target inferred from the sensor's frame identifier.
         /// </summary>
         TSelf MountedOn(NodeId mountNodeId);
 
@@ -308,6 +306,11 @@ namespace Opc.Ua.Vision.Server.Builders
         IVisionIntrinsicCalibrationBuilder WithCalibrationId(string calibrationId);
 
         /// <summary>
+        /// Marks this calibration current or retains it as invalid history.
+        /// </summary>
+        IVisionIntrinsicCalibrationBuilder WithValid(bool valid);
+
+        /// <summary>
         /// Sets the <see cref="VisionIntrinsicsDataType"/> value.
         /// </summary>
         IVisionIntrinsicCalibrationBuilder WithIntrinsics(VisionIntrinsicsDataType intrinsics);
@@ -332,6 +335,11 @@ namespace Opc.Ua.Vision.Server.Builders
         /// Sets the calibration identifier.
         /// </summary>
         IVisionExtrinsicCalibrationBuilder WithCalibrationId(string calibrationId);
+
+        /// <summary>
+        /// Marks this calibration current or retains it as invalid history.
+        /// </summary>
+        IVisionExtrinsicCalibrationBuilder WithValid(bool valid);
 
         /// <summary>
         /// Sets the mount kind.
@@ -372,9 +380,19 @@ namespace Opc.Ua.Vision.Server.Builders
         IVisionStreamEndpointBuilder WithEndpointUri(string endpointUri);
 
         /// <summary>
+        /// Sets the endpoint's initial service state.
+        /// </summary>
+        IVisionStreamEndpointBuilder WithState(VisionEndpointStateEnum state);
+
+        /// <summary>
         /// Sets the stream protocol.
         /// </summary>
         IVisionStreamEndpointBuilder WithProtocol(VisionStreamProtocolEnum protocol);
+
+        /// <summary>
+        /// Sets the wire protocol version; an empty RTSP version denotes RTSP/1.0.
+        /// </summary>
+        IVisionStreamEndpointBuilder WithProtocolVersion(string protocolVersion);
 
         /// <summary>
         /// Sets the media codec.
@@ -416,6 +434,11 @@ namespace Opc.Ua.Vision.Server.Builders
         /// Sets the endpoint URI.
         /// </summary>
         IVisionClipEndpointBuilder WithEndpointUri(string endpointUri);
+
+        /// <summary>
+        /// Sets the endpoint's initial service state.
+        /// </summary>
+        IVisionClipEndpointBuilder WithState(VisionEndpointStateEnum state);
 
         /// <summary>
         /// Sets the clip format.
@@ -489,9 +512,8 @@ namespace Opc.Ua.Vision.Server.Builders
 
         /// <summary>
         /// Binds the inference provider. All pipeline methods delegate
-        /// to it. When <paramref name="onServer"/> is <see langword="true"/>
-        /// the Server advertises the <c>VIS-Inference-OnServer</c>
-        /// facet — otherwise <c>VIS-Inference-OffServer</c>.
+        /// to it. <paramref name="onServer"/> records the intended inference
+        /// location. Binding a provider does not establish an inference facet.
         /// </summary>
         IVisionPipelineBuilder UseInferenceProvider(IVisionInferenceProvider provider, bool onServer = true);
 

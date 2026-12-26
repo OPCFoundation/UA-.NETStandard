@@ -295,7 +295,8 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                 await runtime.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
                 registryId = ExpandedNodeId.ToNodeId(
                     Opc.Ua.WotCon.ObjectIds.WoTRegistry, m_server.CurrentInstance.NamespaceUris);
-                refreshId = new NodeId(64601, registryId.NamespaceIndex);
+                // The pinned WoTRegistry instance declares Refresh at i=312, before it is browseable.
+                refreshId = new NodeId(312, registryId.NamespaceIndex);
                 using var requestCancellation = new CancellationTokenSource(TimeSpan.FromSeconds(2));
                 using var requestLifetime = new RequestLifetime(requestCancellation.Token);
                 m_requestHeader.Timestamp = DateTimeUtc.Now;

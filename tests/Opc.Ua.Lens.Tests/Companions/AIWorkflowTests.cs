@@ -1312,19 +1312,19 @@ namespace UaLens.Tests.Companions
             Assert.That(observed, Is.False);
         }
 
-        [TestCase("start-collection", Ai.LearningJobStateEnum.Idle, "StartCollection")]
-        [TestCase("stop-collection", Ai.LearningJobStateEnum.Collecting, "StopCollection")]
-        [TestCase("trigger-training", Ai.LearningJobStateEnum.Labelling, "TriggerTraining")]
-        [TestCase("promote-model", Ai.LearningJobStateEnum.Ready, "PromoteModel")]
+        [TestCase("start-collection", "Idle", "StartCollection")]
+        [TestCase("stop-collection", "Collecting", "StopCollection")]
+        [TestCase("trigger-training", "Labelling", "TriggerTraining")]
+        [TestCase("promote-model", "Ready", "PromoteModel")]
         public async Task LearningUsesExistingSelectedModelDatasetAndExactTypedMethodAsync(
-            string operation, Ai.LearningJobStateEnum phase, string method)
+            string operation, string phase, string method)
         {
             var policy = new Mock<IAITaskEgressPolicy>(MockBehavior.Strict);
             policy.Setup(value => value.AuthorizeAsync(
                     It.IsAny<CompanionContext>(), It.IsAny<AICompanionTaskInput>(), It.IsAny<CancellationToken>()))
                 .Returns(ValueTask.CompletedTask);
             var fixture = new AIWorkflowFixture(policy.Object);
-            fixture.Set(fixture.Learning, Ai.BrowseNames.State, Variant.From((int)phase));
+            fixture.SetLearningPhase(phase);
             CompanionTaskInput input = await fixture.PrepareAsync(
                 operation, fixture.Learning, fixture.LearningInputs(operation)).ConfigureAwait(false);
 
@@ -1351,7 +1351,7 @@ namespace UaLens.Tests.Companions
         public async Task SampleAccountingDoesNotAdvertiseTrainingWithoutAnExecutableServerMethodAsync()
         {
             var fixture = new AIWorkflowFixture();
-            fixture.Set(fixture.Learning, Ai.BrowseNames.State, Variant.From((int)Ai.LearningJobStateEnum.Labelling));
+            fixture.SetLearningPhase("Labelling");
             fixture.Hide(fixture.Learning, Ai.BrowseNames.TriggerTraining);
 
             CompanionInspection inspection = await fixture.Provider.InspectAsync(
@@ -1366,7 +1366,7 @@ namespace UaLens.Tests.Companions
         public async Task LearningWithoutPublishedEgressContractRequiresExactHostAuthorizationAsync()
         {
             var fixture = new AIWorkflowFixture();
-            fixture.Set(fixture.Learning, Ai.BrowseNames.State, Variant.From((int)Ai.LearningJobStateEnum.Labelling));
+            fixture.SetLearningPhase("Labelling");
 
             await Assert.ThatAsync(() => fixture.PrepareAsync(
                 "trigger-training", fixture.Learning, fixture.LearningInputs("trigger-training")),
@@ -1386,15 +1386,14 @@ namespace UaLens.Tests.Companions
                     It.IsAny<CompanionContext>(), It.IsAny<AICompanionTaskInput>(), It.IsAny<CancellationToken>()))
                 .Returns(ValueTask.CompletedTask);
             var fixture = new AIWorkflowFixture(policy.Object);
-            fixture.Set(fixture.Learning, Ai.BrowseNames.State, Variant.From((int)Ai.LearningJobStateEnum.Labelling));
+            fixture.SetLearningPhase("Labelling");
             CompanionTaskInput input = await fixture.PrepareAsync(
                 "trigger-training", fixture.Learning, fixture.LearningInputs("trigger-training"))
                 .ConfigureAwait(false);
             switch (change)
             {
                 case "phase":
-                    fixture.Set(fixture.Learning, Ai.BrowseNames.State,
-                        Variant.From((int)Ai.LearningJobStateEnum.Training));
+                    fixture.SetLearningPhase("Training");
                     break;
                 case "dataset":
                     fixture.Set(fixture.Learning, Ai.BrowseNames.Dataset, Variant.From(NodeId.Null));
@@ -1424,7 +1423,7 @@ namespace UaLens.Tests.Companions
                     It.IsAny<CompanionContext>(), It.IsAny<AICompanionTaskInput>(), It.IsAny<CancellationToken>()))
                 .Returns(ValueTask.CompletedTask);
             var fixture = new AIWorkflowFixture(policy.Object) { TrainingAccepted = false };
-            fixture.Set(fixture.Learning, Ai.BrowseNames.State, Variant.From((int)Ai.LearningJobStateEnum.Labelling));
+            fixture.SetLearningPhase("Labelling");
             CompanionTaskInput input = await fixture.PrepareAsync(
                 "trigger-training", fixture.Learning, fixture.LearningInputs("trigger-training"))
                 .ConfigureAwait(false);
@@ -1447,7 +1446,7 @@ namespace UaLens.Tests.Companions
         public async Task LearningCannotSilentlyReassignSelectionsOrPromoteToAllDeploymentsAsync(string fault)
         {
             var fixture = new AIWorkflowFixture();
-            fixture.Set(fixture.Learning, Ai.BrowseNames.State, Variant.From((int)Ai.LearningJobStateEnum.Ready));
+            fixture.SetLearningPhase("Ready");
             var values = fixture.LearningInputs("promote-model").ToList();
             int index = fault == "model" ? 0 : fault == "dataset" ? 1 : 2;
             values[index] = values[index] with

@@ -42,6 +42,7 @@ requires the other.
   - [Conversion and the round-trip contract](#conversion-and-the-round-trip-contract)
   - [Discovery and Part 1 interop](#discovery-and-part-1-interop)
   - [Conformance units](#conformance-units)
+  - [Materialization limits](#materialization-limits)
 
 > Both companion models are **draft** (experimental) models. The type NodeIds and the
 > `Server/OpenUSD/Representations` registry described here are subject to change until the companion specifications
@@ -99,6 +100,22 @@ flowchart LR
 and writes the target USD attributes into an `IUsdSink`. It is domain-agnostic — it knows only the OpenUSD binding
 model, never "pump" or "robot".
 
+Ordinary telemetry requires one local OpenUSD-qualified `HasProperty` named `Enabled` with a Good scalar
+Boolean `true` before the connector reads its target, conversion, or source metadata. A valid `false` remains
+discoverable without a source or subscription. Missing or invalid declarations are reported and stay inactive.
+
+An enabled binding must supply exactly one populated qualified source selector: `SourceNodeId`,
+`SourceBrowsePath`, or `SourceSemanticId`. `Scale` and `Offset` are finite qualified `Double` Properties;
+defaults of 1 and 0 apply only when the corresponding Property is absent. Ordinary scalar targets, including
+non-transform Scale, require both engineering units absent or a supported pair of qualified UNECE units.
+The connector applies unit conversion, including Celsius/Kelvin's offset, before `Scale` and `Offset`.
+
+`TargetPrimPath` and `TargetPropertyName` must be Good scalar Strings from unique local OpenUSD-qualified
+Properties. An absolute prim path does not depend on the representation's `PrimPath`. A relative path or
+an explicit empty String requires a canonical absolute representation path; an empty String selects that
+prim itself. Doubled and trailing slashes are rejected, not normalized. This checks declaration syntax,
+not whether the attribute exists or has the expected type on a composed stage.
+
 ### Progressive API
 
 The simplest usage needs only a connected session and a sink:
@@ -132,6 +149,16 @@ var options = new OpenUsdConnectorOptions
 await using var connector = new OpenUsdConnector(session, sink, options, telemetry);
 ```
 
+For cross-server composition, a `One` descriptor identifies the application with
+`ComponentServerUri` and the Object with a URI-qualified `ComponentExpandedNodeId`.
+`ComponentEndpointUrl` is only a route hint. The factory must return an independently
+trusted, secured session. The connector verifies the peer identity, resolves the
+Object by namespace URI, and selects an attached, registered representation.
+Only static `Child` placements with root telemetry are supported. The connector
+does not import remote asset arcs, descendants, or dynamic placements. If the
+remote selector cannot be resolved, the connector logs that the remote component
+is `Unresolved` and leaves the layer unchanged.
+
 ### Values cross the boundary as `Variant`
 
 `IUsdSink` never exposes `object`. A scalar attribute is a `double`, a colour is a three-element `float` array
@@ -151,11 +178,34 @@ Two sinks ship in the box:
 
 * `UsdFileSink` authors a text USD override layer (`live.usda`). It validates every prim-path segment and property
   name as a USD identifier, escapes token values, and rejects unsafe asset references, so a hostile or malformed name
-  from the server cannot corrupt or inject into the layer.
+  from the server cannot corrupt or inject into the layer. For default-value opinions, it writes an `Int32` variant as
+  USD `int` and a `Double` variant as USD `double`. The sink does not select or qualify a binding's target type.
 * `MockUsdSink` is an in-memory, thread-safe sink used by tests and diagnostics.
 
 `BeginBatch()` lets a file-backed sink defer flushes; history replay uses it to author many time samples with a single
 file write.
+
+An enabled local `One` component must supply a nonempty `ComponentBrowsePath` or a non-null
+`ComponentRepresentation`. An enabled local `Many` component requires a non-null `ComponentTypeDefinition`
+and must omit the `ComponentRepresentation` Property entirely. A present null `NodeId` is not absence.
+Invalid selector declarations are diagnosed before the connector writes to the target scope.
+
+Static local `One` resolves a directly selected representation through inverse `HasAddIn` and checks the
+component's actual type when specified. `ComponentReferenceType` (default `HasComponent`) constrains only the
+final edge of a populated path, not direct selection. Intermediate steps require a BrowseName; the final step
+can leave it empty to match any BrowseName on an otherwise eligible edge. Both selectors must identify the
+same Object when supplied together. Unresolved or ambiguous selections write no component prim.
+
+Static local `Many` resolves the declared container path, or uses the represented Object when the path is
+unpopulated. It selects distinct Objects by reference and type, checks representation ambiguity, and preflights
+all prim paths before writing. `TargetPrimNameSource` accepts `BrowseName` (the default), `template:<text>`, or
+`path:<RelativePath>`. Templates expand `{BrowseName}` and the namespace-portable `{NodeId}`; double braces
+produce literal braces. A path such as `path:<HasProperty>2:Label` starts at each selected Object, not at
+the selection container. It must identify one distinct local Property with a Good, type-compatible scalar
+String or integer value. The connector uses the String unchanged and formats integers as invariant ASCII
+decimal. Names encode each non-portable UTF-8 byte as `_HH`, including underscore (`Pump_1` becomes `Pump_5F1`).
+Invalid, unverifiable, oversized, or colliding names leave the descriptor's prim opinions unchanged.
+Property and template naming apply only to static local `Many`, not to `One`, Dynamic, or federated components.
 
 ### History replay and commands
 
@@ -170,6 +220,8 @@ file write.
 When a stage advertises a `RootLayerDigest`, the connector verifies it (constant-time) before authoring any opinions,
 and refuses to compose on a mismatch. Served asset closures (`FetchServedAssetsAsync`) are streamed through the Part 5
 `FileType`, digest-verified fail-closed, and cached under sanitized relative paths (path-traversal is defended).
+Distinct served assets that use the same relative identifier are read separately before sharing a cached copy.
+The connector refuses conflicting bytes or layer kinds instead of silently selecting the first asset.
 
 ## Dependency injection
 
@@ -213,40 +265,63 @@ same `HasAddIn` contract. `CreateRepresentation` is the supported authoring path
 `CreateInstanceOfOpenUsdRepresentationType` and a manually assigned reference type. The sample servers assert the
 reference type in their E2E suites.
 
-The binding model tracks the OPC 12001-1 version 0.9.0 draft from `OPC12000-Metaverse` and now depends on the
-stack's xRegistry companion model. The local `IOpenUsdRepresentedType` placeholder retains its `HasAddIn`
-correction. Load `nodes.AddOpcUaXRegistry(context)` before `nodes.AddOpcUaOpenUsd(context)` and include both
-model namespace URIs in the node manager.
+The Binding and Scene projects compile the RC2 NodeSets from `OPC12000-Metaverse`
+against the same checked-in xRegistry RC. Load `nodes.AddOpcUaXRegistry(context)`
+before `nodes.AddOpcUaOpenUsd(context)` and include both model namespace URIs in
+the node manager.
 
-`UsdAssetDelivery.AttachStageAssets(context, stage, openUsdNs, assets, "pumps")` bootstraps an asset container in
-`Server/OpenUSD/Artifacts`. The registry organizes typed asset groups; each group organizes stable logical
-`OpenUsdAssetType` Resources. Each Resource owns a typed `Versions` folder organizing its first exact Version,
-`1`. Both logical and exact files expose the same immutable bytes through read-only Part 5 streaming, with
-SHA-256 digests and xRegistry identity metadata. The registry also exposes `SpecVersion` and a read-only
-`Capabilities` document declaring `available.entities.mutable` as `false` and an empty `mutable` list.
-Runtime registration, deletion, and default-Version switching are not implemented by
-this bootstrap helper.
-
-The stage's `Assets` folder contains only explicit `Organizes` references to the logical Resources, never
-duplicate or owned file instances. Stages using the same container and normalized `AssetIdentifier` share the
-same Resource NodeId. Leading `./` segments are removed; resource BrowseNames use `XRegistryIdentifier`, including
-collision disambiguation, rather than the previous underscore substitution. Conflicting bytes, asset kinds,
-or content types for an existing Resource are rejected. Empty asset identifiers are rejected.
-
-`assets` is an `ArrayOf<ServedAsset>`; the return value is an `ArrayOf<OpenUsdAssetState>` containing the logical
-Resources in input order. The four-argument overload allocates a container identifier from the stage's name,
-disambiguates collisions with existing groups, and reuses the allocation for that stage instance. Use the
-explicit-container overload for intentional sharing. Call either overload before the facility's final
-NodeId assignment and registration.
-Supply the stage's complete layer closure, with exactly one `RootLayer` whose `AssetIdentifier` equals
-`RootLayerIdentifier`. The sample servers now publish their served `.usda` identifiers rather than unrelated
-`asset-repo/*.usd` paths.
+For hosted delivery, call `OpenUsdHostedStageBootstrap.PublishAsync` with an
+injected `IOpenUsdHostedStageProvider` backed by the native Registry owner.
+The host supplies the scoped mount, durable state store, and
+Group and payload admission policies. Admission returns the exact Version
+identities and digests needed to publish a complete anchored stage closure.
+Clients verify the manifest and read the authorized exact version files. The
+stage's `Assets` folder organizes logical Resources without owning them.
+The earlier `AttachStageAssets` flat bootstrap is not the RC delivery path.
 
 Mount each Part 1 stage under `Server/OpenUSD/Stages` with `ReferenceTypeId = ReferenceTypeIds.Organizes`
 before calling `AddChild`. The instance factory leaves the reference type unset; `AddChild` alone registers
 the child but does not make it browsable. A representation's NodeId-valued `Stage` property does not replace
 this hierarchy link. The registry hierarchy and the stage's non-owning `Assets` view let a hierarchy-only
 address-space snapshot discover the stage and its shared asset closure.
+
+The internal cyclic PubSub declaration check matches one read-only scalar
+Variable's complete `Value` to a selected Part 14 JSON-Minimal writer. It retains
+the native field GUID and type, typed publisher, writer and metadata versions.
+The single-Double processing-document check verifies exact URI and SHA-256 pins
+for the Descriptor, resolved TD, payload schema and projected source in the
+Binding's WoT `7c84d94` / CloudEvents `6ac67d40` edition. It correlates the form,
+writer and source field and checks the preserved live Double Scene annotations.
+The explicit archive tests take the frozen Shaft `extras/openusd-binding/examples/pubsub`
+directory from `OPCUA_OPENUSD_SHAFT_VECTORS`; they do not fetch example URLs.
+
+Neither check admits a deployment or starts a publisher or receiver. The
+runtime still needs the native field-target's committed revision, independent
+deployment authorization and an owning transaction or read lease spanning the
+exact four processing documents. Guarded Scene/Binding UA nodes and individually
+verified artifact Versions do not establish that generation.
+
+The server library has an internal, no-I/O wire encoder for a previously admitted
+`json-minimal-dataset` keyframe. It writes the bare JSON payload with the Part 14
+encoder and carries binary CloudEvents context in MQTT 5 properties. It targets
+the OpenUSD Binding's pinned WoT `7c84d94` and CloudEvents `6ac67d40` drafts.
+Encoding does not authorize or activate a publication, deliver MQTT messages,
+or provide subscriber behavior.
+
+### WoT PubSub receive prerequisites
+
+The internal receipt ledger consumes decoded JSON-Minimal facts only after a host has
+admitted one exact interpretation and generation. It keeps native sequence, cyclic
+baseline and liveness separate from CloudEvents keepalive identity and native event
+occurrence identity. It retains no field history for replay. A rejected frame does
+not advance the sequence; a failed conversion after acceptance does not roll back
+the receipt or suppress an eligible sibling.
+
+The local apply queue accepts receipts before destination lookup and rechecks the
+installed generation, qualified Stage identity, composition, target grant and
+cyclic field deadline at the host's serialized edit boundary. It does not own
+Stage lifecycle or opinion removal. These prerequisites do not activate a subscriber,
+resolve a Descriptor, or prove wire admission.
 
 ## Samples
 
@@ -265,8 +340,7 @@ address-space snapshot discover the stage and its shared asset closure.
   specification with a datasheet-driven simulation and one independent twin per
   configured generating set.
 * [`SiteCompositionServer`](../samples/OpenUsd/SiteCompositionServer) — a supervisory server that owns no devices and
-  composes the machines of the pump and generator servers into a single scene
-  through cross-server components. Render it with the connector's `--federate`
+  declares exact remote component identities for the site stage. Use the connector's `--federate`
   option. See [Samples](../samples/OpenUsd/SiteCompositionServer/README.md).
 
 ## The connector tool
@@ -450,11 +524,12 @@ anchor API schema as an AddIn.
 
 To give a client something portable, the model also defines `UsdGeoreferenceApiType` (a
 stage-level origin: latitude, longitude, height, EPSG code, tangent plane) and
-`UsdGlobeAnchorApiType` (a per-prim geodetic position). When the materializer recognises a Cesium
-schema it **dual-authors** the portable one with the same values, so a generic client reads the
-anchor from one well-known type while a vendor-aware client still reads the native schema.
-
-A partial anchor is never published: a wrong position is worse than no position.
+`UsdGlobeAnchorApiType` (a per-prim geodetic position). The RC2 materializer
+retains vendor attributes and applied schemas without projecting a portable
+origin or anchor unless the source establishes the governing CRS, height
+convention, and tangent-plane mapping. Portable Geo AddIns are not applied
+schemas. The materializer uses the generated `HasUsdConnection`,
+`HasUsdRelationshipTarget`, and `UsdCollectionApiType` declarations.
 
 ### Conversion and the round-trip contract
 
@@ -471,6 +546,17 @@ attribute-for-attribute (name, `SdfValueTypeName`, resolved value and array shap
 relationship-for-relationship (ordered targets), metadata-, variant-selection-, kind- and
 specifier-equivalent to the input's *composed* result, and the recorded composition arc list is
 preserved.
+
+For portable single-layer conversion, `UsdStage.UpAxis` distinguishes an
+authored Y or Z from a site fallback and from uninspected authorship. The
+reader accepts an `upAxisFallback` (Y by default). Materialization exposes
+the resolved `UpAxis` and retains source evidence in its result. Export
+from that result preserves an explicit opinion or omits a verified absent
+opinion so the destination can apply its own fallback. Exporting from the
+UA node alone only observes the resolved value; the writer refuses to save
+it as an authored round trip without source evidence.
+`UsdStage.MetersPerUnit` similarly retains explicit scale separately from
+the standard 0.01 metres-per-unit fallback and from uninspected authorship.
 
 Textual, token and asset array elements, including nested composite values, are
 encoded as data in their USDA context. Quotes, delimiters and newlines in a
@@ -501,7 +587,36 @@ NodeId target = result.ResolveBindingTargetNodeId(
 
 ### Conformance units
 
-`UsdMaterializationOptions` maps one-to-one onto the specification's conformance units, each
-independent and additive. **Scene Structure** is the baseline; the rest are opt-in:
+The conformance switches in `UsdMaterializationOptions` select independent, additive
+units. **Scene Structure** is the baseline; the rest are optional:
 composition provenance, typed schemas, applied schemas, georeferencing, live attributes,
 conversion, and Part 1 interop.
+
+### Materialization limits
+
+Pass `UsdMaterializationOptions` to `MaterializeUsdStage` to set the following inclusive limits:
+
+| Option | Default | What counts |
+|---|---:|---|
+| `MaxHierarchyDepth` | 64 | Root prims are at depth 1; each child prim or represented variant branch adds one level. Generated UA folders and variant-set objects do not count. Valid range: 0 (no prims) to 256. |
+| `MaxRetainedTimeSamples` | 100,000 | Total authored time samples across all attributes retained for the stage. Zero disallows samples. Attribute defaults do not count. |
+| `MaxArrayElements` | 1,000,000 | Total authored array slots across one stage. Zero permits empty arrays. |
+| `MaxValueNestingDepth` | 64 | Nested containers within one value. The outermost array, tuple, matrix, or dictionary has depth 1. Scalar leaves do not add a level. Valid range: 1 to 256. |
+
+The array budget counts authored slots before conversion. A group inside an array contributes
+its component slots, not an extra slot for the group. An empty group inside an array still
+occupies one slot. Standalone fixed groups, generated UA arrays, and separate relationship and
+connection path lists do not count. An array used as both a default and a sample counts in both
+positions. Samples count even when `HistorizeLiveAttributes` is disabled because they are
+retained for export. Metadata values count only where the materializer represents them.
+
+When `MaterializeComposition` is enabled, the limits include every represented variant branch,
+not just the selected one. When it is disabled, unmaterialized branches do not count.
+An overage throws `ServiceResultException` with `BadEncodingLimitsExceeded` and a diagnostic
+naming the exceeded option and configured limit. No Stage or child nodes are attached; the
+materializer does not return a truncated result.
+
+For DI hosting, configure `UsdMaterializationOptions` through the .NET options pattern and pass
+the injected `IOptions<UsdMaterializationOptions>.Value` to `MaterializeUsdStage`. These limits
+apply to the supplied scene document at materialization time. They do not measure bytes or
+bound parser memory or upstream composition expansion.

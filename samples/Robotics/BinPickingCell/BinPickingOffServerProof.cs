@@ -111,7 +111,7 @@ namespace Vision.BinPickingCell
                 .SubmitDetectionsAsync(
                     new VisionSubmitDetectionsRequest(
                         m_provider.PipelineNodeId,
-                        VisionFeedbackPurposeEnum.Reconciliation,
+                        VisionFeedbackPurposeEnum.Trigger,
                         detections,
                         frameReference,
                         ByteString.Empty),
@@ -141,7 +141,7 @@ namespace Vision.BinPickingCell
                 "hallucinated class label",
                 new VisionSubmitDetectionsRequest(
                     m_provider.PipelineNodeId,
-                    VisionFeedbackPurposeEnum.Reconciliation,
+                    VisionFeedbackPurposeEnum.Trigger,
                     new[] { BuildDetectionWithClass("PurpleWidget") }.ToArrayOf(),
                     new VisionImageReferenceDataType(),
                     ByteString.Empty),
@@ -150,7 +150,7 @@ namespace Vision.BinPickingCell
                 "confidence outside [0, 1]",
                 new VisionSubmitDetectionsRequest(
                     m_provider.PipelineNodeId,
-                    VisionFeedbackPurposeEnum.Reconciliation,
+                    VisionFeedbackPurposeEnum.Trigger,
                     new[] { BuildDetectionWithConfidence(1.42) }.ToArrayOf(),
                     new VisionImageReferenceDataType(),
                     ByteString.Empty),
@@ -159,7 +159,7 @@ namespace Vision.BinPickingCell
                 "bounding box entirely outside image",
                 new VisionSubmitDetectionsRequest(
                     m_provider.PipelineNodeId,
-                    VisionFeedbackPurposeEnum.Reconciliation,
+                    VisionFeedbackPurposeEnum.Trigger,
                     new[] { BuildDetectionWithBoxOutsideImage() }.ToArrayOf(),
                     new VisionImageReferenceDataType(),
                     ByteString.Empty),
@@ -168,7 +168,7 @@ namespace Vision.BinPickingCell
                 "zero-norm quaternion",
                 new VisionSubmitDetectionsRequest(
                     m_provider.PipelineNodeId,
-                    VisionFeedbackPurposeEnum.Reconciliation,
+                    VisionFeedbackPurposeEnum.Trigger,
                     new[] { BuildDetectionWithZeroNormQuat() }.ToArrayOf(),
                     new VisionImageReferenceDataType(),
                     ByteString.Empty),
@@ -177,16 +177,17 @@ namespace Vision.BinPickingCell
                 "empty detections report an empty bin",
                 new VisionSubmitDetectionsRequest(
                     m_provider.PipelineNodeId,
-                    VisionFeedbackPurposeEnum.Reconciliation,
+                    VisionFeedbackPurposeEnum.Trigger,
                     [],
                     new VisionImageReferenceDataType(),
-                    ByteString.Empty),
+                    ByteString.Empty,
+                    SceneIsEmpty: true),
                 cancellationToken).ConfigureAwait(false);
             await ExpectRefusalAsync(
                 "detection count exceeds the cell's plausible ceiling",
                 new VisionSubmitDetectionsRequest(
                     m_provider.PipelineNodeId,
-                    VisionFeedbackPurposeEnum.Reconciliation,
+                    VisionFeedbackPurposeEnum.Trigger,
                     BuildManyDetections(HallucinationCount),
                     new VisionImageReferenceDataType(),
                     ByteString.Empty),

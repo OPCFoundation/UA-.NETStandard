@@ -89,6 +89,14 @@ namespace UaLens.Plugins.Companions.Providers
                         return await ReadInferenceResultAsync(context, task, resultId, token).ConfigureAwait(false);
                     case "run-continuous-window":
                         return await RunWindowAsync(context, client, task, values, token).ConfigureAwait(false);
+                    case "submit-inspection":
+                        NodeId reconciliation = await client.Feedback(task.Binding.Component).SubmitInspectionResultAsync(
+                            VisionWorkflowAccess.Text(values[0].Value),
+                            VisionWorkflowAccess.EnumValue<VisionResultEvaluationEnum>(values[1].Value),
+                            VisionWorkflowValues.Structures<VisionCharacteristicDataType>(context, values[2].Value),
+                            token).ConfigureAwait(false);
+                        return Accepted(task, "The server returned a reconciliation record.",
+                            new CompanionValue("Reconciliation", Variant.From(reconciliation)));
                     default:
                         await SubmitFeedbackAsync(context, client, task, values, token).ConfigureAwait(false);
                         break;
@@ -365,12 +373,6 @@ namespace UaLens.Plugins.Companions.Providers
                         VisionWorkflowAccess.Boolean(values[4].Value), token)
                         .ConfigureAwait(false);
                     break;
-                case "submit-inspection":
-                    await feedback.SubmitInspectionResultAsync(VisionWorkflowAccess.Text(values[0].Value),
-                        VisionWorkflowAccess.EnumValue<VisionResultEvaluationEnum>(values[1].Value),
-                        VisionWorkflowValues.Structures<VisionCharacteristicDataType>(context, values[2].Value), token)
-                        .ConfigureAwait(false);
-                    break;
                 case "submit-correction":
                     if (!values[4].Value.TryGetValue(out LocalizedText reason))
                     {
@@ -417,11 +419,12 @@ namespace UaLens.Plugins.Companions.Providers
             }
         }
 
-        private static CompanionOperationResult Accepted(VisionWorkflowTask task, string summary)
+        private static CompanionOperationResult Accepted(
+            VisionWorkflowTask task, string summary, params CompanionValue[] outputs)
         {
             return new CompanionOperationResult(summary,
                 [new("Target", Variant.From(task.Target.NodeId)), new("Method returned", Variant.From(true)),
-                    new("Request ID", Variant.From(task.RequestId))]);
+                    new("Request ID", Variant.From(task.RequestId)), .. outputs]);
         }
 
         private static bool IsUnknownOutcome(Exception failure)

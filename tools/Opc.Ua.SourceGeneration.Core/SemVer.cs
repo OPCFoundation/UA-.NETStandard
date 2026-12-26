@@ -356,55 +356,7 @@ namespace Opc.Ua.SourceGeneration
         /// </summary>
         internal static int ComparePrerelease(string left, string right)
         {
-            string[] leftIds = left.Split('.');
-            string[] rightIds = right.Split('.');
-            int count = Math.Min(leftIds.Length, rightIds.Length);
-            for (int i = 0; i < count; i++)
-            {
-                int c = ComparePrereleaseIdentifier(leftIds[i], rightIds[i]);
-                if (c != 0)
-                {
-                    return c;
-                }
-            }
-            return leftIds.Length.CompareTo(rightIds.Length);
-        }
-
-        private static int ComparePrereleaseIdentifier(string left, string right)
-        {
-            bool leftNumeric = IsAsciiDigits(left);
-            bool rightNumeric = IsAsciiDigits(right);
-            if (leftNumeric && rightNumeric)
-            {
-                // Numerically and without overflow: drop leading zeros (SemVer
-                // forbids them, the lenient parser tolerates them); then the
-                // longer digit string is the larger number.
-                string l = left.TrimStart('0');
-                string r = right.TrimStart('0');
-                int c = l.Length.CompareTo(r.Length);
-                return c != 0 ? c : Math.Sign(string.CompareOrdinal(l, r));
-            }
-            if (leftNumeric != rightNumeric)
-            {
-                return leftNumeric ? -1 : 1;
-            }
-            return Math.Sign(string.CompareOrdinal(left, right));
-        }
-
-        private static bool IsAsciiDigits(string s)
-        {
-            if (s.Length == 0)
-            {
-                return false;
-            }
-            for (int i = 0; i < s.Length; i++)
-            {
-                if (s[i] is < '0' or > '9')
-                {
-                    return false;
-                }
-            }
-            return true;
+            return SemVerPrecedence.ComparePrerelease(left, right);
         }
 
         /// <inheritdoc/>

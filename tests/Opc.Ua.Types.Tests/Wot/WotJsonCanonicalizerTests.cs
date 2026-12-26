@@ -236,6 +236,44 @@ namespace Opc.Ua.Types.Tests.Wot
                 "quietly rounded.");
         }
 
+        /// <summary>
+        /// Checks both the canonical octets and the digest of the stream delivered to a consumer.
+        /// </summary>
+        [Test]
+        public void CanonicalIdentityOrdersSupplementaryAndBmpKeysByUtf16()
+        {
+            // U+10000 starts with D800, before F900 in UTF-16 but after it in scalar and UTF-8 order.
+            const string bmpFirst = """{ "\uF900": 1.00, "\uD800\uDC00": 2e0 }""";
+            const string supplementaryFirst = "{\"\U00010000\": 2.0, \"\uF900\": 1}";
+            const string changed = """{ "\uF900": 1.00, "\uD800\uDC00": 7e0 }""";
+            byte[] expected = CoreUtils.FromHexString("7B 22 F0 90 80 80 22 3A 32 2C 22 EF A4 80 22 3A 31 7D");
+            byte[] updated = CoreUtils.FromHexString("7B 22 F0 90 80 80 22 3A 37 2C 22 EF A4 80 22 3A 31 7D");
+
+            byte[] digest = CheckCanonicalDigest(bmpFirst, expected);
+            Assert.That(CheckCanonicalDigest(supplementaryFirst, expected), Is.EqualTo(digest));
+            Assert.That(CheckCanonicalDigest(changed, updated), Is.Not.EqualTo(digest));
+            Assert.That(Equal(bmpFirst, supplementaryFirst), Is.True);
+            Assert.That(Equal(bmpFirst, changed), Is.False);
+        }
+
+        private static byte[] CheckCanonicalDigest(string json, byte[] expected)
+        {
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
+            Assert.That(document.ToCanonicalUtf8(), Is.EqualTo(expected));
+
+            using var reference = System.Security.Cryptography.IncrementalHash.CreateHash(
+                System.Security.Cryptography.HashAlgorithmName.SHA256);
+            reference.AppendData(expected);
+            using var hash = System.Security.Cryptography.SHA256.Create();
+            using var stream = new System.Security.Cryptography.CryptoStream(
+                System.IO.Stream.Null, hash, System.Security.Cryptography.CryptoStreamMode.Write);
+            document.WriteCanonical(stream);
+            stream.FlushFinalBlock();
+            byte[] digest = hash.Hash!;
+            Assert.That(digest, Is.EqualTo(reference.GetHashAndReset()));
+            return digest;
+        }
+
         private static string Canonicalize(string json)
         {
             Assert.That(

@@ -44,9 +44,9 @@ namespace Opc.Ua.WotCon.Tests
             await harness.SetDefaultVersionAsync(v2, "v2").ConfigureAwait(false);
 
             WotResource stored = harness.StoredResource;
-            string v1Title = v1.ModelTitle!.Value;
+            LocalizedText v1Title = v1.ModelTitle!.Value;
             string v1ModelVersion = v1.ModelVersion!.Value;
-            string v2Title = v2.ModelTitle!.Value;
+            LocalizedText v2Title = v2.ModelTitle!.Value;
             string v2ModelVersion = v2.ModelVersion!.Value;
             bool v1IsDefault = v1.IsDefault!.Value;
             bool v2IsDefault = v2.IsDefault!.Value;
@@ -58,15 +58,15 @@ namespace Opc.Ua.WotCon.Tests
                 Assert.That(stored.Title, Is.EqualTo("urn:model-titles-second"));
                 Assert.That(stored.FindVersion("v2")!.Title, Is.EqualTo("urn:model-titles-second"));
                 Assert.That(stored.FindVersion("v2")!.ModelVersion, Is.EqualTo("2.0.0"));
-                Assert.That(v1Title, Is.EqualTo("urn:model-titles-first"));
+                Assert.That(v1Title, Is.EqualTo(new LocalizedText("urn:model-titles-first")));
                 Assert.That(v1ModelVersion, Is.EqualTo("1.0.0"));
-                Assert.That(v2Title, Is.EqualTo("urn:model-titles-second"));
+                Assert.That(v2Title, Is.EqualTo(new LocalizedText("urn:model-titles-second")));
                 Assert.That(v2ModelVersion, Is.EqualTo("2.0.0"));
                 Assert.That(v1IsDefault, Is.False);
                 Assert.That(v2IsDefault, Is.True);
-                Assert.That(v1.ModelTitle.Value, Is.EqualTo("urn:model-titles-first"));
+                Assert.That(v1.ModelTitle.Value, Is.EqualTo(new LocalizedText("urn:model-titles-first")));
                 Assert.That(v1.ModelVersion.Value, Is.EqualTo("1.0.0"));
-                Assert.That(v2.ModelTitle.Value, Is.EqualTo("urn:model-titles-second"));
+                Assert.That(v2.ModelTitle.Value, Is.EqualTo(new LocalizedText("urn:model-titles-second")));
                 Assert.That(v2.ModelVersion.Value, Is.EqualTo("2.0.0"));
                 Assert.That(v1.IsDefault.Value, Is.False);
                 Assert.That(v2.IsDefault.Value, Is.True);
@@ -96,10 +96,10 @@ namespace Opc.Ua.WotCon.Tests
                 Assert.That(stored.Title, Is.EqualTo("urn:model-titles-first"));
                 Assert.That(stored.FindVersion("v2")!.Title, Is.EqualTo("urn:model-titles-second"));
                 Assert.That(stored.FindVersion("v2")!.ModelVersion, Is.EqualTo("2.0.0"));
-                Assert.That(v1.ModelTitle!.Value, Is.EqualTo("urn:model-titles-first"));
+                Assert.That(v1.ModelTitle!.Value, Is.EqualTo(new LocalizedText("urn:model-titles-first")));
                 Assert.That(v1.ModelVersion!.Value, Is.EqualTo("1.0.0"));
                 Assert.That(v1.IsDefault!.Value, Is.True);
-                Assert.That(v2.ModelTitle!.Value, Is.EqualTo("urn:model-titles-second"));
+                Assert.That(v2.ModelTitle!.Value, Is.EqualTo(new LocalizedText("urn:model-titles-second")));
                 Assert.That(v2.ModelVersion!.Value, Is.EqualTo("2.0.0"));
                 Assert.That(v2.IsDefault!.Value, Is.False);
             });
@@ -178,6 +178,8 @@ namespace Opc.Ua.WotCon.Tests
                     new LocalizedText("Registry"),
                     assignNodeIds: false);
                 m_registryNode.AddCreateDocumentGroup(m_manager.SystemContext);
+                m_registryNode.ThingDescriptionGroups!.CollectionName!.Value = "thingdescriptiongroups";
+                m_registryNode.ThingModelGroups!.CollectionName!.Value = "thingmodelgroups";
             }
 
             public WotRegistryService Registry { get; }

@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+# SPDX-License-Identifier: MIT
+
+# Preserve the LF bytes of the pinned Perception model artifacts.
+Opc.Ua.Vision.NodeSet2.xml text eol=lf
+Opc.Ua.Vision.NodeIds.csv text eol=lf
+Opc.Ua.Vision.Types.bsd text eol=lf
+Opc.Ua.Vision.Types.xsd text eol=lf

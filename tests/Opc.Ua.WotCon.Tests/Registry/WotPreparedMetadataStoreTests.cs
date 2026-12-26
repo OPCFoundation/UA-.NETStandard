@@ -651,7 +651,7 @@ namespace Opc.Ua.WotCon.Tests.Registry
             {
                 FormatValidated = true,
                 FormatOutcome = WoTOutcomeEnum.Success,
-                FormatReason = "captured"
+                FormatReason = new LocalizedText("captured")
             };
             WotResource projected = resource.With(
                 versions: resource.Versions.SetItem(
@@ -665,21 +665,21 @@ namespace Opc.Ua.WotCon.Tests.Registry
                 captured,
                 WotRegistryCommitScope.ProjectionMetadata).ConfigureAwait(false);
 
-            validation.FormatReason = "changed by caller";
+            validation.FormatReason = new LocalizedText("changed by caller");
 
             WotResource frozen = prepared.IntendedSnapshot.FindResource(resource.GroupId, resource.ResourceId)!;
-            Assert.That(frozen.Validation!.FormatReason, Is.EqualTo("captured"));
-            Assert.That(frozen.DefaultVersion!.Validation!.FormatReason, Is.EqualTo("captured"));
+            Assert.That(frozen.Validation!.FormatReason, Is.EqualTo(new LocalizedText("captured")));
+            Assert.That(frozen.DefaultVersion!.Validation!.FormatReason, Is.EqualTo(new LocalizedText("captured")));
             WoTValidationOutcomeDataType observed = frozen.Validation!;
-            observed.FormatReason = "changed through snapshot getter";
-            Assert.That(frozen.Validation!.FormatReason, Is.EqualTo("captured"));
+            observed.FormatReason = new LocalizedText("changed through snapshot getter");
+            Assert.That(frozen.Validation!.FormatReason, Is.EqualTo(new LocalizedText("captured")));
 
             await prepared.CommitAsync().ConfigureAwait(false);
 
             using var observer = new FileWotRegistryStore(m_root, content);
             WotRegistrySnapshot reloaded = await observer.LoadAsync().ConfigureAwait(false);
             Assert.That(reloaded.FindResource(resource.GroupId, resource.ResourceId)!
-                .DefaultVersion!.Validation!.FormatReason, Is.EqualTo("captured"));
+                .DefaultVersion!.Validation!.FormatReason, Is.EqualTo(new LocalizedText("captured")));
         }
 
         /// <summary>

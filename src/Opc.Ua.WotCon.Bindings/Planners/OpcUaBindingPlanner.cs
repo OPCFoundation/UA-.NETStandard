@@ -55,7 +55,8 @@ namespace Opc.Ua.WotCon.Bindings.Planners
             [
                 "application/json",
                 "application/opcua+json",
-                "application/octet-stream"
+                "application/octet-stream",
+                Profiles.OpcUaBinaryContentType
             ],
             isExecutable: true);
 
@@ -81,33 +82,33 @@ namespace Opc.Ua.WotCon.Bindings.Planners
             }
             form = resolved;
 
+            bool legacy = context.ProcessingMode == WotBindingProcessingMode.PublishedOneZero;
             string? nodeId;
+            string? capturedHrefTarget;
             bool nodeIdInPath;
             WotBrowsePathTarget? pathTarget;
             WotEndpointDescriptor endpoint;
             string? authority;
             try
             {
-                if (context.ProcessingMode == WotBindingProcessingMode.PublishedOneZero &&
-                    form.HasPublishedTargetCapture)
+                if (form.TargetCaptureMode == context.ProcessingMode)
                 {
-                    if (form.PublishedTargetError is { } targetError)
+                    if (form.TargetCaptureError is { } targetError)
                     {
-                        diagnostics.Add(WotBindingDiagnostic.Error(
-                            WotBindingDiagnosticCode.InvalidFieldValue,
-                            targetError,
-                            form.Pointer("uav:id"),
-                            "uav:id"));
-                        return WotBindingCompilation.Unsupported([.. diagnostics]);
+                        return WotBindingCompilation.Unsupported([targetError]);
                     }
-                    nodeId = form.PublishedNodeId ?? form.PublishedHrefNodeId;
-                    nodeIdInPath = form.PublishedHrefNodeIdInPath;
+                    capturedHrefTarget = form.CapturedHrefNodeId;
+                    nodeId = form.CapturedFormNodeId ?? capturedHrefTarget;
+                    nodeIdInPath = form.CapturedHrefNodeIdInPath;
                 }
                 else
                 {
-                    nodeId = ResolveNodeId(form, out nodeIdInPath);
-                    if (context.ProcessingMode == WotBindingProcessingMode.PublishedOneZero &&
-                        WotPortableIdentity.IsSessionLocalNodeId(nodeId))
+                    capturedHrefTarget = ResolveHrefNodeId(form.Href, out nodeIdInPath);
+                    nodeId = form.TryGetString("uav:id", out string id) && !string.IsNullOrEmpty(id)
+                        ? id : capturedHrefTarget;
+                    if ((legacy || form.TargetCaptureMode is not null) &&
+                        (WotPortableIdentity.IsSessionLocalNodeId(nodeId) ||
+                            WotPortableIdentity.IsSessionLocalNodeId(capturedHrefTarget)))
                     {
                         diagnostics.Add(WotBindingDiagnostic.Error(
                             WotBindingDiagnosticCode.InvalidFieldValue,
@@ -193,11 +194,6 @@ namespace Opc.Ua.WotCon.Bindings.Planners
             {
                 metadata = metadata.Add("nodeId", nodeId!);
             }
-            string? capturedHrefTarget =
-                context.ProcessingMode == WotBindingProcessingMode.PublishedOneZero &&
-                form.HasPublishedTargetCapture
-                    ? form.PublishedHrefNodeId
-                    : ResolveHrefNodeId(form.Href, out _);
             if (pathTarget is not null && capturedHrefTarget is { } hrefTarget)
             {
                 if (string.IsNullOrWhiteSpace(hrefTarget))
@@ -220,11 +216,28 @@ namespace Opc.Ua.WotCon.Bindings.Planners
                 return WotBindingCompilation.Unsupported([.. diagnostics]);
             }
 
-            if (!ResolveCodec(form, context, diagnostics, "application/octet-stream", out WotPayloadDescriptor payload))
+            // The selected UA TCP session encodes the Read; a WoT payload codec is not involved.
+            string? nativeReadMediaType = endpoint.Scheme == Utils.UriSchemeOpcTcp &&
+                form.Kind == WotAffordanceKind.Property &&
+                form.HasOperation("readproperty") &&
+                string.Equals(form.ContentType, Profiles.OpcUaBinaryContentType, StringComparison.OrdinalIgnoreCase) &&
+                !context.Codecs.TrySelect(form.ContentType, out _)
+                    ? form.ContentType
+                    : null;
+            WotPayloadDescriptor payload;
+            if (nativeReadMediaType is not null)
+            {
+                payload = new WotPayloadDescriptor(nativeReadMediaType, string.Empty);
+                if (!ResolvePayloadSchema(form, context, diagnostics, ref payload))
+                {
+                    return WotBindingCompilation.Unsupported([.. diagnostics]);
+                }
+            }
+            else if (!ResolveCodec(form, context, diagnostics, "application/octet-stream", out payload))
             {
                 return WotBindingCompilation.Unsupported([.. diagnostics]);
             }
-            if (!context.Codecs.TrySelect(payload.ContentType, out _))
+            if (nativeReadMediaType is null && !context.Codecs.TrySelect(payload.ContentType, out _))
             {
                 diagnostics.Add(WotBindingDiagnostic.Error(
                     WotBindingDiagnosticCode.UnsupportedContentType,
@@ -252,10 +265,33 @@ namespace Opc.Ua.WotCon.Bindings.Planners
                 return WotBindingCompilation.Unsupported([.. diagnostics]);
             }
 
+            OpcUa.WotOpcUaMonitoringRequest? monitoring = null;
+            if (form.Kind == WotAffordanceKind.Property &&
+                !OpcUa.WotOpcUaMonitoringRequest.TryCompile(form, diagnostics, out monitoring))
+            {
+                return WotBindingCompilation.Unsupported([.. diagnostics]);
+            }
+
             ImmutableArray<WotCompiledForm>.Builder entries = ImmutableArray.CreateBuilder<WotCompiledForm>();
             foreach ((string op, WoTBindingCapabilityEnum capability) in ResolveOperations(form, diagnostics))
             {
-                var operation = new WotOperationDescriptor(capability, op, OpcUaService(capability));
+                if (capability == WoTBindingCapabilityEnum.ObserveProperty && form.UsesDefaultOperations)
+                {
+                    continue;
+                }
+
+                if (nativeReadMediaType is not null && capability != WoTBindingCapabilityEnum.ReadProperty)
+                {
+                    diagnostics.Add(WotBindingDiagnostic.Warning(WotBindingDiagnosticCode.UnsupportedContentType,
+                        $"'{nativeReadMediaType}' without a payload codec is only supported for native opc.tcp Reads.",
+                        form.Pointer("contentType"), op));
+                    continue;
+                }
+
+                var operation = new WotOperationDescriptor(capability, op, OpcUaService(capability))
+                {
+                    OpcUaMonitoring = capability == WoTBindingCapabilityEnum.ObserveProperty ? monitoring : null
+                };
                 entries.Add(new WotCompiledForm(
                     Identity, form.Kind, form.AffordanceName, form.JsonPointer, capability, op,
                     endpoint, addressing, operation, payload, security, Capability.IsExecutable,
@@ -828,7 +864,7 @@ namespace Opc.Ua.WotCon.Bindings.Planners
             {
                 return endpoint;
             }
-            WotPortableIdentity.ReadUriTargetNodeId(ToTransmittedUri(uri), out string address);
+            WotAffordanceForm.ReadOpcUaTargetQuery(ToTransmittedUri(uri), out string address);
             if (uri.AbsolutePath is "" or "/" && !address.Contains('?', StringComparison.Ordinal))
             {
                 return endpoint;
@@ -837,18 +873,12 @@ namespace Opc.Ua.WotCon.Bindings.Planners
                 endpoint.Scheme, endpoint.Host, endpoint.Port, address, endpoint.Metadata);
         }
 
-        private static string? ResolveNodeId(WotAffordanceForm form, out bool nodeIdInPath)
-        {
-            string? hrefTarget = ResolveHrefNodeId(form.Href, out nodeIdInPath);
-            return form.TryGetString("uav:id", out string id) && !string.IsNullOrEmpty(id) ? id : hrefTarget;
-        }
-
         private static string? ResolveHrefNodeId(string? href, out bool nodeIdInPath)
         {
             nodeIdInPath = false;
-            if (!string.IsNullOrEmpty(href) && TryParseUri(href!, out Uri uri))
+            if (!string.IsNullOrEmpty(href) && TryParseUri(href!, out Uri uri) && IsOpcScheme(uri.Scheme))
             {
-                string? target = WotPortableIdentity.ReadUriTargetNodeId(ToTransmittedUri(uri), out _);
+                string? target = WotAffordanceForm.ReadOpcUaTargetQuery(ToTransmittedUri(uri), out _);
                 if (target is not null)
                 {
                     return target;
