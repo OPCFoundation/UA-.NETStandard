@@ -1,0 +1,151 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Collections.Concurrent;
+using System.IO;
+using System.Threading.Tasks;
+using Moq;
+using NUnit.Framework;
+using Opc.Ua.Gds.Server;
+using Opc.Ua.Gds.Server.Database.Linq;
+using Opc.Ua.Security.Certificates;
+using Opc.Ua.Server;
+using Opc.Ua.Tests;
+
+namespace Opc.Ua.Gds.Tests
+{
+    /// <summary>
+    /// The issuer certificates returned with a certificate that a subordinate CA signed.
+    /// </summary>
+    [TestFixture]
+    [Category("GDS")]
+    public sealed class IssuerCertificateChainTests
+    {
+        private static readonly NodeId s_certificateType = Ua.ObjectTypeIds.RsaSha256ApplicationCertificateType;
+
+        private ITelemetryContext m_telemetry = null!;
+        private string m_path = null!;
+
+        [SetUp]
+        public void SetUp()
+        {
+            m_telemetry = NUnitTelemetryContext.Create();
+            m_path = Path.Combine(Path.GetTempPath(), "gdschain-" + Guid.NewGuid().ToString("N"));
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            if (Directory.Exists(m_path))
+            {
+                Directory.Delete(m_path, true);
+            }
+            (m_telemetry as IDisposable)?.Dispose();
+        }
+
+        [TestCase("authorities")]
+        [TestCase("issuers")]
+        [TestCase("group/trusted")]
+        [TestCase("group/issuer")]
+        public async Task ChainOfSubordinateCaIsCompletedFromLocalStoreAsync(string rootStore)
+        {
+            using Certificate root = CreateCa("Root");
+            using Certificate ca = CreateCa("Subordinate", root);
+            using Certificate leaf = CreateLeaf(ca);
+            await AddAsync(rootStore, root).ConfigureAwait(false);
+
+            ArrayOf<ByteString> chain = await BuildAsync(ca, leaf).ConfigureAwait(false);
+
+            Assert.That(chain.ToArray(), Is.EqualTo(new[]
+            {
+                ByteString.From(ca.RawData),
+                ByteString.From(root.RawData)
+            }));
+        }
+
+        [Test]
+        public async Task ChainOfSubordinateCaWithoutLocalRootContainsTheIssuingCaAsync()
+        {
+            using Certificate root = CreateCa("Root");
+            using Certificate ca = CreateCa("Subordinate", root);
+            using Certificate leaf = CreateLeaf(ca);
+
+            ArrayOf<ByteString> chain = await BuildAsync(ca, leaf).ConfigureAwait(false);
+
+            Assert.That(chain.ToArray(), Is.EqualTo(new[] { ByteString.From(ca.RawData) }));
+        }
+
+        private async Task<ArrayOf<ByteString>> BuildAsync(Certificate ca, Certificate leaf)
+        {
+            var messageContext = ServiceMessageContext.Create(m_telemetry);
+            var server = new Mock<IServerInternal>();
+            server.SetupGet(value => value.Telemetry).Returns(m_telemetry);
+            server.SetupGet(value => value.NamespaceUris).Returns(messageContext.NamespaceUris);
+            server.SetupGet(value => value.ServerUris).Returns(messageContext.ServerUris);
+            server.SetupGet(value => value.Factory).Returns(messageContext.Factory);
+            server.SetupGet(value => value.TypeTree).Returns(new TypeTable(messageContext.NamespaceUris));
+            server.SetupGet(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
+
+            var certificates = new ConcurrentDictionary<NodeId, Certificate?>();
+            certificates[s_certificateType] = ca;
+            var group = new Mock<ICertificateGroup>();
+            group.SetupGet(value => value.Certificates).Returns(certificates);
+            group.SetupGet(value => value.AuthoritiesStore)
+                .Returns(new CertificateStoreIdentifier(StorePath("authorities"), false));
+            group.SetupGet(value => value.IssuerCertificatesStore)
+                .Returns(new CertificateStoreIdentifier(StorePath("issuers")));
+            group.SetupGet(value => value.Configuration)
+                .Returns(new CertificateGroupConfiguration { BaseStorePath = StorePath("group") });
+
+            var database = new LinqApplicationsDatabase();
+            var configuration = new ApplicationConfiguration(m_telemetry)
+            {
+                ApplicationName = nameof(IssuerCertificateChainTests),
+                SecurityConfiguration = new SecurityConfiguration()
+            };
+            var nodeManager = new ApplicationsNodeManager(
+                server.Object.AsNodeProviderContext(), configuration, database, database, group.Object);
+            try
+            {
+                return await nodeManager.BuildIssuerCertificateChainAsync(leaf, group.Object, s_certificateType)
+                    .ConfigureAwait(false);
+            }
+            finally
+            {
+                await nodeManager.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+
+        private async Task AddAsync(string store, Certificate certificate)
+        {
+            using var publicKey = Certificate.FromRawData(certificate.RawData);
+            using ICertificateStore target = new CertificateStoreIdentifier(StorePath(store))
+                .OpenStore(m_telemetry);
+            await target.AddAsync(publicKey).ConfigureAwait(false);
+        }
+
+        private string StorePath(string name)
+        {
+            return Path.Combine(m_path, name.Replace('/', Path.DirectorySeparatorChar));
+        }
+
+        private static Certificate CreateCa(string name, Certificate? issuer = null)
+        {
+            ICertificateBuilder builder = CertificateBuilder
+                .Create($"CN={name}, O={Guid.NewGuid():N}")
+                .SetCAConstraint();
+            return issuer == null
+                ? builder.SetRSAKeySize(2048).CreateForRSA()
+                : builder.SetIssuer(issuer).SetRSAKeySize(2048).CreateForRSA();
+        }
+
+        private static Certificate CreateLeaf(Certificate issuer)
+        {
+            return CertificateBuilder.Create($"CN=Leaf, O={Guid.NewGuid():N}")
+                .SetIssuer(issuer)
+                .SetRSAKeySize(2048)
+                .CreateForRSA();
+        }
+    }
+}

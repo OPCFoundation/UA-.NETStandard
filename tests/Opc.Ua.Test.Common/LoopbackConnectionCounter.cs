@@ -15,7 +15,7 @@ namespace Opc.Ua.Tests
     /// Counts the connections made to a loopback port. Every request is answered
     /// with "404 Not Found", so nothing enters a URL cache of the operating system.
     /// </summary>
-    public sealed class LoopbackConnectionCounter : IDisposable
+    public sealed class LoopbackConnectionCounter : IAsyncDisposable
     {
         /// <summary>
         /// Starts listening on a free loopback port.
@@ -48,14 +48,14 @@ namespace Opc.Ua.Tests
         }
 
         /// <inheritdoc/>
-        public void Dispose()
+        public async ValueTask DisposeAsync()
         {
 #if NET
             m_listener.Dispose();
 #else
             m_listener.Stop();
 #endif
-            m_acceptLoop.GetAwaiter().GetResult();
+            await m_acceptLoop.ConfigureAwait(false);
         }
 
         private async Task AcceptAsync()

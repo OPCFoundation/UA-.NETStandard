@@ -614,6 +614,14 @@ namespace Opc.Ua.PubSub.Mqtt.Internal
             };
             policy.ApplicationPolicy.Add(new Oid("1.3.6.1.5.5.7.3.1"));
             policy.ExtraStore.AddRange(trustChain);
+            if (context.Chain is not null)
+            {
+                // the intermediates that the broker sent
+                foreach (X509ChainElement element in context.Chain.ChainElements)
+                {
+                    policy.ExtraStore.Add(element.Certificate);
+                }
+            }
 
             // The build result is ignored because MQTTnet v4 (net48) cannot set a custom
             // root trust store and a self-signed configured CA always reports UntrustedRoot.

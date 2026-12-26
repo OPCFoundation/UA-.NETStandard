@@ -568,6 +568,13 @@ uses the replacements:
   and reported as an event queue overflow, even when a queue holds fewer events
   than its revised queue size. Durable subscriptions are not limited. See
   [Server scalability](ServerScalability.md#configuration).
+- **Certificate downloads.** The certificate validator downloads missing issuer
+  certificates only if `CertificateValidationOptions.AllowCertificateDownload` is
+  `true`. This default now applies on .NET Framework as well. On .NET 10 and
+  later, HTTPS and WSS connections checked by the OPC UA certificate validator do
+  not download them during the TLS handshake either, regardless of that option.
+  Configure TLS peers to send their intermediate certificates or install them
+  locally. See [Transports](Transports.md#security-configuration).
 - **XML decoder.** `XmlDecoder.Options` is fixed at construction.
 - **JSON.** `NodeId`, `ExpandedNodeId`, `ExtensionObject` and `Variant` no longer
   carry a `[JsonConstructor]`: it was on the removed `object` constructors.

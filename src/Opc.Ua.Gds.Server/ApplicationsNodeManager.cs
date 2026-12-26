@@ -846,14 +846,14 @@ namespace Opc.Ua.Gds.Server
         /// used as the additional chain-building candidate set so the
         /// helper does not contend with concurrent
         /// <c>SigningRequestAsync</c> / <c>NewKeyPairRequestAsync</c>
-        /// writes against the CertificateGroup's AuthoritiesStore.
+        /// writes against the CertificateGroup's AuthoritiesStore. The
+        /// stores of the group are only read if a CA of the group has an
+        /// issuer itself.
         /// </remarks>
-#pragma warning disable CA1822 // method uses instance fields via the captured certificateGroup parameter
-        private ArrayOf<ByteString> BuildIssuerCertificateChain(
+        internal async ValueTask<ArrayOf<ByteString>> BuildIssuerCertificateChainAsync(
             Certificate certificate,
             ICertificateGroup certificateGroup,
             NodeId certificateTypeNodeId)
-#pragma warning restore CA1822
         {
             var issuerChain = new List<ByteString>();
             var clones = new List<X509Certificate2>();
@@ -861,6 +861,7 @@ namespace Opc.Ua.Gds.Server
             try
             {
                 var candidates = new X509Certificate2Collection();
+                bool hasParent = false;
 
                 // Use the in-memory CA cert(s) the CertificateGroup
                 // already exposes; clone the byte arrays so the chain
@@ -874,6 +875,19 @@ namespace Opc.Ua.Gds.Server
                     X509Certificate2 clone = X509CertificateLoader.LoadCertificate(kvp.Value.RawData);
                     clones.Add(clone);
                     candidates.Add(clone);
+                    hasParent |= !X509Utils.IsSelfSigned(kvp.Value);
+                }
+
+                if (hasParent)
+                {
+                    using CertificateCollection parents = await LoadGroupIssuersAsync(certificateGroup)
+                        .ConfigureAwait(false);
+                    foreach (Certificate parent in parents)
+                    {
+                        X509Certificate2 clone = X509CertificateLoader.LoadCertificate(parent.RawData);
+                        clones.Add(clone);
+                        candidates.Add(clone);
+                    }
                 }
 
                 var policy = new X509ChainPolicy
@@ -927,6 +941,56 @@ namespace Opc.Ua.Gds.Server
             }
 
             return [.. issuerChain];
+        }
+
+        /// <summary>
+        /// Loads the CA certificates from the configured stores of a group. A
+        /// store that cannot be read is skipped.
+        /// </summary>
+        private async Task<CertificateCollection> LoadGroupIssuersAsync(ICertificateGroup certificateGroup)
+        {
+            var stores = new List<CertificateStoreIdentifier?>
+            {
+                certificateGroup.AuthoritiesStore,
+                certificateGroup.IssuerCertificatesStore
+            };
+            foreach (string? path in new[]
+            {
+                certificateGroup.Configuration?.TrustedListPath,
+                certificateGroup.Configuration?.IssuerListPath
+            })
+            {
+                if (!string.IsNullOrEmpty(path))
+                {
+                    stores.Add(new CertificateStoreIdentifier(path!));
+                }
+            }
+
+            var issuers = new CertificateCollection();
+            foreach (CertificateStoreIdentifier? identifier in stores)
+            {
+                if (identifier == null)
+                {
+                    continue;
+                }
+                try
+                {
+                    using ICertificateStore store = OpenStore(identifier);
+                    using CertificateCollection certificates = await store.EnumerateAsync().ConfigureAwait(false);
+                    foreach (Certificate candidate in certificates)
+                    {
+                        if (X509Utils.IsIssuerAllowed(candidate))
+                        {
+                            issuers.Add(candidate);
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    m_logger.FailedToReadIssuerStore(ex, identifier.StorePath);
+                }
+            }
+            return issuers;
         }
 
         /// <summary>
@@ -2998,8 +3062,8 @@ namespace Opc.Ua.Gds.Server
                 // find it even when the publication never completes.
                 await RecordIssuedCertificateAsync(applicationId, certificate).ConfigureAwait(false);
 
-                result.IssuerCertificates = BuildIssuerCertificateChain(
-                    certificate, certificateGroup, certificateTypeNodeId);
+                result.IssuerCertificates = await BuildIssuerCertificateChainAsync(
+                    certificate, certificateGroup, certificateTypeNodeId).ConfigureAwait(false);
                 return result;
             }
             finally
@@ -4005,5 +4069,12 @@ namespace Opc.Ua.Gds.Server
             this ILogger logger,
             Exception exception,
             NodeId certificateGroupId);
+
+        [LoggerMessage(EventId = GdsServerCommonEventIds.ApplicationsNodeManager + 23, Level = LogLevel.Warning,
+            Message = "Failed to read the issuer certificates from {StorePath}.")]
+        public static partial void FailedToReadIssuerStore(
+            this ILogger logger,
+            Exception exception,
+            [FilePath] string? storePath);
     }
 }

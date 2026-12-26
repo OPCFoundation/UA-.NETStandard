@@ -42,9 +42,9 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         }
 
         [TearDown]
-        public void TearDown()
+        public async Task TearDownAsync()
         {
-            m_listener.Dispose();
+            await m_listener.DisposeAsync().ConfigureAwait(false);
             m_pki.Dispose();
             (m_telemetry as IDisposable)?.Dispose();
         }
@@ -138,6 +138,10 @@ namespace Opc.Ua.Core.Tests.Security.Certificates
         [Test]
         public async Task AllowCertificateDownloadContactsTheIssuerUrlAsync()
         {
+            if (Utils.IsRunningOnMono())
+            {
+                Assert.Ignore("The chain engine of Mono does not download certificates.");
+            }
             using Certificate ca = CreateCa("Unknown CA");
             using Certificate leaf = CreateLeaf(ca);
             var options = new ValidationOptions

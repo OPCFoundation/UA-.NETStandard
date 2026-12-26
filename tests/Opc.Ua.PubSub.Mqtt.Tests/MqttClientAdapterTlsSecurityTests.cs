@@ -253,6 +253,22 @@ namespace Opc.Ua.PubSub.Mqtt.Tests
         }
 
         /// <summary>
+        /// An intermediate that only the broker supplies links it to the configured root.
+        /// </summary>
+        [Test]
+        public void LegacyTrustUsesIntermediateSentByBroker()
+        {
+            using X509Certificate2 root = CreateIssuer("CN=Configured Root");
+            using X509Certificate2 intermediate = CreateIssuer("CN=Broker Intermediate", root);
+            using X509Certificate2 broker = CreateBrokerCertificate(intermediate);
+            using X509Chain platformChain = CreatePlatformChain(intermediate, broker);
+            MqttClientTcpOptions channel = CreateTlsChannel(new X509Certificate2Collection(root));
+
+            Assert.That(InvokeInstalledValidation(
+                channel, broker, platformChain, SslPolicyErrors.RemoteCertificateChainErrors), Is.True);
+        }
+
+        /// <summary>
         /// The installed callback cannot accept a chain from an unconfigured issuer.
         /// </summary>
         [Test]

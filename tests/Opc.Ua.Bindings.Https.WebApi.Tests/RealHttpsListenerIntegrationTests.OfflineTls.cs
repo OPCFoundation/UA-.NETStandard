@@ -21,11 +21,12 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
     public sealed partial class RealHttpsListenerIntegrationTests
     {
         private static readonly TimeSpan s_quietPeriod = TimeSpan.FromSeconds(3);
+        private static readonly TimeSpan s_deadline = TimeSpan.FromSeconds(30);
 
         [Test]
         public async Task ListenerValidatesTlsClientCertificateOfflineAsync()
         {
-            using var urls = new LoopbackConnectionCounter();
+            await using var urls = new LoopbackConnectionCounter();
             using Certificate certificate = CreateCertificateWithIssuerUrl(urls);
             var factory = new HttpsTransportListenerFactory();
             InMemoryCertificateRegistry registry = m_certificateRegistry!;
@@ -37,14 +38,17 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             {
                 await WaitForListenerReadyAsync(port).ConfigureAwait(false);
                 using var client = new TcpClient();
-                await client.ConnectAsync(IPAddress.Loopback, port).ConfigureAwait(false);
+                using var deadline = new CancellationTokenSource(s_deadline);
+                // closing the connection also unblocks the synchronous handshake
+                using CancellationTokenRegistration close = deadline.Token.Register(client.Dispose);
+                await client.ConnectAsync(IPAddress.Loopback, port, deadline.Token).ConfigureAwait(false);
                 using Stream tls = await Task.Run(
                     () => BouncyCastleTlsPeer.Connect(client.GetStream(), certificate)).ConfigureAwait(false);
                 byte[] request = System.Text.Encoding.ASCII.GetBytes(
                     "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
-                await tls.WriteAsync(request).ConfigureAwait(false);
+                await tls.WriteAsync(request, deadline.Token).ConfigureAwait(false);
                 Assert.That(
-                    await tls.ReadAsync(new byte[1]).ConfigureAwait(false),
+                    await tls.ReadAsync(new byte[1], deadline.Token).ConfigureAwait(false),
                     Is.EqualTo(1),
                     "The listener accepts the client certificate.");
 
@@ -64,11 +68,12 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
         [TestCase("webapi-wss")]
         public async Task ChannelValidatesTlsServerCertificateOfflineAsync(string binding)
         {
-            using var urls = new LoopbackConnectionCounter();
+            await using var urls = new LoopbackConnectionCounter();
             using Certificate certificate = CreateCertificateWithIssuerUrl(urls);
             using var server = new TcpListener(IPAddress.Loopback, 0);
             server.Start();
-            Task<bool> handshake = HandshakeAsync(server, certificate);
+            using var deadline = new CancellationTokenSource(s_deadline);
+            Task<bool> handshake = HandshakeAsync(server, certificate, deadline.Token);
 
             bool webSocket = binding.Contains("wss", StringComparison.Ordinal);
             var uri = new Uri(
@@ -87,7 +92,6 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 Factory = messageContext.Factory,
                 NamespaceUris = messageContext.NamespaceUris
             };
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             using ITransportChannel channel = binding switch
             {
                 "https-binary" => new HttpsTransportChannel(Utils.UriSchemeHttps, m_telemetry!),
@@ -118,16 +122,20 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
         /// <summary>
         /// Accepts one TLS connection and closes it after the first request byte.
         /// </summary>
-        private static async Task<bool> HandshakeAsync(TcpListener server, Certificate certificate)
+        private static async Task<bool> HandshakeAsync(
+            TcpListener server,
+            Certificate certificate,
+            CancellationToken ct)
         {
-            using TcpClient client = await server.AcceptTcpClientAsync().ConfigureAwait(false);
+            using TcpClient client = await server.AcceptTcpClientAsync(ct).ConfigureAwait(false);
+            using CancellationTokenRegistration close = ct.Register(client.Dispose);
             try
             {
                 using Stream tls = await Task.Run(
                     () => BouncyCastleTlsPeer.Accept(client.GetStream(), certificate)).ConfigureAwait(false);
-                return await tls.ReadAsync(new byte[1]).ConfigureAwait(false) == 1;
+                return await tls.ReadAsync(new byte[1], ct).ConfigureAwait(false) == 1;
             }
-            catch (IOException)
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException)
             {
                 return false;
             }

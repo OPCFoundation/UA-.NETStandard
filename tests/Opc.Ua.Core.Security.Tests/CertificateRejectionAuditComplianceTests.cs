@@ -231,7 +231,7 @@ namespace Opc.Ua.Core.Security.Tests
         [Test]
         public async Task OpenSecureChannelWithUnknownIssuerIsRejectedOfflineAsync()
         {
-            using var urls = new LoopbackConnectionCounter();
+            await using var urls = new LoopbackConnectionCounter();
             using Certificate ca = CertificateBuilder.Create($"CN=Unknown CA, O={Guid.NewGuid():N}")
                 .SetCAConstraint()
                 .SetRSAKeySize(2048)
