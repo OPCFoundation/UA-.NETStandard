@@ -68,8 +68,10 @@ namespace Opc.Ua
                 m_endpoint = endpoint;
                 SecureChannelContext = context;
                 Request = request;
-                m_parkSink = request is PublishRequest || endpoint.RequestParkingPolicy?.CanPark(request) == true
-                    ? new RequestParkSink(request)
+                // the policy selects by the Service, also when it was sent in an envelope
+                IServiceRequest service = (request as SessionlessInvokeRequest)?.Request ?? request;
+                m_parkSink = service is PublishRequest || endpoint.RequestParkingPolicy?.CanPark(service) == true
+                    ? new RequestParkSink(service)
                     : null;
                 m_vts = ServiceResponsePooledValueTaskSource.Create();
                 m_lease = m_vts.Lease;

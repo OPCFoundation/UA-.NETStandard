@@ -471,6 +471,32 @@ namespace Opc.Ua.Server.Tests.Compliance
         }
 
         /// <summary>
+        /// A refused envelope counts as a rejected request, like one without the envelope.
+        /// </summary>
+        [Test]
+        public async Task SessionlessInvokeThatIsRefusedIsCountedAsync()
+        {
+            uint Rejected()
+            {
+                uint count = 0;
+                m_server.CurrentInstance.UpdateServerDiagnostics(diagnostics =>
+                    count = diagnostics.RejectedRequestsCount);
+                return count;
+            }
+
+            await WithSessionlessAsync(async header =>
+            {
+                uint requests = Rejected();
+                AssertFault(
+                    await InvokeAsync(
+                        Envelope(header, 0, Read(ObjectIds.Server, Attributes.BrowseName)),
+                        NoneChannel("SessionlessInvokeCounted")).ConfigureAwait(false),
+                    StatusCodes.BadSecurityModeInsufficient);
+                Assert.That(Rejected(), Is.EqualTo(requests + 1));
+            }).ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// The token of a session is not accepted in the envelope, not even on the channel
         /// of the session: the envelope never runs as a session.
         /// </summary>

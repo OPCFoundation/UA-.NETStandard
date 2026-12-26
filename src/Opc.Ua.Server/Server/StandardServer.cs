@@ -2415,7 +2415,18 @@ namespace Opc.Ua.Server
         /// <inheritdoc/>
         void ISessionlessInvokeServer.ValidateSessionlessInvoke(SecureChannelContext secureChannelContext)
         {
-            SessionManager.Require(ServerInternal.SessionManager).ValidateSessionlessInvoke(secureChannelContext);
+            ServerInternalData serverInternal = m_serverInternal ??
+                throw new ServiceResultException(StatusCodes.BadServerHalted);
+            try
+            {
+                SessionManager.Require(serverInternal.SessionManager)
+                    .ValidateSessionlessInvoke(secureChannelContext);
+            }
+            catch (ServiceResultException e)
+            {
+                CountRejectedRequest(serverInternal, RequestType.Unknown, e.StatusCode);
+                throw;
+            }
         }
 
         /// <summary>
@@ -2659,14 +2670,12 @@ namespace Opc.Ua.Server
             OperationContext context,
             ServiceResultException e)
         {
-            ArrayOf<string> preferredLocales = default;
+            // without a Session, the locales are those of a SessionlessInvoke envelope
+            ArrayOf<string> preferredLocales = context.Session != null
+                ? context.Session.PreferredLocales
+                : context.PreferredLocales;
 
-            if (context != null && context.Session != null)
-            {
-                preferredLocales = context.Session.PreferredLocales;
-            }
-
-            return TranslateException(context!.DiagnosticsMask, preferredLocales, e);
+            return TranslateException(context.DiagnosticsMask, preferredLocales, e);
         }
 
         /// <summary>

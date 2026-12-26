@@ -255,7 +255,10 @@ empty. A ServiceFault is sent without an envelope.
 
 - An index that the envelope does not define, or whose URI the server does not
   know, never addresses another namespace: the operations that use it fail, for
-  example with `Bad_NodeIdUnknown`, and the others run.
+  example with `Bad_NodeIdUnknown`, and the others run. In the value of a Write,
+  such an index is stored as 65535. The indexes in a structure of a DataType the
+  server does not know are not translated, because its body stays encoded: use
+  the indexes of the server and the `urisVersion` to write such values.
 - The envelope always needs an encrypted channel: `SignAndEncrypt`, HTTPS, or a
   TLS WebSocket with a validated OpenAPI bearer offer. Other channels are
   answered with `Bad_SecurityModeInsufficient`, with `AllowAnonymous` as well.

@@ -66,6 +66,43 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             }
         }
 
+        /// <summary>
+        /// The policy selects a request in a SessionlessInvoke envelope like the request
+        /// without it.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task RequestInASessionlessInvokeEnvelopeIsSelectedByItsServiceAsync(bool selected)
+        {
+            var provider = new TrackingProvider();
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await using var server = new QueueServer(provider, policy: CustomPolicy());
+            var held = new Handler();
+            var peer = new Handler();
+            var endpoint = new TestEndpoint(server, held, peer);
+            Handler handler = selected ? held : peer;
+            Task<IServiceResponse> response = endpoint.SendAsync(new SessionlessInvokeRequest
+            {
+                Request = selected ? new CallRequest() : new ReadRequest()
+            });
+            try
+            {
+                IRequestParkSink sink = await handler.Started.Task.WaitAsync(deadline.Token).ConfigureAwait(false);
+                Assert.That(sink, selected ? Is.Not.Null : Is.Null);
+                Assert.That(provider.Used(ResourceIsolationStage.ParkedRequest), Is.EqualTo(selected ? 1 : 0));
+                handler.Release();
+                Assert.That(
+                    await response.WaitAsync(deadline.Token).ConfigureAwait(false),
+                    Is.TypeOf<SessionlessInvokeResponse>());
+                await server.StopAsync(deadline.Token).ConfigureAwait(false);
+                provider.AssertAllReleasedOnce();
+            }
+            finally
+            {
+                handler.Release();
+            }
+        }
+
         [Test]
         public async Task SelectedRequestReservesParkedCapacityBeforeDispatchEvenWithoutSignalingAsync()
         {
@@ -674,8 +711,13 @@ namespace Opc.Ua.Core.Tests.Stack.Server
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
         }
 
-        private sealed class QueueServer : ServerBase, IServerBase, IAsyncDisposable
+        private sealed class QueueServer : ServerBase, IServerBase, ISessionlessInvokeServer, IAsyncDisposable
         {
+            void ISessionlessInvokeServer.ValidateSessionlessInvoke(SecureChannelContext secureChannelContext)
+            {
+                // accepts every channel
+            }
+
             public QueueServer(
                 TrackingProvider provider,
                 bool decouple = true,
