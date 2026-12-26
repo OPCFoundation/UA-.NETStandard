@@ -331,7 +331,8 @@ namespace Opc.Ua
         /// </summary>
         /// <remarks>
         /// The EventIds of the state that was not acknowledged yet identify the branch from now on, so a client
-        /// that received them can still acknowledge that state. The caller gives the trunk a new EventId.
+        /// that received them can still acknowledge that state for as long as the branch exists. The trunk gets
+        /// a new EventId in the same step: a method never finds an EventId of the branch on the trunk.
         /// </remarks>
         /// <param name="context">The system context.</param>
         /// <param name="branchId">The desired branch id.</param>
@@ -344,26 +345,34 @@ namespace Opc.Ua
                 return null;
             }
 
-            RecordEventId(this, EventId!.Value); // ConditionState.Initialize creates EventId
+            PropertyState<ByteString> trunkEventId = EventId!; // ConditionState.Initialize creates EventId
             branch.EventId!.Value = Uuid.NewUuid().ToByteString();
-            AddBranch(branch);
-
             var (branchEventId, reported) = branch.CaptureReportedEvent();
             lock (m_reportedEventIdsLock)
             {
-                if (m_reportedEventIds != null)
+                RecordEventId(this, trunkEventId.Value);
+                AddBranch(branch);
+                m_branchEventIds ??= [];
+                m_branchEventIds[branchEventId] = reported;
+
+                // The order only holds the EventIds that can be evicted.
+                var order = new Queue<ByteString>();
+                foreach (ByteString eventId in m_reportedEventIdOrder ?? order)
                 {
-                    foreach (ByteString eventId in new List<ByteString>(m_reportedEventIds.Keys))
+                    ReportedConditionEvent entry = m_reportedEventIds![eventId];
+                    if (ReferenceEquals(entry.Owner, this) && !entry.AcknowledgedSince)
                     {
-                        ReportedConditionEvent entry = m_reportedEventIds[eventId];
-                        if (ReferenceEquals(entry.Owner, this) && !entry.AcknowledgedSince)
-                        {
-                            m_reportedEventIds[eventId] = reported;
-                        }
+                        m_reportedEventIds.Remove(eventId);
+                        m_branchEventIds[eventId] = reported;
+                    }
+                    else
+                    {
+                        order.Enqueue(eventId);
                     }
                 }
+                m_reportedEventIdOrder = order;
+                trunkEventId.Value = Uuid.NewUuid().ToByteString();
             }
-            RecordEventId(branchEventId, reported);
             return branch;
         }
 
@@ -742,8 +751,11 @@ namespace Opc.Ua
                 root.RekeyBranchIfPresent(this);
             }
 
-            time.Value = DateTimeUtc.Now;
-            ReceiveTime!.Value = time.Value; // ConditionState.Initialize creates ReceiveTime
+            // The Time of the events of a condition never goes back, also when the clock does or when the last
+            // event has the later time of its cause.
+            DateTimeUtc now = DateTimeUtc.Now;
+            time.Value = now >= time.Value ? now : time.Value;
+            ReceiveTime!.Value = now; // ConditionState.Initialize creates ReceiveTime
         }
 
         /// <summary>
@@ -1159,6 +1171,16 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Makes the EventId of a captured event known before the event is reported, so that it identifies the
+        /// captured state when that state becomes a branch in the meantime.
+        /// </summary>
+        /// <param name="snapshot">The event captured from this condition.</param>
+        internal void RegisterCapturedEvent(InstanceStateSnapshot snapshot)
+        {
+            RecordReportedEvent(snapshot);
+        }
+
+        /// <summary>
         /// Resolves the trunk or branch whose state an EventId identifies.
         /// </summary>
         /// <remarks>
@@ -1173,26 +1195,27 @@ namespace Opc.Ua
         {
             ConditionState root = GetRootCondition();
 
-            ConditionState? current = GetEventByEventId(eventId);
-            if (current != null)
-            {
-                // remember the state as it is before the method changes it, so the
-                // EventId still refers to it once a later state change supersedes it.
-                root.RecordEventId(current, eventId);
-                return new ReportedConditionEvent(current, true, true, 0, 0);
-            }
-
-            ReportedConditionEvent? reported;
+            ReportedConditionEvent? reported = null;
             lock (root.m_reportedEventIdsLock)
             {
-                if (root.m_reportedEventIds == null ||
-                    !root.m_reportedEventIds.TryGetValue(eventId, out reported))
+                // Both lookups are one step: CreateUnreportedBranch moves EventIds from the trunk to a branch.
+                ConditionState? current = GetEventByEventId(eventId);
+                if (current != null)
+                {
+                    // remember the state as it is before the method changes it, so the
+                    // EventId still refers to it once a later state change supersedes it.
+                    root.RecordEventId(current, eventId);
+                    return new ReportedConditionEvent(current, true, true, 0, 0);
+                }
+
+                if (root.m_reportedEventIds?.TryGetValue(eventId, out reported) != true &&
+                    root.m_branchEventIds?.TryGetValue(eventId, out reported) != true)
                 {
                     return null;
                 }
             }
 
-            bool isLive = ReferenceEquals(reported.Owner, root) || ReferenceEquals(reported.Owner, this);
+            bool isLive = ReferenceEquals(reported!.Owner, root) || ReferenceEquals(reported.Owner, this);
             if (!isLive)
             {
                 lock (root.m_branchesLock)
@@ -1254,17 +1277,58 @@ namespace Opc.Ua
 
             lock (m_reportedEventIdsLock)
             {
-                m_reportedEventIds ??= [];
-                if (!m_reportedEventIds.TryAdd(eventId, reported))
+                ReleaseEventIdsOfEndedBranches();
+                if (m_branchEventIds?.ContainsKey(eventId) != true)
                 {
-                    return;
+                    AddReportedEventId(eventId, reported);
                 }
+            }
+        }
 
-                (m_reportedEventIdOrder ??= new Queue<ByteString>()).Enqueue(eventId);
-                while (m_reportedEventIdOrder.Count > kMaxReportedEventIds)
+        /// <summary>
+        /// Adds an EventId unless it is known and evicts the oldest ones. The caller holds the EventIds lock.
+        /// </summary>
+        private void AddReportedEventId(ByteString eventId, ReportedConditionEvent reported)
+        {
+            m_reportedEventIds ??= [];
+            if (!m_reportedEventIds.TryAdd(eventId, reported))
+            {
+                return;
+            }
+
+            (m_reportedEventIdOrder ??= new Queue<ByteString>()).Enqueue(eventId);
+            while (m_reportedEventIdOrder.Count > kMaxReportedEventIds)
+            {
+                m_reportedEventIds.Remove(m_reportedEventIdOrder.Dequeue());
+            }
+        }
+
+        /// <summary>
+        /// Lets the EventIds of the branches that no longer exist be evicted like the others. The caller holds
+        /// the EventIds lock.
+        /// </summary>
+        private void ReleaseEventIdsOfEndedBranches()
+        {
+            if (m_branchEventIds is not { Count: > 0 })
+            {
+                return;
+            }
+
+            List<ByteString>? ended = null;
+            lock (m_branchesLock)
+            {
+                foreach (KeyValuePair<ByteString, ReportedConditionEvent> entry in m_branchEventIds)
                 {
-                    m_reportedEventIds.Remove(m_reportedEventIdOrder.Dequeue());
+                    if (m_branches?.ContainsValue(entry.Value.Owner) != true)
+                    {
+                        (ended ??= []).Add(entry.Key);
+                    }
                 }
+            }
+            foreach (ByteString eventId in ended ?? [])
+            {
+                AddReportedEventId(eventId, m_branchEventIds[eventId]);
+                m_branchEventIds.Remove(eventId);
             }
         }
 
@@ -1398,6 +1462,11 @@ namespace Opc.Ua
         private readonly Lock m_reportedEventIdsLock = new();
         private Dictionary<ByteString, ReportedConditionEvent>? m_reportedEventIds;
         private Queue<ByteString>? m_reportedEventIdOrder;
+
+        /// <summary>
+        /// The EventIds that identified the trunk when it became a branch; not evicted while the branch exists.
+        /// </summary>
+        private Dictionary<ByteString, ReportedConditionEvent>? m_branchEventIds;
         private PropertyState<bool>? m_supportsFilteredRetain;
     }
 

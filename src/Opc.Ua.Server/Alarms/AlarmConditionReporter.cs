@@ -69,7 +69,9 @@ namespace Opc.Ua.Server.Alarms
         /// Moves the alarm to a state and reports the change.
         /// </summary>
         /// <param name="transition">The new state.</param>
-        /// <param name="cancellationToken">Cancels before the state is changed, or the delivery of the event.</param>
+        /// <param name="cancellationToken">
+        /// Cancels before the state is changed, or the delivery of the event, which the next call repeats.
+        /// </param>
         /// <exception cref="ObjectDisposedException">The reporter is disposed.</exception>
         public ValueTask ApplyAsync(AlarmTransition transition, CancellationToken cancellationToken = default)
         {
@@ -83,7 +85,12 @@ namespace Opc.Ua.Server.Alarms
         /// Returns the new state for the current one. It runs while no other transition does, so the last of
         /// several concurrent evaluations sees the latest input.
         /// </param>
-        /// <param name="cancellationToken">Cancels before the evaluation, or the delivery of the event.</param>
+        /// <param name="cancellationToken">
+        /// Cancels before the evaluation, or the delivery of the event, which the next call repeats. A caller
+        /// that already committed the input passes <see cref="CancellationToken.None"/>, or the alarm would
+        /// miss it.
+        /// </param>
+        /// <exception cref="OperationCanceledException">The call was canceled.</exception>
         /// <exception cref="ArgumentNullException"><paramref name="evaluate"/> is <c>null</c>.</exception>
         /// <exception cref="ObjectDisposedException">The reporter is disposed.</exception>
         public async ValueTask EvaluateAsync(
@@ -151,9 +158,10 @@ namespace Opc.Ua.Server.Alarms
             CancellationToken cancellationToken)
         {
             bool caused = false;
-            await m_gate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+            await m_gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (!m_evaluated && !m_updatePending)
                 {
                     ReadAlarm();
@@ -243,7 +251,12 @@ namespace Opc.Ua.Server.Alarms
             }
 
             Alarm.Quality!.Value = transition.Quality;
-            await Alarm.SetSeverityAsync(m_context, transition.Severity, CancellationToken.None).ConfigureAwait(false);
+            if (Alarm.Severity!.Value != (ushort)transition.Severity)
+            {
+                // Setting the same severity again would replace the LastSeverity.
+                await Alarm.SetSeverityAsync(m_context, transition.Severity, CancellationToken.None)
+                    .ConfigureAwait(false);
+            }
             if (stateChanged && active && m_options.RequireAcknowledgement)
             {
                 await SetAcknowledgementAsync(false).ConfigureAwait(false);
@@ -359,6 +372,9 @@ namespace Opc.Ua.Server.Alarms
             condition.ReceiveTime!.Value = receiveTime;
             var snapshot = new InstanceStateSnapshot();
             snapshot.Initialize(m_context, condition);
+
+            // The next transition can make this state a branch before the event is delivered.
+            condition.RegisterCapturedEvent(snapshot);
             return new PendingEvent(condition, snapshot);
         }
 

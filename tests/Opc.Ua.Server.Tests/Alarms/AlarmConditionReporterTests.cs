@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
@@ -74,6 +75,62 @@ namespace Opc.Ua.Server.Tests.Alarms
             await reporter.ApplyAsync(High with { Time = manager.Clock.GetUtcNow() });
 
             Assert.That(manager.Events[0].Time, Is.EqualTo(last));
+        }
+
+        [Test]
+        public async Task TimeOfAMethodEventNeverGoesBackAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            await using var reporter = new AlarmConditionReporter(manager.SystemContext, alarm);
+            await reporter.ApplyAsync(High);
+            DateTimeUtc last = DateTime.UtcNow.AddHours(1);
+            alarm.Time!.Value = last;
+
+            Assert.That(await AcknowledgeAsync(manager, alarm, alarm.EventId!.Value), Is.EqualTo(Good));
+
+            Assert.That(manager.Events[1].Time, Is.EqualTo(last));
+            Assert.That(alarm.ReceiveTime!.Value, Is.LessThan(last), "the event is received now");
+        }
+
+        [Test]
+        public async Task QualityChangeKeepsTheLastSeverityAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            await using var reporter = new AlarmConditionReporter(manager.SystemContext, alarm);
+            await reporter.ApplyAsync(Normal);
+            await reporter.ApplyAsync(High);
+
+            await reporter.ApplyAsync(High with { Quality = StatusCodes.Uncertain });
+
+            Assert.That(manager.Events, Has.Count.EqualTo(2));
+            Assert.That(alarm.LastSeverity!.Value, Is.EqualTo((ushort)EventSeverity.Low));
+        }
+
+        [Test]
+        public async Task CallCanBeCanceledWhileItWaitsForAnotherOneAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            await using var reporter = new AlarmConditionReporter(manager.SystemContext, alarm);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            alarm.Severity!.OnStateChangedAsync = async (_, _, _, _) => await release.Task.ConfigureAwait(false);
+            Task first = reporter.ApplyAsync(High).AsTask();
+            using var cancellation = new CancellationTokenSource();
+            bool evaluated = false;
+            Task second = reporter.EvaluateAsync(
+                _ =>
+                {
+                    evaluated = true;
+                    return Normal;
+                },
+                cancellation.Token).AsTask();
+
+            cancellation.Cancel();
+            Assert.That(async () => await second, Throws.InstanceOf<OperationCanceledException>());
+            release.SetResult(true);
+            await first;
+
+            Assert.That(evaluated, Is.False);
+            Assert.That(alarm.ActiveState!.Id!.Value, Is.True);
         }
 
         [Test]
@@ -170,6 +227,34 @@ namespace Opc.Ua.Server.Tests.Alarms
 
             await reporter.ApplyAsync(Normal);
             Assert.That(manager.Events, Has.Count.EqualTo(1), "the return to normal is reported");
+        }
+
+        [TestCase(LimitAlarmStates.HighHigh)]
+        [TestCase(LimitAlarmStates.High)]
+        [TestCase(LimitAlarmStates.Low)]
+        [TestCase(LimitAlarmStates.LowLow)]
+        public async Task ReporterContinuesFromTheStateOfANonExclusiveAlarmAsync(LimitAlarmStates state)
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            NonExclusiveLimitAlarmState alarm = manager.Builder.Node(manager.Root.NodeId)
+                .CreateAlarm(new QualifiedName("Alarm", 1), parent => new NonExclusiveLimitAlarmState(parent))
+                .Alarm;
+            alarm.AddHighHighState(manager.SystemContext)
+                .AddHighState(manager.SystemContext)
+                .AddLowState(manager.SystemContext)
+                .AddLowLowState(manager.SystemContext);
+            alarm.SetLimitState(manager.SystemContext, state);
+            alarm.SetActiveState(manager.SystemContext, true);
+            await using var reporter = new AlarmConditionReporter(manager.SystemContext, alarm);
+            LimitAlarmStates? found = null;
+
+            await reporter.EvaluateAsync(current =>
+            {
+                found = current;
+                return High with { State = current };
+            });
+
+            Assert.That(found, Is.EqualTo(state));
         }
 
         [Test]
@@ -350,6 +435,85 @@ namespace Opc.Ua.Server.Tests.Alarms
         }
 
         [Test]
+        public async Task EventIdOfABranchIsKeptUntilTheBranchEndsAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            await using var reporter = CreateBranchingReporter(manager, alarm);
+            await reporter.ApplyAsync(High);
+            ByteString active = alarm.EventId!.Value;
+            await reporter.ApplyAsync(HighHigh);
+
+            for (int i = 0; i < 100; i++)
+            {
+                await reporter.ApplyAsync(HighHigh with { Quality = StatusCodes.Uncertain });
+                await reporter.ApplyAsync(HighHigh);
+            }
+
+            Assert.That(await AcknowledgeAsync(manager, alarm, active), Is.EqualTo(Good));
+            Assert.That(await ConfirmAsync(manager, alarm, active), Is.EqualTo(Good));
+            Assert.That(alarm.GetBranchCount(), Is.Zero);
+            Assert.That(alarm.AckedState!.Id!.Value, Is.False, "the current state is still to be acknowledged");
+
+            await reporter.ApplyAsync(HighHigh with { Quality = StatusCodes.Uncertain });
+            Assert.That(
+                await AcknowledgeAsync(manager, alarm, active),
+                Is.EqualTo((StatusCode)StatusCodes.BadConditionBranchAlreadyAcked),
+                "the EventId of the ended branch is still among the last ones");
+            for (int i = 0; i < 100; i++)
+            {
+                await reporter.ApplyAsync(HighHigh);
+                await reporter.ApplyAsync(HighHigh with { Quality = StatusCodes.Uncertain });
+            }
+            Assert.That(
+                await AcknowledgeAsync(manager, alarm, active),
+                Is.EqualTo((StatusCode)StatusCodes.BadEventIdUnknown),
+                "an ended branch does not keep its EventIds");
+        }
+
+        [Test]
+        public async Task EventDeliveredAfterItsStateBecameABranchAcknowledgesTheBranchAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            await using var reporter = CreateBranchingReporter(manager, alarm);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            manager.Root.OnReportEventAsync = async (_, _, _, _) => await release.Task.ConfigureAwait(false);
+            Task delivery = reporter.ApplyAsync(High).AsTask();
+            await reporter.ApplyAsync(High with { Quality = StatusCodes.Uncertain });
+            ByteString queued = alarm.EventId!.Value;
+            await reporter.ApplyAsync(High);
+            await reporter.ApplyAsync(HighHigh);
+            Assert.That(manager.Events, Has.Count.EqualTo(1), "the other events wait for the first one");
+
+            release.SetResult(true);
+            await delivery;
+            Assert.That(manager.Events.Select(e => e.EventId), Has.Member(queued));
+            Assert.That(await AcknowledgeAsync(manager, alarm, queued), Is.EqualTo(Good));
+
+            Assert.That(alarm.AckedState!.Id!.Value, Is.False, "the current state is still to be acknowledged");
+            Assert.That(
+                alarm.GetBranches().Values.Cast<AlarmConditionState>().Single().AckedState!.Id!.Value, Is.True);
+        }
+
+        [Test]
+        public async Task AcknowledgementDuringATransitionBelongsToTheBranchAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            await using var reporter = CreateBranchingReporter(manager, alarm);
+            await reporter.ApplyAsync(High);
+            ByteString active = alarm.EventId!.Value;
+            StatusCode result = default;
+            alarm.Severity!.OnStateChangedAsync = async (_, _, _, _) =>
+                result = await AcknowledgeAsync(manager, alarm, active).ConfigureAwait(false);
+
+            await reporter.ApplyAsync(HighHigh with { Severity = EventSeverity.Max });
+
+            Assert.That(result, Is.EqualTo(Good));
+            Assert.That(alarm.AckedState!.Id!.Value, Is.False, "the current state is still to be acknowledged");
+            Assert.That(
+                alarm.GetBranches().Values.Cast<AlarmConditionState>().Single().AckedState!.Id!.Value, Is.True);
+        }
+
+        [Test]
         public async Task NumberOfBranchesIsLimitedAsync()
         {
             using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
@@ -380,6 +544,17 @@ namespace Opc.Ua.Server.Tests.Alarms
             Severity = EventSeverity.Medium,
             Message = new LocalizedText("too high")
         };
+
+        private static AlarmTransition HighHigh => High with { State = LimitAlarmStates.HighHigh };
+
+        private static AlarmConditionReporter CreateBranchingReporter(
+            AlarmTestManager manager, AlarmConditionState alarm)
+        {
+            return new AlarmConditionReporter(
+                manager.SystemContext,
+                alarm,
+                new AlarmReporterOptions { BranchPolicy = AlarmBranchPolicy.UnacknowledgedStates });
+        }
 
         private static AlarmTransition Normal => new()
         {

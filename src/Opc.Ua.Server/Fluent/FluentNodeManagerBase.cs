@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -246,6 +247,34 @@ namespace Opc.Ua.Server.Fluent
                 builder.AttachOwner(this);
                 m_attachedBuilders.Add(builder);
                 AttachedBuilder = builder;
+            }
+        }
+
+        /// <summary>
+        /// Reserves an alarm for one evaluation, whatever builder of this manager registers it.
+        /// </summary>
+        /// <returns><c>false</c> if the alarm already has an evaluation.</returns>
+        internal bool TryReserveEvaluation(AlarmConditionState alarm)
+        {
+            lock (m_evaluatedAlarmsLock)
+            {
+                if (m_evaluatedAlarms.TryGetValue(alarm, out _))
+                {
+                    return false;
+                }
+                m_evaluatedAlarms.Add(alarm, m_evaluatedAlarms);
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// Releases the reservation of an alarm whose evaluation could not be registered.
+        /// </summary>
+        internal void ReleaseEvaluation(AlarmConditionState alarm)
+        {
+            lock (m_evaluatedAlarmsLock)
+            {
+                m_evaluatedAlarms.Remove(alarm);
             }
         }
 
@@ -1820,6 +1849,12 @@ namespace Opc.Ua.Server.Fluent
             private Queue<KeyValuePair<NodeId, IList<IReference>>>? m_references;
         }
 
+        private readonly Lock m_evaluatedAlarmsLock = new();
+
+        /// <summary>
+        /// The alarms with an evaluation. Holds no reference to an alarm that was deleted.
+        /// </summary>
+        private readonly ConditionalWeakTable<AlarmConditionState, object> m_evaluatedAlarms = new();
         private readonly Lock m_attachedBuildersLock = new();
         private readonly List<NodeManagerBuilder> m_attachedBuilders = [];
         private NodeManagerBuilder? m_activationBuilder;

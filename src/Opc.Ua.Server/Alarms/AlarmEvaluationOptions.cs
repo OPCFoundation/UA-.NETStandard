@@ -24,13 +24,15 @@ namespace Opc.Ua.Server.Alarms
 
         /// <summary>
         /// Gets or sets how long the input has to stay in alarm before the alarm becomes active. It is
-        /// published as the OnDelay of the alarm.
+        /// published as the OnDelay of the alarm. With zero, the default, an alarm that already has an OnDelay
+        /// keeps it; without one there is no delay.
         /// </summary>
         public TimeSpan OnDelay { get; set; }
 
         /// <summary>
         /// Gets or sets how long the input has to stay normal before the alarm becomes inactive. It is
-        /// published as the OffDelay of the alarm.
+        /// published as the OffDelay of the alarm. With zero, the default, an alarm that already has an OffDelay
+        /// keeps it; without one there is no delay.
         /// </summary>
         public TimeSpan OffDelay { get; set; }
 

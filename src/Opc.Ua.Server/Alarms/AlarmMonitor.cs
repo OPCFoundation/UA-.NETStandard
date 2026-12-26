@@ -14,9 +14,17 @@ namespace Opc.Ua.Server.Alarms
     /// Evaluates an alarm when its input changes and reports the changes of its state.
     /// </summary>
     /// <remarks>
-    /// Each change of a variable is captured where it happens and evaluated in order by one worker, which runs on
-    /// the thread of the first change and ends when no samples are left. So the writer of the input is not
-    /// blocked by another evaluation, and an event sink may write to the input.
+    /// <para>
+    /// Each publication of a variable is captured before anybody is notified of it, and evaluated after its
+    /// monitored items were: a client never gets an event before the value that caused it, and a later write
+    /// does not hide the captured one. One thread at a time evaluates the samples in their order and one reports
+    /// the resulting transitions. So neither waits for the event sinks, and an event sink may write to the input.
+    /// </para>
+    /// <para>
+    /// The alarm keeps up to <see cref="kMaxPending"/> transitions for a sink that is slower than the input.
+    /// Then the newest one is replaced: the state the alarm has in the end and the older transitions are always
+    /// reported, but not each change in between.
+    /// </para>
     /// </remarks>
     internal sealed class AlarmMonitor : IAsyncDisposable
     {
@@ -65,35 +73,49 @@ namespace Opc.Ua.Server.Alarms
             }
             else
             {
-                // The asynchronous handlers run after the one of the monitored items, so a client never gets an
-                // event before the value that caused it.
+                // The synchronous handlers run before the one of the monitored items and the asynchronous ones
+                // after it.
+                m_input.StateChanged += OnInputChanged;
                 m_input.StateChangedAsync += OnInputChangedAsync;
+                m_rule.Reference?.StateChanged += OnReferenceChanged;
                 m_rule.Reference?.StateChangedAsync += OnReferenceChangedAsync;
             }
-            Post(SampleKind.Input);
+            Release(Capture(SampleKind.Input));
         }
 
         /// <inheritdoc/>
         public async ValueTask DisposeAsync()
         {
+            m_input.StateChanged -= OnInputChanged;
             m_input.StateChangedAsync -= OnInputChangedAsync;
+            m_rule.Reference?.StateChanged -= OnReferenceChanged;
             m_rule.Reference?.StateChangedAsync -= OnReferenceChangedAsync;
             Task idle = Task.CompletedTask;
             lock (m_lock)
             {
                 m_disposed = true;
+                m_captured.Clear();
                 m_samples.Clear();
-                if (m_working)
+                m_transitions.Clear();
+                if (m_evaluating || m_reporting)
                 {
                     m_idle ??= new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                     idle = m_idle.Task;
                 }
             }
-            // The worker still sets the delay timer.
+            // A running evaluation still sets the delay timer.
             await idle.ConfigureAwait(false);
             m_samplingTimer?.Dispose();
             m_delayTimer?.Dispose();
             await m_reporter.DisposeAsync().ConfigureAwait(false);
+        }
+
+        private void OnInputChanged(ISystemContext context, NodeState node, NodeStateChangeMasks changes)
+        {
+            if ((changes & NodeStateChangeMasks.Value) != 0)
+            {
+                m_publishedInput.Value = Capture(SampleKind.Input);
+            }
         }
 
         private ValueTask OnInputChangedAsync(
@@ -101,9 +123,19 @@ namespace Opc.Ua.Server.Alarms
         {
             if ((changes & NodeStateChangeMasks.Value) != 0)
             {
-                Post(SampleKind.Input);
+                Sample? sample = m_publishedInput.Value;
+                m_publishedInput.Value = null;
+                Release(sample ?? Capture(SampleKind.Input));
             }
             return default;
+        }
+
+        private void OnReferenceChanged(ISystemContext context, NodeState node, NodeStateChangeMasks changes)
+        {
+            if ((changes & NodeStateChangeMasks.Value) != 0)
+            {
+                m_publishedReference.Value = Capture(SampleKind.Reference);
+            }
         }
 
         private ValueTask OnReferenceChangedAsync(
@@ -111,36 +143,112 @@ namespace Opc.Ua.Server.Alarms
         {
             if ((changes & NodeStateChangeMasks.Value) != 0)
             {
-                Post(SampleKind.Reference);
+                Sample? sample = m_publishedReference.Value;
+                m_publishedReference.Value = null;
+                Release(sample ?? Capture(SampleKind.Reference));
             }
             return default;
         }
 
         /// <summary>
-        /// Captures a sample and evaluates it unless another thread is already evaluating.
+        /// Reads the variables. The sample is evaluated once it is released.
+        /// </summary>
+        /// <returns>The sample, or null if the monitor is disposed.</returns>
+        private Sample? Capture(SampleKind kind)
+        {
+            Sample sample;
+            bool dropped;
+            lock (m_lock)
+            {
+                if (m_disposed)
+                {
+                    return null;
+                }
+                sample = CreateSample(kind);
+                dropped = Enqueue(m_captured, sample);
+            }
+            WarnIf(dropped);
+            return sample;
+        }
+
+        /// <summary>
+        /// Evaluates a captured sample. Earlier samples that are still captured go first: their notification
+        /// failed or was overtaken, and the order of the values must be kept.
+        /// </summary>
+        private void Release(Sample? sample)
+        {
+            if (sample == null)
+            {
+                return;
+            }
+            bool dropped = false;
+            lock (m_lock)
+            {
+                while (m_captured.Count > 0 && m_captured.Peek().Number <= sample.Number)
+                {
+                    dropped |= Enqueue(m_samples, m_captured.Dequeue());
+                }
+            }
+            WarnIf(dropped);
+            Process();
+        }
+
+        /// <summary>
+        /// Evaluates the current values because a timer expired.
         /// </summary>
         private void Post(SampleKind kind)
         {
+            bool dropped;
             lock (m_lock)
             {
                 if (m_disposed)
                 {
                     return;
                 }
-                m_samples.Enqueue(new Sample(
-                    kind,
-                    Read(m_input),
-                    m_rule.Reference is { } reference ? Read(reference) : default,
-                    m_timeProvider.GetTimestamp()));
-                if (m_working)
-                {
-                    return;
-                }
-                m_working = true;
+                dropped = Enqueue(m_samples, CreateSample(kind));
             }
+            WarnIf(dropped);
+            Process();
+        }
 
-            // Handles its own errors. It runs to its end here unless a sink of the alarm is asynchronous.
-            _ = ProcessSamplesAsync();
+        /// <summary>
+        /// Reads the variables. The caller holds the lock.
+        /// </summary>
+        private Sample CreateSample(SampleKind kind)
+        {
+            return new Sample(
+                ++m_sampleCount,
+                kind,
+                Read(m_input),
+                m_rule.Reference is { } reference ? Read(reference) : default,
+                m_timeProvider.GetTimestamp());
+        }
+
+        /// <summary>
+        /// Adds a sample and removes the oldest one of too many. The evaluation does not wait for event sinks,
+        /// so this only happens when a function of the application or a value notification hangs.
+        /// </summary>
+        /// <returns>Whether a sample was removed.</returns>
+        private static bool Enqueue(Queue<Sample> samples, Sample sample)
+        {
+            samples.Enqueue(sample);
+            if (samples.Count <= kMaxPending)
+            {
+                return false;
+            }
+            samples.Dequeue();
+            return true;
+        }
+
+        /// <summary>
+        /// Logs the begin of an overload.
+        /// </summary>
+        private void WarnIf(bool overloaded)
+        {
+            if (overloaded && Interlocked.Exchange(ref m_overloaded, 1) == 0)
+            {
+                m_logger.AlarmOverloaded(m_alarm.NodeId);
+            }
         }
 
         private static DataValue Read(BaseVariableState variable)
@@ -150,7 +258,27 @@ namespace Opc.Ua.Server.Alarms
             return new DataValue(value.CachedValue, value.CachedStatusCode, value.CachedTimestamp);
         }
 
-        private async Task ProcessSamplesAsync()
+        /// <summary>
+        /// Evaluates the samples and reports the transitions, unless other threads already do.
+        /// </summary>
+        private void Process()
+        {
+            bool evaluate;
+            lock (m_lock)
+            {
+                evaluate = !m_evaluating && m_samples.Count > 0;
+                m_evaluating |= evaluate;
+            }
+            if (evaluate)
+            {
+                EvaluateSamples();
+            }
+
+            // Handles its own errors. It runs to its end here unless a sink of the alarm is asynchronous.
+            _ = ReportTransitionsAsync();
+        }
+
+        private void EvaluateSamples()
         {
             while (true)
             {
@@ -159,25 +287,109 @@ namespace Opc.Ua.Server.Alarms
                 {
                     if (m_samples.Count == 0)
                     {
-                        m_working = false;
-                        m_idle?.TrySetResult(true);
+                        m_evaluating = false;
+                        CompleteDisposal();
                         return;
                     }
                     sample = m_samples.Dequeue();
                 }
                 try
                 {
-                    await ProcessAsync(sample).ConfigureAwait(false);
+                    if (Evaluate(sample) is { } transition)
+                    {
+                        WarnIf(Enqueue(transition));
+                    }
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException)
                 {
-                    // The reporter keeps the event and delivers it with the next evaluation.
                     m_logger.AlarmEvaluationFailed(ex, m_alarm.NodeId);
                 }
             }
         }
 
-        private ValueTask ProcessAsync(Sample sample)
+        /// <summary>
+        /// Adds a transition for the reporter, which ignores one that changes nothing.
+        /// </summary>
+        /// <returns>Whether it replaced another one because there are too many.</returns>
+        private bool Enqueue(in AlarmTransition transition)
+        {
+            lock (m_lock)
+            {
+                if (m_disposed || IsLast(transition))
+                {
+                    return false;
+                }
+                bool full = m_transitions.Count >= kMaxPending;
+                if (full)
+                {
+                    m_transitions.RemoveLast();
+                    if (IsLast(transition))
+                    {
+                        return true;
+                    }
+                }
+                m_transitions.AddLast(transition);
+                return full;
+            }
+
+            bool IsLast(in AlarmTransition next)
+            {
+                return m_transitions.Last is { Value: var last } &&
+                    last.State == next.State &&
+                    last.Quality == next.Quality &&
+                    last.Severity == next.Severity;
+            }
+        }
+
+        private async Task ReportTransitionsAsync()
+        {
+            lock (m_lock)
+            {
+                if (m_reporting)
+                {
+                    return;
+                }
+                m_reporting = true;
+            }
+            while (true)
+            {
+                AlarmTransition transition;
+                lock (m_lock)
+                {
+                    if (m_transitions.First is not { } first)
+                    {
+                        m_reporting = false;
+                        Volatile.Write(ref m_overloaded, 0);
+                        CompleteDisposal();
+                        return;
+                    }
+                    transition = first.Value;
+                    m_transitions.RemoveFirst();
+                }
+                try
+                {
+                    await m_reporter.ApplyAsync(transition).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    // The reporter keeps the event and delivers it with the next transition.
+                    m_logger.AlarmEvaluationFailed(ex, m_alarm.NodeId);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Tells the disposal that nothing runs any more. The caller holds the lock.
+        /// </summary>
+        private void CompleteDisposal()
+        {
+            if (!m_evaluating && !m_reporting)
+            {
+                m_idle?.TrySetResult(true);
+            }
+        }
+
+        private AlarmTransition? Evaluate(Sample sample)
         {
             if (sample.Kind != SampleKind.Delay)
             {
@@ -195,17 +407,17 @@ namespace Opc.Ua.Server.Alarms
                 }
                 if (m_rule.Evaluate(sample.Input, sample.Reference, elapsed, m_state) is not { } evaluation)
                 {
-                    return default;
+                    return null;
                 }
                 m_evaluation = evaluation;
             }
-            return ApplyAsync(m_evaluation, sample);
+            return GetTransition(m_evaluation, sample);
         }
 
         /// <summary>
-        /// Reports an evaluation, or its quality only while a delay keeps the state.
+        /// Returns the transition of an evaluation, which has its quality only while a delay keeps the state.
         /// </summary>
-        private ValueTask ApplyAsync(AlarmEvaluation evaluation, Sample sample)
+        private AlarmTransition GetTransition(AlarmEvaluation evaluation, Sample sample)
         {
             bool active = evaluation.State != LimitAlarmStates.Inactive;
             TimeSpan pending = TimeSpan.Zero;
@@ -220,7 +432,7 @@ namespace Opc.Ua.Server.Alarms
             if (remaining > TimeSpan.Zero)
             {
                 // Timers have a resolution of 1 ms and a longest time; an early one is started again.
-                double milliseconds = Math.Min(Math.Ceiling(remaining.TotalMilliseconds), kMaxTimerDueTime);
+                double milliseconds = Math.Min(Math.Ceiling(remaining.TotalMilliseconds), MaxTimerDueTime);
                 m_delayTimer!.Change(TimeSpan.FromMilliseconds(milliseconds), Timeout.InfiniteTimeSpan);
                 evaluation = evaluation with { State = m_state };
             }
@@ -236,14 +448,14 @@ namespace Opc.Ua.Server.Alarms
             }
 
             m_state = evaluation.State;
-            return m_reporter.ApplyAsync(new AlarmTransition
+            return new AlarmTransition
             {
                 State = evaluation.State,
                 Quality = evaluation.Quality,
                 Severity = GetSeverity(evaluation),
                 Message = m_message?.Invoke(evaluation) ?? CreateMessage(evaluation),
                 Time = evaluation.Time
-            });
+            };
         }
 
         /// <summary>
@@ -313,13 +525,18 @@ namespace Opc.Ua.Server.Alarms
         /// <summary>
         /// The values of the variables at one time.
         /// </summary>
-        private readonly record struct Sample(
-            SampleKind Kind, DataValue Input, DataValue Reference, long Timestamp);
+        private sealed record class Sample(
+            long Number, SampleKind Kind, DataValue Input, DataValue Reference, long Timestamp);
 
         /// <summary>
         /// The longest due time of a timer in milliseconds.
         /// </summary>
-        private const double kMaxTimerDueTime = 4294967294.0;
+        internal const double MaxTimerDueTime = 4294967294.0;
+
+        /// <summary>
+        /// The largest number of captured samples, of samples to evaluate and of transitions to report.
+        /// </summary>
+        private const int kMaxPending = 100;
 
         private readonly AlarmConditionState m_alarm;
         private readonly BaseVariableState m_input;
@@ -337,12 +554,25 @@ namespace Opc.Ua.Server.Alarms
         private ITimer? m_delayTimer;
 
         private readonly Lock m_lock = new();
-        private readonly Queue<Sample> m_samples = new();
-        private TaskCompletionSource<bool>? m_idle;
-        private bool m_working;
-        private bool m_disposed;
 
-        // Used by the worker only.
+        /// <summary>The samples whose publication is not notified yet.</summary>
+        private readonly Queue<Sample> m_captured = new();
+
+        /// <summary>The samples to evaluate.</summary>
+        private readonly Queue<Sample> m_samples = new();
+        private readonly LinkedList<AlarmTransition> m_transitions = new();
+        private TaskCompletionSource<bool>? m_idle;
+        private long m_sampleCount;
+        private bool m_evaluating;
+        private bool m_reporting;
+        private bool m_disposed;
+        private int m_overloaded;
+
+        // Leads from the synchronous to the asynchronous handler of the same publication.
+        private readonly AsyncLocal<Sample?> m_publishedInput = new();
+        private readonly AsyncLocal<Sample?> m_publishedReference = new();
+
+        // Used by the evaluation only.
         private LimitAlarmStates m_state;
         private AlarmEvaluation m_evaluation;
         private long? m_lastSample;
@@ -359,5 +589,9 @@ namespace Opc.Ua.Server.Alarms
         [LoggerMessage(EventId = ServerEventIds.AlarmMonitor + 0, Level = LogLevel.Error,
             Message = "The evaluation of alarm {NodeId} failed.")]
         public static partial void AlarmEvaluationFailed(this ILogger logger, Exception exception, NodeId nodeId);
+
+        [LoggerMessage(EventId = ServerEventIds.AlarmMonitor + 1, Level = LogLevel.Warning,
+            Message = "Alarm {NodeId} cannot keep up with its input. Some changes of its state are not reported.")]
+        public static partial void AlarmOverloaded(this ILogger logger, NodeId nodeId);
     }
 }

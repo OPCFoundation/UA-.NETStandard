@@ -80,7 +80,7 @@ namespace Opc.Ua.Server.Fluent
         /// <param name="configure">Changes the options.</param>
         /// <returns>The builder.</returns>
         /// <exception cref="ArgumentOutOfRangeException">
-        /// <paramref name="samplingInterval"/> is not positive.
+        /// <paramref name="samplingInterval"/> is shorter than 1 ms or longer than a timer supports, about 49 days.
         /// </exception>
         public static IAlarmBuilder<TState> EvaluateRateOfChange<TState>(
             this IAlarmBuilder<TState> builder,
@@ -88,7 +88,8 @@ namespace Opc.Ua.Server.Fluent
             Action<AlarmEvaluationOptions>? configure = null)
             where TState : LimitAlarmState
         {
-            if (samplingInterval <= TimeSpan.Zero)
+            if (samplingInterval < TimeSpan.FromMilliseconds(1) ||
+                samplingInterval.TotalMilliseconds > AlarmMonitor.MaxTimerDueTime)
             {
                 throw new ArgumentOutOfRangeException(nameof(samplingInterval));
             }
@@ -240,20 +241,42 @@ namespace Opc.Ua.Server.Fluent
                     "Alarm '{0}' needs a Variable set with MonitorVariable before it can be evaluated.",
                     builder.Alarm.BrowseName);
             }
-            if (owner.IsEvaluated(builder.Alarm))
+            TState alarm = builder.Alarm;
+            FluentNodeManagerBase manager = owner.FluentOwner!; // An attached builder has an owner.
+            if (!manager.TryReserveEvaluation(alarm))
             {
                 throw ServiceResultException.Create(
-                    StatusCodes.BadInvalidState, "Alarm '{0}' is already evaluated.", builder.Alarm.BrowseName);
+                    StatusCodes.BadInvalidState, "Alarm '{0}' is already evaluated.", alarm.BrowseName);
             }
+            try
+            {
+                Register(builder, owner, input, configure, createRule);
+            }
+            catch
+            {
+                manager.ReleaseEvaluation(alarm);
+                throw;
+            }
+            return builder;
+        }
 
+        private static void Register<TState>(
+            IAlarmBuilder<TState> builder,
+            NodeManagerBuilder owner,
+            BaseVariableState input,
+            Action<AlarmEvaluationOptions>? configure,
+            Func<TState, AlarmEvaluationOptions, IAlarmRule> createRule)
+            where TState : AlarmConditionState
+        {
+            TState alarm = builder.Alarm;
             var options = new AlarmEvaluationOptions();
             configure?.Invoke(options);
-            TState alarm = builder.Alarm;
+            AdoptDelays(alarm, options);
             PublishOptions(builder, options);
             IAlarmRule rule = createRule(alarm, options);
             Initialize(builder.Builder.Builder.Context, alarm, options);
 
-            owner.RegisterAlarmEvaluation(alarm, NodeAttachRegistration.ForNode(
+            owner.RegisterNodeAttachment(NodeAttachRegistration.ForNode(
                 alarm,
                 static (node, context, _, state) =>
                 {
@@ -270,7 +293,35 @@ namespace Opc.Ua.Server.Fluent
                     return new ValueTask<IAsyncDisposable?>(monitor);
                 },
                 (input, rule, options)));
-            return builder;
+        }
+
+        /// <summary>
+        /// Uses the delays an alarm of the address space already has unless the options set others, as the
+        /// evaluation does with the limits and deadbands: the alarm shows the delays that apply.
+        /// </summary>
+        private static void AdoptDelays(AlarmConditionState alarm, AlarmEvaluationOptions options)
+        {
+            options.OnDelay = GetDelay(alarm.OnDelay, options.OnDelay);
+            options.OffDelay = GetDelay(alarm.OffDelay, options.OffDelay);
+
+            TimeSpan GetDelay(PropertyState<double>? published, TimeSpan configured)
+            {
+                if (published == null || configured != TimeSpan.Zero)
+                {
+                    return configured;
+                }
+                double milliseconds = published.Value;
+                if (double.IsNaN(milliseconds) || milliseconds < 0 ||
+                    milliseconds >= TimeSpan.MaxValue.TotalMilliseconds)
+                {
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadConfigurationError,
+                        "The {0} of alarm '{1}' is not a valid delay.",
+                        published.BrowseName,
+                        alarm.BrowseName);
+                }
+                return TimeSpan.FromMilliseconds(milliseconds);
+            }
         }
 
         /// <summary>

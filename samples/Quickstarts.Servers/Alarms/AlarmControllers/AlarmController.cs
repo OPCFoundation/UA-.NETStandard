@@ -217,7 +217,9 @@ namespace Alarms
         }
 
         private const int kDefaultCycleTime = 180;
-        private const int kMaxSamples = 100;
+
+        // An evaluation of the SDK can have up to 200 samples waiting.
+        private const int kMaxSamples = 300;
 
         /// <summary>The source.</summary>
         protected readonly BaseVariableState m_variable;

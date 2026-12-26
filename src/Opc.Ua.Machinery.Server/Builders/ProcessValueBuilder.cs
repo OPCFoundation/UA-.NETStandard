@@ -848,13 +848,13 @@ namespace Opc.Ua.Machinery.Server.Builders
                 m_value = numericValue ?? m_value;
                 m_reading = value;
                 PublishReading(m_scope.Context);
-                delivery = StartEvaluation(limit: true, cancellationToken);
+                delivery = StartEvaluation(limit: true);
             }
             finally
             {
                 m_writeGate.Release();
             }
-            await delivery.ConfigureAwait(false);
+            await delivery.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
 
         public async ValueTask SetSetpointAsync(
@@ -877,13 +877,13 @@ namespace Opc.Ua.Machinery.Server.Builders
                 m_setpoint = setpoint;
                 State.ProcessValueSetpoint.WrappedValue = Variant.From(setpoint);
                 State.ProcessValueSetpoint.ClearChangeMasks(context, includeChildren: false);
-                delivery = StartEvaluation(limit: false, cancellationToken);
+                delivery = StartEvaluation(limit: false);
             }
             finally
             {
                 m_writeGate.Release();
             }
-            await delivery.ConfigureAwait(false);
+            await delivery.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
 
         public ValueTask SetStatusAsync(
@@ -931,13 +931,13 @@ namespace Opc.Ua.Machinery.Server.Builders
                 Signal.SimulationState.Value = simulationState;
                 Signal.SimulationState.ClearChangeMasks(context, includeChildren: false);
                 PublishReading(context);
-                delivery = StartEvaluation(limit: true, cancellationToken);
+                delivery = StartEvaluation(limit: true);
             }
             finally
             {
                 m_writeGate.Release();
             }
-            await delivery.ConfigureAwait(false);
+            await delivery.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -975,22 +975,23 @@ namespace Opc.Ua.Machinery.Server.Builders
             await m_writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                delivery = StartEvaluation(limit: true, cancellationToken);
+                delivery = StartEvaluation(limit: true);
             }
             finally
             {
                 m_writeGate.Release();
             }
-            await delivery.ConfigureAwait(false);
+            await delivery.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
         /// Starts to evaluate the alarms with the values of this write. The caller holds the write gate, so the
-        /// alarms see the writes in their order, and awaits the delivery of the events after releasing it.
+        /// alarms see the writes in their order, and awaits the delivery of the events after releasing it. The
+        /// values are published already, so nothing cancels the evaluation: the token of a write only ends its
+        /// wait for the delivery.
         /// </summary>
         /// <param name="limit">Whether the reading changed; otherwise only the deviation did.</param>
-        /// <param name="cancellationToken">Cancels the delivery.</param>
-        private Task StartEvaluation(bool limit, CancellationToken cancellationToken)
+        private Task StartEvaluation(bool limit)
         {
             if (Signal.WrappedValue.IsNull || StatusCode.IsBad(Signal.StatusCode))
             {
@@ -998,10 +999,10 @@ namespace Opc.Ua.Machinery.Server.Builders
             }
             double reported = Reported;
             Task limitEvents = limit && m_limitAlarm != null
-                ? m_limitAlarm.EvaluateAsync(reported, cancellationToken).AsTask()
+                ? m_limitAlarm.EvaluateAsync(reported, CancellationToken.None).AsTask()
                 : Task.CompletedTask;
             Task deviationEvents = m_deviationAlarm != null && m_setpoint is { } setpoint
-                ? m_deviationAlarm.EvaluateAsync(reported - setpoint, cancellationToken).AsTask()
+                ? m_deviationAlarm.EvaluateAsync(reported - setpoint, CancellationToken.None).AsTask()
                 : Task.CompletedTask;
             return Task.WhenAll(limitEvents, deviationEvents);
         }
@@ -1065,7 +1066,10 @@ namespace Opc.Ua.Machinery.Server.Builders
                 return;
             }
             m_notifierRegistered = true;
-            m_scope.PostRegistrationActions.Add(_ =>
+
+            // Before the first evaluation of the alarms, whatever the order of the builder calls: clients would
+            // not get its events.
+            m_scope.PostRegistrationActions.Insert(0, _ =>
             {
                 m_scope.BuildContext.Nodes.NodeManager.AddRootNotifier(State);
                 return default;

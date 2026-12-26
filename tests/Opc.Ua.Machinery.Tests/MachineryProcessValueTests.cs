@@ -130,6 +130,57 @@ namespace Opc.Ua.Machinery.Tests
             Assert.That(handle.Signal.Timestamp, Is.EqualTo(timestamp));
         }
 
+        [Test]
+        public async Task CancellationAfterThePublicationDoesNotSkipTheAlarmAsync()
+        {
+            IProcessValueHandle handle = await BuildAsync(withDeviationAlarm: false);
+            List<IFilterTarget> events = CaptureEvents(handle.State);
+            using var cancellation = new CancellationTokenSource();
+            handle.Signal.StateChanged += (_, _, _) => cancellation.Cancel();
+
+            try
+            {
+                await handle.SetValueAsync(85.0, cancellation.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                // Only the wait for the delivery is canceled.
+            }
+
+            Assert.That(
+                ((ExclusiveLimitAlarmState)handle.State.LimitAlarm!).ActiveState!.Id!.Value,
+                Is.True);
+            Assert.That(events, Has.Count.EqualTo(1));
+        }
+
+        [Test]
+        public async Task FirstEvaluationIsReportedToTheClientsOfTheServerAsync()
+        {
+            IProcessValueHandle? handle = null;
+            bool? hasNotifier = null;
+            await m_context!
+                .AddMachine(new QualifiedName("Press-Notifier"))
+                .WithProcessValue(
+                    new QualifiedName("OilTemperature"),
+                    processValue =>
+                    {
+                        processValue
+                            .WithSimulation(simulationValue: 100, simulationState: true)
+                            .WithLimits(lowLow: 5, low: 15, high: 65, highHigh: 80)
+                            .WithLimitAlarm()
+                            .WithValue(45)
+                            .Bind(out handle);
+                        handle.State.LimitAlarm!.OnReportEventAsync = (_, _, _, _) =>
+                        {
+                            hasNotifier = handle.State.OnReportEventAsync != null;
+                            return default;
+                        };
+                    })
+                .BuildAsync();
+
+            Assert.That(hasNotifier, Is.True, "the process value is a root notifier before the alarm is evaluated");
+        }
+
         [TestCase("text")]
         [TestCase("boolean")]
         [TestCase("array")]

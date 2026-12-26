@@ -536,6 +536,16 @@ namespace Opc.Ua
             bool oneShot,
             double shelvingTime)
         {
+            if (!shelved &&
+                t_expiring is { } expiring &&
+                ReferenceEquals(expiring.Alarm, this) &&
+                expiring.Shelving != m_shelving)
+            {
+                // OnTimedUnshelve ends an expired shelving, but a client changed the shelving since the timer ran.
+                return;
+            }
+            m_shelving++;
+
             ShelvedStateMachineState shelvingState = ShelvingState!; // null check above
             StopShelvingTimers();
             UnshelveTime = DateTime.MinValue;
@@ -1097,6 +1107,7 @@ namespace Opc.Ua
         {
             try
             {
+                long shelving;
                 lock (m_shelvingLock)
                 {
                     // the alarm was unshelved or deleted while this callback was waiting.
@@ -1104,6 +1115,7 @@ namespace Opc.Ua
                     {
                         return;
                     }
+                    shelving = m_shelving;
 
                     // shelve times beyond the maximum timer due time are re-armed until reached.
                     double remaining = GetRemainingShelveTime();
@@ -1114,7 +1126,17 @@ namespace Opc.Ua
                     }
                 }
 
-                OnTimedUnshelve?.Invoke((ISystemContext)state!, this); // Timer state is the system context passed at construction
+                // The handler can only end the shelving that expired, not one a client starts just now.
+                (AlarmConditionState Alarm, long Shelving)? outer = t_expiring;
+                t_expiring = (this, shelving);
+                try
+                {
+                    OnTimedUnshelve?.Invoke((ISystemContext)state!, this); // Timer state is the system context passed at construction
+                }
+                finally
+                {
+                    t_expiring = outer;
+                }
                 OnUnshelveTimeUpdate(state);
             }
             catch (Exception e)
@@ -1182,6 +1204,17 @@ namespace Opc.Ua
         private long m_shelveStartTimestamp;
         private ITimer? m_unshelveTimer;
         private ITimer? m_updateUnshelveTimer;
+
+        /// <summary>
+        /// Counts the changes of the shelving state, to tell an expired shelving from a later one.
+        /// </summary>
+        private long m_shelving;
+
+        /// <summary>
+        /// The shelving whose end this thread handles.
+        /// </summary>
+        [ThreadStatic]
+        private static (AlarmConditionState Alarm, long Shelving)? t_expiring;
     }
 
     /// <summary>

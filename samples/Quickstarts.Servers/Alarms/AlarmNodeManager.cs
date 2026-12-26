@@ -506,19 +506,36 @@ namespace Alarms
         {
             AcknowledgeableConditionState condition = AddCondition(
                 builder, BrowseNames.AcknowledgeableConditionType, new AcknowledgeableConditionState(source)).Alarm;
-            // Runs after the handler of the monitored items: clients get the value before the event. It has a
-            // lock of its own, because the simulation waits for this handler while it holds the other one.
+            // The synchronous handler captures the value before anybody is notified, the asynchronous one runs
+            // after the handler of the monitored items: clients get the value before the event. The lock is not
+            // the one of the simulation, which waits for this handler while it holds that.
             var conditionLock = new Lock();
+            var published = new AsyncLocal<DataValue?>();
+            DateTimeUtc last = default;
+            source.StateChanged += (_, _, changes) =>
+            {
+                if ((changes & NodeStateChangeMasks.Value) != 0)
+                {
+                    ValueReadRequest value = source.CreateValueReadRequest(default, default);
+                    published.Value = new DataValue(value.CachedValue, value.CachedStatusCode, value.CachedTimestamp);
+                }
+            };
             source.StateChangedAsync += (context, _, changes, _) =>
             {
-                if ((changes & NodeStateChangeMasks.Value) == 0)
+                if ((changes & NodeStateChangeMasks.Value) == 0 || published.Value is not { } sample)
                 {
                     return default;
                 }
+                published.Value = null;
                 lock (conditionLock)
                 {
-                    ValueReadRequest sample = source.CreateValueReadRequest(default, default);
-                    LimitAlarmStates state = GetState(sample.CachedValue);
+                    if (sample.SourceTimestamp < last)
+                    {
+                        // A newer value was notified first and decides about the state.
+                        return default;
+                    }
+                    last = sample.SourceTimestamp;
+                    LimitAlarmStates state = GetState(sample.WrappedValue);
                     EventSeverity severity = GetSeverity(state);
                     if ((EventSeverity)condition.Severity!.Value == severity)
                     {
@@ -529,7 +546,7 @@ namespace Alarms
                         condition.SetAcknowledgedState(context, false);
                     }
                     condition.SetSeverity(context, severity);
-                    Report(condition, "Alarm Event Value = " + sample.CachedValue, sample.CachedTimestamp);
+                    Report(condition, "Alarm Event Value = " + sample.WrappedValue, sample.SourceTimestamp);
                 }
                 return default;
             };

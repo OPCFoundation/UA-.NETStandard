@@ -170,6 +170,40 @@ namespace Opc.Ua.Core.Tests.Stack.State
         }
 
         /// <summary>
+        /// A handler that ends the expired shelving does not end the one a client starts at the same moment.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TimedUnshelveHandlerOnlyEndsTheExpiredShelving(bool shelveAgain)
+        {
+            var time = new FakeTimeProvider();
+            TestAlarm alarm = CreateShelvableAlarm(time, out _);
+            alarm.OnTimedUnshelve = (context, condition) =>
+            {
+                if (shelveAgain)
+                {
+                    // Stands for a client whose call comes between the expiry and the handler.
+                    shelveAgain = false;
+                    condition.SetShelvingState(context, true, false, 60_000);
+                }
+                condition.SetShelvingState(context, false, false, 0);
+                return ServiceResult.Good;
+            };
+            NodeId expected = shelveAgain
+                ? ObjectIds.ShelvedStateMachineType_TimedShelved
+                : ObjectIds.ShelvedStateMachineType_Unshelved;
+            alarm.SetShelvingState(m_context, true, false, 60_000);
+
+            time.Advance(TimeSpan.FromSeconds(60));
+            Assert.That(alarm.ShelvingState!.CurrentState!.Id!.Value, Is.EqualTo(expected));
+
+            time.Advance(TimeSpan.FromSeconds(60));
+            Assert.That(
+                alarm.ShelvingState.CurrentState.Id.Value,
+                Is.EqualTo(ObjectIds.ShelvedStateMachineType_Unshelved));
+        }
+
+        /// <summary>
         /// S1-5: the shelved state is named OneShotShelved (Part 9 Table 73), not after the method.
         /// </summary>
         [Test]

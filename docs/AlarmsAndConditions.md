@@ -223,8 +223,15 @@ the message and whether a state must be acknowledged:
 - The severity of an active alarm is the one the alarm publishes for its state
   (`WithSeverities`), then the result of `SeveritySelector`, then `Severity`.
 - A bad, non-numeric or non-finite input updates `Quality` and keeps the state.
+- An alarm that already has an `OnDelay` or `OffDelay`, for example from an imported
+  model, keeps it unless the options set another one.
 - The evaluation starts with the node manager and ends with it. An input that is
   normal at the start is not reported.
+- Each published value of the input is evaluated, after the monitored items got it.
+  The evaluation does not wait for the event sinks. If a sink is much slower than the
+  input, up to 100 transitions wait for it. Then a new one replaces the newest of
+  them: the last state is always reported, but not each change before it. The server
+  logs a warning.
 
 Other builder options add the optional parts of an alarm together with their
 methods: `WithConfirm`, `WithShelving`, `WithSuppression`, `WithOutOfService`,
@@ -264,6 +271,9 @@ await reporter.ApplyAsync(new AlarmTransition
   fails, the caller gets the exception and the next call delivers the event again.
 - Create one reporter per alarm. It continues from the state the alarm has at the
   first transition.
+- The cancellation token cancels a call until its evaluation starts, and after that
+  only the delivery of the event, which the next call repeats. If you already
+  published the input, pass `CancellationToken.None`, or the alarm misses the value.
 
 `EvaluateAsync` passes the current state to a callback. The callback needs it for
 deadbands and to keep the state while the input is unusable.
