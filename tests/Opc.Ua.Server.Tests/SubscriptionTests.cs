@@ -475,11 +475,11 @@ namespace Opc.Ua.Server.Tests
             T value)
         {
             // A dotted path reaches the field of a collaborator.
-            int separator = fieldName.LastIndexOf('.');
-            object owner = separator < 0
+            string[] path = fieldName.Split('.');
+            object owner = path.Length == 1
                 ? instance
-                : GetPrivateField<object>(instance, fieldName[..separator]);
-            string name = fieldName[(separator + 1)..];
+                : GetPrivateField<object>(instance, string.Join(".", path, 0, path.Length - 1));
+            string name = path[^1];
             FieldInfo field = owner.GetType().GetField(
                 name,
                 BindingFlags.Instance | BindingFlags.NonPublic)

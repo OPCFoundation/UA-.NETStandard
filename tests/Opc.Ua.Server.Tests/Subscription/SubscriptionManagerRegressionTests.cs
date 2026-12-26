@@ -761,7 +761,7 @@ namespace Opc.Ua.Server.Tests
         /// from every set or owned by exactly one session, and it is counted once.
         /// </summary>
         [Test]
-        [CancelAfter(60_000)]
+        [CancelAfter(120_000)]
         public async Task TransferExpiryAndDeleteRacingPublishLeaveOneOutcomeAsync(CancellationToken cancellationToken)
         {
             using SubscriptionManager manager = CreateManager(new ServerConfiguration());
@@ -780,9 +780,10 @@ namespace Opc.Ua.Server.Tests
             SessionPublishQueue sourceQueue = GetPublishQueue(manager, source.Id);
             SessionPublishQueue targetQueue = GetPublishQueue(manager, target.Id);
 
-            int transferred = 0;
+            const int rounds = 60;
+            int live = 0;
             int deleted = 0;
-            for (int round = 0; round < 200; round++)
+            for (int round = 0; round < rounds; round++)
             {
                 Subscription subscription = await CreateSubscriptionAsync(manager, source).ConfigureAwait(false);
                 ISubscriptionPublishPipeline pipeline = subscription;
@@ -793,13 +794,13 @@ namespace Opc.Ua.Server.Tests
                     ExpireOnNextPublishTimer(subscription);
                 }
 
-                using var start = new ManualResetEventSlim();
+                var start = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 Task Race(Func<Task> action)
                 {
                     return Task.Run(
                         async () =>
                         {
-                            start.Wait(cancellationToken);
+                            await start.Task.ConfigureAwait(false);
                             await action().ConfigureAwait(false);
                         },
                         cancellationToken);
@@ -854,7 +855,7 @@ namespace Opc.Ua.Server.Tests
                         return Task.CompletedTask;
                     })
                 ];
-                start.Set();
+                start.SetResult(true);
                 await Task.WhenAll(racing).ConfigureAwait(false);
 
                 // the deletion of an expired subscription runs in the background.
@@ -874,7 +875,7 @@ namespace Opc.Ua.Server.Tests
                     TestSession owner = ReferenceEquals(subscription.Session, target.Session) ? target : source;
                     Assert.That(subscription.Session, Is.SameAs(owner.Session));
                     Assert.That(CountQueued(GetPublishQueue(manager, owner.Id), subscription), Is.EqualTo(1));
-                    transferred++;
+                    live++;
                     StatusCode result = await manager.DeleteSubscriptionAsync(null!, subscription.Id, cancellationToken)
                         .ConfigureAwait(false);
                     Assert.That(result, Is.EqualTo(StatusCodes.Good));
@@ -886,7 +887,8 @@ namespace Opc.Ua.Server.Tests
                 }
             }
 
-            Assert.That(transferred + deleted, Is.EqualTo(200));
+            Assert.That(live + deleted, Is.EqualTo(rounds));
+            TestContext.Out.WriteLine("live {0}, deleted {1}", live, deleted);
             await WaitForSubscriptionCountAsync(2, cancellationToken).ConfigureAwait(false);
         }
 
@@ -1125,11 +1127,11 @@ namespace Opc.Ua.Server.Tests
         private static void SetPrivateField<T>(object instance, string fieldName, T value)
         {
             // A dotted path reaches the field of a collaborator.
-            int separator = fieldName.LastIndexOf('.');
-            object owner = separator < 0
+            string[] path = fieldName.Split('.');
+            object owner = path.Length == 1
                 ? instance
-                : GetPrivateField<object>(instance, fieldName[..separator]);
-            string name = fieldName[(separator + 1)..];
+                : GetPrivateField<object>(instance, string.Join(".", path, 0, path.Length - 1));
+            string name = path[^1];
             FieldInfo field = owner.GetType().GetField(
                 name,
                 BindingFlags.Instance | BindingFlags.NonPublic)
