@@ -594,8 +594,11 @@ namespace Opc.Ua.Types.Tests.BuiltIn
             var first = new XmlElement("<a/>");
             var second = new XmlElement("<a/>" + comments + trailing);
 
-            Assert.That(first.Equals(second), Is.False);
-            Assert.That(second.Equals(first), Is.False);
+            bool equal = first.Equals(second);
+            bool equalReversed = second.Equals(first);
+
+            Assert.That(equal, Is.False);
+            Assert.That(equalReversed, Is.False);
             Assert.That(
                 second.GetHashCode(),
                 Is.EqualTo(second.OuterXml!.GetHashCode(StringComparison.Ordinal)));
