@@ -136,7 +136,7 @@ namespace Opc.Ua.Server.RuntimeNodeSet
             // inheritance order, so supertypes are registered before derived
             // types, and the remaining roots follow. The activation publishes
             // the references to nodes of other managers once every step ran.
-            foreach (BaseTypeState type in OrderTypes(predefinedNodes, cancellationToken))
+            foreach (BaseTypeState type in NodeSetImporter.OrderTypes(predefinedNodes, cancellationToken))
             {
                 await activation.Editor.AddNodeAsync(type, cancellationToken).ConfigureAwait(false);
             }
@@ -558,51 +558,6 @@ namespace Opc.Ua.Server.RuntimeNodeSet
                 }
             }
             return new ArrayOf<LocalReference>(droppedReferences.ToArray());
-        }
-
-        /// <summary>
-        /// Orders imported types by inheritance without depending on XML record order.
-        /// </summary>
-        private static List<BaseTypeState> OrderTypes(NodeStateCollection nodes, CancellationToken cancellationToken)
-        {
-            var types = nodes.OfType<BaseTypeState>().ToDictionary(type => type.NodeId);
-            var derived = new Dictionary<NodeId, List<BaseTypeState>>();
-            var ready = new Queue<BaseTypeState>();
-            foreach (BaseTypeState type in types.Values)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (!types.ContainsKey(type.SuperTypeId))
-                {
-                    ready.Enqueue(type);
-                    continue;
-                }
-                if (!derived.TryGetValue(type.SuperTypeId, out List<BaseTypeState>? children))
-                {
-                    children = [];
-                    derived.Add(type.SuperTypeId, children);
-                }
-                children.Add(type);
-            }
-            var ordered = new List<BaseTypeState>(types.Count);
-            while (ready.Count > 0)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                BaseTypeState type = ready.Dequeue();
-                ordered.Add(type);
-                if (derived.TryGetValue(type.NodeId, out List<BaseTypeState>? children))
-                {
-                    foreach (BaseTypeState child in children)
-                    {
-                        ready.Enqueue(child);
-                    }
-                }
-            }
-            if (ordered.Count != types.Count)
-            {
-                throw new ServiceResultException(
-                    StatusCodes.BadTypeDefinitionInvalid, "The runtime NodeSet type hierarchy contains a cycle.");
-            }
-            return ordered;
         }
 
         /// <summary>

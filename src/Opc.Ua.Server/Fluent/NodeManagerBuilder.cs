@@ -1377,11 +1377,21 @@ namespace Opc.Ua.Server.Fluent
                     .ConfigureAwait(false);
             }
 
+            // The order of the document does not define the inheritance order, so
+            // supertypes are registered before derived types.
             NodeStateCollection importedNodes = m_nodeSetImporter.ImportedNodes;
+            foreach (BaseTypeState type in NodeSetImporter.OrderTypes(importedNodes, cancellationToken))
+            {
+                await addNodeAsync(type, cancellationToken).ConfigureAwait(false);
+            }
             for (int i = 0; i < importedNodes.Count; i++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 NodeState node = importedNodes[i];
+                if (node is BaseTypeState)
+                {
+                    continue;
+                }
                 if (HasImportedParent(node))
                 {
                     // Registered together with the imported ancestor.
