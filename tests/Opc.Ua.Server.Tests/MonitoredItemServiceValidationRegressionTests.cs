@@ -290,14 +290,13 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
-        /// Part 4 §7.22.3 Table 144: an admitted event item reports one ordered status per
-        /// select clause, including when every clause is valid; an item that is not admitted
-        /// because its notifier is unknown returns no filter result for an all-valid filter.
+        /// Successful select clauses alone do not require a filter result (Part 4 §5.13.2.2).
+        /// A mixed filter still reports one status per clause in request order.
         /// </summary>
         [TestCase(false, false)]
         [TestCase(true, false)]
         [TestCase(false, true)]
-        public async Task CreateEventItemReportsOrderedSelectClauseResultsForAdmittedItemsAsync(
+        public async Task CreateEventItemReportsClauseResultsOnlyWhenNeededAsync(
             bool invalidSecondClause,
             bool missingNotifier)
         {
@@ -332,12 +331,15 @@ namespace Opc.Ua.Server.Tests
 
                 Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
                 Assert.That(result.MonitoredItemId, Is.Not.Zero);
+                if (!invalidSecondClause)
+                {
+                    Assert.That(result.FilterResult.IsNull, Is.True);
+                    return;
+                }
                 Assert.That(result.FilterResult.TryGetValue(out EventFilterResult? clauses), Is.True);
                 Assert.That(clauses!.SelectClauseResults.Count, Is.EqualTo(2));
                 Assert.That(clauses.SelectClauseResults[0], Is.EqualTo(StatusCodes.Good));
-                Assert.That(
-                    clauses.SelectClauseResults[1],
-                    Is.EqualTo(invalidSecondClause ? StatusCodes.BadAttributeIdInvalid : StatusCodes.Good));
+                Assert.That(clauses.SelectClauseResults[1], Is.EqualTo(StatusCodes.BadAttributeIdInvalid));
                 Assert.That(clauses.SelectClauseDiagnosticInfos.Count, Is.Zero);
                 Assert.That(clauses.WhereClauseResult.ElementResults.Count, Is.Zero);
             }

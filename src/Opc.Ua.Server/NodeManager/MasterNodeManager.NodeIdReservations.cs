@@ -30,7 +30,7 @@ namespace Opc.Ua.Server
                 ? generation.Slot.Current
                 : null;
             NodeIdReservations.Reservation reservation =
-                m_nodeIdReservations.Reserve(generation, namespaces, nodeIds, nodes);
+                m_nodeManagers.NodeIds.Reserve(generation, namespaces, nodeIds, nodes);
             bool accepted = false;
             try
             {
@@ -95,9 +95,7 @@ namespace Opc.Ua.Server
             NodeState node,
             NodeId serviceReservation = default)
         {
-            return m_nodeManagers.MutateOwnedNode(
-                owner, node,
-                () => m_nodeIdReservations.Index(owner, namespaces, dictionary, node, serviceReservation));
+            return m_nodeManagers.NodeIds.Index(owner, namespaces, dictionary, node, serviceReservation);
         }
 
         /// <summary>
@@ -113,8 +111,8 @@ namespace Opc.Ua.Server
             {
                 throw new ServiceResultException(StatusCodes.BadNodeIdInvalid);
             }
-            return m_nodeManagers.MutateOwnedNode(
-                owner, node, () => dictionary.AddOrReplace(nodeId, node));
+            return m_nodeManagers.NodeIds.Mutate(
+                owner, dictionary, node, static (index, value) => index.AddOrReplace(value.NodeId, value));
         }
 
         /// <summary>
@@ -125,8 +123,8 @@ namespace Opc.Ua.Server
             PredefinedNodeDictionary dictionary,
             NodeState node)
         {
-            return m_nodeManagers.MutateOwnedNode(
-                owner, node, () => dictionary.TryRemove(node.NodeId, node));
+            return m_nodeManagers.NodeIds.Mutate(
+                owner, dictionary, node, static (index, value) => index.TryRemove(value.NodeId, value));
         }
 
         /// <summary>
@@ -152,7 +150,7 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Reserves a complete local node set against retained-model acquisition until asynchronous mutation ends.
+        /// Reserves a complete local node set against dependency acquisition until asynchronous mutation ends.
         /// </summary>
         internal IDisposable? BeginManagedNodeMutation(
             IAsyncNodeManager owner,
@@ -184,11 +182,8 @@ namespace Opc.Ua.Server
         {
             foreach (NodeState node in nodes)
             {
-                m_nodeIdReservations.ReleaseDeletedNode(owner, namespaces, dictionary, node);
+                m_nodeManagers.NodeIds.ReleaseDeletedNode(owner, namespaces, dictionary, node);
             }
         }
-
-        /// <summary>The shared claim table for this server's managed composition paths.</summary>
-        private readonly NodeIdReservations m_nodeIdReservations = new();
     }
 }

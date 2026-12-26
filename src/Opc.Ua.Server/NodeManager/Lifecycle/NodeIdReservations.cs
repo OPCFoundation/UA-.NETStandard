@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Generic;
 using System.Threading;
 
@@ -11,6 +12,14 @@ namespace Opc.Ua.Server
     /// </summary>
     internal sealed class NodeIdReservations
     {
+        /// <summary>
+        /// Creates a claim table, optionally attached to the server's current routing view.
+        /// </summary>
+        internal NodeIdReservations(NodeManagerRoutingTable? routes = null)
+        {
+            m_routes = routes;
+        }
+
         /// <summary>
         /// Reserves all requested identifiers or leaves the table unchanged.
         /// A prepared replacement can overlap its slot's current generation, not another candidate.
@@ -117,14 +126,23 @@ namespace Opc.Ua.Server
             IAsyncNodeManager resource = NodeManagerGenerationRegistry.GetIdentity(manager);
             lock (m_lock)
             {
+                CheckRetainedNode(manager, node.NodeId);
                 bool allowReplacement = serviceReservation.IsNull;
                 if (uri is not null && m_claims.TryGetValue(
                     (uri, node.NodeId.WithNamespaceIndex(0)), out List<Claim>? owners))
                 {
-                    if (!owners.Exists(claim => ReferenceEquals(claim.Node, node) &&
-                        ReferenceEquals(claim.Resource, resource) &&
-                        claim.Generation.Gate.State is
-                            (NodeManagerGenerationState.Prepared or NodeManagerGenerationState.Live)))
+                    bool found = false;
+                    foreach (Claim claim in owners)
+                    {
+                        if (ReferenceEquals(claim.Node, node) && ReferenceEquals(claim.Resource, resource) &&
+                            claim.Generation.Gate.State is
+                                NodeManagerGenerationState.Prepared or NodeManagerGenerationState.Live)
+                        {
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (!found)
                     {
                         throw new ServiceResultException(StatusCodes.BadNodeIdExists);
                     }
@@ -142,6 +160,151 @@ namespace Opc.Ua.Server
                     throw new ServiceResultException(StatusCodes.BadNodeIdExists);
                 }
                 return null;
+            }
+        }
+
+        /// <summary>
+        /// Serializes replacement and exact removal with first admission, using the same gate as indexing.
+        /// </summary>
+        /// <typeparam name="TResult">The result returned by the index operation.</typeparam>
+        internal TResult Mutate<TResult>(
+            IAsyncNodeManager owner,
+            PredefinedNodeDictionary dictionary,
+            NodeState node,
+            Func<PredefinedNodeDictionary, NodeState, TResult> mutate)
+        {
+            lock (m_lock)
+            {
+                CheckRetainedNode(owner, node.NodeId);
+                return mutate(dictionary, node);
+            }
+        }
+
+        /// <summary>
+        /// Retains the current instance while the caller holds the route stable. Index writers only take
+        /// the claim gate, so the instance must be resolved again inside this critical section.
+        /// </summary>
+        internal IDisposable? TryRetain(NodeManagerGeneration generation, NodeState node, Func<NodeState?> resolve)
+        {
+            lock (m_lock)
+            {
+                if (m_routes is null || !ReferenceEquals(resolve(), node))
+                {
+                    return null;
+                }
+                if (!m_retained.TryGetValue(generation, out Dictionary<NodeId, int>? nodes))
+                {
+                    nodes = [];
+                    m_retained.Add(generation, nodes);
+                }
+                nodes.TryGetValue(node.NodeId, out int count);
+                nodes[node.NodeId] = checked(count + 1);
+                m_leaseCount++;
+                return new RetainedNodeLease(this, generation, node.NodeId);
+            }
+        }
+
+        /// <summary>
+        /// Refuses a subtree mutation or owner shutdown when a requested node is retained.
+        /// </summary>
+        internal void CheckRetainedNodes(NodeManagerGeneration generation, HashSet<NodeId>? ids = null)
+        {
+            lock (m_lock)
+            {
+                if (!m_retained.TryGetValue(generation, out Dictionary<NodeId, int>? nodes))
+                {
+                    return;
+                }
+                if (ids is null)
+                {
+                    throw new ServiceResultException(StatusCodes.BadInvalidState, RetainedNodeMessage);
+                }
+                foreach (NodeId id in ids)
+                {
+                    if (nodes.ContainsKey(id))
+                    {
+                        throw new ServiceResultException(StatusCodes.BadInvalidState, RetainedNodeMessage);
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Requires the next routing image to keep each retained node reachable.
+        /// </summary>
+        internal void ValidateRetainedRoutes(NodeManagerRoutingTable.RoutingSnapshot next)
+        {
+            // The route writer excludes first admission. Concurrent releases can only reduce the set.
+            if (Volatile.Read(ref m_leaseCount) == 0)
+            {
+                return;
+            }
+            lock (m_lock)
+            {
+                foreach (var entry in m_retained)
+                {
+                    foreach (NodeId id in entry.Value.Keys)
+                    {
+                        if (!NodeManagerRoutingTable.RouteResolves(next, entry.Key, id.NamespaceIndex))
+                        {
+                            throw new ServiceResultException(
+                                StatusCodes.BadResourceUnavailable,
+                                "A retained node still depends on this route.");
+                        }
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Drops outstanding holds at final shutdown and returns the number of unreleased leases.
+        /// </summary>
+        internal int DropRetainedNodes()
+        {
+            lock (m_lock)
+            {
+                int total = m_leaseCount;
+                m_retained.Clear();
+                m_leaseCount = 0;
+                return total;
+            }
+        }
+
+        private void CheckRetainedNode(IAsyncNodeManager owner, NodeId id)
+        {
+            // Admission holds the route writer and then this gate. Never take the route writer here.
+            if (m_retained.Count != 0 && m_routes is not null &&
+                m_routes.Revision.TryGetGeneration(owner, out NodeManagerGeneration? generation) &&
+                generation is not null &&
+                m_retained.TryGetValue(generation, out Dictionary<NodeId, int>? nodes) &&
+                nodes.ContainsKey(id))
+            {
+                throw new ServiceResultException(StatusCodes.BadInvalidState, RetainedNodeMessage);
+            }
+        }
+
+        private void ReleaseRetainedNode(NodeManagerGeneration generation, NodeId id)
+        {
+            lock (m_lock)
+            {
+                if (!m_retained.TryGetValue(generation, out Dictionary<NodeId, int>? nodes))
+                {
+                    return; // The server already cleared all routes.
+                }
+                int count = nodes[id];
+                m_leaseCount--;
+                if (count > 1)
+                {
+                    nodes[id] = count - 1;
+                }
+                else
+                {
+                    nodes.Remove(id);
+                    if (nodes.Count == 0)
+                    {
+                        m_retained.Remove(generation);
+                    }
+                }
             }
         }
 
@@ -213,7 +376,27 @@ namespace Opc.Ua.Server
             return (uri, nodeId.WithNamespaceIndex(0));
         }
 
+        private const string RetainedNodeMessage = "A dependent still retains the node.";
+        private readonly NodeManagerRoutingTable? m_routes;
+        private readonly Dictionary<NodeManagerGeneration, Dictionary<NodeId, int>> m_retained =
+            new(RefEqualityComparer.Default);
+        private int m_leaseCount;
         private readonly Lock m_lock = new();
+
+        private sealed class RetainedNodeLease(NodeIdReservations table, NodeManagerGeneration generation, NodeId id)
+            : IDisposable
+        {
+            public void Dispose()
+            {
+                if (Interlocked.Exchange(ref m_released, 1) == 0)
+                {
+                    table.ReleaseRetainedNode(generation, id);
+                }
+            }
+
+            private int m_released;
+        }
+
         private sealed record Claim(NodeManagerGeneration Generation, IAsyncNodeManager Resource, NodeState? Node);
 
         private readonly Dictionary<(string NamespaceUri, NodeId Identifier), List<Claim>>

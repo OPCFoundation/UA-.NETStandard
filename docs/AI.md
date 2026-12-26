@@ -357,15 +357,17 @@ public ValueTask RetireRetainedInferenceModelsAsync()
 ```
 
 The capability is one-shot and sealed when the producer accepts the invocation. Raw `ModelUsed`
-NodeIds, copied metadata, stale callbacks and the public source interface cannot mint it. The Core
-routing table serializes acquisition with route withdrawal and with mutation of the exact node.
+NodeIds, copied metadata, stale callbacks and the public source interface cannot mint it. The server
+checks route visibility and the exact indexed node when acquiring a hold.
 Remove, replacement, handoff, direct or merged namespace withdrawal, and local replacement or
 deletion refuse before changing the route while a hold is live. Disposing the hold permits later
 withdrawal. During ordered server shutdown the serving producer calls
 `RetireRetainedInferenceModelsAsync` before withdrawal so the consumer can retire its dependent
 results and release their holds; a staged replacement candidate never invokes that method. If
-retirement fails or a hold remains, publication still refuses withdrawal. A consumer callback that
-aborts releases acquisitions from that failed invocation automatically. A held `HoldLast` answer
+retirement fails or a hold remains, normal route publication still refuses withdrawal. At final
+disposal, the master releases outstanding holds, logs their count and disposes all managers.
+Disposing a hold afterwards has no effect. A consumer callback that aborts releases acquisitions
+from that failed invocation automatically. A held `HoldLast` answer
 offers a hold only while its original `ModelType` node still resolves. Hosts without a registered
 consumer retain the previous metadata-only behavior; stock providers do not create holds. Async
 job inference does not offer holds.
