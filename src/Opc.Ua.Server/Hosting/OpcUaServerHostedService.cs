@@ -43,6 +43,7 @@ namespace Opc.Ua.Server.Hosting
         private readonly TimeProvider m_timeProvider;
         private readonly ILogger<OpcUaServerHostedService> m_logger;
         private readonly ServerStartupOrchestrator m_orchestrator;
+        private ICertificateManager? m_certificateManager;
         private StandardServer? m_server;
         private readonly Lock m_serverDisposalLock = new();
         private bool m_ownsApplication;
@@ -188,6 +189,8 @@ namespace Opc.Ua.Server.Hosting
             CancellationToken ct)
         {
             ICertificateManager? certificateManager = m_services.GetService<ICertificateManager>();
+            // The registration can be transient: check the manager that is configured here.
+            m_certificateManager = certificateManager;
             if (HasSuppliedConfiguration)
             {
                 // An explicitly supplied configuration document is the most
@@ -219,7 +222,7 @@ namespace Opc.Ua.Server.Hosting
             ApplicationConfiguration configuration,
             CancellationToken ct)
         {
-            ICertificateManager? certificateManager = m_services.GetService<ICertificateManager>();
+            ICertificateManager? certificateManager = m_certificateManager;
             return certificateManager is null or CertificateManager
                 ? await ServerStartupOrchestrator
                     .CheckOwnCertificatesAsync(application, ct)

@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.Configuration;
 using Opc.Ua.Security.Certificates;
@@ -120,6 +121,38 @@ namespace Opc.Ua.Server.Tests.Hosting
         }
 
         [Test]
+        public async Task TransientCertificateManagerIsCheckedWhereItIsConfiguredAsync()
+        {
+            var factory = new TestApplicationFactory();
+            ICertificateManager? configured = null;
+            ICertificateManager? @checked = null;
+            await using ServiceProvider provider = CreateProvider(
+                HostKind.Server,
+                factory,
+                configure: services => services.AddTransient(_ =>
+                {
+                    var manager = new Mock<ICertificateManager>();
+                    manager.Setup(m => m.SnapshotApplicationCertificates()).Returns(() =>
+                    {
+                        @checked = manager.Object;
+                        configured = factory.Application!.ApplicationConfiguration!.CertificateManager;
+                        return new CertificateEntryCollection([]);
+                    });
+                    return manager.Object;
+                }));
+            BackgroundService service = GetService(provider);
+
+            Exception? failure = await StartAndGetFailureAsync(service).ConfigureAwait(false);
+            await StopAsync(service).ConfigureAwait(false);
+
+            Assert.That(
+                failure,
+                Is.TypeOf<InvalidOperationException>().With.Message.Contains("certificate invalid"));
+            Assert.That(@checked, Is.Not.Null);
+            Assert.That(@checked, Is.SameAs(configured));
+        }
+
+        [Test]
         public async Task FailedServerStartIsReportedAndCleanedUpAsync([Values] HostKind kind)
         {
             var expected = new NotSupportedException("start failed");
@@ -208,7 +241,8 @@ namespace Opc.Ua.Server.Tests.Hosting
         private ServiceProvider CreateProvider(
             HostKind kind,
             TestApplicationFactory factory,
-            Func<CancellationToken, ValueTask>? startupTask = null)
+            Func<CancellationToken, ValueTask>? startupTask = null,
+            Action<IServiceCollection>? configure = null)
         {
             string name = "Startup" + kind;
             string url = $"opc.tcp://localhost:{ServerFixtureUtils.GetNextFreeIPPort()}/{name}";
@@ -256,6 +290,7 @@ namespace Opc.Ua.Server.Tests.Hosting
                     break;
             }
             services.Replace(ServiceDescriptor.Singleton<IApplicationInstanceFactory>(factory));
+            configure?.Invoke(services);
             return services.BuildServiceProvider();
         }
 
