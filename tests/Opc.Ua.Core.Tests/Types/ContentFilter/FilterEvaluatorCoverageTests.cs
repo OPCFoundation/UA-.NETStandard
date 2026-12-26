@@ -797,6 +797,46 @@ namespace Opc.Ua.Core.Tests.Types.ContentFilter
         }
 
         /// <summary>
+        /// OPC 10000-4 7.7.3: the three operands of Between are converted to one common type,
+        /// the one with the highest precedence, whichever operand has it.
+        /// </summary>
+        [Test]
+        public void BetweenConvertsAllOperandsToOneCommonType()
+        {
+            (Variant Value, Variant Min, Variant Max, bool Expected)[] cases =
+            [
+                (Variant.From("9.5"), Variant.From(9), Variant.From(11.0), true),
+                (Variant.From("9.5"), Variant.From(9.0), Variant.From(11), true),
+                (Variant.From("9.5"), Variant.From(9), Variant.From(11), false),
+                (Variant.From("8.5"), Variant.From(9), Variant.From(11.0), false),
+                (Variant.From("9.5"), Variant.From(9f), Variant.From((byte)11), true),
+                (Variant.From("10"), Variant.From("9"), Variant.From(11), true),
+                (Variant.From(10.0), Variant.From("9.5"), Variant.From("10.5"), true),
+                (Variant.From(10), Variant.From("9"), Variant.From("text"), false),
+                (Variant.From("300"), Variant.From((byte)1), Variant.From((ushort)400), true),
+                (Variant.From("-5"), Variant.From((sbyte)-10), Variant.From((short)5), true),
+                (Variant.From("70000"), Variant.From((ushort)1), Variant.From(80000u), true),
+                (Variant.From("5000000000"), Variant.From(1u), Variant.From(6000000000UL), true),
+                (Variant.From("-5"), Variant.From(-10L), Variant.From(5UL), true),
+                (Variant.From(true), Variant.From(0), Variant.From("1.5"), false),
+                (Variant.From(true), Variant.From(0), Variant.From(1.5), true),
+                (Variant.From("b"), Variant.From("a"), Variant.From("c"), true)
+            ];
+            foreach ((Variant value, Variant min, Variant max, bool expected) in cases)
+            {
+                Assert.That(
+                    Filter(Element(
+                        FilterOperator.Between,
+                        new LiteralOperand(value),
+                        new LiteralOperand(min),
+                        new LiteralOperand(max)))
+                        .Evaluate(m_context, m_target),
+                    Is.EqualTo(expected),
+                    $"{value} between {min} ({min.TypeInfo}) and {max} ({max.TypeInfo})");
+            }
+        }
+
+        /// <summary>
         /// OPC 10000-4 7.7.3: a String is converted to every number type, and the comparison
         /// is FALSE if the text is not a value of the type.
         /// </summary>

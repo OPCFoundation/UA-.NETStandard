@@ -638,6 +638,67 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Implicitly converts the operands that are not numbers to the number type with the
+        /// highest precedence of the three operands (OPC 10000-4 7.7.3 Tables 121 and 122),
+        /// so that both bounds are compared with the same value.
+        /// </summary>
+        /// <returns>False if the value of an operand cannot be converted.</returns>
+        private bool TryConvertToCommonNumber(ref Variant first, ref Variant second, ref Variant third)
+        {
+            BuiltInType commonType = HigherPrecedence(
+                HigherPrecedence(NumberType(first), NumberType(second)),
+                NumberType(third));
+            return commonType == BuiltInType.Null ||
+                (TryConvert(ref first) && TryConvert(ref second) && TryConvert(ref third));
+
+            bool TryConvert(ref Variant value)
+            {
+                if (!value.TypeInfo.IsScalar || !IsImplicitConversion(value.TypeInfo.BuiltInType, commonType))
+                {
+                    return true;
+                }
+                value = ConvertValue(value, commonType);
+                return !value.IsNull;
+            }
+
+            static BuiltInType NumberType(Variant value)
+            {
+                if (!IsNumeric(value))
+                {
+                    return BuiltInType.Null;
+                }
+                BuiltInType type = value.TypeInfo.BuiltInType;
+                return type == BuiltInType.Enumeration ? BuiltInType.Int32 : type;
+            }
+
+            static BuiltInType HigherPrecedence(BuiltInType lhs, BuiltInType rhs)
+            {
+                return NumberPrecedence(lhs) >= NumberPrecedence(rhs) ? lhs : rhs;
+            }
+        }
+
+        /// <summary>
+        /// The order of the number types in OPC 10000-4 Table 122; 0 for other types.
+        /// </summary>
+        private static int NumberPrecedence(BuiltInType type)
+        {
+            return type switch
+            {
+                BuiltInType.Double => 10,
+                BuiltInType.Float => 9,
+                BuiltInType.Int64 => 8,
+                BuiltInType.UInt64 => 7,
+                BuiltInType.Int32 => 6,
+                BuiltInType.UInt32 => 5,
+                BuiltInType.Int16 => 4,
+                BuiltInType.UInt16 => 3,
+                BuiltInType.SByte => 2,
+                BuiltInType.Byte => 1,
+                _ => 0
+            };
+        }
+
+        /// <summary>
         /// Whether a type is implicitly converted to another type that has
         /// precedence over it (OPC 10000-4 Tables 121 and 122). Conversions
         /// between two numbers are not included.
@@ -837,6 +898,12 @@ namespace Opc.Ua
             if (IsNullValue(value) || IsNullValue(min) || IsNullValue(max))
             {
                 return default;
+            }
+
+            // FALSE if the implicit conversion of an operand fails (§7.7.3).
+            if (!TryConvertToCommonNumber(ref value, ref min, ref max))
+            {
+                return false;
             }
 
             // check if never in range no matter what happens with the upper bound.

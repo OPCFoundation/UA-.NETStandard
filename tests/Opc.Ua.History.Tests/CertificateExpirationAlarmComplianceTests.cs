@@ -75,6 +75,9 @@ namespace Opc.Ua.History.Tests
         {
             string[] paths = [.. m_fields.Select(f => f.Path)];
             Assert.That(paths, Is.SupersetOf(s_typeFields));
+            Assert.That(
+                m_fields.Where(f => f.Mandatory).Select(f => f.Path),
+                Is.SupersetOf(new[] { "EnabledState/Id", AckedId, ActiveId }));
 
             await using AlarmsAndConditionsEventProbe probe = await CreateProbeAsync().ConfigureAwait(false);
             using Certificate certificate = CreateCertificate(DateTime.UtcNow.AddDays(7));
@@ -378,7 +381,7 @@ namespace Opc.Ua.History.Tests
             NodeId typeId = ObjectTypeIds.CertificateExpirationAlarmType;
             while (true)
             {
-                await AddFieldsAsync(typeId, []).ConfigureAwait(false);
+                await AddFieldsAsync(typeId, [], true).ConfigureAwait(false);
                 if (typeId == ObjectTypeIds.BaseEventType)
                 {
                     return fields;
@@ -387,7 +390,7 @@ namespace Opc.Ua.History.Tests
                     typeId, ReferenceTypeIds.HasSubtype, BrowseDirection.Inverse).ConfigureAwait(false))[0].NodeId);
             }
 
-            async Task AddFieldsAsync(NodeId parentId, string[] parentPath)
+            async Task AddFieldsAsync(NodeId parentId, string[] parentPath, bool parentMandatory)
             {
                 foreach (ReferenceDescription child in await BrowseAsync(
                     parentId, ReferenceTypeIds.Aggregates, BrowseDirection.Forward).ConfigureAwait(false))
@@ -410,15 +413,17 @@ namespace Opc.Ua.History.Tests
                         CancellationToken.None).ConfigureAwait(false);
                     ReferenceDescription[] rule = await BrowseAsync(
                         nodeId, ReferenceTypeIds.HasModellingRule, BrowseDirection.Forward).ConfigureAwait(false);
+                    // a mandatory field of an optional parent is only there if the parent is.
+                    bool mandatory = parentMandatory &&
+                        rule.Any(r => ToNodeId(r.NodeId) == ObjectIds.ModellingRule_Mandatory);
                     fields.Add(new Field(
                         string.Join("/", path),
-                        parentPath.Length == 0 &&
-                            rule.Any(r => ToNodeId(r.NodeId) == ObjectIds.ModellingRule_Mandatory),
+                        mandatory,
                         TypeInfo.GetBuiltInType(
                             read.Results[0].WrappedValue.GetNodeId(), ReferenceServer.CurrentInstance.TypeTree),
                         read.Results[1].WrappedValue.GetInt32(),
                         AlarmsAndConditionsEventProbe.Select(typeId, path)));
-                    await AddFieldsAsync(nodeId, path).ConfigureAwait(false);
+                    await AddFieldsAsync(nodeId, path, mandatory).ConfigureAwait(false);
                 }
             }
         }
