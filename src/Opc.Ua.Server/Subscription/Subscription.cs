@@ -95,27 +95,12 @@ namespace Opc.Ua.Server
         {
             Id = subscriptionId;
             Session = session ?? throw new ArgumentNullException(nameof(session));
-            m_notificationSession = session;
-            m_notificationAuthorization = NotificationAuthorization.Capture(session);
-            UpdateOwnerIdentity(Session);
+            m_notificationEpoch = NotificationEpoch.Capture(session);
+            m_owner = new SubscriptionOwnerIdentity(session);
             m_server = server ?? throw new ArgumentNullException(nameof(server));
             m_logger = server.Telemetry.CreateLogger<Subscription>();
-            m_timeProvider = timeProvider
-                ?? (server as ITimeProviderProvider)?.TimeProvider
-                ?? TimeProvider.System;
-            m_publishingInterval = publishingInterval;
-            m_maxLifetimeCount = maxLifetimeCount;
-            m_maxKeepAliveCount = maxKeepAliveCount;
             m_maxNotificationsPerPublish = maxNotificationsPerPublish;
-            m_publishingEnabled = publishingEnabled;
             Priority = priority;
-            m_publishTimerExpiry = m_timeProvider.GetTimestampMilliseconds() + (long)publishingInterval;
-            //Per OPC UA spec Part 4 Section 5.13.1.2, the server must send a message (notification or keep-alive)
-            //at the end of the first publishing cycle to inform the client the subscription is operational
-            //So we initialize the keep-alive counter to maxKeepAliveCount to force a message at the end of the first publish cycle
-            m_keepAliveCounter = maxKeepAliveCount;
-            m_lifetimeCounter = 0;
-            m_waitingForPublish = false;
             m_messageQueue = new SentMessageQueue(
                 () => Id,
                 maxMessageCount,
@@ -124,13 +109,9 @@ namespace Opc.Ua.Server
             m_supportsDurable = m_server.MonitoredItemQueueFactory.SupportsDurableQueues;
             IsDurable = false;
 
-            m_monitoredItems = [];
-            m_itemsToCheck = new LinkedList<IMonitoredItem>();
-            m_itemsToPublish = new LinkedList<IMonitoredItem>();
-            m_itemsToTrigger = [];
+            m_items = new SubscriptionItemTable(new MonitoredItemClaims(server, this));
 
-            // initialize diagnostics.
-            Diagnostics = new SubscriptionDiagnosticsDataType
+            m_diagnostics = new SubscriptionDiagnosticsRecorder(server, new SubscriptionDiagnosticsDataType
             {
                 SessionId = Session.Id,
                 SubscriptionId = Id,
@@ -161,14 +142,24 @@ namespace Opc.Ua.Server
                 DisabledMonitoredItemCount = 0,
                 MonitoringQueueOverflowCount = 0,
                 NextSequenceNumber = m_messageQueue.NextSequenceNumber
-            };
+            });
 
-            ServerSystemContext systemContext = m_server.DefaultSystemContext.Copy(session);
+            m_batch = new NotificationBatch(server, m_messageQueue, m_diagnostics, m_valuePublications, m_logger);
 
-            m_diagnosticsId = server.Diagnostics.CreateSubscriptionDiagnosticsAsync(
-                systemContext,
-                Diagnostics,
-                OnUpdateDiagnostics).AsTask().GetAwaiter().GetResult();
+            //Per OPC UA spec Part 4 Section 5.13.1.2, the server must send a message (notification or keep-alive)
+            //at the end of the first publishing cycle to inform the client the subscription is operational
+            //So we initialize the keep-alive counter to maxKeepAliveCount to force a message at the end of the first publish cycle
+            m_cycle = new PublishingCycle(
+                GetTimeProvider(server, timeProvider),
+                m_diagnostics,
+                publishingInterval,
+                maxLifetimeCount,
+                maxKeepAliveCount,
+                publishingEnabled,
+                lifetimeCount: 0,
+                keepAliveCount: maxKeepAliveCount);
+
+            m_diagnostics.CreateNode(m_server.DefaultSystemContext.Copy(session));
 
             TraceState(LogLevel.Information, TraceStateId.Config, "CREATED");
         }
@@ -263,35 +254,21 @@ namespace Opc.Ua.Server
                 foreach (KeyValuePair<uint, IReadOnlyList<uint>> link in triggeringLinks)
                 {
                     if (link.Value == null ||
-                        !m_monitoredItems.ContainsKey(link.Key) ||
-                        m_itemsToTrigger.ContainsKey(link.Key))
+                        !m_items.Contains(link.Key))
                     {
                         continue;
                     }
 
-                    var triggeredItems = new List<ITriggeredMonitoredItem>(
-                        Math.Min(link.Value.Count, kMaxTriggeringLinks - m_triggeringLinkCount));
-                    var linkedIds = new HashSet<uint>();
+                    TriggeringLinkTable.LinkEdit edit = m_items.Links.Edit(link.Key);
                     foreach (uint linkedItemId in link.Value)
                     {
-                        if (m_triggeringLinkCount >= kMaxTriggeringLinks)
+                        if (m_items.TryGet(linkedItemId, out IMonitoredItem? linkedItem) &&
+                            !edit.TryAdd(linkedItem))
                         {
                             break;
                         }
-                        if (m_monitoredItems.TryGetValue(
-                                linkedItemId,
-                                out LinkedListNode<IMonitoredItem>? linkedNode) &&
-                            linkedIds.Add(linkedItemId))
-                        {
-                            triggeredItems.Add(linkedNode.Value);
-                            AddTriggeredTarget(linkedItemId);
-                        }
                     }
-
-                    if (triggeredItems.Count > 0)
-                    {
-                        m_itemsToTrigger[link.Key] = triggeredItems;
-                    }
+                    edit.Complete();
                 }
             }
         }
@@ -321,22 +298,11 @@ namespace Opc.Ua.Server
 
             m_server = server;
             m_logger = server.Telemetry.CreateLogger<Subscription>();
-            m_timeProvider = timeProvider
-                ?? (server as ITimeProviderProvider)?.TimeProvider
-                ?? TimeProvider.System;
             Session = null!;
             Id = storedSubscription.Id;
-            m_publishingInterval = storedSubscription.PublishingInterval;
-            m_maxLifetimeCount = storedSubscription.MaxLifetimeCount;
-            m_lifetimeCounter = storedSubscription.LifetimeCounter;
-            m_maxKeepAliveCount = storedSubscription.MaxKeepaliveCount;
             m_maxNotificationsPerPublish = storedSubscription.MaxNotificationsPerPublish;
-            m_publishingEnabled = storedSubscription is not IStoredSubscriptionState storedState || storedState.PublishingEnabled;
+            bool publishingEnabled = storedSubscription is not IStoredSubscriptionState storedState || storedState.PublishingEnabled;
             Priority = storedSubscription.Priority;
-            m_publishTimerExpiry = m_timeProvider.GetTimestampMilliseconds() +
-                (long)storedSubscription.PublishingInterval;
-            m_keepAliveCounter = 0;
-            m_waitingForPublish = false;
             m_messageQueue = SentMessageQueue.CreateRestored(
                 () => Id,
                 storedSubscription.MaxMessageCount,
@@ -347,39 +313,19 @@ namespace Opc.Ua.Server
                 storedSubscription.LastSentMessage);
             m_supportsDurable = m_server.MonitoredItemQueueFactory.SupportsDurableQueues;
             IsDurable = storedSubscription.IsDurable;
-            // UserIdentityToken is null for anonymous sessions; the owner is then an
-            // anonymous identity, so EffectiveIdentity is never null before a Session
-            // reclaims the subscription (TransferSubscriptions checks its token type).
-            m_savedOwnerIdentity = storedSubscription.UserIdentityToken != null
-                ? new UserIdentity(storedSubscription.UserIdentityToken)
-                : new UserIdentity();
-            m_ownerUserTokenType = m_savedOwnerIdentity.TokenType;
-            m_ownerClientApplicationUri = storedSubscription is IStoredSubscriptionState ownerState
-                ? ownerState.OwnerClientApplicationUri
-                : null;
-            if (storedSubscription.UserIdentityToken != null)
-            {
-                ClientUserIdResolver.TryResolveContinuityKey(
-                    m_savedOwnerIdentity.TokenHandler,
-                    m_savedOwnerIdentity,
-                    out m_ownerClientUserId);
-            }
+            m_owner = new SubscriptionOwnerIdentity(storedSubscription);
 
-            m_monitoredItems = [];
-            m_itemsToCheck = new LinkedList<IMonitoredItem>();
-            m_itemsToPublish = new LinkedList<IMonitoredItem>();
-            m_itemsToTrigger = [];
+            m_items = new SubscriptionItemTable(new MonitoredItemClaims(server, this));
 
-            // initialize diagnostics.
-            Diagnostics = new SubscriptionDiagnosticsDataType
+            m_diagnostics = new SubscriptionDiagnosticsRecorder(server, new SubscriptionDiagnosticsDataType
             {
                 SubscriptionId = Id,
                 Priority = Priority,
-                PublishingInterval = m_publishingInterval,
-                MaxKeepAliveCount = m_maxKeepAliveCount,
-                MaxLifetimeCount = m_maxLifetimeCount,
+                PublishingInterval = storedSubscription.PublishingInterval,
+                MaxKeepAliveCount = storedSubscription.MaxKeepaliveCount,
+                MaxLifetimeCount = storedSubscription.MaxLifetimeCount,
                 MaxNotificationsPerPublish = m_maxNotificationsPerPublish,
-                PublishingEnabled = m_publishingEnabled,
+                PublishingEnabled = publishingEnabled,
                 ModifyCount = 0,
                 EnableCount = 0,
                 DisableCount = 0,
@@ -401,16 +347,29 @@ namespace Opc.Ua.Server
                 DisabledMonitoredItemCount = 0,
                 MonitoringQueueOverflowCount = 0,
                 NextSequenceNumber = m_messageQueue.NextSequenceNumber
-            };
+            });
 
-            ServerSystemContext systemContext = m_server.DefaultSystemContext.Copy();
+            m_batch = new NotificationBatch(server, m_messageQueue, m_diagnostics, m_valuePublications, m_logger);
+            m_cycle = new PublishingCycle(
+                GetTimeProvider(server, timeProvider),
+                m_diagnostics,
+                storedSubscription.PublishingInterval,
+                storedSubscription.MaxLifetimeCount,
+                storedSubscription.MaxKeepaliveCount,
+                publishingEnabled,
+                storedSubscription.LifetimeCounter,
+                keepAliveCount: 0);
 
-            m_diagnosticsId = server.Diagnostics.CreateSubscriptionDiagnosticsAsync(
-                systemContext,
-                Diagnostics,
-                OnUpdateDiagnostics).AsTask().GetAwaiter().GetResult();
+            m_diagnostics.CreateNode(m_server.DefaultSystemContext.Copy());
 
             TraceState(LogLevel.Information, TraceStateId.Config, "RESTORED");
+        }
+
+        private static TimeProvider GetTimeProvider(IServerInternal server, TimeProvider? timeProvider)
+        {
+            return timeProvider
+                ?? (server as ITimeProviderProvider)?.TimeProvider
+                ?? TimeProvider.System;
         }
 
         /// <summary>
@@ -431,21 +390,12 @@ namespace Opc.Ua.Server
             {
                 lock (m_lock)
                 {
-                    EndValuePublications();
-                    foreach (KeyValuePair<uint, LinkedListNode<IMonitoredItem>> monitoredItemKVP in m_monitoredItems)
+                    m_valuePublications.End();
+                    foreach (IMonitoredItem monitoredItem in m_items.RemoveAll())
                     {
-                        if (monitoredItemKVP.Value?.Value is { } monitoredItem)
-                        {
-                            ReleaseMonitoredItemOwnership(monitoredItem);
-                            monitoredItem.Dispose();
-                        }
+                        monitoredItem.Dispose();
                     }
-
-                    m_monitoredItems.Clear();
                     m_messageQueue.Clear();
-                    m_itemsToCheck.Clear();
-                    m_itemsToPublish.Clear();
-                    ClearReadyCandidates();
                 }
                 EventQueueBudget.Close();
             }
@@ -473,7 +423,7 @@ namespace Opc.Ua.Server
         /// The subscriptions owner identity.
         /// </summary>
         public IUserIdentity EffectiveIdentity
-            => Session != null ? Session.EffectiveIdentity : m_savedOwnerIdentity!;
+            => Session != null ? Session.EffectiveIdentity : m_owner.SavedIdentity!;
 
         /// <summary>
         /// The identifier for the session that owns the subscription.
@@ -521,16 +471,7 @@ namespace Opc.Ua.Server
         /// <exception cref="ArgumentNullException">Thrown if update is null.</exception>
         internal void UpdateDiagnostics(Action<SubscriptionDiagnosticsDataType> update)
         {
-            if (update == null)
-            {
-                throw new ArgumentNullException(nameof(update));
-            }
-
-            lock (m_diagnosticsLock)
-            {
-                update.Invoke(Diagnostics);
-                MarkDiagnosticsDirty();
-            }
+            m_diagnostics.Update(update);
         }
 
         /// <summary>
@@ -547,33 +488,13 @@ namespace Opc.Ua.Server
         public TResult ReadDiagnostics<TResult>(
             Func<SubscriptionDiagnosticsDataType, TResult> read)
         {
-            if (read == null)
-            {
-                throw new ArgumentNullException(nameof(read));
-            }
-
-            lock (m_diagnosticsLock)
-            {
-                return read.Invoke(Diagnostics);
-            }
-        }
-
-        /// <summary>
-        /// Marks the diagnostic nodes dirty so the next scan refreshes them.
-        /// </summary>
-        /// <remarks>
-        /// Must be called with <c>m_diagnosticsLock</c> held. Sets a flag consumed by the
-        /// read paths and the periodic scan timer; it does not perform a scan.
-        /// </remarks>
-        private void MarkDiagnosticsDirty()
-        {
-            m_server?.TryGetDiagnostics()?.ForceDiagnosticsScan();
+            return m_diagnostics.Read(read);
         }
 
         /// <summary>
         /// Gets the current diagnostics for the subscription.
         /// </summary>
-        public SubscriptionDiagnosticsDataType Diagnostics { get; }
+        public SubscriptionDiagnosticsDataType Diagnostics => m_diagnostics.Diagnostics;
 
         /// <summary>
         /// The publishing rate for the subscription.
@@ -584,7 +505,7 @@ namespace Opc.Ua.Server
             {
                 lock (m_lock)
                 {
-                    return m_publishingInterval;
+                    return m_cycle.PublishingInterval;
                 }
             }
         }
@@ -598,7 +519,21 @@ namespace Opc.Ua.Server
             {
                 lock (m_lock)
                 {
-                    return m_monitoredItems.Count;
+                    return m_items.Count;
+                }
+            }
+        }
+
+        /// <summary>
+        /// The number of triggering links of the subscription.
+        /// </summary>
+        internal int TriggeringLinkCount
+        {
+            get
+            {
+                lock (m_lock)
+                {
+                    return m_items.Links.Count;
                 }
             }
         }
@@ -618,9 +553,9 @@ namespace Opc.Ua.Server
 
             lock (m_lock)
             {
-                return m_monitoredItems.Values.Any(monitoredItem =>
-                    !MonitoredItemBinding.IsDetached(monitoredItem.Value) &&
-                    IsOwnedBy(monitoredItem.Value, nodeManager));
+                return m_items.Items.Any(monitoredItem =>
+                    !MonitoredItemBinding.IsDetached(monitoredItem) &&
+                    IsOwnedBy(monitoredItem, nodeManager));
             }
         }
 
@@ -630,10 +565,8 @@ namespace Opc.Ua.Server
         {
             lock (m_lock)
             {
-                return m_monitoredItems.TryGetValue(
-                        monitoredItem.Id,
-                        out LinkedListNode<IMonitoredItem>? node) &&
-                    ReferenceEquals(node.Value, monitoredItem);
+                return m_items.TryGet(monitoredItem.Id, out IMonitoredItem? current) &&
+                    ReferenceEquals(current, monitoredItem);
             }
         }
 
@@ -652,7 +585,7 @@ namespace Opc.Ua.Server
             var membership = new ExternalItemMembership(this, monitoredItem);
             lock (m_lock)
             {
-                m_monitoredItems.Add(monitoredItem.Id, new LinkedListNode<IMonitoredItem>(monitoredItem));
+                m_items.AddExternal(monitoredItem);
             }
             return membership;
         }
@@ -681,12 +614,7 @@ namespace Opc.Ua.Server
                 }
                 lock (subscription.m_lock)
                 {
-                    if (subscription.m_monitoredItems.TryGetValue(
-                        m_item.Id, out LinkedListNode<IMonitoredItem>? node) &&
-                        ReferenceEquals(node.Value, m_item))
-                    {
-                        subscription.m_monitoredItems.Remove(m_item.Id);
-                    }
+                    subscription.m_items.RemoveExternal(m_item);
                 }
             }
 
@@ -935,7 +863,7 @@ namespace Opc.Ua.Server
             List<IMonitoredItem> monitoredItems;
             lock (m_lock)
             {
-                monitoredItems = [.. m_monitoredItems.Values.Select(node => node.Value)];
+                monitoredItems = m_items.ToList();
             }
 
             foreach (IMonitoredItem monitoredItem in monitoredItems)
@@ -950,7 +878,7 @@ namespace Opc.Ua.Server
             // publicly callable method fails fast with Bad_SubscriptionIdInvalid instead of
             // operating on a subscription that is being torn down.
             Volatile.Write(ref m_deleted, 1);
-            EndValuePublications();
+            m_valuePublications.End();
 
             try
             {
@@ -960,16 +888,7 @@ namespace Opc.Ua.Server
                 List<IMonitoredItem> monitoredItems;
                 lock (m_lock)
                 {
-                    monitoredItems = [.. m_monitoredItems.Values.Select(node => node.Value)];
-                    foreach (IMonitoredItem monitoredItem in monitoredItems)
-                    {
-                        ReleaseMonitoredItemOwnership(monitoredItem);
-                    }
-                    m_monitoredItems.Clear();
-                    ClearTriggeringLinks();
-                    m_itemsToCheck.Clear();
-                    m_itemsToPublish.Clear();
-                    ClearReadyCandidates();
+                    monitoredItems = m_items.RemoveAll();
                 }
 
                 if (keepStoredQueues)
@@ -1022,12 +941,7 @@ namespace Opc.Ua.Server
 
             EventQueueBudget.Close();
 
-            if (!m_diagnosticsId.IsNull)
-            {
-                ServerSystemContext systemContext = m_server.DefaultSystemContext.Copy(Session);
-                await m_server.Diagnostics.DeleteSubscriptionDiagnosticsAsync(
-                    systemContext, m_diagnosticsId, CancellationToken.None).ConfigureAwait(false);
-            }
+            await m_diagnostics.DeleteNodeAsync(Session).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -1055,112 +969,32 @@ namespace Opc.Ua.Server
                     return PublishingState.Idle;
                 }
 
-                long currentTime = m_timeProvider.GetTimestampMilliseconds();
-
-                // check if publish interval has elapsed; a sweep that runs exactly at the
-                // deadline counts as elapsed.
-                if (m_publishTimerExpiry > currentTime)
+                if (!m_cycle.TryEndCycle(publishRequestQueued, out PublishingState state))
                 {
-                    // check if waiting for publish.
-                    if (m_waitingForPublish)
+                    if (state == PublishingState.Expired)
                     {
-                        return PublishingState.WaitingForPublish;
+                        TraceState(LogLevel.Information, TraceStateId.Deleted, "EXPIRED");
                     }
-
-                    return PublishingState.Idle;
-                }
-
-                // set next expiry time. The publish timer sweep runs on its own cadence, and
-                // when it runs at the publishing interval a sweep that wakes a little late
-                // can find the subscription a whole interval behind. Advancing by one
-                // interval keeps that expiry due for the next sweep instead of dropping a
-                // publishing cycle; only a subscription that is still behind by a whole
-                // interval after that (a stalled sweep) skips the missed expiries.
-                long publishingInterval = (long)m_publishingInterval;
-                m_publishTimerExpiry += publishingInterval;
-                if (m_publishTimerExpiry <= currentTime - publishingInterval)
-                {
-                    while (m_publishTimerExpiry <= currentTime)
-                    {
-                        m_publishTimerExpiry += publishingInterval;
-                    }
-                }
-
-                // OPC 10000-4 §5.14.1.2 row 27: the LifetimeCounter is decremented when the
-                // publishing timer expires while no Publish request is queued
-                // (PublishingReqQueued == FALSE) and reset while one is queued, in the NORMAL,
-                // LATE and KEEPALIVE states alike. It is also reset when a NotificationMessage
-                // or keep-alive is sent or a request acknowledges a message, so it only
-                // reaches MaxLifetimeCount when the client has stopped sending Publish
-                // requests. A subscription already waiting for a request (LATE) did not get
-                // the queued one, so it keeps counting.
-                if (publishRequestQueued && !m_waitingForPublish)
-                {
-                    m_lifetimeCounter = 0;
-                }
-                else
-                {
-                    m_lifetimeCounter++;
-                }
-
-                // A subscription that was already waiting for a Publish request when the
-                // timer expired has entered the LATE state; count the entry only once per
-                // episode (Part 5 §12.15 latePublishRequestCount).
-                bool enteredLate = m_waitingForPublish && !m_isLate;
-                m_isLate = m_waitingForPublish;
-
-                lock (m_diagnosticsLock)
-                {
-                    if (enteredLate)
-                    {
-                        Diagnostics.LatePublishRequestCount++;
-                    }
-                    Diagnostics.CurrentLifetimeCount = m_lifetimeCounter;
-                    MarkDiagnosticsDirty();
-                }
-
-                if (m_lifetimeCounter >= m_maxLifetimeCount)
-                {
-                    TraceState(LogLevel.Information, TraceStateId.Deleted, "EXPIRED");
-                    return PublishingState.Expired;
-                }
-
-                // increment keep alive counter.
-                m_keepAliveCounter++;
-
-                lock (m_diagnosticsLock)
-                {
-                    Diagnostics.CurrentKeepAliveCount = m_keepAliveCounter;
-                    MarkDiagnosticsDirty();
+                    return state;
                 }
 
                 // check for monitored items.
-                if (m_publishingEnabled && Session != null)
+                if (m_cycle.PublishingEnabled && Session != null)
                 {
-                    PromoteReadyMonitoredItems();
+                    m_items.PromoteReady();
 
-                    if (m_itemsToPublish.Count > 0 ||
+                    if (m_items.ToPublishCount > 0 ||
                         m_messageQueue.LastSentMessage < m_messageQueue.SentCount)
                     {
-                        if (!m_waitingForPublish)
-                        {
-                            // TraceState(LogLevel.Trace, TraceStateId.Deleted, "READY TO PUBLISH");
-                        }
-
-                        m_waitingForPublish = true;
+                        m_cycle.WaitingForPublish = true;
                         return PublishingState.NotificationsAvailable;
                     }
                 }
 
                 // check if keep alive expired.
-                if (m_keepAliveCounter >= m_maxKeepAliveCount)
+                if (m_cycle.IsKeepAliveDue)
                 {
-                    if (!m_waitingForPublish)
-                    {
-                        // TraceState(LogLevel.Trace, TraceStateId.Items, "READY TO KEEPALIVE");
-                    }
-
-                    m_waitingForPublish = true;
+                    m_cycle.WaitingForPublish = true;
                     return PublishingState.NotificationsAvailable;
                 }
 
@@ -1169,467 +1003,19 @@ namespace Opc.Ua.Server
             }
         }
 
-        /// <summary>
-        /// Moves the monitored items that have data to report from the check list to the
-        /// publish list, including items linked to a triggering item that has data.
-        /// </summary>
-        /// <remarks>
-        /// The caller holds <c>m_lock</c>. Only the items that signalled pending
-        /// notifications since they were last looked at are checked
-        /// (<see cref="IMonitoredItem.IsReadySignaling"/>), so the cost follows the number of
-        /// changed items rather than the size of the subscription. A subscription that has
-        /// an item which cannot signal scans all items, as before.
-        /// </remarks>
-        private void PromoteReadyMonitoredItems()
-        {
-            // a change an item made to itself outside of a publish may have made a
-            // ready-to-report signal stale. Invalidations are consumed before the intake is
-            // taken, so the candidate of an item that signalled and then invalidated is in
-            // this pass; a newer invalidation is also honoured now but kept for the next pass.
-            bool invalidated = Interlocked.Exchange(ref m_readinessInvalidated, 0) != 0;
-
-            TakeReadyIntake();
-
-            // an item the subscription does not know to signal: a custom IMonitoredItem.
-            if (m_monitoredItems.Count != m_signalingItemCount)
-            {
-                // the scan reads every item, but the candidates it leaves keep their flags
-                // for when the subscription stops scanning.
-                m_recheckReadyCandidates |= invalidated;
-                DropPublishListCandidates();
-                ScanAllMonitoredItems();
-                return;
-            }
-
-            // so may a configuration change.
-            bool recheck = invalidated ||
-                m_recheckReadyCandidates ||
-                Volatile.Read(ref m_readinessInvalidated) != 0;
-            m_recheckReadyCandidates = false;
-
-            // compacts the candidates in place; triggered items may be appended while the
-            // list is walked and are checked in the same pass.
-            int kept = 0;
-            for (int ii = 0; ii < m_readyCandidates.Count; ii++)
-            {
-                ReadyCandidate candidate = m_readyCandidates[ii];
-                IMonitoredItem monitoredItem = candidate.Item;
-
-                if (!m_monitoredItems.TryGetValue(
-                        candidate.Id,
-                        out LinkedListNode<IMonitoredItem>? node) ||
-                    !ReferenceEquals(node.Value, monitoredItem))
-                {
-                    // deleted.
-                    monitoredItem.ReleaseReadySignal();
-                    continue;
-                }
-
-                if (!ReferenceEquals(node.List, m_itemsToCheck))
-                {
-                    // already in the publish list, which holds the signal and checks the
-                    // item again when it leaves the list.
-                    continue;
-                }
-
-                // The item said it was ready to report when it signalled, and a value or the
-                // passing time does not take that back: move it without reading it, so the
-                // publish step is its only cold touch. The publish list keeps the signal.
-                if (candidate.ReadyToReport && !recheck)
-                {
-                    m_itemsToCheck.Remove(node);
-                    m_itemsToPublish.AddLast(node);
-                    TriggerLinkedItems(monitoredItem, promoteTriggeredItems: true);
-                    continue;
-                }
-
-                IMonitoredItem signaling = monitoredItem;
-                bool ready = IsReadyToReport(monitoredItem);
-                if (ready)
-                {
-                    m_itemsToCheck.Remove(node);
-                    m_itemsToPublish.AddLast(node);
-                }
-
-                // update any triggered items; ready ones are appended to the publish list.
-                TriggerLinkedItems(monitoredItem, promoteTriggeredItems: true);
-
-                if (ready)
-                {
-                    continue;
-                }
-
-                if (signaling.HasPendingNotifications)
-                {
-                    m_readyCandidates[kept++] = new ReadyCandidate(monitoredItem, candidate.Id, false);
-                    continue;
-                }
-
-                // a value queued after the flags were read signals again; one queued before
-                // the release is seen by the second check.
-                signaling.ReleaseReadySignal();
-                if (signaling.HasPendingNotifications &&
-                    signaling.TryAcquireReadySignal())
-                {
-                    m_readyCandidates[kept++] = new ReadyCandidate(monitoredItem, candidate.Id, false);
-                }
-            }
-
-            m_readyCandidates.RemoveRange(kept, m_readyCandidates.Count - kept);
-        }
-
-        /// <summary>
-        /// Drops the candidates whose item is in the publish list or deleted while the
-        /// subscription scans all items, so the candidates stay bounded until the
-        /// subscription uses them again.
-        /// </summary>
-        /// <remarks>
-        /// The caller holds <c>m_lock</c>. The publish list releases the signal of an item
-        /// when the item leaves it and adds a new candidate when something is pending, so
-        /// the entries of those items are not needed.
-        /// </remarks>
-        private void DropPublishListCandidates()
-        {
-            int kept = 0;
-            for (int ii = 0; ii < m_readyCandidates.Count; ii++)
-            {
-                ReadyCandidate candidate = m_readyCandidates[ii];
-                if (!m_monitoredItems.TryGetValue(
-                        candidate.Id,
-                        out LinkedListNode<IMonitoredItem>? node) ||
-                    !ReferenceEquals(node.Value, candidate.Item))
-                {
-                    candidate.Item.ReleaseReadySignal();
-                    continue;
-                }
-                if (!ReferenceEquals(node.List, m_itemsToCheck))
-                {
-                    continue;
-                }
-                m_readyCandidates[kept++] = candidate;
-            }
-            m_readyCandidates.RemoveRange(kept, m_readyCandidates.Count - kept);
-        }
-
-        /// <summary>
-        /// A monitored item that signalled it has something to report.
-        /// </summary>
-        /// <param name="Item">The item.</param>
-        /// <param name="Id">The id of the item, read by the item when it signalled.</param>
-        /// <param name="ReadyToReport">Whether the item was ready to report when it
-        /// signalled.</param>
-        private readonly record struct ReadyCandidate(IMonitoredItem Item, uint Id, bool ReadyToReport);
-
-        /// <summary>
-        /// Moves the ready signals received from the monitored items to the candidates.
-        /// </summary>
-        /// <remarks>The caller holds <c>m_lock</c>.</remarks>
-        private void TakeReadyIntake()
-        {
-            List<ReadyCandidate> taken;
-            lock (m_readyIntakeLock)
-            {
-                taken = m_readyIntake;
-                if (taken.Count == 0)
-                {
-                    return;
-                }
-                m_readyIntake = m_readyIntakeSpare;
-            }
-
-            m_readyCandidates.AddRange(taken);
-            taken.Clear();
-            m_readyIntakeSpare = taken;
-        }
-
         /// <inheritdoc/>
         void IMonitoredItemReadySink.OnMonitoredItemReady(
             IMonitoredItem monitoredItem,
             uint monitoredItemId,
             bool readyToReport)
         {
-            lock (m_readyIntakeLock)
-            {
-                m_readyIntake.Add(new ReadyCandidate(monitoredItem, monitoredItemId, readyToReport));
-            }
+            m_items.OnItemReady(monitoredItem, monitoredItemId, readyToReport);
         }
 
         /// <inheritdoc/>
         void IMonitoredItemReadySink.OnMonitoredItemReadinessInvalidated()
         {
-            Interlocked.Exchange(ref m_readinessInvalidated, 1);
-        }
-
-        /// <summary>
-        /// Makes the publish timer check a monitored item at its next expiry, for changes
-        /// that the item does not signal itself (created, restored, modified, monitoring
-        /// mode or triggering links changed).
-        /// </summary>
-        /// <remarks>The caller holds <c>m_lock</c>.</remarks>
-        private void MarkReadyCandidate(IMonitoredItem monitoredItem, bool configurationChanged = true)
-        {
-            if (!monitoredItem.IsReadySignaling)
-            {
-                return;
-            }
-
-            IMonitoredItem signaling = monitoredItem;
-
-            if (signaling.TryAcquireReadySignal())
-            {
-                m_readyCandidates.Add(new ReadyCandidate(monitoredItem, monitoredItem.Id, false));
-            }
-            else if (configurationChanged)
-            {
-                // the candidate that holds the signal may say the item is ready to report
-                // from before the change; the next pass checks every candidate.
-                m_recheckReadyCandidates = true;
-            }
-        }
-
-        /// <summary>
-        /// Moves a monitored item that was found ready to report from the check list to the
-        /// publish list, outside of a candidate that holds its ready signal.
-        /// </summary>
-        /// <remarks>
-        /// The caller holds <c>m_lock</c>. The publish list holds the signal while the item
-        /// is in it. When a candidate holds the signal instead, the candidate may say the
-        /// item is ready to report although this publish takes the value, so the next pass
-        /// checks every candidate.
-        /// </remarks>
-        private void MoveCheckedToPublishList(LinkedListNode<IMonitoredItem> node)
-        {
-            m_itemsToCheck.Remove(node);
-            m_itemsToPublish.AddLast(node);
-
-            if (node.Value.IsReadySignaling &&
-                !node.Value.TryAcquireReadySignal())
-            {
-                m_recheckReadyCandidates = true;
-            }
-        }
-
-        /// <summary>
-        /// Releases the ready signal of a monitored item that left the publish list and
-        /// marks it as a candidate when it still has something pending.
-        /// </summary>
-        /// <remarks>
-        /// The caller holds <c>m_lock</c>. The publish list holds the signal of the items
-        /// the publish timer moved to it. The item was just published, so reading it here
-        /// is cheap and the candidate says whether it is ready to report.
-        /// </remarks>
-        private void MarkPendingCandidate(IMonitoredItem monitoredItem)
-        {
-            if (!monitoredItem.IsReadySignaling)
-            {
-                return;
-            }
-
-            IMonitoredItem signaling = monitoredItem;
-
-            // a value queued after the release signals again; one queued before it is seen
-            // by the check.
-            signaling.ReleaseReadySignal();
-            if (signaling.HasPendingNotifications &&
-                signaling.TryAcquireReadySignal())
-            {
-                m_readyCandidates.Add(new ReadyCandidate(
-                    monitoredItem,
-                    monitoredItem.Id,
-                    IsReadyToReport(monitoredItem)));
-            }
-        }
-
-        /// <summary>
-        /// Drops the candidates of deleted monitored items once they outnumber the live
-        /// ones.
-        /// </summary>
-        /// <remarks>
-        /// The caller holds <c>m_lock</c>. A deleted item keeps its candidate entry until
-        /// the publish timer looks at it, which a subscription with publishing disabled
-        /// never does, so without this a create/delete loop would retain every deleted item.
-        /// A live item holds at most one entry (its ready signal), so the lists are compacted
-        /// only when they hold more than twice the live items plus a slack; the cost is
-        /// amortized over at least as many deletes as entries are walked.
-        /// </remarks>
-        private void PurgeDeletedReadyCandidates()
-        {
-            int intake;
-            lock (m_readyIntakeLock)
-            {
-                intake = m_readyIntake.Count;
-            }
-            if (m_readyCandidates.Count + intake <= (2 * m_signalingItemCount) + kReadyCandidateSlack)
-            {
-                return;
-            }
-
-            TakeReadyIntake();
-
-            int kept = 0;
-            for (int ii = 0; ii < m_readyCandidates.Count; ii++)
-            {
-                ReadyCandidate candidate = m_readyCandidates[ii];
-                if (!m_monitoredItems.TryGetValue(
-                        candidate.Id,
-                        out LinkedListNode<IMonitoredItem>? node) ||
-                    !ReferenceEquals(node.Value, candidate.Item))
-                {
-                    candidate.Item.ReleaseReadySignal();
-                    continue;
-                }
-                m_readyCandidates[kept++] = candidate;
-            }
-            m_readyCandidates.RemoveRange(kept, m_readyCandidates.Count - kept);
-        }
-
-        /// <summary>
-        /// The candidate entries of deleted items tolerated before they are purged.
-        /// </summary>
-        private const int kReadyCandidateSlack = 64;
-
-        /// <summary>
-        /// Forgets all candidates when the monitored items are removed together.
-        /// </summary>
-        /// <remarks>The caller holds <c>m_lock</c>.</remarks>
-        private void ClearReadyCandidates()
-        {
-            lock (m_readyIntakeLock)
-            {
-                m_readyIntake.Clear();
-            }
-            m_readyCandidates.Clear();
-            m_signalingItemCount = 0;
-        }
-
-        /// <summary>
-        /// Tracks a monitored item that was added to the subscription.
-        /// </summary>
-        /// <remarks>The caller holds <c>m_lock</c>.</remarks>
-        private void OnMonitoredItemAdded(IMonitoredItem monitoredItem)
-        {
-            if (MonitoredItemBinding.TryGet(monitoredItem, out IMonitoredItemGenerationBinding? binding))
-            {
-                binding.BindSubscription(this);
-            }
-            else
-            {
-                NodeManagerGeneration? generation = monitoredItem.NodeManager is { } nodeManager
-                    ? NodeManagerGenerationRegistry.Of(m_server).GetOrCreate(nodeManager)
-                    : null;
-                m_foreignItemGenerations ??= new Dictionary<IMonitoredItem, NodeManagerGeneration?>(
-                    MonitoredItemReferenceComparer.Instance);
-                m_foreignItemGenerations.Add(monitoredItem, generation);
-                if (generation is not null)
-                {
-                    generation.MonitoredItems[monitoredItem] = this;
-                }
-            }
-            if (monitoredItem.IsReadySignaling)
-            {
-                m_signalingItemCount++;
-
-                // a value queued before the item was attached to the subscription was not
-                // signalled to it.
-                MarkReadyCandidate(monitoredItem);
-            }
-        }
-
-        /// <summary>
-        /// Removes the subscription's claim without changing the callback needed during manager cleanup.
-        /// </summary>
-        /// <param name="monitoredItem">The item leaving this subscription.</param>
-        private void ReleaseMonitoredItemOwnership(IMonitoredItem monitoredItem)
-        {
-            if (MonitoredItemBinding.TryGet(monitoredItem, out IMonitoredItemGenerationBinding? binding))
-            {
-                binding.UnbindSubscription(this);
-            }
-            else
-            {
-                if (m_foreignItemGenerations?.TryGetValue(
-                    monitoredItem, out NodeManagerGeneration? generation) != true)
-                {
-                    throw new InvalidOperationException("The monitored item's subscription claim is unavailable.");
-                }
-                generation?.MonitoredItems.TryRemove(monitoredItem, out _);
-                m_foreignItemGenerations.Remove(monitoredItem);
-                if (m_foreignItemGenerations.Count == 0)
-                {
-                    m_foreignItemGenerations = null;
-                }
-            }
-        }
-
-        /// <summary>
-        /// Checks all monitored items for data to report; used while the subscription has an
-        /// item that does not signal it.
-        /// </summary>
-        /// <remarks>The caller holds <c>m_lock</c>.</remarks>
-        private void ScanAllMonitoredItems()
-        {
-            // check for monitored items that are ready to publish.
-            LinkedListNode<IMonitoredItem>? current = m_itemsToCheck.First;
-            bool itemsTriggered = false;
-
-            while (current != null)
-            {
-                LinkedListNode<IMonitoredItem>? next = current.Next;
-                IMonitoredItem monitoredItem = current.Value;
-
-                // check if the item is ready to publish.
-                if (IsReadyToReport(monitoredItem))
-                {
-                    MoveCheckedToPublishList(current);
-                }
-
-                // update any triggered items.
-                if (TriggerLinkedItems(monitoredItem, promoteTriggeredItems: false))
-                {
-                    itemsTriggered = true;
-                }
-
-                current = next;
-            }
-
-            // need to go through the list again if items were triggered.
-            if (itemsTriggered)
-            {
-                current = m_itemsToCheck.First;
-
-                while (current != null)
-                {
-                    LinkedListNode<IMonitoredItem>? next = current.Next;
-                    IMonitoredItem monitoredItem = current.Value;
-
-                    if (IsReadyToReport(monitoredItem))
-                    {
-                        MoveCheckedToPublishList(current);
-                    }
-
-                    current = next;
-                }
-            }
-        }
-
-        /// <summary>
-        /// Returns whether a monitored item has notifications to report. A DISABLED item
-        /// reports nothing and a SAMPLING item only reports when it was triggered (OPC
-        /// 10000-4 §5.12.1.3, §5.13.1.6), so a pending resend (ResendData, a transfer with
-        /// initial values) only counts for a REPORTING item. Applied by the pipeline so the
-        /// rule holds for every <see cref="IMonitoredItem"/> implementation.
-        /// </summary>
-        private static bool IsReadyToReport(IMonitoredItem monitoredItem)
-        {
-            switch (monitoredItem.MonitoringMode)
-            {
-                case MonitoringMode.Reporting:
-                    return monitoredItem.IsResendData || monitoredItem.IsReadyToPublish;
-                case MonitoringMode.Sampling:
-                    return monitoredItem.IsReadyToPublish;
-                default:
-                    return false;
-            }
+            m_items.OnReadinessInvalidated();
         }
 
         /// <summary>
@@ -1637,60 +1023,7 @@ namespace Opc.Ua.Server
         /// while the subscription is abandoned or restored without a session.
         /// </summary>
         internal string? OwnerClientApplicationUri
-            => Session?.ClientApplicationUri ?? m_ownerClientApplicationUri;
-
-        /// <summary>
-        /// Triggers the items linked to a triggering item that has queued a notification
-        /// since its links were last evaluated (OPC 10000-4 §5.13.1.6).
-        /// </summary>
-        /// <remarks>
-        /// The caller holds <c>m_lock</c>. When <paramref name="promoteTriggeredItems"/> is
-        /// set, linked items that became ready are moved from the check list to the end of
-        /// the publish list so the publish pass in progress reports them.
-        /// </remarks>
-        /// <returns><c>true</c> when at least one linked item was triggered.</returns>
-        private bool TriggerLinkedItems(IMonitoredItem monitoredItem, bool promoteTriggeredItems)
-        {
-            if (m_itemsToTrigger.Count == 0 ||
-                !monitoredItem.IsReadyToTrigger ||
-                !m_itemsToTrigger.TryGetValue(
-                    monitoredItem.Id,
-                    out List<ITriggeredMonitoredItem>? triggeredItems))
-            {
-                return false;
-            }
-
-            bool itemsTriggered = false;
-            for (int ii = 0; ii < triggeredItems.Count; ii++)
-            {
-                if (!triggeredItems[ii].SetTriggered())
-                {
-                    continue;
-                }
-
-                itemsTriggered = true;
-
-                if (promoteTriggeredItems &&
-                    m_monitoredItems.TryGetValue(
-                        triggeredItems[ii].Id,
-                        out LinkedListNode<IMonitoredItem>? triggeredNode) &&
-                    ReferenceEquals(triggeredNode.List, m_itemsToCheck))
-                {
-                    if (IsReadyToReport(triggeredNode.Value))
-                    {
-                        MoveCheckedToPublishList(triggeredNode);
-                    }
-                    else
-                    {
-                        MarkReadyCandidate(triggeredNode.Value, configurationChanged: false);
-                    }
-                }
-            }
-
-            // clear ReadyToTrigger flag after trigger
-            monitoredItem.IsReadyToTrigger = false;
-            return itemsTriggered;
-        }
+            => Session?.ClientApplicationUri ?? m_owner.ClientApplicationUri;
 
         /// <inheritdoc/>
         internal bool IsTransferIdentityCompatible(ISession targetSession)
@@ -1700,46 +1033,7 @@ namespace Opc.Ua.Server
                 throw new ArgumentNullException(nameof(targetSession));
             }
 
-            ISession? ownerSession = Session;
-            UserTokenType ownerTokenType = ownerSession?.IdentityToken.TokenType ?? m_ownerUserTokenType;
-            UserTokenType targetTokenType = targetSession.IdentityToken.TokenType;
-            if (ownerTokenType == UserTokenType.Anonymous ||
-                targetTokenType == UserTokenType.Anonymous)
-            {
-                return ownerTokenType == UserTokenType.Anonymous &&
-                    targetTokenType == UserTokenType.Anonymous &&
-                    !string.IsNullOrEmpty(ownerSession?.ClientApplicationUri ?? m_ownerClientApplicationUri) &&
-                    string.Equals(
-                        ownerSession?.ClientApplicationUri ?? m_ownerClientApplicationUri,
-                        targetSession.ClientApplicationUri,
-                        StringComparison.Ordinal);
-            }
-
-            if (ownerSession != null)
-            {
-                return ClientUserIdResolver.TryResolveContinuityKey(
-                        ownerSession.IdentityToken,
-                        ownerSession.Identity,
-                        out string? ownerClientUserId) &&
-                    ownerClientUserId != null &&
-                    ClientUserIdResolver.TryResolveContinuityKey(
-                        targetSession.IdentityToken,
-                        targetSession.Identity,
-                        out string? currentTargetClientUserId) &&
-                    currentTargetClientUserId != null &&
-                    string.Equals(ownerClientUserId, currentTargetClientUserId, StringComparison.Ordinal);
-            }
-
-            return m_ownerClientUserId != null &&
-                ClientUserIdResolver.TryResolveContinuityKey(
-                    targetSession.IdentityToken,
-                    targetSession.Identity,
-                    out string? restoredTargetClientUserId) &&
-                restoredTargetClientUserId != null &&
-                string.Equals(
-                    m_ownerClientUserId,
-                    restoredTargetClientUserId,
-                    StringComparison.Ordinal);
+            return m_owner.IsTransferCompatible(Session, targetSession);
         }
 
         /// <summary>
@@ -1833,7 +1127,7 @@ namespace Opc.Ua.Server
                         StatusCodes.BadSubscriptionIdInvalid,
                         "Subscription source changed during transfer.");
                 }
-                monitoredItems = [.. m_monitoredItems.Select(v => v.Value.Value)];
+                monitoredItems = m_items.ToList();
             }
 
             foreach (IMonitoredItem item in monitoredItems)
@@ -2016,20 +1310,14 @@ namespace Opc.Ua.Server
                     m_subscription.ExecuteNotificationOperation(() =>
                     {
                         m_subscription.Session = m_destinationSession;
-                        m_subscription.EndValuePublications(StatusCodes.BadInvalidState);
+                        m_subscription.m_valuePublications.End(StatusCodes.BadInvalidState);
                     });
                 }
 
-                if (m_subscription.m_server.TryGetDiagnostics() is ServerDiagnosticsService serverDiagnostics)
-                {
-                    serverDiagnostics.RelinkSubscriptionDiagnostics(
-                        m_subscription.m_diagnosticsId,
-                        m_sourceSession?.Id ?? default,
-                        m_destinationSession.Id);
-                }
-
-                m_subscription.UpdateDiagnostics(
-                    diagnostics => diagnostics.SessionId = m_destinationSession.Id);
+                m_subscription.m_diagnostics.RelinkNode(
+                    m_sourceSession?.Id ?? default,
+                    m_destinationSession.Id);
+                m_subscription.m_diagnostics.SetSession(m_destinationSession.Id);
             }
 
             /// <summary>
@@ -2067,16 +1355,10 @@ namespace Opc.Ua.Server
                         }
                     }
 
-                    if (m_subscription.m_server.TryGetDiagnostics() is ServerDiagnosticsService serverDiagnostics)
-                    {
-                        serverDiagnostics.RelinkSubscriptionDiagnostics(
-                            m_subscription.m_diagnosticsId,
-                            m_destinationSession.Id,
-                            m_sourceSession?.Id ?? default);
-                    }
-
-                    m_subscription.UpdateDiagnostics(
-                        diagnostics => diagnostics.SessionId = m_sourceSession?.Id ?? default);
+                    m_subscription.m_diagnostics.RelinkNode(
+                        m_destinationSession.Id,
+                        m_sourceSession?.Id ?? default);
+                    m_subscription.m_diagnostics.SetSession(m_sourceSession?.Id ?? default);
                 }
                 catch (Exception error)
                 {
@@ -2177,15 +1459,11 @@ namespace Opc.Ua.Server
                 // cannot leave the destination's identity attached to the source session.
                 if (sourceSession != null)
                 {
-                    UpdateOwnerIdentity(sourceSession);
+                    m_owner.Update(sourceSession);
                 }
             }
 
-            lock (m_diagnosticsLock)
-            {
-                Diagnostics.SessionId = sourceSession?.Id ?? default;
-                MarkDiagnosticsDirty();
-            }
+            m_diagnostics.SetSession(sourceSession?.Id ?? default);
             return true;
         }
 
@@ -2200,8 +1478,7 @@ namespace Opc.Ua.Server
             VerifySession(context);
             lock (m_lock)
             {
-                foreach (IMonitoredItem monitoredItem in m_monitoredItems.Select(v => v.Value.Value)
-                    .ToList())
+                foreach (IMonitoredItem monitoredItem in m_items.ToList())
                 {
                     monitoredItem.SetupResendDataTrigger();
                 }
@@ -2220,65 +1497,18 @@ namespace Opc.Ua.Server
 
                 ExecuteNotificationOperation(() =>
                 {
-                    m_savedOwnerIdentity = closingSession.EffectiveIdentity;
-                    UpdateOwnerIdentity(closingSession);
-                    if (!m_diagnosticsId.IsNull &&
-                        m_server.TryGetDiagnostics() is ServerDiagnosticsService serverDiagnostics)
+                    m_owner.Save(closingSession);
+                    if (!m_diagnostics.NodeId.IsNull)
                     {
-                        serverDiagnostics.RelinkSubscriptionDiagnostics(
-                            m_diagnosticsId,
-                            closingSession.Id,
-                            default);
+                        m_diagnostics.RelinkNode(closingSession.Id, default);
                     }
                     Session = null!;
-                    EndValuePublications();
+                    m_valuePublications.End();
                 });
             }
 
-            lock (m_diagnosticsLock)
-            {
-                Diagnostics.SessionId = default;
-                MarkDiagnosticsDirty();
-            }
+            m_diagnostics.SetSession(default);
             return true;
-        }
-
-        /// <summary>
-        /// Resets the keepalive counter.
-        /// </summary>
-        private void ResetKeepaliveCount()
-        {
-            m_keepAliveCounter = 0;
-
-            lock (m_diagnosticsLock)
-            {
-                Diagnostics.CurrentKeepAliveCount = 0;
-                MarkDiagnosticsDirty();
-            }
-        }
-
-        /// <summary>
-        /// Resets the lifetime count.
-        /// </summary>
-        private void ResetLifetimeCount()
-        {
-            m_lifetimeCounter = 0;
-
-            lock (m_diagnosticsLock)
-            {
-                Diagnostics.CurrentLifetimeCount = 0;
-                MarkDiagnosticsDirty();
-            }
-        }
-
-        private void UpdateOwnerIdentity(ISession session)
-        {
-            m_ownerUserTokenType = session.IdentityToken.TokenType;
-            ClientUserIdResolver.TryResolveContinuityKey(
-                session.IdentityToken,
-                session.Identity,
-                out m_ownerClientUserId);
-            m_ownerClientApplicationUri = session.ClientApplicationUri;
         }
 
         /// <summary>
@@ -2293,27 +1523,17 @@ namespace Opc.Ua.Server
                 return;
             }
 
-            NotificationAuthorization? authorization = NotificationAuthorization.Capture(session);
-            bool sameSession = ReferenceEquals(m_notificationSession, session);
-            bool sameAuthorization = ReferenceEquals(m_notificationAuthorization, authorization) ||
-                (m_notificationAuthorization != null &&
-                    authorization != null &&
-                    m_notificationAuthorization.IsEquivalentTo(authorization, sameSession));
-            if (m_notificationSession != null && !sameAuthorization)
+            var epoch = NotificationEpoch.Capture(session);
+            if (m_notificationEpoch.IsReplacedBy(epoch))
             {
                 m_messageQueue.InvalidateAuthorization();
-                foreach (LinkedListNode<IMonitoredItem> item in m_monitoredItems.Values)
+                foreach (IMonitoredItem item in m_items.Items)
                 {
-                    MonitoredItemBinding.Find(item.Value)?.EnsureNotificationAuthorization();
+                    MonitoredItemBinding.Find(item)?.EnsureNotificationAuthorization();
                 }
-                lock (m_diagnosticsLock)
-                {
-                    Diagnostics.UnacknowledgedMessageCount = 0;
-                    MarkDiagnosticsDirty();
-                }
+                m_diagnostics.SetUnacknowledgedMessageCount(0);
             }
-            m_notificationSession = session;
-            m_notificationAuthorization = authorization;
+            m_notificationEpoch = epoch;
         }
 
         /// <summary>
@@ -2370,11 +1590,7 @@ namespace Opc.Ua.Server
         /// </summary>
         void ISubscriptionPublishPipeline.QueueOverflowHandler()
         {
-            lock (m_diagnosticsLock)
-            {
-                Diagnostics.MonitoringQueueOverflowCount++;
-                MarkDiagnosticsDirty();
-            }
+            m_diagnostics.RecordQueueOverflow();
         }
 
         /// <summary>
@@ -2383,11 +1599,7 @@ namespace Opc.Ua.Server
         /// </summary>
         void ISubscriptionPublishPipeline.EventQueueOverflowHandler()
         {
-            lock (m_diagnosticsLock)
-            {
-                Diagnostics.EventQueueOverflowCount++;
-                MarkDiagnosticsDirty();
-            }
+            m_diagnostics.RecordEventQueueOverflow();
         }
 
         /// <summary>
@@ -2409,7 +1621,7 @@ namespace Opc.Ua.Server
         private ServiceResult? AcknowledgeCore(OperationContext context, uint sequenceNumber)
         {
             VerifySession(context);
-            ResetLifetimeCount();
+            m_cycle.ResetLifetime();
 
             if (m_messageQueue.TryAcknowledge(sequenceNumber))
             {
@@ -2468,12 +1680,7 @@ namespace Opc.Ua.Server
 
                 try
                 {
-                    // update diagnostics.
-                    lock (m_diagnosticsLock)
-                    {
-                        Diagnostics.PublishRequestCount++;
-                        MarkDiagnosticsDirty();
-                    }
+                    m_diagnostics.RecordPublishRequest();
 
                     (message, availableSequenceNumbers, moreNotifications, lease) = ExecuteNotificationOperation(() =>
                     {
@@ -2491,11 +1698,7 @@ namespace Opc.Ua.Server
                         return (result, available, more, messageLease);
                     });
 
-                    lock (m_diagnosticsLock)
-                    {
-                        Diagnostics.UnacknowledgedMessageCount = (uint)availableSequenceNumbers.Count;
-                        MarkDiagnosticsDirty();
-                    }
+                    m_diagnostics.SetUnacknowledgedMessageCount((uint)availableSequenceNumbers.Count);
                 }
                 finally
                 {
@@ -2503,10 +1706,7 @@ namespace Opc.Ua.Server
                     if (message != null)
                     {
                         // TraceState(LogLevel.Trace, TraceStateId.Items, Utils.Format("PUBLISH #{0}", message.SequenceNumber));
-                        ResetKeepaliveCount();
-                        m_waitingForPublish = moreNotifications;
-                        m_isLate = false;
-                        ResetLifetimeCount();
+                        m_cycle.OnMessagePublished(moreNotifications);
                     }
                 }
             }
@@ -2523,17 +1723,13 @@ namespace Opc.Ua.Server
             lock (m_lock)
             {
                 m_expired = true;
-                EndValuePublications();
+                m_valuePublications.End();
 
                 message = (NotificationMessage)NotificationMessageActivator.Instance.CreateInstance();
                 message.SequenceNumber = m_messageQueue.AssignSequenceNumber();
                 message.PublishTime = DateTimeUtc.Now;
 
-                lock (m_diagnosticsLock)
-                {
-                    Diagnostics.NextSequenceNumber = m_messageQueue.NextSequenceNumber;
-                    MarkDiagnosticsDirty();
-                }
+                m_diagnostics.SetNextSequenceNumber(m_messageQueue.NextSequenceNumber);
 
                 var notification = (StatusChangeNotification)StatusChangeNotificationActivator.Instance.CreateInstance();
                 notification.Status = StatusCodes.BadTimeout;
@@ -2556,11 +1752,7 @@ namespace Opc.Ua.Server
                 message.SequenceNumber = m_messageQueue.AssignSequenceNumber();
                 message.PublishTime = DateTimeUtc.Now;
 
-                lock (m_diagnosticsLock)
-                {
-                    Diagnostics.NextSequenceNumber = m_messageQueue.NextSequenceNumber;
-                    MarkDiagnosticsDirty();
-                }
+                m_diagnostics.SetNextSequenceNumber(m_messageQueue.NextSequenceNumber);
 
                 var notification = (StatusChangeNotification)StatusChangeNotificationActivator.Instance.CreateInstance();
                 notification.Status = StatusCodes.GoodSubscriptionTransferred;
@@ -2589,16 +1781,16 @@ namespace Opc.Ua.Server
             // TraceState(LogLevel.Trace, TraceStateId.Items, "PUBLISH");
 
             // check if a keep alive should be sent if there is no data.
-            bool keepAliveIfNoData = m_keepAliveCounter >= m_maxKeepAliveCount;
+            bool keepAliveIfNoData = m_cycle.IsKeepAliveDue;
 
             // The publish timer only moves ready monitored items to the publish list while a
             // Session owns the subscription. Values queued while it was abandoned (durable
             // subscriptions, TransferSubscriptions) are still in the check list when the first
             // Publish after the transfer arrives with the keep-alive already due. A keep-alive
             // is only sent when no notifications are available (OPC 10000-4 §5.14.1.1).
-            if (keepAliveIfNoData && m_publishingEnabled && m_itemsToPublish.Count == 0)
+            if (keepAliveIfNoData && m_cycle.PublishingEnabled && m_items.ToPublishCount == 0)
             {
-                PromoteReadyMonitoredItems();
+                m_items.PromoteReady();
             }
 
             List<uint> availableSequenceNumberList = [];
@@ -2608,179 +1800,37 @@ namespace Opc.Ua.Server
             // OPC 10000-4 §5.14.1.2: while PublishingEnabled is FALSE a Publish request only
             // yields a keep-alive. Messages already built for a previous Publish stay queued
             // until publishing is enabled again.
-            NotificationMessage? queuedMessage = m_publishingEnabled
+            NotificationMessage? queuedMessage = m_cycle.PublishingEnabled
                 ? m_messageQueue.TryDequeueQueued(
                     availableSequenceNumberList,
-                    m_itemsToPublish.Count > 0,
+                    m_items.ToPublishCount > 0,
                     out moreNotifications,
                     out lease)
                 : null;
             if (queuedMessage != null)
             {
-                m_waitingForPublish = moreNotifications;
+                m_cycle.WaitingForPublish = moreNotifications;
 
                 // TraceState(LogLevel.Trace, TraceStateId.Items, "PUBLISH QUEUED MESSAGE");
                 availableSequenceNumbers = availableSequenceNumberList;
                 return queuedMessage;
             }
 
-            // the collections are reused by every Publish of the subscription (under m_lock);
-            // the constructed messages copy what they keep.
-            List<NotificationMessage> messages = m_publishMessages;
-            List<RentedNotificationArrays> rentedItemArrays = m_publishRentedItemArrays;
-            messages.Clear();
-            rentedItemArrays.Clear();
+            List<NotificationMessage> messages = m_batch.Messages;
+            m_batch.ClearMessages();
 
-            if (m_publishingEnabled)
+            if (m_cycle.PublishingEnabled)
             {
                 DateTime start1 = DateTime.UtcNow;
 
-                // collect notifications to publish.
-                Queue<QueuedEvent> events = m_publishEvents;
-                Queue<MonitoredItemNotification> datachanges = m_publishDataChanges;
-                Queue<DiagnosticInfo> datachangeDiagnostics = m_publishDataChangeDiagnostics;
-                events.Clear();
-                AdvanceDataChangeOrdinal(null, datachanges.Count);
-                datachanges.Clear();
-                datachangeDiagnostics.Clear();
-
-                // check for monitored items that are ready to publish.
-                LinkedListNode<IMonitoredItem>? current = m_itemsToPublish.First;
-
-                uint messageBudget = Math.Max(1u, m_messageQueue.MaxMessageCount);
-                uint maxNotificationsPerMonitoredItem =
-                    m_maxNotificationsPerPublish == 0
-                        ? uint.MaxValue
-                        : (uint)Math.Min(uint.MaxValue, (ulong)m_maxNotificationsPerPublish * 3);
-
-                while (current != null && messages.Count < messageBudget)
-                {
-                    IMonitoredItem monitoredItem = current.Value;
-
-                    // A triggering item that is still draining a backlog stays in the publish
-                    // list and is never re-evaluated by the publish timer. Trigger its links
-                    // before its queue is drained, which clears its trigger flag, so every
-                    // notification it reports triggers the linked items (OPC 10000-4
-                    // §5.13.1.6). Linked items that became ready are appended to this pass.
-                    TriggerLinkedItems(monitoredItem, promoteTriggeredItems: true);
-
-                    LinkedListNode<IMonitoredItem>? next = current.Next;
-
-                    // An item that left REPORTING after it was queued for publishing must
-                    // not report: a DISABLED item never, a SAMPLING item only when
-                    // triggered, and a pending resend does not count for either.
-                    MonitoringMode monitoringMode = monitoredItem.MonitoringMode;
-                    if (monitoringMode == MonitoringMode.Disabled ||
-                        (monitoringMode == MonitoringMode.Sampling && !monitoredItem.IsReadyToPublish))
-                    {
-                        m_itemsToPublish.Remove(current);
-                        m_itemsToCheck.AddLast(current);
-                        MarkPendingCandidate(monitoredItem);
-                        current = next;
-                        continue;
-                    }
-
-                    bool hasMoreValuesToPublish;
-                    uint notificationLimit = maxNotificationsPerMonitoredItem;
-                    if (m_maxNotificationsPerPublish > 0)
-                    {
-                        // Reserve room for every value before taking it out of its monitored-item queue.
-                        ulong remaining = (((ulong)messageBudget - (uint)messages.Count) * m_maxNotificationsPerPublish) -
-                            (ulong)events.Count -
-                            (ulong)datachanges.Count;
-                        notificationLimit = (uint)Math.Min(notificationLimit, remaining);
-                    }
-
-                    // the item fills the queues for its kind.
-                    hasMoreValuesToPublish = monitoredItem.Publish(
-                        context,
-                        datachanges,
-                        datachangeDiagnostics,
-                        events,
-                        notificationLimit,
-                        m_logger);
-
-                    // if item has more values to publish leave it at the front of the list
-                    // to execute publish in next cycle, no checking needed
-                    // if no more values to publish are left add it to m_itemsToCheck
-                    // to check status on next publish cylce
-                    if (!hasMoreValuesToPublish)
-                    {
-                        m_itemsToPublish.Remove(current);
-                        m_itemsToCheck.AddLast(current);
-
-                        // a value queued while the item was in the publish list was not
-                        // looked at by the publish timer.
-                        MarkPendingCandidate(monitoredItem);
-                    }
-
-                    while (m_maxNotificationsPerPublish > 0 &&
-                        events.Count + datachanges.Count >= m_maxNotificationsPerPublish &&
-                        messages.Count < messageBudget)
-                    {
-                        // construct message.
-                        int eventCount = events.Count;
-                        int dataChangeCount = datachanges.Count;
-
-                        NotificationMessage message = ConstructMessage(
-                            events,
-                            datachanges,
-                            datachangeDiagnostics,
-                            out int notificationCount,
-                            out RentedNotificationArrays rentedItems);
-
-                        // add to list of messages to send.
-                        messages.Add(message);
-                        rentedItemArrays.Add(rentedItems);
-
-                        lock (m_diagnosticsLock)
-                        {
-                            Diagnostics.DataChangeNotificationsCount += (uint)(dataChangeCount -
-                                datachanges.Count);
-                            Diagnostics.EventNotificationsCount += (uint)(eventCount -
-                                events.Count);
-                            Diagnostics.NotificationsCount += (uint)notificationCount;
-                            MarkDiagnosticsDirty();
-                        }
-                    }
-
-                    current = next;
-                }
-
-                // publish the remaining notifications.
-                while (events.Count + datachanges.Count > 0)
-                {
-                    // construct message.
-                    int eventCount = events.Count;
-                    int dataChangeCount = datachanges.Count;
-
-                    NotificationMessage message = ConstructMessage(
-                        events,
-                        datachanges,
-                        datachangeDiagnostics,
-                        out int notificationCount,
-                        out RentedNotificationArrays rentedItems);
-
-                    // add to list of messages to send.
-                    messages.Add(message);
-                    rentedItemArrays.Add(rentedItems);
-
-                    lock (m_diagnosticsLock)
-                    {
-                        Diagnostics.DataChangeNotificationsCount += (uint)(dataChangeCount -
-                            datachanges.Count);
-                        Diagnostics.EventNotificationsCount += (uint)(eventCount - events.Count);
-                        Diagnostics.NotificationsCount += (uint)notificationCount;
-                        MarkDiagnosticsDirty();
-                    }
-                }
+                m_batch.Collect(context, m_items, m_maxNotificationsPerPublish);
 
                 // check for missing notifications.
                 if (!keepAliveIfNoData && messages.Count == 0)
                 {
                     m_logger.OopsMonitoredItemsQueuedButNoNotificationsAvailable(SessionId, Id);
 
-                    m_waitingForPublish = false;
+                    m_cycle.WaitingForPublish = false;
 
                     availableSequenceNumbers = availableSequenceNumberList;
                     return null;
@@ -2826,11 +1876,10 @@ namespace Opc.Ua.Server
                 out moreNotifications,
                 out uint discardedMessageCount,
                 out NotificationMessageLease newLease,
-                rentedItemArrays);
+                m_batch.RentedArrays);
             lease = newLease;
-            messages.Clear();
-            rentedItemArrays.Clear();
-            moreNotifications |= m_itemsToPublish.Count > 0;
+            m_batch.ClearMessages();
+            moreNotifications |= m_items.ToPublishCount > 0;
 
             if (discardedMessageCount > 0)
             {
@@ -2838,14 +1887,10 @@ namespace Opc.Ua.Server
                 // were discarded before the client acknowledged them (Part 5
                 // SubscriptionDiagnosticsDataType). The UnacknowledgedMessageCount is recomputed
                 // from the queue by Publish.
-                lock (m_diagnosticsLock)
-                {
-                    Diagnostics.DiscardedMessageCount += discardedMessageCount;
-                    MarkDiagnosticsDirty();
-                }
+                m_diagnostics.RecordDiscardedMessages(discardedMessageCount);
             }
 
-            m_waitingForPublish = moreNotifications;
+            m_cycle.WaitingForPublish = moreNotifications;
 
             // TraceState(LogLevel.Trace, TraceStateId.Items, "PUBLISH NEW MESSAGE");
             availableSequenceNumbers = availableSequenceNumberList;
@@ -2867,105 +1912,6 @@ namespace Opc.Ua.Server
             {
                 return ExecuteNotificationOperation(m_messageQueue.AvailableSequenceNumbersForRetransmission);
             }
-        }
-
-        /// <summary>
-        /// Construct a message from the queues.
-        /// </summary>
-        private NotificationMessage ConstructMessage(
-            Queue<QueuedEvent> events,
-            Queue<MonitoredItemNotification> datachanges,
-            Queue<DiagnosticInfo> datachangeDiagnostics,
-            out int notificationCount,
-            out RentedNotificationArrays rented)
-        {
-            notificationCount = 0;
-            EventNotificationBuffer? rentedEvents = null;
-            DataChangeNotificationBuffer? rentedItems = null;
-
-            var message = (NotificationMessage)NotificationMessageActivator.Instance.CreateInstance();
-            message.SequenceNumber = m_messageQueue.AssignSequenceNumber();
-            message.PublishTime = DateTimeUtc.Now;
-
-            lock (m_diagnosticsLock)
-            {
-                Diagnostics.NextSequenceNumber = m_messageQueue.NextSequenceNumber;
-                MarkDiagnosticsDirty();
-            }
-
-            uint notificationLimit = m_maxNotificationsPerPublish == 0
-                ? uint.MaxValue
-                : m_maxNotificationsPerPublish;
-
-            // the counts are known up front, so every list is allocated once at its final size.
-            int eventCount = (int)Math.Min((uint)events.Count, notificationLimit);
-            int dataChangeCount = (int)Math.Min((uint)datachanges.Count, notificationLimit - (uint)eventCount);
-            var notificationData = new ExtensionObject[(eventCount > 0 ? 1 : 0) + (dataChangeCount > 0 ? 1 : 0)];
-            int dataIndex = 0;
-
-            // add events.
-            if (eventCount > 0)
-            {
-                // the buffer is pooled and returned with the payload of the message like the
-                // data change array. The admission stamps stay referenced by the message until
-                // its last owner releases it, so the occurrences it reports keep their EventIds.
-                // A dedicated pool, because every retained message holds one until it is
-                // acknowledged, which is more than ArrayPool.Shared keeps.
-                rentedEvents = EventNotificationBuffer.Rent(eventCount);
-                EventFieldList[] eventList = rentedEvents.Events;
-                object?[] stamps = rentedEvents.Stamps;
-                EventManager? eventManager = m_server.EventManager;
-                for (int ii = 0; ii < eventCount; ii++)
-                {
-                    QueuedEvent queued = events.Dequeue();
-                    eventManager?.AdmitEventFields(queued);
-                    eventList[ii] = queued.Fields;
-                    stamps[ii] = queued.AdmissionStamp;
-                }
-                notificationCount += eventCount;
-                notificationData[dataIndex++] = new ExtensionObject(new EventNotificationList
-                {
-                    Events = new ArrayOf<EventFieldList>(eventList.AsMemory(0, eventCount))
-                });
-            }
-
-            // add datachanges (space permitting).
-            if (dataChangeCount > 0)
-            {
-                // the array is pooled and returned with the payload of the message
-                // (NotificationMessageLease); the message sees an exact-length slice. A
-                // dedicated pool, because every retained message holds one until it is
-                // acknowledged, which is more than ArrayPool.Shared keeps.
-                rentedItems = DataChangeNotificationBuffer.Rent(dataChangeCount);
-                MonitoredItemNotification[] dataChangeList = rentedItems.Items;
-
-                // the diagnostics list is only sent when one of the notifications has one,
-                // which is rare, so it is only allocated then.
-                DiagnosticInfo[]? diagnosticInfos = null;
-                for (int ii = 0; ii < dataChangeCount; ii++)
-                {
-                    dataChangeList[ii] = datachanges.Dequeue();
-
-                    DiagnosticInfo diagnosticInfo = datachangeDiagnostics.Dequeue();
-                    if (diagnosticInfo != null)
-                    {
-                        diagnosticInfos ??= new DiagnosticInfo[dataChangeCount];
-                        diagnosticInfos[ii] = diagnosticInfo;
-                    }
-                }
-                notificationCount += dataChangeCount;
-                AdvanceDataChangeOrdinal(message, dataChangeCount);
-
-                var notification = (DataChangeNotification)DataChangeNotificationActivator.Instance.CreateInstance();
-                notification.MonitoredItems = new ArrayOf<MonitoredItemNotification>(
-                    dataChangeList.AsMemory(0, dataChangeCount));
-                notification.DiagnosticInfos = diagnosticInfos.ToArrayOf();
-                notificationData[dataIndex] = new ExtensionObject(notification);
-            }
-
-            message.NotificationData = notificationData;
-            rented = new RentedNotificationArrays(rentedItems, rentedEvents);
-            return message;
         }
 
         /// <summary>
@@ -2995,14 +1941,9 @@ namespace Opc.Ua.Server
         private NotificationMessage RepublishCore(OperationContext context, uint retransmitSequenceNumber)
         {
             VerifySession(context);
-            ResetLifetimeCount();
+            m_cycle.ResetLifetime();
 
-            lock (m_diagnosticsLock)
-            {
-                Diagnostics.RepublishRequestCount++;
-                Diagnostics.RepublishMessageRequestCount++;
-                MarkDiagnosticsDirty();
-            }
+            m_diagnostics.RecordRepublishRequest();
 
             if (!NotificationAuthorization.IsCurrent(Session, context.NotificationAuthorization))
             {
@@ -3017,11 +1958,7 @@ namespace Opc.Ua.Server
                     EnsureNotificationAuthorization();
                     throw new ServiceResultException(StatusCodes.BadMessageNotAvailable);
                 }
-                lock (m_diagnosticsLock)
-                {
-                    Diagnostics.RepublishMessageCount++;
-                    MarkDiagnosticsDirty();
-                }
+                m_diagnostics.RecordRepublishedMessage();
 
                 return sentMessage;
             }
@@ -3048,40 +1985,20 @@ namespace Opc.Ua.Server
                 VerifySession(context);
 
                 // clear lifetime counter.
-                ResetLifetimeCount();
+                m_cycle.ResetLifetime();
 
-                m_maxLifetimeCount = maxLifetimeCount;
-
-                // update publishing interval.
-                if (publishingInterval != m_publishingInterval)
-                {
-                    m_publishingInterval = publishingInterval;
-                    m_publishTimerExpiry = m_timeProvider.GetTimestampMilliseconds() + (long)publishingInterval;
-                    ResetKeepaliveCount();
-                }
-
-                // update keep alive count.
-                if (maxKeepAliveCount != m_maxKeepAliveCount)
-                {
-                    m_maxKeepAliveCount = maxKeepAliveCount;
-                }
-
+                m_cycle.Modify(publishingInterval, maxLifetimeCount, maxKeepAliveCount);
                 m_maxNotificationsPerPublish = maxNotificationsPerPublish;
 
                 // update priority.
                 Priority = priority;
 
-                // update diagnostics
-                lock (m_diagnosticsLock)
-                {
-                    Diagnostics.ModifyCount++;
-                    Diagnostics.PublishingInterval = m_publishingInterval;
-                    Diagnostics.MaxKeepAliveCount = m_maxKeepAliveCount;
-                    Diagnostics.MaxLifetimeCount = m_maxLifetimeCount;
-                    Diagnostics.Priority = Priority;
-                    Diagnostics.MaxNotificationsPerPublish = m_maxNotificationsPerPublish;
-                    MarkDiagnosticsDirty();
-                }
+                m_diagnostics.RecordModified(
+                    publishingInterval,
+                    maxKeepAliveCount,
+                    maxLifetimeCount,
+                    m_maxNotificationsPerPublish,
+                    priority);
 
                 TraceState(LogLevel.Information, TraceStateId.Config, "MODIFIED");
             }
@@ -3100,29 +2017,9 @@ namespace Opc.Ua.Server
                 VerifySession(context);
 
                 // clear lifetime counter.
-                ResetLifetimeCount();
+                m_cycle.ResetLifetime();
 
-                // update publishing interval.
-                if (publishingEnabled != m_publishingEnabled)
-                {
-                    m_publishingEnabled = publishingEnabled;
-
-                    // update diagnostics
-                    lock (m_diagnosticsLock)
-                    {
-                        Diagnostics.PublishingEnabled = m_publishingEnabled;
-
-                        if (m_publishingEnabled)
-                        {
-                            Diagnostics.EnableCount++;
-                        }
-                        else
-                        {
-                            Diagnostics.DisableCount++;
-                        }
-                        MarkDiagnosticsDirty();
-                    }
-                }
+                m_cycle.SetPublishingEnabled(publishingEnabled);
 
                 TraceState(
                     LogLevel.Information,
@@ -3172,48 +2069,22 @@ namespace Opc.Ua.Server
                 VerifySession(context);
 
                 // clear lifetime counter.
-                ResetLifetimeCount();
+                m_cycle.ResetLifetime();
 
                 // look up triggering item.
 
-                if (!m_monitoredItems.TryGetValue(
-                    triggeringItemId,
-                    out LinkedListNode<IMonitoredItem>? triggeringNode))
+                if (!m_items.TryGet(triggeringItemId, out IMonitoredItem? triggeringItem))
                 {
                     throw new ServiceResultException(StatusCodes.BadMonitoredItemIdInvalid);
                 }
 
-                // lookup existing list.
-
-                if (!m_itemsToTrigger.TryGetValue(
-                    triggeringItemId,
-                    out List<ITriggeredMonitoredItem>? triggeredItems))
-                {
-                    m_itemsToTrigger[triggeringItemId] = triggeredItems = [];
-                }
-
-                // the ids linked from the triggering item: the lookups below cost one hash
-                // probe each instead of a scan of the link list.
-                var linkedIds = new HashSet<uint>();
-                foreach (ITriggeredMonitoredItem linkedItem in triggeredItems)
-                {
-                    linkedIds.Add(linkedItem.Id);
-                }
-
                 // remove old links.
-                HashSet<uint>? removedIds = null;
+                TriggeringLinkTable.LinkEdit links = m_items.Links.Edit(triggeringItemId);
                 for (int ii = 0; ii < linksToRemove.Count; ii++)
                 {
                     removeResultList.Add(StatusCodes.Good);
 
-                    bool found = linkedIds.Remove(linksToRemove[ii]);
-                    if (found)
-                    {
-                        (removedIds ??= []).Add(linksToRemove[ii]);
-                        RemoveTriggeredTarget(linksToRemove[ii]);
-                    }
-
-                    if (!found)
+                    if (!links.Remove(linksToRemove[ii]))
                     {
                         removeResultList[ii] = StatusCodes.BadMonitoredItemIdInvalid;
 
@@ -3239,23 +2110,12 @@ namespace Opc.Ua.Server
                     }
                 }
 
-                if (removedIds != null)
-                {
-                    triggeredItems.RemoveAll(item => removedIds.Contains(item.Id));
-                }
-
-                // The trigger flag is only consumed while the item has links, so it can still
-                // carry a notification queued before the first link existed.
-                bool hadLinks = triggeredItems.Count > 0;
-
                 // add new links.
                 for (int ii = 0; ii < linksToAdd.Count; ii++)
                 {
                     addResultList.Add(StatusCodes.Good);
 
-                    if (!m_monitoredItems.TryGetValue(
-                        linksToAdd[ii],
-                        out LinkedListNode<IMonitoredItem>? node))
+                    if (!m_items.TryGet(linksToAdd[ii], out IMonitoredItem? triggeredItem))
                     {
                         addResultList[ii] = StatusCodes.BadMonitoredItemIdInvalid;
 
@@ -3274,33 +2134,23 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
-                    ITriggeredMonitoredItem triggeredItem = node.Value;
-
-                    // add value if not already in list.
-                    if (!linkedIds.Contains(triggeredItem.Id))
+                    if (!links.TryAdd(triggeredItem))
                     {
-                        if (m_triggeringLinkCount >= kMaxTriggeringLinks)
+                        addResultList[ii] = StatusCodes.BadTooManyOperations;
+
+                        // update diagnostics.
+                        if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
                         {
-                            addResultList[ii] = StatusCodes.BadTooManyOperations;
-
-                            // update diagnostics.
-                            if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0)
-                            {
-                                DiagnosticInfo? diagnosticInfo = ServerUtils.CreateDiagnosticInfo(
-                                    m_server,
-                                    context,
-                                    addResultList[ii],
-                                    m_logger);
-                                diagnosticsExist = true;
-                                addDiagnosticInfoList!.Add(diagnosticInfo!);
-                            }
-
-                            continue;
+                            DiagnosticInfo? diagnosticInfo = ServerUtils.CreateDiagnosticInfo(
+                                m_server,
+                                context,
+                                addResultList[ii],
+                                m_logger);
+                            diagnosticsExist = true;
+                            addDiagnosticInfoList!.Add(diagnosticInfo!);
                         }
 
-                        linkedIds.Add(triggeredItem.Id);
-                        triggeredItems.Add(triggeredItem);
-                        AddTriggeredTarget(triggeredItem.Id);
+                        continue;
                     }
 
                     // update diagnostics.
@@ -3310,21 +2160,18 @@ namespace Opc.Ua.Server
                     }
                 }
 
-                // remove an empty list.
-                if (triggeredItems.Count == 0)
-                {
-                    m_itemsToTrigger.Remove(triggeringItemId);
-                }
-                else if (!hadLinks)
+                // The trigger flag is only consumed while the item has links, so it can still
+                // carry a notification queued before the first link existed.
+                if (links.Complete())
                 {
                     // OPC 10000-4 §5.13.1.6: the first trigger occurs when the first
                     // notification is queued for the triggering item after the link was
                     // created, so discard a flag left over from before the first link.
-                    triggeringNode.Value.IsReadyToTrigger = false;
+                    triggeringItem.IsReadyToTrigger = false;
                 }
 
                 // the links changed: look at the triggering item at the next publish timer.
-                MarkReadyCandidate(triggeringNode.Value);
+                m_items.MarkReadyCandidate(triggeringItem);
 
                 // clear diagnostics if not required.
                 if (!diagnosticsExist)
@@ -3394,7 +2241,7 @@ namespace Opc.Ua.Server
                 VerifySession(context);
 
                 // clear lifetime counter.
-                ResetLifetimeCount();
+                m_cycle.ResetLifetime();
             }
 
             // create the monitored items.
@@ -3415,7 +2262,7 @@ namespace Opc.Ua.Server
                 await m_server.NodeManager.CreateMonitoredItemsAsync(
                     context,
                     Id,
-                    m_publishingInterval,
+                    m_cycle.PublishingInterval,
                     timestampsToReturn,
                     itemsToCreate,
                     errors,
@@ -3458,9 +2305,7 @@ namespace Opc.Ua.Server
                             {
                                 monitoredItem.SubscriptionCallback = this;
 
-                                LinkedListNode<IMonitoredItem> node = m_itemsToCheck.AddLast(monitoredItem);
-                                m_monitoredItems.Add(monitoredItem.Id, node);
-                                OnMonitoredItemAdded(monitoredItem);
+                                m_items.Add(monitoredItem);
                                 countChange?.Increment();
 
                                 errors[ii] = monitoredItem.GetCreateResult(out result);
@@ -3471,9 +2316,7 @@ namespace Opc.Ua.Server
                                     result.FilterResult = new ExtensionObject(filterResults[ii]);
                                 }
 
-                                AddItemToSamplingInterval(
-                                    result.RevisedSamplingInterval,
-                                    itemsToCreate[ii].MonitoringMode);
+                                m_diagnostics.RecordItemAdded(itemsToCreate[ii].MonitoringMode);
                             }
                         }
 
@@ -3559,81 +2402,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Adds an item to the sampling interval.
-        /// </summary>
-        private void AddItemToSamplingInterval(
-            double samplingInterval,
-            MonitoringMode monitoringMode)
-        {
-            // update diagnostics
-            lock (m_diagnosticsLock)
-            {
-                if (monitoringMode == MonitoringMode.Disabled)
-                {
-                    Diagnostics.DisabledMonitoredItemCount++;
-                }
-                Diagnostics.MonitoredItemCount++;
-                MarkDiagnosticsDirty();
-            }
-        }
-
-        /// <summary>
-        /// Adds an item to the sampling interval.
-        /// </summary>
-        private static void ModifyItemSamplingInterval(
-            double oldInterval,
-            double newInterval,
-            MonitoringMode monitoringMode)
-        {
-            // TBD
-        }
-
-        /// <summary>
-        /// Removes an item from the sampling interval.
-        /// </summary>
-        private void RemoveItemToSamplingInterval(
-            double samplingInterval,
-            MonitoringMode monitoringMode)
-        {
-            // update diagnostics
-            lock (m_diagnosticsLock)
-            {
-                if (monitoringMode == MonitoringMode.Disabled)
-                {
-                    Diagnostics.DisabledMonitoredItemCount--;
-                }
-                Diagnostics.MonitoredItemCount--;
-                MarkDiagnosticsDirty();
-            }
-        }
-
-        /// <summary>
-        /// Changes the monitoring mode for an item.
-        /// </summary>
-        private void ModifyItemMonitoringMode(
-            double samplingInterval,
-            MonitoringMode oldMode,
-            MonitoringMode newMode)
-        {
-            if (newMode != oldMode)
-            {
-                // update diagnostics
-                lock (m_diagnosticsLock)
-                {
-                    if (newMode == MonitoringMode.Disabled)
-                    {
-                        Diagnostics.DisabledMonitoredItemCount++;
-                    }
-                    else if (oldMode == MonitoringMode.Disabled)
-                    {
-                        Diagnostics.DisabledMonitoredItemCount--;
-                    }
-                    MarkDiagnosticsDirty();
-                }
-            }
-        }
-
-        /// <summary>
         /// Modifies monitored items in a subscription.
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="context"/> is <c>null</c>.</exception>
@@ -3665,7 +2433,6 @@ namespace Opc.Ua.Server
             var monitoredItems = new List<IMonitoredItem>(count);
             var errors = new List<ServiceResult>(count);
             var filterResults = new List<MonitoringFilterResult>(count);
-            double[] originalSamplingIntervals = new double[count];
 
             bool validItems = false;
 
@@ -3675,15 +2442,13 @@ namespace Opc.Ua.Server
                 VerifySession(context);
 
                 // clear lifetime counter.
-                ResetLifetimeCount();
+                m_cycle.ResetLifetime();
 
                 for (int ii = 0; ii < count; ii++)
                 {
                     filterResults.Add(null!);
 
-                    if (!m_monitoredItems.TryGetValue(
-                            itemsToModify[ii].MonitoredItemId,
-                            out LinkedListNode<IMonitoredItem>? node))
+                    if (!m_items.TryGet(itemsToModify[ii].MonitoredItemId, out IMonitoredItem? monitoredItem))
                     {
                         monitoredItems.Add(null!);
                         errors.Add(StatusCodes.BadMonitoredItemIdInvalid);
@@ -3703,9 +2468,7 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
-                    IMonitoredItem monitoredItem = node.Value;
                     monitoredItems.Add(monitoredItem);
-                    originalSamplingIntervals[ii] = monitoredItem.SamplingInterval;
 
                     errors.Add(null!);
                     validItems = true;
@@ -3757,16 +2520,10 @@ namespace Opc.Ua.Server
                         result.StatusCode = error.StatusCode;
                     }
 
-                    // update diagnostics.
                     if (ServiceResult.IsGood(error))
                     {
-                        ModifyItemSamplingInterval(
-                            originalSamplingIntervals[ii],
-                            result.RevisedSamplingInterval,
-                            monitoredItems[ii].MonitoringMode);
-
                         // a new filter or sampling interval can change when the item is ready.
-                        MarkReadyCandidate(monitoredItems[ii]);
+                        m_items.MarkReadyCandidate(monitoredItems[ii]);
                     }
 
                     if (filterResults[ii] != null)
@@ -3852,7 +2609,6 @@ namespace Opc.Ua.Server
             // build list of items to modify.
             var monitoredItems = new List<IMonitoredItem>(count);
             var errors = new List<ServiceResult>(count);
-            double[] originalSamplingIntervals = new double[count];
             var originalMonitoringModes = new MonitoringMode[count];
 
             bool validItems = false;
@@ -3864,13 +2620,14 @@ namespace Opc.Ua.Server
                 VerifySession(context);
 
                 // clear lifetime counter.
-                ResetLifetimeCount();
+                m_cycle.ResetLifetime();
 
                 for (int ii = 0; ii < count; ii++)
                 {
-                    if (!m_monitoredItems.TryGetValue(
+                    if (!m_items.Remove(
                         monitoredItemIds[ii],
-                        out LinkedListNode<IMonitoredItem>? node))
+                        ref deletedTriggeredTargets,
+                        out IMonitoredItem? monitoredItem))
                     {
                         monitoredItems.Add(null!);
                         errors.Add(StatusCodes.BadMonitoredItemIdInvalid);
@@ -3890,22 +2647,10 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
-                    IMonitoredItem monitoredItem = node.Value;
                     monitoredItems.Add(monitoredItem);
 
-                    // remove the item from the internal lists.
-                    m_monitoredItems.Remove(monitoredItemIds[ii]);
-                    ReleaseMonitoredItemOwnership(monitoredItem);
-                    if (monitoredItem.IsReadySignaling)
-                    {
-                        m_signalingItemCount--;
-                    }
                     countChange?.Decrement();
-                    RemoveTriggeringLinksOfDeletedItem(monitoredItemIds[ii], ref deletedTriggeredTargets);
 
-                    node.List?.Remove(node);
-
-                    originalSamplingIntervals[ii] = monitoredItem.SamplingInterval;
                     originalMonitoringModes[ii] = monitoredItem.MonitoringMode;
 
                     errors.Add(null!);
@@ -3918,10 +2663,9 @@ namespace Opc.Ua.Server
                     }
                 }
 
-                RemoveDeletedTriggeredTargets(deletedTriggeredTargets);
                 if (validItems)
                 {
-                    PurgeDeletedReadyCandidates();
+                    m_items.CompleteRemoval(deletedTriggeredTargets);
                 }
             }
 
@@ -3964,9 +2708,7 @@ namespace Opc.Ua.Server
                     // item is gone and must no longer be counted.
                     if (monitoredItems[ii] != null)
                     {
-                        RemoveItemToSamplingInterval(
-                            originalSamplingIntervals[ii],
-                            originalMonitoringModes[ii]);
+                        m_diagnostics.RecordItemRemoved(originalMonitoringModes[ii]);
                     }
 
                     if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0 &&
@@ -4043,13 +2785,11 @@ namespace Opc.Ua.Server
                 }
 
                 // clear lifetime counter.
-                ResetLifetimeCount();
+                m_cycle.ResetLifetime();
 
                 for (int ii = 0; ii < count; ii++)
                 {
-                    if (!m_monitoredItems.TryGetValue(
-                        monitoredItemIds[ii],
-                        out LinkedListNode<IMonitoredItem>? node))
+                    if (!m_items.TryGet(monitoredItemIds[ii], out IMonitoredItem? monitoredItem))
                     {
                         monitoredItems.Add(null!);
                         errors.Add(StatusCodes.BadMonitoredItemIdInvalid);
@@ -4069,7 +2809,6 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
-                    IMonitoredItem monitoredItem = node.Value;
                     monitoredItems.Add(monitoredItem);
                     originalMonitoringModes[ii] = monitoredItem.MonitoringMode;
 
@@ -4111,13 +2850,12 @@ namespace Opc.Ua.Server
                     // update diagnostics.
                     if (ServiceResult.IsGood(error))
                     {
-                        ModifyItemMonitoringMode(
-                            monitoredItems[ii].SamplingInterval,
+                        m_diagnostics.RecordMonitoringModeChanged(
                             originalMonitoringModes[ii],
                             monitoringMode);
 
                         // values a SAMPLING item kept are reported once it is REPORTING.
-                        MarkReadyCandidate(monitoredItems[ii]);
+                        m_items.MarkReadyCandidate(monitoredItems[ii]);
                     }
 
                     if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0 &&
@@ -4185,7 +2923,7 @@ namespace Opc.Ua.Server
 
             lock (m_lock)
             {
-                if (!m_monitoredItems.ContainsKey(monitoredItemId))
+                if (!m_items.Contains(monitoredItemId))
                 {
                     throw new ServiceResultException(
                         StatusCodes.BadMonitoredItemIdInvalid,
@@ -4206,9 +2944,9 @@ namespace Opc.Ua.Server
             lock (m_lock)
             {
                 // build list of items to refresh.
-                foreach (LinkedListNode<IMonitoredItem> monitoredItem in m_monitoredItems.Values)
+                foreach (IMonitoredItem monitoredItem in m_items.Items)
                 {
-                    if (monitoredItem.Value.EventItem is { } eventMonitoredItem &&
+                    if (monitoredItem.EventItem is { } eventMonitoredItem &&
                         eventMonitoredItem.EventFilter != null)
                     {
                         // add to list that gets reported to the NodeManagers.
@@ -4240,11 +2978,9 @@ namespace Opc.Ua.Server
             lock (m_lock)
             {
                 // build list of items to refresh.
-                if (m_monitoredItems.TryGetValue(
-                    monitoredItemId,
-                    out LinkedListNode<IMonitoredItem>? monitoredItem))
+                if (m_items.TryGet(monitoredItemId, out IMonitoredItem? monitoredItem))
                 {
-                    if (monitoredItem.Value.EventItem is { } eventMonitoredItem &&
+                    if (monitoredItem.EventItem is { } eventMonitoredItem &&
                         eventMonitoredItem.EventFilter != null)
                     {
                         // add to list that gets reported to the NodeManagers.
@@ -4308,7 +3044,7 @@ namespace Opc.Ua.Server
 
                 e.Initialize(systemContext, null, EventSeverity.Low, new LocalizedText(message));
 
-                e.SetChildValue(systemContext, BrowseNames.SourceNode, m_diagnosticsId, false);
+                e.SetChildValue(systemContext, BrowseNames.SourceNode, m_diagnostics.NodeId, false);
                 e.SetChildValue(
                     systemContext,
                     BrowseNames.SourceName,
@@ -4364,7 +3100,7 @@ namespace Opc.Ua.Server
 
                     e.Initialize(systemContext, null, EventSeverity.Low, new LocalizedText(message));
 
-                    e.SetChildValue(systemContext, BrowseNames.SourceNode, m_diagnosticsId, false);
+                    e.SetChildValue(systemContext, BrowseNames.SourceNode, m_diagnostics.NodeId, false);
                     e.SetChildValue(
                         systemContext,
                         BrowseNames.SourceName,
@@ -4458,22 +3194,9 @@ namespace Opc.Ua.Server
                 IsDurable = true;
 
                 // clear lifetime counter.
-                ResetLifetimeCount();
+                m_cycle.ResetLifetime();
 
-                // the lifetime must be at least three keep-alive intervals (Part 4
-                // 5.14.2.2), or the subscription expires before its keep-alive is due.
-                ulong minimumLifetimeCount = 3UL * m_maxKeepAliveCount;
-                m_maxLifetimeCount = (uint)Math.Min(
-                    uint.MaxValue,
-                    Math.Max(maxLifetimeCount, minimumLifetimeCount));
-
-                // update diagnostics
-                lock (m_diagnosticsLock)
-                {
-                    Diagnostics.ModifyCount++;
-                    Diagnostics.MaxLifetimeCount = m_maxLifetimeCount;
-                    MarkDiagnosticsDirty();
-                }
+                m_cycle.SetDurableLifetime(maxLifetimeCount);
 
                 TraceState(LogLevel.Information, TraceStateId.Config, "SET DURABLE");
 
@@ -4490,15 +3213,15 @@ namespace Opc.Ua.Server
 
             lock (m_lock)
             {
-                uint[] serverHandleList = new uint[m_monitoredItems.Count];
-                uint[] clientHandleList = new uint[m_monitoredItems.Count];
+                uint[] serverHandleList = new uint[m_items.Count];
+                uint[] clientHandleList = new uint[m_items.Count];
 
                 int ii = 0;
 
-                foreach (KeyValuePair<uint, LinkedListNode<IMonitoredItem>> entry in m_monitoredItems)
+                foreach (IMonitoredItem monitoredItem in m_items.Items)
                 {
-                    serverHandleList[ii] = entry.Key;
-                    clientHandleList[ii] = entry.Value.Value.ClientHandle;
+                    serverHandleList[ii] = monitoredItem.Id;
+                    clientHandleList[ii] = monitoredItem.ClientHandle;
                     ii++;
                 }
 
@@ -4525,21 +3248,9 @@ namespace Opc.Ua.Server
         {
             var monitoredItemsToStore = new List<IStoredMonitoredItem>();
 
-            foreach (KeyValuePair<uint, LinkedListNode<IMonitoredItem>> kvp in m_monitoredItems)
+            foreach (IMonitoredItem monitoredItem in m_items.Items)
             {
-                monitoredItemsToStore.Add(kvp.Value.Value.ToStorableMonitoredItem());
-            }
-
-            Dictionary<uint, IReadOnlyList<uint>>? triggeringLinks = null;
-            foreach (KeyValuePair<uint, List<ITriggeredMonitoredItem>> link in m_itemsToTrigger)
-            {
-                if (link.Value.Count == 0)
-                {
-                    continue;
-                }
-
-                triggeringLinks ??= [];
-                triggeringLinks[link.Key] = [.. link.Value.Select(item => item.Id)];
+                monitoredItemsToStore.Add(monitoredItem.ToStorableMonitoredItem());
             }
 
             return new StoredSubscription
@@ -4548,18 +3259,18 @@ namespace Opc.Ua.Server
                 Id = Id,
                 SequenceNumber = m_messageQueue.NextSequenceNumber,
                 LastSentMessage = m_messageQueue.LastSentMessage,
-                LifetimeCounter = m_lifetimeCounter,
-                MaxKeepaliveCount = m_maxKeepAliveCount,
-                MaxLifetimeCount = m_maxLifetimeCount,
+                LifetimeCounter = m_cycle.LifetimeCount,
+                MaxKeepaliveCount = m_cycle.MaxKeepAliveCount,
+                MaxLifetimeCount = m_cycle.MaxLifetimeCount,
                 MaxMessageCount = m_messageQueue.MaxMessageCount,
                 MaxNotificationsPerPublish = m_maxNotificationsPerPublish,
                 Priority = Priority,
                 PublishingInterval = PublishingInterval,
                 UserIdentityToken = EffectiveIdentity?.TokenHandler.Token!,
-                PublishingEnabled = m_publishingEnabled,
-                OwnerClientApplicationUri = m_ownerClientApplicationUri,
+                PublishingEnabled = m_cycle.PublishingEnabled,
+                OwnerClientApplicationUri = m_owner.ClientApplicationUri,
                 MonitoredItems = monitoredItemsToStore,
-                TriggeringLinks = triggeringLinks,
+                TriggeringLinks = m_items.Links.ToStorable(),
                 IsDurable = IsDurable
             };
         }
@@ -4586,7 +3297,7 @@ namespace Opc.Ua.Server
                 await m_server.NodeManager.RestoreMonitoredItemsAsync(
                     [.. storedMonitoredItems],
                     monitoredItems,
-                    m_savedOwnerIdentity!,
+                    m_owner.SavedIdentity!,
                     cancellationToken).ConfigureAwait(false);
             }
             finally
@@ -4604,40 +3315,14 @@ namespace Opc.Ua.Server
                         }
                         monitoredItem.SubscriptionCallback = this;
 
-                        LinkedListNode<IMonitoredItem> node = m_itemsToCheck.AddLast(monitoredItem);
-                        m_monitoredItems.Add(monitoredItem.Id, node);
-                        OnMonitoredItemAdded(monitoredItem);
+                        m_items.Add(monitoredItem);
 
-                        // update sampling interval diagnostics.
-                        AddItemToSamplingInterval(
-                            monitoredItem.SamplingInterval,
-                            monitoredItem.MonitoringMode);
+                        m_diagnostics.RecordItemAdded(monitoredItem.MonitoringMode);
                     }
                 }
             }
 
             TraceState(LogLevel.Information, TraceStateId.Items, "ITEMS RESTORED");
-        }
-
-        /// <summary>
-        /// Returns a copy of the current diagnostics.
-        /// </summary>
-        /// <remarks>
-        /// <c>copy: true</c> is what makes it a copy: the default overload wraps the live
-        /// structure without copying it, so the caller would read the fields after the lock
-        /// was released and see them change under it.
-        /// </remarks>
-        private ServiceResult OnUpdateDiagnostics(
-            ISystemContext context,
-            NodeState node,
-            ref Variant value)
-        {
-            lock (m_diagnosticsLock)
-            {
-                value = Variant.FromStructure(Diagnostics, copy: true);
-            }
-
-            return ServiceResult.Good;
         }
 
         /// <summary>
@@ -4707,12 +3392,12 @@ namespace Opc.Ua.Server
             lock (m_lock)
             {
                 sequenceNumber = m_messageQueue.NextSequenceNumber;
-                itemsToCheck = m_itemsToCheck.Count;
-                monitoredItems = m_monitoredItems.Count;
-                itemsToPublish = m_itemsToPublish.Count;
+                itemsToCheck = m_items.ToCheckCount;
+                monitoredItems = m_items.Count;
+                itemsToPublish = m_items.ToPublishCount;
                 sentMessages = m_messageQueue.SentCount;
-                publishingEnabled = m_publishingEnabled;
-                waitingForPublish = m_waitingForPublish;
+                publishingEnabled = m_cycle.PublishingEnabled;
+                waitingForPublish = m_cycle.WaitingForPublish;
             }
 
             switch (id)
@@ -4735,9 +3420,9 @@ namespace Opc.Ua.Server
                         Session?.Id,
                         Id,
                         Priority,
-                        m_publishingInterval,
-                        m_maxKeepAliveCount,
-                        m_maxLifetimeCount,
+                        m_cycle.PublishingInterval,
+                        m_cycle.MaxKeepAliveCount,
+                        m_cycle.MaxLifetimeCount,
                         m_maxNotificationsPerPublish,
                         publishingEnabled);
                     break;
@@ -4760,8 +3445,8 @@ namespace Opc.Ua.Server
                         context,
                         Session?.Id,
                         Id,
-                        m_keepAliveCounter,
-                        m_lifetimeCounter,
+                        m_cycle.KeepAliveCount,
+                        m_cycle.LifetimeCount,
                         waitingForPublish,
                         sequenceNumber,
                         monitoredItems,
@@ -4775,63 +3460,39 @@ namespace Opc.Ua.Server
             }
         }
 
-        private readonly Lock m_lock = new();
-
         /// <summary>
-        /// Guards the subscription diagnostics. Never exposed: callers reach the
-        /// diagnostics through <see cref="UpdateDiagnostics"/> and
-        /// <see cref="ReadDiagnostics{TResult}"/>.
+        /// Guards the owner session, the transfer, expiry and refresh flags, and the state of
+        /// the collaborators that have no lock of their own: <see cref="SubscriptionItemTable"/>
+        /// with its <see cref="TriggeringLinkTable"/> and <see cref="MonitoredItemClaims"/>,
+        /// <see cref="PublishingCycle"/>, <see cref="NotificationBatch"/>,
+        /// <see cref="SubscriptionOwnerIdentity"/> and <see cref="SentMessageQueue"/>.
         /// </summary>
-        private readonly Lock m_diagnosticsLock = new();
+        /// <remarks>
+        /// <see cref="SubscriptionRegistry"/> records the locks that are taken before this one.
+        /// Taken after it are, in this order, the notification boundary of the session, the lock
+        /// of a monitored item, and the ready intake lock of <see cref="SubscriptionItemTable"/>.
+        /// The lock of <see cref="SubscriptionDiagnosticsRecorder"/> is a leaf that may be taken
+        /// under any of them. A monitored item calls back under its own lock, so what it calls
+        /// (the ready signal, the diagnostics, <see cref="ValuePublicationTracker"/>) must not
+        /// take this lock.
+        /// </remarks>
+        private readonly Lock m_lock = new();
+        private readonly SubscriptionDiagnosticsRecorder m_diagnostics;
         private readonly IServerInternal m_server;
-        private readonly TimeProvider m_timeProvider;
-        private IUserIdentity? m_savedOwnerIdentity;
-        private UserTokenType m_ownerUserTokenType;
-        private string? m_ownerClientUserId;
-        private string? m_ownerClientApplicationUri;
-        private double m_publishingInterval;
-        private uint m_maxLifetimeCount;
-        private uint m_maxKeepAliveCount;
+        private readonly PublishingCycle m_cycle;
+        private readonly SubscriptionOwnerIdentity m_owner;
         private uint m_maxNotificationsPerPublish;
-        private bool m_publishingEnabled;
-        private long m_publishTimerExpiry;
-        private uint m_keepAliveCounter;
-        private uint m_lifetimeCounter;
-        private bool m_waitingForPublish;
-        private bool m_isLate;
         private readonly SentMessageQueue m_messageQueue;
 
-        /// <summary>The Session whose notification epoch the retained messages belong to.</summary>
-        private ISession? m_notificationSession;
-
-        /// <summary>The authorization epoch of the retained messages.</summary>
-        private NotificationAuthorization? m_notificationAuthorization;
-        private readonly List<NotificationMessage> m_publishMessages = [];
-        private readonly List<RentedNotificationArrays> m_publishRentedItemArrays = [];
-        private readonly Queue<QueuedEvent> m_publishEvents = new();
-        private readonly Queue<MonitoredItemNotification> m_publishDataChanges = new();
-        private readonly Queue<DiagnosticInfo> m_publishDataChangeDiagnostics = new();
-        private readonly Dictionary<uint, LinkedListNode<IMonitoredItem>> m_monitoredItems;
-
-        /// <summary>Exact generation claims for items that do not manage their own generation binding.</summary>
-        private Dictionary<IMonitoredItem, NodeManagerGeneration?>? m_foreignItemGenerations;
-
-        private readonly LinkedList<IMonitoredItem> m_itemsToCheck;
-        private readonly LinkedList<IMonitoredItem> m_itemsToPublish;
-        private readonly Lock m_readyIntakeLock = new();
-        private List<ReadyCandidate> m_readyIntake = [];
-        private List<ReadyCandidate> m_readyIntakeSpare = [];
-        private readonly List<ReadyCandidate> m_readyCandidates = [];
-        private bool m_recheckReadyCandidates;
-        private int m_readinessInvalidated;
-        private int m_signalingItemCount;
-        private readonly NodeId m_diagnosticsId;
+        /// <summary>The epoch the retained messages belong to.</summary>
+        private NotificationEpoch m_notificationEpoch;
+        private readonly NotificationBatch m_batch;
+        private readonly SubscriptionItemTable m_items;
         private bool m_refreshInProgress;
         private bool m_expired;
         private bool m_transferInProgress;
         private bool m_expirationClaimed;
         private int m_deleted;
-        private readonly Dictionary<uint, List<ITriggeredMonitoredItem>> m_itemsToTrigger;
         private readonly bool m_supportsDurable;
         private readonly ILogger m_logger;
     }

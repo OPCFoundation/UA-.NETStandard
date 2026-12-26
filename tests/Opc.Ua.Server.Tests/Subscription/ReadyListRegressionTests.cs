@@ -358,9 +358,7 @@ namespace Opc.Ua.Server.Tests
 
             public List<string> Trace { get; } = [];
 
-            public int ReadyCandidateCount => ((System.Collections.ICollection)typeof(Subscription)
-                .GetField("m_readyCandidates", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
-                .GetValue(Subscription)!).Count;
+            public int ReadyCandidateCount => GetItemTableCount("m_readyCandidates");
 
             public async Task CreateAsync(int itemCount)
             {
@@ -437,9 +435,17 @@ namespace Opc.Ua.Server.Tests
 
             public MonitoredItem Item(uint id) => m_items[id];
 
-            public int ReadyIntakeCount => ((System.Collections.ICollection)typeof(Subscription)
-                .GetField("m_readyIntake", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
-                .GetValue(Subscription)!).Count;
+            private int GetItemTableCount(string fieldName)
+            {
+                const System.Reflection.BindingFlags flags =
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+                object items = typeof(Subscription).GetField("m_items", flags)!.GetValue(Subscription)!;
+                return ((System.Collections.ICollection)items.GetType()
+                    .GetField(fieldName, flags)!
+                    .GetValue(items)!).Count;
+            }
+
+            public int ReadyIntakeCount => GetItemTableCount("m_readyIntake");
 
             public async Task AddScanItemAsync(uint id)
             {

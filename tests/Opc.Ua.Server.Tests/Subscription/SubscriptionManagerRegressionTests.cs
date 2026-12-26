@@ -196,7 +196,7 @@ namespace Opc.Ua.Server.Tests
                         CancellationToken.None)
                     .ConfigureAwait(false);
                 ExpireOnNextPublishTimer(subscription);
-                manager.ProcessAbandonedPublishTimers(manager.CaptureAbandonedPublishTimerSnapshot());
+                manager.Expiry.ProcessAbandonedPublishTimers(manager.Expiry.CaptureAbandonedPublishTimerSnapshot());
 
                 await deleted.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
                 Assert.That(manager.TryGetSubscription(subscription.Id, out _), Is.False);
@@ -273,9 +273,9 @@ namespace Opc.Ua.Server.Tests
                 ISubscription restored = manager.GetSubscriptions()[0];
                 Assert.That(restored.IsDurable, Is.True);
                 clock.Advance(TimeSpan.FromMilliseconds(1_001));
-                manager.ProcessAbandonedPublishTimers(manager.CaptureAbandonedPublishTimerSnapshot());
+                manager.Expiry.ProcessAbandonedPublishTimers(manager.Expiry.CaptureAbandonedPublishTimerSnapshot());
                 clock.Advance(TimeSpan.FromMilliseconds(1_000));
-                manager.ProcessAbandonedPublishTimers(manager.CaptureAbandonedPublishTimerSnapshot());
+                manager.Expiry.ProcessAbandonedPublishTimers(manager.Expiry.CaptureAbandonedPublishTimerSnapshot());
                 await cleanupRan.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
                 Assert.That(manager.GetSubscriptions(), Has.Count.EqualTo(1));
 
@@ -299,7 +299,7 @@ namespace Opc.Ua.Server.Tests
         {
             using SubscriptionManager manager = CreateManager(new ServerConfiguration());
             TestSession session = CreateSession();
-            SemaphoreSlim semaphore = GetPrivateField<SemaphoreSlim>(manager, "m_semaphoreSlim");
+            SemaphoreSlim semaphore = GetPrivateField<SemaphoreSlim>(manager, "m_registry.m_gate");
 
             await semaphore.WaitAsync().ConfigureAwait(false);
             Task<CreateSubscriptionResponse> creating;
@@ -339,7 +339,7 @@ namespace Opc.Ua.Server.Tests
             TestSession source = CreateSession();
             TestSession destination = CreateSession();
             Subscription subscription = await CreateSubscriptionAsync(manager, source).ConfigureAwait(false);
-            SemaphoreSlim semaphore = GetPrivateField<SemaphoreSlim>(manager, "m_semaphoreSlim");
+            SemaphoreSlim semaphore = GetPrivateField<SemaphoreSlim>(manager, "m_registry.m_gate");
 
             await semaphore.WaitAsync().ConfigureAwait(false);
             Task<TransferSubscriptionsResponse> transferring;
@@ -374,7 +374,7 @@ namespace Opc.Ua.Server.Tests
             using SubscriptionManager manager = CreateManager(
                 new ServerConfiguration { MaxSubscriptionCount = 1 });
             TestSession session = CreateSession();
-            SemaphoreSlim semaphore = GetPrivateField<SemaphoreSlim>(manager, "m_semaphoreSlim");
+            SemaphoreSlim semaphore = GetPrivateField<SemaphoreSlim>(manager, "m_registry.m_gate");
 
             await semaphore.WaitAsync().ConfigureAwait(false);
             Task<(int Succeeded, int Rejected)> creating;
@@ -524,9 +524,9 @@ namespace Opc.Ua.Server.Tests
             }
 
             System.Collections.IDictionary statusMessages =
-                GetPrivateField<System.Collections.IDictionary>(manager, "m_statusMessages");
+                GetPrivateField<System.Collections.IDictionary>(manager, "m_statusMessages.m_statusMessages");
             var sourceQueue = (System.Collections.ICollection)statusMessages[source.Id]!;
-            int bound = Math.Max(configuration.MaxSubscriptionCount, SubscriptionManager.kMinStatusMessagesPerSession);
+            int bound = Math.Max(configuration.MaxSubscriptionCount, SessionStatusMessageQueues.kMinStatusMessagesPerSession);
             Assert.That(sourceQueue, Has.Count.EqualTo(bound),
                 "the status queue of a session that does not publish keeps only the newest messages");
 
@@ -537,7 +537,7 @@ namespace Opc.Ua.Server.Tests
                 newest = message;
             }
             Assert.That(
-                (uint)newest!.GetType().GetField("SubscriptionId")!.GetValue(newest)!,
+                (uint)newest!.GetType().GetProperty("SubscriptionId")!.GetValue(newest)!,
                 Is.EqualTo(lastSubscriptionId));
         }
 
@@ -679,9 +679,9 @@ namespace Opc.Ua.Server.Tests
             // request A reserved 60 items and the subscription already added all of them,
             // but A has not returned (and released its reservation) yet.
             var addedByA = new MonitoredItemCountChange();
-            object reservationA = typeof(SubscriptionManager)
-                .GetMethod("ReserveMonitoredItems", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(manager, [subscription, 60, addedByA])!;
+            MonitoredItemQuota.Reservation? reservationA =
+                GetPrivateField<MonitoredItemQuota>(manager, "m_monitoredItemQuota")
+                    .Reserve(subscription, 60, addedByA);
             Assert.That(reservationA, Is.Not.Null);
             SetMonitoredItemCount(subscription, 60);
             for (int ii = 0; ii < 60; ii++)
@@ -755,6 +755,173 @@ namespace Opc.Ua.Server.Tests
             Assert.That(created.RevisedPublishingInterval % 50, Is.Zero);
         }
 
+        /// <summary>
+        /// A transfer, a client delete, the expiry of the lifetime and Publish calls race for
+        /// the same subscription. Whichever wins, the subscription is afterwards either gone
+        /// from every set or owned by exactly one session, and it is counted once.
+        /// </summary>
+        [Test]
+        [CancelAfter(60_000)]
+        public async Task TransferExpiryAndDeleteRacingPublishLeaveOneOutcomeAsync(CancellationToken cancellationToken)
+        {
+            using SubscriptionManager manager = CreateManager(new ServerConfiguration());
+            m_serverMock
+                .Setup(s => s.DeleteSubscriptionAsync(It.IsAny<uint>(), It.IsAny<CancellationToken>()))
+                .Returns(async (uint id, CancellationToken ct) =>
+                {
+                    await manager.DeleteSubscriptionAsync(null!, id, ct).ConfigureAwait(false);
+                });
+            TestSession source = CreateSession();
+            TestSession target = CreateSession();
+
+            // a subscription each keeps the publish queues of both sessions alive.
+            await CreateSubscriptionAsync(manager, source).ConfigureAwait(false);
+            await CreateSubscriptionAsync(manager, target).ConfigureAwait(false);
+            SessionPublishQueue sourceQueue = GetPublishQueue(manager, source.Id);
+            SessionPublishQueue targetQueue = GetPublishQueue(manager, target.Id);
+
+            int transferred = 0;
+            int deleted = 0;
+            for (int round = 0; round < 200; round++)
+            {
+                Subscription subscription = await CreateSubscriptionAsync(manager, source).ConfigureAwait(false);
+                ISubscriptionPublishPipeline pipeline = subscription;
+                bool delete = round % 3 != 0;
+                bool expire = round % 3 != 1;
+                if (expire)
+                {
+                    ExpireOnNextPublishTimer(subscription);
+                }
+
+                using var start = new ManualResetEventSlim();
+                Task Race(Func<Task> action)
+                {
+                    return Task.Run(
+                        async () =>
+                        {
+                            start.Wait(cancellationToken);
+                            await action().ConfigureAwait(false);
+                        },
+                        cancellationToken);
+                }
+
+                void Publish(TestSession session)
+                {
+                    using var context = new OperationContext(session.Session, DiagnosticsMasks.None);
+                    for (int ii = 0; ii < 20; ii++)
+                    {
+                        try
+                        {
+                            _ = pipeline.Publish(context, out _, out _);
+                        }
+                        catch (ServiceResultException)
+                        {
+                            // the session does not own the subscription (any more).
+                        }
+                    }
+                }
+
+                Task[] racing =
+                [
+                    Race(async () =>
+                    {
+                        using var context = new OperationContext(target.Session, DiagnosticsMasks.None);
+                        await manager.TransferSubscriptionsAsync(
+                            context, [subscription.Id], true, cancellationToken).ConfigureAwait(false);
+                    }),
+                    Race(async () =>
+                    {
+                        if (delete)
+                        {
+                            await manager.DeleteSubscriptionAsync(null!, subscription.Id, cancellationToken)
+                                .ConfigureAwait(false);
+                        }
+                    }),
+                    Race(() =>
+                    {
+                        sourceQueue.PublishTimerExpired(sourceQueue.CapturePublishTimerSnapshot());
+                        targetQueue.PublishTimerExpired(targetQueue.CapturePublishTimerSnapshot());
+                        return Task.CompletedTask;
+                    }),
+                    Race(() =>
+                    {
+                        Publish(source);
+                        return Task.CompletedTask;
+                    }),
+                    Race(() =>
+                    {
+                        Publish(target);
+                        return Task.CompletedTask;
+                    })
+                ];
+                start.Set();
+                await Task.WhenAll(racing).ConfigureAwait(false);
+
+                // the deletion of an expired subscription runs in the background.
+                while (manager.TryGetSubscription(subscription.Id, out _)
+                    ? pipeline.IsExpirationClaimed
+                    : !subscription.IsDeleted)
+                {
+                    await Task.Delay(1, cancellationToken).ConfigureAwait(false);
+                }
+
+                int queued = CountQueued(sourceQueue, subscription) + CountQueued(targetQueue, subscription);
+                if (manager.TryGetSubscription(subscription.Id, out _))
+                {
+                    Assert.That(delete, Is.False, "A deleted subscription is still registered.");
+                    Assert.That(subscription.IsDeleted, Is.False);
+                    Assert.That(queued, Is.EqualTo(1), "A live subscription is in the queue of its owner only.");
+                    TestSession owner = ReferenceEquals(subscription.Session, target.Session) ? target : source;
+                    Assert.That(subscription.Session, Is.SameAs(owner.Session));
+                    Assert.That(CountQueued(GetPublishQueue(manager, owner.Id), subscription), Is.EqualTo(1));
+                    transferred++;
+                    StatusCode result = await manager.DeleteSubscriptionAsync(null!, subscription.Id, cancellationToken)
+                        .ConfigureAwait(false);
+                    Assert.That(result, Is.EqualTo(StatusCodes.Good));
+                }
+                else
+                {
+                    Assert.That(queued, Is.Zero, "A deleted subscription is still in a publish queue.");
+                    deleted++;
+                }
+            }
+
+            Assert.That(transferred + deleted, Is.EqualTo(200));
+            await WaitForSubscriptionCountAsync(2, cancellationToken).ConfigureAwait(false);
+        }
+
+        private static int CountQueued(SessionPublishQueue queue, Subscription subscription)
+        {
+            int count = 0;
+            foreach (SessionPublishQueue.QueuedSubscription queued in queue.CapturePublishTimerSnapshot())
+            {
+                if (ReferenceEquals(queued.Subscription, subscription))
+                {
+                    count++;
+                }
+            }
+            return count;
+        }
+
+        /// <summary>
+        /// Waits for the bookkeeping of deletions in the background.
+        /// </summary>
+        private async Task WaitForSubscriptionCountAsync(uint expected, CancellationToken cancellationToken)
+        {
+            for (int ii = 0; ii < 500; ii++)
+            {
+                lock (m_serverDiagnostics)
+                {
+                    if (m_serverDiagnostics.CurrentSubscriptionCount == expected)
+                    {
+                        return;
+                    }
+                }
+                await Task.Delay(10, cancellationToken).ConfigureAwait(false);
+            }
+            Assert.That(m_serverDiagnostics.CurrentSubscriptionCount, Is.EqualTo(expected));
+        }
+
         private void SetupNodeManagerCreate(StatusCode createResult)
         {
             int nextId = 1000;
@@ -806,27 +973,24 @@ namespace Opc.Ua.Server.Tests
 
         private static void SetMonitoredItemCount(Subscription subscription, int count)
         {
-            var monitoredItems = GetPrivateField<System.Collections.IDictionary>(subscription, "m_monitoredItems");
+            SubscriptionItemTable items = GetPrivateField<SubscriptionItemTable>(subscription, "m_items");
             for (uint ii = 1; ii <= count; ii++)
             {
                 var item = new Mock<IMonitoredItem>();
                 item.SetupGet(value => value.Id).Returns(ii);
                 item.SetupGet(value => value.NodeManager).Returns(new Mock<IAsyncNodeManager>().Object);
-                monitoredItems.Add(ii, new LinkedListNode<IMonitoredItem>(item.Object));
-                typeof(Subscription)
-                    .GetMethod("OnMonitoredItemAdded", BindingFlags.NonPublic | BindingFlags.Instance)!
-                    .Invoke(subscription, [item.Object]);
+                items.Add(item.Object);
             }
         }
 
         private static bool HasPublishQueue(SubscriptionManager manager, NodeId sessionId)
         {
-            return GetPrivateField<System.Collections.IDictionary>(manager, "m_publishQueues").Contains(sessionId);
+            return GetPrivateField<System.Collections.IDictionary>(manager, "m_registry.m_publishQueues").Contains(sessionId);
         }
 
         private static bool HasStatusQueue(SubscriptionManager manager, NodeId sessionId)
         {
-            return GetPrivateField<System.Collections.IDictionary>(manager, "m_statusMessages").Contains(sessionId);
+            return GetPrivateField<System.Collections.IDictionary>(manager, "m_statusMessages.m_statusMessages").Contains(sessionId);
         }
 
         private SubscriptionManager CreateManager(ServerConfiguration serverConfiguration)
@@ -929,36 +1093,48 @@ namespace Opc.Ua.Server.Tests
 
         private static SessionPublishQueue GetPublishQueue(SubscriptionManager manager, NodeId sessionId)
         {
-            return GetPrivateField<NodeIdDictionary<SessionPublishQueue>>(manager, "m_publishQueues")[sessionId];
+            return GetPrivateField<NodeIdDictionary<SessionPublishQueue>>(manager, "m_registry.m_publishQueues")[sessionId];
         }
 
         private static void ExpireOnNextPublishTimer(Subscription subscription)
         {
-            uint maxLifetimeCount = GetPrivateField<uint>(subscription, "m_maxLifetimeCount");
-            SetPrivateField(subscription, "m_lifetimeCounter", maxLifetimeCount - 1);
-            SetPrivateField(subscription, "m_waitingForPublish", true);
+            uint maxLifetimeCount = GetPrivateField<uint>(subscription, "m_cycle.m_maxLifetimeCount");
+            SetPrivateField(subscription, "m_cycle.m_lifetimeCounter", maxLifetimeCount - 1);
+            SetPrivateField(subscription, "m_cycle.m_waitingForPublish", true);
             SetPrivateField(
                 subscription,
-                "m_publishTimerExpiry",
+                "m_cycle.m_publishTimerExpiry",
                 TimeProvider.System.GetTimestampMilliseconds() - 100);
         }
 
         private static T GetPrivateField<T>(object instance, string fieldName)
         {
-            FieldInfo field = instance.GetType().GetField(
-                fieldName,
-                BindingFlags.Instance | BindingFlags.NonPublic)
-                ?? throw new InvalidOperationException($"Field {fieldName} not found.");
-            return (T)field.GetValue(instance)!;
+            // A dotted path reaches the field of a collaborator.
+            object? value = instance;
+            foreach (string name in fieldName.Split('.'))
+            {
+                FieldInfo field = value!.GetType().GetField(
+                    name,
+                    BindingFlags.Instance | BindingFlags.NonPublic)
+                    ?? throw new InvalidOperationException($"Field {name} not found.");
+                value = field.GetValue(value);
+            }
+            return (T)(value ?? throw new InvalidOperationException($"Field {fieldName} is null."));
         }
 
         private static void SetPrivateField<T>(object instance, string fieldName, T value)
         {
-            FieldInfo field = instance.GetType().GetField(
-                fieldName,
+            // A dotted path reaches the field of a collaborator.
+            int separator = fieldName.LastIndexOf('.');
+            object owner = separator < 0
+                ? instance
+                : GetPrivateField<object>(instance, fieldName[..separator]);
+            string name = fieldName[(separator + 1)..];
+            FieldInfo field = owner.GetType().GetField(
+                name,
                 BindingFlags.Instance | BindingFlags.NonPublic)
-                ?? throw new InvalidOperationException($"Field {fieldName} not found.");
-            field.SetValue(instance, value);
+                ?? throw new InvalidOperationException($"Field {name} not found.");
+            field.SetValue(owner, value);
         }
 
         private sealed class TestSession(Opc.Ua.Server.Session session)

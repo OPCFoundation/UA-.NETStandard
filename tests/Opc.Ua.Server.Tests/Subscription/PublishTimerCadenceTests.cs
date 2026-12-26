@@ -80,7 +80,7 @@ namespace Opc.Ua.Server.Tests
             using var cts = new CancellationTokenSource();
             int passes = 0;
 
-            Task loop = SubscriptionManager.RunAtFixedPeriodAsync(
+            Task loop = SubscriptionPublishSweep.RunAtFixedPeriodAsync(
                 clock,
                 kPeriod,
                 () =>
@@ -106,7 +106,7 @@ namespace Opc.Ua.Server.Tests
             int[] queues = CreateQueues(1000);
             var checkedOn = new ConcurrentDictionary<int, int>();
 
-            bool parallel = SubscriptionManager.CheckPublishTimers(
+            bool parallel = SubscriptionPublishSweep.CheckPublishTimers(
                 queues,
                 queue => checkedOn.TryAdd(queue, Environment.CurrentManagedThreadId),
                 clock,
@@ -127,7 +127,7 @@ namespace Opc.Ua.Server.Tests
             var checks = new ConcurrentDictionary<int, int>();
 
             // the first three queues take 10 ms each, so the budget is used up after the third.
-            bool parallel = SubscriptionManager.CheckPublishTimers(
+            bool parallel = SubscriptionPublishSweep.CheckPublishTimers(
                 queues,
                 queue =>
                 {
@@ -174,7 +174,7 @@ namespace Opc.Ua.Server.Tests
             long origin = clock.GetTimestampMilliseconds();
             int pass = 0;
 
-            Task loop = SubscriptionManager.RunAtFixedPeriodAsync(
+            Task loop = SubscriptionPublishSweep.RunAtFixedPeriodAsync(
                 clock,
                 kPeriod,
                 () =>

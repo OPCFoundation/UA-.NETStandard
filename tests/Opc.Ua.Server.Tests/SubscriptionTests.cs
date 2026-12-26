@@ -449,23 +449,24 @@ namespace Opc.Ua.Server.Tests
 
         private static void SetExpiryTime(Subscription subscription, long expiryTime)
         {
-            FieldInfo field = typeof(Subscription).GetField("m_publishTimerExpiry", BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Field m_publishTimerExpiry not found");
-            field.SetValue(subscription, expiryTime);
+            SetPrivateField(subscription, "m_cycle.m_publishTimerExpiry", expiryTime);
         }
 
         private static T GetPrivateField<T>(
             object instance,
             string fieldName)
         {
-            FieldInfo field = instance.GetType().GetField(
-                fieldName,
-                BindingFlags.Instance | BindingFlags.NonPublic)
-                ?? throw new InvalidOperationException(
-                    $"Field {fieldName} not found.");
-            return (T)(field.GetValue(instance) ??
-                throw new InvalidOperationException(
-                    $"Field {fieldName} is null."));
+            // A dotted path reaches the field of a collaborator.
+            object? value = instance;
+            foreach (string name in fieldName.Split('.'))
+            {
+                FieldInfo field = value!.GetType().GetField(
+                    name,
+                    BindingFlags.Instance | BindingFlags.NonPublic)
+                    ?? throw new InvalidOperationException($"Field {name} not found.");
+                value = field.GetValue(value);
+            }
+            return (T)(value ?? throw new InvalidOperationException($"Field {fieldName} is null."));
         }
 
         private static void SetPrivateField<T>(
@@ -473,24 +474,30 @@ namespace Opc.Ua.Server.Tests
             string fieldName,
             T value)
         {
-            FieldInfo field = instance.GetType().GetField(
-                fieldName,
+            // A dotted path reaches the field of a collaborator.
+            int separator = fieldName.LastIndexOf('.');
+            object owner = separator < 0
+                ? instance
+                : GetPrivateField<object>(instance, fieldName[..separator]);
+            string name = fieldName[(separator + 1)..];
+            FieldInfo field = owner.GetType().GetField(
+                name,
                 BindingFlags.Instance | BindingFlags.NonPublic)
                 ?? throw new InvalidOperationException(
-                    $"Field {fieldName} not found.");
-            field.SetValue(instance, value);
+                    $"Field {name} not found.");
+            field.SetValue(owner, value);
         }
 
         private static void ExpireOnNextPublishTimer(Subscription subscription)
         {
             uint maxLifetimeCount = GetPrivateField<uint>(
                 subscription,
-                "m_maxLifetimeCount");
+                "m_cycle.m_maxLifetimeCount");
             SetPrivateField(
                 subscription,
-                "m_lifetimeCounter",
+                "m_cycle.m_lifetimeCounter",
                 maxLifetimeCount - 1);
-            SetPrivateField(subscription, "m_waitingForPublish", true);
+            SetPrivateField(subscription, "m_cycle.m_waitingForPublish", true);
             SetExpiryTime(
                 subscription,
                 TimeProvider.System.GetTimestampMilliseconds() - 100);
@@ -503,7 +510,7 @@ namespace Opc.Ua.Server.Tests
             NodeIdDictionary<SessionPublishQueue> publishQueues =
                 GetPrivateField<NodeIdDictionary<SessionPublishQueue>>(
                     manager,
-                    "m_publishQueues");
+                    "m_registry.m_publishQueues");
             return publishQueues[sessionId];
         }
 
@@ -588,32 +595,20 @@ namespace Opc.Ua.Server.Tests
 
         private static void ResetKeepAlive(Subscription subscription)
         {
-            FieldInfo field = typeof(Subscription).GetField("m_keepAliveCounter", BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Field m_keepAliveCounter not found");
-            field.SetValue(subscription, (uint)0);
+            SetPrivateField(subscription, "m_cycle.m_keepAliveCounter", 0u);
         }
 
         private static void AddTriggerLink(Subscription subscription, uint triggeringId, ITriggeredMonitoredItem triggeredItem)
         {
-            // private readonly Dictionary<uint, List<ITriggeredMonitoredItem>> m_itemsToTrigger;
-            FieldInfo itemsToTriggerField = typeof(Subscription).GetField("m_itemsToTrigger", BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Field m_itemsToTrigger not found");
-            var itemsToTrigger = (System.Collections.IDictionary)itemsToTriggerField.GetValue(subscription)!;
-
-            if (!itemsToTrigger!.Contains(triggeringId))
-            {
-                itemsToTrigger.Add(triggeringId, new List<ITriggeredMonitoredItem>());
-            }
-            var list = (List<ITriggeredMonitoredItem>)itemsToTrigger[triggeringId]!;
-            list!.Add(triggeredItem);
+            TriggeringLinkTable.LinkEdit edit =
+                GetPrivateField<SubscriptionItemTable>(subscription, "m_items").Links.Edit(triggeringId);
+            Assert.That(edit.TryAdd(triggeredItem), Is.True);
+            edit.Complete();
         }
 
         private static int GetItemsToPublishCount(Subscription subscription)
         {
-            FieldInfo itemsToPublishField = typeof(Subscription).GetField("m_itemsToPublish", BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Field m_itemsToPublish not found");
-            var itemsToPublish = (LinkedList<IMonitoredItem>)itemsToPublishField.GetValue(subscription)!;
-            return itemsToPublish!.Count;
+            return GetPrivateField<SubscriptionItemTable>(subscription, "m_items").ToPublishCount;
         }
 
         [Test]
@@ -801,10 +796,7 @@ namespace Opc.Ua.Server.Tests
 
         private static void AddMonitoredItemToPublish(Subscription subscription, IMonitoredItem item)
         {
-            FieldInfo itemsToPublishField = typeof(Subscription).GetField("m_itemsToPublish", BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? throw new InvalidOperationException("Field m_itemsToPublish not found");
-            var itemsToPublish = (LinkedList<IMonitoredItem>)itemsToPublishField.GetValue(subscription)!;
-            itemsToPublish!.AddLast(item);
+            GetPrivateField<LinkedList<IMonitoredItem>>(subscription, "m_items.m_itemsToPublish").AddLast(item);
         }
 
         /// <summary>
@@ -1335,11 +1327,11 @@ namespace Opc.Ua.Server.Tests
             // Shutdown clears the manager's task field after draining the worker.
             Task publishWorker = GetPrivateField<Task>(
                 manager,
-                "m_publishWorkerTask");
+                "m_publishSweep.m_workerTask");
             Assert.That(publishWorker.IsCompleted, Is.False);
             SemaphoreSlim semaphore = GetPrivateField<SemaphoreSlim>(
                 manager,
-                "m_semaphoreSlim");
+                "m_registry.m_gate");
             await semaphore.WaitAsync().ConfigureAwait(false);
             Task shutdown = manager.ShutdownAsync().AsTask();
             try
@@ -1537,7 +1529,7 @@ namespace Opc.Ua.Server.Tests
             ConcurrentDictionary<uint, ISubscriptionPublishPipeline> abandonedSubscriptions =
                 GetPrivateField<ConcurrentDictionary<uint, ISubscriptionPublishPipeline>>(
                     manager,
-                    "m_abandonedSubscriptions");
+                    "m_registry.m_abandonedSubscriptions");
 
             Assert.Multiple(() =>
             {
@@ -1560,8 +1552,8 @@ namespace Opc.Ua.Server.Tests
             SessionPublishQueue sourceQueue = GetPublishQueue(
                 manager,
                 fixture.SourceContext.SessionId);
-            SetPrivateField(subscription, "m_waitingForPublish", false);
-            SetPrivateField(subscription, "m_lifetimeCounter", 0u);
+            SetPrivateField(subscription, "m_cycle.m_waitingForPublish", false);
+            SetPrivateField(subscription, "m_cycle.m_lifetimeCounter", 0u);
             SetExpiryTime(
                 subscription,
                 TimeProvider.System.GetTimestampMilliseconds() - 100);
@@ -1785,8 +1777,8 @@ namespace Opc.Ua.Server.Tests
             SessionPublishQueue destinationQueue = GetPublishQueue(
                 manager,
                 fixture.DestinationContext.SessionId);
-            SetPrivateField(subscription, "m_waitingForPublish", false);
-            SetPrivateField(subscription, "m_lifetimeCounter", 0u);
+            SetPrivateField(subscription, "m_cycle.m_waitingForPublish", false);
+            SetPrivateField(subscription, "m_cycle.m_lifetimeCounter", 0u);
             SetExpiryTime(
                 subscription,
                 TimeProvider.System.GetTimestampMilliseconds() - 100);
@@ -1890,8 +1882,8 @@ namespace Opc.Ua.Server.Tests
             SessionPublishQueue destinationQueue = GetPublishQueue(
                 manager,
                 fixture.DestinationContext.SessionId);
-            SetPrivateField(subscription, "m_waitingForPublish", false);
-            SetPrivateField(subscription, "m_lifetimeCounter", 0u);
+            SetPrivateField(subscription, "m_cycle.m_waitingForPublish", false);
+            SetPrivateField(subscription, "m_cycle.m_lifetimeCounter", 0u);
             SetExpiryTime(
                 subscription,
                 TimeProvider.System.GetTimestampMilliseconds() - 100);
@@ -2079,16 +2071,16 @@ namespace Opc.Ua.Server.Tests
             linkedItem.QueueValue(new DataValue(new Variant(7)), null);
             monitoredItem.QueueValue(new DataValue(new Variant(41)), null);
             monitoredItem.QueueValue(new DataValue(new Variant(42)), null);
-            uint maxKeepAliveCount = GetPrivateField<uint>(subscription, "m_maxKeepAliveCount");
+            uint maxKeepAliveCount = GetPrivateField<uint>(subscription, "m_cycle.m_maxKeepAliveCount");
             for (uint ii = 0; ii < maxKeepAliveCount; ii++)
             {
                 SetExpiryTime(
                     subscription,
                     TimeProvider.System.GetTimestampMilliseconds() - 100);
-                manager.ProcessAbandonedPublishTimers(
-                    manager.CaptureAbandonedPublishTimerSnapshot());
+                manager.Expiry.ProcessAbandonedPublishTimers(
+                    manager.Expiry.CaptureAbandonedPublishTimerSnapshot());
             }
-            Assert.That(GetPrivateField<bool>(subscription, "m_waitingForPublish"), Is.True);
+            Assert.That(GetPrivateField<bool>(subscription, "m_cycle.m_waitingForPublish"), Is.True);
 
             TransferSubscriptionsResponse transferred = await manager.TransferSubscriptionsAsync(
                 fixture.DestinationContext,
@@ -2299,7 +2291,7 @@ namespace Opc.Ua.Server.Tests
 
             // Hold the status-messages lock on a dedicated thread, so the commit stops
             // at the destination status queue with the destination entry added.
-            Lock statusMessagesLock = GetPrivateField<Lock>(manager, "m_statusMessagesLock");
+            Lock statusMessagesLock = GetPrivateField<Lock>(manager, "m_statusMessages.m_lock");
             using var lockHeld = new ManualResetEventSlim();
             using var releaseLock = new ManualResetEventSlim();
             var lockThread = new Thread(() =>
@@ -2331,7 +2323,7 @@ namespace Opc.Ua.Server.Tests
                     sendInitialValues: false).AsTask());
 
                 NodeIdDictionary<SessionPublishQueue> publishQueues =
-                    GetPrivateField<NodeIdDictionary<SessionPublishQueue>>(manager, "m_publishQueues");
+                    GetPrivateField<NodeIdDictionary<SessionPublishQueue>>(manager, "m_registry.m_publishQueues");
                 Assert.That(
                     SpinWait.SpinUntil(
                         () => publishQueues.TryGetValue(destinationSessionId, out destinationQueue) &&
@@ -2371,7 +2363,7 @@ namespace Opc.Ua.Server.Tests
 
         private static int CountStatusMessages(SubscriptionManager manager, NodeId sessionId, uint subscriptionId)
         {
-            object statusMessages = GetPrivateField<object>(manager, "m_statusMessages");
+            object statusMessages = GetPrivateField<object>(manager, "m_statusMessages.m_statusMessages");
             object?[] arguments = [sessionId, null];
             bool found = (bool)statusMessages.GetType().GetMethod("TryGetValue")!.Invoke(statusMessages, arguments)!;
             if (!found || arguments[1] is not System.Collections.IEnumerable queue)
@@ -2381,8 +2373,8 @@ namespace Opc.Ua.Server.Tests
             int count = 0;
             foreach (object message in queue)
             {
-                FieldInfo idField = message.GetType().GetField("SubscriptionId")!;
-                if ((uint)idField.GetValue(message)! == subscriptionId)
+                PropertyInfo idProperty = message.GetType().GetProperty("SubscriptionId")!;
+                if ((uint)idProperty.GetValue(message)! == subscriptionId)
                 {
                     count++;
                 }
@@ -2462,7 +2454,7 @@ namespace Opc.Ua.Server.Tests
                 .Returns(() => default(ValueTask));
 
             ExpireOnNextPublishTimer(subscription);
-            manager.ProcessAbandonedPublishTimers(manager.CaptureAbandonedPublishTimerSnapshot());
+            manager.Expiry.ProcessAbandonedPublishTimers(manager.Expiry.CaptureAbandonedPublishTimerSnapshot());
 
             TransferSubscriptionsResponse transferred = await manager.TransferSubscriptionsAsync(
                 fixture.DestinationContext,
@@ -2614,7 +2606,7 @@ namespace Opc.Ua.Server.Tests
             ConcurrentDictionary<uint, ISubscriptionPublishPipeline> abandonedSubscriptions =
                 GetPrivateField<ConcurrentDictionary<uint, ISubscriptionPublishPipeline>>(
                     manager,
-                    "m_abandonedSubscriptions");
+                    "m_registry.m_abandonedSubscriptions");
             Assert.Multiple(() =>
             {
                 Assert.That(transferred.Results[0].StatusCode, Is.EqualTo(StatusCodes.BadOutOfMemory));
@@ -2678,10 +2670,10 @@ namespace Opc.Ua.Server.Tests
                 async () =>
                 {
                     IReadOnlyList<ISubscriptionPublishPipeline> snapshot =
-                        manager.CaptureAbandonedPublishTimerSnapshot();
+                        manager.Expiry.CaptureAbandonedPublishTimerSnapshot();
                     snapshotCaptured.TrySetResult(true);
                     await releaseSnapshot.Task.ConfigureAwait(false);
-                    manager.ProcessAbandonedPublishTimers(snapshot);
+                    manager.Expiry.ProcessAbandonedPublishTimers(snapshot);
                 });
 
             Task captured = await Task.WhenAny(
@@ -2709,7 +2701,7 @@ namespace Opc.Ua.Server.Tests
             ConcurrentDictionary<uint, ISubscriptionPublishPipeline> abandonedSubscriptions =
                 GetPrivateField<ConcurrentDictionary<uint, ISubscriptionPublishPipeline>>(
                     manager,
-                    "m_abandonedSubscriptions");
+                    "m_registry.m_abandonedSubscriptions");
 
             Assert.Multiple(() =>
             {
@@ -2764,8 +2756,8 @@ namespace Opc.Ua.Server.Tests
 
             if (abandonBeforeExpiration)
             {
-                manager.ProcessAbandonedPublishTimers(
-                    manager.CaptureAbandonedPublishTimerSnapshot());
+                manager.Expiry.ProcessAbandonedPublishTimers(
+                    manager.Expiry.CaptureAbandonedPublishTimerSnapshot());
             }
             else
             {
@@ -2847,7 +2839,7 @@ namespace Opc.Ua.Server.Tests
                     ConcurrentDictionary<uint, ISubscriptionPublishPipeline> abandonedSubscriptions =
                         GetPrivateField<ConcurrentDictionary<uint, ISubscriptionPublishPipeline>>(
                             manager,
-                            "m_abandonedSubscriptions");
+                            "m_registry.m_abandonedSubscriptions");
                     Assert.That(
                         abandonedSubscriptions.TryGetValue(
                             subscription.Id,
@@ -3351,7 +3343,7 @@ namespace Opc.Ua.Server.Tests
             ConcurrentDictionary<uint, ISubscriptionPublishPipeline> abandonedSubscriptions =
                 GetPrivateField<ConcurrentDictionary<uint, ISubscriptionPublishPipeline>>(
                     manager,
-                    "m_abandonedSubscriptions");
+                    "m_registry.m_abandonedSubscriptions");
             Assert.Multiple(() =>
             {
                 Assert.That(failed.Results, Has.Count.EqualTo(1));

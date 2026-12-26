@@ -707,7 +707,7 @@ namespace Opc.Ua.Server.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(fixture.Manager.GetSubscriptions(), Is.Empty);
-                Assert.That(fixture.Manager.CaptureAbandonedPublishTimerSnapshot(), Is.Empty);
+                Assert.That(fixture.Manager.Expiry.CaptureAbandonedPublishTimerSnapshot(), Is.Empty);
                 Assert.That(fixture.ServerDiagnostics.CurrentSubscriptionCount, Is.Zero);
                 Assert.That(fixture.ServerDiagnostics.CumulatedSubscriptionCount, Is.Zero);
             });
@@ -730,7 +730,7 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(
                     fixture.Manager.GetSubscriptions().Select(subscription => subscription.Id),
                     Is.EquivalentTo(new[] { first, second }));
-                Assert.That(fixture.Manager.CaptureAbandonedPublishTimerSnapshot(), Has.Count.EqualTo(2));
+                Assert.That(fixture.Manager.Expiry.CaptureAbandonedPublishTimerSnapshot(), Has.Count.EqualTo(2));
                 Assert.That(fixture.ServerDiagnostics.CurrentSubscriptionCount, Is.EqualTo(2u));
                 Assert.That(fixture.ServerDiagnostics.CumulatedSubscriptionCount, Is.EqualTo(2u));
             });
