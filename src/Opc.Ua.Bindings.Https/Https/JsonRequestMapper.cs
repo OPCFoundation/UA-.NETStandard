@@ -104,7 +104,7 @@ namespace Opc.Ua.Bindings
         {
             try
             {
-                return JsonDecoder.DecodeMessage<IServiceRequest>(payload, context);
+                return ServiceRequestDecoder.FromJson(payload, context);
             }
             catch (ServiceResultException)
             {

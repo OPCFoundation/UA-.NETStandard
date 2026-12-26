@@ -45,7 +45,7 @@ namespace Opc.Ua
 
             try
             {
-                return SkipNodeId(message) && // encoding id of the request
+                return SkipEncodingId(message) &&
                     SkipNodeId(message) && // RequestHeader.AuthenticationToken
                     Skip(message, 8) && // RequestHeader.Timestamp
                     TryReadUInt32(message, out uint requestHandle)
@@ -107,9 +107,10 @@ namespace Opc.Ua
                     CommentHandling = JsonCommentHandling.Skip
                 });
 
-                // The object at each of the first two nesting levels:
-                // kMessage, kRequestHeader or kOther.
-                Span<int> scopes = stackalloc int[2];
+                // The object at each of the first nesting levels: kMessage,
+                // kRequestHeader or kOther. The Body of a SessionlessInvoke
+                // envelope is the message and starts one level deeper.
+                Span<int> scopes = stackalloc int[3];
                 int depth = -1;
                 int nextScope = kOther;
 
@@ -143,6 +144,10 @@ namespace Opc.Ua
                             {
                                 nextScope = kRequestHeader;
                             }
+                            else if (depth == 0 && scopes[depth] == kMessage && reader.ValueTextEquals("Body"))
+                            {
+                                nextScope = kMessage;
+                            }
                             else if (scopes[depth] == kRequestHeader &&
                                 reader.ValueTextEquals("RequestHandle"))
                             {
@@ -168,12 +173,79 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Skips what precedes the RequestHeader: the encoding id of the request and, for
+        /// a SessionlessInvoke request, the fields of the envelope (OPC 10000-4 §6.3.2).
+        /// </summary>
+        private static bool SkipEncodingId(Stream stream)
+        {
+            int encoding = stream.ReadByte();
+            uint identifier;
+            switch (encoding)
+            {
+                case 0x01: // four byte: namespace (byte), identifier (UInt16)
+                    int namespaceIndex = stream.ReadByte();
+                    int low = stream.ReadByte();
+                    int high = stream.ReadByte();
+                    if (high < 0)
+                    {
+                        return false;
+                    }
+                    identifier = namespaceIndex == 0 ? (uint)(low | (high << 8)) : 0;
+                    break;
+                case 0x02: // numeric: namespace (UInt16), identifier (UInt32)
+                    int namespaceLow = stream.ReadByte();
+                    int namespaceHigh = stream.ReadByte();
+                    if (!TryReadUInt32(stream, out identifier))
+                    {
+                        return false;
+                    }
+                    if ((namespaceLow | namespaceHigh) != 0)
+                    {
+                        identifier = 0;
+                    }
+                    break;
+                default:
+                    return SkipNodeIdBody(stream, encoding);
+            }
+
+            return !SessionlessInvokeRequest.IsEnvelope(identifier) ||
+                (Skip(stream, 4) && // urisVersion
+                    SkipStringArray(stream) && // namespaceUris
+                    SkipStringArray(stream) && // serverUris
+                    SkipStringArray(stream) && // localeIds
+                    Skip(stream, 4)); // serviceId
+        }
+
+        private static bool SkipStringArray(Stream stream)
+        {
+            if (!TryReadUInt32(stream, out uint count))
+            {
+                return false;
+            }
+            // a negative length is a null array or string
+            for (int ii = 0; ii < (int)count; ii++)
+            {
+                if (!TryReadUInt32(stream, out uint length) ||
+                    ((int)length > 0 && !Skip(stream, (int)length)))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /// <summary>
         /// Skips a NodeId (OPC 10000-6 §5.2.2.9). The ExpandedNodeId flags are
         /// not valid for a NodeId and end the read.
         /// </summary>
         private static bool SkipNodeId(Stream stream)
         {
-            switch (stream.ReadByte())
+            return SkipNodeIdBody(stream, stream.ReadByte());
+        }
+
+        private static bool SkipNodeIdBody(Stream stream, int encoding)
+        {
+            switch (encoding)
             {
                 case 0x00: // two byte: identifier
                     return Skip(stream, 1);

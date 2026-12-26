@@ -1,0 +1,473 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Linq;
+using System.Text;
+using NUnit.Framework;
+using Opc.Ua.Tests;
+
+namespace Opc.Ua.Server.Tests
+{
+    /// <summary>
+    /// Decoding of the SessionlessInvoke envelope (OPC 10000-4 §6.3.2) from input that is
+    /// not trusted: index mapping, limits and malformed messages.
+    /// </summary>
+    [TestFixture]
+    [Category("Session")]
+    [Parallelizable]
+    public class SessionlessInvokeRequestTests
+    {
+        private const string First = "urn:server:first";
+        private const string Second = "urn:server:second";
+
+        [Test]
+        public void IndexesAreMappedByUri([Values] bool json)
+        {
+            SessionlessInvokeRequest envelope = Create(
+                new AddReferencesRequest
+                {
+                    ReferencesToAdd =
+                    [
+                        new AddReferencesItem
+                        {
+                            SourceNodeId = new NodeId("a", 1),
+                            ReferenceTypeId = new NodeId(35, 0),
+                            TargetNodeId = new ExpandedNodeId("b", 2, null, 1)
+                        }
+                    ]
+                });
+            envelope.NamespaceUris = [Second, First];
+            envelope.ServerUris = [Second];
+
+            var request = (AddReferencesRequest)Decode(envelope, json).Request!;
+
+            AddReferencesItem item = request.ReferencesToAdd[0];
+            Assert.That(item.SourceNodeId, Is.EqualTo(new NodeId("a", 2)));
+            Assert.That(item.ReferenceTypeId, Is.EqualTo(new NodeId(35, 0)));
+            Assert.That(item.TargetNodeId.NamespaceIndex, Is.EqualTo(1));
+            Assert.That(item.TargetNodeId.ServerIndex, Is.EqualTo(2));
+        }
+
+        [Test]
+        public void IndexesInNestedValuesAreMapped([Values] bool json)
+        {
+            SessionlessInvokeRequest envelope = Create(
+                new WriteRequest
+                {
+                    NodesToWrite =
+                    [
+                        new WriteValue
+                        {
+                            NodeId = new NodeId("a", 1),
+                            AttributeId = Attributes.Value,
+                            Value = new DataValue(new Variant(new ExtensionObject(new ReadValueId
+                            {
+                                NodeId = new NodeId("nested", 1),
+                                DataEncoding = new QualifiedName("name", 1)
+                            })))
+                        }
+                    ]
+                });
+            envelope.NamespaceUris = [Second];
+
+            var request = (WriteRequest)Decode(envelope, json).Request!;
+
+            Assert.That(
+                request.NodesToWrite[0].Value.WrappedValue.TryGetValue(out ExtensionObject value), Is.True);
+            Assert.That(value.TryGetValue(out ReadValueId nested), Is.True);
+            Assert.That(nested.NodeId, Is.EqualTo(new NodeId("nested", 2)));
+            Assert.That(nested.DataEncoding, Is.EqualTo(new QualifiedName("name", 2)));
+        }
+
+        /// <summary>
+        /// An index the envelope does not define, or whose URI is null, empty or not known,
+        /// is no index of the server: it must not address another namespace.
+        /// </summary>
+        [Test]
+        public void UndefinedIndexesAddressNoNamespace([Values] bool json)
+        {
+            string?[][] lists =
+            [
+                [],
+                ["urn:unknown", "urn:unknown"],
+                [null, null],
+                [string.Empty, string.Empty]
+            ];
+            foreach (string?[] uris in lists)
+            {
+                SessionlessInvokeRequest envelope = Create(new ReadRequest
+                {
+                    NodesToRead =
+                    [
+                        .. new ushort[] { 0, 1, 2, 3, ushort.MaxValue }
+                            .Select(ii => new ReadValueId { NodeId = new NodeId("a", ii) })
+                    ]
+                });
+                envelope.NamespaceUris = uris;
+
+                var request = (ReadRequest)Decode(envelope, json).Request!;
+
+                Assert.That(request.NodesToRead[0].NodeId.NamespaceIndex, Is.Zero);
+                for (int ii = 1; ii < request.NodesToRead.Count; ii++)
+                {
+                    Assert.That(
+                        request.NodesToRead[ii].NodeId.NamespaceIndex,
+                        Is.GreaterThanOrEqualTo(3),
+                        $"index {ii} of [{string.Join(",", uris)}]");
+                }
+            }
+        }
+
+        /// <summary>
+        /// A URI may be listed more than once, and the one of namespace 0 too.
+        /// </summary>
+        [Test]
+        public void DuplicateUrisAreMapped()
+        {
+            SessionlessInvokeRequest envelope = Create(new ReadRequest
+            {
+                NodesToRead =
+                [
+                    new ReadValueId { NodeId = new NodeId("a", 1) },
+                    new ReadValueId { NodeId = new NodeId("a", 2) },
+                    new ReadValueId { NodeId = new NodeId("a", 3) }
+                ]
+            });
+            envelope.NamespaceUris = [Second, Second, Ua.Namespaces.OpcUa];
+
+            var request = (ReadRequest)Decode(envelope).Request!;
+
+            Assert.That(
+                request.NodesToRead.ToArray()!.Select(n => n.NodeId.NamespaceIndex),
+                Is.EqualTo(new ushort[] { 2, 2, 0 }));
+        }
+
+        [Test]
+        public void IndexesAreNotMappedIfTheVersionIsGiven([Values] bool json)
+        {
+            SessionlessInvokeRequest envelope = Create(new ReadRequest
+            {
+                NodesToRead = [new ReadValueId { NodeId = new NodeId("a", 1) }]
+            });
+            envelope.UrisVersion = 1;
+            envelope.NamespaceUris = [Second];
+
+            Assert.That(
+                ((ReadRequest)Decode(envelope, json).Request!).NodesToRead[0].NodeId,
+                Is.EqualTo(new NodeId("a", 1)));
+        }
+
+        /// <summary>
+        /// The mapping of an envelope does not stay in the decoder a thread uses again.
+        /// </summary>
+        [Test]
+        public void TheMappingEndsWithTheMessage()
+        {
+            var read = new ReadRequest { NodesToRead = [new ReadValueId { NodeId = new NodeId("a", 1) }] };
+            SessionlessInvokeRequest envelope = Create(read);
+            envelope.NamespaceUris = [Second];
+            ServiceMessageContext context = Context();
+
+            for (int ii = 0; ii < 3; ii++)
+            {
+                var mapped = (SessionlessInvokeRequest)BinaryDecoder.DecodeMessageWithThreadDecoder<IServiceRequest>(
+                    new ArraySegment<byte>(Encode(envelope, json: false)), context, SessionlessInvokeRequest.Create);
+                var plain = (ReadRequest)BinaryDecoder.DecodeMessageWithThreadDecoder<IServiceRequest>(
+                    new ArraySegment<byte>(Encode(read, json: false)), context, SessionlessInvokeRequest.Create);
+
+                Assert.That(
+                    ((ReadRequest)mapped.Request!).NodesToRead[0].NodeId, Is.EqualTo(new NodeId("a", 2)));
+                Assert.That(plain.NodesToRead[0].NodeId, Is.EqualTo(new NodeId("a", 1)));
+            }
+        }
+
+        [Test]
+        public void TooManyUrisAreRefused([Values] bool json, [Values] bool servers)
+        {
+            foreach (int count in new[] { SessionlessInvokeRequest.MaxUris, SessionlessInvokeRequest.MaxUris + 1 })
+            {
+                SessionlessInvokeRequest envelope = Create(new ReadRequest());
+                string?[] uris = [.. Enumerable.Repeat(First, count)];
+                if (servers)
+                {
+                    envelope.ServerUris = uris;
+                }
+                else
+                {
+                    envelope.NamespaceUris = uris;
+                }
+
+                if (count > SessionlessInvokeRequest.MaxUris)
+                {
+                    AssertRefused(() => _ = Decode(envelope, json), StatusCodes.BadEncodingLimitsExceeded);
+                }
+                else
+                {
+                    Assert.That(Decode(envelope, json).Request, Is.Not.Null);
+                }
+            }
+        }
+
+        /// <summary>
+        /// The limits of the server apply to the arrays and strings of the envelope.
+        /// </summary>
+        [Test]
+        public void TheLimitsOfTheServerApply([Values] bool json)
+        {
+            ServiceMessageContext context = Context();
+            context.MaxArrayLength = 10;
+            SessionlessInvokeRequest envelope = Create(new ReadRequest());
+            envelope.LocaleIds = [.. Enumerable.Repeat("en", 11)];
+            AssertRefused(() => _ = Decode(envelope, json, context), StatusCodes.BadEncodingLimitsExceeded);
+
+            context = Context();
+            context.MaxStringLength = 10;
+            envelope.LocaleIds = [new string('x', 11)];
+            AssertRefused(() => _ = Decode(envelope, json, context), StatusCodes.BadEncodingLimitsExceeded);
+        }
+
+        /// <summary>
+        /// The body of a service that needs a session is not decoded, so an envelope cannot
+        /// be nested in another one either.
+        /// </summary>
+        [Test]
+        public void OnlyBodiesOfSessionlessServicesAreDecoded([Values] bool json)
+        {
+            SessionlessInvokeRequest inner = Create(new ReadRequest());
+            IServiceRequest[] requests = [new CreateSubscriptionRequest(), new CreateSessionRequest(), inner];
+            foreach (IServiceRequest request in requests)
+            {
+                request.RequestHeader = new RequestHeader { RequestHandle = 4711 };
+                SessionlessInvokeRequest decoded = Decode(Create(request), json);
+
+                Assert.That(decoded.Request, Is.Null);
+                if (request != inner)
+                {
+                    Assert.That(decoded.RequestHeader.RequestHandle, Is.EqualTo(4711));
+                }
+            }
+        }
+
+        /// <summary>
+        /// The envelope is a message only: inside of an ExtensionObject it stays opaque in
+        /// JSON, and is not the structure of the DataType in binary. It never changes the
+        /// indexes of the message that contains it.
+        /// </summary>
+        [Test]
+        public void AnEnvelopeInAnExtensionObjectIsNotDecoded([Values] bool json)
+        {
+            ReadRequest inner = new() { NodesToRead = [new ReadValueId { NodeId = new NodeId("a", 1) }] };
+            SessionlessInvokeRequest envelope = Create(inner);
+            envelope.NamespaceUris = [Second];
+            var request = new WriteRequest
+            {
+                NodesToWrite =
+                [
+                    new WriteValue { Value = new DataValue(new Variant(new ExtensionObject(envelope))) },
+                    new WriteValue { NodeId = new NodeId("a", 1) }
+                ]
+            };
+
+            byte[] message = Encode(request, json);
+            if (!json)
+            {
+                Assert.That(
+                    () => DecodeMessage(message, json, Context()),
+                    Throws.InstanceOf<ServiceResultException>());
+                return;
+            }
+            var decoded = (WriteRequest)DecodeMessage(message, json, Context());
+
+            Assert.That(
+                decoded.NodesToWrite[0].Value.WrappedValue.TryGetValue(out ExtensionObject value), Is.True);
+            Assert.That(value.TryGetValue(out SessionlessInvokeRequest? _), Is.False);
+            Assert.That(decoded.NodesToWrite[1].NodeId, Is.EqualTo(new NodeId("a", 1)));
+        }
+
+        /// <summary>
+        /// Every truncated message is refused with a ServiceResultException.
+        /// </summary>
+        [Test]
+        public void TruncatedMessagesAreRefused()
+        {
+            byte[] message = Encode(CreateRead(), json: false);
+            for (int length = 0; length < message.Length; length++)
+            {
+                byte[] truncated = message.AsSpan(0, length).ToArray();
+                Assert.That(
+                    () => DecodeMessage(truncated, json: false, Context()),
+                    Throws.InstanceOf<ServiceResultException>(),
+                    $"length {length}");
+            }
+        }
+
+        /// <summary>
+        /// A message with a damaged byte is either decoded or refused with a
+        /// ServiceResultException.
+        /// </summary>
+        [Test]
+        public void DamagedMessagesDoNotFailUnexpectedly([Values] bool json)
+        {
+            byte[] message = Encode(CreateRead(), json);
+            byte[] values = [0, 1, 0x7F, 0x80, 0xFF];
+            for (int ii = 0; ii < message.Length; ii++)
+            {
+                foreach (byte value in values)
+                {
+                    byte[] damaged = (byte[])message.Clone();
+                    damaged[ii] = value;
+                    try
+                    {
+                        DecodeMessage(damaged, json, Context());
+                    }
+                    catch (ServiceResultException)
+                    {
+                        // refused
+                    }
+                }
+            }
+        }
+
+        [TestCase("{}", null)]
+        [TestCase(/*lang=json,strict*/ "{\"ServiceId\":629}", null)]
+        [TestCase(/*lang=json,strict*/ "{\"ServiceId\":629,\"Body\":null}", null)]
+        [TestCase(/*lang=json,strict*/ "{\"ServiceId\":629,\"Body\":5}", "invalid")]
+        [TestCase(/*lang=json,strict*/ "{\"ServiceId\":629,\"Body\":[]}", "invalid")]
+        [TestCase(/*lang=json,strict*/ "{\"ServiceId\":629,\"Body\":{}}", null)]
+        [TestCase(/*lang=json,strict*/ "{\"ServiceId\":-1,\"Body\":{}}", null)]
+        [TestCase(/*lang=json,strict*/ "{\"ServiceId\":629,\"NamespaceUris\":5,\"Body\":{}}", null)]
+        [TestCase(/*lang=json,strict*/ "{\"ServiceId\":629,\"UrisVersion\":\"x\",\"Body\":{}}", null)]
+        public void IncompleteJsonDoesNotFailUnexpectedly(string body, string? _)
+        {
+            string json = "{\"UaTypeId\":\"i=15901\"" + (body.Length > 2 ? "," + body[1..] : "}");
+            try
+            {
+                var envelope = (SessionlessInvokeRequest)DecodeMessage(
+                    Encoding.UTF8.GetBytes(json), json: true, Context());
+                Assert.That(envelope.RequestHeader, Is.Not.Null);
+            }
+            catch (ServiceResultException e)
+            {
+                Assert.That(
+                    e.StatusCode,
+                    Is.AnyOf(StatusCodes.BadDecodingError, StatusCodes.BadInvalidArgument));
+            }
+        }
+
+        /// <summary>
+        /// JSON messages address the namespace by index or by URI.
+        /// </summary>
+        [TestCase("ns=1;s=a", 2)]
+        [TestCase("nsu=urn:server:second;s=a", 2)]
+        [TestCase("nsu=urn:server:first;s=a", 1)]
+        [TestCase("s=a", 0)]
+        public void JsonNodeIdsAreMapped(string nodeId, int expected)
+        {
+            string json = "{\"UaTypeId\":\"i=15901\",\"NamespaceUris\":[\"" + Second + "\"]," +
+                "\"ServiceId\":629,\"Body\":{\"NodesToRead\":[{\"NodeId\":\"" + nodeId + "\",\"AttributeId\":13}]}}";
+
+            var envelope = (SessionlessInvokeRequest)DecodeMessage(
+                Encoding.UTF8.GetBytes(json), json: true, Context());
+
+            Assert.That(
+                ((ReadRequest)envelope.Request!).NodesToRead[0].NodeId,
+                Is.EqualTo(new NodeId("a", (ushort)expected)));
+        }
+
+        /// <summary>
+        /// The services the envelope carries are those the session manager runs without a
+        /// session.
+        /// </summary>
+        [Test]
+        public void TheEnvelopeCarriesTheSessionlessServices()
+        {
+            RequestType[] requestTypes = [.. Enum.GetValues(typeof(RequestType)).Cast<RequestType>()];
+            int allowed = 0;
+            foreach (RequestType requestType in requestTypes)
+            {
+                System.Reflection.FieldInfo? field = typeof(DataTypes).GetField(requestType + "Request");
+                if (field == null)
+                {
+                    Assert.That(SessionManager.IsSessionlessService(requestType), Is.False);
+                    continue;
+                }
+                uint serviceId = (uint)field.GetValue(null)!;
+                bool sessionless = SessionManager.IsSessionlessService(requestType);
+                Assert.That(
+                    SessionlessInvokeRequest.IsSessionlessService(serviceId),
+                    Is.EqualTo(sessionless),
+                    requestType.ToString());
+                allowed += sessionless ? 1 : 0;
+            }
+            Assert.That(allowed, Is.EqualTo(14));
+        }
+
+        private static SessionlessInvokeRequest CreateRead()
+        {
+            SessionlessInvokeRequest envelope = Create(new ReadRequest
+            {
+                RequestHeader = new RequestHeader
+                {
+                    AuthenticationToken = new NodeId("token", 0),
+                    RequestHandle = 1
+                },
+                NodesToRead = [new ReadValueId { NodeId = new NodeId("a", 1), AttributeId = 13 }]
+            });
+            envelope.NamespaceUris = [First, Second];
+            envelope.ServerUris = [First];
+            envelope.LocaleIds = ["en"];
+            return envelope;
+        }
+
+        private static SessionlessInvokeRequest Create(IServiceRequest request)
+        {
+            Assert.That(request.TypeId.TryGetValue(out uint serviceId), Is.True);
+            return new SessionlessInvokeRequest { ServiceId = serviceId, Request = request };
+        }
+
+        private static ServiceMessageContext Context()
+        {
+            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            context.NamespaceUris = new NamespaceTable([Ua.Namespaces.OpcUa, First, Second]);
+            context.ServerUris = new StringTable(["urn:server", First, Second]);
+            return context;
+        }
+
+        private static byte[] Encode(IEncodeable message, bool json)
+        {
+            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            if (!json)
+            {
+                return BinaryEncoder.EncodeMessage(message, context);
+            }
+            using var stream = new System.IO.MemoryStream();
+            using (var encoder = new JsonEncoder(stream, context, JsonEncoderOptions.Compact))
+            {
+                encoder.EncodeMessage(message, message.TypeId);
+            }
+            return stream.ToArray();
+        }
+
+        private static IServiceRequest DecodeMessage(byte[] message, bool json, ServiceMessageContext context)
+        {
+            return json
+                ? Bindings.JsonRequestMapper.DecodeRequest(message, context)
+                : ServiceRequestDecoder.FromBinary(message, context);
+        }
+
+        private static SessionlessInvokeRequest Decode(
+            SessionlessInvokeRequest envelope,
+            bool json = false,
+            ServiceMessageContext? context = null)
+        {
+            return (SessionlessInvokeRequest)DecodeMessage(Encode(envelope, json), json, context ?? Context());
+        }
+
+        private static void AssertRefused(Action decode, StatusCode expected)
+        {
+            ServiceResultException? error = Assert.Throws<ServiceResultException>(decode);
+            Assert.That(error!.StatusCode, Is.EqualTo(expected));
+        }
+    }
+}

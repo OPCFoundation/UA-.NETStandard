@@ -32,7 +32,7 @@ namespace Opc.Ua.Server
     /// </remarks>
     public partial class StandardServer : SessionServerBase, IStandardServer, IAsyncDisposable, IServerSessionBindingProvider,
         IRequestParkingPolicySource, IServerApplicationCertificateActivator, INodeManagerLifecycleHost,
-        ISessionEstablishmentHost, IServerBootstrapHost
+        ISessionEstablishmentHost, IServerBootstrapHost, ISessionlessInvokeServer
     {
         /// <inheritdoc/>
         public StandardServer(ITelemetryContext telemetry)
@@ -2410,6 +2410,12 @@ namespace Opc.Ua.Server
         {
             return ValidateRequestAsync(
                 secureChannelContext, requestHeader, requestType, requestLifetime, null);
+        }
+
+        /// <inheritdoc/>
+        void ISessionlessInvokeServer.ValidateSessionlessInvoke(SecureChannelContext secureChannelContext)
+        {
+            SessionManager.Require(ServerInternal.SessionManager).ValidateSessionlessInvoke(secureChannelContext);
         }
 
         /// <summary>

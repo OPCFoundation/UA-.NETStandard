@@ -130,6 +130,17 @@ namespace Opc.Ua.Server
             }
         }
 
+        /// <summary>
+        /// Returns the UrisVersion, raised first when a table changed since the last update.
+        /// </summary>
+        /// <param name="server">The server.</param>
+        /// <returns>The UrisVersion, or 0 when the server does not have the Property.</returns>
+        public static uint GetCurrent(IServerInternal server)
+        {
+            Update(server);
+            return GetProperty(server)?.Value ?? 0;
+        }
+
         private static PropertyState<uint>? GetProperty(IServerInternal? server)
         {
             return server?.ServerNodeManager?

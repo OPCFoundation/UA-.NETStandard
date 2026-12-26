@@ -267,6 +267,22 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Sets already resolved mappings of the namespace and server indexes.
+        /// </summary>
+        /// <param name="namespaceMappings">The namespace index for each index in the data.</param>
+        /// <param name="serverMappings">The server index for each index in the data.</param>
+        internal void SetIndexMappings(ushort[]? namespaceMappings, ushort[]? serverMappings)
+        {
+            m_namespaceMappings = namespaceMappings;
+            m_serverMappings = serverMappings;
+        }
+
+        /// <summary>
+        /// The number of bytes left to decode, or -1 if unknown.
+        /// </summary>
+        internal long RemainingLength => GetRemainingLength();
+
+        /// <summary>
         /// Adopts already resolved mapping tables and the current nesting depth
         /// from an outer decoder. Used when an ExtensionObject body is decoded
         /// from inside another decoder - the nested body is part of the same
@@ -529,6 +545,20 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Decodes a message from a sequence of buffers that may be one of the
+        /// messages <paramref name="createMessage"/> creates.
+        /// </summary>
+        /// <typeparam name="T">The type of the message to read</typeparam>
+        internal static T DecodeMessage<T>(
+            ReadOnlySequence<byte> buffers,
+            IServiceMessageContext context,
+            Func<NodeId, IEncodeable?> createMessage) where T : IEncodeable
+        {
+            using var decoder = new BinaryDecoder(buffers, context);
+            return decoder.DecodeMessage<T>(createMessage);
+        }
+
+        /// <summary>
         /// Checks the length of a message in a sequence of buffers.
         /// </summary>
         /// <exception cref="ServiceResultException">with
@@ -564,9 +594,11 @@ namespace Opc.Ua
         /// <typeparam name="T">The type of the message.</typeparam>
         /// <param name="buffer">The buffer that holds the message.</param>
         /// <param name="context">The message context.</param>
+        /// <param name="createMessage">See <see cref="DecodeMessage{T}(Func{NodeId, IEncodeable})"/>.</param>
         internal static T DecodeMessageWithThreadDecoder<T>(
             ArraySegment<byte> buffer,
-            IServiceMessageContext context)
+            IServiceMessageContext context,
+            Func<NodeId, IEncodeable?>? createMessage = null)
             where T : IEncodeable
         {
             BinaryDecoder? decoder = t_messageDecoder;
@@ -580,25 +612,27 @@ namespace Opc.Ua
                 decoder.BeginMessage(buffer, context);
             }
 
-            return DecodeLentMessage<T>(decoder);
+            return DecodeLentMessage<T>(decoder, createMessage);
         }
 
         /// <summary>
         /// Decodes a message from the chunks it was received in with the decoder
         /// of the thread, see
-        /// <see cref="DecodeMessageWithThreadDecoder{T}(ArraySegment{byte}, IServiceMessageContext)"/>.
+        /// <see cref="DecodeMessageWithThreadDecoder{T}(ArraySegment{byte}, IServiceMessageContext, Func{NodeId, IEncodeable})"/>.
         /// </summary>
         /// <typeparam name="T">The type of the message.</typeparam>
         /// <param name="chunks">The chunks that hold the message.</param>
         /// <param name="context">The message context.</param>
+        /// <param name="createMessage">See <see cref="DecodeMessage{T}(Func{NodeId, IEncodeable})"/>.</param>
         internal static T DecodeMessageWithThreadDecoder<T>(
             IReadOnlyList<ArraySegment<byte>> chunks,
-            IServiceMessageContext context)
+            IServiceMessageContext context,
+            Func<NodeId, IEncodeable?>? createMessage = null)
             where T : IEncodeable
         {
             if (chunks.Count == 1)
             {
-                return DecodeMessageWithThreadDecoder<T>(chunks[0], context);
+                return DecodeMessageWithThreadDecoder<T>(chunks[0], context, createMessage);
             }
 
             BinaryDecoder? decoder = t_messageDecoder;
@@ -612,7 +646,7 @@ namespace Opc.Ua
                 decoder.BeginMessage(chunks, context);
             }
 
-            return DecodeLentMessage<T>(decoder);
+            return DecodeLentMessage<T>(decoder, createMessage);
         }
 
         /// <summary>
@@ -620,12 +654,14 @@ namespace Opc.Ua
         /// to the thread.
         /// </summary>
         /// <typeparam name="T">The type of the message.</typeparam>
-        private static T DecodeLentMessage<T>(BinaryDecoder decoder) where T : IEncodeable
+        private static T DecodeLentMessage<T>(
+            BinaryDecoder decoder,
+            Func<NodeId, IEncodeable?>? createMessage) where T : IEncodeable
         {
             T message;
             try
             {
-                message = decoder.DecodeMessage<T>();
+                message = decoder.DecodeMessage<T>(createMessage);
             }
             catch
             {
@@ -845,16 +881,49 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public T DecodeMessage<T>() where T : IEncodeable
         {
+            return DecodeMessage<T>(null);
+        }
+
+        /// <summary>
+        /// Decodes a message that may be one of the messages
+        /// <paramref name="createMessage"/> creates.
+        /// </summary>
+        /// <remarks>
+        /// Such a type is accepted as the message only. Were it registered with the
+        /// factory, it could also be decoded from an ExtensionObject inside a message.
+        /// </remarks>
+        /// <typeparam name="T">The type of the message to read</typeparam>
+        /// <param name="createMessage">Returns the instance to decode a message with the
+        /// encoding id into, or <c>null</c> to use the type the factory knows.</param>
+        internal T DecodeMessage<T>(Func<NodeId, IEncodeable?>? createMessage) where T : IEncodeable
+        {
             int start = Position;
 
             // read the node id.
             NodeId typeId = ReadNodeId(null);
 
-            // convert to absolute node id.
-            var absoluteId = NodeId.ToExpandedNodeId(typeId, Context.NamespaceUris);
-
             // read the message.
-            T message = ReadEncodeable<T>(null, absoluteId);
+            T message;
+            if (createMessage?.Invoke(typeId) is T created)
+            {
+                CountEncodeable();
+                CheckAndIncrementNestingLevel();
+                try
+                {
+                    created.Decode(this);
+                }
+                finally
+                {
+                    m_nestingLevel--;
+                }
+                message = created;
+            }
+            else
+            {
+                // convert to absolute node id.
+                message = ReadEncodeable<T>(
+                    null, NodeId.ToExpandedNodeId(typeId, Context.NamespaceUris));
+            }
 
             // check that the max message size was not exceeded.
             int messageLength = Position - start;

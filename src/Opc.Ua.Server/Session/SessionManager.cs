@@ -1757,6 +1757,23 @@ namespace Opc.Ua.Server
                     return new OperationContext(requestHeader, secureChannelContext, requestType, requestLifetime);
                 }
 
+                if (requestLifetime is { SessionlessInvoke: not null })
+                {
+                    // Sent in a SessionlessInvoke envelope: never run as a Session, even
+                    // if the token names one.
+                    if (!IsSessionlessService(requestType))
+                    {
+                        throw new ServiceResultException(StatusCodes.BadServiceUnsupported);
+                    }
+
+                    return await CreateSessionlessContextAsync(
+                            requestHeader,
+                            secureChannelContext,
+                            requestType,
+                            requestLifetime)
+                        .ConfigureAwait(false);
+                }
+
                 // find session.
                 if (!m_sessions.TryGetValue(requestHeader.AuthenticationToken, out session))
                 {
@@ -1959,11 +1976,10 @@ namespace Opc.Ua.Server
                 // (§6.3.1). A token that names no Session stays
                 // Bad_SessionIdInvalid, which is what a Client whose
                 // Session expired needs to see.
-                if (requestHeader.AuthenticationToken.IsNull)
+                if (requestHeader.AuthenticationToken.IsNull ||
+                    requestLifetime is { SessionlessInvoke: not null })
                 {
-                    throw ServiceResultException.Create(
-                        StatusCodes.BadServiceUnsupported,
-                        "Session-less Service invocation is not enabled on this Server.");
+                    throw SessionlessInvocationNotEnabled();
                 }
                 throw new ServiceResultException(StatusCodes.BadSessionIdInvalid);
             }
@@ -1995,12 +2011,22 @@ namespace Opc.Ua.Server
                         requestLifetime.CancellationToken)
                     .ConfigureAwait(false);
 
+                string[] preferredLocales = [];
+                if (requestLifetime.SessionlessInvoke is { } envelope)
+                {
+                    ValidateUrisVersion(envelope.UrisVersion);
+                    preferredLocales = Session.GetPreferredLocales(envelope.LocaleIds);
+                }
+
                 var context = new OperationContext(
                     requestHeader,
                     secureChannelContext,
                     requestType,
                     requestLifetime,
-                    MapSessionlessRoles(identity, secureChannelContext));
+                    MapSessionlessRoles(identity, secureChannelContext))
+                {
+                    PreferredLocales = preferredLocales
+                };
 
                 if (lease != null)
                 {
@@ -2013,6 +2039,54 @@ namespace Opc.Ua.Server
             {
                 lease?.Dispose();
             }
+        }
+
+        /// <summary>
+        /// Checks that a SessionlessInvoke envelope (OPC 10000-4 §6.3.1) is accepted from a
+        /// channel: Session-less invocation has to be enabled, and the channel has to encrypt,
+        /// with or without an Access Token.
+        /// </summary>
+        /// <param name="secureChannelContext">The channel the envelope arrived on.</param>
+        /// <exception cref="ServiceResultException">The envelope is not accepted.</exception>
+        internal void ValidateSessionlessInvoke(SecureChannelContext secureChannelContext)
+        {
+            if (SessionlessInvocation == null)
+            {
+                throw SessionlessInvocationNotEnabled();
+            }
+            if (!IsConfidential(secureChannelContext))
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadSecurityModeInsufficient,
+                    "The SessionlessInvoke Service requires an encrypted SecureChannel.");
+            }
+        }
+
+        /// <summary>
+        /// Checks the urisVersion of a SessionlessInvoke envelope (OPC 10000-4 §6.3.2). The
+        /// value 0 is ignored: the envelope lists the URIs instead.
+        /// </summary>
+        /// <remarks>
+        /// §6.3.3 names the result Bad_VersionTimeInvalid, but the StatusCodes of OPC 10000-6
+        /// (1.05.07) assign no value to it, so the closest one is returned.
+        /// </remarks>
+        /// <exception cref="ServiceResultException">The version is not that of the Server.</exception>
+        private void ValidateUrisVersion(uint urisVersion)
+        {
+            if (urisVersion != 0 && urisVersion != ServerUrisVersion.GetCurrent(m_server))
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadInvalidArgument,
+                    "Bad_VersionTimeInvalid: the urisVersion {0} is not the UrisVersion of the Server.",
+                    urisVersion);
+            }
+        }
+
+        private static ServiceResultException SessionlessInvocationNotEnabled()
+        {
+            return ServiceResultException.Create(
+                StatusCodes.BadServiceUnsupported,
+                "Session-less Service invocation is not enabled on this Server.");
         }
 
         /// <summary>
@@ -2110,7 +2184,7 @@ namespace Opc.Ua.Server
                 // "The SecureChannel shall have encryption enabled to prevent
                 // eavesdroppers from seeing the Access Token." HTTPS and
                 // bearer-authenticated OpenAPI WebSockets use TLS.
-                if (endpoint == null || (secureChannelContext.WssBearerIdentity == null && !IsConfidential(endpoint)))
+                if (endpoint == null || !IsConfidential(secureChannelContext))
                 {
                     throw ServiceResultException.Create(
                         StatusCodes.BadSecurityModeInsufficient,
@@ -2276,14 +2350,16 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Returns whether the channel of <paramref name="endpoint"/> keeps
-        /// an Access Token confidential: SignAndEncrypt, or an HTTPS
-        /// endpoint, whose transport encrypts.
+        /// Returns whether a channel keeps an Access Token confidential:
+        /// SignAndEncrypt, an HTTPS endpoint, whose transport encrypts, or a
+        /// bearer-authenticated OpenAPI WebSocket, which uses TLS.
         /// </summary>
-        private static bool IsConfidential(EndpointDescription endpoint)
+        private static bool IsConfidential(SecureChannelContext secureChannelContext)
         {
-            return endpoint.SecurityMode == MessageSecurityMode.SignAndEncrypt ||
-                (endpoint.EndpointUrl != null && Utils.IsUriHttpsScheme(endpoint.EndpointUrl));
+            return secureChannelContext.EndpointDescription is { } endpoint &&
+                (secureChannelContext.WssBearerIdentity != null ||
+                    endpoint.SecurityMode == MessageSecurityMode.SignAndEncrypt ||
+                    (endpoint.EndpointUrl != null && Utils.IsUriHttpsScheme(endpoint.EndpointUrl)));
         }
 
         /// <summary>

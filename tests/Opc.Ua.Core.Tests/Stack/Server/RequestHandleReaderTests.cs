@@ -160,6 +160,8 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         [TestCase("{\"RequestHeader\":{\"RequestHandle\":42}, broken", 42u)]
         [TestCase("{\"UaBody\":{\"RequestHeader\":{\"RequestHandle\":42}}}", 0u)]
         [TestCase("{\"Other\":{\"RequestHeader\":{\"RequestHandle\":42}}}", 0u)]
+        [TestCase("{\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}}}", 42u)]
+        [TestCase("{\"Body\":{\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}}}}", 0u)]
         [TestCase("{\"RequestHandle\":42}", 0u)]
         [TestCase("{\"RequestHeader\":{\"RequestHandle\":\"42\"}}", 0u)]
         [TestCase("{\"RequestHeader\":{\"RequestHandle\":-1}}", 0u)]
@@ -169,6 +171,45 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         public void FromJsonFindsOnlyTheRequestHeaderHandle(string json, uint expected)
         {
             Assert.That(RequestHandleReader.FromJson(Encoding.UTF8.GetBytes(json)), Is.EqualTo(expected));
+        }
+
+        /// <summary>
+        /// The RequestHeader of a SessionlessInvoke request is in its body
+        /// (OPC 10000-4 §6.3.2).
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ReadsHandleInSessionlessInvokeRequest(bool emptyLists)
+        {
+            var request = new SessionlessInvokeRequest
+            {
+                NamespaceUris = emptyLists ? default : ["urn:a", null, string.Empty],
+                ServerUris = emptyLists ? [] : ["urn:b"],
+                LocaleIds = emptyLists ? default : ["en", "de"],
+                ServiceId = DataTypes.ReadRequest,
+                Request = CreateOversizedRequest(stringAuthenticationToken: true)
+            };
+            byte[] message = BinaryEncoder.EncodeMessage(request, CreateContext(0));
+            using var memory = new MemoryStream();
+            using (var encoder = new JsonEncoder(memory, CreateContext(0), JsonEncoderOptions.Compact))
+            {
+                encoder.EncodeMessage(request, request.TypeId);
+            }
+
+            Assert.That(RequestHandleReader.FromBinary(message), Is.EqualTo(kRequestHandle));
+            Assert.That(RequestHandleReader.FromJson(memory.ToArray()), Is.EqualTo(kRequestHandle));
+
+            // truncated in the envelope, and with string and array lengths beyond the message
+            for (int length = 0; length < 40; length++)
+            {
+                Assert.That(RequestHandleReader.FromBinary(message.AsSpan(0, length).ToArray()), Is.Zero);
+            }
+            byte[] damaged = (byte[])message.Clone();
+            damaged[8] = 0xFF; // the namespaceUris follow the encoding id and the urisVersion
+            damaged[9] = 0xFF;
+            damaged[10] = 0xFF;
+            damaged[11] = 0x7F;
+            Assert.That(RequestHandleReader.FromBinary(damaged), Is.Zero);
         }
 
         [Test]

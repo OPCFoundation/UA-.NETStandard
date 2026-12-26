@@ -871,9 +871,7 @@ namespace Opc.Ua.Bindings
                 IServiceRequest input;
                 try
                 {
-                    input = BinaryDecoder.DecodeMessage<IServiceRequest>(
-                        buffer,
-                        m_quotas.MessageContext);
+                    input = ServiceRequestDecoder.FromBinary(buffer, m_quotas.MessageContext);
                 }
                 catch (ServiceResultException sre)
                 {
@@ -3196,7 +3194,7 @@ namespace Opc.Ua.Bindings
                         IServiceRequest request;
                         try
                         {
-                            request = JsonDecoder.DecodeMessage<IServiceRequest>(
+                            request = ServiceRequestDecoder.FromJson(
                                 messageBytes,
                                 m_quotas.MessageContext);
                         }
@@ -4158,7 +4156,7 @@ namespace Opc.Ua.Bindings
             IServiceResponse response;
             try
             {
-                IServiceRequest request = JsonDecoder.DecodeMessage<IServiceRequest>(
+                IServiceRequest request = ServiceRequestDecoder.FromJson(
                     messageBytes, m_quotas.MessageContext);
                 request.RequestHeader ??= new RequestHeader();
                 if (channelContext.EndpointDescription == null && !IsDiscoveryRequest(request.TypeId))

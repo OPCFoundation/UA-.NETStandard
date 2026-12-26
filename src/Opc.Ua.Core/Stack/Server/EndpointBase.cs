@@ -23,7 +23,7 @@ namespace Opc.Ua
         /// </summary>
         protected EndpointBase()
         {
-            SupportedServices = [];
+            SupportedServices = CreateSupportedServices();
 
             try
             {
@@ -53,7 +53,7 @@ namespace Opc.Ua
             m_server = host.Server;
             m_logger = MessageContext.Telemetry.CreateLogger(this);
 
-            SupportedServices = [];
+            SupportedServices = CreateSupportedServices();
         }
 
         /// <summary>
@@ -65,7 +65,7 @@ namespace Opc.Ua
             m_server = server ?? throw new ArgumentNullException(nameof(server));
             m_logger = MessageContext.Telemetry.CreateLogger(this);
 
-            SupportedServices = [];
+            SupportedServices = CreateSupportedServices();
         }
 
         /// <inheritdoc/>
@@ -270,7 +270,7 @@ namespace Opc.Ua
                     throw new ServiceResultException(StatusCodes.BadInvalidArgument);
                 }
 
-                serviceRequest = BinaryDecoder.DecodeMessage<IServiceRequest>(
+                serviceRequest = ServiceRequestDecoder.FromBinary(
                     request.InvokeServiceRequest,
                     MessageContext);
 
@@ -379,6 +379,57 @@ namespace Opc.Ua
             }
 
             return service;
+        }
+
+        /// <summary>
+        /// The services every endpoint handles itself: the SessionlessInvoke envelope.
+        /// </summary>
+        private Dictionary<ExpandedNodeId, ServiceDefinition> CreateSupportedServices()
+        {
+            return new Dictionary<ExpandedNodeId, ServiceDefinition>
+            {
+                [DataTypeIds.SessionlessInvokeRequestType] = new ServiceDefinition(
+                    typeof(SessionlessInvokeRequest),
+                    new InvokeService(InvokeSessionlessAsync))
+            };
+        }
+
+        /// <summary>
+        /// Invokes the Service in a SessionlessInvoke envelope (OPC 10000-4 §6.3).
+        /// </summary>
+        /// <remarks>
+        /// The Service runs like one that was sent without the envelope and checks the caller
+        /// itself. A failed Service is answered with its ServiceFault, which has no envelope.
+        /// </remarks>
+        /// <exception cref="ServiceResultException">The envelope is not accepted.</exception>
+        private async ValueTask<IServiceResponse> InvokeSessionlessAsync(
+            IServiceRequest request,
+            SecureChannelContext secureChannelContext,
+            RequestLifetime requestLifetime)
+        {
+            var envelope = (SessionlessInvokeRequest)request;
+            if (envelope.Request is not { } serviceRequest ||
+                ServerForContext is not ISessionlessInvokeServer server)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadServiceUnsupported,
+                    "The Service {0} cannot be invoked without a Session.",
+                    envelope.ServiceId);
+            }
+
+            server.ValidateSessionlessInvoke(secureChannelContext);
+
+            ServiceDefinition service = FindService(serviceRequest.TypeId);
+            requestLifetime.SessionlessInvoke = new SessionlessInvokeParameters(
+                envelope.UrisVersion,
+                envelope.LocaleIds);
+            IServiceResponse response = await service
+                .InvokeAsync(serviceRequest, secureChannelContext, requestLifetime)
+                .ConfigureAwait(false);
+
+            return response is ServiceFault
+                ? response
+                : new SessionlessInvokeResponse(response, includeUris: envelope.UrisVersion == 0);
         }
 
         /// <summary>

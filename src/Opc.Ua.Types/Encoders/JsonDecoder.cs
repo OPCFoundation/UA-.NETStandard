@@ -260,6 +260,51 @@ namespace Opc.Ua
             return decoder.DecodeMessage<T>();
         }
 
+        /// <summary>
+        /// Decodes a message from a buffer that may be one of the messages
+        /// <paramref name="createMessage"/> creates.
+        /// </summary>
+        /// <typeparam name="T">The type of the message to read</typeparam>
+        /// <param name="buffer">The UTF-8 encoded message.</param>
+        /// <param name="context">The message context.</param>
+        /// <param name="createMessage">Returns the instance to decode a message with the
+        /// type id into, or <c>null</c> to use the type the factory knows.</param>
+        /// <exception cref="ServiceResultException"></exception>
+        internal static T DecodeMessage<T>(
+            byte[] buffer,
+            IServiceMessageContext context,
+            Func<NodeId, IEncodeable?> createMessage) where T : IEncodeable
+        {
+            // check that the max message size was not exceeded.
+            if (context.MaxMessageSize > 0 &&
+                context.MaxMessageSize < buffer.Length)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadEncodingLimitsExceeded,
+                    "MaxMessageSize {0} < {1}",
+                    context.MaxMessageSize,
+                    buffer.Length);
+            }
+
+            using var decoder = new JsonDecoder(new ReadOnlySequence<byte>(buffer), context);
+            if (decoder.TryGetMessageFromElement(decoder.Root, createMessage, out T value))
+            {
+                return value;
+            }
+            return decoder.DefaultOrThrow(value, null);
+        }
+
+        /// <summary>
+        /// Sets already resolved mappings of the namespace and server indexes.
+        /// </summary>
+        /// <param name="namespaceMappings">The namespace index for each index in the data.</param>
+        /// <param name="serverMappings">The server index for each index in the data.</param>
+        internal void SetIndexMappings(ushort[]? namespaceMappings, ushort[]? serverMappings)
+        {
+            m_namespaceMappings = namespaceMappings;
+            m_serverMappings = serverMappings;
+        }
+
         /// <inheritdoc/>
         public T DecodeMessage<T>() where T : IEncodeable
         {
@@ -4480,6 +4525,20 @@ namespace Opc.Ua
         public bool TryGetMessageFromElement<T>(JsonElement element, out T value)
             where T : IEncodeable
         {
+            return TryGetMessageFromElement(element, null, out value);
+        }
+
+        /// <summary>
+        /// Get a message, which may be one that <paramref name="createMessage"/>
+        /// creates, from element.
+        /// </summary>
+        /// <typeparam name="T">The type of the message to read</typeparam>
+        private bool TryGetMessageFromElement<T>(
+            JsonElement element,
+            Func<NodeId, IEncodeable?>? createMessage,
+            out T value)
+            where T : IEncodeable
+        {
             switch (element.ValueKind)
             {
                 case JsonValueKind.Object:
@@ -4516,13 +4575,20 @@ namespace Opc.Ua
                         TryGetNodeIdFromElement(
                             GetPropertyElement(JsonProperties.UaTypeId),
                             out NodeId typeId) &&
-                        !typeId.IsNull &&
-                        TryGetEncodeableFromElement(
-                            element,
-                            typeId,
-                            out value))
+                        !typeId.IsNull)
                     {
-                        return true;
+                        if (createMessage?.Invoke(typeId) is T created)
+                        {
+                            value = created;
+                            if (TryGetEncodeableFromElement(ref value, element))
+                            {
+                                return true;
+                            }
+                        }
+                        else if (TryGetEncodeableFromElement(element, typeId, out value))
+                        {
+                            return true;
+                        }
                     }
                     goto default;
                 default:

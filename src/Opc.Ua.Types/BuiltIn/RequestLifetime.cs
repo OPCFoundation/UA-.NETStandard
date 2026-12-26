@@ -139,6 +139,12 @@ namespace Opc.Ua
         public IRequestParkSink? ParkSink { get; set; }
 
         /// <summary>
+        /// What the SessionlessInvoke envelope that carried the request says about it, or
+        /// <c>null</c> for a request that was not sent in one (OPC 10000-4 §6.3).
+        /// </summary>
+        internal SessionlessInvokeParameters? SessionlessInvoke { get; set; }
+
+        /// <summary>
         /// Attempts to cancel the request and assigns the corresponding status code.
         /// </summary>
         /// <remarks>

@@ -1075,6 +1075,28 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Returns the preferences in the LocaleIds of a client.
+        /// </summary>
+        /// <remarks>
+        /// A null LocaleId is legal on the wire (Part 3 8.4, "unknown") but
+        /// carries no preference, and translation helpers do not expect it.
+        /// Only the first kMaxPreferredLocales entries are kept: every translated
+        /// text scans the list, so its length must not be chosen by the client.
+        /// </remarks>
+        internal static string[] GetPreferredLocales(ArrayOf<string?> localeIds)
+        {
+            var preferred = new List<string>(Math.Min(localeIds.Count, kMaxPreferredLocales));
+            for (int ii = 0; ii < localeIds.Count && preferred.Count < kMaxPreferredLocales; ii++)
+            {
+                if (localeIds[ii] is { } id)
+                {
+                    preferred.Add(id);
+                }
+            }
+            return [.. preferred];
+        }
+
+        /// <summary>
         /// Updates the requested locale ids.
         /// </summary>
         /// <returns>true if the new locale ids are different from the old locale ids.</returns>
@@ -1083,20 +1105,7 @@ namespace Opc.Ua.Server
         {
             lock (m_lock)
             {
-                // A null LocaleId is legal on the wire (Part 3 8.4, "unknown") but
-                // carries no preference, and translation helpers do not expect it.
-                // Only the first kMaxPreferredLocales entries are kept: every translated
-                // text scans the list, so its length must not be chosen by the client.
-                var preferred = new List<string>(Math.Min(localeIds.Count, kMaxPreferredLocales));
-                for (int ii = 0; ii < localeIds.Count && preferred.Count < kMaxPreferredLocales; ii++)
-                {
-                    string id = localeIds[ii];
-                    if (id != null)
-                    {
-                        preferred.Add(id);
-                    }
-                }
-                string[] ids = [.. preferred];
+                string[] ids = GetPreferredLocales(localeIds!);
 
                 // The diagnostics report the LocaleIds as specified by the client,
                 // null entries included (Part 5 12.11); only the preference list is filtered.
