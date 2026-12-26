@@ -875,7 +875,8 @@ namespace Opc.Ua.Gds.Server
                     X509Certificate2 clone = X509CertificateLoader.LoadCertificate(kvp.Value.RawData);
                     clones.Add(clone);
                     candidates.Add(clone);
-                    hasParent |= !X509Utils.IsSelfSigned(kvp.Value);
+                    // a CA with a renewed key can have the subject of its issuer.
+                    hasParent |= !X509Utils.VerifySelfSigned(kvp.Value);
                 }
 
                 if (hasParent)

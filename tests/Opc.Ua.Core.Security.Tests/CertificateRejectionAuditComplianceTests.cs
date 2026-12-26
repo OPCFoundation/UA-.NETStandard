@@ -257,6 +257,7 @@ namespace Opc.Ua.Core.Security.Tests
                 Is.False,
                 "The server opened a connection.");
         }
+
         /// <summary>
         /// The certificate is in the trust list, so its empty names are the only defect.
         /// </summary>

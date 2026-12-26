@@ -65,6 +65,24 @@ namespace Opc.Ua.Gds.Tests
         }
 
         [Test]
+        public async Task ChainOfCaSignedWithItsPreviousKeyContainsThePreviousCaAsync()
+        {
+            string subject = $"CN=Renewed, O={Guid.NewGuid():N}";
+            using Certificate previous = CreateCaWithSubject(subject);
+            using Certificate ca = CreateCaWithSubject(subject, previous);
+            using Certificate leaf = CreateLeaf(ca);
+            await AddAsync("issuers", previous).ConfigureAwait(false);
+
+            ArrayOf<ByteString> chain = await BuildAsync(ca, leaf).ConfigureAwait(false);
+
+            Assert.That(chain.ToArray(), Is.EqualTo(new[]
+            {
+                ByteString.From(ca.RawData),
+                ByteString.From(previous.RawData)
+            }));
+        }
+
+        [Test]
         public async Task ChainOfSubordinateCaWithoutLocalRootContainsTheIssuingCaAsync()
         {
             using Certificate root = CreateCa("Root");
@@ -132,8 +150,13 @@ namespace Opc.Ua.Gds.Tests
 
         private static Certificate CreateCa(string name, Certificate? issuer = null)
         {
+            return CreateCaWithSubject($"CN={name}, O={Guid.NewGuid():N}", issuer);
+        }
+
+        private static Certificate CreateCaWithSubject(string subject, Certificate? issuer = null)
+        {
             ICertificateBuilder builder = CertificateBuilder
-                .Create($"CN={name}, O={Guid.NewGuid():N}")
+                .Create(subject)
                 .SetCAConstraint();
             return issuer == null
                 ? builder.SetRSAKeySize(2048).CreateForRSA()
