@@ -216,11 +216,10 @@ other modelled event types, or any custom
 `SimpleAttributeOperand`-based filter; see
 [Alarms and Conditions](AlarmsAndConditions.md).
 
-For an event item the SDK server creates, the `CreateMonitoredItems`
-result includes an `EventFilterResult` with one status per select clause,
-in request order, including when every clause is valid (OPC 10000-4
-§7.22.3). `ModifyMonitoredItems` still returns a filter result only when a
-select or where clause is rejected.
+For error-free event filters, `CreateMonitoredItems` and `ModifyMonitoredItems`
+return a null `FilterResult` (OPC 10000-4 §5.13.2.2). If a select clause is
+rejected, `EventFilterResult` reports one status per clause in request order,
+including `Good` for the accepted clauses (§7.22.3).
 
 ### Composing streams
 

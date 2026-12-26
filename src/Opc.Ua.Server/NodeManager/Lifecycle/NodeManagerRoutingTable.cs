@@ -35,6 +35,14 @@ namespace Opc.Ua.Server
     internal sealed class NodeManagerRoutingTable : IReadOnlyList<IAsyncNodeManager>
     {
         /// <summary>
+        /// Creates the managed node index and reservation authority for this routing table.
+        /// </summary>
+        internal NodeManagerRoutingTable()
+        {
+            NodeIds = new NodeIdReservations(this);
+        }
+
+        /// <summary>
         /// Gets the number of visible NodeManagers.
         /// </summary>
         public int Count => ReadSnapshot.VisibleNodeManagers.Length;
@@ -56,6 +64,11 @@ namespace Opc.Ua.Server
         /// Gets the generation registry of the server this routing table serves.
         /// </summary>
         internal NodeManagerGenerationRegistry Generations => Volatile.Read(ref m_generations);
+
+        /// <summary>
+        /// Gets the identifier claims and retained nodes belonging to this routing table.
+        /// </summary>
+        internal NodeIdReservations NodeIds { get; }
 
         /// <summary>
         /// Adopts the registry a server already handed out, while this table has not used its own registry
@@ -203,57 +216,13 @@ namespace Opc.Ua.Server
                     m_activeNodeMutations.Exists(mutation =>
                         ReferenceEquals(mutation.Generation, generation) &&
                         mutation.NodeIds.Contains(node.NodeId)) ||
-                    !ReferenceEquals(resolveCurrentNode(), node) ||
                     (m_reservedRoutes is not null &&
                         !RouteResolves(m_reservedRoutes.Next, generation, node.NodeId.NamespaceIndex)))
                 {
                     return null;
                 }
 
-                var dependency = new RetainedNodeDependency(generation, node);
-                m_retainedNodeDependencies.Add(dependency.Id, dependency);
-                return new RetainedNodeDependencyLease(this, dependency.Id);
-            }
-        }
-
-        /// <summary>
-        /// Serializes mutation of a currently routed node against every exact retained-model dependency.
-        /// </summary>
-        /// <typeparam name="T">The mutation result type.</typeparam>
-        internal T MutateOwnedNode<T>(
-            IAsyncNodeManager owner,
-            NodeState node,
-            Func<T> mutate)
-        {
-            if (owner is null)
-            {
-                throw new ArgumentNullException(nameof(owner));
-            }
-            if (node is null)
-            {
-                throw new ArgumentNullException(nameof(node));
-            }
-            if (mutate is null)
-            {
-                throw new ArgumentNullException(nameof(mutate));
-            }
-
-            lock (m_lock)
-            {
-                if (m_snapshot.TryGetGeneration(owner, out NodeManagerGeneration? generation))
-                {
-                    foreach (RetainedNodeDependency dependency in m_retainedNodeDependencies.Values)
-                    {
-                        if (ReferenceEquals(dependency.Generation, generation) &&
-                            dependency.NodeId == node.NodeId)
-                        {
-                            throw new ServiceResultException(
-                                StatusCodes.BadInvalidState,
-                                "The NodeId is retained by an accepted dependent inference result.");
-                        }
-                    }
-                }
-                return mutate();
+                return NodeIds.TryRetain(generation, node, resolveCurrentNode);
             }
         }
 
@@ -276,18 +245,8 @@ namespace Opc.Ua.Server
                 {
                     return null;
                 }
-                NodeId[] nodes = nodeIds.ToArray() ?? [];
-                foreach (RetainedNodeDependency dependency in m_retainedNodeDependencies.Values)
-                {
-                    if (ReferenceEquals(dependency.Generation, generation) &&
-                        Array.IndexOf(nodes, dependency.NodeId) >= 0)
-                    {
-                        throw new ServiceResultException(
-                            StatusCodes.BadInvalidState,
-                            "The NodeId is retained by an accepted dependent inference result.");
-                    }
-                }
-                var mutation = new RetainedNodeMutation(generation, nodes);
+                var mutation = new RetainedNodeMutation(generation, nodeIds);
+                NodeIds.CheckRetainedNodes(generation, mutation.NodeIds);
                 m_activeNodeMutations.Add(mutation);
                 return new RetainedNodeMutationLease(this, mutation);
             }
@@ -310,15 +269,7 @@ namespace Opc.Ua.Server
                 {
                     return;
                 }
-                foreach (RetainedNodeDependency dependency in m_retainedNodeDependencies.Values)
-                {
-                    if (ReferenceEquals(dependency.Generation, generation))
-                    {
-                        throw new ServiceResultException(
-                            StatusCodes.BadInvalidState,
-                            "The NodeManager has accepted retained-model dependents.");
-                    }
-                }
+                NodeIds.CheckRetainedNodes(generation);
                 m_closedDependencyAdmissions.Add(generation);
             }
         }
@@ -328,18 +279,13 @@ namespace Opc.Ua.Server
         /// </summary>
         private void ValidateRetainedNodeDependencies(RoutingSnapshot next)
         {
-            foreach (RetainedNodeDependency dependency in m_retainedNodeDependencies.Values)
-            {
-                if (!RouteResolves(next, dependency.Generation, dependency.NodeId.NamespaceIndex))
-                {
-                    throw new ServiceResultException(
-                        StatusCodes.BadResourceUnavailable,
-                        "An accepted dependent inference result retains the ModelType route.");
-                }
-            }
+            NodeIds.ValidateRetainedRoutes(next);
         }
 
-        private static bool RouteResolves(
+        /// <summary>
+        /// Checks that the exact generation still owns a visible namespace route.
+        /// </summary>
+        internal static bool RouteResolves(
             RoutingSnapshot snapshot,
             NodeManagerGeneration generation,
             int namespaceIndex)
@@ -350,14 +296,6 @@ namespace Opc.Ua.Server
                 !snapshot.IsHidden(generation) &&
                 snapshot.Routes.TryGetValue(namespaceIndex, out RoutingOwner[]? owners) &&
                 Array.Exists(owners, owner => ReferenceEquals(owner.Generation, generation));
-        }
-
-        private void ReleaseRetainedNodeDependency(Guid id)
-        {
-            lock (m_lock)
-            {
-                m_retainedNodeDependencies.Remove(id);
-            }
         }
 
         private void EndOwnedNodeMutation(RetainedNodeMutation mutation)
@@ -801,12 +739,15 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Removes every NodeManager and route, which happens when the server shuts down.
         /// </summary>
-        public void Clear()
+        /// <returns>The number of outstanding holds released on behalf of their owners.</returns>
+        public int Clear()
         {
             lock (m_lock)
             {
                 EnsureMutable();
+                int released = NodeIds.DropRetainedNodes();
                 PublishSnapshot(RoutingSnapshot.Empty);
+                return released;
             }
         }
 
@@ -902,7 +843,6 @@ namespace Opc.Ua.Server
         }
 
         private readonly Lock m_lock = new();
-        private readonly Dictionary<Guid, RetainedNodeDependency> m_retainedNodeDependencies = [];
         private readonly List<RetainedNodeMutation> m_activeNodeMutations = [];
         private readonly HashSet<NodeManagerGeneration> m_closedDependencyAdmissions =
             new(RefEqualityComparer.Default);
@@ -910,64 +850,11 @@ namespace Opc.Ua.Server
         private long m_revision;
 
         /// <summary>
-        /// Stores the exact routed generation and node retained by one accepted invocation.
-        /// </summary>
-        private sealed class RetainedNodeDependency
-        {
-            /// <summary>
-            /// Captures the exact currently routed node.
-            /// </summary>
-            public RetainedNodeDependency(NodeManagerGeneration generation, NodeState node)
-            {
-                Generation = generation ?? throw new ArgumentNullException(nameof(generation));
-                if (node is null)
-                {
-                    throw new ArgumentNullException(nameof(node));
-                }
-                NodeId = node.NodeId;
-            }
-
-            /// <summary>
-            /// Gets the unforgeable release identifier.
-            /// </summary>
-            public Guid Id { get; } = Guid.NewGuid();
-
-            /// <summary>
-            /// Gets the registered generation that owns the retained node.
-            /// </summary>
-            public NodeManagerGeneration Generation { get; }
-
-            /// <summary>
-            /// Gets the exact retained node identifier.
-            /// </summary>
-            public NodeId NodeId { get; }
-        }
-
-        /// <summary>
-        /// Idempotently releases one exact retained-node dependency.
-        /// </summary>
-        private sealed class RetainedNodeDependencyLease(
-            NodeManagerRoutingTable table,
-            Guid id) : IDisposable
-        {
-            /// <inheritdoc/>
-            public void Dispose()
-            {
-                if (Interlocked.Exchange(ref m_released, 1) == 0)
-                {
-                    table.ReleaseRetainedNodeDependency(id);
-                }
-            }
-
-            private int m_released;
-        }
-
-        /// <summary>
         /// Captures the exact node set protected by one asynchronous local mutation.
         /// </summary>
         private sealed class RetainedNodeMutation(
             NodeManagerGeneration generation,
-            NodeId[] nodeIds)
+            ArrayOf<NodeId> nodeIds)
         {
             /// <summary>
             /// Gets the registered generation being mutated.
@@ -978,8 +865,7 @@ namespace Opc.Ua.Server
             /// <summary>
             /// Gets the complete node set of the mutation.
             /// </summary>
-            public HashSet<NodeId> NodeIds { get; } =
-                new(nodeIds ?? throw new ArgumentNullException(nameof(nodeIds)));
+            public HashSet<NodeId> NodeIds { get; } = [.. nodeIds];
         }
 
         /// <summary>

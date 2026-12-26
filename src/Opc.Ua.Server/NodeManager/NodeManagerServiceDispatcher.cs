@@ -2064,40 +2064,34 @@ namespace Opc.Ua.Server
             long remaining = context.Execution.ResponseBytesRemaining;
             if (remaining >= 0)
             {
-                List<int>? inline = null;
-                for (int i = 0; i < count; i++)
-                {
-                    if (partition.IsRouted(i) && requests[i].AttributeId == Attributes.Value &&
-                        ServiceResult.IsGood(errors[i]) && StatusCode.IsGood(values[i].StatusCode) &&
-                        (nodes[i] ?? handles[i]?.Node) is BaseVariableState { OmitValueOnResponseOverflow: true } &&
-                        !values[i].WrappedValue.IsNull)
-                    {
-                        (inline ??= []).Add(i);
-                    }
-                }
-
                 long responseBytes = 0;
-                if (inline is not null)
+                for (int i = 0; i < count && responseBytes <= remaining; i++)
                 {
+                    if (!partition.IsRouted(i) || ReferenceEquals(errors[i], s_nodeIdUnknown))
+                    {
+                        continue;
+                    }
+                    if (!CanOmit(i))
+                    {
+                        responseBytes += ResponseSizeEstimator.EstimateValue(values[i]);
+                        continue;
+                    }
+
+                    // Only a response with optional data needs exact sizing. No earlier value was optional.
                     responseBytes = MeasureReadResponse(values, count, remaining, timestampsToReturn);
                     if (responseBytes > remaining)
                     {
-                        foreach (int i in inline)
+                        values[i] = ResponseSizeEstimator.OmitInlineValue(values[i]);
+                        for (int j = i + 1; j < count; j++)
                         {
-                            values[i] = ResponseSizeEstimator.OmitInlineValue(values[i]);
+                            if (partition.IsRouted(j) && CanOmit(j))
+                            {
+                                values[j] = ResponseSizeEstimator.OmitInlineValue(values[j]);
+                            }
                         }
                         responseBytes = MeasureReadResponse(values, count, remaining, timestampsToReturn);
                     }
-                }
-                else
-                {
-                    for (int ii = 0; ii < count && responseBytes <= remaining; ii++)
-                    {
-                        if (partition.IsRouted(ii) && !ReferenceEquals(errors[ii], s_nodeIdUnknown))
-                        {
-                            responseBytes += ResponseSizeEstimator.EstimateValue(values[ii]);
-                        }
-                    }
+                    break;
                 }
                 context.Execution.TryChargeResponse(responseBytes);
             }
@@ -2107,6 +2101,14 @@ namespace Opc.Ua.Server
                 throw new ServiceResultException(
                     StatusCodes.BadResponseTooLarge,
                     "The values of the Read exceed the response size limit.");
+            }
+
+            bool CanOmit(int index)
+            {
+                return requests[index].AttributeId == Attributes.Value &&
+                    (nodes[index] ?? handles[index]?.Node) is BaseVariableState { OmitValueOnResponseOverflow: true } &&
+                    ServiceResult.IsGood(errors[index]) && StatusCode.IsGood(values[index].StatusCode) &&
+                    !values[index].WrappedValue.IsNull;
             }
         }
 
@@ -3539,8 +3541,7 @@ namespace Opc.Ua.Server
 
                     // validate the event filter.
                     EventFilter.Result result = filter!.Validate(
-                        new FilterContext(Server.NamespaceUris, Server.TypeTree, context, Server.Telemetry),
-                        retainSuccessfulSelectClauseResults: true);
+                        new FilterContext(Server.NamespaceUris, Server.TypeTree, context, Server.Telemetry));
 
                     if (ServiceResult.IsBad(result.Status))
                     {
@@ -3645,13 +3646,6 @@ namespace Opc.Ua.Server
                     }
                     monitoredItems[ii] = monitoredItem;
                     errors[ii] = StatusCodes.Good;
-
-                    // Part 4 §7.22.3 Table 144: an admitted item reports one ordered status per
-                    // select clause, including when every clause is valid.
-                    filterResults[ii] ??= result.ToEventFilterResult(
-                        context.DiagnosticsMask,
-                        context.StringTable,
-                        m_logger);
                 }
             }
         }

@@ -16,7 +16,7 @@ namespace Opc.Ua.Server
     internal interface IManagedNodeHost
     {
         /// <summary>
-        /// Reserves an owner's node set against retained-model acquisition during asynchronous mutation.
+        /// Reserves an owner's node set against dependency acquisition during asynchronous mutation.
         /// </summary>
         IDisposable? BeginManagedNodeMutation(IAsyncNodeManager owner, ArrayOf<NodeId> nodeIds);
 
@@ -55,6 +55,11 @@ namespace Opc.Ua.Server
         /// </summary>
         NodeState? ReplaceManagedNode(
             IAsyncNodeManager owner, PredefinedNodeDictionary dictionary, NodeId nodeId, NodeState node);
+
+        /// <summary>
+        /// Removes the exact indexed instance unless a dependent retains its identifier.
+        /// </summary>
+        bool TryRemoveManagedNode(IAsyncNodeManager owner, PredefinedNodeDictionary dictionary, NodeState node);
 
         /// <summary>
         /// Releases claims for the exact instances explicitly removed from a live address space.

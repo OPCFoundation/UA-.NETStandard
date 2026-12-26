@@ -286,7 +286,11 @@ namespace Opc.Ua.Server
             try
             {
                 List<IAsyncNodeManager> nodeManagers = [.. m_nodeManagers];
-                m_nodeManagers.Clear();
+                int released = m_nodeManagers.Clear();
+                if (released != 0)
+                {
+                    m_logger.DroppedRetainedNodeDependencies(released);
+                }
                 m_dynamicExternalReferences = new(RefEqualityComparer.Default);
 
                 foreach (IAsyncNodeManager nodeManager in nodeManagers)
@@ -3311,6 +3315,13 @@ namespace Opc.Ua.Server
         [LoggerMessage(EventId = ServerEventIds.MasterNodeManager + 26, Level = LogLevel.Error,
             Message = "Removing references deferred by a node deletion failed.")]
         public static partial void DeferredReferenceRemovalFailed(this ILogger logger, Exception ex);
+
+        /// <summary>
+        /// Logs outstanding node dependencies dropped when all managers are disposed.
+        /// </summary>
+        [LoggerMessage(EventId = ServerEventIds.MasterNodeManager + 27, Level = LogLevel.Warning,
+            Message = "Server shutdown released {Count} outstanding node dependencies.")]
+        public static partial void DroppedRetainedNodeDependencies(this ILogger logger, int count);
 
         /// <summary>
         /// Logs an authorization check in which the current user has no granted role.

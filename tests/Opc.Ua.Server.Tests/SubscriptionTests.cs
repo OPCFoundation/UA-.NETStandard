@@ -882,6 +882,60 @@ namespace Opc.Ua.Server.Tests
             Assert.That(subscription.Diagnostics.DiscardedMessageCount, Is.EqualTo(1u));
         }
 
+        /// <summary>
+        /// An optional data change can lose its payload, but not its handle, timestamps or the adjacent value.
+        /// </summary>
+        [TestCase(512, true)]
+        [TestCase(8192, false)]
+        public async Task PublishFitsOnlyTheOptionalNotificationToTheBudgetAsync(int budget, bool reduced)
+        {
+            var clock = new FakeTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+            using var queueFactory = new MonitoredItemQueueFactory(m_telemetry);
+            m_serverMock.SetupGet(s => s.MonitoredItemQueueFactory).Returns(queueFactory);
+            m_serverMock.SetupGet(s => s.MessageContext)
+                .Returns(new ServiceMessageContext(m_telemetry, EncodeableFactory.Create()));
+            using Subscription subscription = CreateRuntimeSubscription(100, 0, clock);
+            var owner = new Mock<IAsyncNodeManager>();
+            using DataChangeMonitoredItem required = CreateItem(1, false);
+            using DataChangeMonitoredItem optional = CreateItem(2, true);
+            await RegisterMonitoredItemsAsync(subscription, required, optional).ConfigureAwait(false);
+            DateTimeUtc timestamp = clock.GetUtcNow().UtcDateTime;
+            required.QueueValue(new DataValue(Variant.From(17)), null);
+            optional.QueueValue(new DataValue(Variant.From(ByteString.From(new byte[4096])))
+                .WithSourceTimestamp(timestamp), null);
+            clock.Advance(TimeSpan.FromMilliseconds(101));
+            Assert.That(subscription.PublishTimerExpired(), Is.EqualTo(PublishingState.NotificationsAvailable));
+            using var context = new OperationContext(m_session, DiagnosticsMasks.None);
+            context.Execution.StartResponseBudget(budget);
+            NotificationMessage message = subscription.Publish(context, out _, out bool more)!;
+            Assert.That(more, Is.False);
+            Assert.That(message.NotificationData.Count, Is.EqualTo(1));
+            Assert.That(message.NotificationData[0].TryGetValue(out DataChangeNotification? changes), Is.True);
+            Assert.That(changes!.MonitoredItems.Count, Is.EqualTo(2));
+            Assert.That(changes.MonitoredItems[0].ClientHandle, Is.EqualTo(1u));
+            Assert.That(changes.MonitoredItems[0].Value.WrappedValue, Is.EqualTo(Variant.From(17)));
+            Assert.That(changes.MonitoredItems[1].ClientHandle, Is.EqualTo(2u));
+            DataValue value = changes.MonitoredItems[1].Value;
+            Assert.That(value.SourceTimestamp, Is.EqualTo(timestamp));
+            Assert.That(value.StatusCode,
+                Is.EqualTo(reduced ? StatusCodes.BadEncodingLimitsExceeded : StatusCodes.Good));
+            Assert.That(value.WrappedValue.IsNull, Is.EqualTo(reduced));
+
+            DataChangeMonitoredItem CreateItem(uint id, bool omit)
+            {
+                var variable = new BaseDataVariableState(null)
+                {
+                    NodeId = new NodeId(id, 2),
+                    OmitValueOnResponseOverflow = omit
+                };
+                return new DataChangeMonitoredItem(
+                    m_serverMock.Object, owner.Object, new NodeHandle { Node = variable }, subscription.Id, id,
+                    new ReadValueId { NodeId = variable.NodeId, AttributeId = Attributes.Value },
+                    DiagnosticsMasks.None, TimestampsToReturn.Both, MonitoringMode.Reporting, id,
+                    null, null, null, 100, 1, true, 100);
+            }
+        }
+
         [Test]
         public async Task PublishWithZeroLimitDrainsEventAndDataChangeQueuesAsync()
         {
