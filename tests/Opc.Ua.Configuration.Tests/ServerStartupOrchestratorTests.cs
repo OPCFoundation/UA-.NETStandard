@@ -130,7 +130,7 @@ namespace Opc.Ua.Configuration.Tests
             Assert.That(host.Sequence, Does.EndWith(cleanupFailure switch
             {
                 "stop" => step + " stopping stop stopfailed dispose serverdisposed",
-                "dispose" => step + " stopping stop dispose stopfailed serverdisposed",
+                "dispose" => step + " stopping stop dispose serverdisposed stopfailed",
                 "serverdisposed" => step + " stopping stop dispose serverdisposed stopfailed",
                 _ => step + " stopping stop dispose serverdisposed"
             }));
@@ -206,6 +206,50 @@ namespace Opc.Ua.Configuration.Tests
             Assert.That(host.Sequence, Is.EqualTo(ownsApplication
                 ? "stopping stop stopfailed dispose"
                 : "stopping stop stopfailed"));
+        }
+
+        [Test]
+        public async Task OverlappingStopsWaitForTheSameShutdownAsync()
+        {
+            using var host = new TestHost { HasCertificate = false };
+            var stopping = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            host.Application.Setup(a => a.StopAsync(It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask(stopping.Task));
+            var orchestrator = new ServerStartupOrchestrator(host);
+            Assert.That(
+                () => orchestrator.RunAsync(CancellationToken.None),
+                Throws.InvalidOperationException);
+
+            Task first = orchestrator.StopAsync(CancellationToken.None).AsTask();
+            Task second = orchestrator.StopAsync(CancellationToken.None).AsTask();
+            Assert.That(first.IsCompleted, Is.False);
+            Assert.That(second.IsCompleted, Is.False);
+
+            stopping.SetResult(true);
+            await Task.WhenAll(first, second).ConfigureAwait(false);
+            Assert.That(host.Sequence, Does.EndWith("stopping dispose"));
+        }
+
+        [Test]
+        public async Task StopWaitsForTheCleanupOfAFailedStartupAsync()
+        {
+            using var host = new TestHost { FailAt = "started:False" };
+            var stopping = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            host.Application.Setup(a => a.StopAsync(It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask(stopping.Task));
+            var orchestrator = new ServerStartupOrchestrator(host);
+            bool serverDisposed = false;
+
+            Task run = orchestrator.RunWithFailureCleanupAsync(
+                () => serverDisposed = true,
+                CancellationToken.None);
+            Task stop = orchestrator.StopAsync(CancellationToken.None).AsTask();
+            Assert.That(stop.IsCompleted, Is.False);
+
+            stopping.SetResult(true);
+            await stop.ConfigureAwait(false);
+            Assert.That(serverDisposed, Is.True);
+            Assert.That(() => run, Throws.TypeOf<NotSupportedException>());
         }
 
         /// <summary>

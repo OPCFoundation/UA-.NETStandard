@@ -100,19 +100,11 @@ namespace Opc.Ua.Configuration
             {
                 try
                 {
-                    await StopAsync(CancellationToken.None).ConfigureAwait(false);
+                    await StopCoreAsync(disposeServer, CancellationToken.None).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
                     // The startup failure is the one to report.
-                    m_host.LogStopFailed(ex);
-                }
-                try
-                {
-                    disposeServer();
-                }
-                catch (Exception ex)
-                {
                     m_host.LogStopFailed(ex);
                 }
                 throw;
@@ -121,16 +113,60 @@ namespace Opc.Ua.Configuration
 
         /// <summary>
         /// Stops the application and disposes it when the host owns it. Does nothing
-        /// when no application was created or it was already stopped.
+        /// when no application was created. A call during or after another one waits for
+        /// that one to finish, so the caller can tear down what the application uses.
         /// </summary>
-        public async ValueTask StopAsync(CancellationToken cancellationToken)
+        public ValueTask StopAsync(CancellationToken cancellationToken)
         {
-            IApplicationInstance? application = Interlocked.Exchange(ref m_application, null);
+            return StopCoreAsync(disposeServer: null, cancellationToken);
+        }
+
+        private async ValueTask StopCoreAsync(Action? disposeServer, CancellationToken cancellationToken)
+        {
+            IApplicationInstance? application;
+            Task? otherShutdown;
+            var shutdown = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (m_shutdownLock)
+            {
+                application = m_application;
+                Volatile.Write(ref m_application, null);
+                otherShutdown = m_shutdown;
+                if (application != null)
+                {
+                    m_shutdown = shutdown.Task;
+                }
+            }
             if (application == null)
             {
+                if (otherShutdown != null)
+                {
+                    await otherShutdown.ConfigureAwait(false);
+                }
                 return;
             }
 
+            try
+            {
+                await StopApplicationAsync(application, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                try
+                {
+                    disposeServer?.Invoke();
+                }
+                finally
+                {
+                    // A failure is reported to the caller that ran the shutdown.
+                    shutdown.SetResult(true);
+                }
+            }
+        }
+
+        private async ValueTask StopApplicationAsync(
+            IApplicationInstance application,
+            CancellationToken cancellationToken)
+        {
             m_host.LogStopping();
             try
             {
@@ -162,7 +198,9 @@ namespace Opc.Ua.Configuration
                 ct);
         }
 
+        private readonly Lock m_shutdownLock = new();
         private readonly IServerStartupHost m_host;
         private IApplicationInstance? m_application;
+        private Task? m_shutdown;
     }
 }
