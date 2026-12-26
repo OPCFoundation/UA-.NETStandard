@@ -484,10 +484,12 @@ namespace Opc.Ua.History.Tests
                     ObjectTypeIds.AlarmConditionType, BrowseNames.SuppressedOrShelved)),
                 new Variant(false));
 
-            await using AlarmsAndConditionsEventProbe all = await CreateProbeAsync().ConfigureAwait(false);
-            await using AlarmsAndConditionsEventProbe filtered = await AlarmsAndConditionsEventProbe.CreateAsync(
-                Session, hideSuppressed).ConfigureAwait(false);
-            Assert.That(StatusCode.IsGood(filtered.Results[0].StatusCode), Is.True);
+            // both items are in one subscription, so no Publish response of the other one is lost.
+            const int all = 0;
+            const int filtered = 1;
+            await using AlarmsAndConditionsEventProbe probe = await AlarmsAndConditionsEventProbe.CreateAsync(
+                Session, CreateProbeFilter(), hideSuppressed).ConfigureAwait(false);
+            Assert.That(probe.Results.Select(r => StatusCode.IsGood(r.StatusCode)), Is.All.True);
             try
             {
                 await WriteSourceAsync(MaintenanceMode, new Variant(true)).ConfigureAwait(false);
@@ -496,21 +498,22 @@ namespace Opc.Ua.History.Tests
                 Assert.That(suppressed, Is.True);
 
                 await WriteSourceAsync(AnalogSource, new Variant(95)).ConfigureAwait(false);
-                await ExpectAsync(all, alarm, 0, "active while suppressed", active: true, retain: true, suppressed: true)
+                await ExpectAsync(probe, alarm, 0, "active while suppressed", active: true, retain: true, suppressed: true)
                     .ConfigureAwait(false);
 
                 // the alarm returns to normal and is released, all while it is suppressed.
                 await AcknowledgeAndConfirmAsync(alarm).ConfigureAwait(false);
-                await ExpectReleasedByResetAsync(all, alarm, suppressed: true).ConfigureAwait(false);
+                await ExpectReleasedByResetAsync(probe, alarm, suppressed: true).ConfigureAwait(false);
 
                 // the same trigger after the suppression ended is the control for the filtered
-                // subscription. Its event follows every event queued before.
+                // item. Its event follows every event queued before.
                 await WriteSourceAsync(MaintenanceMode, new Variant(false)).ConfigureAwait(false);
                 await WriteSourceAsync(AnalogSource, new Variant(95)).ConfigureAwait(false);
-                await ExpectAsync(filtered, alarm, 0, "active", active: true, retain: true, suppressed: false)
+                await ExpectAsync(
+                    probe, alarm, 0, "active", active: true, retain: true, suppressed: false, item: filtered)
                     .ConfigureAwait(false);
 
-                ArrayOf<Variant>[] received = EventsOf(filtered, alarm, 0);
+                ArrayOf<Variant>[] received = EventsOf(probe, alarm, 0, filtered);
                 int raised = Array.FindIndex(received, e => Flags(e).Active);
                 Assert.That(
                     received.Take(raised).Select(Flags).Any(f => f.Active || f.Suppressed),
@@ -522,7 +525,7 @@ namespace Opc.Ua.History.Tests
                     "The alarm is raised once, the trigger while it was suppressed is not reported.");
                 Assert.That(
                     EventIds(received).Intersect(EventIds(
-                        EventsOf(all, alarm, 0).Where(e => Flags(e).Suppressed))),
+                        EventsOf(probe, alarm, 0, all).Where(e => Flags(e).Suppressed))),
                     Is.Empty,
                     "No event of the suppressed alarm is delivered through the filter.");
             }
@@ -720,9 +723,13 @@ namespace Opc.Ua.History.Tests
             };
         }
 
-        private static ArrayOf<Variant>[] EventsOf(AlarmsAndConditionsEventProbe probe, NodeId alarm, int mark)
+        private static ArrayOf<Variant>[] EventsOf(
+            AlarmsAndConditionsEventProbe probe,
+            NodeId alarm,
+            int mark,
+            int item = 0)
         {
-            return [.. probe.Events(0).Skip(mark).Where(e => e[0].TryGetValue(out NodeId id) && id == alarm)];
+            return [.. probe.Events(item).Skip(mark).Where(e => e[0].TryGetValue(out NodeId id) && id == alarm)];
         }
 
         private static (bool Active, bool Retain, bool Suppressed) Flags(ArrayOf<Variant> e)
@@ -743,17 +750,18 @@ namespace Opc.Ua.History.Tests
             string step,
             bool active,
             bool? retain,
-            bool suppressed)
+            bool suppressed,
+            int item = 0)
         {
             bool received = await probe.WaitForAsync(
-                p => EventsOf(p, alarm, mark).Select(Flags).Any(
+                p => EventsOf(p, alarm, mark, item).Select(Flags).Any(
                     f => f.Active == active && f.Retain == (retain ?? f.Retain) && f.Suppressed == suppressed),
                 s_eventTimeout).ConfigureAwait(false);
             Assert.That(
                 received,
                 Is.True,
                 $"Event of step '{step}'; received (ActiveState, Retain, SuppressedOrShelved): " +
-                string.Join(", ", EventsOf(probe, alarm, mark).Select(Flags)));
+                string.Join(", ", EventsOf(probe, alarm, mark, item).Select(Flags)));
         }
 
         private static async Task<ArrayOf<Variant>[]> ExpectAlternatingAsync(

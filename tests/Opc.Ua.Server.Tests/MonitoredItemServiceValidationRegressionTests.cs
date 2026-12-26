@@ -557,6 +557,10 @@ namespace Opc.Ua.Server.Tests
             yield return new TestCaseData(ObjectTypes.BaseEventType, "NoSuchField");
             yield return new TestCaseData(ObjectTypes.BaseEventType, "ActiveState/Id");
             yield return new TestCaseData(999999u, BrowseNames.Severity);
+
+            // a name of another namespace is another field than the scalar one of the type.
+            yield return new TestCaseData(ObjectTypes.BaseEventType, "/1:Severity");
+            yield return new TestCaseData(ObjectTypes.AlarmConditionType, "/ActiveState/1:Id");
         }
 
         private static EventFilter CreateIndexRangeFilter(NodeId eventType, string browsePath, string? indexRange)

@@ -98,7 +98,7 @@ namespace Opc.Ua.Server
                 {
                     return null;
                 }
-                if (type.FindChild(context, clause.BrowsePath, 0) is { } declaration)
+                if (FindDeclaration(type, clause.BrowsePath, context) is { } declaration)
                 {
                     return declaration as BaseVariableState;
                 }
@@ -106,6 +106,23 @@ namespace Opc.Ua.Server
             }
 
             return null;
+        }
+
+        /// <summary>
+        /// Follows the browse path with the namespace of every name: a child with the same
+        /// name in another namespace is another field.
+        /// </summary>
+        private static NodeState? FindDeclaration(
+            NodeState type,
+            ArrayOf<QualifiedName> browsePath,
+            ISystemContext context)
+        {
+            NodeState? node = type;
+            for (int ii = 0; node != null && ii < browsePath.Count; ii++)
+            {
+                node = node.FindChildWithQualifiedName(context, browsePath[ii]);
+            }
+            return node;
         }
 
         /// <summary>
