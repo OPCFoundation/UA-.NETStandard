@@ -1397,7 +1397,12 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             m_call = Enumerable.Repeat(call, m_nodes).ToArray();
             Console.WriteLine(FormattableString.Invariant(
                 $"{m_kind}: {nodes.Count} nodes/request, inflight {m_inflight}/session"));
-            return m_kind is "churn" or "subchurn" ? CreateChurnSubscriptionsAsync() : Task.CompletedTask;
+            if (m_kind is "churn" or "subchurn")
+            {
+                CreateChurnItems();
+            }
+            // subchurn creates its own subscriptions; more of them would only use up the quota.
+            return m_kind == "churn" ? CreateChurnSubscriptionsAsync() : Task.CompletedTask;
         }
 
         /// <summary>
@@ -1412,6 +1417,10 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                     null, 1000, 600, 10, 0, true, 0, CancellationToken.None).ConfigureAwait(false);
                 m_churnSubscriptions[session] = response.SubscriptionId;
             }
+        }
+
+        private void CreateChurnItems()
+        {
             m_churnItems = (m_read.ToArray() ?? []).Select((r, i) => new MonitoredItemCreateRequest
             {
                 ItemToMonitor = r,
@@ -1456,6 +1465,69 @@ namespace Opc.Ua.Perf.ServerLoadHarness
             if (!StatusCode.IsGood(failure))
             {
                 throw new ServiceResultException(failure, "churn: a CreateMonitoredItems or DeleteMonitoredItems operation failed");
+            }
+        }
+
+        /// <summary>
+        /// subchurn: one operation creates a subscription with its monitored items and deletes it.
+        /// It only counts when every item was created and the subscription was deleted.
+        /// </summary>
+        private async Task SubscriptionChurnAsync(ISession session, CancellationToken ct)
+        {
+            CreateSubscriptionResponse subscription = await session.CreateSubscriptionAsync(
+                null, 1000, 600, 10, 0, true, 0, ct).ConfigureAwait(false);
+            StatusCode failure;
+            try
+            {
+                CreateMonitoredItemsResponse created = await session.CreateMonitoredItemsAsync(
+                    null, subscription.SubscriptionId, TimestampsToReturn.Both, m_churnItems, ct).ConfigureAwait(false);
+                MonitoredItemCreateResult[] createResults = created.Results.ToArray() ?? [];
+                failure = createResults.Length != m_churnItems.Count
+                    ? StatusCodes.BadUnexpectedError
+                    : createResults.Select(r => r.StatusCode).FirstOrDefault(s => !StatusCode.IsGood(s));
+            }
+            catch
+            {
+                try
+                {
+                    await DeleteChurnSubscriptionAsync(session, subscription.SubscriptionId).ConfigureAwait(false);
+                }
+                catch (ServiceResultException)
+                {
+                    // the error of the create is the one to report
+                }
+                throw;
+            }
+
+            StatusCode deleted = await DeleteChurnSubscriptionAsync(session, subscription.SubscriptionId)
+                .ConfigureAwait(false);
+            if (StatusCode.IsGood(failure))
+            {
+                failure = deleted;
+            }
+            if (!StatusCode.IsGood(failure))
+            {
+                throw new ServiceResultException(
+                    failure, "subchurn: a CreateMonitoredItems or DeleteSubscriptions operation failed");
+            }
+        }
+
+        /// <summary>
+        /// Deletes a subscription within a time limit of its own, so that it does not stay
+        /// behind when the workload is cancelled.
+        /// </summary>
+        private static async Task<StatusCode> DeleteChurnSubscriptionAsync(ISession session, uint subscriptionId)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            try
+            {
+                DeleteSubscriptionsResponse deleted = await session.DeleteSubscriptionsAsync(
+                    null, new uint[] { subscriptionId }, timeout.Token).ConfigureAwait(false);
+                return deleted.Results.Count == 1 ? deleted.Results[0] : StatusCodes.BadUnexpectedError;
+            }
+            catch (OperationCanceledException ex)
+            {
+                throw new ServiceResultException(StatusCodes.BadTimeout, "subchurn: DeleteSubscriptions timed out", ex);
             }
         }
 
@@ -1515,13 +1587,7 @@ namespace Opc.Ua.Perf.ServerLoadHarness
                             await ChurnAsync(session, ct).ConfigureAwait(false);
                             break;
                         case "subchurn":
-                            CreateSubscriptionResponse sub = await session.CreateSubscriptionAsync(
-                                null, 1000, 600, 10, 0, true, 0, ct).ConfigureAwait(false);
-                            await session.CreateMonitoredItemsAsync(
-                                null, sub.SubscriptionId, TimestampsToReturn.Both, m_churnItems, ct).ConfigureAwait(false);
-                            DeleteSubscriptionsResponse gone = await session.DeleteSubscriptionsAsync(
-                                null, new uint[] { sub.SubscriptionId }, ct).ConfigureAwait(false);
-                            succeeded = CheckOperation(gone.Results[0]);
+                            await SubscriptionChurnAsync(session, ct).ConfigureAwait(false);
                             break;
                         case "browse":
                             await session.BrowseAsync(null, null, 0, m_browse, ct).ConfigureAwait(false);
