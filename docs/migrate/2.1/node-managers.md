@@ -121,7 +121,7 @@ resolved `Method`, the current outcome, and `SetResult` / `SetError` /
 A class derived from `AsyncCustomNodeManager` keeps its per-item overrides:
 `AddNodeAsync`, `DeleteNodeAsync`, `AddReferenceAsync`, `DeleteReferenceAsync`,
 `SubscribeToEventsAsync` and `SubscribeToAllEventsAsync` are still virtual, and
-the slice methods call them for each operation. An override of `BrowseAsync` or
+the slice methods call them for each operation. An override of
 `ConditionRefreshAsync` changes its signature. A ConditionRefresh override that
 only reports the conditions of its items reads `operation.MonitoredItem`:
 
@@ -252,6 +252,21 @@ exceeds `context.ResponseBytesRemaining`.
   override reads `operation.Method` instead of calling `FindMethodStateAsync`.
   The per-method hook `CallAsync(ISystemContext, MethodState, …)` is
   unchanged.
+
+Members of `AsyncCustomNodeManager` that no manager overrode are no longer
+virtual. An override fails to compile (CS0506); move it as follows:
+
+| No longer virtual | Use instead |
+| --- | --- |
+| `HistoryReadRawModifiedAsync`, `HistoryReadProcessedAsync`, `HistoryReadAtTimeAsync`, `HistoryReleaseContinuationPointsAsync`, `HistoryUpdateDataAsync`, `HistoryUpdateStructureDataAsync`, `HistoryUpdateEventsAsync`, `HistoryDeleteRawModifiedAsync`, `HistoryDeleteAtTimeAsync`, `HistoryDeleteEventsAsync`, `HasHistorianProvider` | override `GetHistorianProvider`, `TryHandleHistoryRead` / `TryHandleHistoryUpdate`, or the still virtual `HistoryReadAsync` / `HistoryUpdateAsync` |
+| `OnCreateMonitoredItemsComplete` | override `OnCreateMonitoredItemsCompleteAsync` |
+| `DeleteMonitoredItemAsync` | override `OnMonitoredItemDeletedAsync` or `OnDeleteMonitoredItemsCompleteAsync` |
+| `ReviseAggregateFilterAsync` | override `ValidateMonitoringFilterAsync` |
+| `TransferMonitoredItemsAsync` | override `OnMonitoredItemsTransferredAsync` |
+| `IsNodeInViewAsync` | override `IsNodeInView` |
+| `ValidationComplete` | override `ValidateNodeAsync` |
+| `FindMethodStateAsync` | override `FindMethodState` |
+| `OnReportEvent`, `OnReportEventAsync`, `RestoreMonitoredItemsAsync`, `TranslateBrowsePathsAsync` | no replacement; the base implementation always runs |
 
 ## Value sources and method binding
 
