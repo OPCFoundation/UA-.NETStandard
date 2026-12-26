@@ -405,7 +405,8 @@ The removed overloads and their replacements:
   new registration).
 - `SubscribeToEventsAsync` without `AllEventsRootChange`.
 - `SubscribeToAllEventsAsync` without `AllEventsBinding`, also removed from
-  `IAsyncNodeManager`: implement `IAllEventsSubscriptionAsyncNodeManager`.
+  `IAsyncNodeManager`: an all-events subscription is an operation of
+  `SubscribeToEventsAsync(context, ReadOnlyMemory<EventSubscriptionOperation>, ct)`.
 - The `TransferMonitoredItemsAsync` overloads without
   `MonitoredItemTransferOptions`.
 - `StandardServer.CreateMasterNodeManager`: override
@@ -422,9 +423,9 @@ The removed overloads and their replacements:
 
 Three behaviours change with the adapters:
 
-- An `IAsyncNodeManager` that does not implement
-  `IAllEventsSubscriptionAsyncNodeManager` receives no all-events
-  subscription; the master reports Good for it.
+- An `IAsyncNodeManager` that leaves an all-events
+  `EventSubscriptionOperation` alone has no all-events subscription; the
+  master reports Good for the monitored item.
 - With no synchronous factories left, every factory reserves its namespaces
   in registration order (see [Changed factories](#changed-factories)).
 - The runtime identifies a node manager by its instance. A custom

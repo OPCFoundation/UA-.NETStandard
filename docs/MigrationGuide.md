@@ -503,9 +503,11 @@ uses the replacements:
   `DefaultSubscription` now sets its own values; the samples use a 1000 ms
   publishing interval, keep-alive count 10, lifetime count 1000, 255 priority
   and publishing enabled. Acknowledgements are no longer deferred by an event.
-- **Node managers.** An `IAsyncNodeManager` that does not implement
-  `IAllEventsSubscriptionAsyncNodeManager` receives no all-events
-  subscription (the call returns Good). Asynchronous factories reserve their
+- **Node managers.** `IAllEventsSubscriptionAsyncNodeManager` is removed: an
+  all-events subscription is an operation of
+  `IAsyncNodeManager.SubscribeToEventsAsync`
+  ([new signatures](migrate/2.1/node-managers.md#new-service-method-signatures)).
+  Asynchronous factories reserve their
   namespaces in registration order, as described in
   [Changed factories](migrate/2.0.3/node-managers.md#changed-factories).
   The runtime identifies a node manager by its instance. A custom
@@ -1119,7 +1121,7 @@ failed to dispose. Restart the server process to clear it.
 | `INodeManagerReadinessNotification`, `INodeManagerReadinessInitializer`, `NodeManagerReadinessContext` | NodeManager extension interfaces for awaited readiness. |
 | `INodeManagerReloadParticipant` | NodeManager extension interface for reload. |
 | `NodeManagerSlot`, `NodeManagerSlotSnapshot` | The stable handle and its live generation (outside `Lifecycle/`). |
-| `PredefinedNodeRegistration`, `IAllEventsSubscriptionAsyncNodeManager`, `AllEventsBinding`, `AsyncCustomNodeManager.AllEventsRootChange` (protected) | Parameters of overridable `AsyncCustomNodeManager` members and of the all-events NodeManager interface. |
+| `PredefinedNodeRegistration`, `AllEventsBinding`, `AsyncCustomNodeManager.AllEventsRootChange` (protected) | Parameters of overridable `AsyncCustomNodeManager` members and of `EventSubscriptionOperation`. |
 
 ### Value-type ReadValueId and WriteValue in 2.1
 
