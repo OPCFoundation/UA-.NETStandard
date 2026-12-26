@@ -87,9 +87,12 @@ namespace Alarms
                 // A branch is created at the end of an active cycle
                 // This could be a transition between alarm states,
                 // or a transition to inactive
-                // So a branch can only be created when the severity changes
+                // So a branch can only be created when the severity changes.
+                // Only a state that still has to be acknowledged is kept (Part 9 4.4).
                 if (currentSeverity > AlarmDefines.INACTIVE_SEVERITY &&
-                    newSeverity != currentSeverity)
+                    newSeverity != currentSeverity &&
+                    alarm.EnabledState!.Id!.Value &&
+                    alarm is AcknowledgeableConditionState { AckedState.Id.Value: false })
                 {
                     NodeId branchId = GetNewBranchId();
                     ConditionState branch = alarm.CreateBranch(SystemContext, branchId)!;
@@ -116,8 +119,6 @@ namespace Alarms
 
             if (ShouldEvent() || message.Length > 0)
             {
-                CreateBranch();
-
                 int newSeverity = GetSeverity();
 
                 alarm.SetSeverity(SystemContext, (EventSeverity)newSeverity);

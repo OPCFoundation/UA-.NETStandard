@@ -152,6 +152,12 @@ namespace Alarms
                 return false;
             }
 
+            if (HasBranches())
+            {
+                // Retained as long as a branch needs attention (Part 9 5.5.2).
+                return true;
+            }
+
             if (alarm.LatchedState?.Id?.Value == true)
             {
                 // Only Reset releases a latched alarm.

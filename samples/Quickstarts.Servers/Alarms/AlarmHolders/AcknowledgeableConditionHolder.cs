@@ -28,5 +28,10 @@ namespace Alarms
                 optional: false)
         {
         }
+
+        public override void SetBranching(bool value)
+        {
+            m_supportsBranching = value;
+        }
     }
 }

@@ -121,6 +121,12 @@ namespace Alarms
                 return false;
             }
 
+            if (HasBranches())
+            {
+                // Retained as long as a branch needs attention (Part 9 5.5.2).
+                return true;
+            }
+
             bool retainState = true;
             if (alarm.AckedState!.Id!.Value &&
                 (!alarm.SupportsConfirm() || alarm.ConfirmedState!.Id!.Value))

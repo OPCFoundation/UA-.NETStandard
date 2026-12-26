@@ -137,6 +137,8 @@ namespace Alarms
             DelayedEvents();
             if (updated)
             {
+                // Before the new state is applied: the branch is a copy of the state that ends.
+                CreateBranch();
                 SetValue();
             }
         }
@@ -270,6 +272,9 @@ namespace Alarms
 
         public bool SupportsBranching => m_supportsBranching;
 
+        /// <summary>
+        /// Turns branching on or off. Only the alarms that override this method support branches.
+        /// </summary>
         public virtual void SetBranching(bool value)
         {
         }

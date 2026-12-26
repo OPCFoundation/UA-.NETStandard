@@ -332,6 +332,12 @@ transition is required.
 > next evaluation. The reference node manager derives from
 > `AsyncCustomNodeManager`, so this file also demonstrates the modern async
 > base class.
+>
+> The method `/Alarms/StartBranch` starts the alarm simulation with
+> condition branches: the `NonExclusiveLevelAlarmType` alarm and the
+> `AcknowledgeableConditionType` condition then keep every unacknowledged
+> state that ended as a branch (Part 9, B.1.3). `/Alarms/Start` runs the
+> simulation without branches; CTT mode (`--ctt`) uses it.
 
 ### Alarm metrics (rate tracking)
 
