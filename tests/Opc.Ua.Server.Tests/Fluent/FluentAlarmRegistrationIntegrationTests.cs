@@ -40,6 +40,38 @@ namespace Opc.Ua.Server.Tests.Fluent
                 Has.Member(alarm.Alarm.NodeId));
         }
 
+        /// <summary>
+        /// Clients find the alarms of a node by its HasCondition references, which are not hierarchical.
+        /// </summary>
+        [TestCase(ReferenceTypes.HasCondition, BrowseDirection.Forward, 1)]
+        [TestCase(ReferenceTypes.HasCondition, BrowseDirection.Both, 1)]
+        [TestCase(ReferenceTypes.HasCondition, BrowseDirection.Inverse, 0)]
+        [TestCase(ReferenceTypes.HasCondition, BrowseDirection.Forward, 1, true)]
+        [TestCase(ReferenceTypes.NonHierarchicalReferences, BrowseDirection.Forward, 1)]
+        [TestCase(ReferenceTypes.HasProperty, BrowseDirection.Forward, 0)]
+        public async Task CreateLimitAlarmIsFoundByItsReferenceTypeAsync(
+            uint referenceTypeId, BrowseDirection direction, int expected, bool subtype = false)
+        {
+            using Harness h = CreateHarness();
+            NodeId alarmId = h.Builder.Node(h.Source.NodeId)
+                .CreateLimitAlarm(new QualifiedName("OverTempAlarm", h.NamespaceIndex))
+                .ConfigureAlarm(alarm => alarm.ReferenceTypeId = subtype
+                    ? new NodeId("HasMyCondition", h.NamespaceIndex)
+                    : ReferenceTypeIds.HasCondition).Alarm.NodeId;
+
+            IList<ReferenceDescription> references = await BrowseAsync(
+                h,
+                h.Source.NodeId,
+                direction,
+                subtype ? new NodeId("HasMyCondition", h.NamespaceIndex) : new NodeId(referenceTypeId))
+                .ConfigureAwait(false);
+
+            Assert.That(
+                references.Count(reference =>
+                    ExpandedNodeId.ToNodeId(reference.NodeId, h.Server.Object.NamespaceUris) == alarmId),
+                Is.EqualTo(expected));
+        }
+
         [Test]
         public void CreateLimitAlarmIsFindableByNodeId()
         {
@@ -327,7 +359,9 @@ namespace Opc.Ua.Server.Tests.Fluent
 
         private static async Task<IList<ReferenceDescription>> BrowseAsync(
             Harness harness,
-            NodeId nodeId)
+            NodeId nodeId,
+            BrowseDirection direction = BrowseDirection.Both,
+            NodeId referenceTypeId = default)
         {
             NodeHandle handle = (await harness.Manager.GetManagerHandlePublicAsync(nodeId).ConfigureAwait(false))!;
             using var operationContext = new OperationContext(
@@ -340,8 +374,8 @@ namespace Opc.Ua.Server.Tests.Fluent
                 NodeToBrowse = handle,
                 Manager = harness.Manager,
                 View = new ViewDescription(),
-                BrowseDirection = BrowseDirection.Both,
-                ReferenceTypeId = ReferenceTypeIds.References,
+                BrowseDirection = direction,
+                ReferenceTypeId = referenceTypeId.IsNull ? ReferenceTypeIds.References : referenceTypeId,
                 IncludeSubtypes = true,
                 ResultMask = BrowseResultMask.All
             };
@@ -474,7 +508,9 @@ namespace Opc.Ua.Server.Tests.Fluent
             typeTree.AddSubtype(ReferenceTypeIds.HasComponent, ReferenceTypeIds.Aggregates);
             typeTree.AddSubtype(ReferenceTypeIds.HasProperty, ReferenceTypeIds.Aggregates);
             typeTree.AddSubtype(ReferenceTypeIds.HasNotifier, ReferenceTypeIds.HierarchicalReferences);
-            typeTree.AddSubtype(ReferenceTypeIds.HasCondition, ReferenceTypeIds.References);
+            typeTree.AddSubtype(ReferenceTypeIds.NonHierarchicalReferences, ReferenceTypeIds.References);
+            typeTree.AddSubtype(ReferenceTypeIds.HasCondition, ReferenceTypeIds.NonHierarchicalReferences);
+            typeTree.AddSubtype(new NodeId("HasMyCondition", 1), ReferenceTypeIds.HasCondition);
             return typeTree;
         }
 

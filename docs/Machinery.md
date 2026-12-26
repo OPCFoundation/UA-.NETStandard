@@ -452,8 +452,9 @@ the model declares. Each one mirrors the limits onto the alarm — absolute
 limits from `WithLimits`, deviations from `WithDeviationLimits` — points the
 condition at the signal as its `InputNode`, gives it the source, name and
 enable state OPC 10000-9 needs, registers it as a root notifier, and
-re-evaluates it on every `SetValueAsync`. An alarm that is only created never
-activates and never reports.
+re-evaluates it on every `SetValueAsync`, which completes when the events are
+reported. An alarm that is only created never activates and never reports. These
+alarms need no acknowledgement: they are retained while they are active.
 
 `WithZeroPointAdjustment` binds the optional OPC 30081 method and reports a
 `ZeroPointAdjustmentEventType` event on **every** call — the part's conformance

@@ -46,6 +46,9 @@ namespace Opc.Ua.Server.Fluent
             }
             m_released = true;
 
+            // No shelving time ends after the alarm is gone.
+            (m_alarm as AlarmConditionState)?.StopShelvingTimers();
+
             // A failure here must not cost us the rest of the cleanup, but it must not
             // vanish either: the engine promises to aggregate release failures, and an
             // operator otherwise gets no sign that teardown left registration state
@@ -267,6 +270,41 @@ namespace Opc.Ua.Server.Fluent
         }
 
         /// <summary>
+        /// Continues with an alarm that is already part of the address space, for example one of an imported
+        /// model or one added with <see cref="INodeManagerBuilder.Add{TState}(TState, NodeId)"/>. The alarm
+        /// keeps its identity and its place. It is enabled, its parent becomes its <c>SourceNode</c> and
+        /// <c>SourceName</c> and its type the <c>EventType</c> unless they are set, and the Objects above it become event notifiers. A fluent
+        /// node manager releases all of that again on teardown.
+        /// </summary>
+        /// <typeparam name="TState">The condition type.</typeparam>
+        /// <param name="alarm">The alarm, which needs a parent.</param>
+        /// <returns>
+        /// A builder for further configuration of the alarm. Its <see cref="IAlarmBuilder{TState}.Builder"/>
+        /// is <paramref name="alarm"/>.
+        /// </returns>
+        /// <exception cref="ArgumentNullException"><paramref name="alarm"/> is <c>null</c>.</exception>
+        /// <exception cref="ServiceResultException">
+        /// <see cref="StatusCodes.BadInvalidState"/> when the alarm has no parent.
+        /// </exception>
+        public static IAlarmBuilder<TState> AsAlarm<TState>(this INodeBuilder<TState> alarm)
+            where TState : ConditionState
+        {
+            if (alarm == null)
+            {
+                throw new ArgumentNullException(nameof(alarm));
+            }
+            TState state = alarm.Node;
+            NodeState parent = state.Parent ?? throw ServiceResultException.Create(
+                StatusCodes.BadInvalidState,
+                "Alarm '{0}' has no parent that could report its events.",
+                state.BrowseName);
+            bool enabledByUs = Enable(alarm.Builder, state);
+            InitializeAlarmSource(parent, state);
+            RegisterEventSource(alarm.Builder, parent, state, enabledByUs);
+            return new AlarmBuilder<TState>(alarm, state);
+        }
+
+        /// <summary>
         /// Escape hatch: directly mutate the underlying alarm state.
         /// Use for properties not covered by the narrow MVP surface
         /// (e.g. severity table, retain flag, branches).
@@ -359,18 +397,13 @@ namespace Opc.Ua.Server.Fluent
                 assignNodeIds: false);
             parent.Builder.Context.AssignInstanceChildNodeIds(alarm);
 
-            // Record whether enabling is ours to undo, before doing it. A freshly
-            // created condition is disabled, so today this is always true; it is captured
-            // rather than assumed so that teardown reverses a state it observed instead
-            // of one it inferred, the same way the notifier chain is recorded below.
-            bool enabledByUs = alarm.EnabledState?.Id?.Value != true;
-            alarm.SetEnableState(parent.Builder.Context, enabled: true);
+            bool enabledByUs = Enable(parent.Builder, alarm);
 
             alarm.ReferenceTypeId = ReferenceTypeIds.HasCondition;
             parent.Node.AddChild(alarm);
             InitializeAlarmSource(parent.Node, alarm);
 
-            // The parent's EventNotifier is promoted by RegisterAlarmEventSource below,
+            // The parent's EventNotifier is promoted by RegisterEventSource below,
             // which walks the whole notifier chain starting at this very node and
             // records what it changed so teardown can undo it. Promoting here as well
             // would set the bit first and leave that record empty.
@@ -388,8 +421,31 @@ namespace Opc.Ua.Server.Fluent
             // source as a root notifier so clients subscribing on the
             // Server Object receive the condition events.
             FluentNodeRegistration.RegisterCreatedNode(parent.Builder, alarm);
+            RegisterEventSource(parent.Builder, parent.Node, alarm, enabledByUs);
+            return alarm;
+        }
+
+        /// <summary>
+        /// Enables the alarm and returns whether it was disabled, which teardown restores.
+        /// </summary>
+        private static bool Enable(INodeManagerBuilder builder, ConditionState alarm)
+        {
+            if (alarm.EnabledState?.Id?.Value == true)
+            {
+                return false;
+            }
+            alarm.SetEnableState(builder.Context, enabled: true);
+            return true;
+        }
+
+        /// <summary>
+        /// Lets clients receive the events of the alarm and registers what teardown has to undo.
+        /// </summary>
+        private static void RegisterEventSource(
+            INodeManagerBuilder builder, NodeState parent, ConditionState alarm, bool enabledByUs)
+        {
             AlarmEventSourceRegistration eventSource =
-                FluentNodeRegistration.RegisterAlarmEventSource(parent.Builder, parent.Node);
+                FluentNodeRegistration.RegisterAlarmEventSource(builder, parent);
 
             // Hand release to the behavior mechanism. Everything above mutates the
             // address space and, until now, nothing undid any of it: an alarm survived
@@ -399,7 +455,7 @@ namespace Opc.Ua.Server.Fluent
             // fluent surface keeps the behavior it always had: it simply gets no
             // automatic release.
             NodeManagerBuilder? concrete =
-                FluentNodeManagerBase.TryResolveAttachedBuilder(parent.Builder);
+                FluentNodeManagerBase.TryResolveAttachedBuilder(builder);
             concrete?.RegisterNodeAttachment(
                 NodeAttachRegistration.ForNode(
                     alarm,
@@ -407,11 +463,9 @@ namespace Opc.Ua.Server.Fluent
                         (AlarmRelease)state),
                     new AlarmRelease(
                         alarm,
-                        parent.Builder.Context,
+                        builder.Context,
                         eventSource,
                         enabledByUs)));
-
-            return alarm;
         }
 
         private static void InitializeAlarmSource<TState>(
@@ -438,9 +492,14 @@ namespace Opc.Ua.Server.Fluent
                 alarm.ConditionName.Value = alarm.BrowseName.Name ?? string.Empty;
             }
 
-            // The source is always an Object here (AttachAlarm rejects any
-            // other parent), so InputNode stays NULL until MonitorVariable
-            // supplies the Variable (Part 9 5.8.2).
+            // Clients select the events of an alarm and decode them by their EventType.
+            if (alarm.EventType is { Value.IsNull: true })
+            {
+                alarm.EventType.Value = alarm.TypeDefinitionId;
+            }
+
+            // InputNode stays NULL until MonitorVariable supplies the Variable
+            // (Part 9 5.8.2).
         }
     }
 
@@ -459,6 +518,11 @@ namespace Opc.Ua.Server.Fluent
 
         public TState Alarm { get; }
         public INodeBuilder Builder { get; }
+
+        /// <summary>
+        /// Gets the Variable set with <see cref="MonitorVariable"/>, the input of the alarm.
+        /// </summary>
+        internal BaseVariableState? MonitoredVariable { get; private set; }
 
         /// <inheritdoc/>
         public IAlarmBuilder<TState> WithLimits(
@@ -535,14 +599,18 @@ namespace Opc.Ua.Server.Fluent
                 // Part 9 5.5.2: SourceNode names the ConditionSource. Make the Variable
                 // one: HasCondition to the alarm, and HasEventSource from the Object
                 // that owns the notifier chain, so the source the events name leads to
-                // the condition. Deleting the alarm removes these references again.
-                if (!source.ReferenceExists(ReferenceTypeIds.HasCondition, false, Alarm.NodeId))
+                // the condition. An alarm can also belong to the Variable. Deleting the
+                // alarm removes these references again.
+                bool belongsToSource = ReferenceEquals(Alarm.Parent, source) &&
+                    Alarm.ReferenceTypeId == ReferenceTypeIds.HasCondition;
+                if (!belongsToSource &&
+                    !source.ReferenceExists(ReferenceTypeIds.HasCondition, false, Alarm.NodeId))
                 {
                     source.AddReference(ReferenceTypeIds.HasCondition, false, Alarm.NodeId);
                     Alarm.AddReference(ReferenceTypeIds.HasCondition, true, source.NodeId);
                 }
                 NodeState? owner = Alarm.Parent;
-                if (owner != null &&
+                if (owner is BaseObjectState &&
                     !owner.ReferenceExists(ReferenceTypeIds.HasEventSource, false, source.NodeId))
                 {
                     owner.AddReference(ReferenceTypeIds.HasEventSource, false, source.NodeId);
@@ -550,6 +618,7 @@ namespace Opc.Ua.Server.Fluent
                 }
             }
 
+            MonitoredVariable = source as BaseVariableState;
             Alarm.SourceNode!.Value = source.NodeId;
             QualifiedName srcName = source.BrowseName;
             Alarm.SourceName!.Value = srcName.IsNull ? string.Empty : (srcName.Name ?? string.Empty);

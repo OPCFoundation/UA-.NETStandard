@@ -42,18 +42,16 @@ Leaving `LatchedState`, `SilenceState` and `OutOfServiceState` unpopulated
 computations listed above.
 
 The quickstart reference server (`samples/Quickstarts.Servers/
-Alarms/AlarmHolders/AlarmConditionTypeHolder.cs`) now creates the
+Alarms/AlarmNodeManager.cs`) now creates the
 `SilenceState`, `OutOfServiceState`, and `LatchedState` nodes by
 default — so the conformance tests exercise the new compliant
 behavior end-to-end.
 
 The quickstart `AlarmNodeManager` itself was also modernized:
 
-* it now derives from `AsyncCustomNodeManager` (was
-  `CustomNodeManager2`) and uses the async lifecycle overrides
-  (`CreateAddressSpaceAsync`, `CallAsync`, `ConditionRefreshAsync`),
-  matching the stack-wide pattern used by `WotConnectivityNodeManager`,
-  `FluentNodeManagerBase`, etc.;
+* it now derives from `FluentNodeManagerBase` (was `CustomNodeManager2`)
+  and declares its nodes, alarms and alarm evaluation with the fluent
+  builder instead of overriding the lifecycle methods;
 * it demonstrates the new `AlarmGroup` + `AlarmSuppressionEngine`
   helpers end-to-end with an `/Alarms/AnalogGroup` group and a
   writable `/Alarms/MaintenanceMode` boolean — clients can flip

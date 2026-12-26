@@ -577,7 +577,7 @@ namespace Opc.Ua.Interop.LegacyPeer
                     new Variant((byte[])acked.EventFields[0].Value),
                     new Variant(new LocalizedText("confirmed by the interop test"))).ConfigureAwait(false);
                 Require(StatusCode.IsGood(confirm.StatusCode), "Confirm returned " + confirm.StatusCode);
-            });
+            }, confirmable: true);
         }
 
         private const uint kRawItemHandle = 1;
@@ -678,7 +678,8 @@ namespace Opc.Ua.Interop.LegacyPeer
         /// Starts the alarm simulation, waits for an unacknowledged active
         /// condition and runs the action with it.
         /// </summary>
-        private static async Task WithAlarmAsync(ClientContext c, Func<EventFieldList, List<EventFieldList>, Task> action)
+        private static async Task WithAlarmAsync(
+            ClientContext c, Func<EventFieldList, List<EventFieldList>, Task> action, bool confirmable = false)
         {
             ushort alarmsNs = (ushort)c.Session.NamespaceUris.GetIndex(AlarmsNamespace);
             Require(alarmsNs != ushort.MaxValue, "the Alarms namespace is missing");
@@ -693,8 +694,9 @@ namespace Opc.Ua.Interop.LegacyPeer
                 Require(StatusCode.IsGood(started.StatusCode), "Alarms.Start returned " + started.StatusCode);
                 EventFieldList unacked = await WaitForEventAsync(events, e =>
                     e.EventFields[6].Value is NodeId && Equals(e.EventFields[7].Value, false) &&
-                    Equals(e.EventFields[8].Value, true), TimeSpan.FromSeconds(20)).ConfigureAwait(false);
-                Require(unacked != null, $"no unacknowledged condition in 20 s; received {events.Count} events");
+                    Equals(e.EventFields[8].Value, true) &&
+                    (!confirmable || e.EventFields[9].Value is bool), TimeSpan.FromSeconds(20)).ConfigureAwait(false);
+                Require(unacked != null, $"no matching unacknowledged condition in 20 s; received {events.Count} events");
                 await action(unacked, events).ConfigureAwait(false);
             }
             finally

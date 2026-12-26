@@ -7,7 +7,10 @@ using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
 using Alarms;
+using Microsoft.Extensions.Time.Testing;
+using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server.Tests.Alarms;
 using Opc.Ua.Tests;
 
 namespace Opc.Ua.Server.Tests
@@ -59,6 +62,60 @@ namespace Opc.Ua.Server.Tests
 
             Assert.That(bands, Is.EquivalentTo(s_limitStates),
                 "One simulation period must visit every limit state.");
+        }
+
+        [Test]
+        [CancelAfter(30000)]
+        public async Task SimulationDoesNotWaitForItselfWhenASinkContinuesOnAnotherThreadAsync()
+        {
+            var configuration = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
+            IServerInternal server = AlarmTestManager.CreateServer(new FakeTimeProvider());
+            Mock.Get(server).SetupGet(s => s.NodeManager).Returns(Mock.Of<IMasterNodeManager>());
+            using var manager = new AlarmNodeManager(
+                server.AsNodeProviderContext(),
+                configuration,
+                new AlarmNodeManagerFactory().NamespacesUris.ToArray()!);
+            await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>());
+            ushort ns = manager.NamespaceIndexes[0];
+            BaseVariableState source = manager.FindPredefinedNode<BaseVariableState>(
+                new NodeId("Alarms.AnalogSource", ns));
+            // The monitored items are notified before the condition handler of the sample.
+            source.OnStateChangedAsync = async (_, _, _, _) => await Task.Yield();
+            MethodState start = manager.FindPredefinedNode<MethodState>(new NodeId("Alarms.Start", ns));
+
+            var errors = new List<ServiceResult>();
+            Task<ServiceResult> call = Task.Run(async () => await start.CallAsync(
+                manager.SystemContext, start.Parent!.NodeId, [new Variant(10u)], errors, new List<Variant>()));
+
+            Assert.That(await Task.WhenAny(call, Task.Delay(10_000)), Is.SameAs(call), "deadlock");
+            Assert.That(ServiceResult.IsGood(await call), Is.True);
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
+        public void SamplesKeepTheirLevel()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var variable = new BaseDataVariableState(null);
+            var boolean = new SteppableAlarmController(variable, isBoolean: true, telemetry);
+            boolean.Start(uint.MaxValue);
+            var samples = new List<(Variant Value, DateTimeUtc Time, int Level)>();
+            for (int step = 0; step < 20; step++)
+            {
+                (int level, _) = boolean.Step();
+                boolean.PublishSample(new SystemContext(telemetry));
+                samples.Add((variable.Value, variable.Timestamp, level));
+                Thread.Sleep(20);
+            }
+
+            foreach ((Variant value, DateTimeUtc time, int level) in samples)
+            {
+                Assert.That(boolean.GetLevel(value, time), Is.EqualTo(level));
+            }
+            Assert.That(
+                boolean.GetLevel(new Variant(true), DateTimeUtc.MinValue),
+                Is.EqualTo(AlarmDefines.HIGH_ALARM),
+                "a value written by a client");
         }
 
         [Test]
@@ -143,12 +200,15 @@ namespace Opc.Ua.Server.Tests
             {
             }
 
-            public (int Value, bool Active) Step()
+            public new (int Value, bool Active) Step()
             {
-                int value = 0;
-                bool active = false;
-                GetValue(ref value, ref active);
-                return (value, active);
+                base.Step();
+                return (Level, IsActive);
+            }
+
+            public void PublishSample(ISystemContext context)
+            {
+                Publish(context);
             }
 
             public static DateTime NextBoundary(DateTime now, int interval)

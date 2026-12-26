@@ -4323,6 +4323,17 @@ namespace Opc.Ua
                 childrenRequired = true;
             }
 
+            // HasCondition is not hierarchical, but a node can have its alarms as children.
+            if (!childrenRequired &&
+                browser.BrowseDirection != BrowseDirection.Inverse &&
+                (browser.ReferenceType == ReferenceTypeIds.HasCondition ||
+                    (browser.IncludeSubtypes &&
+                        browser.ReferenceType == ReferenceTypeIds.NonHierarchicalReferences) ||
+                    context.TypeTable?.IsTypeOf(browser.ReferenceType, ReferenceTypeIds.HasCondition) == true))
+            {
+                childrenRequired = true;
+            }
+
             // fetch the children but still need to filter by reference type.
             if (childrenRequired)
             {

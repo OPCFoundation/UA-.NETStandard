@@ -78,11 +78,85 @@ namespace Opc.Ua
         protected override void OnAfterDelete(ISystemContext context)
         {
             base.OnAfterDelete(context);
+            StopShelvingTimers();
+        }
 
-            m_unshelveTimer?.Dispose();
-            m_unshelveTimer = null;
-            m_updateUnshelveTimer?.Dispose();
-            m_updateUnshelveTimer = null;
+        /// <summary>
+        /// Whether the alarm is shelved, once or for a time.
+        /// </summary>
+        internal bool IsShelved =>
+            ShelvingState?.CurrentState?.Id is { } state &&
+            !state.Value.IsNull &&
+            state.Value != ObjectIds.ShelvedStateMachineType_Unshelved;
+
+        /// <summary>
+        /// Stops the shelving timers of an alarm that is no longer in use. A callback that is already waiting
+        /// for its execution does nothing.
+        /// </summary>
+        internal void StopShelvingTimers()
+        {
+            lock (m_shelvingLock)
+            {
+                m_shelveTime = 0;
+                m_unshelveTimer?.Dispose();
+                m_unshelveTimer = null;
+                m_updateUnshelveTimer?.Dispose();
+                m_updateUnshelveTimer = null;
+            }
+        }
+
+        /// <summary>
+        /// Unshelves the alarm unless it is not shelved anymore.
+        /// </summary>
+        /// <returns>Whether this call unshelved the alarm.</returns>
+        internal bool TryUnshelve(ISystemContext context)
+        {
+            lock (m_shelvingLock)
+            {
+                if (!IsShelved)
+                {
+                    return false;
+                }
+                UpdateShelvingState(context, false, false, 0);
+            }
+            ClearChangeMasks(context, includeChildren: true);
+            return true;
+        }
+
+        /// <summary>
+        /// Unshelves the alarm if the time of its current shelving is over and reports that under the
+        /// conditions that apply to the Unshelve method. A client can unshelve the alarm or shelve it again just
+        /// when the timer runs; that shelving is not the one that ends.
+        /// </summary>
+        /// <param name="context">The system context.</param>
+        /// <param name="message">The message of the event.</param>
+        internal void EndExpiredShelving(ISystemContext context, LocalizedText message)
+        {
+            InstanceStateSnapshot? e;
+            lock (m_shelvingLock)
+            {
+                if (!IsShelved || m_shelveTime <= 0 || GetRemainingShelveTime() >= 1)
+                {
+                    return;
+                }
+                UpdateShelvingState(context, false, false, 0);
+
+                // The event shows the end of this shelving, also when a client shelves the alarm before it is sent.
+                e = CaptureStateChange(context, message);
+            }
+            ClearChangeMasks(context, includeChildren: true);
+            if (e != null)
+            {
+                ReportEvent(context, e);
+            }
+        }
+
+        /// <summary>
+        /// Gets the rest of the current shelving time in milliseconds. The caller holds the shelving lock.
+        /// </summary>
+        private double GetRemainingShelveTime()
+        {
+            return m_shelveTime - m_timeProvider.GetElapsedTime(m_shelveStartTimestamp).TotalMilliseconds;
         }
 
         /// <summary>
@@ -411,7 +485,10 @@ namespace Opc.Ua
                 return;
             }
 
-            UpdateShelvingState(context, shelved, oneShot, shelvingTime);
+            lock (m_shelvingLock)
+            {
+                UpdateShelvingState(context, shelved, oneShot, shelvingTime);
+            }
             ClearChangeMasks(context, includeChildren: true);
         }
 
@@ -441,13 +518,17 @@ namespace Opc.Ua
                 return;
             }
 
-            UpdateShelvingState(context, shelved, oneShot, shelvingTime);
+            lock (m_shelvingLock)
+            {
+                UpdateShelvingState(context, shelved, oneShot, shelvingTime);
+            }
             await ClearChangeMasksAsync(context, includeChildren: true, CancellationToken.None)
                 .ConfigureAwait(false);
         }
 
         /// <summary>
-        /// Updates shelving state without dispatching state-change notifications.
+        /// Updates shelving state without dispatching state-change notifications. The caller holds the
+        /// shelving lock.
         /// </summary>
         private void UpdateShelvingState(
             ISystemContext context,
@@ -456,14 +537,8 @@ namespace Opc.Ua
             double shelvingTime)
         {
             ShelvedStateMachineState shelvingState = ShelvingState!; // null check above
-            m_unshelveTimer?.Dispose();
-            m_unshelveTimer = null;
-
-            m_updateUnshelveTimer?.Dispose();
-            m_updateUnshelveTimer = null;
-
+            StopShelvingTimers();
             UnshelveTime = DateTime.MinValue;
-            m_shelveTime = 0;
 
             if (!shelved)
             {
@@ -712,20 +787,16 @@ namespace Opc.Ua
             ref Variant value)
         {
             double delta = 0;
+            DateTime unshelveTime = UnshelveTime;
 
-            if (UnshelveTime == DateTime.MaxValue)
+            if (unshelveTime == DateTime.MaxValue)
             {
                 // unbounded (one shot) shelve.
                 delta = double.MaxValue;
             }
-            else if (UnshelveTime != DateTime.MinValue)
+            else if (unshelveTime != DateTime.MinValue)
             {
-                delta = (UnshelveTime - m_timeProvider.GetUtcNow().UtcDateTime).TotalMilliseconds;
-
-                if (delta < 0)
-                {
-                    UnshelveTime = DateTime.MinValue;
-                }
+                delta = Math.Max(0, (unshelveTime - m_timeProvider.GetUtcNow().UtcDateTime).TotalMilliseconds);
             }
 
             value = delta;
@@ -1026,11 +1097,16 @@ namespace Opc.Ua
         {
             try
             {
-                // shelve times beyond the maximum timer due time are re-armed until reached.
-                if (m_shelveTime > 0)
+                lock (m_shelvingLock)
                 {
-                    double remaining = m_shelveTime -
-                        m_timeProvider.GetElapsedTime(m_shelveStartTimestamp).TotalMilliseconds;
+                    // the alarm was unshelved or deleted while this callback was waiting.
+                    if (m_shelveTime <= 0)
+                    {
+                        return;
+                    }
+
+                    // shelve times beyond the maximum timer due time are re-armed until reached.
+                    double remaining = GetRemainingShelveTime();
                     if (remaining >= 1 && m_unshelveTimer is { } timer)
                     {
                         timer.Change(GetUnshelveTimerDueTime(remaining), Timeout.InfiniteTimeSpan);
@@ -1063,15 +1139,25 @@ namespace Opc.Ua
             try
             {
                 var context = (ISystemContext)state!; // Timer state is the system context passed at construction
-                Variant unshelveTimeObject = default;
-                OnReadUnshelveTime(context, null!, ref unshelveTimeObject); // OnReadUnshelveTime tolerates null node
-                double unshelveTime = (double)unshelveTimeObject;
                 PropertyState<double> shelvingUnshelveTime = ShelvingState!.UnshelveTime!; // ShelvingState/UnshelveTime are populated when this timer is active
-                if (unshelveTime != shelvingUnshelveTime.Value)
+                lock (m_shelvingLock)
                 {
+                    // the alarm was unshelved or deleted while this callback was waiting.
+                    if (m_shelveTime <= 0)
+                    {
+                        return;
+                    }
+
+                    Variant unshelveTimeObject = default;
+                    OnReadUnshelveTime(context, null!, ref unshelveTimeObject); // OnReadUnshelveTime tolerates null node
+                    double unshelveTime = (double)unshelveTimeObject;
+                    if (unshelveTime == shelvingUnshelveTime.Value)
+                    {
+                        return;
+                    }
                     shelvingUnshelveTime.Value = unshelveTime;
-                    ClearChangeMasks(context, true);
                 }
+                ClearChangeMasks(context, true);
             }
             catch (Exception e)
             {
@@ -1086,6 +1172,11 @@ namespace Opc.Ua
 
         private readonly ILogger m_logger;
         private readonly TimeProvider m_timeProvider = TimeProvider.System;
+
+        /// <summary>
+        /// Guards the shelving state and its timers. Nothing is reported or notified while it is held.
+        /// </summary>
+        private readonly Lock m_shelvingLock = new();
         private bool m_oneShot;
         private double m_shelveTime;
         private long m_shelveStartTimestamp;

@@ -137,6 +137,39 @@ namespace Opc.Ua.Core.Tests.Stack.State
         }
 
         /// <summary>
+        /// A timer callback that was already waiting when the alarm was unshelved, deleted or shelved again
+        /// does not end the shelving.
+        /// </summary>
+        [TestCase("Unshelve")]
+        [TestCase("Delete")]
+        [TestCase("ShelveAgain")]
+        public void LateTimedUnshelveCallbackIsIgnored(string change)
+        {
+            var time = new CapturingTimeProvider();
+            TestAlarm alarm = CreateShelvableAlarm(time, out int[] timedUnshelveCount);
+            alarm.SetShelvingState(m_context, true, false, 60_000);
+            Action waiting = time.LastCallback!;
+            time.Advance(TimeSpan.FromSeconds(59));
+
+            switch (change)
+            {
+                case "Unshelve":
+                    alarm.SetShelvingState(m_context, false, false, 0);
+                    break;
+                case "Delete":
+                    alarm.Delete(m_context);
+                    break;
+                default:
+                    alarm.SetShelvingState(m_context, true, false, 60_000);
+                    break;
+            }
+            time.Advance(TimeSpan.FromSeconds(2));
+            waiting();
+
+            Assert.That(timedUnshelveCount[0], Is.Zero);
+        }
+
+        /// <summary>
         /// S1-5: the shelved state is named OneShotShelved (Part 9 Table 73), not after the method.
         /// </summary>
         [Test]
@@ -568,6 +601,21 @@ namespace Opc.Ua.Core.Tests.Stack.State
             public ServiceResult CallTimedShelve(ISystemContext context, double shelvingTime)
             {
                 return OnTimedShelve(context, ShelvingState!.TimedShelve ?? new MethodState(this), NodeId, shelvingTime);
+            }
+        }
+
+        /// <summary>
+        /// A fake time provider that keeps the callback of the last timer.
+        /// </summary>
+        private sealed class CapturingTimeProvider : FakeTimeProvider
+        {
+            public Action? LastCallback { get; private set; }
+
+            public override ITimer CreateTimer(
+                TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+            {
+                LastCallback = () => callback(state);
+                return base.CreateTimer(callback, state, dueTime, period);
             }
         }
 

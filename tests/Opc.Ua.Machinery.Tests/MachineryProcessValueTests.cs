@@ -282,6 +282,35 @@ namespace Opc.Ua.Machinery.Tests
         }
 
         [Test]
+        public async Task OverlappingWritesEvaluateTheirOwnValuesAsync()
+        {
+            IProcessValueHandle handle = await BuildAsync();
+            var limit = (ExclusiveLimitAlarmState)handle.State.LimitAlarm!;
+            var deviation = (ExclusiveDeviationAlarmState)handle.State.DeviationAlarm!;
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int delivered = 0;
+            handle.State.OnReportEventAsync = async (_, _, _, _) =>
+            {
+                await release.Task.ConfigureAwait(false);
+                Interlocked.Increment(ref delivered);
+            };
+
+            // 70 exceeds both limits, 45 none: each write causes one event of each alarm.
+            Task high = handle.SetValueAsync(70.0).AsTask();
+            Assert.That(limit.ActiveState!.Id!.Value, Is.True);
+            Assert.That(deviation.ActiveState!.Id!.Value, Is.True, "evaluated with the value of this write");
+            Task normal = handle.SetValueAsync(45.0).AsTask();
+            Assert.That(normal.IsCompleted, Is.False, "the events of this write are not delivered");
+
+            release.SetResult(true);
+            await normal;
+            Assert.That(delivered, Is.EqualTo(4));
+            await high;
+            Assert.That(limit.ActiveState.Id.Value, Is.False);
+            Assert.That(deviation.ActiveState.Id.Value, Is.False);
+        }
+
+        [Test]
         public async Task ThePercentageValueTracksTheInstrumentRangeAsync()
         {
             IProcessValueHandle handle = await BuildAsync();

@@ -38,6 +38,7 @@ migrations, is
   - [Session callbacks of a published node manager generation](#session-callbacks-of-a-published-node-manager-generation)
   - [NodeManager lifecycle public surface in 2.1](#nodemanager-lifecycle-public-surface-in-21)
   - [Value-type ReadValueId and WriteValue in 2.1](#value-type-readvalueid-and-writevalue-in-21)
+  - [Quickstarts alarm classes](#quickstarts-alarm-classes)
   - [Migration analyzer](#migration-analyzer)
 - [Per-version migration index](#per-version-migration-index)
 - [2.0 topics on release/2.0](#20-topics-on-release20)
@@ -127,6 +128,7 @@ Every other row concerns servers.
 | History continuation point stores receive the `OperationContext`; the history members are asynchronous only; `IContinuationPointStore` mirrors Browse points only | implements `ISessionContinuationPoints` or `IContinuationPointStore`, uses `ContinuationPointKind` or `ContinuationPointEnvelope.Kind`, or calls `SaveHistoryContinuationPoint`, `RestoreHistoryContinuationPoint` or `HistorianDispatcher.ReleaseContinuationPoint` | [Custom history continuation stores](#custom-history-continuation-stores) |
 | The server runs only `Session` objects created by a `SessionManager`; `ISession` and `ISessionManager` are read-only views | implements `ISession` or `ISessionManager`, derives from `Session`, overrides `SessionManager.CreateSession` or `RestoreSessionAsync`, or calls a mutating `ISession` member or a session service through `ISessionManager` | [One session type, one session manager](#one-session-type-one-session-manager) |
 | The server runs only `Subscription` objects created by a `SubscriptionManager`; `ISubscription` and `ISubscriptionManager` are read-only views | implements `ISubscription` or `ISubscriptionManager`, overrides `SubscriptionManager.CreateSubscription` or `RestoreSubscriptionAsync`, calls a subscription service through `ISubscription` or `ISubscriptionManager`, or calls `IServerInternal.ConditionRefresh` | [One subscription type, one subscription manager](#one-subscription-type-one-subscription-manager) |
+| The alarm classes of the `Quickstarts.Servers` package are replaced by the fluent alarm builder | uses the alarm holders, `AlarmHelpers`, `AlarmCheck`, `SourceController`, `SupportedAlarmConditionType` or `AlarmController` | [Quickstarts alarm classes](#quickstarts-alarm-classes) |
 | The migration analyzer drops the 1.x rules | still migrates 1.x code | [Migration analyzer](#migration-analyzer) |
 
 ### Removed obsolete API
@@ -1155,6 +1157,22 @@ the parsed range from the operation it is passed:
 
 `GetReadValueId()` of a monitored item returns only the wire fields; the
 handle is `IMonitoredItem.ManagerHandle`.
+
+### Quickstarts alarm classes
+
+`Quickstarts.Servers` no longer has the classes the alarm sample used to create
+and evaluate its alarms. The server library does that now. See
+[Evaluating alarms](AlarmsAndConditions.md#evaluating-alarms).
+
+| Removed or changed | Use instead |
+| --- | --- |
+| `AlarmHolder`, `ConditionTypeHolder`, `AlarmConditionTypeHolder` and the other holder classes | `CreateAlarm`, `CreateExclusiveLimitAlarm` or `AsAlarm` with an `Evaluate…` method |
+| `AlarmHelpers`, `AlarmCheck`, `SupportedAlarmConditionType` | The node builders of the fluent node manager; `WithShelving`, `WithConfirm` and the other alarm options |
+| `SourceController` | No replacement. A variable is the input of its alarms (`MonitorVariable`) |
+| `AlarmController`: the `SetValue`, `CanSetValue` and branch members | `Update`, `ManualWrite` and `GetLevel`. `RateOfChangeAlarmController` changed in the same way |
+| `AlarmNodeManager` derived from `AsyncCustomNodeManager` | It derives from `FluentNodeManagerBase` |
+
+To report a state your own code decides about, use `AlarmConditionReporter`.
 
 ### Migration analyzer
 

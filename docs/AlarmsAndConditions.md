@@ -17,6 +17,9 @@ For the formal model, see
 - [Server side](#server-side)
   - [Creating an alarm](#creating-an-alarm)
   - [Driving state from your process](#driving-state-from-your-process)
+  - [Evaluating alarms](#evaluating-alarms)
+  - [Reporting a transition](#reporting-a-transition)
+  - [Condition branches](#condition-branches)
   - [Latched alarms](#latched-alarms)
   - [Re-alarming](#re-alarming)
   - [Audible alarms and silencing](#audible-alarms-and-silencing)
@@ -41,6 +44,8 @@ For the formal model, see
 | Concern | Server entry point | Client entry point |
 |---|---|---|
 | Create an alarm | `new AlarmConditionState(telemetry, parent); alarm.Create(...)` | n/a |
+| Create and evaluate an alarm | `node.CreateExclusiveLimitAlarm(...).WithLimits(...).MonitorVariable(...).EvaluateLimits()` | n/a |
+| Report a state change | `AlarmConditionReporter` | n/a |
 | Acknowledge / Confirm | `AcknowledgeableConditionState.OnAcknowledge` / `OnConfirm` (methods auto-wired) | `AlarmClient.AcknowledgeAsync` / `ConfirmAsync` |
 | Silence | `AlarmConditionState.SetSilenceState` | `AlarmClient.SilenceAsync` |
 | Suppress / Unsuppress | `SetSuppressedState` | `AlarmClient.SuppressAsync` / `UnsuppressAsync` |
@@ -127,9 +132,7 @@ alarm.ReportEvent(context, alarm);
 
 Before calling `Create`, assign any optional state nodes to properties such as
 `alarm.SilenceState`, `alarm.OutOfServiceState`, and `alarm.LatchedState`.
-The quickstart reference server creates these nodes through
-`AlarmConditionTypeHolder.Initialize` in
-`samples/Quickstarts.Servers/Alarms/AlarmHolders/`.
+With the fluent builder, `WithSilence`, `WithOutOfService` and `WithLatching` add them.
 
 ### Driving state from your process
 
@@ -167,6 +170,123 @@ retention policy to complete its attribute writes without invoking that
 provider. Deferred active-state notification is rejected before any attribute
 change when deactivation would unshelve a one-shot shelving machine; that
 machine has separate transition callbacks.
+
+### Evaluating alarms
+
+In a node manager that derives from `FluentNodeManagerBase`, the fluent
+builder can evaluate an alarm whenever its input changes. Set the limits and
+the input first:
+
+```csharp
+builder.Node("Boiler/Events")
+    .CreateExclusiveLimitAlarm(new QualifiedName("Level", ns))
+    .WithLimits(highHigh: 90, high: 70)
+    .WithSeverities(highHigh: EventSeverity.Max)
+    .MonitorVariable(level)
+    .EvaluateLimits(o => o.Deadband = 2);
+
+builder.Node("Boiler/Events")
+    .CreateAlarm(new QualifiedName("LevelDeviation", ns), p => new ExclusiveDeviationAlarmState(p))
+    .WithLimits(high: 20, low: -20)
+    .MonitorVariable(level)
+    .EvaluateDeviation(setpoint, o => o.OnDelay = TimeSpan.FromSeconds(5));
+```
+
+| Method | Alarm type | Compares |
+|---|---|---|
+| `EvaluateLimits` | limit and level alarms | the input with the limits |
+| `EvaluateDeviation` | deviation alarms | input minus setpoint with the limits |
+| `EvaluateRateOfChange` | rate of change alarms | the change per second, sampled at a fixed interval |
+| `EvaluateOffNormal` | off-normal alarms | the input with a constant or a variable |
+| `EvaluateDiscrepancy` | discrepancy alarms | the input with a target, within `Tolerance`, once `ExpectedTime` is over since the target last changed its value; `OnDelay` starts then |
+| `EvaluateState` | every alarm | nothing: your function returns the state for a sample of the input |
+
+To evaluate an alarm that is already in the address space, for example one of an
+imported model or one you added with `Add`, get its builder with `AsAlarm`. The
+alarm keeps its NodeId and its parent, which can also be the variable it monitors:
+
+```csharp
+builder.Add(alarm, level.NodeId)
+    .AsAlarm()
+    .MonitorVariable(level)
+    .EvaluateState((sample, current) =>
+        sample.WrappedValue.GetInt32() > 80 ? LimitAlarmStates.High : LimitAlarmStates.Inactive);
+```
+
+`AlarmEvaluationOptions` sets the deadband, `OnDelay`, `OffDelay`, the severities,
+the message and whether a state must be acknowledged:
+
+- A deadband only delays the return to normal. With a high limit of 20 and a
+  deadband of 1 the alarm is active from 20 until the value is below 19.
+- `ActiveAtLimit` selects whether a value equal to a limit is in alarm. It is by
+  default.
+- The severity of an active alarm is the one the alarm publishes for its state
+  (`WithSeverities`), then the result of `SeveritySelector`, then `Severity`.
+- A bad, non-numeric or non-finite input updates `Quality` and keeps the state.
+- The evaluation starts with the node manager and ends with it. An input that is
+  normal at the start is not reported.
+
+Other builder options add the optional parts of an alarm together with their
+methods: `WithConfirm`, `WithShelving`, `WithSuppression`, `WithOutOfService`,
+`WithSilence`, `WithLatching` and `InAlarmGroup`. Pass `clientMethods: false` to
+`WithSuppression`, `WithOutOfService` or `WithSilence` if only the server changes
+the state.
+
+`WithShelving` also ends the shelving when its time is over. Then the alarm reports
+one event with the state `Unshelved`, as after a call of `Unshelve`. This includes a
+one-shot shelving that reaches `MaxTimeShelved`. A disabled alarm is unshelved
+without an event. Like the events of the condition methods, this one needs
+`AutoReportStateChanges`, which every `Evaluate` method sets.
+
+### Reporting a transition
+
+`AlarmConditionReporter` is the step the evaluations share. Use it when your code
+decides about the state itself. One call updates the active and limit state,
+severity, quality, acknowledgement, `Retain` and message, and reports one event:
+
+```csharp
+var reporter = new AlarmConditionReporter(context, alarm);
+
+await reporter.ApplyAsync(new AlarmTransition
+{
+    State = AlarmLimitEvaluator.GetState(alarm, value),
+    Severity = EventSeverity.High,
+    Message = new LocalizedText("Level is too high.")
+}, cancellationToken);
+```
+
+- Nothing is reported if state, quality and severity are unchanged.
+- `Time` of the event is the source timestamp of the value that caused it, and
+  `ReceiveTime` the current time. If the alarm reported a newer event before, for
+  example for an acknowledgement, `Time` is the current time too.
+- A disabled alarm is updated but not reported.
+- Transitions are serialized and their events are delivered in order. If a sink
+  fails, the caller gets the exception and the next call delivers the event again.
+- Create one reporter per alarm. It continues from the state the alarm has at the
+  first transition.
+
+`EvaluateAsync` passes the current state to a callback. The callback needs it for
+deadbands and to keep the state while the input is unusable.
+
+Transitions are applied and their events delivered in order. If another call is
+delivering events at the moment, it also delivers yours, and your call returns at
+once. Set `WaitForDelivery` in `AlarmReporterOptions` when a call must not end
+before its own events are delivered.
+
+### Condition branches
+
+By default a new state replaces an unacknowledged one, and only the last event can
+be acknowledged. With `BranchPolicy = AlarmBranchPolicy.UnacknowledgedStates`, on
+`AlarmEvaluationOptions` or `AlarmReporterOptions`, an active state that ends
+unacknowledged stays as a branch (Part 9 B.1.3):
+
+- The new state of the alarm is reported first, then the branch, with the same time.
+- A return to normal needs no acknowledgement of its own, because the branch has to
+  be acknowledged.
+- The alarm is retained while it has branches. A branch ends when it is acknowledged,
+  and confirmed if the alarm supports it.
+- `MaxBranches` (10 by default) limits the branches of an alarm. Above it, the alarm
+  behaves as without branches.
 
 ### Latched alarms
 
@@ -329,9 +449,8 @@ transition is required.
 > alarm and a writable `/Alarms/MaintenanceMode` boolean. Writing `true` to
 > `MaintenanceMode` runs `AlarmSuppressionEngine.Evaluate(...)` and
 > suppresses every group member. Writing `false` clears suppression on the
-> next evaluation. The reference node manager derives from
-> `AsyncCustomNodeManager`, so this file also demonstrates the modern async
-> base class.
+> next evaluation. The node manager derives from `FluentNodeManagerBase` and
+> declares its nodes and alarms with the fluent builder.
 
 ### Alarm metrics (rate tracking)
 
