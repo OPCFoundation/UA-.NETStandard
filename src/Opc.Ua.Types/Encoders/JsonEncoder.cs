@@ -2854,10 +2854,7 @@ namespace Opc.Ua
         /// </summary>
         private int GetMaxNestingDepth()
         {
-            int maxDepth = Context.MaxEncodingNestingLevels > 0
-                ? Context.MaxEncodingNestingLevels
-                : kDefaultJsonMaxDepth;
-            return Math.Min(maxDepth, kMaxJsonWriterDepth);
+            return Math.Min(EncodingLimits.GetJsonNestingLimit(Context.MaxEncodingNestingLevels), kMaxJsonWriterDepth);
         }
 
         /// <summary>
@@ -2870,12 +2867,6 @@ namespace Opc.Ua
         }
 
         private const int kFlushThreshold = 16 * 1024;
-
-        /// <summary>
-        /// The depth System.Text.Json applies when the reader's MaxDepth is
-        /// zero, which is what the JsonDecoder passes for an unset limit.
-        /// </summary>
-        private const int kDefaultJsonMaxDepth = 64;
 
         /// <summary>
         /// The maximum depth of a Utf8JsonWriter.

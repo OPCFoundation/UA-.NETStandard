@@ -46,6 +46,31 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         }
 
         /// <summary>
+        /// A captured status needs resolution. A different captured event field is still not a status.
+        /// </summary>
+        [Test]
+        public async Task ExplicitEventStatusRequiresResolutionAsync()
+        {
+            await using SessionMock session = SessionMock.Create();
+            session.SetConnected();
+            await using var owner = new ComplexTypeCoordinator(session, s_explicit, TimeProvider.System);
+            ExtensionObject raw = Capture(owner, new StatusResult { StatusCode = StatusCodes.BadNotFound });
+            var fields = new EventFieldList
+            {
+                EventFields = [Variant.From(raw), Variant.From(Capture(owner, new BuildInfo()))]
+            };
+            var message = new NotificationMessage();
+            Assert.That(() => MonitoredItem.GetServiceResult(fields, message, 0),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported));
+            Assert.That(MonitoredItem.GetServiceResult(fields, message, 1), Is.Null);
+
+            fields.EventFields = [Variant.From(await raw.ResolveAsync().ConfigureAwait(false))];
+            Assert.That(MonitoredItem.GetServiceResult(fields, message, 0)!.StatusCode,
+                Is.EqualTo(StatusCodes.BadNotFound));
+        }
+
+        /// <summary>
         /// A malformed output leaves the completed method status, other outputs and original bytes available.
         /// </summary>
         [Test]

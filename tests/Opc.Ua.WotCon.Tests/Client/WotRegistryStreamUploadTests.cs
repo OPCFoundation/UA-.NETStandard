@@ -237,6 +237,44 @@ namespace Opc.Ua.WotCon.Tests.Client
         }
 
         /// <summary>
+        /// A completed Write whose header failed conversion owns the primary error even if Close fails.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task UploadWriteDeliveryFailureKeepsOutcomeAndClosesIndependentlyAsync(bool closeFails)
+        {
+            (WotRegistrySessionMock mock, WotRegistryResourceClient resource) =
+                await CreatePendingAsync().ConfigureAwait(false);
+            using var cancellation = new CancellationTokenSource();
+            var failure = new ComplexTypeDeliveryException(new CallResponse
+            {
+                Results = [new CallMethodResult { StatusCode = StatusCodes.Good }]
+            }, ["ResponseHeader.AdditionalHeader"], new OperationCanceledException(cancellation.Token));
+            mock.OverrideMethod(Ua.MethodIds.FileType_Write, _ =>
+            {
+                cancellation.Cancel();
+                throw failure;
+            });
+            mock.OverrideMethod(Ua.MethodIds.FileType_Close, _ => closeFails
+                ? throw new ServiceResultException(StatusCodes.BadTimeout) : []);
+
+            ComplexTypeDeliveryException? error = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(async () =>
+                await resource.UploadNewVersionAsync(ByteString.From([1]), ct: cancellation.Token)
+                    .ConfigureAwait(false)).ConfigureAwait(false);
+
+            Assert.That(error, Is.SameAs(failure));
+            Assert.That(failure.CleanupResult!.StatusCode,
+                Is.EqualTo(closeFails ? StatusCodes.BadTimeout : StatusCodes.Good));
+            Assert.That(mock.Capture.Select(r => r.MethodId), Is.EqualTo(new[]
+            {
+                CreateMethod(mock), Ua.MethodIds.FileType_Write, Ua.MethodIds.FileType_Close
+            }));
+            Mock.Get(mock.Session).Verify(s => s.CallAsync(null,
+                It.Is<ArrayOf<CallMethodRequest>>(r => r[0].MethodId == Ua.MethodIds.FileType_Close),
+                It.Is<CancellationToken>(token => token.CanBeCanceled && token != cancellation.Token)), Times.Once);
+        }
+
+        /// <summary>
         /// A session replacement at end-of-stream must not receive the previous owner's Close.
         /// </summary>
         [Test]

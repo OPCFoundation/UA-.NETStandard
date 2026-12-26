@@ -2913,15 +2913,16 @@ namespace Opc.Ua.Client
                     m_incomingMessages ??= new LinkedList<IncomingMessage>();
                     var availableSequenceNumberList = availableSequenceNumbers.ToList();
 
-                    // update last sequence number processed
-                    // available seq numbers may not be in order
+                    // The server may return the tail out of order and across the rollover to 1.
+                    uint lastSequenceNumberToRepublish = 0;
                     foreach (uint sequenceNumber in availableSequenceNumberList)
                     {
-                        if (sequenceNumber >= m_lastSequenceNumberProcessed)
+                        if (IsNewerSequenceNumber(sequenceNumber, lastSequenceNumberToRepublish))
                         {
-                            m_lastSequenceNumberProcessed = sequenceNumber + 1;
+                            lastSequenceNumberToRepublish = sequenceNumber;
                         }
                     }
+                    m_lastSequenceNumberProcessed = NextSequenceNumber(lastSequenceNumberToRepublish);
 
                     // only republish consecutive sequence numbers
                     // triggers the republish mechanism immediately,
@@ -2930,10 +2931,9 @@ namespace Opc.Ua.Client
                     long backdatedTimestamp = m_timeProvider.GetTimestamp() -
                         (long)(TimeSpan.FromMilliseconds(RepublishMessageTimeout * 2).TotalSeconds *
                             m_timeProvider.TimestampFrequency);
-                    uint lastSequenceNumberToRepublish = m_lastSequenceNumberProcessed - 1;
-                    int availableNumbers = availableSequenceNumberList.Count;
                     int republishMessages = 0;
-                    for (int i = 0; i < availableNumbers; i++)
+                    while (lastSequenceNumberToRepublish != 0 &&
+                        availableSequenceNumberList.Contains(lastSequenceNumberToRepublish))
                     {
                         if (m_incomingMessages.Count >= kMaxIncomingMessages)
                         {
@@ -2942,44 +2942,23 @@ namespace Opc.Ua.Client
                             // instead of republished.
                             break;
                         }
-                        bool found = false;
-                        bool republishRequested = false;
-                        foreach (uint sequenceNumber in availableSequenceNumberList)
+                        IncomingMessage? existing = FindEntry(lastSequenceNumberToRepublish);
+                        if (existing == null || (!existing.Processed && existing.Message == null))
                         {
-                            if (lastSequenceNumberToRepublish == sequenceNumber)
-                            {
-                                found = true;
-                                IncomingMessage? existing = FindEntry(sequenceNumber);
-                                if (existing == null || (!existing.Processed && existing.Message == null))
-                                {
-                                    IncomingMessage entry = FindOrCreateEntry(
-                                        now,
-                                        backdatedTimestamp,
-                                        sequenceNumber);
-                                    entry.Republished = false;
-                                    entry.RepublishStatus = default;
-                                    entry.RepublishImmediately = true;
-                                    republishRequested = true;
-                                }
-                                break;
-                            }
+                            IncomingMessage entry = FindOrCreateEntry(
+                                now,
+                                backdatedTimestamp,
+                                lastSequenceNumberToRepublish);
+                            entry.Republished = false;
+                            entry.RepublishStatus = default;
+                            entry.RepublishImmediately = true;
+                            // Only messages requiring replay are removed from the acknowledgement list.
+                            availableSequenceNumberList.Remove(lastSequenceNumberToRepublish);
+                            republishMessages++;
                         }
-
-                        if (found)
-                        {
-                            // Keep already-received messages in the acknowledgement list;
-                            // only messages requiring replay are removed from it.
-                            if (republishRequested)
-                            {
-                                availableSequenceNumberList.Remove(lastSequenceNumberToRepublish);
-                                republishMessages++;
-                            }
-                            lastSequenceNumberToRepublish--;
-                        }
-                        else
-                        {
-                            break;
-                        }
+                        lastSequenceNumberToRepublish = lastSequenceNumberToRepublish == 1
+                            ? uint.MaxValue
+                            : lastSequenceNumberToRepublish - 1;
                     }
 
                     m_logger.SubscriptionIdSubscriptionIdRepublishingCountMessagesNext(
@@ -4869,7 +4848,9 @@ namespace Opc.Ua.Client
                     break;
                 }
 
-                if (entry.SequenceNumber < sequenceNumber)
+                if (m_resyncLastSequenceNumberProcessed
+                    ? IsNewerSequenceNumber(sequenceNumber, entry.SequenceNumber)
+                    : entry.SequenceNumber < sequenceNumber)
                 {
                     entry = new IncomingMessage
                     {
@@ -4893,7 +4874,16 @@ namespace Opc.Ua.Client
                     Timestamp = utcNow,
                     MonotonicTimestamp = monotonicTimestamp
                 };
-                m_incomingMessages.AddLast(entry);
+                // Transfer walks the tail backwards. Without a predecessor this slot must
+                // precede the entire queue, since materialized delivery checks gaps in list order.
+                if (m_resyncLastSequenceNumberProcessed)
+                {
+                    m_incomingMessages.AddFirst(entry);
+                }
+                else
+                {
+                    m_incomingMessages.AddLast(entry);
+                }
             }
 
             return entry;

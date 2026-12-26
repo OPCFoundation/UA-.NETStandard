@@ -387,8 +387,10 @@ namespace Opc.Ua.Client.Tests.WebApi
         /// </summary>
         [TestCase(null)]
         [TestCase(ComplexTypeDelivery.Materialized)]
+        [TestCase(ComplexTypeDelivery.Materialized, true)]
         [TestCase(ComplexTypeDelivery.Explicit)]
-        public async Task CompactCallOutputCanBeForwardedAndEditedAsync(ComplexTypeDelivery? delivery)
+        public async Task CompactCallOutputCanBeForwardedAndEditedAsync(
+            ComplexTypeDelivery? delivery, bool unsetNestingLimit = false)
         {
             ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             WriteRequest? written = null;
@@ -414,6 +416,10 @@ namespace Opc.Ua.Client.Tests.WebApi
                 };
             });
             using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
+            if (unsetNestingLimit)
+            {
+                ((ServiceMessageContext)channel.MessageContext).MaxEncodingNestingLevels = 0;
+            }
             await using Session session = CreateSession(channel, delivery);
             CallResponse result = await session.CallAsync(null, [new CallMethodRequest()], CancellationToken.None)
                 .ConfigureAwait(false);
@@ -482,6 +488,83 @@ namespace Opc.Ua.Client.Tests.WebApi
                 .ConfigureAwait(false), Throws.TypeOf<ServiceResultException>()
                     .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadEncodingError));
             Assert.That(sent, Is.Zero);
+        }
+
+        /// <summary>
+        /// The request, NodesToWrite array, WriteValue, DataValue and inlined ExtensionObject
+        /// use five levels before the retained payload. An array of ExtensionObjects uses one more.
+        /// </summary>
+        [TestCase(8, 3, false, true)]
+        [TestCase(8, 3, true, false)]
+        [TestCase(0, 59, false, true)]
+        [TestCase(0, 60, false, false)]
+        public async Task ExplicitRelayChecksJsonDepthBeforeFirstBatchAsync(
+            int limit, int levels, bool array, bool fits)
+        {
+            string payload = new string('[', levels) + "42" + new string(']', levels);
+            using var sourceHandler = new StubHandler((_, _) => Task.FromResult(JsonResponse($$$"""
+                {"ResponseHeader":{"AdditionalHeader":{"UaTypeId":"i=999999","Payload":{{{payload}}}}},"Results":[{}]}
+                """)));
+            var writes = new List<string>();
+            using var targetHandler = new StubHandler(async (request, ct) =>
+            {
+#if NET8_0_OR_GREATER
+                writes.Add(await request.Content!.ReadAsStringAsync(ct).ConfigureAwait(false));
+#else
+                writes.Add(await request.Content!.ReadAsStringAsync().ConfigureAwait(false));
+#endif
+                return JsonResponse("""{"ResponseHeader":{},"Results":[{}]}""");
+            });
+            using WebApiTransportChannel from = await OpenChannelAsync(sourceHandler).ConfigureAwait(false);
+            using WebApiTransportChannel to = await OpenChannelAsync(targetHandler).ConfigureAwait(false);
+            ((ServiceMessageContext)from.MessageContext).MaxEncodingNestingLevels = 100;
+            ((ServiceMessageContext)to.MessageContext).MaxEncodingNestingLevels = limit;
+            ((ServiceMessageContext)to.MessageContext).MaxArrayLength = 1;
+            await using Session source = CreateSession(from, ComplexTypeDelivery.Explicit);
+            await using Session target = CreateSession(to, ComplexTypeDelivery.Explicit);
+            target.OperationLimits.MaxNodesPerWrite = 1;
+            CallResponse response = await source.CallAsync(null, [new CallMethodRequest()], CancellationToken.None)
+                .ConfigureAwait(false);
+            ExtensionObject raw = response.ResponseHeader.AdditionalHeader;
+            Assert.That(raw.TryGetAsJson(out _), Is.True);
+            var second = new WriteValue
+            {
+                Value = array ? new DataValue(new Variant(new[] { raw })) : new DataValue(raw)
+            };
+            if (fits)
+            {
+                await target.WriteAsync(null, [new WriteValue(), second], CancellationToken.None).ConfigureAwait(false);
+                Assert.That(writes, Has.Count.EqualTo(2));
+                Assert.That(writes[1], Does.Contain(payload));
+            }
+            else
+            {
+                await Assert.ThatAsync(async () => await target.WriteAsync(
+                    null, [new WriteValue(), second], CancellationToken.None).ConfigureAwait(false),
+                    Throws.TypeOf<ServiceResultException>().With.Property(nameof(ServiceResultException.StatusCode))
+                        .EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+                Assert.That(writes, Is.Empty);
+            }
+        }
+
+        /// <summary>
+        /// A typed application body with no opaque JSON is encoded only by the transport.
+        /// </summary>
+        [Test]
+        public async Task ExplicitWriteEncodesTypedJsonOnlyOnceAsync()
+        {
+            var body = new Mock<IEncodeable>();
+            body.SetupGet(value => value.TypeId).Returns(new ExpandedNodeId(999999u));
+            body.Setup(value => value.Clone()).Returns(body.Object);
+            body.Setup(value => value.Encode(It.IsAny<IEncoder>()))
+                .Callback<IEncoder>(encoder => encoder.WriteInt32("Payload", 42));
+            using var handler = new StubHandler((_, _) => Task.FromResult(
+                JsonResponse("""{"ResponseHeader":{},"Results":[{}]}""")));
+            using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
+            await using Session session = CreateSession(channel, ComplexTypeDelivery.Explicit);
+            await session.WriteAsync(null, [new WriteValue { Value = new DataValue(new ExtensionObject(body.Object)) }],
+                CancellationToken.None).ConfigureAwait(false);
+            body.Verify(value => value.Encode(It.IsAny<IEncoder>()), Times.Once);
         }
 
         /// <summary>

@@ -245,7 +245,8 @@ namespace Opc.Ua.Client.FileSystem
                     result.OutputArguments[0].TryGetValue(out NodeId id) && !id.IsNull &&
                     result.OutputArguments[1].TryGetValue(out uint handle))
                 {
-                    await FileTypeStreamExtensions.CloseUndeliveredHandleAsync(owner, id, handle, failure)
+                    await FileTypeStreamExtensions.CloseUndeliveredHandleAsync(
+                        owner, id, handle, failure, ct: CancellationToken.None)
                         .ConfigureAwait(false);
                 }
                 throw;

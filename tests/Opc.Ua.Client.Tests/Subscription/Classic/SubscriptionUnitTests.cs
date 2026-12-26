@@ -392,6 +392,71 @@ namespace Opc.Ua.Client.Tests
         }
 
         /// <summary>
+        /// A transferred message waits for a missing predecessor, but not for a missing successor.
+        /// </summary>
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        [CancelAfter(10_000)]
+        public async Task ClassicTransferDispatchesMaterializedTailInOrderAsync(
+            bool wrap, bool retryFirst, CancellationToken ct)
+        {
+            uint first = wrap ? uint.MaxValue : 2u;
+            uint second = wrap ? 1u : 3u;
+            ArrayOf<uint> available = wrap ? [second, uint.MaxValue - 2, first] : [first, second];
+            var received = new ConcurrentQueue<uint>();
+            var beforeRetry = new TaskCompletionSource<uint[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var completed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var subscription = new Subscription(NUnitTelemetryContext.Create())
+            {
+                RepublishAfterTransfer = true,
+                NotificationMessageHandler = new NotificationMessageCallback(message =>
+                {
+                    received.Enqueue(message.Acknowledgement.SequenceNumber);
+                    if (received.Count == 2)
+                    {
+                        completed.TrySetResult(true);
+                    }
+                })
+            };
+            var delivery = new FakeNotificationDelivery((message, _) => new ValueTask<NotificationMessage>(message));
+            int attempts = 0;
+            ISession session = BuildSessionMock(setup: mock =>
+            {
+                mock.Setup(s => s.Subscriptions).Returns([]);
+                mock.Setup(s => s.RemoveTransferredSubscription(subscription)).Returns(true);
+                mock.Setup(s => s.AddSubscription(subscription)).Returns(true);
+                mock.Setup(s => s.RepublishAsync(It.IsAny<uint>(), It.IsAny<uint>(), It.IsAny<CancellationToken>()))
+                    .Returns((uint _, uint sequence, CancellationToken _) =>
+                    {
+                        if (sequence == (retryFirst ? first : second))
+                        {
+                            if (++attempts == 1)
+                            {
+                                return Task.FromResult((false, new ServiceResult(StatusCodes.BadTimeout)));
+                            }
+                            beforeRetry.TrySetResult(received.ToArray());
+                        }
+                        subscription.SaveRepublishedMessageInCache(BuildDataMessage(sequence), null, delivery);
+                        return Task.FromResult((true, ServiceResult.Good));
+                    });
+            });
+            subscription.Session = session;
+            await subscription.CreateAsync(ct).ConfigureAwait(false);
+
+            (bool moved, ArrayOf<uint> immediate) = await subscription.TransferWithAcknowledgementsAsync(
+                session, subscription.Id, available, false, ct).ConfigureAwait(false);
+
+            Assert.That(moved, Is.True);
+            Assert.That(immediate.ToArray(), Is.EqualTo(wrap ? new uint[] { uint.MaxValue - 2 } : []));
+            Assert.That(await beforeRetry.Task.WaitAsync(ct).ConfigureAwait(false),
+                Is.EqualTo(retryFirst ? Array.Empty<uint>() : [first]));
+            await completed.Task.WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(received, Is.EqualTo(new uint[] { first, second }));
+        }
+
+        /// <summary>
         /// A new Publish cannot expire a placeholder using the previous retry's failure status.
         /// </summary>
         [TestCase(false)]

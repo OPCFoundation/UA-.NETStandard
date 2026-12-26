@@ -344,7 +344,8 @@ namespace Opc.Ua.Client
         /// Attempts one Close on the original generation only, without masking the delivery exception.
         /// </summary>
         internal static async ValueTask CloseUndeliveredHandleAsync(
-            CallOwner owner, NodeId fileId, uint handle, IReceivedCallFailure error, NodeId closeId = default)
+            CallOwner owner, NodeId fileId, uint handle, IReceivedCallFailure error,
+            NodeId closeId = default, CancellationToken ct = default)
         {
             try
             {
@@ -357,14 +358,14 @@ namespace Opc.Ua.Client
                     CallResponse response = await file.CallWithFallbackAsync(
                         new CallOwner(client, owner.IsCurrent),
                         (MethodIds.FileType_Close, Namespaces.OpcUa, BrowseNames.Close),
-                        [Variant.From(handle)], handleOwner: false, CancellationToken.None)
+                        [Variant.From(handle)], handleOwner: false, ct)
                         .ConfigureAwait(false);
                     status = response.Results[0].StatusCode;
                 }
                 else
                 {
                     CallMethodResult result = await file.CallWithResultAsync(
-                        closeId, [Variant.From(handle)], CancellationToken.None).ConfigureAwait(false);
+                        closeId, [Variant.From(handle)], ct).ConfigureAwait(false);
                     status = result.StatusCode;
                 }
                 error.RecordCleanup(new ServiceResult(status));

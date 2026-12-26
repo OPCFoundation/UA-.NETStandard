@@ -19,6 +19,14 @@ namespace Opc.Ua
     internal static class EncodingLimits
     {
         /// <summary>
+        /// Returns the JSON container limit, using the System.Text.Json reader default for an unset limit.
+        /// </summary>
+        public static int GetJsonNestingLimit(int configuredLimit)
+        {
+            return configuredLimit > 0 ? configuredLimit : 64;
+        }
+
+        /// <summary>
         /// Returns true when a string does not fit into MaxStringLength.
         /// </summary>
         /// <remarks>

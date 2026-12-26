@@ -386,7 +386,8 @@ namespace Opc.Ua.Client.FileSystem
             {
                 if (ex is IReceivedCallFailure failure)
                 {
-                    await FileTypeStreamExtensions.CloseUndeliveredHandleAsync(owner, NodeId, handle, failure)
+                    await FileTypeStreamExtensions.CloseUndeliveredHandleAsync(
+                        owner, NodeId, handle, failure, ct: CancellationToken.None)
                         .ConfigureAwait(false);
                 }
                 else

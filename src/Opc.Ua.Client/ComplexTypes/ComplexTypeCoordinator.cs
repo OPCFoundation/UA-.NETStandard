@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -49,6 +50,13 @@ namespace Opc.Ua.Client
         /// Gets the profile used for the session's JSON envelopes, if applicable.
         /// </summary>
         internal JsonEncoderOptions? JsonProfile { get; }
+
+        /// <summary>
+        /// Gets the traversal and conversion limit for the current wire encoding.
+        /// </summary>
+        internal int MaxNestingLevels => m_format == EncodingType.Json
+            ? EncodingLimits.GetJsonNestingLimit(Source.MaxEncodingNestingLevels)
+            : Source.MaxEncodingNestingLevels;
 
         /// <summary>
         /// Gets the immutable delivery settings.
@@ -144,7 +152,20 @@ namespace Opc.Ua.Client
             var copy = (T)request.Clone();
             if (Options.Delivery == ComplexTypeDelivery.Explicit)
             {
-                new ComplexValueWalker(this, relay: true).Walk(copy);
+                var walker = new ComplexValueWalker(this, relay: true);
+                walker.Walk(copy);
+                if (walker.HasJsonRelay)
+                {
+                    // Visitor paths flatten arrays and do not describe the JSON containers around
+                    // an inlined body. Let the wire encoder check the actual shape before batching.
+                    // The operation array can exceed the per-batch limit on the logical request.
+                    var context = new ServiceMessageContext(Source, Source.Telemetry, shareMappings: true)
+                    {
+                        MaxArrayLength = 0
+                    };
+                    using var encoder = new JsonEncoder(Stream.Null, context, JsonProfile);
+                    copy.Encode(encoder);
+                }
                 return copy;
             }
             await ConvertAsync(copy, new ComplexValueWalker(this, relay: false), ct).ConfigureAwait(false);
@@ -284,7 +305,7 @@ namespace Opc.Ua.Client
             {
                 for (int round = 0; walker.Bodies.Count != 0; round++)
                 {
-                    if (round >= Source.MaxEncodingNestingLevels)
+                    if (round >= MaxNestingLevels)
                     {
                         throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,
                             "Too many nested complex value frontiers.");

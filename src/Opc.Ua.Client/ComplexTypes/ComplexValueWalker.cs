@@ -44,6 +44,11 @@ namespace Opc.Ua.Client
         /// </summary>
         internal CapturedBodyBudget Budget { get; }
 
+        /// <summary>
+        /// Gets whether this request forwards an opaque body inline in JSON.
+        /// </summary>
+        internal bool HasJsonRelay { get; private set; }
+
         /// <inheritdoc/>
         public void VisitEncodeable(string fieldName, IEncodeable value)
         {
@@ -96,6 +101,7 @@ namespace Opc.Ua.Client
             if (m_relay)
             {
                 m_owner.ValidateRelay(value);
+                HasJsonRelay |= value.Encoding == ExtensionObjectEncoding.Json;
                 return value;
             }
             if (m_replacements != null)
@@ -223,7 +229,7 @@ namespace Opc.Ua.Client
 
         private void Enter(string name)
         {
-            if (m_path.Count >= m_owner.Source.MaxEncodingNestingLevels)
+            if (m_path.Count >= m_owner.MaxNestingLevels)
             {
                 throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,
                     "Complex value traversal exceeded the configured nesting limit.");
