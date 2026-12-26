@@ -366,7 +366,7 @@ namespace UaLens.Tests.Companions
                     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
                     using var release = new ManualResetEventSlim();
                     Task blocker = scheduler.InvokeAsync(_ => release.Wait(), default).AsTask();
-                    Task disposal;
+                    Task? disposal = null;
                     try
                     {
                         using (sink.BeginBatch())
@@ -390,9 +390,11 @@ namespace UaLens.Tests.Companions
                     finally
                     {
                         release.Set();
+                        // Stop the pump exactly once, also when the test body failed.
+                        disposal ??= sink.DisposeAsync().AsTask();
+                        await disposal.WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
                     }
                     await blocker.WaitAsync(deadline.Token).ConfigureAwait(false);
-                    await disposal.WaitAsync(deadline.Token).ConfigureAwait(false);
                     Assert.That(failures, Is.Empty);
                     await scheduler.InvokeAsync(stage =>
                     {
@@ -431,10 +433,16 @@ namespace UaLens.Tests.Companions
                 await using (scheduler.ConfigureAwait(false))
                 {
                     var sink = new UsdStageSink(scheduler, failures.Enqueue, true);
-                    await scheduler.DisposeAsync().ConfigureAwait(false);
-                    sink.SetAttribute("/World/Values", "visibility", Variant.From("invisible"));
-                    await sink.DisposeAsync().AsTask()
-                        .WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                    try
+                    {
+                        await scheduler.DisposeAsync().ConfigureAwait(false);
+                        sink.SetAttribute("/World/Values", "visibility", Variant.From("invisible"));
+                    }
+                    finally
+                    {
+                        await sink.DisposeAsync().AsTask()
+                            .WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                    }
                 }
                 Assert.That(failures, Is.Empty);
             }
@@ -446,9 +454,20 @@ namespace UaLens.Tests.Companions
 
         private static int PendingDiscreteCount(UsdStageSink sink)
         {
-            FieldInfo field = typeof(UsdStageSink).GetField(
-                "m_discrete", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            return ((ICollection)field.GetValue(sink)!).Count;
+            // The pump clears the dictionary under this gate, so the count is read under it too.
+            var gate = (Lock)ReadField("m_gate");
+            var pending = (ICollection)ReadField("m_discrete");
+            lock (gate)
+            {
+                return pending.Count;
+            }
+
+            object ReadField(string name)
+            {
+                return typeof(UsdStageSink)
+                    .GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .GetValue(sink)!;
+            }
         }
 
         private static void AssertPoint(UsdVec3d point, double x, double y, double z)
