@@ -2458,31 +2458,29 @@ namespace Opc.Ua.Client.Subscriptions
                 {
                     m_reactivated = availableSequenceNumbers == null;
                     Interlocked.Increment(ref m_recoveryEpoch);
-                    if (availableSequenceNumbers != null && m_retiredSequence != 0 &&
-                        !availableSequenceNumbers.Contains(m_retiredSequence))
-                    {
-                        // The failure was reported when the capture retired. The server no longer has it.
-                        AdvanceRecoveredSequence(m_retiredSequence);
-                        m_notDispatched.Remove(m_retiredSequence);
-                        m_retiredSequence = 0;
-                    }
                 }
                 BeginRecovery();
                 availableSequenceNumbers ??= m_retiredSequence == 0 ? [] : [m_retiredSequence];
-                if (availableSequenceNumbers.Count == 0)
+                if (availableSequenceNumbers.Count == 0 && m_retiredSequence == 0)
                 {
                     await DrainPendingMessagesAsync(ct).ConfigureAwait(false);
                     return;
                 }
                 uint previousDataSequenceNumber = LastDataSequenceNumberProcessed;
-                // Buffered originals older than the newest advertised
-                // message are delivered in sequence with it; otherwise the
-                // gate would pass them and the drain would drop them, even
-                // when the server no longer holds a copy.
+                // Merge local originals through the last advertised or interrupted sequence
+                // before advancing the gate, even when the server no longer holds a copy.
                 RemoveStalePendingMessages();
                 uint[] advertised = SortAscendingWrapAware(availableSequenceNumbers);
-                uint newestAdvertised = advertised[advertised.Length - 1];
                 var sequenceNumbers = new HashSet<uint>(advertised);
+                uint newest = advertised.Length == 0 ? m_retiredSequence : advertised[advertised.Length - 1];
+                if (m_retiredSequence != 0)
+                {
+                    sequenceNumbers.Add(m_retiredSequence);
+                    if (IsNewerSequenceNumber(m_retiredSequence, newest))
+                    {
+                        newest = m_retiredSequence;
+                    }
+                }
                 if (m_delivery != null && m_messages.Count != 0)
                 {
                     // The priority marker can overtake originals queued while a codec was loading.
@@ -2491,14 +2489,14 @@ namespace Opc.Ua.Client.Subscriptions
                     m_messages.RemoveWhere(item => !item.IsTransfer && item.Generation == generation &&
                         item.Message.NotificationData.Count != 0 &&
                         IsNewerSequenceNumber(item.Message.SequenceNumber, previousDataSequenceNumber) &&
-                        !IsNewerSequenceNumber(item.Message.SequenceNumber, newestAdvertised) &&
+                        !IsNewerSequenceNumber(item.Message.SequenceNumber, newest) &&
                         !m_pendingMessages.ContainsKey(item.Message.SequenceNumber) &&
                         originals.TryAdd(item.Message.SequenceNumber, item));
                     sequenceNumbers.UnionWith(originals.Keys);
                 }
                 foreach (uint sequenceNumber in m_pendingMessages.Keys)
                 {
-                    if (!IsNewerSequenceNumber(sequenceNumber, newestAdvertised))
+                    if (!IsNewerSequenceNumber(sequenceNumber, newest))
                     {
                         sequenceNumbers.Add(sequenceNumber);
                     }
@@ -2573,6 +2571,13 @@ namespace Opc.Ua.Client.Subscriptions
                             ReleaseQueuedBytes(queued.Size);
                             m_messageCapacity.Release();
                         }
+                    }
+                    else if (recovery == OriginalRecovery.Unavailable)
+                    {
+                        // Only settle an omitted retry after looking for an admitted original. A new
+                        // transfer marker can overtake the Publish that arrived during Republish.
+                        m_notDispatched.Remove(sequenceNumber);
+                        m_retiredSequence = 0;
                     }
                     else if (!await TryRepublishAsync(sequenceNumber, sequenceNumber, ct).ConfigureAwait(false))
                     {

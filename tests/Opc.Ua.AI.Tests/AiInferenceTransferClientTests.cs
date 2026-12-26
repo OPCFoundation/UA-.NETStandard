@@ -145,6 +145,9 @@ namespace Opc.Ua.AI.Tests
             });
         }
 
+        /// <summary>
+        /// A short read is not EOF. Keep the original handle through the final empty read and close.
+        /// </summary>
         [Test]
         public async Task ReadResponseAsyncReturnsAllChunksAndClosesAsync()
         {
@@ -155,8 +158,9 @@ namespace Opc.Ua.AI.Tests
             NodeId close = StandardMethod(harness, Ua.MethodIds.FileType_Close);
             var chunks = new Queue<ByteString>(
             [
-                ByteString.From([1, 2]),
-                ByteString.From([3])
+                ByteString.From([1]),
+                ByteString.From([2, 3]),
+                ByteString.Empty
             ]);
             int closeCalls = 0;
             SetupCalls(harness, request =>
@@ -165,6 +169,8 @@ namespace Opc.Ua.AI.Tests
                 {
                     return CallResult(StatusCodes.Good, [Variant.From((uint)31)]);
                 }
+                Assert.That(request.InputArguments[0].TryGetValue(out uint handle), Is.True);
+                Assert.That(handle, Is.EqualTo(31u));
                 if (request.MethodId == read)
                 {
                     return CallResult(StatusCodes.Good, [Variant.From(chunks.Dequeue())]);
@@ -189,6 +195,9 @@ namespace Opc.Ua.AI.Tests
             });
         }
 
+        /// <summary>
+        /// The stream overload writes successive short chunks in order until an empty read.
+        /// </summary>
         [Test]
         public async Task ReadResponseAsyncWithDestinationWritesContentAsync()
         {
@@ -197,6 +206,7 @@ namespace Opc.Ua.AI.Tests
             NodeId open = StandardMethod(harness, Ua.MethodIds.FileType_Open);
             NodeId read = StandardMethod(harness, Ua.MethodIds.FileType_Read);
             NodeId close = StandardMethod(harness, Ua.MethodIds.FileType_Close);
+            var chunks = new Queue<ByteString>([ByteString.From([4]), ByteString.From([5]), ByteString.Empty]);
             SetupCalls(harness, request =>
             {
                 if (request.MethodId == open)
@@ -205,7 +215,7 @@ namespace Opc.Ua.AI.Tests
                 }
                 if (request.MethodId == read)
                 {
-                    return CallResult(StatusCodes.Good, [Variant.From(ByteString.From([4, 5]))]);
+                    return CallResult(StatusCodes.Good, [Variant.From(chunks.Dequeue())]);
                 }
                 if (request.MethodId == close)
                 {
@@ -220,6 +230,7 @@ namespace Opc.Ua.AI.Tests
                 .ConfigureAwait(false);
 
             Assert.That(destination.ToArray(), Is.EqualTo(new byte[] { 4, 5 }));
+            Assert.That(chunks, Is.Empty);
         }
 
         [Test]
@@ -291,6 +302,7 @@ namespace Opc.Ua.AI.Tests
             harness.AddChild(s_responseFileId, Ua.BrowseNames.Read, 0, instanceRead);
             harness.AddChild(s_responseFileId, Ua.BrowseNames.Close, 0, instanceClose);
             NodeId typeOpen = StandardMethod(harness, Ua.MethodIds.FileType_Open);
+            var chunks = new Queue<ByteString>([ByteString.From([14]), ByteString.From([15]), ByteString.Empty]);
             int closeCalls = 0;
             SetupCalls(harness, request =>
             {
@@ -302,10 +314,12 @@ namespace Opc.Ua.AI.Tests
                 {
                     return CallResult(StatusCodes.Good, [Variant.From((uint)43)]);
                 }
+                Assert.That(request.InputArguments[0].TryGetValue(out uint handle), Is.True);
+                Assert.That(handle, Is.EqualTo(43u));
                 if (request.MethodId == instanceRead)
                 {
                     return CallResult(StatusCodes.Good,
-                        [malformed ? Variant.From(42) : Variant.From(ByteString.From([14, 15]))]);
+                        [malformed ? Variant.From(42) : Variant.From(chunks.Dequeue())]);
                 }
                 if (request.MethodId == instanceClose)
                 {
@@ -327,6 +341,7 @@ namespace Opc.Ua.AI.Tests
                 ByteString result = await harness.Client.Transfer(s_transferId)
                     .ReadResponseAsync(4).ConfigureAwait(false);
                 Assert.That(result.Span.ToArray(), Is.EqualTo(new byte[] { 14, 15 }));
+                Assert.That(chunks, Is.Empty);
             }
             Assert.That(closeCalls, Is.EqualTo(1));
         }

@@ -2085,6 +2085,41 @@ namespace Opc.Ua.Client.Subscriptions
         }
 
         /// <summary>
+        /// A second transfer may overtake an original that arrived while an advertised-only retry was in flight.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [CancelAfter(10_000)]
+        public async Task TransferKeepsQueuedOriginalAfterTransientRepublishAsync(
+            bool advertiseNext, CancellationToken ct)
+        {
+            var delivery = new FakeNotificationDelivery((message, _) => new ValueTask<NotificationMessage>(message));
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                new FakeTimeProvider(), delivery) { Id = 50 };
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var result = new TaskCompletionSource<RepublishResponse>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            SetupRepublish();
+            m_mockServices.Setup(s => s.RepublishAsync(null, 50, 2, It.IsAny<CancellationToken>()))
+                .Returns(() =>
+                {
+                    entered.TrySetResult(true);
+                    return new ValueTask<RepublishResponse>(result.Task.WaitAsync(ct));
+                });
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            await sut.RecoverTransferredMessagesAsync([2], ct).ConfigureAwait(false);
+            await entered.Task.WaitAsync(ct).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(2), [2], []).ConfigureAwait(false);
+            await sut.RecoverTransferredMessagesAsync(advertiseNext ? [3] : [], ct).ConfigureAwait(false);
+            result.SetException(new ServiceResultException(StatusCodes.BadTimeout));
+            await WaitForKeepAliveBarrierAsync(sut, advertiseNext ? 4u : 3u).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(advertiseNext ? new uint[] { 1, 2, 3 } : [1, 2]));
+            Assert.That(m_completion.QueuedAcks.Select(ack => ack.SequenceNumber), Is.EqualTo(sut.DataSequenceNumbers));
+            m_mockServices.Verify(s => s.RepublishAsync(null, 50, 2, It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        /// <summary>
         /// A readiness marker must preserve the unprocessed part of a transfer even on a quiet subscription.
         /// </summary>
         [TestCase(false)]

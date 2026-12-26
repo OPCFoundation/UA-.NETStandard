@@ -57,5 +57,16 @@ namespace Opc.Ua.Client
             Exception exception,
             uint subscriptionId,
             StatusCode statusCode);
+
+        /// <summary>
+        /// Reports a secondary failure while completing an already accepted monitored-item creation.
+        /// </summary>
+        [LoggerMessage(EventId = ClientEventIds.SubscriptionServiceDelivery + 1, Level = LogLevel.Error,
+            Message = "Subscription {SubscriptionId}: publishing activation or its local delivery failed " +
+                "after the server returned monitored-item IDs.")]
+        public static partial void SubscriptionActivationFailedAfterItemCreation(
+            this ILogger logger,
+            Exception exception,
+            uint subscriptionId);
     }
 }

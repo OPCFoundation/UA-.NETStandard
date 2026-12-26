@@ -84,12 +84,20 @@ namespace Opc.Ua.Subscriptions.Classic.Tests
         [Test]
         public void TransferredSequencesRemainAvailableForRepublish()
         {
-            using var subscription = new Subscription(Session.MessageContext.Telemetry) { RepublishAfterTransfer = true, PublishingInterval = 1000, KeepAliveCount = 10, LifetimeCount = 1000, Priority = 255, PublishingEnabled = true };
-            ArrayOf<uint> available = new uint[] { 9, 10, 11 }.ToArrayOf();
+            using var subscription = new Subscription(Session.MessageContext.Telemetry)
+            {
+                RepublishAfterTransfer = true,
+                PublishingInterval = 1000,
+                KeepAliveCount = 10,
+                LifetimeCount = 1000,
+                Priority = 255,
+                PublishingEnabled = true
+            };
+            ArrayOf<uint> available = [9, 10, 11];
             MethodInfo processTransfer = typeof(Subscription).GetMethod(
                 "ProcessTransferredSequenceNumbers", BindingFlags.Instance | BindingFlags.NonPublic)!;
 
-            processTransfer.Invoke(subscription, [available]);
+            processTransfer.Invoke(subscription, [Session, available]);
 
             Assert.That(subscription.AvailableSequenceNumbers.ToArray(), Is.EquivalentTo(available.ToArray()!));
         }

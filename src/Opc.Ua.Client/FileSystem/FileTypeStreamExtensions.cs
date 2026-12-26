@@ -307,6 +307,19 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
+        /// Keeps the generated proxy's method resolution and the full response for companion file methods
+        /// whose operation status and typed outputs must be interpreted together.
+        /// </summary>
+        internal static ValueTask<CallResponse> CallFileMethodAsync(
+            this FileTypeClient file, NodeId methodId, string browseName, ArrayOf<Variant> arguments,
+            CancellationToken ct)
+        {
+            return file.CallWithFallbackAsync(
+                new CallOwner(file.Session, file.ValidateOwner),
+                (methodId, Namespaces.OpcUa, browseName), arguments, handleOwner: false, ct);
+        }
+
+        /// <summary>
         /// Retrieves a completed non-Bad method result for either kind of local failure.
         /// </summary>
         internal static bool TryGetReceivedCall(Exception error,
@@ -389,15 +402,27 @@ namespace Opc.Ua.Client
         /// Reads a caller-owned handle without closing, rejecting oversized chunks before destination writes.
         /// </summary>
         /// <exception cref="IOException"></exception>
-        internal static async ValueTask<long> ReadStreamAsync(
+        internal static ValueTask<long> ReadStreamAsync(
             this FileTypeClient file, uint handle, Stream destination,
             long maxBytes, int chunkSize, CancellationToken ct)
         {
             Validate(file, destination, maxBytes, chunkSize, readingSource: false);
+            return ReadStreamAsync((size, token) => file.ReadAsync(handle, size, token),
+                destination, maxBytes, chunkSize, ct);
+        }
+
+        /// <summary>
+        /// Copies a validated transfer until an empty read, using the method family that opened the handle.
+        /// </summary>
+        /// <exception cref="IOException"></exception>
+        internal static async ValueTask<long> ReadStreamAsync(
+            Func<int, CancellationToken, ValueTask<ByteString>> readAsync,
+            Stream destination, long maxBytes, int chunkSize, CancellationToken ct)
+        {
             long total = 0;
             while (true)
             {
-                ByteString chunk = await file.ReadAsync(handle, chunkSize, ct).ConfigureAwait(false);
+                ByteString chunk = await readAsync(chunkSize, ct).ConfigureAwait(false);
                 if (chunk.IsEmpty)
                 {
                     return total;

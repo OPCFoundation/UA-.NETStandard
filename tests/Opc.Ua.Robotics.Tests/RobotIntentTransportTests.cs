@@ -101,15 +101,20 @@ namespace Opc.Ua.Robotics.Tests
         }
 
         [Test]
-        public void SubmitIntentWithTooFewOutputsThrowsClearServiceFault()
+        public async Task SubmitIntentWithTooFewOutputsPreservesCompletedCallAsync()
         {
             using TransportHarness harness = TransportHarness.Create([Variant.From(true)]);
 
-            Assert.That(
-                async () => await harness.Transport.SubmitIntentAsync(WaitIntent()),
-                Throws.TypeOf<ServiceResultException>()
-                    .With.Property("StatusCode").EqualTo(StatusCodes.BadUnexpectedError)
-                    .And.Message.Contains("returned fewer output arguments"));
+            MethodOutputException? error = await Assert.ThrowsAsync<MethodOutputException>(async () =>
+                await harness.Transport.SubmitIntentAsync(WaitIntent()).ConfigureAwait(false)).ConfigureAwait(false);
+
+            Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
+            Assert.That(error.InnerException, Is.TypeOf<ServiceResultException>()
+                .With.Message.Contains("returned fewer output arguments"));
+            Assert.That(error.Response.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(error.Response.Results[0].OutputArguments[0], Is.EqualTo(Variant.From(true)));
+            Assert.That(harness.SingleCall().MethodId,
+                Is.EqualTo(harness.MethodNode(RiMethodIds.IntentControllerType_SubmitIntent)));
         }
 
         [Test]

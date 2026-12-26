@@ -4587,8 +4587,19 @@ namespace Opc.Ua.Client
                 // to avoid race conditions with subscription cleanup.
                 if (PublishingEnabled)
                 {
-                    await SetPublishingModeAsync(PublishingEnabled, ct).ConfigureAwait(false);
+                    // Once the server has issued item IDs, cancellation during filter conversion
+                    // must not cancel activation and roll the whole subscription back.
+                    using CancellationTokenSource? completion = deliveryError == null || recovering ? null :
+                        m_timeProvider.CreateCancellationTokenSource(TimeSpan.FromSeconds(10));
+                    await SetPublishingModeAsync(PublishingEnabled, completion?.Token ?? ct).ConfigureAwait(false);
                 }
+            }
+            catch (Exception ex) when (!recovering && deliveryError?.Response is CreateMonitoredItemsResponse &&
+                ex is ServiceResultException or OperationCanceledException or
+                    ComplexTypeDeliveryException { Response: SetPublishingModeResponse })
+            {
+                CurrentPublishingEnabled = ex is ComplexTypeDeliveryException { Response: SetPublishingModeResponse };
+                m_logger.SubscriptionActivationFailedAfterItemCreation(ex, Id);
             }
             catch (Exception ex) when (ex is not ComplexTypeDeliveryException { Response: SetPublishingModeResponse })
             {

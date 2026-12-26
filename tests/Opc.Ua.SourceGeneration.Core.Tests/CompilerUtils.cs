@@ -559,10 +559,6 @@ namespace Opc.Ua.SourceGeneration
                 public interface ISessionClient : IClientBase
                 {
                 }
-                public sealed class CallResponse
-                {
-                    public (StatusCode StatusCode, ArrayOf<Variant> OutputArguments)[] Results => [];
-                }
                 public sealed class MethodOutputException : System.Exception
                 {
                     public MethodOutputException(CallResponse response, System.Exception cause) : base(null, cause) { }
@@ -584,7 +580,7 @@ namespace Opc.Ua.SourceGeneration
                     protected ISessionClient EnsureTypedOutputsSupported() => Session;
                     protected ValueTask<CallResponse> CallMethodForProjectionAsync(
                         ISessionClient session, NodeId methodId, string methodNamespaceUri, string methodBrowseName,
-                        CancellationToken ct, params Variant[] args) => default;
+                        CancellationToken ct, ArrayOf<Variant> args) => default;
                     protected ValueTask<ArrayOf<Variant>> CallMethodAsync(
                         ISessionClient session, NodeId methodId, string methodNamespaceUri, string methodBrowseName,
                         CancellationToken ct, params Variant[] args) => default;
@@ -1401,7 +1397,8 @@ namespace Opc.Ua.SourceGeneration
                 }
                 public sealed class CallResponse
                 {
-                    public (StatusCode StatusCode, ArrayOf<Variant> OutputArguments)[] Results => [];
+                    public (StatusCode StatusCode, ArrayOf<Variant> OutputArguments)[] Results
+                        => throw new System.NotSupportedException();
                 }
                 public sealed class MethodOutputException : System.Exception
                 {
@@ -1422,7 +1419,7 @@ namespace Opc.Ua.SourceGeneration
                     protected ISessionClient EnsureTypedOutputsSupported() => Session;
                     protected System.Threading.Tasks.ValueTask<CallResponse> CallMethodForProjectionAsync(
                         ISessionClient session, NodeId methodId, string methodNamespaceUri, string methodBrowseName,
-                        System.Threading.CancellationToken ct, params Variant[] args) => default;
+                        System.Threading.CancellationToken ct, ArrayOf<Variant> args) => default;
                     protected System.Threading.Tasks.ValueTask<ArrayOf<Variant>> CallMethodAsync(
                         ISessionClient session, NodeId methodId, string methodNamespaceUri, string methodBrowseName,
                         System.Threading.CancellationToken ct, params Variant[] args) => default;

@@ -570,8 +570,10 @@ fails rather than silently discarding a possible default instance. Eager decodin
   item status or the V2 `IMonitoredItemFilterResult` interface. A rejected filter can still carry diagnostics.
   A failed filter-result conversion does not mean
   the server rejected the item. The error contains the original results and server-assigned identifiers.
-  During initial creation, the classic client keeps the issued IDs and finishes enabling publishing before it
-  reports a filter conversion error. The V2 client reports `SubscriptionState.Error` for a local failure in a
+  During initial creation, the classic client keeps the issued IDs and tries to enable publishing before it
+  reports a filter conversion error. This completion step has its own 10-second timeout, independent of caller
+  cancellation. If activation also fails, check `CurrentPublishingEnabled` and the client log before retrying
+  activation, not creation. The V2 client reports `SubscriptionState.Error` for a local failure in a
   subscription control response and keeps the server's revised settings instead of repeating the operation.
   Both engines apply received monitored-item deletion statuses even if the response header cannot be converted.
   They also use the received transfer results and available sequence numbers during recovery rather than

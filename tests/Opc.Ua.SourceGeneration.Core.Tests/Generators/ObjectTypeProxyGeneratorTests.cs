@@ -221,6 +221,35 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Assert.That(content, Does.Contain("return (_callStatus_, _callStatusOut);"));
         }
 
+        /// <summary>
+        /// Projection locals must not rename public parameters or tuple members when a model uses the same names.
+        /// </summary>
+        [Test]
+        public void ProjectionLocalsAvoidExistingMethodArguments()
+        {
+            MethodDesign method = CreateMethod("Execute",
+                inputs: [CreateParameter("_typedSession", BasicDataType.Int32)],
+                outputs:
+                [
+                    CreateParameter("CompletedCall", BasicDataType.UInt32),
+                    CreateParameter("ProjectionError", BasicDataType.UserDefined, symbolicName: "MyStruct")
+                ]);
+            ObjectTypeDesign objectType = CreateObjectType("FooType", method);
+            m_mockModelDesign.Setup(m => m.GetNodeDesigns()).Returns([objectType]);
+            using var stream = new MemoryStream();
+            m_mockFileSystem.Setup(fs => fs.OpenWrite(It.IsAny<string>())).Returns(stream);
+
+            new ObjectTypeProxyGenerator(CreateContext()).Emit();
+            string content = Encoding.UTF8.GetString(stream.ToArray());
+
+            Assert.That(content, Does.Contain("int _typedSession,"));
+            Assert.That(content, Does.Contain("(uint completedCall, global::Test.MyStruct projectionError)"));
+            Assert.That(content, Does.Contain("var _typedSession_ = base.EnsureTypedOutputsSupported()"));
+            Assert.That(content, Does.Contain("out _projectionError, _typedSession_.MessageContext"));
+            Assert.That(content, Does.Contain("var _completedCall_ = await base.CallMethodForProjectionAsync("));
+            Assert.That(content, Does.Contain("_completedCall_, _projectionError_);"));
+        }
+
         [Test]
         public void EmitStatusVariantsRejectNullRequiredPrimitiveOutputsWithoutChangingLegacyNullBehavior()
         {

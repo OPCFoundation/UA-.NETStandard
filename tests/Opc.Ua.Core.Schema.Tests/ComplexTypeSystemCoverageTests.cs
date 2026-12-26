@@ -297,6 +297,87 @@ namespace Opc.Ua.Schema.Tests
         }
 
         /// <summary>
+        /// A dictionary-only parent and its modern child share the limit with the child's primitive alias chain.
+        /// </summary>
+        [TestCase(2)]
+        [TestCase(3)]
+        [TestCase(4)]
+        public async Task DemandDictionaryChargesModernFieldAliasBeforeNormalizationAsync(int limit)
+        {
+            var resolver = new TestComplexTypeResolver();
+            NodeId parent = TestIds.StructureNodeId;
+            var child = new NodeId(7010, parent.NamespaceIndex);
+            var alias = new NodeId(7011, parent.NamespaceIndex);
+            var ancestor = new NodeId(7012, parent.NamespaceIndex);
+            resolver.AddDataType(new DataTypeNode
+            {
+                NodeId = parent,
+                BrowseName = new QualifiedName("Parent", parent.NamespaceIndex),
+                IsAbstract = false
+            }, DataTypeIds.Structure);
+            resolver.AddDataType(CreateConcreteStructure(child, "Child", alias), DataTypeIds.Structure);
+            resolver.AddDataType(new DataTypeNode { NodeId = alias }, ancestor);
+            resolver.AddDataType(new DataTypeNode { NodeId = ancestor }, DataTypeIds.Int32);
+            var parentDescription = new NodeId(8601, parent.NamespaceIndex);
+            var childDescription = new NodeId(8602, parent.NamespaceIndex);
+            resolver.AddDictionaryDescription(parentDescription, parent);
+            resolver.AddDictionaryDescription(childDescription, child);
+            var childName = new XmlQualifiedName("Child", SchemaTestData.TestNamespace);
+            resolver.DataTypeSystem[new NodeId(9600, parent.NamespaceIndex)] = new DataDictionary
+            {
+                Name = "MixedDictionary",
+                TypeSystemId = new NodeId(Objects.OPCBinarySchema_TypeSystem),
+                DataTypes =
+                {
+                    [parentDescription] = new QualifiedName("Parent", parent.NamespaceIndex),
+                    [childDescription] = new QualifiedName("Child", child.NamespaceIndex)
+                },
+                TypeDictionary = new Schema.Binary.TypeDictionary
+                {
+                    TargetNamespace = SchemaTestData.TestNamespace,
+                    Items =
+                    [
+                        new Schema.Binary.StructuredType
+                        {
+                            Name = "Child",
+                            QName = childName,
+                            Field =
+                            [
+                                new() { Name = "Value", TypeName = new XmlQualifiedName("Int32", Namespaces.OpcUa) }
+                            ]
+                        },
+                        new Schema.Binary.StructuredType
+                        {
+                            Name = "Parent",
+                            QName = new XmlQualifiedName("Parent", SchemaTestData.TestNamespace),
+                            Field = [new() { Name = "Value", TypeName = childName }]
+                        }
+                    ]
+                }
+            };
+            using var system = new ComplexTypeSystem(resolver, null!);
+            var discovery = new ComplexTypeSystem.DiscoveryBudget(limit);
+            Task load = system.LoadOnDemandAsync([parent], limit, allowDictionaryFallback: true, default, discovery);
+            if (limit < 4)
+            {
+                await Assert.ThatAsync(() => load, Throws.InstanceOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo(StatusCodes.BadEncodingLimitsExceeded)).ConfigureAwait(false);
+                Assert.That(resolver.SuperTypeRequests, Does.Not.Contain(limit == 2 ? alias : ancestor));
+                Assert.That(resolver.Factory.ContainsEncodeableType(TestIds.StructureType), Is.False);
+                Assert.That(resolver.Factory.ContainsEncodeableType(
+                    NodeId.ToExpandedNodeId(child, resolver.NamespaceUris)), Is.False);
+                return;
+            }
+
+            await load.ConfigureAwait(false);
+            NodeIdDictionary<DataTypeDefinition> definitions = system.GetDataTypeDefinitionsForDataType(parent);
+            Assert.That(definitions.Keys, Is.EquivalentTo([parent, child]));
+            Assert.That(((StructureDefinition)definitions[child]).Fields[0].DataType, Is.EqualTo(DataTypeIds.Int32));
+            Assert.That(discovery.GetClassificationDependencies(child).ToList(), Is.EquivalentTo([alias, ancestor]));
+        }
+
+        /// <summary>
         /// Invalid root identifiers fail with BadNodeIdInvalid and cancellation stops discovery before it starts.
         /// </summary>
         [Test]
@@ -1007,6 +1088,7 @@ namespace Opc.Ua.Schema.Tests
                     new ExpandedNodeId(
                         new NodeId(7702, SchemaTestData.TestNamespaceIndex), SchemaTestData.TestNamespace),
                     ExpandedNodeId.Null),
+                null,
                 CancellationToken.None);
             var missingDefinition = new StructureDefinition
             {
@@ -1025,6 +1107,7 @@ namespace Opc.Ua.Schema.Tests
                 new QualifiedName("MissingStructure", SchemaTestData.TestNamespaceIndex),
                 new ExpandedNodeId(new NodeId(7998, SchemaTestData.TestNamespaceIndex), SchemaTestData.TestNamespace),
                 default(ComplexTypeSystem.EncodingSnapshot),
+                null,
                 CancellationToken.None);
 
             Assert.Multiple(() =>
@@ -1073,6 +1156,7 @@ namespace Opc.Ua.Schema.Tests
                 new QualifiedName("SubtypedFieldStructure", SchemaTestData.TestNamespaceIndex),
                 new ExpandedNodeId(new NodeId(7802, SchemaTestData.TestNamespaceIndex), SchemaTestData.TestNamespace),
                 default(ComplexTypeSystem.EncodingSnapshot),
+                null,
                 CancellationToken.None);
 
             Assert.Multiple(() =>
@@ -1617,6 +1701,11 @@ namespace Opc.Ua.Schema.Tests
 
             public int DictionaryLoadCount { get; private set; }
 
+            /// <summary>
+            /// Types whose supertype lookup has already started.
+            /// </summary>
+            public HashSet<NodeId> SuperTypeRequests { get; } = [];
+
             public long Generation => Volatile.Read(ref m_generation);
 
             public int EncodingBrowseRequestCount { get; private set; }
@@ -1821,6 +1910,7 @@ namespace Opc.Ua.Schema.Tests
 
             public async Task<NodeId> FindSuperTypeAsync(NodeId typeId, CancellationToken ct = default)
             {
+                SuperTypeRequests.Add(typeId);
                 if (typeId == InvalidateOnSuperType && SuperTypeInvalidationsRemaining > 0)
                 {
                     await Task.Yield();

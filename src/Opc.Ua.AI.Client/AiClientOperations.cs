@@ -522,19 +522,8 @@ namespace Opc.Ua.AI.Client
         {
             return file.RunAsync(async () =>
             {
-                while (true)
-                {
-                    ByteString chunk = await file.ReadAsync(chunkSize, ct).ConfigureAwait(false);
-                    if (chunk.IsEmpty)
-                    {
-                        break;
-                    }
-                    await destination.WriteAsync(chunk.Memory, ct).ConfigureAwait(false);
-                    if (chunk.Length < chunkSize)
-                    {
-                        break;
-                    }
-                }
+                await FileTypeStreamExtensions.ReadStreamAsync(
+                    file.ReadAsync, destination, long.MaxValue, chunkSize, ct).ConfigureAwait(false);
             });
         }
 

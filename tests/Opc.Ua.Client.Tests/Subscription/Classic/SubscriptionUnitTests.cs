@@ -618,13 +618,18 @@ namespace Opc.Ua.Client.Tests
         /// <summary>
         /// A failed local filter conversion does not undo or repeat a completed create.
         /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
+        [TestCase(false, false, false)]
+        [TestCase(true, false, false)]
+        [TestCase(true, true, false)]
+        [TestCase(true, true, true)]
         [CancelAfter(10_000)]
         public async Task FilterDeliveryFailurePreservesClassicServerIdWithoutRetryAsync(
             bool initialCreate,
+            bool cancelDuringDelivery,
+            bool failActivation,
             CancellationToken ct)
         {
+            using var caller = CancellationTokenSource.CreateLinkedTokenSource(ct);
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             var received = new CreateMonitoredItemsResponse
             {
@@ -638,10 +643,25 @@ namespace Opc.Ua.Client.Tests
             var failure = new ComplexTypeDeliveryException(
                 received, ["Results[0].FilterResult"], new ServiceResultException(StatusCodes.BadDecodingError));
             ISession session = BuildSessionMock(setup: mock =>
+            {
                 mock.Setup(service => service.CreateMonitoredItemsAsync(
                     It.IsAny<RequestHeader>(), It.IsAny<uint>(), It.IsAny<TimestampsToReturn>(),
                     It.IsAny<ArrayOf<MonitoredItemCreateRequest>>(), It.IsAny<CancellationToken>()))
-                    .Throws(failure));
+                    .Callback(() =>
+                    {
+                        if (cancelDuringDelivery)
+                        {
+                            caller.Cancel();
+                        }
+                    })
+                    .Throws(failure);
+                if (failActivation)
+                {
+                    mock.Setup(service => service.SetPublishingModeAsync(
+                        It.IsAny<RequestHeader>(), true, It.IsAny<ArrayOf<uint>>(), It.IsAny<CancellationToken>()))
+                        .Throws(new ServiceResultException(StatusCodes.BadTimeout));
+                }
+            });
             using var subscription = new Subscription(telemetry, new() { PublishingEnabled = true })
             {
                 Session = session
@@ -657,7 +677,7 @@ namespace Opc.Ua.Client.Tests
                 {
                     if (initialCreate)
                     {
-                        await subscription.CreateAsync(ct).ConfigureAwait(false);
+                        await subscription.CreateAsync(caller.Token).ConfigureAwait(false);
                     }
                     else
                     {
@@ -666,7 +686,7 @@ namespace Opc.Ua.Client.Tests
                 });
             Assert.That(thrown.Response, Is.SameAs(received));
             Assert.That(subscription.Created, Is.True);
-            Assert.That(subscription.CurrentPublishingEnabled, Is.True);
+            Assert.That(subscription.CurrentPublishingEnabled, Is.EqualTo(!failActivation));
             Mock.Get(session).Verify(service => service.DeleteSubscriptionsAsync(
                 It.IsAny<RequestHeader>(), It.IsAny<ArrayOf<uint>>(), It.IsAny<CancellationToken>()), Times.Never);
             Assert.That(item.Status.Id, Is.EqualTo(41));
@@ -890,12 +910,16 @@ namespace Opc.Ua.Client.Tests
                     CancellationToken,
                     ISession,
                     SetPublishingModeResponse
-                    >((requestHeader, publishingEnabled, subscriptionIds, ct) => new()
+                    >((requestHeader, publishingEnabled, subscriptionIds, ct) =>
                     {
-                        Results = [.. subscriptionIds.ConvertAll(id => id > subscriptionIdSeed ?
-                            StatusCodes.BadSubscriptionIdInvalid :
-                            StatusCodes.Good)],
-                        DiagnosticInfos = [.. subscriptionIds.ConvertAll(_ => new DiagnosticInfo())]
+                        ct.ThrowIfCancellationRequested();
+                        return new SetPublishingModeResponse
+                        {
+                            Results = [.. subscriptionIds.ConvertAll(id => id > subscriptionIdSeed ?
+                                StatusCodes.BadSubscriptionIdInvalid :
+                                StatusCodes.Good)],
+                            DiagnosticInfos = [.. subscriptionIds.ConvertAll(_ => new DiagnosticInfo())]
+                        };
                     });
             setup?.Invoke(session);
             return session.Object;
