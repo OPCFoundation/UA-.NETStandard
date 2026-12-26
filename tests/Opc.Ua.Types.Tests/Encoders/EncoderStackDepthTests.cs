@@ -341,6 +341,95 @@ namespace Opc.Ua.Types.Tests.Encoders
         }
 
         [Test]
+        public void DecodersBoundXmlElementDepthAtTheSameLimit(
+            [Values(Codec.Binary, Codec.Json, Codec.Xml)] Codec codec,
+            [Values] bool extensionObjectBody,
+            [Values(0, 1)] int beyond)
+        {
+            // the variant takes one nesting level, the root element is depth 0.
+            var element = XmlElement.From(
+                CreateNestedXml(DefaultEncodingLimits.MaxEncodingNestingLevels + beyond));
+            Variant graph = extensionObjectBody
+                ? new Variant(new ExtensionObject(new ExpandedNodeId(4712, 0), element))
+                : new Variant(element);
+            object input = EncodeOnLargeStack(codec, graph);
+
+            ServiceResultException sre = RunOnThread(
+                kOneMegabyte,
+                () => Decode(codec, Shape.VariantArray, input, CreateContext(null)));
+
+            if (beyond == 0)
+            {
+                Assert.That(sre, Is.Null, sre?.ToString());
+            }
+            else
+            {
+                Assert.That(sre, Is.Not.Null);
+                Assert.That(sre.StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+            }
+        }
+
+        [TestCase(0, true)]
+        [TestCase(1, false)]
+        public void JsonDecoderBoundsDepthOfDecodedXmlBodyAtTheLimit(int beyond, bool accepted)
+        {
+            // no nesting level is taken, the Holder element is depth 0.
+            string input = "{\"Value\":{\"UaTypeId\":\"i=88901\",\"UaEncoding\":2,\"UaBody\":\"" +
+                CreateHolderXml(DefaultEncodingLimits.MaxEncodingNestingLevels + beyond) + "\"}}";
+
+            ServiceResultException sre = RunOnThread(
+                kOneMegabyte,
+                () =>
+                {
+                    using var decoder = new JsonDecoder(input, CreateContext(null));
+                    decoder.ReadEncodeableAsExtensionObject<Holder>("Value");
+                });
+
+            Assert.That(sre == null, Is.EqualTo(accepted), sre?.ToString());
+            if (!accepted)
+            {
+                Assert.That(sre!.StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+            }
+        }
+
+        [Test]
+        public void XmlExtensionObjectBodyIsDecodedAsItsDomReadsIt(
+            [Values(
+                "\uFEFF",
+                "<?xml version=\"1.0\" encoding=\"iso-8859-1\"?>")] string prolog,
+            [Values] bool json)
+        {
+            // The DOM is built from the bytes of the text: it skips a byte order
+            // mark and applies the declared encoding, also to the namespace that
+            // the body element is looked up in.
+            ServiceMessageContext context = CreateContext(null);
+            string fieldNamespace = TypeInfo.GetXmlName(new Holder(), context)!.Namespace;
+            string xml = prolog +
+                "<Holder xmlns=\"urn:h\u00F6lder\"><Value xmlns=\"" + fieldNamespace + "\">" +
+                "<Value xmlns=\"" + Namespaces.OpcUaXsd + "\"><Int32>42</Int32></Value>" +
+                "</Value></Holder>";
+
+            Holder? holder;
+            if (json)
+            {
+                string input = "{\"Value\":{\"UaTypeId\":\"i=88901\",\"UaEncoding\":2,\"UaBody\":" +
+                    System.Text.Json.JsonSerializer.Serialize(xml) + "}}";
+                using var decoder = new JsonDecoder(input, context);
+                holder = decoder.ReadEncodeableAsExtensionObject<Holder>("Value");
+            }
+            else
+            {
+                var extension = new ExtensionObject(
+                    new ExpandedNodeId(88901, 0),
+                    XmlElement.From(xml));
+                Assert.That(extension.TryGetValue(out holder, context), Is.True);
+            }
+
+            Assert.That(holder, Is.Not.Null);
+            Assert.That(holder!.Value, Is.EqualTo(new Variant(42)));
+        }
+
+        [Test]
         public void BinaryDecoderAcceptsWideXmlElement()
         {
             // many elements, but not nested: the limit is on the depth.

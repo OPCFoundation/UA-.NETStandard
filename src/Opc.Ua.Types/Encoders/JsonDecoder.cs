@@ -1988,7 +1988,7 @@ namespace Opc.Ua
                                     }
                                     break;
                                 case 2: // xml
-                                    if (TryGetXmlElementFromElement(uaBody, out XmlElement xml))
+                                    if (TryGetXmlBodyFromElement(uaBody, out XmlElement xml))
                                     {
                                         value = new ExtensionObject(
                                             GetOpaqueBodyEncodingId(typeId, ExtensionObjectEncoding.Xml),
@@ -3039,16 +3039,17 @@ namespace Opc.Ua
                                     }
                                     break;
                                 case 2: // xml
-                                    if (TryGetXmlElementFromElement(uaBody, out XmlElement xml))
+                                    if (TryGetXmlBodyFromElement(uaBody, out XmlElement xml))
                                     {
                                         System.Xml.XmlElement? xmlElement = xml.AsXmlElement();
                                         if (xmlElement == null)
                                         {
                                             break;
                                         }
-                                        // read the text, not the DOM: OuterXml of a DOM
-                                        // element is quadratic in its nesting depth.
-                                        using var decoder = new XmlDecoder(xml, Context);
+                                        // read the nodes, not the OuterXml, which is
+                                        // quadratic in the nesting depth.
+                                        using var reader = new System.Xml.XmlNodeReader(xmlElement);
+                                        using var decoder = new XmlDecoder(reader, Context);
                                         decoder.InheritDecodingState(
                                             m_namespaceMappings,
                                             m_serverMappings,
@@ -4302,11 +4303,37 @@ namespace Opc.Ua
             JsonElement element,
             out XmlElement value)
         {
+            // the root of the document is not a nesting level.
+            return TryGetXmlElementFromElement(element, 1, out value);
+        }
+
+        /// <summary>
+        /// Get xml body of the extension object on top of the stack from json element
+        /// </summary>
+        private bool TryGetXmlBodyFromElement(
+            JsonElement element,
+            out XmlElement value)
+        {
+            // neither the root of the document nor the object that holds the
+            // body is a nesting level, as in the other codecs.
+            return TryGetXmlElementFromElement(element, 2, out value);
+        }
+
+        /// <summary>
+        /// Get xml element from json element. The nesting level it is read at is
+        /// the size of the stack without <paramref name="uncountedFrames"/>.
+        /// </summary>
+        private bool TryGetXmlElementFromElement(
+            JsonElement element,
+            int uncountedFrames,
+            out XmlElement value)
+        {
             if (TryGetStringFromElement(element, out string? xmlString))
             {
+                uint nestingLevel = (uint)Math.Max(0, m_stack.Count - uncountedFrames);
                 EncodingLimits.CheckXmlElementDepth(
                     xmlString,
-                    EncodingLimits.GetMaxXmlElementDepth(Context, (uint)m_stack.Count));
+                    EncodingLimits.GetMaxXmlElementDepth(Context, nestingLevel));
                 value = new XmlElement(xmlString);
                 return true;
             }

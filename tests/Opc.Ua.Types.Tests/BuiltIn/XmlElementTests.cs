@@ -583,6 +583,24 @@ namespace Opc.Ua.Types.Tests.BuiltIn
             Assert.That(first.GetHashCode(), Is.EqualTo(second.GetHashCode()));
         }
 
+        [TestCase("<b/>")]
+        [TestCase("text")]
+        [TestCase("<b>")]
+        public void EqualsComparesTextWhenContentFollowsTheRootElement(string trailing)
+        {
+            // malformed behind more comments than the depth limit, so that the
+            // depth is measured before the element is loaded.
+            string comments = string.Concat(System.Linq.Enumerable.Repeat("<!---->", 300));
+            var first = new XmlElement("<a/>");
+            var second = new XmlElement("<a/>" + comments + trailing);
+
+            Assert.That(first.Equals(second), Is.False);
+            Assert.That(second.Equals(first), Is.False);
+            Assert.That(
+                second.GetHashCode(),
+                Is.EqualTo(second.OuterXml!.GetHashCode(StringComparison.Ordinal)));
+        }
+
         [Test]
         public void EqualsReturnsTrueForTheSameMalformedText()
         {
