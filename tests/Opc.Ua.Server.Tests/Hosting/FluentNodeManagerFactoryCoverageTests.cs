@@ -78,6 +78,74 @@ namespace Opc.Ua.Server.Tests.Hosting
         }
 
         [Test]
+        public void ConstructorRejectsInvalidDefinitions()
+        {
+            Assert.Multiple(() =>
+            {
+                Assert.That(
+                    () => new FluentNodeManagerFactory((Action<AddressSpaceDefinitionBuilder>)null!, TestNamespaceUri),
+                    Throws.ArgumentNullException);
+                Assert.That(() => new FluentNodeManagerFactory(_ => { }, null!), Throws.ArgumentNullException);
+                Assert.That(() => new FluentNodeManagerFactory(_ => { }), Throws.ArgumentException);
+                Assert.That(
+                    () => new FluentNodeManagerFactory(_ => { }, TestNamespaceUri, " "),
+                    Throws.ArgumentException);
+            });
+        }
+
+        [Test]
+        public async Task DefinitionCombinesNodesAndFluentStepsAsync()
+        {
+            const string secondNamespaceUri = "urn:tests:fluent:second";
+            Mock<IServerInternal> mockServer = BuildMockServer();
+            var folderId = new NodeId("Folder", 1);
+            NodeId authoredId = NodeId.Null;
+            int defined = 0;
+            var factory = new FluentNodeManagerFactory(
+                definition =>
+                {
+                    defined++;
+                    definition
+                        .AddNodes(_ =>
+                        [
+                            new FolderState(null)
+                            {
+                                NodeId = folderId,
+                                BrowseName = new QualifiedName("Folder", 1),
+                                DisplayName = new LocalizedText("Folder"),
+                                TypeDefinitionId = ObjectTypeIds.FolderType
+                            }
+                        ])
+                        .ConfigureFluent(builder =>
+                            authoredId = builder.AddVariable<int>("Value", folderId).Node.NodeId);
+                },
+                TestNamespaceUri,
+                secondNamespaceUri);
+
+            Assert.That(factory.NamespacesUris.Count, Is.EqualTo(2));
+            Assert.That(factory.NamespacesUris[0], Is.EqualTo(TestNamespaceUri));
+            Assert.That(factory.NamespacesUris[1], Is.EqualTo(secondNamespaceUri));
+            IAsyncNodeManager manager = await factory.CreateAsync(
+                mockServer.Object.AsNodeProviderContext(),
+                new ApplicationConfiguration(),
+                CancellationToken.None)
+                .ConfigureAwait(false);
+            await manager.CreateAddressSpaceAsync(
+                new Dictionary<NodeId, IList<IReference>>(), CancellationToken.None).ConfigureAwait(false);
+
+            Assert.That(defined, Is.EqualTo(1));
+            Assert.That(
+                await manager.GetManagerHandleAsync(folderId, CancellationToken.None).ConfigureAwait(false),
+                Is.Not.Null);
+            Assert.That(authoredId.IsNull, Is.False);
+            Assert.That(
+                await manager.GetManagerHandleAsync(authoredId, CancellationToken.None).ConfigureAwait(false),
+                Is.Not.Null);
+
+            ((IDisposable)manager).Dispose();
+        }
+
+        [Test]
         public async Task CreateAsyncReturnsFluentNodeManagerAsync()
         {
             Mock<IServerInternal> mockServer = BuildMockServer();

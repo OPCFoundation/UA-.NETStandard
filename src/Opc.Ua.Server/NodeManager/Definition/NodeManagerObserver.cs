@@ -15,8 +15,7 @@ namespace Opc.Ua.Server
     /// <see cref="AddressSpaceDefinitionBuilder.Observe(NodeManagerObserver)"/>; a manager
     /// may have several, called in registration order. It replaces overriding the
     /// monitoring hooks of <see cref="AsyncCustomNodeManager"/> for managers that
-    /// configure rather than subclass (<see cref="InMemoryNodeManager"/>,
-    /// <see cref="SimpleNodeProvider"/>).
+    /// are configured without a subclass (<see cref="Fluent.FluentNodeManagerFactory"/>).
     /// </para>
     /// <para>
     /// The members run on the request path of the operation that caused them; keep

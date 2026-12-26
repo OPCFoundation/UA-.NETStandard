@@ -461,36 +461,53 @@ manager as a normal startup factory and ignore the provider.
 Every namespace of a server is served by a node provider. All providers end up
 as an `IAsyncNodeManager` in the routing table, so routing, the permission
 stage, paging, the node manager lifecycle and reloads work the same for all of
-them. Pick the smallest tier that fits:
+them. Which one to use depends on one question: are your nodes in memory?
 
-| Tier | Type | For | You write |
-| :--- | :--- | :--- | :--- |
-| Simple | `SimpleNodeProvider.Create(namespaceUri, nodes => ...)` | a few folders, variables and methods | a builder: `Folder`, `Variable`, `Method` |
-| InMemory | `InMemoryNodeManager` (sealed), or a subclass of `AsyncCustomNodeManager` / `FluentNodeManagerBase` / a generated manager | a `NodeState` address space: NodeSets, companion models, fluent models | an `AddressSpaceDefinition` (`AddNodes`, `OnInstanceOf`, `BindValue`, `BindMethod`, `UseMiddleware`, `Observe`, `UseHistorian`, `Configure`) |
-| Raw | `INodeProvider` hosted with `NodeProviders.CreateFactory(...)` | backends without node objects: aggregating or proxy servers, databases, gateways | resolve, metadata, references and routed `ReadOperation` slices; opt-in write, call, monitoring and reference capabilities |
+| Nodes | Use | You write |
+| :--- | :--- | :--- |
+| In memory (`NodeState` objects: variables, NodeSets, companion models) | a fluent node manager | a delegate, a `[NodeManager]` class or a `FluentNodeManagerBase` subclass |
+| In another system (aggregating or proxy servers, databases, gateways) | `INodeProvider`, hosted with `NodeProviders.CreateFactory(...)` | resolve, metadata, references and routed `ReadOperation` slices; opt-in write, call, monitoring and reference capabilities |
+
+The forms of a fluent node manager differ only in where the code lives. They all
+have the same `AddressSpaceDefinition` and the same fluent builder:
+
+- **Delegate:** no class at all. `AddNodeManager` on the server builder, or
+  `FluentNodeManagerFactory` for a server without dependency injection.
+- **`[NodeManager]`:** a partial class the source generator completes from a
+  NodeSet or model.
+- **`FluentNodeManagerBase`:** a subclass, for managers with their own state.
+
+Derive from `AsyncCustomNodeManager` directly only to replace behaviour the
+definition and the fluent builder do not cover.
 
 ```csharp
-// simple tier: no subclass, no NodeState code
-server.AddNodeManager(SimpleNodeProvider.Create("urn:example:machine", nodes => nodes
-    .Folder("Machine", machine => machine
-        .Variable("Temperature", Variant.From(21.5))
-        .Variable("Setpoint", Variant.From(20.0), writable: true)
-        .Method("Reset", (context, call) => ResetAsync(call)))));
+// a few nodes in one namespace
+server.AddNodeManager("urn:example:machine", nodes =>
+{
+    NodeId machine = nodes.AddFolder("Machine").Node.NodeId;
+    nodes.AddVariable<double>("Temperature", machine).OnRead(() => sensor.Temperature);
+    nodes.AddVariable<int>("Speed", machine).Node.Value = 1200;
+    nodes.AddMethod("Reset", machine).OnCall((context, call) => ResetAsync(call));
+});
 
-// in-memory tier: configure a sealed manager through its definition
-server.AddNodeManager(InMemoryNodeManager.CreateFactory(
+// a definition: NodeSets, hooks, observers, a historian and the fluent builder
+server.AddNodeManager(
     definition => definition
         .AddNodeSetResource(typeof(Program).Assembly, "Model.NodeSet2.xml")
         .OnInstanceOf<BoilerState>(BoilerTypeId, (context, boiler) => Bind(boiler))
         .Observe(new AuditingObserver())
-        .UseHistorian(historian),
-    "urn:example:boiler"));
+        .UseHistorian(historian)
+        .ConfigureFluent(nodes => nodes.AddFolder("Reports")),
+    "urn:example:boiler");
 
-// raw tier: a backend that answers from its own store
+// nodes in another system: a provider that answers from its own store
 server.AddNodeManager(NodeProviders.CreateFactory(
     (context, configuration) => new DatabaseNodeProvider(connectionString),
     "urn:example:database"));
 ```
+
+Without a server builder, pass the same delegates to a factory:
+`standardServer.AddNodeManager(new FluentNodeManagerFactory("urn:example:machine", nodes => ...))`.
 
 ### Observers and the historian
 
@@ -3733,6 +3750,9 @@ partial void Configure(INodeManagerBuilder builder)
         .OnCall(ResetAsync);
 }
 ```
+
+A variable reads as `Bad_WaitingForInitialData` until it has a value: assign
+`builder.AddVariable<int>("Speed").Node.Value`, write to it, or wire `OnRead`.
 
 Three properties make this usable straight from `Configure`:
 

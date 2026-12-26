@@ -12,8 +12,7 @@ using Opc.Ua.Server.TestFramework;
 namespace Opc.Ua.Server.Tests.NodeManager.Providers
 {
     /// <summary>
-    /// The three provider tiers hosted side by side: the simple tier, the in-memory tier
-    /// and the raw tier, the external-reference protocol between them, and Browse /
+    /// Fluent node managers built from delegates and raw providers hosted side by side, the external-reference protocol between them, and Browse /
     /// TranslateBrowsePath parity between the in-memory and the raw tier serving the
     /// same tree.
     /// </summary>
@@ -73,22 +72,23 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         [Test]
-        public async Task ObjectsFolderOrganizesTheRootOfEveryTierAsync()
+        public async Task ObjectsFolderOrganizesTheRootOfEveryProviderAsync()
         {
             ArrayOf<ReferenceDescription> references = await BrowseAsync(
                 ObjectIds.ObjectsFolder, BrowseDirection.Forward).ConfigureAwait(false);
             string[] names = [.. references.ToList().Select(r => Ns(r.NodeId) + ":" + r.BrowseName.Name)];
 
-            Assert.That(names, Does.Contain(ProviderTierTestServer.SimpleNamespaceUri + ":Machine"));
+            Assert.That(names, Does.Contain(ProviderTierTestServer.CallbackNamespaceUri + ":Machine"));
+            Assert.That(names, Does.Contain(ProviderTierTestServer.InMemoryNamespaceUri + ":Authored"));
             Assert.That(names, Does.Contain(ProviderTierTestServer.InMemoryNamespaceUri + ":Plant"));
             Assert.That(names, Does.Contain(ProviderTierTestServer.RawNamespaceUri + ":Plant"));
         }
 
         [Test]
-        public async Task SimpleTierReadsWritesAndCallsAsync()
+        public async Task FluentCallbackReadsWritesAndCallsAsync()
         {
-            NodeId temperature = SimpleId("Machine.Temperature");
-            NodeId setpoint = SimpleId("Machine.Setpoint");
+            NodeId temperature = CallbackId("Temperature");
+            NodeId setpoint = CallbackId("Setpoint");
 
             DataValue value = await ReadValueAsync(temperature).ConfigureAwait(false);
             Assert.That(value.WrappedValue.TryGetValue(out double celsius), Is.True);
@@ -109,7 +109,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             CallResponse response = await m_server.CallAsync(
                 m_secureChannelContext,
                 m_requestHeader,
-                [new CallMethodRequest { ObjectId = SimpleId("Machine"), MethodId = SimpleId("Machine.Reset") }],
+                [new CallMethodRequest { ObjectId = CallbackId("Machine"), MethodId = CallbackId("Reset") }],
                 RequestLifetime.None).ConfigureAwait(false);
             Assert.That(response.Results[0].StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(m_server.ResetCalls, Is.EqualTo(calls + 1));
@@ -319,42 +319,19 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         }
 
         [Test]
-        public async Task SimpleTierReadsSourcesAndPassesArgumentsAsync()
+        public async Task FluentCallbackReadsSourcesAndPassesArgumentsAsync()
         {
-            DataValue first = await ReadValueAsync(SimpleId("Machine.Counter")).ConfigureAwait(false);
-            DataValue second = await ReadValueAsync(SimpleId("Machine.Counter")).ConfigureAwait(false);
+            DataValue first = await ReadValueAsync(CallbackId("Counter")).ConfigureAwait(false);
+            DataValue second = await ReadValueAsync(CallbackId("Counter")).ConfigureAwait(false);
             Assert.That(first.WrappedValue.TryGetValue(out int before), Is.True);
             Assert.That(second.WrappedValue.TryGetValue(out int after), Is.True);
             Assert.That(after, Is.GreaterThan(before));
 
             CallMethodResult result = await CallAsync(
-                SimpleId("Machine"), SimpleId("Machine.Add"), Variant.From(2), Variant.From(3)).ConfigureAwait(false);
+                CallbackId("Machine"), CallbackId("Add"), Variant.From(2), Variant.From(3)).ConfigureAwait(false);
             Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(result.OutputArguments[0].TryGetValue(out int sum), Is.True);
             Assert.That(sum, Is.EqualTo(5));
-        }
-
-        [Test]
-        public void SimpleTierRejectsInvalidDescriptions()
-        {
-            Assert.Multiple(() =>
-            {
-                Assert.That(() => SimpleNodeProvider.Create(null!, _ => { }), Throws.ArgumentNullException);
-                Assert.That(() => SimpleNodeProvider.Create("urn:x", null!), Throws.ArgumentNullException);
-                Assert.That(
-                    () => SimpleNodeProvider.Create("urn:x", nodes => nodes.Folder(string.Empty)),
-                    Throws.ArgumentNullException);
-                Assert.That(
-                    () => SimpleNodeProvider.Create("urn:x", nodes => nodes.Folder("A").Variable("A", Variant.From(1))),
-                    Throws.ArgumentException);
-                Assert.That(
-                    () => SimpleNodeProvider.Create(
-                        "urn:x", nodes => nodes.Method("M", (_, _) => new ValueTask<ServiceResult>(ServiceResult.Good))),
-                    Throws.ArgumentException);
-                Assert.That(
-                    () => SimpleNodeProvider.Create("urn:x", nodes => nodes.Variable("V", DataTypeIds.Int32, null!)),
-                    Throws.ArgumentNullException);
-            });
         }
 
         [Test]
@@ -587,10 +564,9 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             return m_server.CurrentInstance.NamespaceUris.GetString(local.NamespaceIndex) ?? string.Empty;
         }
 
-        private NodeId SimpleId(string path)
+        private NodeId CallbackId(string name)
         {
-            return new NodeId(path, (ushort)m_server.CurrentInstance.NamespaceUris
-                .GetIndex(ProviderTierTestServer.SimpleNamespaceUri));
+            return m_server.CallbackIds[name];
         }
 
         private NodeId InMemoryId(string path)

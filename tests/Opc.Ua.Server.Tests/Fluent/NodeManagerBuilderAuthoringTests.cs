@@ -289,6 +289,59 @@ namespace Opc.Ua.Server.Tests.Fluent
         }
 
         [Test]
+        public async Task AuthoredVariablesReportGoodOnceTheyHaveAValueOrAReadHandlerAsync()
+        {
+            BaseVariableState typed = null!;
+            BaseVariableState raw = null!;
+            BaseVariableState assigned = null!;
+            BaseVariableState writeOnly = null!;
+            BaseVariableState empty = null!;
+
+            using var manager = new AuthoringTestManager(builder =>
+            {
+                typed = builder.AddVariable<int>("Typed").OnRead(() => 42).Node;
+                IVariableBuilder<int> callback = builder.AddVariable<int>("Raw");
+                callback.OnRead((_, _, _) =>
+                    new ValueTask<ValueReadResult>(new ValueReadResult(Variant.From(42))));
+                raw = callback.Node;
+                IVariableBuilder<int> stored = builder.AddVariable<int>("Assigned");
+                stored.Node.Value = 42;
+                assigned = stored.Node;
+                writeOnly = builder.AddVariable<int>("WriteOnly").OnWrite((int _) => { }).Node;
+                empty = builder.AddVariable<int>("Empty").Node;
+            });
+            await manager.BuildAsync().ConfigureAwait(false);
+
+            foreach (BaseVariableState variable in new[] { typed, raw, assigned })
+            {
+                DataValue value = await ReadAsync(variable).ConfigureAwait(false);
+                Assert.That(value.StatusCode, Is.EqualTo(StatusCodes.Good), variable.BrowseName.Name);
+                Assert.That(value.WrappedValue.TryGetValue(out int read), Is.True, variable.BrowseName.Name);
+                Assert.That(read, Is.EqualTo(42), variable.BrowseName.Name);
+            }
+            foreach (BaseVariableState variable in new[] { writeOnly, empty })
+            {
+                DataValue value = await ReadAsync(variable).ConfigureAwait(false);
+                Assert.That(
+                    value.StatusCode,
+                    Is.EqualTo(StatusCodes.BadWaitingForInitialData),
+                    variable.BrowseName.Name);
+            }
+
+            async Task<DataValue> ReadAsync(BaseVariableState variable)
+            {
+                (_, DataValue value) = await variable.ReadAttributeAsync(
+                    manager.TestSystemContext,
+                    Attributes.Value,
+                    NumericRange.Null,
+                    QualifiedName.Null,
+                    new DataValue(Variant.Null),
+                    CancellationToken.None).ConfigureAwait(false);
+                return value;
+            }
+        }
+
+        [Test]
         public async Task AuthoredNodesAreVisibleToBrowsePathAndNodeIdLookupsAsync()
         {
             using var manager = new AuthoringTestManager(builder =>
