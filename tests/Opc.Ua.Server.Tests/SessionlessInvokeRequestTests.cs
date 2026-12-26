@@ -146,16 +146,29 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void IndexesAreNotMappedIfTheVersionIsGiven([Values] bool json)
         {
-            SessionlessInvokeRequest envelope = Create(new ReadRequest
+            SessionlessInvokeRequest envelope = Create(new AddReferencesRequest
             {
-                NodesToRead = [new ReadValueId { NodeId = new NodeId("a", 1) }]
+                ReferencesToAdd =
+                [
+                    new AddReferencesItem
+                    {
+                        SourceNodeId = new NodeId("a", 1),
+                        TargetNodeId = new ExpandedNodeId("b", 1, null, 1)
+                    }
+                ]
             });
             envelope.UrisVersion = 1;
-            envelope.NamespaceUris = [Second];
+            foreach (string?[] uris in new string?[][] { [Second], [] })
+            {
+                envelope.NamespaceUris = uris;
+                envelope.ServerUris = uris;
 
-            Assert.That(
-                ((ReadRequest)Decode(envelope, json).Request!).NodesToRead[0].NodeId,
-                Is.EqualTo(new NodeId("a", 1)));
+                AddReferencesItem item =
+                    ((AddReferencesRequest)Decode(envelope, json).Request!).ReferencesToAdd[0];
+                Assert.That(item.SourceNodeId, Is.EqualTo(new NodeId("a", 1)));
+                Assert.That(item.TargetNodeId.NamespaceIndex, Is.EqualTo(1));
+                Assert.That(item.TargetNodeId.ServerIndex, Is.EqualTo(1));
+            }
         }
 
         /// <summary>
