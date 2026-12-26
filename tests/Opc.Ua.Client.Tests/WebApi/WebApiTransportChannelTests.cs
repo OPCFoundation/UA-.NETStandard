@@ -17,6 +17,8 @@ using Moq;
 using NUnit.Framework;
 using Opc.Ua.Bindings;
 using Opc.Ua.Client.Historian;
+using Opc.Ua.Client.Subscriptions.Fakes;
+using Opc.Ua.Client.TestFramework;
 using Opc.Ua.Client.WebApi;
 using Opc.Ua.Tests;
 
@@ -1093,6 +1095,85 @@ namespace Opc.Ua.Client.Tests.WebApi
                 async () => await session.RepublishAsync(null, 7, 42, CancellationToken.None).ConfigureAwait(false),
                 Throws.TypeOf<ComplexTypeDeliveryException>());
             Assert.That(requests, Is.EqualTo(2));
+        }
+
+        /// <summary>
+        /// A replacement received after transfer notifies its own session exactly once, even when
+        /// the original was saved before any source session handler was attached.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [CancelAfter(10_000)]
+        public async Task ClassicRepublishNotifiesOnlyReplacementOwnerAsync(bool sourceHandler, CancellationToken ct)
+        {
+            var factory = new Mock<ISubscriptionEngineFactory>();
+            factory.Setup(f => f.Create(It.IsAny<ISubscriptionEngineContext>()))
+                .Returns(() => Mock.Of<ISubscriptionEngine>());
+            using var create = new StubHandler((_, _) =>
+                Task.FromResult(JsonResponse("""{"ResponseHeader":{},"SubscriptionId":7}""")));
+            using WebApiTransportChannel from = await OpenChannelAsync(create).ConfigureAwait(false);
+            await using Session source = CreateSession(from, null, factory.Object);
+            var response = new RepublishResponse
+            {
+                NotificationMessage = new NotificationMessage
+                {
+                    SequenceNumber = 1,
+                    NotificationData = [new ExtensionObject(new DataChangeNotification
+                    {
+                        MonitoredItems = [new MonitoredItemNotification { ClientHandle = 1 }]
+                    })]
+                }
+            };
+            byte[] payload = WebApiBodyCodec.EncodeBody(response, from.MessageContext, JsonEncoderOptions.Compact);
+            using var republish = new StubHandler((_, _) => Task.FromResult(
+                new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(payload) }));
+            using WebApiTransportChannel to = await OpenChannelAsync(republish).ConfigureAwait(false);
+            await using Session target = CreateSession(to, ComplexTypeDelivery.Materialized, factory.Object);
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var delivered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var notified = new List<NotificationMessage>();
+            int sourceNotifications = 0;
+            if (sourceHandler)
+            {
+                source.Notification += (_, _) => sourceNotifications++;
+            }
+            target.Notification += (_, args) => notified.Add(args.NotificationMessage);
+            using var subscription = new Subscription(from.MessageContext.Telemetry)
+            {
+                RepublishAfterTransfer = true,
+                NotificationMessageHandler = new NotificationMessageCallback(_ => delivered.TrySetResult(true))
+            };
+            Assert.That(source.AddSubscription(subscription), Is.True);
+            await subscription.CreateAsync(ct).ConfigureAwait(false);
+            var delivery = new FakeNotificationDelivery(async (_, token) =>
+            {
+                entered.TrySetResult(true);
+                await release.Task.WaitAsync(token).ConfigureAwait(false);
+                throw new ServiceResultException(new NotificationConversionError(
+                    new ServiceResultException(StatusCodes.BadInvalidState), [], generationRetired: true));
+            })
+            {
+                Notified = _ => sourceNotifications++,
+                Failed = _ => delivered.TrySetResult(false)
+            };
+            target.ComplexTypeDeliveryFailed += (_, _) => delivered.TrySetResult(false);
+            Assert.That(subscription.SaveMessageInCache([1], response.NotificationMessage, null, delivery), Is.False);
+            await entered.Task.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                Assert.That(await subscription.TransferAsync(target, subscription.Id, [1], ct)
+                    .ConfigureAwait(false), Is.True);
+            }
+            finally
+            {
+                release.TrySetResult(true);
+            }
+            Assert.That(await delivered.Task.WaitAsync(ct).ConfigureAwait(false), Is.True);
+            Assert.That(sourceNotifications, Is.Zero);
+            Assert.That(notified, Has.Count.EqualTo(1));
+            Assert.That(notified[0], Is.SameAs(subscription.LastNotification));
+            Assert.That(notified[0], Is.Not.SameAs(response.NotificationMessage));
         }
 
         /// <summary>

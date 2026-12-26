@@ -1273,13 +1273,11 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
             private void Notify(ServiceResult error, bool final, ExtensionObject result)
             {
                 result.TryGetValue(out MonitoringFilterResult? filterResult);
-                if (ServiceResult.IsGood(error) || !result.IsNull || Item.FilterResultError != null)
+                // Raw diagnostics belong to this response, even when the server rejected the change.
+                Item.RawFilterResult = filterResult == null ? result : default;
+                if (!result.IsNull || Item.FilterResultError != null)
                 {
-                    Item.RawFilterResult = filterResult == null ? result : default;
-                    if (!result.IsNull || Item.FilterResultError != null)
-                    {
-                        Item.FilterResult = (MonitoringFilterResult?)filterResult?.Clone();
-                    }
+                    Item.FilterResult = (MonitoringFilterResult?)filterResult?.Clone();
                 }
                 NotifyCore(error, final, filterResult);
             }

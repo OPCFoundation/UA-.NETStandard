@@ -4501,6 +4501,8 @@ namespace Opc.Ua.Client
                     throw new ServiceResultException(StatusCodes.BadMessageNotAvailable);
                 }
                 copy.StringTable = response.ResponseHeader.StringTable;
+                // The replacement is a new receipt. Capture its owner's eligibility before conversion.
+                entry.NotifySession = session is not Session { NotificationHandlerAttached: false };
                 (NotificationMessage message, ServiceResult? error) = await NotificationDelivery.PrepareAsync(
                     delivery, copy, ct).ConfigureAwait(false);
                 if (error != null)

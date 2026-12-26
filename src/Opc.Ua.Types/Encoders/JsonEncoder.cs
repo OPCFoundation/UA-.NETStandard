@@ -1507,7 +1507,7 @@ namespace Opc.Ua
             m_writer.WriteString(JsonProperties.UaTypeId, typeId.Format(Context, true));
         }
 
-        private void WriteJsonExtensionObjectBody(string rawJson, bool skipUaTypeId)
+        private void WriteJsonExtensionObjectBody(string rawJson, bool skipUaTypeId, bool retained)
         {
             // The body's root object is the ExtensionObject already opened, so its
             // nested containers must fit into the levels left below the nesting limit.
@@ -1531,7 +1531,7 @@ namespace Opc.Ua
                         continue;
                     }
 
-                    if (Context.MaxArrayLength > 0)
+                    if (retained && Context.MaxArrayLength > 0)
                     {
                         CheckRawArrayLengths(property.Value);
                     }
@@ -2728,7 +2728,7 @@ namespace Opc.Ua
                     rawJson = rawJson.Trim();
                     if (rawJson.Length > 1 && rawJson[0] == '{' && rawJson[^1] == '}')
                     {
-                        WriteJsonExtensionObjectBody(rawJson, hasTypeId);
+                        WriteJsonExtensionObjectBody(rawJson, hasTypeId, value.CapturePolicy != null);
                         break;
                     }
                     if (rawJson.Length == 0)

@@ -247,25 +247,18 @@ namespace Opc.Ua.Types.Tests.Encoders
         }
 
         /// <summary>
-        /// Array limits apply inside opaque fields, not to object member counts or base64 strings.
+        /// Caller-supplied JSON retains its original encoding behavior without a lazy capture policy.
         /// </summary>
         [TestCase(0)]
         [TestCase(1)]
         [TestCase(2)]
-        public void WriteExtensionObjectChecksNestedJsonArrays(int limit)
+        public void WriteManualJsonBodyPreservesNestedArrays(int limit)
         {
             var context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             context.MaxArrayLength = limit;
             var body = new ExtensionObject(new ExpandedNodeId(809),
                 """{"Groups":[{"Samples":[1,2],"Token":"AQIDBA==","Other":true}]}""");
             using var encoder = new JsonEncoder(context);
-            if (limit == 1)
-            {
-                Assert.That(() => encoder.WriteExtensionObject("Value", body),
-                    Throws.TypeOf<ServiceResultException>().With.Property(nameof(ServiceResultException.StatusCode))
-                        .EqualTo(StatusCodes.BadEncodingLimitsExceeded));
-                return;
-            }
             encoder.WriteExtensionObject("Value", body);
             using JsonDocument document = JsonDocument.Parse(encoder.CloseAndReturnText());
             JsonElement group = document.RootElement.GetProperty("Value").GetProperty("Groups")[0];
