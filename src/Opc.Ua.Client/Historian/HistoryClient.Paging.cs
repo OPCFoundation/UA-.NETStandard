@@ -17,6 +17,14 @@ namespace Opc.Ua.Client.Historian
     /// </summary>
     public sealed partial class HistoryClient
     {
+        /// <summary>
+        /// The local, non-serialized handle distinguishes enumerated reads from direct service calls.
+        /// </summary>
+        internal static bool OwnsContinuationPoints(HistoryReadRequest request)
+        {
+            return request.NodesToRead.Count > 0 && ReferenceEquals(request.NodesToRead[0]?.Handle, s_cursorOwner);
+        }
+
         private async IAsyncEnumerable<T> ReadDetailsAsync<T>(
             NodeId nodeId,
             ExtensionObject historyReadDetails,
@@ -31,6 +39,7 @@ namespace Opc.Ua.Client.Historian
                     : null;
             ISession session = requestContext?.Session ?? Session;
             ILogger? logger = null;
+            ComplexTypeDeliveryException? deliveryFailure = null;
             ByteString continuationPoint = ByteString.Empty;
             ByteString liveContinuationPoint = ByteString.Empty;
             uint pagesRead = 0;
@@ -60,6 +69,7 @@ namespace Opc.Ua.Client.Historian
                     {
                         new()
                         {
+                            Handle = s_cursorOwner,
                             NodeId = nodeId,
                             ContinuationPoint = continuationPoint,
                             IndexRange = indexRange,
@@ -78,11 +88,10 @@ namespace Opc.Ua.Client.Historian
                             nodesToRead,
                             cancellationToken).ConfigureAwait(false);
                     }
-                    catch (ComplexTypeDeliveryException ex) when (ex.Response is HistoryReadResponse
-                        { Results.Count: > 0 })
+                    catch (ComplexTypeDeliveryException ex) when (ex.Response is HistoryReadResponse received)
                     {
-                        // The server consumed the old point. The delivery boundary owns its replacement.
-                        liveContinuationPoint = ByteString.Empty;
+                        deliveryFailure = ex;
+                        liveContinuationPoint = GetUndeliveredPoint(ex, received, 0, liveContinuationPoint);
                         throw;
                     }
 
@@ -150,7 +159,8 @@ namespace Opc.Ua.Client.Historian
                                     DataEncoding = nodeOptions?.DataEncoding ?? QualifiedName.Null
                                 }
                             ],
-                            logger).ConfigureAwait(false);
+                            logger,
+                            deliveryFailure).ConfigureAwait(false);
                     }
                 }
                 finally
@@ -161,6 +171,18 @@ namespace Opc.Ua.Client.Historian
                     }
                 }
             }
+        }
+
+        // A missing result leaves the previous point live. An already cleaned response, even
+        // one that reused the same point bytes, must not trigger a second release.
+        private static ByteString GetUndeliveredPoint(
+            ComplexTypeDeliveryException failure, HistoryReadResponse response, int index, ByteString previous)
+        {
+            if (index >= response.Results.Count || response.Results[index] == null)
+            {
+                return previous;
+            }
+            return failure.CleanupResult == null ? response.Results[index].ContinuationPoint : ByteString.Empty;
         }
 
         /// <summary>
@@ -175,7 +197,8 @@ namespace Opc.Ua.Client.Historian
             ExtensionObject details,
             TimestampsToReturn timestamps,
             ArrayOf<HistoryReadValueId> nodesToRelease,
-            ILogger? logger)
+            ILogger? logger,
+            ComplexTypeDeliveryException? deliveryFailure)
         {
             TimeSpan timeout = Options.ContinuationPointReleaseTimeout;
             CancellationToken releaseToken = Options.ContinuationPointReleaseToken;
@@ -186,9 +209,11 @@ namespace Opc.Ua.Client.Historian
                 ? CancellationTokenSource.CreateLinkedTokenSource(timeoutSource.Token, releaseToken)
                 : null;
             CancellationToken ct = linkedSource?.Token ?? timeoutSource?.Token ?? releaseToken;
+            ServiceResult? failure = null;
             try
             {
-                HistoryReadResponse response = await session.HistoryReadAsync(
+                ISessionClient client = deliveryFailure?.CleanupClient ?? session;
+                HistoryReadResponse response = await client.HistoryReadAsync(
                     null,
                     details,
                     timestamps,
@@ -207,10 +232,12 @@ namespace Opc.Ua.Client.Historian
                 {
                     NodeId nodeId = nodesToRelease[i].NodeId;
                     StatusCode status = response.Results[i].StatusCode;
-                    if (StatusCode.IsBad(status))
+                    if (StatusCode.IsNotGood(status))
                     {
                         logger?.HistoryContinuationCleanupFailed(new ServiceResultException(status), nodeId);
-                        ReportContinuationPointReleased(nodeId, new ServiceResult(status), logger);
+                        var result = new ServiceResult(status);
+                        failure ??= result;
+                        ReportContinuationPointReleased(nodeId, result, logger);
                     }
                     else
                     {
@@ -237,12 +264,17 @@ namespace Opc.Ua.Client.Historian
                 {
                     outcome = new ServiceResult(exception);
                 }
+                failure = outcome;
                 for (int i = 0; i < nodesToRelease.Count; i++)
                 {
                     NodeId nodeId = nodesToRelease[i].NodeId;
                     logger?.HistoryContinuationCleanupFailed(exception, nodeId);
                     ReportContinuationPointReleased(nodeId, outcome, logger);
                 }
+            }
+            if (deliveryFailure != null)
+            {
+                deliveryFailure.CleanupResult ??= failure ?? ServiceResult.Good;
             }
         }
 
@@ -373,6 +405,8 @@ namespace Opc.Ua.Client.Historian
                 StatusCodes.BadDecodingError,
                 $"HistoryRead returned a payload other than {expectedType}.");
         }
+
+        private static readonly object s_cursorOwner = new();
     }
 
     /// <summary>

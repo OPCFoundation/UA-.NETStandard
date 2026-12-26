@@ -124,14 +124,22 @@ namespace Opc.Ua.WotCon.Client
         /// The server reports an error other than unavailable content state.
         /// </exception>
         /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
-        public async ValueTask<bool?> HasContentAsync(CancellationToken ct = default)
+        public ValueTask<bool?> HasContentAsync(CancellationToken ct = default)
+        {
+            return HasContentAsync(Session, ct);
+        }
+
+        /// <summary>
+        /// Checks content through the issuing session while a typed Version handle is awaiting handoff.
+        /// </summary>
+        internal async ValueTask<bool?> HasContentAsync(ISession session, CancellationToken ct)
         {
             NodeId contentDigestNodeId;
             try
             {
-                ushort ns = Session.NamespaceUris.GetIndexOrAppend(Namespaces.WotCon);
+                ushort ns = session.NamespaceUris.GetIndexOrAppend(Namespaces.WotCon);
                 contentDigestNodeId = await WotConBrowsePathResolver.ResolveChildAsync(
-                        Session,
+                        session,
                         ResourceNodeId,
                         Ua.ReferenceTypeIds.HierarchicalReferences,
                         ns,
@@ -147,7 +155,7 @@ namespace Opc.Ua.WotCon.Client
                 return null;
             }
 
-            ReadResponse response = await Session.ReadAsync(
+            ReadResponse response = await session.ReadAsync(
                     null,
                     0,
                     TimestampsToReturn.Neither,
@@ -314,7 +322,7 @@ namespace Opc.Ua.WotCon.Client
         /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="content">The byte string.</param>
         /// <param name="chunkSize">The chunk size.</param>
-        public async ValueTask<WotRegistryUploadResult> UploadNewVersionAndGetResultAsync(
+        public ValueTask<WotRegistryUploadResult> UploadNewVersionAndGetResultAsync(
             ByteString content,
             int chunkSize = FileTypeClientExtensions.DefaultChunkSize,
             CancellationToken ct = default)
@@ -325,114 +333,11 @@ namespace Opc.Ua.WotCon.Client
                     nameof(chunkSize),
                     "Chunk size must be positive.");
             }
-            if (m_pendingStructuralVersion)
+            return UploadAsync(async (resource, handle) =>
             {
-                WotRegistryUploadResult? filled = await TryFillPendingVersionAsync(
-                        content,
-                        chunkSize,
-                        ct)
-                    .ConfigureAwait(false);
-                if (filled is not null)
-                {
-                    return filled;
-                }
-            }
-
-            WotRegistryUploadResult allocated = await AllocateAndUploadAsync(
-                    content,
-                    chunkSize,
-                    ct)
-                .ConfigureAwait(false);
-            if (m_pendingStructuralVersion)
-            {
-                m_pendingStructuralVersion = false;
-                HasContent = null;
-            }
-            return allocated;
-        }
-
-        private async ValueTask<WotRegistryUploadResult?> TryFillPendingVersionAsync(
-            ByteString content,
-            int chunkSize,
-            CancellationToken ct)
-        {
-            PendingWrite? write = await TryClaimPendingVersionAsync(ct).ConfigureAwait(false);
-            if (write is null)
-            {
-                return null;
-            }
-            await CreateProxy(write.NodeId)
-                .WriteDocumentAsync(write.Handle, content, chunkSize, ct)
-                .ConfigureAwait(false);
-            if (content.Length > 0)
-            {
-                m_pendingStructuralVersion = false;
-                HasContent = true;
-            }
-            return new WotRegistryUploadResult(write.NodeId, write.VersionId);
-        }
-
-        /// <summary>
-        /// Claims the pending version before consuming a source, so non-seekable uploads need no replay buffer.
-        /// </summary>
-        private async ValueTask<PendingWrite?> TryClaimPendingVersionAsync(CancellationToken ct)
-        {
-            NodeId nodeId;
-            string assignedVersionId;
-            uint fileHandle;
-            try
-            {
-                (nodeId, assignedVersionId, fileHandle) = await m_groupProxy
-                    .CreateResourceAsync(
-                        ResourceId,
-                        VersionId,
-                        requestFileOpen: true,
-                        ct)
-                    .ConfigureAwait(false);
-            }
-            catch (ServiceResultException ex) when (ex.StatusCode == StatusCodes.BadNodeIdExists)
-            {
-                return null;
-            }
-
-            if (fileHandle == 0 ||
-                nodeId != ResourceNodeId ||
-                !string.Equals(assignedVersionId, VersionId, StringComparison.Ordinal))
-            {
-                if (fileHandle != 0)
-                {
-                    await CreateProxy(nodeId)
-                        .CloseAsync(fileHandle, CancellationToken.None)
-                        .ConfigureAwait(false);
-                }
-                return null;
-            }
-
-            return new PendingWrite(nodeId, assignedVersionId, fileHandle);
-        }
-
-        private async ValueTask<WotRegistryUploadResult> AllocateAndUploadAsync(
-            ByteString content,
-            int chunkSize,
-            CancellationToken ct)
-        {
-            (NodeId nodeId, string assignedVersionId, uint fileHandle) = await m_groupProxy
-                .CreateResourceAsync(
-                    ResourceId,
-                    versionId: string.Empty,
-                    requestFileOpen: true,
-                    ct)
-                .ConfigureAwait(false);
-            if (fileHandle == 0)
-            {
-                throw new ServiceResultException(
-                    StatusCodes.BadUnexpectedError,
-                    "CreateResource did not return the requested write handle.");
-            }
-            await CreateProxy(nodeId)
-                .WriteDocumentAsync(fileHandle, content, chunkSize, ct)
-                .ConfigureAwait(false);
-            return new WotRegistryUploadResult(nodeId, assignedVersionId);
+                await resource.WriteDocumentAsync(handle, content, chunkSize, ct).ConfigureAwait(false);
+                return content.Length;
+            }, ct);
         }
 
         /// <summary>
@@ -504,7 +409,7 @@ namespace Opc.Ua.WotCon.Client
         /// <param name="maxBytes">The maximum number of bytes to transfer.</param>
         /// <param name="chunkSize">The chunk size.</param>
         /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
-        public async ValueTask<WotRegistryUploadResult> UploadNewVersionAndGetResultAsync(
+        public ValueTask<WotRegistryUploadResult> UploadNewVersionAndGetResultAsync(
             Stream content,
             long maxBytes,
             int chunkSize = FileTypeClientExtensions.DefaultChunkSize,
@@ -532,30 +437,8 @@ namespace Opc.Ua.WotCon.Client
             {
                 throw new IOException("The source exceeds the configured transfer limit.");
             }
-            PendingWrite? write = m_pendingStructuralVersion
-                ? await TryClaimPendingVersionAsync(ct).ConfigureAwait(false)
-                : null;
-            bool fillingPending = write is not null;
-            if (write is null)
-            {
-                (NodeId nodeId, string assignedVersionId, uint fileHandle) = await m_groupProxy.CreateResourceAsync(
-                    ResourceId, versionId: string.Empty, requestFileOpen: true, ct)
-                    .ConfigureAwait(false);
-                if (fileHandle == 0)
-                {
-                    throw new ServiceResultException(StatusCodes.BadUnexpectedError,
-                        "CreateResource did not return the requested write handle.");
-                }
-                write = new PendingWrite(nodeId, assignedVersionId, fileHandle);
-            }
-            long transferred = await CreateProxy(write.NodeId)
-                .WriteDocumentAsync(write.Handle, content, maxBytes, chunkSize, ct).ConfigureAwait(false);
-            if (m_pendingStructuralVersion && (!fillingPending || transferred > 0))
-            {
-                m_pendingStructuralVersion = false;
-                HasContent = fillingPending ? true : null;
-            }
-            return new WotRegistryUploadResult(write.NodeId, write.VersionId);
+            return UploadAsync((resource, handle) =>
+                resource.WriteDocumentAsync(handle, content, maxBytes, chunkSize, ct), ct);
         }
 
         /// <summary>
@@ -588,13 +471,6 @@ namespace Opc.Ua.WotCon.Client
             return Proxy.DownloadToAsync(destination, chunkSize, ct);
         }
 
-        private WoTDocumentTypeClient CreateProxy(NodeId nodeId)
-        {
-            return Kind == WoTDocumentKindEnum.ThingModel
-                ? new ThingModelFileTypeClient(Session, nodeId, Telemetry)
-                : new ThingDescriptionFileTypeClient(Session, nodeId, Telemetry);
-        }
-
         /// <summary>
         /// Marks the client resource as awaiting structural-version content.
         /// </summary>
@@ -602,6 +478,71 @@ namespace Opc.Ua.WotCon.Client
         {
             m_pendingStructuralVersion = true;
             HasContent = false;
+        }
+
+        /// <summary>
+        /// Claims or allocates the Version before consuming a source, so a one-shot stream needs no replay buffer.
+        /// </summary>
+        private ValueTask<WotRegistryUploadResult> UploadAsync(
+            Func<ResourceTypeClient, uint, ValueTask<long>> transfer, CancellationToken ct)
+        {
+            return ResourceWriteOperation.RunAsync(m_groupProxy, async operation =>
+            {
+                PendingWrite? write = m_pendingStructuralVersion
+                    ? await TryClaimPendingVersionAsync(operation, ct).ConfigureAwait(false)
+                    : null;
+                bool fillingPending = write is not null;
+                if (write is null)
+                {
+                    (NodeId nodeId, string assignedVersionId, uint fileHandle) = await operation
+                        .CreateResourceAsync(ResourceId, string.Empty, ct).ConfigureAwait(false);
+                    if (fileHandle == 0)
+                    {
+                        throw new ServiceResultException(StatusCodes.BadUnexpectedError,
+                            "CreateResource did not return the requested write handle.");
+                    }
+                    write = new PendingWrite(nodeId, assignedVersionId, fileHandle);
+                }
+                long transferred = await transfer(operation.GetResource(write.NodeId), write.Handle)
+                    .ConfigureAwait(false);
+                if (m_pendingStructuralVersion && (!fillingPending || transferred > 0))
+                {
+                    m_pendingStructuralVersion = false;
+                    HasContent = fillingPending ? true : null;
+                }
+                return new WotRegistryUploadResult(write.NodeId, write.VersionId);
+            }, ct);
+        }
+
+        private async ValueTask<PendingWrite?> TryClaimPendingVersionAsync(
+            ResourceWriteOperation operation, CancellationToken ct)
+        {
+            NodeId nodeId;
+            string assignedVersionId;
+            uint fileHandle;
+            try
+            {
+                (nodeId, assignedVersionId, fileHandle) = await operation
+                    .CreateResourceAsync(ResourceId, VersionId, ct).ConfigureAwait(false);
+            }
+            catch (ServiceResultException ex) when (ex is not MethodOutputException &&
+                ex.StatusCode == StatusCodes.BadNodeIdExists)
+            {
+                return null;
+            }
+
+            if (fileHandle == 0 ||
+                nodeId != ResourceNodeId ||
+                !string.Equals(assignedVersionId, VersionId, StringComparison.Ordinal))
+            {
+                if (fileHandle != 0)
+                {
+                    await operation.GetResource(nodeId).CloseAsync(fileHandle, CancellationToken.None)
+                        .ConfigureAwait(false);
+                }
+                return null;
+            }
+            return new PendingWrite(nodeId, assignedVersionId, fileHandle);
         }
 
         private static bool IsUnavailableContentState(StatusCode statusCode)

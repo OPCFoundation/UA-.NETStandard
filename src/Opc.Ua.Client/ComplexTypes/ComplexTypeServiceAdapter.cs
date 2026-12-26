@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Opc.Ua.Client.Historian;
 
 namespace Opc.Ua.Client
 {
@@ -78,6 +79,11 @@ namespace Opc.Ua.Client
         private async ValueTask<ServiceResult?> ReleaseUndeliveredAsync(
             ComplexTypeCoordinator coordinator, IServiceRequest request, IServiceResponse response)
         {
+            if (request is HistoryReadRequest pending && HistoryClient.OwnsContinuationPoints(pending))
+            {
+                // The enumerator releases revised and unanswered points together under its own policy.
+                return null;
+            }
             if (!coordinator.IsCurrent)
             {
                 return new ServiceResult(StatusCodes.BadInvalidState);

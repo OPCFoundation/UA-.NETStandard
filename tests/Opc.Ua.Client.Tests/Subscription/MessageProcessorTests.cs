@@ -2122,10 +2122,12 @@ namespace Opc.Ua.Client.Subscriptions
         /// <summary>
         /// A readiness marker must preserve the unprocessed part of a transfer even on a quiet subscription.
         /// </summary>
-        [TestCase(false)]
-        [TestCase(true)]
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
         [CancelAfter(10_000)]
-        public async Task ReadinessDuringRepublishPreservesAdvertisedTailAsync(bool retireFirst, CancellationToken ct)
+        public async Task ReadinessDuringRepublishPreservesAdvertisedTailAsync(
+            bool retireFirst, bool signalBeforeReady, CancellationToken ct)
         {
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -2158,8 +2160,16 @@ namespace Opc.Ua.Client.Subscriptions
                 await WaitForKeepAliveBarrierAsync(sut, 4).ConfigureAwait(false);
                 Assert.That(sut.DataSequenceNumbers, Is.Empty);
             }
+            delivery.NotificationRecoveryInProgress = signalBeforeReady;
             sut.RecoverAfterReactivation();
             release.TrySetResult(true);
+            if (signalBeforeReady)
+            {
+                await WaitForKeepAliveBarrierAsync(sut, 4).ConfigureAwait(false);
+                Assert.That(sut.DataSequenceNumbers, Is.Empty);
+                delivery.NotificationRecoveryInProgress = false;
+                await WaitForKeepAliveBarrierAsync(sut, 4).ConfigureAwait(false);
+            }
             await m_completion.WaitForQueuedAckAsync(2).WaitAsync(ct).ConfigureAwait(false);
             Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 2, 3 }));
             Assert.That(m_completion.QueuedAcks.Select(ack => ack.SequenceNumber), Is.EqualTo(new uint[] { 2, 3 }));

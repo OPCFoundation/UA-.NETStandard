@@ -43,6 +43,7 @@ namespace Opc.Ua.Client
                 InputArguments = arguments
             };
             ArrayOf<CallMethodRequest> requests = [request];
+            new CallOwner(client.Session, client.ValidateOwner).Validate();
             CallResponse response = await client.Session.CallAsync(null, requests, ct).ConfigureAwait(false);
             if (StatusCode.IsBad(response.ResponseHeader.ServiceResult))
             {

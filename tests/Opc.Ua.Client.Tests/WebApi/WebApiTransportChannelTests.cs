@@ -15,6 +15,7 @@ using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Bindings;
+using Opc.Ua.Client.Historian;
 using Opc.Ua.Client.WebApi;
 using Opc.Ua.Tests;
 
@@ -899,6 +900,178 @@ namespace Opc.Ua.Client.Tests.WebApi
                     CancellationToken.None).ConfigureAwait(false)).ConfigureAwait(false);
             Assert.That(releases, Is.EqualTo(1));
             Assert.That(error!.CleanupResult!.StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
+        }
+
+        /// <summary>
+        /// A partial page replaces answered points and leaves the unreturned node's point live.
+        /// Even a failed delivery reports each release and retains the original conversion error.
+        /// </summary>
+        [Test]
+        public async Task FailedHistoryPageReleasesRevisedAndUnansweredPointsTogetherAsync()
+        {
+            var requests = new List<HistoryReadRequest>();
+            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            using var handler = new StubHandler(async (request, ct) =>
+            {
+                if (!request.RequestUri!.AbsolutePath.EndsWith("/historyread", StringComparison.Ordinal))
+                {
+                    return new HttpResponseMessage(HttpStatusCode.NotFound);
+                }
+                HistoryReadRequest read = await DecodeRequestAsync<HistoryReadRequest>(request, context, ct)
+                    .ConfigureAwait(false);
+                requests.Add(read);
+                if (read.ReleaseContinuationPoints)
+                {
+                    var released = new HistoryReadResponse
+                    {
+                        Results = [new(), new() { StatusCode = StatusCodes.BadContinuationPointInvalid }]
+                    };
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new ByteArrayContent(
+                            WebApiBodyCodec.EncodeBody(released, context, JsonEncoderOptions.Compact))
+                    };
+                }
+                return requests.Count == 1
+                    ? JsonResponse("""
+                        {"ResponseHeader":{},"Results":[
+                         {"ContinuationPoint":"AQ=="},{"ContinuationPoint":"Ag=="},{"ContinuationPoint":"Aw=="}]}
+                        """)
+                    : JsonResponse("""
+                        {"ResponseHeader":{"AdditionalHeader":{"UaTypeId":"i=999999","Payload":42}},
+                         "Results":[{"ContinuationPoint":"BA=="},{}]}
+                        """);
+            });
+            using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
+            await using Session session = CreateSession(channel, ComplexTypeDelivery.Materialized);
+            var outcomes = new List<(NodeId Node, StatusCode Status)>();
+            var client = new HistoryClient(session, new HistoryClientOptions
+            {
+                ContinuationPointReleased = (node, result) => outcomes.Add((node, result.StatusCode))
+            });
+            ArrayOf<NodeId> nodes = [new NodeId(41), new NodeId(42), new NodeId(43)];
+            DateTime start = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            await using IAsyncEnumerator<HistoryReadPage<DataValue>> cursor = client.ReadRawPagesAsync(
+                nodes, start, start.AddHours(1)).GetAsyncEnumerator();
+            for (int i = 0; i < nodes.Count; i++)
+            {
+                Assert.That(await cursor.MoveNextAsync().ConfigureAwait(false), Is.True);
+            }
+            ComplexTypeDeliveryException? error = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                async () => await cursor.MoveNextAsync().ConfigureAwait(false)).ConfigureAwait(false);
+
+            Assert.That(error!.Paths[0], Does.Contain("AdditionalHeader"));
+            Assert.That(requests, Has.Count.EqualTo(3));
+            HistoryReadRequest release = requests[2];
+            Assert.That(release.ReleaseContinuationPoints, Is.True);
+            Assert.That(release.NodesToRead.Count, Is.EqualTo(2));
+            Assert.That(release.NodesToRead[0].NodeId, Is.EqualTo(nodes[0]));
+            Assert.That(release.NodesToRead[0].ContinuationPoint, Is.EqualTo(ByteString.From(4)));
+            Assert.That(release.NodesToRead[1].NodeId, Is.EqualTo(nodes[2]));
+            Assert.That(release.NodesToRead[1].ContinuationPoint, Is.EqualTo(ByteString.From(3)));
+            Assert.That(outcomes, Has.Count.EqualTo(2));
+            Assert.That(outcomes[0], Is.EqualTo((nodes[0], (StatusCode)StatusCodes.Good)));
+            Assert.That(outcomes[1], Is.EqualTo((nodes[2], (StatusCode)StatusCodes.BadContinuationPointInvalid)));
+            Assert.That(error.CleanupResult!.StatusCode, Is.EqualTo(StatusCodes.BadContinuationPointInvalid));
+        }
+
+        /// <summary>
+        /// The historian's deadline or shutdown token bounds cleanup after local conversion fails.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [CancelAfter(10_000)]
+        public async Task FailedHistoryDeliveryHonorsReleaseCancellationAsync(bool shutdown, CancellationToken testCt)
+        {
+            using var stopping = new CancellationTokenSource();
+            var releases = new List<HistoryReadRequest>();
+            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            using var handler = new StubHandler(async (request, ct) =>
+            {
+                if (!request.RequestUri!.AbsolutePath.EndsWith("/historyread", StringComparison.Ordinal))
+                {
+                    return new HttpResponseMessage(HttpStatusCode.NotFound);
+                }
+                HistoryReadRequest read = await DecodeRequestAsync<HistoryReadRequest>(request, context, ct)
+                    .ConfigureAwait(false);
+                if (read.ReleaseContinuationPoints)
+                {
+                    releases.Add(read);
+                    if (shutdown)
+                    {
+                        await stopping.CancelAsync().ConfigureAwait(false);
+                    }
+                    await Task.Delay(Timeout.Infinite, ct).WaitAsync(testCt).ConfigureAwait(false);
+                }
+                return JsonResponse("""
+                    {"ResponseHeader":{"AdditionalHeader":{"UaTypeId":"i=999999","Payload":42}},
+                     "Results":[{"ContinuationPoint":"AQ=="}]}
+                    """);
+            });
+            using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
+            await using Session session = CreateSession(channel, ComplexTypeDelivery.Materialized);
+            var outcomes = new List<StatusCode>();
+            var client = new HistoryClient(session, new HistoryClientOptions
+            {
+                ContinuationPointReleaseTimeout = shutdown ? TimeSpan.Zero : TimeSpan.FromMilliseconds(100),
+                ContinuationPointReleaseToken = stopping.Token,
+                ContinuationPointReleased = (_, result) => outcomes.Add(result.StatusCode)
+            });
+            DateTime start = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            await using IAsyncEnumerator<DataValue> cursor = client.ReadRawAsync(
+                new NodeId(41), start, start.AddHours(1), cancellationToken: testCt).GetAsyncEnumerator(testCt);
+            ComplexTypeDeliveryException? error = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                async () => await cursor.MoveNextAsync().ConfigureAwait(false)).ConfigureAwait(false);
+
+            StatusCode expected = shutdown ? StatusCodes.BadRequestCancelledByClient : StatusCodes.BadTimeout;
+            Assert.That(error!.Paths[0], Does.Contain("AdditionalHeader"));
+            Assert.That(releases, Has.Count.EqualTo(1));
+            Assert.That(releases[0].NodesToRead[0].ContinuationPoint, Is.EqualTo(ByteString.From(1)));
+            Assert.That(outcomes, Is.EqualTo(new[] { expected }));
+            Assert.That(error.CleanupResult!.StatusCode, Is.EqualTo(expected));
+        }
+
+        /// <summary>
+        /// A retired generation reports failed cleanup without sending its point to the new session.
+        /// </summary>
+        [Test]
+        public async Task FailedHistoryDeliveryNeverReleasesOnReplacementSessionAsync()
+        {
+            int requests = 0;
+            using var received = new CancellationTokenSource();
+            using var handler = new StubHandler((_, _) =>
+            {
+                requests++;
+                received.Cancel();
+                return Task.FromResult(JsonResponse(
+                    """{"ResponseHeader":{},"Results":[{"ContinuationPoint":"AQ=="}]}"""));
+            });
+            using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
+            await using Session session = CreateSession(channel, ComplexTypeDelivery.Materialized);
+            session.SessionCreated(new NodeId(1), new NodeId(2));
+            using CancellationTokenRegistration registration = received.Token.Register(
+                () => session.SessionCreated(new NodeId(3), new NodeId(4)));
+            try
+            {
+                var outcomes = new List<StatusCode>();
+                var client = new HistoryClient(session, new HistoryClientOptions
+                {
+                    ContinuationPointReleased = (_, result) => outcomes.Add(result.StatusCode)
+                });
+                DateTime start = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+                await using IAsyncEnumerator<DataValue> cursor = client.ReadRawAsync(
+                    new NodeId(41), start, start.AddHours(1)).GetAsyncEnumerator();
+                ComplexTypeDeliveryException? error = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                    async () => await cursor.MoveNextAsync().ConfigureAwait(false)).ConfigureAwait(false);
+                Assert.That(requests, Is.EqualTo(1));
+                Assert.That(session.SessionId, Is.EqualTo(new NodeId(3)));
+                Assert.That(outcomes, Is.EqualTo(new StatusCode[] { StatusCodes.BadInvalidState }));
+                Assert.That(error!.CleanupResult!.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+            }
+            finally
+            {
+                session.AbandonServerSession();
+            }
         }
 
         /// <summary>

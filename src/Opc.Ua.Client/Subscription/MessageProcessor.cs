@@ -2446,6 +2446,12 @@ namespace Opc.Ua.Client.Subscriptions
                     {
                         m_retryTransfer = transfer;
                     }
+                    else if (m_retryTransfer.WaitForActivation)
+                    {
+                        // The activation arrived before recovery ownership was released. Keep
+                        // its tail and attempt count, but let the next ready Publish resume it.
+                        m_retryTransfer = m_retryTransfer with { WaitForActivation = false };
+                    }
                     return;
                 }
                 if (availableSequenceNumbers == null && m_retryTransfer is { Available: not null } deferred)

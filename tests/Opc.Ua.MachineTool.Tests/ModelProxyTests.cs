@@ -98,9 +98,10 @@ namespace Opc.Ua.MachineTool.Tests
             Mock<ISessionClient> session = CreateSession(context, []);
             var proxy = new WMTPWorkCycleDataTypeClient(
                 session.Object, new NodeId("work-cycle", 1), NUnitTelemetryContext.Create());
-            ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
+            MethodOutputException exception = (await Assert.ThrowsAsync<MethodOutputException>(
                 async () => await proxy.CombinedReportAllAsync().ConfigureAwait(false)))!;
             Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
+            Assert.That(exception.Response.Results[0].OutputArguments.Count, Is.Zero);
         }
 
         private static Mock<ISessionClient> CreateSession(
