@@ -254,15 +254,15 @@ namespace Opc.Ua.Server
                 foreach (KeyValuePair<uint, IReadOnlyList<uint>> link in triggeringLinks)
                 {
                     if (link.Value == null ||
-                        !m_items.Contains(link.Key))
+                        !Items.Contains(link.Key))
                     {
                         continue;
                     }
 
-                    TriggeringLinkTable.LinkEdit edit = m_items.Links.Edit(link.Key);
+                    TriggeringLinkTable.LinkEdit edit = Items.Links.Edit(link.Key);
                     foreach (uint linkedItemId in link.Value)
                     {
-                        if (m_items.TryGet(linkedItemId, out IMonitoredItem? linkedItem) &&
+                        if (Items.TryGet(linkedItemId, out IMonitoredItem? linkedItem) &&
                             !edit.TryAdd(linkedItem))
                         {
                             break;
@@ -391,11 +391,11 @@ namespace Opc.Ua.Server
                 lock (m_lock)
                 {
                     m_valuePublications.End();
-                    foreach (IMonitoredItem monitoredItem in m_items.RemoveAll())
+                    foreach (IMonitoredItem monitoredItem in Items.RemoveAll())
                     {
                         monitoredItem.Dispose();
                     }
-                    m_messageQueue.Clear();
+                    MessageQueue.Clear();
                 }
                 EventQueueBudget.Close();
             }
@@ -462,8 +462,8 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <remarks>
         /// Replaces the former <c>DiagnosticsLock</c> and <c>DiagnosticsWriteLock</c>
-        /// properties. The subscription owns its lock and never hands it out, so callers
-        /// cannot participate in - or deadlock against - the server's locking order. The
+        /// properties. The callback runs under the diagnostics lock, so it must only use the
+        /// diagnostics and must not take another lock or call back into the subscription. The
         /// diagnostic nodes are marked dirty inside the critical section; the old
         /// <c>DiagnosticsWriteLock</c> getter did that outside the lock it then returned.
         /// </remarks>
@@ -479,8 +479,10 @@ namespace Opc.Ua.Server
         /// subscription's diagnostics lock.
         /// </summary>
         /// <remarks>
-        /// Do not let the diagnostics object itself escape the callback: once the lock is
-        /// released, any field read from it is unsynchronized.
+        /// The callback runs under the diagnostics lock: it must only read the diagnostics and
+        /// must not take another lock or use other members of the subscription, whose lock
+        /// comes before this one. Do not let the diagnostics object itself escape the callback:
+        /// once the lock is released, any field read from it is unsynchronized.
         /// </remarks>
         /// <typeparam name="TResult">The type of the value produced.</typeparam>
         /// <param name="read">The projection applied to the diagnostics.</param>
@@ -505,7 +507,7 @@ namespace Opc.Ua.Server
             {
                 lock (m_lock)
                 {
-                    return m_cycle.PublishingInterval;
+                    return Cycle.PublishingInterval;
                 }
             }
         }
@@ -519,7 +521,7 @@ namespace Opc.Ua.Server
             {
                 lock (m_lock)
                 {
-                    return m_items.Count;
+                    return Items.Count;
                 }
             }
         }
@@ -533,7 +535,7 @@ namespace Opc.Ua.Server
             {
                 lock (m_lock)
                 {
-                    return m_items.Links.Count;
+                    return Items.Links.Count;
                 }
             }
         }
@@ -553,7 +555,7 @@ namespace Opc.Ua.Server
 
             lock (m_lock)
             {
-                return m_items.Items.Any(monitoredItem =>
+                return Items.Items.Any(monitoredItem =>
                     !MonitoredItemBinding.IsDetached(monitoredItem) &&
                     IsOwnedBy(monitoredItem, nodeManager));
             }
@@ -565,7 +567,7 @@ namespace Opc.Ua.Server
         {
             lock (m_lock)
             {
-                return m_items.TryGet(monitoredItem.Id, out IMonitoredItem? current) &&
+                return Items.TryGet(monitoredItem.Id, out IMonitoredItem? current) &&
                     ReferenceEquals(current, monitoredItem);
             }
         }
@@ -585,7 +587,7 @@ namespace Opc.Ua.Server
             var membership = new ExternalItemMembership(this, monitoredItem);
             lock (m_lock)
             {
-                m_items.AddExternal(monitoredItem);
+                Items.AddExternal(monitoredItem);
             }
             return membership;
         }
@@ -614,7 +616,7 @@ namespace Opc.Ua.Server
                 }
                 lock (subscription.m_lock)
                 {
-                    subscription.m_items.RemoveExternal(m_item);
+                    subscription.Items.RemoveExternal(m_item);
                 }
             }
 
@@ -863,7 +865,7 @@ namespace Opc.Ua.Server
             List<IMonitoredItem> monitoredItems;
             lock (m_lock)
             {
-                monitoredItems = m_items.ToList();
+                monitoredItems = Items.ToList();
             }
 
             foreach (IMonitoredItem monitoredItem in monitoredItems)
@@ -888,7 +890,7 @@ namespace Opc.Ua.Server
                 List<IMonitoredItem> monitoredItems;
                 lock (m_lock)
                 {
-                    monitoredItems = m_items.RemoveAll();
+                    monitoredItems = Items.RemoveAll();
                 }
 
                 if (keepStoredQueues)
@@ -969,7 +971,7 @@ namespace Opc.Ua.Server
                     return PublishingState.Idle;
                 }
 
-                if (!m_cycle.TryEndCycle(publishRequestQueued, out PublishingState state))
+                if (!Cycle.TryEndCycle(publishRequestQueued, out PublishingState state))
                 {
                     if (state == PublishingState.Expired)
                     {
@@ -979,22 +981,22 @@ namespace Opc.Ua.Server
                 }
 
                 // check for monitored items.
-                if (m_cycle.PublishingEnabled && Session != null)
+                if (Cycle.PublishingEnabled && Session != null)
                 {
-                    m_items.PromoteReady();
+                    Items.PromoteReady();
 
-                    if (m_items.ToPublishCount > 0 ||
-                        m_messageQueue.LastSentMessage < m_messageQueue.SentCount)
+                    if (Items.ToPublishCount > 0 ||
+                        MessageQueue.LastSentMessage < MessageQueue.SentCount)
                     {
-                        m_cycle.WaitingForPublish = true;
+                        Cycle.WaitingForPublish = true;
                         return PublishingState.NotificationsAvailable;
                     }
                 }
 
                 // check if keep alive expired.
-                if (m_cycle.IsKeepAliveDue)
+                if (Cycle.IsKeepAliveDue)
                 {
-                    m_cycle.WaitingForPublish = true;
+                    Cycle.WaitingForPublish = true;
                     return PublishingState.NotificationsAvailable;
                 }
 
@@ -1127,7 +1129,7 @@ namespace Opc.Ua.Server
                         StatusCodes.BadSubscriptionIdInvalid,
                         "Subscription source changed during transfer.");
                 }
-                monitoredItems = m_items.ToList();
+                monitoredItems = Items.ToList();
             }
 
             foreach (IMonitoredItem item in monitoredItems)
@@ -1459,7 +1461,7 @@ namespace Opc.Ua.Server
                 // cannot leave the destination's identity attached to the source session.
                 if (sourceSession != null)
                 {
-                    m_owner.Update(sourceSession);
+                    Owner.Update(sourceSession);
                 }
             }
 
@@ -1478,7 +1480,7 @@ namespace Opc.Ua.Server
             VerifySession(context);
             lock (m_lock)
             {
-                foreach (IMonitoredItem monitoredItem in m_items.ToList())
+                foreach (IMonitoredItem monitoredItem in Items.ToList())
                 {
                     monitoredItem.SetupResendDataTrigger();
                 }
@@ -1497,7 +1499,7 @@ namespace Opc.Ua.Server
 
                 ExecuteNotificationOperation(() =>
                 {
-                    m_owner.Save(closingSession);
+                    Owner.Save(closingSession);
                     if (!m_diagnostics.NodeId.IsNull)
                     {
                         m_diagnostics.RelinkNode(closingSession.Id, default);
@@ -1526,8 +1528,8 @@ namespace Opc.Ua.Server
             var epoch = NotificationEpoch.Capture(session);
             if (m_notificationEpoch.IsReplacedBy(epoch))
             {
-                m_messageQueue.InvalidateAuthorization();
-                foreach (IMonitoredItem item in m_items.Items)
+                MessageQueue.InvalidateAuthorization();
+                foreach (IMonitoredItem item in Items.Items)
                 {
                     MonitoredItemBinding.Find(item)?.EnsureNotificationAuthorization();
                 }
@@ -1621,9 +1623,9 @@ namespace Opc.Ua.Server
         private ServiceResult? AcknowledgeCore(OperationContext context, uint sequenceNumber)
         {
             VerifySession(context);
-            m_cycle.ResetLifetime();
+            Cycle.ResetLifetime();
 
-            if (m_messageQueue.TryAcknowledge(sequenceNumber))
+            if (MessageQueue.TryAcknowledge(sequenceNumber))
             {
                 return null;
             }
@@ -1706,7 +1708,7 @@ namespace Opc.Ua.Server
                     if (message != null)
                     {
                         // TraceState(LogLevel.Trace, TraceStateId.Items, Utils.Format("PUBLISH #{0}", message.SequenceNumber));
-                        m_cycle.OnMessagePublished(moreNotifications);
+                        Cycle.OnMessagePublished(moreNotifications);
                     }
                 }
             }
@@ -1726,10 +1728,10 @@ namespace Opc.Ua.Server
                 m_valuePublications.End();
 
                 message = (NotificationMessage)NotificationMessageActivator.Instance.CreateInstance();
-                message.SequenceNumber = m_messageQueue.AssignSequenceNumber();
+                message.SequenceNumber = MessageQueue.AssignSequenceNumber();
                 message.PublishTime = DateTimeUtc.Now;
 
-                m_diagnostics.SetNextSequenceNumber(m_messageQueue.NextSequenceNumber);
+                m_diagnostics.SetNextSequenceNumber(MessageQueue.NextSequenceNumber);
 
                 var notification = (StatusChangeNotification)StatusChangeNotificationActivator.Instance.CreateInstance();
                 notification.Status = StatusCodes.BadTimeout;
@@ -1749,10 +1751,10 @@ namespace Opc.Ua.Server
             lock (m_lock)
             {
                 message = (NotificationMessage)NotificationMessageActivator.Instance.CreateInstance();
-                message.SequenceNumber = m_messageQueue.AssignSequenceNumber();
+                message.SequenceNumber = MessageQueue.AssignSequenceNumber();
                 message.PublishTime = DateTimeUtc.Now;
 
-                m_diagnostics.SetNextSequenceNumber(m_messageQueue.NextSequenceNumber);
+                m_diagnostics.SetNextSequenceNumber(MessageQueue.NextSequenceNumber);
 
                 var notification = (StatusChangeNotification)StatusChangeNotificationActivator.Instance.CreateInstance();
                 notification.Status = StatusCodes.GoodSubscriptionTransferred;
@@ -1781,16 +1783,16 @@ namespace Opc.Ua.Server
             // TraceState(LogLevel.Trace, TraceStateId.Items, "PUBLISH");
 
             // check if a keep alive should be sent if there is no data.
-            bool keepAliveIfNoData = m_cycle.IsKeepAliveDue;
+            bool keepAliveIfNoData = Cycle.IsKeepAliveDue;
 
             // The publish timer only moves ready monitored items to the publish list while a
             // Session owns the subscription. Values queued while it was abandoned (durable
             // subscriptions, TransferSubscriptions) are still in the check list when the first
             // Publish after the transfer arrives with the keep-alive already due. A keep-alive
             // is only sent when no notifications are available (OPC 10000-4 §5.14.1.1).
-            if (keepAliveIfNoData && m_cycle.PublishingEnabled && m_items.ToPublishCount == 0)
+            if (keepAliveIfNoData && Cycle.PublishingEnabled && Items.ToPublishCount == 0)
             {
-                m_items.PromoteReady();
+                Items.PromoteReady();
             }
 
             List<uint> availableSequenceNumberList = [];
@@ -1800,37 +1802,37 @@ namespace Opc.Ua.Server
             // OPC 10000-4 §5.14.1.2: while PublishingEnabled is FALSE a Publish request only
             // yields a keep-alive. Messages already built for a previous Publish stay queued
             // until publishing is enabled again.
-            NotificationMessage? queuedMessage = m_cycle.PublishingEnabled
-                ? m_messageQueue.TryDequeueQueued(
+            NotificationMessage? queuedMessage = Cycle.PublishingEnabled
+                ? MessageQueue.TryDequeueQueued(
                     availableSequenceNumberList,
-                    m_items.ToPublishCount > 0,
+                    Items.ToPublishCount > 0,
                     out moreNotifications,
                     out lease)
                 : null;
             if (queuedMessage != null)
             {
-                m_cycle.WaitingForPublish = moreNotifications;
+                Cycle.WaitingForPublish = moreNotifications;
 
                 // TraceState(LogLevel.Trace, TraceStateId.Items, "PUBLISH QUEUED MESSAGE");
                 availableSequenceNumbers = availableSequenceNumberList;
                 return queuedMessage;
             }
 
-            List<NotificationMessage> messages = m_batch.Messages;
-            m_batch.ClearMessages();
+            List<NotificationMessage> messages = Batch.Messages;
+            Batch.ClearMessages();
 
-            if (m_cycle.PublishingEnabled)
+            if (Cycle.PublishingEnabled)
             {
                 DateTime start1 = DateTime.UtcNow;
 
-                m_batch.Collect(context, m_items, m_maxNotificationsPerPublish);
+                Batch.Collect(context, Items, m_maxNotificationsPerPublish);
 
                 // check for missing notifications.
                 if (!keepAliveIfNoData && messages.Count == 0)
                 {
                     m_logger.OopsMonitoredItemsQueuedButNoNotificationsAvailable(SessionId, Id);
 
-                    m_cycle.WaitingForPublish = false;
+                    Cycle.WaitingForPublish = false;
 
                     availableSequenceNumbers = availableSequenceNumberList;
                     return null;
@@ -1859,8 +1861,8 @@ namespace Opc.Ua.Server
                 // Messages held back while publishing is disabled are sent next, so the
                 // keep-alive carries the first of them as the next sequence number and
                 // only advertises the messages already sent for republish.
-                message.SequenceNumber = m_messageQueue.KeepAliveSequenceNumber;
-                m_messageQueue.FillAvailableSequenceNumbers(availableSequenceNumberList);
+                message.SequenceNumber = MessageQueue.KeepAliveSequenceNumber;
+                MessageQueue.FillAvailableSequenceNumbers(availableSequenceNumberList);
 
                 // the keep-alive is not retained: the response is its only owner.
                 lease = new NotificationMessageLease(message);
@@ -1870,16 +1872,16 @@ namespace Opc.Ua.Server
                 return message;
             }
 
-            NotificationMessage newMessage = m_messageQueue.Enqueue(
+            NotificationMessage newMessage = MessageQueue.Enqueue(
                 messages,
                 availableSequenceNumberList,
                 out moreNotifications,
                 out uint discardedMessageCount,
                 out NotificationMessageLease newLease,
-                m_batch.RentedArrays);
+                Batch.RentedArrays);
             lease = newLease;
-            m_batch.ClearMessages();
-            moreNotifications |= m_items.ToPublishCount > 0;
+            Batch.ClearMessages();
+            moreNotifications |= Items.ToPublishCount > 0;
 
             if (discardedMessageCount > 0)
             {
@@ -1890,7 +1892,7 @@ namespace Opc.Ua.Server
                 m_diagnostics.RecordDiscardedMessages(discardedMessageCount);
             }
 
-            m_cycle.WaitingForPublish = moreNotifications;
+            Cycle.WaitingForPublish = moreNotifications;
 
             // TraceState(LogLevel.Trace, TraceStateId.Items, "PUBLISH NEW MESSAGE");
             availableSequenceNumbers = availableSequenceNumberList;
@@ -1910,7 +1912,7 @@ namespace Opc.Ua.Server
         {
             lock (m_lock)
             {
-                return ExecuteNotificationOperation(m_messageQueue.AvailableSequenceNumbersForRetransmission);
+                return ExecuteNotificationOperation(MessageQueue.AvailableSequenceNumbersForRetransmission);
             }
         }
 
@@ -1941,7 +1943,7 @@ namespace Opc.Ua.Server
         private NotificationMessage RepublishCore(OperationContext context, uint retransmitSequenceNumber)
         {
             VerifySession(context);
-            m_cycle.ResetLifetime();
+            Cycle.ResetLifetime();
 
             m_diagnostics.RecordRepublishRequest();
 
@@ -1950,7 +1952,7 @@ namespace Opc.Ua.Server
                 throw new ServiceResultException(StatusCodes.BadMessageNotAvailable);
             }
 
-            NotificationMessage? sentMessage = m_messageQueue.FindForRepublish(retransmitSequenceNumber);
+            NotificationMessage? sentMessage = MessageQueue.FindForRepublish(retransmitSequenceNumber);
             if (sentMessage != null)
             {
                 if (!NotificationAuthorization.IsCurrent(Session, context.NotificationAuthorization))
@@ -1985,9 +1987,9 @@ namespace Opc.Ua.Server
                 VerifySession(context);
 
                 // clear lifetime counter.
-                m_cycle.ResetLifetime();
+                Cycle.ResetLifetime();
 
-                m_cycle.Modify(publishingInterval, maxLifetimeCount, maxKeepAliveCount);
+                Cycle.Modify(publishingInterval, maxLifetimeCount, maxKeepAliveCount);
                 m_maxNotificationsPerPublish = maxNotificationsPerPublish;
 
                 // update priority.
@@ -2017,9 +2019,9 @@ namespace Opc.Ua.Server
                 VerifySession(context);
 
                 // clear lifetime counter.
-                m_cycle.ResetLifetime();
+                Cycle.ResetLifetime();
 
-                m_cycle.SetPublishingEnabled(publishingEnabled);
+                Cycle.SetPublishingEnabled(publishingEnabled);
 
                 TraceState(
                     LogLevel.Information,
@@ -2069,17 +2071,17 @@ namespace Opc.Ua.Server
                 VerifySession(context);
 
                 // clear lifetime counter.
-                m_cycle.ResetLifetime();
+                Cycle.ResetLifetime();
 
                 // look up triggering item.
 
-                if (!m_items.TryGet(triggeringItemId, out IMonitoredItem? triggeringItem))
+                if (!Items.TryGet(triggeringItemId, out IMonitoredItem? triggeringItem))
                 {
                     throw new ServiceResultException(StatusCodes.BadMonitoredItemIdInvalid);
                 }
 
                 // remove old links.
-                TriggeringLinkTable.LinkEdit links = m_items.Links.Edit(triggeringItemId);
+                TriggeringLinkTable.LinkEdit links = Items.Links.Edit(triggeringItemId);
                 for (int ii = 0; ii < linksToRemove.Count; ii++)
                 {
                     removeResultList.Add(StatusCodes.Good);
@@ -2115,7 +2117,7 @@ namespace Opc.Ua.Server
                 {
                     addResultList.Add(StatusCodes.Good);
 
-                    if (!m_items.TryGet(linksToAdd[ii], out IMonitoredItem? triggeredItem))
+                    if (!Items.TryGet(linksToAdd[ii], out IMonitoredItem? triggeredItem))
                     {
                         addResultList[ii] = StatusCodes.BadMonitoredItemIdInvalid;
 
@@ -2171,7 +2173,7 @@ namespace Opc.Ua.Server
                 }
 
                 // the links changed: look at the triggering item at the next publish timer.
-                m_items.MarkReadyCandidate(triggeringItem);
+                Items.MarkReadyCandidate(triggeringItem);
 
                 // clear diagnostics if not required.
                 if (!diagnosticsExist)
@@ -2234,6 +2236,7 @@ namespace Opc.Ua.Server
             ThrowIfDeleted();
 
             int count = itemsToCreate.Count;
+            double publishingInterval;
 
             lock (m_lock)
             {
@@ -2241,7 +2244,8 @@ namespace Opc.Ua.Server
                 VerifySession(context);
 
                 // clear lifetime counter.
-                m_cycle.ResetLifetime();
+                Cycle.ResetLifetime();
+                publishingInterval = Cycle.PublishingInterval;
             }
 
             // create the monitored items.
@@ -2262,7 +2266,7 @@ namespace Opc.Ua.Server
                 await m_server.NodeManager.CreateMonitoredItemsAsync(
                     context,
                     Id,
-                    m_cycle.PublishingInterval,
+                    publishingInterval,
                     timestampsToReturn,
                     itemsToCreate,
                     errors,
@@ -2305,7 +2309,7 @@ namespace Opc.Ua.Server
                             {
                                 monitoredItem.SubscriptionCallback = this;
 
-                                m_items.Add(monitoredItem);
+                                Items.Add(monitoredItem);
                                 countChange?.Increment();
 
                                 errors[ii] = monitoredItem.GetCreateResult(out result);
@@ -2442,13 +2446,13 @@ namespace Opc.Ua.Server
                 VerifySession(context);
 
                 // clear lifetime counter.
-                m_cycle.ResetLifetime();
+                Cycle.ResetLifetime();
 
                 for (int ii = 0; ii < count; ii++)
                 {
                     filterResults.Add(null!);
 
-                    if (!m_items.TryGet(itemsToModify[ii].MonitoredItemId, out IMonitoredItem? monitoredItem))
+                    if (!Items.TryGet(itemsToModify[ii].MonitoredItemId, out IMonitoredItem? monitoredItem))
                     {
                         monitoredItems.Add(null!);
                         errors.Add(StatusCodes.BadMonitoredItemIdInvalid);
@@ -2523,7 +2527,7 @@ namespace Opc.Ua.Server
                     if (ServiceResult.IsGood(error))
                     {
                         // a new filter or sampling interval can change when the item is ready.
-                        m_items.MarkReadyCandidate(monitoredItems[ii]);
+                        Items.MarkReadyCandidate(monitoredItems[ii]);
                     }
 
                     if (filterResults[ii] != null)
@@ -2620,11 +2624,11 @@ namespace Opc.Ua.Server
                 VerifySession(context);
 
                 // clear lifetime counter.
-                m_cycle.ResetLifetime();
+                Cycle.ResetLifetime();
 
                 for (int ii = 0; ii < count; ii++)
                 {
-                    if (!m_items.Remove(
+                    if (!Items.Remove(
                         monitoredItemIds[ii],
                         ref deletedTriggeredTargets,
                         out IMonitoredItem? monitoredItem))
@@ -2665,7 +2669,7 @@ namespace Opc.Ua.Server
 
                 if (validItems)
                 {
-                    m_items.CompleteRemoval(deletedTriggeredTargets);
+                    Items.CompleteRemoval(deletedTriggeredTargets);
                 }
             }
 
@@ -2785,11 +2789,11 @@ namespace Opc.Ua.Server
                 }
 
                 // clear lifetime counter.
-                m_cycle.ResetLifetime();
+                Cycle.ResetLifetime();
 
                 for (int ii = 0; ii < count; ii++)
                 {
-                    if (!m_items.TryGet(monitoredItemIds[ii], out IMonitoredItem? monitoredItem))
+                    if (!Items.TryGet(monitoredItemIds[ii], out IMonitoredItem? monitoredItem))
                     {
                         monitoredItems.Add(null!);
                         errors.Add(StatusCodes.BadMonitoredItemIdInvalid);
@@ -2855,7 +2859,7 @@ namespace Opc.Ua.Server
                             monitoringMode);
 
                         // values a SAMPLING item kept are reported once it is REPORTING.
-                        m_items.MarkReadyCandidate(monitoredItems[ii]);
+                        Items.MarkReadyCandidate(monitoredItems[ii]);
                     }
 
                     if ((context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0 &&
@@ -2923,7 +2927,7 @@ namespace Opc.Ua.Server
 
             lock (m_lock)
             {
-                if (!m_items.Contains(monitoredItemId))
+                if (!Items.Contains(monitoredItemId))
                 {
                     throw new ServiceResultException(
                         StatusCodes.BadMonitoredItemIdInvalid,
@@ -2944,7 +2948,7 @@ namespace Opc.Ua.Server
             lock (m_lock)
             {
                 // build list of items to refresh.
-                foreach (IMonitoredItem monitoredItem in m_items.Items)
+                foreach (IMonitoredItem monitoredItem in Items.Items)
                 {
                     if (monitoredItem.EventItem is { } eventMonitoredItem &&
                         eventMonitoredItem.EventFilter != null)
@@ -2978,7 +2982,7 @@ namespace Opc.Ua.Server
             lock (m_lock)
             {
                 // build list of items to refresh.
-                if (m_items.TryGet(monitoredItemId, out IMonitoredItem? monitoredItem))
+                if (Items.TryGet(monitoredItemId, out IMonitoredItem? monitoredItem))
                 {
                     if (monitoredItem.EventItem is { } eventMonitoredItem &&
                         eventMonitoredItem.EventFilter != null)
@@ -3194,9 +3198,9 @@ namespace Opc.Ua.Server
                 IsDurable = true;
 
                 // clear lifetime counter.
-                m_cycle.ResetLifetime();
+                Cycle.ResetLifetime();
 
-                m_cycle.SetDurableLifetime(maxLifetimeCount);
+                Cycle.SetDurableLifetime(maxLifetimeCount);
 
                 TraceState(LogLevel.Information, TraceStateId.Config, "SET DURABLE");
 
@@ -3213,12 +3217,12 @@ namespace Opc.Ua.Server
 
             lock (m_lock)
             {
-                uint[] serverHandleList = new uint[m_items.Count];
-                uint[] clientHandleList = new uint[m_items.Count];
+                uint[] serverHandleList = new uint[Items.Count];
+                uint[] clientHandleList = new uint[Items.Count];
 
                 int ii = 0;
 
-                foreach (IMonitoredItem monitoredItem in m_items.Items)
+                foreach (IMonitoredItem monitoredItem in Items.Items)
                 {
                     serverHandleList[ii] = monitoredItem.Id;
                     clientHandleList[ii] = monitoredItem.ClientHandle;
@@ -3248,29 +3252,29 @@ namespace Opc.Ua.Server
         {
             var monitoredItemsToStore = new List<IStoredMonitoredItem>();
 
-            foreach (IMonitoredItem monitoredItem in m_items.Items)
+            foreach (IMonitoredItem monitoredItem in Items.Items)
             {
                 monitoredItemsToStore.Add(monitoredItem.ToStorableMonitoredItem());
             }
 
             return new StoredSubscription
             {
-                SentMessages = m_messageQueue.CreateSnapshot(),
+                SentMessages = MessageQueue.CreateSnapshot(),
                 Id = Id,
-                SequenceNumber = m_messageQueue.NextSequenceNumber,
-                LastSentMessage = m_messageQueue.LastSentMessage,
-                LifetimeCounter = m_cycle.LifetimeCount,
-                MaxKeepaliveCount = m_cycle.MaxKeepAliveCount,
-                MaxLifetimeCount = m_cycle.MaxLifetimeCount,
-                MaxMessageCount = m_messageQueue.MaxMessageCount,
+                SequenceNumber = MessageQueue.NextSequenceNumber,
+                LastSentMessage = MessageQueue.LastSentMessage,
+                LifetimeCounter = Cycle.LifetimeCount,
+                MaxKeepaliveCount = Cycle.MaxKeepAliveCount,
+                MaxLifetimeCount = Cycle.MaxLifetimeCount,
+                MaxMessageCount = MessageQueue.MaxMessageCount,
                 MaxNotificationsPerPublish = m_maxNotificationsPerPublish,
                 Priority = Priority,
                 PublishingInterval = PublishingInterval,
                 UserIdentityToken = EffectiveIdentity?.TokenHandler.Token!,
-                PublishingEnabled = m_cycle.PublishingEnabled,
-                OwnerClientApplicationUri = m_owner.ClientApplicationUri,
+                PublishingEnabled = Cycle.PublishingEnabled,
+                OwnerClientApplicationUri = Owner.ClientApplicationUri,
                 MonitoredItems = monitoredItemsToStore,
-                TriggeringLinks = m_items.Links.ToStorable(),
+                TriggeringLinks = Items.Links.ToStorable(),
                 IsDurable = IsDurable
             };
         }
@@ -3315,7 +3319,7 @@ namespace Opc.Ua.Server
                         }
                         monitoredItem.SubscriptionCallback = this;
 
-                        m_items.Add(monitoredItem);
+                        Items.Add(monitoredItem);
 
                         m_diagnostics.RecordItemAdded(monitoredItem.MonitoringMode);
                     }
@@ -3389,15 +3393,25 @@ namespace Opc.Ua.Server
             int sentMessages;
             bool publishingEnabled;
             bool waitingForPublish;
+            double publishingInterval;
+            uint maxKeepAliveCount;
+            uint maxLifetimeCount;
+            uint keepAliveCount;
+            uint lifetimeCount;
             lock (m_lock)
             {
-                sequenceNumber = m_messageQueue.NextSequenceNumber;
-                itemsToCheck = m_items.ToCheckCount;
-                monitoredItems = m_items.Count;
-                itemsToPublish = m_items.ToPublishCount;
-                sentMessages = m_messageQueue.SentCount;
-                publishingEnabled = m_cycle.PublishingEnabled;
-                waitingForPublish = m_cycle.WaitingForPublish;
+                sequenceNumber = MessageQueue.NextSequenceNumber;
+                itemsToCheck = Items.ToCheckCount;
+                monitoredItems = Items.Count;
+                itemsToPublish = Items.ToPublishCount;
+                sentMessages = MessageQueue.SentCount;
+                publishingEnabled = Cycle.PublishingEnabled;
+                waitingForPublish = Cycle.WaitingForPublish;
+                publishingInterval = Cycle.PublishingInterval;
+                maxKeepAliveCount = Cycle.MaxKeepAliveCount;
+                maxLifetimeCount = Cycle.MaxLifetimeCount;
+                keepAliveCount = Cycle.KeepAliveCount;
+                lifetimeCount = Cycle.LifetimeCount;
             }
 
             switch (id)
@@ -3420,9 +3434,9 @@ namespace Opc.Ua.Server
                         Session?.Id,
                         Id,
                         Priority,
-                        m_cycle.PublishingInterval,
-                        m_cycle.MaxKeepAliveCount,
-                        m_cycle.MaxLifetimeCount,
+                        publishingInterval,
+                        maxKeepAliveCount,
+                        maxLifetimeCount,
                         m_maxNotificationsPerPublish,
                         publishingEnabled);
                     break;
@@ -3445,8 +3459,8 @@ namespace Opc.Ua.Server
                         context,
                         Session?.Id,
                         Id,
-                        m_cycle.KeepAliveCount,
-                        m_cycle.LifetimeCount,
+                        keepAliveCount,
+                        lifetimeCount,
                         waitingForPublish,
                         sequenceNumber,
                         monitoredItems,
@@ -3457,6 +3471,73 @@ namespace Opc.Ua.Server
                 default:
                     Debug.Fail($"Unexpected TraceStateId: {id}");
                     break;
+            }
+        }
+
+        /// <summary>
+        /// The monitored items; only used while <see cref="m_lock"/> is held.
+        /// </summary>
+        /// <remarks>
+        /// This property and the ones below assert the lock in debug builds. The fields behind them
+        /// are used directly only where the lock is not needed or must not be taken: in the
+        /// constructors, while stored state is loaded before the subscription is in use, for the
+        /// ready signals that a monitored item sends under its own lock, and to read the identity
+        /// of the owner for callers that do not hold the lock.
+        /// </remarks>
+        private SubscriptionItemTable Items
+        {
+            get
+            {
+                Debug.Assert(m_lock.IsHeldByCurrentThread);
+                return m_items;
+            }
+        }
+
+        /// <summary>
+        /// The publishing timer and its counters; only used while <see cref="m_lock"/> is held.
+        /// </summary>
+        private PublishingCycle Cycle
+        {
+            get
+            {
+                Debug.Assert(m_lock.IsHeldByCurrentThread);
+                return m_cycle;
+            }
+        }
+
+        /// <summary>
+        /// The identity of the owner; only used while <see cref="m_lock"/> is held.
+        /// </summary>
+        private SubscriptionOwnerIdentity Owner
+        {
+            get
+            {
+                Debug.Assert(m_lock.IsHeldByCurrentThread);
+                return m_owner;
+            }
+        }
+
+        /// <summary>
+        /// The notifications of the current publish pass; only used while <see cref="m_lock"/> is held.
+        /// </summary>
+        private NotificationBatch Batch
+        {
+            get
+            {
+                Debug.Assert(m_lock.IsHeldByCurrentThread);
+                return m_batch;
+            }
+        }
+
+        /// <summary>
+        /// The messages retained for retransmission; only used while <see cref="m_lock"/> is held.
+        /// </summary>
+        private SentMessageQueue MessageQueue
+        {
+            get
+            {
+                Debug.Assert(m_lock.IsHeldByCurrentThread);
+                return m_messageQueue;
             }
         }
 
