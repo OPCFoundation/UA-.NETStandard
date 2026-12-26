@@ -57,18 +57,18 @@ per item) and `RestoreMonitoredItemsAsync` (index-aligned parallel lists).
                                     |
                      INodeProviderContext (per provider generation)
                                     |
-        +---------------------------+-----------------------------+
-        |                           |                             |
-  Simple tier                 InMemory tier                   Raw tier
-  SimpleNodeProvider          AsyncCustomNodeManager           INodeProvider
-  (sealed; variables,         (NodeState address space,        (routed operation slices,
-  methods, folders via        definition + editor; virtuals    no NodeState; the host
-  the builder; no subclass)   replaced by observer/policy      adapter supplies the
-                              interfaces; InMemoryNodeManager  IAsyncNodeManager shape)
-                              is the sealed composable form)
+              +---------------------+---------------------+
+              |                                           |
+        InMemory tier                                Raw tier
+        fluent node managers on                      INodeProvider
+        AsyncCustomNodeManager                       (routed operation slices,
+        (NodeState address space,                    no NodeState; the host
+        definition + fluent builder;                 adapter supplies the
+        from a delegate, a generated                 IAsyncNodeManager shape)
+        class or a subclass)
 ```
 
-All three tiers end up as an `IAsyncNodeManager` in the routing table, so the
+Both tiers end up as an `IAsyncNodeManager` in the routing table, so the
 dispatcher, lifecycle (reload, shadow generations) and permission stage do not
 care which tier a namespace is served by.
 
@@ -154,7 +154,7 @@ with `server.AddNodeProvider(factory)` / `NodeProviderFactory.Create(...)`,
 which produces an `IAsyncNodeManagerFactory` so lifecycle, reload and
 namespace ownership work unchanged.
 
-**InMemory tier: `AsyncCustomNodeManager` / `InMemoryNodeManager`.** The
+**InMemory tier: fluent node managers on `AsyncCustomNodeManager`.** The
 `NodeState` address space. Configured by the Option 6 definition; the
 extension points are explicit:
 
@@ -167,28 +167,20 @@ extension points are explicit:
 | `IsNodeInView`, `IsReferenceInView`, `ValidateViewDescription` | `definition.UseViewFilter(IViewFilter)` |
 | `GetManagerHandleAsync` override (custom handles) | raw tier |
 
-`InMemoryNodeManager` is a sealed `AsyncCustomNodeManager` built from a
-definition delegate, for applications that configure rather than subclass.
+`FluentNodeManagerFactory` builds a fluent manager from a definition delegate or a
+fluent callback, for applications that configure rather than subclass.
 `AsyncCustomNodeManager` stays the base of `FluentNodeManagerBase` and the
 generated managers (they add the fluent builder and the generated definition),
 but with the virtual surface reduced to `DefineAddressSpace`, `New`, the
 observer replay hooks (`OnPredefinedNodeAdded/Removed`) and disposal.
 
-**Simple tier: `SimpleNodeProvider`.** Sealed; for applications that just
-expose a few variables and methods.
-
-```csharp
-var provider = SimpleNodeProvider.Create("urn:example:simple", nodes => nodes
-    .Folder("Machine", folder => folder
-        .Variable<double>("Temperature", VariableValueSource.Callback(ReadTemperature))
-        .Variable<bool>("Enabled", initialValue: true, writable: true)
-        .Method("Reset", (context, call) => ResetAsync(call))));
-server.AddNodeProvider(provider);
-```
-
-It is an `InMemoryNodeManager` whose definition the builder produces (an
-`Objects` folder child per root, NodeIds from the browse path), so it gets
-monitoring, permissions, model change events and the editor for free.
+**No separate simple tier.** An earlier state of this change had two more public
+types: a sealed `InMemoryNodeManager` configured by a definition delegate, and a
+`SimpleNodeProvider` with its own small builder for folders, variables and
+methods. Both did what the fluent managers already do, and the first could not use
+the fluent builder. They were removed before release, so there is one way to write
+an in-memory node manager and no choice between equivalent types. The existing
+`AddNodeManager(namespaceUri, nodes => ...)` covers the simple case.
 
 ### 3. External-reference protocol
 
@@ -251,8 +243,7 @@ deviates:
 | --- | --- |
 | 1. Provider context | Done in #5415. `INodeProviderContext` (an `IAuditEventServer`; event reporting is on the context itself rather than an `Events` member), `IAddressSpaceDirectory`, `IServerServices`; `NodeProviderContext.Create` / `AsNodeProviderContext()` for hosts. `IAsyncNodeManagerFactory.CreateAsync`, `AsyncCustomNodeManager`, `FluentNodeManagerBase`, the generator templates and every in-repo manager take the context; `AsyncCustomNodeManager.Server` is internal, `Context` is public. The configuration stays a separate constructor/factory parameter. First-party host code with internals access (WotCon projection host, GDS device handoff, lifecycle staging) unwraps with the internal `GetServer()`. `ServerSystemContext.Server` is still public (see open questions). |
 | 2. Raw tier | Done, with a smaller required surface than sketched: `ResolveAsync`, `GetMetadataAsync`, `GetReferencesAsync` (all references of a node) and `ReadAsync` slices; the host adapter derives Browse, BrowseNext paging and TranslateBrowsePath from the reference list, so the three always agree. The adapter leaves out Browse targets the user may not browse, because the dispatcher checks the browsed node only. A Browse with a View answers `Bad_ViewIdUnknown`. Capabilities: `IWritableNodeProvider`, `ICallableNodeProvider` (method proxies built from metadata so the Call permission is checked), `IMonitoringNodeProvider` (the routed monitored-item slices), `IExternalReferenceTarget`. History, events and node management answer with Bad status codes. |
-| 2. InMemory tier | Partly. `InMemoryNodeManager` (sealed, configured by a definition delegate), `definition.Observe(NodeManagerObserver)` and `definition.UseHistorian(...)`; the monitoring hooks' base implementations call the observers. `GetHistorianProvider` returns the historian of the definition by default. Not done: removing `virtual` from the members nothing overrides (its own change); removing the overridden virtuals (`ValidateNodeAsync`, `GetManagerHandleAsync`, `ReadAsync`, `CallAsync`, the per-item monitoring hooks, ...) needs the ~110 subclasses ported to observers/middleware; `AsyncCustomNodeManager` (13k lines) is not split. |
-| 2. Simple tier | Done: `SimpleNodeProvider.Create(namespaceUri, builder)` with folders, stored or sourced variables and methods, served by an `InMemoryNodeManager`. |
+| 2. InMemory tier | Partly. `FluentNodeManagerFactory` and an `AddNodeManager` overload take a definition delegate, `definition.Observe(NodeManagerObserver)` and `definition.UseHistorian(...)`; the monitoring hooks' base implementations call the observers. `GetHistorianProvider` returns the historian of the definition by default. Not done: removing `virtual` from the members nothing overrides (its own change); removing the overridden virtuals (`ValidateNodeAsync`, `GetManagerHandleAsync`, `ReadAsync`, `CallAsync`, the per-item monitoring hooks, ...) needs the ~110 subclasses ported to observers/middleware; `AsyncCustomNodeManager` (13k lines) is not split. |
 | 3. External references | In #5389: the per-manager `ExternalReferences` set with `Publisher` (`Add`, `Declared`, `Sources`, `GetReferences`) replaces the dictionary in `CreateAddressSpaceAsync` and `AddReferencesAsync`; `MasterNodeManager.GetDeclaredReferences` returns the startup and runtime declarations of a manager, and removing a reference at runtime also removes its record. Runtime references to an unowned source are ignored, as in 2.0. Not done: routing `AddReferencesAsync` by source owner (the receiver still filters the union), pending edges, and retirement of *startup* managers removing exactly their published edges. |
 | 4. Old-shape services | Not part of this change; follows in its own. The raw tier gets slice-shaped reads/writes/calls and needs no Browse/Translate implementation, but `IAsyncNodeManager.BrowseAsync` / `TranslateBrowsePathAsync` are still per node, ConditionRefresh is still a broadcast, event subscription setup and `RestoreMonitoredItemsAsync` keep their shapes, and node management is per item. |
 
@@ -264,8 +255,8 @@ migration shim (`tools/Opc.Ua.MigrationAnalyzer.Core`): it still takes
 have no such bridge and change their constructor parameter.
 
 Tests: `tests/Opc.Ua.Server.Tests/NodeManager/Providers/ProviderTierTests.cs`
-hosts one provider of each tier and checks the simple tier (read, write,
-read-only write, call), the raw tier (read, write through slices, unsupported
+hosts fluent managers built from both kinds of delegate and raw providers, and checks
+the fluent callback (read, write, read-only write, call), the raw tier (read, write through slices, unsupported
 call), Browse parity between the in-memory and the raw tier for every node and
 direction, BrowseNext paging over the raw tier, TranslateBrowsePath parity, the
 publisher record, runtime add/remove of a cross-provider reference, references

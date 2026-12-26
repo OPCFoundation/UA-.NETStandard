@@ -692,8 +692,8 @@ Two leftovers of the old signature still compile and fail at run time:
 The 2.0 classes of the migration package (`CustomNodeManager2` and the others)
 keep their `IServerInternal` constructors and an obsolete `Server` property.
 
-2.1 also adds two provider tiers next to the in-memory node managers, and a way to
-configure those without a subclass. Existing node managers don't have to change.
+2.1 also adds `INodeProvider` for nodes that are not in memory, and
+`FluentNodeManagerFactory` to configure an in-memory node manager without a subclass. Existing node managers don't have to change.
 See [Provider tiers](../../NodeManagers.md#provider-tiers).
 
 ## Behaviour changes
@@ -715,6 +715,10 @@ See [Provider tiers](../../NodeManagers.md#provider-tiers).
 - Managers that own operations of the same request run concurrently.
 - A variable has exactly one value source. Code that set a read slot and
   relied on a second, async slot taking precedence must pick one source.
+- A variable with a fluent `OnRead` handler that returns a plain value reads as
+  `Good`. It used to report `Bad_WaitingForInitialData` without a value until
+  something was stored in the variable. A handler that has no data yet returns a
+  bad `ServiceResult` or a status of its own.
 - The InstrumentRange check also applies to writes of nodes that a manager
   resolves through `ValidateNodeAsync` (it used to apply to in-memory nodes
   only).

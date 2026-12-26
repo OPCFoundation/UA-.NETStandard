@@ -24,6 +24,7 @@ using Opc.Ua.Bindings;
 using Opc.Ua.Security.Certificates;
 using Opc.Ua.Server.AliasNames;
 using Opc.Ua.Server.FileSystem;
+using Opc.Ua.Server.Fluent;
 using Opc.Ua.Server.Historian;
 using Opc.Ua.Server.Hosting;
 using Opc.Ua.Tests;
@@ -754,6 +755,29 @@ namespace Opc.Ua.Server.Tests.Hosting
             Assert.That(registration.AsyncFactory, Is.Not.Null);
             Assert.That(registration.AsyncFactory!.NamespacesUris.Count, Is.EqualTo(1));
             Assert.That(registration.AsyncFactory.NamespacesUris[0], Is.EqualTo("urn:tests:fluent"));
+        }
+
+        /// <summary>
+        /// Verifies that a node manager can be registered from an address space definition.
+        /// </summary>
+        [Test]
+        public void AddNodeManagerRegistersDefinition()
+        {
+            using ServiceProvider sp = CreateServerBuilder()
+                .AddNodeManager(
+                    definition => definition.ConfigureFluent(_ => { }),
+                    "urn:tests:definition",
+                    "urn:tests:definition:second")
+                .Services.BuildServiceProvider();
+
+            OpcUaServerNodeManagerRegistration registration = sp
+                .GetServices<OpcUaServerNodeManagerRegistration>()
+                .Single();
+
+            Assert.That(registration.AsyncFactory, Is.InstanceOf<FluentNodeManagerFactory>());
+            Assert.That(registration.AsyncFactory!.NamespacesUris.Count, Is.EqualTo(2));
+            Assert.That(registration.AsyncFactory.NamespacesUris[0], Is.EqualTo("urn:tests:definition"));
+            Assert.That(registration.AsyncFactory.NamespacesUris[1], Is.EqualTo("urn:tests:definition:second"));
         }
 
         /// <summary>

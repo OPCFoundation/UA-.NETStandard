@@ -6,19 +6,20 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Opc.Ua.Server.Fluent;
 using Opc.Ua.Server.Historian.InMemory;
 using Quickstarts.ReferenceServer;
 
 namespace Opc.Ua.Server.Tests.NodeManager.Providers
 {
     /// <summary>
-    /// A reference server that hosts one provider of each tier: a simple provider, an
-    /// in-memory manager and a raw provider; the in-memory manager and the raw provider
+    /// A reference server that hosts fluent managers built from a fluent callback and from a
+    /// definition, and a raw provider; the manager built from a definition and the raw provider
     /// serve the same tree (Plant / Line / Station / Speed) in their own namespaces.
     /// </summary>
     public sealed class ProviderTierTestServer : ReferenceServer
     {
-        public const string SimpleNamespaceUri = "urn:opcfoundation.org:tests:providers:simple";
+        public const string CallbackNamespaceUri = "urn:opcfoundation.org:tests:providers:callback";
         public const string InMemoryNamespaceUri = "urn:opcfoundation.org:tests:providers:inmemory";
         public const string RawNamespaceUri = "urn:opcfoundation.org:tests:providers:raw";
         public const string ReadOnlyNamespaceUri = "urn:opcfoundation.org:tests:providers:readonly";
@@ -26,28 +27,12 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         public ProviderTierTestServer(ITelemetryContext telemetry)
             : base(telemetry)
         {
-            AddNodeManager(SimpleNodeProvider.Create(SimpleNamespaceUri, nodes => nodes
-                .Folder("Machine", machine => machine
-                    .Variable("Temperature", Variant.From(21.5))
-                    .Variable("Setpoint", Variant.From(20.0), writable: true)
-                    .Variable(
-                        "Counter",
-                        DataTypeIds.Int32,
-                        VariableValueSource.Callback(ReadCounterAsync))
-                    .Method(
-                        "Add",
-                        AddAsync,
-                        [CreateArgument("A"), CreateArgument("B")],
-                        [CreateArgument("Sum")])
-                    .Method("Reset", (context, call) =>
-                    {
-                        Interlocked.Increment(ref m_resetCalls);
-                        return new ValueTask<ServiceResult>(ServiceResult.Good);
-                    }))));
+            AddNodeManager(new FluentNodeManagerFactory(CallbackNamespaceUri, BuildMachine));
 
-            AddNodeManager(new CapturingFactory(this, InMemoryNodeManager.CreateFactory(
+            AddNodeManager(new CapturingFactory(this, new FluentNodeManagerFactory(
                 definition => definition
                     .AddNodes(context => CreateTree(context))
+                    .ConfigureFluent(nodes => nodes.AddFolder("Authored"))
                     .Observe(Observer)
                     .UseHistorian(Historian),
                 InMemoryNamespaceUri)));
@@ -62,8 +47,11 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
                 ReadOnlyNamespaceUri));
         }
 
-        /// <summary>The calls of the simple provider's Reset method.</summary>
+        /// <summary>The calls of the Reset method.</summary>
         public int ResetCalls => Volatile.Read(ref m_resetCalls);
+
+        /// <summary>The NodeIds of the nodes the fluent callback created, by name.</summary>
+        public ConcurrentDictionary<string, NodeId> CallbackIds { get; } = new();
 
         /// <summary>The observer of the in-memory manager.</summary>
         public CountingObserver Observer { get; } = new();
@@ -75,7 +63,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
         public ReadOnlyNodeProvider ReadOnlyProvider { get; private set; } = null!;
 
         /// <summary>The in-memory manager.</summary>
-        public InMemoryNodeManager InMemory { get; private set; } = null!;
+        public AsyncCustomNodeManager InMemory { get; private set; } = null!;
 
         /// <summary>The raw provider.</summary>
         public DictionaryNodeProvider RawProvider { get; private set; } = null!;
@@ -87,6 +75,35 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             {
                 Historian.Dispose();
             }
+        }
+
+        private void BuildMachine(INodeManagerBuilder nodes)
+        {
+            NodeId machine = nodes.AddFolder("Machine").Node.NodeId;
+            IVariableBuilder<double> temperature = nodes.AddVariable<double>("Temperature", machine);
+            temperature.Node.Value = 21.5;
+            IVariableBuilder<double> setpoint = nodes.AddVariable<double>("Setpoint", machine);
+            setpoint.Writable();
+            setpoint.Node.Value = 20.0;
+            IVariableBuilder<int> counter = nodes.AddVariable<int>("Counter", machine);
+            counter.OnRead(ReadCounterAsync);
+            INodeBuilder<MethodState> add = nodes.AddMethod("Add", machine)
+                .AddInputArguments(CreateArgument("A"), CreateArgument("B"));
+            add.AddOutputArguments(CreateArgument("Sum"));
+            add.OnCall(AddAsync);
+            INodeBuilder<MethodState> reset = nodes.AddMethod("Reset", machine);
+            reset.OnCall((context, call) =>
+            {
+                Interlocked.Increment(ref m_resetCalls);
+                return new ValueTask<ServiceResult>(ServiceResult.Good);
+            });
+
+            CallbackIds["Machine"] = machine;
+            CallbackIds["Temperature"] = temperature.Node.NodeId;
+            CallbackIds["Setpoint"] = setpoint.Node.NodeId;
+            CallbackIds["Counter"] = counter.Node.NodeId;
+            CallbackIds["Add"] = add.Node.NodeId;
+            CallbackIds["Reset"] = reset.Node.NodeId;
         }
 
         private ValueTask<ValueReadResult> ReadCounterAsync(
@@ -196,7 +213,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
             {
                 IAsyncNodeManager manager = await inner.CreateAsync(server, configuration, cancellationToken)
                     .ConfigureAwait(false);
-                owner.InMemory = (InMemoryNodeManager)manager;
+                owner.InMemory = (AsyncCustomNodeManager)manager;
                 return manager;
             }
         }
@@ -532,7 +549,7 @@ namespace Opc.Ua.Server.Tests.NodeManager.Providers
 
         private void Add(string path, NodeClass nodeClass, NodeId typeDefinition, Variant value)
         {
-            int dot = path.LastIndexOf('.');
+            int dot = path.LastIndexOf('.', StringComparison.Ordinal);
             m_nodes[path] = new Node(dot < 0 ? path : path[(dot + 1)..], nodeClass, typeDefinition) { Value = value };
         }
 
