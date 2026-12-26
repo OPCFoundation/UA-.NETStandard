@@ -653,7 +653,7 @@ namespace Opc.Ua.Client
                     {
                         return;
                     }
-                    if (extensionObject.TryGetControlValue(
+                    if (extensionObject.TryGetOrDecodeRegisteredValue(
                         out RedundantServerDataType? serverData))
                     {
                         string serverUri = serverData.ServerId ?? string.Empty;

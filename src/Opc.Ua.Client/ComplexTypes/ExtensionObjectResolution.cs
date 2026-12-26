@@ -45,11 +45,12 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
-        /// Reads a registered protocol structure carried in a Variant without starting discovery or
-        /// changing how the original envelope is exposed to an Explicit caller.
+        /// Gets an existing value or decodes a retained body using its registered codec.
+        /// Does not start type discovery or replace the caller's encoded body.
         /// </summary>
         /// <typeparam name="T">The protocol structure expected by the control operation.</typeparam>
-        internal static bool TryGetControlValue<T>(this ExtensionObject body, [NotNullWhen(true)] out T? value)
+        internal static bool TryGetOrDecodeRegisteredValue<T>(
+            this ExtensionObject body, [NotNullWhen(true)] out T? value)
             where T : class, IEncodeable
         {
             if (body.CapturePolicy is not ComplexValueOrigin origin)
