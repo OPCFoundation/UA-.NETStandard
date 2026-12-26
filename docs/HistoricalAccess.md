@@ -917,6 +917,12 @@ Implement `IHistorianModifiedProvider` if your backend retains prior versions of
 public readonly record struct ModifiedDataValue(DataValue Value, ModificationInfo Info);
 ```
 
+`HistorianModifiedReadRequest.PageLimit` and `HistorianProcessedReadRequest.PageLimit` are the most values the rest of
+the response can hold; zero is no limit. Return at most that many, in addition to `MaxValues` and your own page size,
+and a resume token when values are left. The limit differs between the pages of one read. A provider that ignores it
+still works as long as its pages fit the response. A page that does not fit is never cut: the result has no values and
+a continuation point when other results used up the response, otherwise the request fails with `BadResponseTooLarge`.
+
 `Info.UpdateType` distinguishes inserted (`Insert`), replaced (`Replace`) and deleted (`Delete`) entries. Explicit
 HistoryUpdate inserts, including Update operations that insert a missing value, carry the inserted value. Automatic
 live-value capture is not a HistoryUpdate and does not populate modified history. `Info.UserName` and
