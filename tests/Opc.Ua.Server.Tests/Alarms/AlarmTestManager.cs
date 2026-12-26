@@ -174,6 +174,7 @@ namespace Opc.Ua.Server.Tests.Alarms
             server.SetupGet(s => s.NamespaceUris).Returns(namespaceUris);
             server.SetupGet(s => s.ServerUris).Returns(new StringTable());
             server.SetupGet(s => s.TypeTree).Returns(new TypeTable(namespaceUris));
+            server.SetupGet(s => s.NodeManager).Returns(Mock.Of<IMasterNodeManager>());
             server.SetupGet(s => s.Telemetry).Returns(telemetry.Object);
             server.SetupGet(s => s.MessageContext).Returns(ServiceMessageContext.Create(telemetry.Object));
             server.As<ITimeProviderProvider>().SetupGet(s => s.TimeProvider).Returns(clock);

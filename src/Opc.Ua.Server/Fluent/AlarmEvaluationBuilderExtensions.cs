@@ -181,7 +181,7 @@ namespace Opc.Ua.Server.Fluent
             {
                 alarm.TargetValueNode!.Value = target.NodeId;
                 alarm.ExpectedTime!.Value = expectedTime.TotalMilliseconds;
-                if (tolerance > 0)
+                if (tolerance > 0 || alarm.Tolerance != null)
                 {
                     builder.Materialize(alarm.Tolerance, c => alarm.AddTolerance(c).Tolerance).Value = tolerance;
                 }
@@ -288,7 +288,8 @@ namespace Opc.Ua.Server.Fluent
                         rule,
                         options,
                         context.TimeProvider,
-                        context.Telemetry.CreateLogger<AlarmMonitor>());
+                        context.Telemetry.CreateLogger<AlarmMonitor>(),
+                        context.NodeManager.ReleaseEvaluation);
                     monitor.Start();
                     return new ValueTask<IAsyncDisposable?>(monitor);
                 },
@@ -325,7 +326,7 @@ namespace Opc.Ua.Server.Fluent
         }
 
         /// <summary>
-        /// Checks the options and publishes them on the alarm.
+        /// Checks the options and publishes them on the alarm. Rejected options leave the alarm as it is.
         /// </summary>
         /// <typeparam name="TState">The alarm type.</typeparam>
         private static void PublishOptions<TState>(IAlarmBuilder<TState> builder, AlarmEvaluationOptions options)
@@ -346,6 +347,19 @@ namespace Opc.Ua.Server.Fluent
             }
 
             AlarmConditionState alarm = builder.Alarm;
+            var limits = alarm as LimitAlarmState;
+            if (limits != null)
+            {
+                AlarmLimitEvaluator.Validate(limits, options.Deadband > 0 ? options.Deadband : null);
+            }
+            else if (options.Deadband > 0)
+            {
+                throw ServiceResultException.Create(
+                    StatusCodes.BadConfigurationError,
+                    "Alarm '{0}' has no limits a deadband applies to.",
+                    alarm.BrowseName);
+            }
+
             if (options.OnDelay > TimeSpan.Zero)
             {
                 builder.Materialize(alarm.OnDelay, c => alarm.AddOnDelay(c).OnDelay).Value =
@@ -356,20 +370,9 @@ namespace Opc.Ua.Server.Fluent
                 builder.Materialize(alarm.OffDelay, c => alarm.AddOffDelay(c).OffDelay).Value =
                     options.OffDelay.TotalMilliseconds;
             }
-            if (alarm is LimitAlarmState limits)
+            if (limits != null && options.Deadband > 0)
             {
-                if (options.Deadband > 0)
-                {
-                    builder.SetDeadbands(limits, options.Deadband);
-                }
-                AlarmLimitEvaluator.Validate(limits);
-            }
-            else if (options.Deadband > 0)
-            {
-                throw ServiceResultException.Create(
-                    StatusCodes.BadConfigurationError,
-                    "Alarm '{0}' has no limits a deadband applies to.",
-                    alarm.BrowseName);
+                builder.SetDeadbands(limits, options.Deadband);
             }
         }
 

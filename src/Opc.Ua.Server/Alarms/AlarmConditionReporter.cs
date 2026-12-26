@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -24,6 +24,12 @@ namespace Opc.Ua.Server.Alarms
     /// <see cref="AlarmReporterOptions.WaitForDelivery"/> is set. If the delivery of an event fails, the
     /// exception is passed to the caller that delivers it and the next transition or evaluation delivers the
     /// same event again.
+    /// </para>
+    /// <para>
+    /// The alarm keeps up to <see cref="kMaxPendingEvents"/> events for a sink that is slower than the
+    /// transitions or fails. Then a new event of the alarm replaces its newest waiting one, and events of
+    /// branches that ended are dropped: the last state and the event of each branch that still exists are always
+    /// delivered. A caller that waits for the delivery then waits for the event that replaced its own.
     /// </para>
     /// <para>
     /// Event and state-change sinks of the alarm must not wait for another transition or for the disposal of
@@ -181,7 +187,7 @@ namespace Opc.Ua.Server.Alarms
             {
                 m_gate.Release();
             }
-            if (caused || !m_pendingEvents.IsEmpty)
+            if (caused || HasPendingEvents)
             {
                 await ReportPendingEventsAsync(caused && m_options.WaitForDelivery, cancellationToken)
                     .ConfigureAwait(false);
@@ -259,6 +265,13 @@ namespace Opc.Ua.Server.Alarms
             }
             if (stateChanged && active && m_options.RequireAcknowledgement)
             {
+                if (m_newBranch == null && Alarm.EnabledState!.Id!.Value)
+                {
+                    // A client that acknowledges the previous state now must not acknowledge the new one, which
+                    // has not been reported. A new branch already gave the alarm another EventId, and a disabled
+                    // alarm cannot be acknowledged.
+                    Alarm.ReserveEventId();
+                }
                 await SetAcknowledgementAsync(false).ConfigureAwait(false);
             }
             else if (m_newBranch != null)
@@ -309,12 +322,77 @@ namespace Opc.Ua.Server.Alarms
             {
                 return false;
             }
-            m_pendingEvents.Enqueue(first);
+            Enqueue(first);
             if (branchEvent is { } second)
             {
-                m_pendingEvents.Enqueue(second);
+                Enqueue(second);
             }
             return true;
+        }
+
+        /// <summary>
+        /// Whether events wait for their delivery.
+        /// </summary>
+        private bool HasPendingEvents
+        {
+            get
+            {
+                lock (m_pendingEventsLock)
+                {
+                    return m_pendingEvents.Count > 0;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Queues an event. If too many wait, makes room without losing the last state or an existing branch.
+        /// </summary>
+        private void Enqueue(in PendingEvent pending)
+        {
+            lock (m_pendingEventsLock)
+            {
+                if (m_pendingEvents.Count >= kMaxPendingEvents)
+                {
+                    MakeRoom(ReferenceEquals(pending.Condition, Alarm));
+                }
+                m_pendingEvents.AddLast(pending);
+            }
+        }
+
+        /// <summary>
+        /// Drops the events of ended branches and, for a new event of the alarm, its newest waiting one. The first
+        /// event stays because its delivery may be running. The caller holds the lock.
+        /// </summary>
+        private void MakeRoom(bool replaceNewest)
+        {
+            LinkedListNode<PendingEvent>? newest = null;
+            LinkedListNode<PendingEvent>? node = m_pendingEvents.First!.Next;
+            while (node != null)
+            {
+                LinkedListNode<PendingEvent>? next = node.Next;
+                if (ReferenceEquals(node.Value.Condition, Alarm))
+                {
+                    newest = node;
+                }
+                else if (!Alarm.HasBranch(node.Value.Condition))
+                {
+                    m_pendingEvents.Remove(node);
+                }
+                node = next;
+            }
+            if (replaceNewest && newest != null)
+            {
+                m_pendingEvents.Remove(newest);
+            }
+        }
+
+        private bool TryGetPendingEvent(out PendingEvent pending)
+        {
+            lock (m_pendingEventsLock)
+            {
+                pending = m_pendingEvents.First?.Value ?? default;
+                return m_pendingEvents.Count > 0;
+            }
         }
 
         /// <summary>
@@ -396,11 +474,14 @@ namespace Opc.Ua.Server.Alarms
                 }
                 try
                 {
-                    while (m_pendingEvents.TryPeek(out PendingEvent pending))
+                    while (TryGetPendingEvent(out PendingEvent pending))
                     {
                         await pending.Condition.ReportEventAsync(m_context, pending.Snapshot, cancellationToken)
                             .ConfigureAwait(false);
-                        m_pendingEvents.TryDequeue(out _);
+                        lock (m_pendingEventsLock)
+                        {
+                            m_pendingEvents.RemoveFirst();
+                        }
                     }
                 }
                 finally
@@ -409,7 +490,7 @@ namespace Opc.Ua.Server.Alarms
                 }
                 // Another call can have left its event to this one after the queue was empty.
             }
-            while (!m_pendingEvents.IsEmpty);
+            while (HasPendingEvents);
         }
 
         /// <summary>
@@ -427,7 +508,15 @@ namespace Opc.Ua.Server.Alarms
 
         /// <summary>Serializes the delivery of the events.</summary>
         private readonly SemaphoreSlim m_delivery = new(1, 1);
-        private readonly ConcurrentQueue<PendingEvent> m_pendingEvents = new();
+
+        /// <summary>
+        /// The largest number of waiting events, apart from those of existing branches.
+        /// </summary>
+        private const int kMaxPendingEvents = 100;
+
+        /// <summary>The events to deliver. Only their delivery, one at a time, removes the first one.</summary>
+        private readonly LinkedList<PendingEvent> m_pendingEvents = new();
+        private readonly Lock m_pendingEventsLock = new();
         private bool m_updatePending;
         private bool m_evaluated;
         private LimitAlarmStates m_state;

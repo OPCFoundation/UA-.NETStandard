@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Numerics;
 
 namespace Opc.Ua.Server.Alarms
 {
@@ -200,15 +201,35 @@ namespace Opc.Ua.Server.Alarms
             {
                 return true;
             }
-            if (AlarmInput.TryGetInteger(value, out decimal integer) &&
-                AlarmInput.TryGetInteger(normalValue, out decimal normalInteger))
+            // A double does not hold every 64 bit integer.
+            bool isInteger = AlarmInput.TryGetInteger(value, out decimal integer);
+            bool isNormalInteger = AlarmInput.TryGetInteger(normalValue, out decimal normalInteger);
+            if (isInteger && isNormalInteger)
             {
-                // A double does not hold every 64 bit integer.
                 return (double)Math.Abs(integer - normalInteger) <= m_tolerance;
             }
-            return AlarmInput.TryGetNumber(value, out double number) &&
-                AlarmInput.TryGetNumber(normalValue, out double normalNumber) &&
-                Math.Abs(number - normalNumber) <= m_tolerance;
+            if (!AlarmInput.TryGetNumber(value, out double number) ||
+                !AlarmInput.TryGetNumber(normalValue, out double normalNumber))
+            {
+                return false;
+            }
+            double difference = isInteger ? GetDifference(integer, normalNumber)
+                : isNormalInteger ? GetDifference(normalInteger, number)
+                : number - normalNumber;
+            return Math.Abs(difference) <= m_tolerance;
+        }
+
+        /// <summary>
+        /// Subtracts a floating point value from an integer without rounding the integer first.
+        /// </summary>
+        private static double GetDifference(decimal integer, double number)
+        {
+            if (double.IsNaN(number) || double.IsInfinity(number))
+            {
+                return double.NaN;
+            }
+            double whole = Math.Truncate(number);
+            return (double)(new BigInteger(integer) - new BigInteger(whole)) - (number - whole);
         }
 
         private readonly Variant m_normalValue;

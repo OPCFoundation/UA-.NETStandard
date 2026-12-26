@@ -377,6 +377,33 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Gives the condition the EventId of its next state before that state is set. The previous EventId keeps
+        /// identifying the previous state: a method that uses it while the new state is set cannot change that
+        /// one if the previous state was acknowledged.
+        /// </summary>
+        internal void ReserveEventId()
+        {
+            ConditionState root = GetRootCondition();
+            lock (root.m_reportedEventIdsLock)
+            {
+                PropertyState<ByteString> eventId = EventId!; // ConditionState.Initialize creates EventId
+                root.RecordEventId(this, eventId.Value);
+                eventId.Value = Uuid.NewUuid().ToByteString();
+            }
+        }
+
+        /// <summary>
+        /// Returns whether a branch still exists.
+        /// </summary>
+        internal bool HasBranch(ConditionState branch)
+        {
+            lock (m_branchesLock)
+            {
+                return m_branches?.ContainsValue(branch) == true;
+            }
+        }
+
+        /// <summary>
         /// Creates a branch instance that copies the current state.
         /// </summary>
         private ConditionState? InitializeBranch(ISystemContext context, NodeId branchId)

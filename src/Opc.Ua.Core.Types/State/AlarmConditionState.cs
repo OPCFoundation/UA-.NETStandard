@@ -91,12 +91,13 @@ namespace Opc.Ua
 
         /// <summary>
         /// Stops the shelving timers of an alarm that is no longer in use. A callback that is already waiting
-        /// for its execution does nothing.
+        /// for its execution does nothing, and one that runs cannot change the shelving anymore.
         /// </summary>
         internal void StopShelvingTimers()
         {
             lock (m_shelvingLock)
             {
+                m_shelving++;
                 m_shelveTime = 0;
                 m_unshelveTimer?.Dispose();
                 m_unshelveTimer = null;
@@ -541,10 +542,10 @@ namespace Opc.Ua
                 ReferenceEquals(expiring.Alarm, this) &&
                 expiring.Shelving != m_shelving)
             {
-                // OnTimedUnshelve ends an expired shelving, but a client changed the shelving since the timer ran.
+                // OnTimedUnshelve ends an expired shelving, but a client changed the shelving since the timer
+                // ran or the alarm was deleted.
                 return;
             }
-            m_shelving++;
 
             ShelvedStateMachineState shelvingState = ShelvingState!; // null check above
             StopShelvingTimers();
@@ -1206,7 +1207,7 @@ namespace Opc.Ua
         private ITimer? m_updateUnshelveTimer;
 
         /// <summary>
-        /// Counts the changes of the shelving state, to tell an expired shelving from a later one.
+        /// Counts the ends of the shelving timers, to tell an expired shelving from a later one.
         /// </summary>
         private long m_shelving;
 

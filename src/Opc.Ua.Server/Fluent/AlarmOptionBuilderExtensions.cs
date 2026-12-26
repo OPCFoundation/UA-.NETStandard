@@ -126,12 +126,25 @@ namespace Opc.Ua.Server.Fluent
                 condition.EndExpiredShelving(context, new LocalizedText("en", "The shelving time expired."));
                 return ServiceResult.Good;
             };
+
+            // No shelving time of a removed alarm ends.
+            alarm.StateChanged -= StopShelvingOfRemovedAlarm;
+            alarm.StateChanged += StopShelvingOfRemovedAlarm;
             if (isNew)
             {
                 alarm.SetShelvingState(context, false, false, 0);
             }
             alarm.BindAddedMethods(context);
             return builder;
+        }
+
+        private static void StopShelvingOfRemovedAlarm(
+            ISystemContext context, NodeState node, NodeStateChangeMasks changes)
+        {
+            if ((changes & NodeStateChangeMasks.Deleted) != 0)
+            {
+                ((AlarmConditionState)node).StopShelvingTimers();
+            }
         }
 
         /// <summary>

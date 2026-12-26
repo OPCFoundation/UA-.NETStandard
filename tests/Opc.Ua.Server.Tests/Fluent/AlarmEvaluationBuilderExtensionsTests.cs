@@ -560,6 +560,173 @@ namespace Opc.Ua.Server.Tests.Fluent
         }
 
         [Test]
+        public async Task LaterPublicationWaitsForTheNotificationOfTheEarlierOneAsync()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            CreateLimitAlarm(manager).EvaluateLimits();
+            manager.Write(manager.Input, new Variant(50.0));
+            await manager.StartAsync();
+            (TaskCompletionSource<bool> release, Task write) = BeginWrite(manager, 75.0);
+
+            manager.Write(manager.Input, new Variant(50.0));
+            Assert.That(manager.Events, Is.Empty, "the first value is not notified yet");
+            release.SetResult(true);
+            await write;
+
+            Assert.That(manager.Events.Select(e => e.Active), Is.EqualTo(s_activeThenNormal));
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
+        public async Task FailedPublicationDoesNotBlockTheLaterOneAsync()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            CreateLimitAlarm(manager).EvaluateLimits();
+            manager.Write(manager.Input, new Variant(50.0));
+            await manager.StartAsync();
+            (TaskCompletionSource<bool> release, Task write) = BeginWrite(manager, 75.0);
+            manager.Write(manager.Input, new Variant(50.0));
+
+            release.SetException(new InvalidOperationException("rejected"));
+            await Assert.ThrowsAsync<InvalidOperationException>(async () => await write);
+
+            Assert.That(manager.Events.Select(e => e.Active), Is.EqualTo(s_activeThenNormal));
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
+        public async Task DelayDoesNotOvertakeAPublishedValueAsync()
+        {
+            var clock = new FakeTimeProvider();
+            using var manager = new AlarmTestManager(clock);
+            CreateLimitAlarm(manager).EvaluateLimits(o => o.OnDelay = TimeSpan.FromSeconds(5));
+            manager.Write(manager.Input, new Variant(50.0));
+            await manager.StartAsync();
+            manager.Write(manager.Input, new Variant(75.0));
+            clock.Advance(TimeSpan.FromSeconds(4));
+            (TaskCompletionSource<bool> release, Task write) = BeginWrite(manager, 50.0);
+
+            clock.Advance(TimeSpan.FromSeconds(1));
+            release.SetResult(true);
+            await write;
+
+            Assert.That(manager.Events, Is.Empty, "the value was normal before the delay ended");
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
+        public async Task SampledRateWaitsForTheNotificationOfItsValueAsync()
+        {
+            var clock = new FakeTimeProvider();
+            using var manager = new AlarmTestManager(clock);
+            CreateLimitAlarm(manager).EvaluateRateOfChange(TimeSpan.FromSeconds(1));
+            await manager.StartAsync();
+            (TaskCompletionSource<bool> release, Task write) = BeginWrite(manager, 80.0);
+
+            clock.Advance(TimeSpan.FromSeconds(1));
+            Assert.That(manager.Events, Is.Empty, "the clients do not have the value yet");
+            release.SetResult(true);
+            await write;
+
+            Assert.That(manager.Events, Has.Count.EqualTo(1));
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
+        public async Task EvaluationEndsWithTheRemovalOfTheAlarmAsync()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            ExclusiveLimitAlarmState alarm = CreateLimitAlarm(manager)
+                .WithShelving(TimeSpan.FromHours(1))
+                .EvaluateLimits().Alarm;
+            manager.Write(manager.Input, new Variant(50.0));
+            await manager.Builder.RegisterAuthoredNodesAsync(
+                async (node, ct) => await manager.AddressSpace.AddNodeAsync(node, ct));
+            await manager.StartAsync();
+            Assert.That(manager.TryReserveEvaluation(alarm), Is.False);
+            alarm.SetShelvingState(manager.SystemContext, true, false, 60_000);
+
+            // The removal takes the children off the alarm.
+            PropertyState<bool> active = alarm.ActiveState!.Id!;
+            PropertyState<NodeId> shelving = alarm.ShelvingState!.CurrentState!.Id!;
+
+            Assert.That(await manager.AddressSpace.RemoveNodeAsync(alarm.NodeId), Is.True);
+            manager.Write(manager.Input, new Variant(75.0));
+            manager.Clock.Advance(TimeSpan.FromHours(1));
+
+            Assert.That(manager.Events, Is.Empty);
+            Assert.That(active.Value, Is.False);
+            Assert.That(
+                shelving.Value,
+                Is.EqualTo(ObjectIds.ShelvedStateMachineType_TimedShelved),
+                "the shelving timer is stopped");
+            Assert.That(manager.TryReserveEvaluation(alarm), Is.True, "the alarm can be evaluated again");
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [TestCase(9007199254740992.0)]
+        [TestCase(9007199254740994.0)]
+        [TestCase(double.NaN)]
+        [TestCase(double.PositiveInfinity)]
+        [TestCase(-3.5)]
+        public async Task OffNormalComparesIntegersWithFloatingPointValuesExactlyAsync(double normal)
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            OffNormalAlarmState alarm = manager.Builder.Node(manager.Root.NodeId)
+                .CreateAlarm(new QualifiedName("Alarm", 1), parent => new OffNormalAlarmState(parent))
+                .MonitorVariable(manager.Input)
+                .EvaluateOffNormal(manager.Reference)
+                .Alarm;
+            manager.Write(manager.Input, new Variant(9007199254740993L));
+            manager.Write(manager.Reference, new Variant(normal));
+            await manager.StartAsync();
+            Assert.That(alarm.ActiveState!.Id!.Value, Is.True);
+
+            manager.Write(manager.Input, new Variant(-4L));
+            manager.Write(manager.Reference, new Variant(-4.0));
+            Assert.That(alarm.ActiveState.Id.Value, Is.False);
+            manager.Write(manager.Input, new Variant(-4.5));
+            manager.Write(manager.Reference, new Variant(-4L));
+            Assert.That(alarm.ActiveState.Id.Value, Is.True);
+            await manager.DeleteAddressSpaceAsync();
+        }
+
+        [Test]
+        public void DiscrepancyPublishesTheToleranceItUses()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            IAlarmBuilder<DiscrepancyAlarmState> builder = manager.Builder.Node(manager.Root.NodeId)
+                .CreateAlarm(new QualifiedName("Alarm", 1), parent => new DiscrepancyAlarmState(parent))
+                .MonitorVariable(manager.Input);
+            builder.Alarm.AddTolerance(manager.SystemContext);
+            builder.Alarm.Tolerance!.Value = 0.5;
+
+            builder.EvaluateDiscrepancy(manager.Reference, TimeSpan.Zero);
+
+            Assert.That(builder.Alarm.Tolerance.Value, Is.Zero);
+        }
+
+        [Test]
+        public void RejectedDeadbandLeavesTheAlarmAsItIs()
+        {
+            using var manager = new AlarmTestManager(new FakeTimeProvider());
+            IAlarmBuilder<ExclusiveLimitAlarmState> builder = CreateLimitAlarm(manager);
+
+            AssertFails(
+                () => builder.EvaluateLimits(o =>
+                {
+                    o.Deadband = 30;
+                    o.OnDelay = TimeSpan.FromSeconds(1);
+                }),
+                StatusCodes.BadConfigurationError);
+
+            Assert.That(builder.Alarm.HighDeadband, Is.Null);
+            Assert.That(builder.Alarm.HighHighDeadband, Is.Null);
+            Assert.That(builder.Alarm.OnDelay, Is.Null);
+            Assert.That(() => builder.EvaluateLimits(), Throws.Nothing);
+        }
+
+        [Test]
         public async Task SlowEventSinkGetsALimitedNumberOfTransitionsAsync()
         {
             using var manager = new AlarmTestManager(new FakeTimeProvider());
@@ -922,6 +1089,21 @@ namespace Opc.Ua.Server.Tests.Fluent
         }
 
         private static readonly bool[] s_activeThenNormal = [true, false];
+
+        /// <summary>
+        /// Publishes a value whose notification lasts until the returned source is completed. Later values are
+        /// notified at once.
+        /// </summary>
+        private static (TaskCompletionSource<bool> Release, Task Write) BeginWrite(
+            AlarmTestManager manager, double value)
+        {
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            manager.Input.OnStateChangedAsync = async (_, _, _, _) => await release.Task.ConfigureAwait(false);
+            manager.Input.WrappedValue = new Variant(value);
+            Task write = manager.Input.ClearChangeMasksAsync(manager.SystemContext, false).AsTask();
+            manager.Input.OnStateChangedAsync = null;
+            return (release, write);
+        }
 
         private static void AssertFails(Action action, StatusCode expected)
         {

@@ -227,11 +227,13 @@ the message and whether a state must be acknowledged:
   model, keeps it unless the options set another one.
 - The evaluation starts with the node manager and ends with it. An input that is
   normal at the start is not reported.
-- Each published value of the input is evaluated, after the monitored items got it.
+- Each published value of the input is evaluated, after the monitored items got it. A
+  delay or sampling interval that ends in the meantime waits for them, too.
   The evaluation does not wait for the event sinks. If a sink is much slower than the
   input, up to 100 transitions wait for it. Then a new one replaces the newest of
   them: the last state is always reported, but not each change before it. The server
   logs a warning.
+- The evaluation of an alarm ends when the alarm is removed from the address space.
 
 Other builder options add the optional parts of an alarm together with their
 methods: `WithConfirm`, `WithShelving`, `WithSuppression`, `WithOutOfService`,
@@ -269,6 +271,9 @@ await reporter.ApplyAsync(new AlarmTransition
 - A disabled alarm is updated but not reported.
 - Transitions are serialized and their events are delivered in order. If a sink
   fails, the caller gets the exception and the next call delivers the event again.
+- Up to 100 events wait for a slow or failing sink. Then a new event of the alarm
+  replaces its newest waiting one, and events of branches that ended are dropped. The
+  last state and each existing branch are always reported.
 - Create one reporter per alarm. It continues from the state the alarm has at the
   first transition.
 - The cancellation token cancels a call until its evaluation starts, and after that

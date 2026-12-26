@@ -75,7 +75,16 @@ namespace Opc.Ua.Server.Alarms
             {
                 throw new ArgumentNullException(nameof(alarm));
             }
+            Validate(alarm, null);
+        }
 
+        /// <summary>
+        /// Checks the limits of an alarm with the deadband they are going to have.
+        /// </summary>
+        /// <param name="alarm">The alarm.</param>
+        /// <param name="newDeadband">The deadband of all limits, or null to check the deadbands of the alarm.</param>
+        internal static void Validate(LimitAlarmState alarm, double? newDeadband)
+        {
             // From low to high: each limit, and the value at which the alarm leaves its state.
             (double? Limit, double Release)[] limits =
             [
@@ -84,6 +93,18 @@ namespace Opc.Ua.Server.Alarms
                 Get(alarm.HighLimit, alarm.HighDeadband, -1),
                 Get(alarm.HighHighLimit, alarm.HighHighDeadband, -1)
             ];
+
+            (double? Limit, double Release) Get(
+                PropertyState<double>? limit, PropertyState<double>? deadband, int direction)
+            {
+                if (limit == null)
+                {
+                    return (null, 0);
+                }
+                double width = newDeadband ?? deadband?.Value ?? 0;
+                return (limit.Value, width >= 0 ? limit.Value + (direction * width) : double.NaN);
+            }
+
             double previous = double.NegativeInfinity;
             double previousRelease = double.NegativeInfinity;
             foreach ((double? limit, double release) in limits)
@@ -112,16 +133,6 @@ namespace Opc.Ua.Server.Alarms
             }
         }
 
-        private static (double? Limit, double Release) Get(
-            PropertyState<double>? limit, PropertyState<double>? deadband, int direction)
-        {
-            if (limit == null)
-            {
-                return (null, 0);
-            }
-            double width = deadband?.Value ?? 0;
-            return (limit.Value, width >= 0 ? limit.Value + (direction * width) : double.NaN);
-        }
 
         private static bool IsAbove(
             double value, PropertyState<double>? limit, PropertyState<double>? deadband, bool held, bool activeAtLimit)

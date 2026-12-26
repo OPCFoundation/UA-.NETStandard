@@ -608,7 +608,8 @@ namespace Opc.Ua.Machinery.Server.Builders
                 State,
                 Signal,
                 State.LimitAlarm!,
-                deviation: false);
+                deviation: false,
+                m_timeProvider);
             m_scope.RegisteredResources.Add(m_limitAlarm);
 
             // The limits are already on the signal; mirroring them onto the
@@ -646,7 +647,8 @@ namespace Opc.Ua.Machinery.Server.Builders
                 State,
                 Signal,
                 State.DeviationAlarm!,
-                deviation: true);
+                deviation: true,
+                m_timeProvider);
             m_scope.RegisteredResources.Add(m_deviationAlarm);
             m_deviationAlarm.SetLimits(
                 lowLow ?? m_lowLowDeviation,

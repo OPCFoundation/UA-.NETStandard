@@ -268,7 +268,7 @@ namespace Opc.Ua.Server.Fluent
         }
 
         /// <summary>
-        /// Releases the reservation of an alarm whose evaluation could not be registered.
+        /// Releases the reservation of an alarm that was removed or whose evaluation could not be registered.
         /// </summary>
         internal void ReleaseEvaluation(AlarmConditionState alarm)
         {

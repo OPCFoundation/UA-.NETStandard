@@ -36,7 +36,8 @@ namespace Opc.Ua.Machinery.Server.Builders
             ProcessValueState processValue,
             BaseVariableState signal,
             ExclusiveLimitAlarmState alarm,
-            bool deviation)
+            bool deviation,
+            TimeProvider timeProvider)
         {
             m_scope = scope;
             m_processValue = processValue;
@@ -51,7 +52,12 @@ namespace Opc.Ua.Machinery.Server.Builders
             m_reporter = new AlarmConditionReporter(
                 scope.Context,
                 alarm,
-                new AlarmReporterOptions { RequireAcknowledgement = false, WaitForDelivery = true });
+                new AlarmReporterOptions
+                {
+                    RequireAcknowledgement = false,
+                    WaitForDelivery = true,
+                    TimeProvider = timeProvider
+                });
         }
 
         /// <summary>

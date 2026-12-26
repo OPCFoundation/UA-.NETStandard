@@ -203,6 +203,27 @@ namespace Opc.Ua.Core.Tests.Stack.State
                 Is.EqualTo(ObjectIds.ShelvedStateMachineType_Unshelved));
         }
 
+        [Test]
+        public void TimedUnshelveHandlerDoesNotChangeADeletedAlarm()
+        {
+            var time = new FakeTimeProvider();
+            TestAlarm alarm = CreateShelvableAlarm(time, out _);
+            alarm.OnTimedUnshelve = (context, condition) =>
+            {
+                // Stands for a deletion that comes between the expiry and the change of the state.
+                condition.Delete(context);
+                condition.SetShelvingState(context, false, false, 0);
+                return ServiceResult.Good;
+            };
+            alarm.SetShelvingState(m_context, true, false, 60_000);
+
+            time.Advance(TimeSpan.FromSeconds(60));
+
+            Assert.That(
+                alarm.ShelvingState!.CurrentState!.Id!.Value,
+                Is.EqualTo(ObjectIds.ShelvedStateMachineType_TimedShelved));
+        }
+
         /// <summary>
         /// S1-5: the shelved state is named OneShotShelved (Part 9 Table 73), not after the method.
         /// </summary>

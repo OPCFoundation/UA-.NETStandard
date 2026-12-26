@@ -5,7 +5,10 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Time.Testing;
+using Moq;
 using NUnit.Framework;
+using Opc.Ua.Di.Server.Hosting;
 using Opc.Ua.Machinery.ProcessValues;
 using Opc.Ua.Machinery.Server;
 using Opc.Ua.Machinery.Server.Builders;
@@ -179,6 +182,30 @@ namespace Opc.Ua.Machinery.Tests
                 .BuildAsync();
 
             Assert.That(hasNotifier, Is.True, "the process value is a root notifier before the alarm is evaluated");
+        }
+
+        [Test]
+        public async Task AlarmUsesTheClockOfTheProcessValueAsync()
+        {
+            var clock = new FakeTimeProvider(new DateTimeOffset(2040, 1, 2, 3, 4, 5, TimeSpan.Zero));
+            var services = new Mock<IDiPostSetupContext>();
+            services.Setup(s => s.GetService<TimeProvider>()).Returns(clock);
+            var context = new MachineryBuildContext(
+                m_fixture!.Manager, m_fixture.Options, CancellationToken.None, services.Object);
+            IProcessValueHandle? handle = null;
+            await context
+                .AddMachine(new QualifiedName("Press-Clock"))
+                .WithProcessValue(
+                    new QualifiedName("OilTemperature"),
+                    processValue => processValue.WithLimits(high: 65).WithLimitAlarm().WithValue(45).Bind(out handle))
+                .BuildAsync();
+
+            await handle!.SetValueAsync(70.0);
+
+            ExclusiveLimitAlarmState alarm = handle.State.LimitAlarm!;
+            Assert.That(alarm.ActiveState!.Id!.Value, Is.True);
+            Assert.That(alarm.Time!.Value, Is.EqualTo((DateTimeUtc)clock.GetUtcNow().UtcDateTime));
+            Assert.That(alarm.ReceiveTime!.Value, Is.EqualTo(alarm.Time.Value));
         }
 
         [TestCase("text")]

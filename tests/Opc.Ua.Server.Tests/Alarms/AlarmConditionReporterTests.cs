@@ -514,6 +514,77 @@ namespace Opc.Ua.Server.Tests.Alarms
         }
 
         [Test]
+        public async Task EventIdOfAnAcknowledgedStateDoesNotAcknowledgeTheNextStateAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            await using var reporter = new AlarmConditionReporter(manager.SystemContext, alarm);
+            await reporter.ApplyAsync(High);
+            await AcknowledgeAsync(manager, alarm, alarm.EventId!.Value);
+            ByteString acknowledged = alarm.EventId.Value;
+            StatusCode result = StatusCodes.Good;
+            bool called = false;
+            alarm.AckedState!.OnStateChangedAsync = async (_, _, _, _) =>
+            {
+                if (!called)
+                {
+                    called = true;
+                    result = await AcknowledgeAsync(manager, alarm, acknowledged).ConfigureAwait(false);
+                }
+            };
+
+            await reporter.ApplyAsync(HighHigh);
+
+            Assert.That(called, Is.True);
+            Assert.That(result, Is.EqualTo((StatusCode)StatusCodes.BadConditionBranchAlreadyAcked));
+            Assert.That(alarm.AckedState.Id!.Value, Is.False, "nobody saw the new state");
+        }
+
+        [Test]
+        public async Task SlowSinkGetsALimitedNumberOfEventsAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            await using var reporter = CreateBranchingReporter(manager, alarm);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            manager.Root.OnReportEventAsync = async (_, _, _, _) => await release.Task.ConfigureAwait(false);
+            Task delivery = reporter.ApplyAsync(High).AsTask();
+
+            // Ends in alarm; the alarm keeps up to 10 branches.
+            for (int i = 0; i < 500; i++)
+            {
+                await reporter.ApplyAsync(Normal);
+                await reporter.ApplyAsync(High);
+            }
+            release.SetResult(true);
+            await delivery;
+
+            Assert.That(manager.Events, Has.Count.InRange(100, 111));
+            Assert.That(manager.Events[^1].EventId, Is.EqualTo(alarm.EventId!.Value), "the last state is reported");
+            Assert.That(
+                manager.Events.Where(e => !e.BranchId.IsNull).Select(e => e.BranchId),
+                Is.EquivalentTo(alarm.GetBranches().Values.Select(b => b.BranchId!.Value)));
+        }
+
+        [Test]
+        public async Task FailingSinkGetsALimitedNumberOfEventsAsync()
+        {
+            using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);
+            await using var reporter = new AlarmConditionReporter(
+                manager.SystemContext, alarm, new AlarmReporterOptions { WaitForDelivery = true });
+            manager.BeforeReport = () => throw new InvalidOperationException("rejected");
+            for (int i = 0; i < 300; i++)
+            {
+                await Assert.ThrowsAsync<InvalidOperationException>(
+                    async () => await reporter.ApplyAsync(i % 2 == 0 ? High : HighHigh));
+            }
+            manager.BeforeReport = null;
+
+            await reporter.ApplyAsync(Normal);
+
+            Assert.That(manager.Events, Has.Count.EqualTo(100));
+            Assert.That(manager.Events[^1].Active, Is.False);
+        }
+
+        [Test]
         public async Task NumberOfBranchesIsLimitedAsync()
         {
             using AlarmTestManager manager = CreateManager(out ExclusiveLimitAlarmState alarm);

@@ -17,8 +17,10 @@ namespace Opc.Ua.Server.Alarms
     /// <para>
     /// Each publication of a variable is captured before anybody is notified of it, and evaluated after its
     /// monitored items were: a client never gets an event before the value that caused it, and a later write
-    /// does not hide the captured one. One thread at a time evaluates the samples in their order and one reports
-    /// the resulting transitions. So neither waits for the event sinks, and an event sink may write to the input.
+    /// does not hide the captured one. Later publications and expired timers wait for the notification of the
+    /// earlier publications, so the samples are evaluated in their order. A publication whose notification
+    /// failed is evaluated with the next sample. One thread at a time evaluates the samples and one reports the
+    /// resulting transitions. So neither waits for the event sinks, and an event sink may write to the input.
     /// </para>
     /// <para>
     /// The alarm keeps up to <see cref="kMaxPending"/> transitions for a sink that is slower than the input.
@@ -26,7 +28,7 @@ namespace Opc.Ua.Server.Alarms
     /// reported, but not each change in between.
     /// </para>
     /// </remarks>
-    internal sealed class AlarmMonitor : IAsyncDisposable
+    internal sealed class AlarmMonitor : IAsyncDisposable, INodeStateChangeFailureObserver
     {
         public AlarmMonitor(
             ISystemContext context,
@@ -35,9 +37,11 @@ namespace Opc.Ua.Server.Alarms
             IAlarmRule rule,
             AlarmEvaluationOptions options,
             TimeProvider timeProvider,
-            ILogger logger)
+            ILogger logger,
+            Action<AlarmConditionState> onRemoved)
         {
             m_alarm = alarm;
+            m_onRemoved = onRemoved;
             m_input = input;
             m_rule = rule;
             m_timeProvider = timeProvider;
@@ -71,16 +75,14 @@ namespace Opc.Ua.Server.Alarms
                     static state => ((AlarmMonitor)state!).Post(SampleKind.Input),
                     this, interval, interval);
             }
-            else
-            {
-                // The synchronous handlers run before the one of the monitored items and the asynchronous ones
-                // after it.
-                m_input.StateChanged += OnInputChanged;
-                m_input.StateChangedAsync += OnInputChangedAsync;
-                m_rule.Reference?.StateChanged += OnReferenceChanged;
-                m_rule.Reference?.StateChangedAsync += OnReferenceChangedAsync;
-            }
-            Release(Capture(SampleKind.Input));
+
+            // The synchronous handlers run before the one of the monitored items and the asynchronous ones after it.
+            m_input.StateChanged += OnInputChanged;
+            m_input.StateChangedAsync += OnInputChangedAsync;
+            m_rule.Reference?.StateChanged += OnReferenceChanged;
+            m_rule.Reference?.StateChangedAsync += OnReferenceChangedAsync;
+            m_alarm.StateChanged += OnAlarmChanged;
+            Post(SampleKind.Input);
         }
 
         /// <inheritdoc/>
@@ -90,6 +92,7 @@ namespace Opc.Ua.Server.Alarms
             m_input.StateChangedAsync -= OnInputChangedAsync;
             m_rule.Reference?.StateChanged -= OnReferenceChanged;
             m_rule.Reference?.StateChangedAsync -= OnReferenceChangedAsync;
+            m_alarm.StateChanged -= OnAlarmChanged;
             Task idle = Task.CompletedTask;
             lock (m_lock)
             {
@@ -110,11 +113,41 @@ namespace Opc.Ua.Server.Alarms
             await m_reporter.DisposeAsync().ConfigureAwait(false);
         }
 
+        /// <summary>
+        /// Ends the evaluation when the alarm is removed from the address space.
+        /// </summary>
+        private void OnAlarmChanged(ISystemContext context, NodeState node, NodeStateChangeMasks changes)
+        {
+            if ((changes & NodeStateChangeMasks.Deleted) != 0)
+            {
+                // An event sink may remove the alarm, so this does not wait for the event sinks.
+                _ = EndAsync();
+                m_onRemoved(m_alarm);
+            }
+        }
+
+        private async Task EndAsync()
+        {
+            try
+            {
+                await DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                m_logger.AlarmEvaluationFailed(ex, m_alarm.NodeId);
+            }
+        }
+
+        /// <summary>
+        /// What a publication of the input is: a sample, unless a timer samples the input.
+        /// </summary>
+        private SampleKind InputKind => m_samplingTimer == null ? SampleKind.Input : SampleKind.Publication;
+
         private void OnInputChanged(ISystemContext context, NodeState node, NodeStateChangeMasks changes)
         {
             if ((changes & NodeStateChangeMasks.Value) != 0)
             {
-                m_publishedInput.Value = Capture(SampleKind.Input);
+                Publish(m_publishedInput, InputKind);
             }
         }
 
@@ -123,9 +156,7 @@ namespace Opc.Ua.Server.Alarms
         {
             if ((changes & NodeStateChangeMasks.Value) != 0)
             {
-                Sample? sample = m_publishedInput.Value;
-                m_publishedInput.Value = null;
-                Release(sample ?? Capture(SampleKind.Input));
+                Complete(GetPublication(m_publishedInput), InputKind);
             }
             return default;
         }
@@ -134,7 +165,7 @@ namespace Opc.Ua.Server.Alarms
         {
             if ((changes & NodeStateChangeMasks.Value) != 0)
             {
-                m_publishedReference.Value = Capture(SampleKind.Reference);
+                Publish(m_publishedReference, SampleKind.Reference);
             }
         }
 
@@ -143,15 +174,66 @@ namespace Opc.Ua.Server.Alarms
         {
             if ((changes & NodeStateChangeMasks.Value) != 0)
             {
-                Sample? sample = m_publishedReference.Value;
-                m_publishedReference.Value = null;
-                Release(sample ?? Capture(SampleKind.Reference));
+                Complete(GetPublication(m_publishedReference), SampleKind.Reference);
             }
             return default;
         }
 
+        /// <inheritdoc/>
+        void INodeStateChangeFailureObserver.OnStateChangeFailed(NodeState node, NodeStateChangeMasks changes)
+        {
+            if ((changes & NodeStateChangeMasks.Value) == 0)
+            {
+                return;
+            }
+            if (GetPublication(ReferenceEquals(node, m_input) ? m_publishedInput : m_publishedReference) is { } sample)
+            {
+                SetState(sample, SampleState.Failed);
+            }
+        }
+
         /// <summary>
-        /// Reads the variables. The sample is evaluated once it is released.
+        /// Captures the sample of a publication and remembers it for the handler that runs after the notification.
+        /// </summary>
+        private void Publish(AsyncLocal<Sample?> publication, SampleKind kind)
+        {
+            // A handler can publish another value during the notification of this one.
+            Sample? outer = GetPublication(publication);
+            if (Capture(kind) is { } sample)
+            {
+                sample.Outer = outer;
+                publication.Value = sample;
+            }
+        }
+
+        /// <summary>
+        /// Gets the innermost publication of this execution context that still notifies. The context can also have
+        /// a publication that ended: a handler cannot reset the value in the context of its caller.
+        /// </summary>
+        private Sample? GetPublication(AsyncLocal<Sample?> publication)
+        {
+            Sample? sample = publication.Value;
+            lock (m_lock)
+            {
+                while (sample != null && sample.State != SampleState.Notifying)
+                {
+                    sample = sample.Outer;
+                }
+            }
+            return sample;
+        }
+
+        private void Complete(Sample? sample, SampleKind kind)
+        {
+            // The first publication can have started before the synchronous handler was added.
+            if ((sample ?? Capture(kind)) is { } completed)
+            {
+                SetState(completed, SampleState.Completed);
+            }
+        }
+
+        /// <summary>
+        /// Reads the variables. The sample is evaluated once it and all earlier ones are completed.
         /// </summary>
         /// <returns>The sample, or null if the monitor is disposed.</returns>
         private Sample? Capture(SampleKind kind)
@@ -172,43 +254,54 @@ namespace Opc.Ua.Server.Alarms
         }
 
         /// <summary>
-        /// Evaluates a captured sample. Earlier samples that are still captured go first: their notification
-        /// failed or was overtaken, and the order of the values must be kept.
+        /// Ends the notification of a sample and evaluates the samples that do not wait for another one.
         /// </summary>
-        private void Release(Sample? sample)
+        private void SetState(Sample sample, SampleState state)
         {
-            if (sample == null)
-            {
-                return;
-            }
             bool dropped = false;
+            int ready = 0;
             lock (m_lock)
             {
-                while (m_captured.Count > 0 && m_captured.Peek().Number <= sample.Number)
+                sample.State = state;
+
+                // The samples up to the last completed one before the first that still notifies. A failed one
+                // waits for the next completed one.
+                int count = 0;
+                foreach (Sample captured in m_captured)
                 {
-                    dropped |= Enqueue(m_samples, m_captured.Dequeue());
+                    if (captured.State == SampleState.Notifying)
+                    {
+                        break;
+                    }
+                    count++;
+                    if (captured.State == SampleState.Completed)
+                    {
+                        ready = count;
+                    }
+                }
+                for (int i = 0; i < ready; i++)
+                {
+                    Sample next = m_captured.Dequeue();
+                    if (next.Kind != SampleKind.Publication)
+                    {
+                        dropped |= Enqueue(m_samples, next);
+                    }
                 }
             }
             WarnIf(dropped);
-            Process();
+            if (ready > 0)
+            {
+                Process();
+            }
         }
 
         /// <summary>
-        /// Evaluates the current values because a timer expired.
+        /// Evaluates the current values, for example because a timer expired. Values that are published at the
+        /// moment are notified first.
         /// </summary>
         private void Post(SampleKind kind)
         {
-            bool dropped;
-            lock (m_lock)
-            {
-                if (m_disposed)
-                {
-                    return;
-                }
-                dropped = Enqueue(m_samples, CreateSample(kind));
-            }
-            WarnIf(dropped);
-            Process();
+            Complete(null, kind);
         }
 
         /// <summary>
@@ -217,7 +310,6 @@ namespace Opc.Ua.Server.Alarms
         private Sample CreateSample(SampleKind kind)
         {
             return new Sample(
-                ++m_sampleCount,
                 kind,
                 Read(m_input),
                 m_rule.Reference is { } reference ? Read(reference) : default,
@@ -519,14 +611,40 @@ namespace Opc.Ua.Server.Alarms
             Reference,
 
             /// <summary>A delay ended.</summary>
-            Delay
+            Delay,
+
+            /// <summary>
+            /// The input changed but is sampled by a timer. The sample only makes the timer wait for the notification.
+            /// </summary>
+            Publication
+        }
+
+        /// <summary>
+        /// How far the notification of a sample is.
+        /// </summary>
+        private enum SampleState
+        {
+            /// <summary>The value is being published.</summary>
+            Notifying,
+
+            /// <summary>The monitored items got the value, or it is the sample of a timer.</summary>
+            Completed,
+
+            /// <summary>A sink failed. The variable publishes its value again with the next change.</summary>
+            Failed
         }
 
         /// <summary>
         /// The values of the variables at one time.
         /// </summary>
-        private sealed record class Sample(
-            long Number, SampleKind Kind, DataValue Input, DataValue Reference, long Timestamp);
+        private sealed record class Sample(SampleKind Kind, DataValue Input, DataValue Reference, long Timestamp)
+        {
+            /// <summary>Protected by the lock of the monitor.</summary>
+            public SampleState State { get; set; }
+
+            /// <summary>The publication whose notification published this one, or null.</summary>
+            public Sample? Outer { get; set; }
+        }
 
         /// <summary>
         /// The longest due time of a timer in milliseconds.
@@ -538,6 +656,7 @@ namespace Opc.Ua.Server.Alarms
         /// </summary>
         private const int kMaxPending = 100;
 
+        private readonly Action<AlarmConditionState> m_onRemoved;
         private readonly AlarmConditionState m_alarm;
         private readonly BaseVariableState m_input;
         private readonly IAlarmRule m_rule;
@@ -555,14 +674,13 @@ namespace Opc.Ua.Server.Alarms
 
         private readonly Lock m_lock = new();
 
-        /// <summary>The samples whose publication is not notified yet.</summary>
+        /// <summary>The samples that wait for the end of a notification.</summary>
         private readonly Queue<Sample> m_captured = new();
 
         /// <summary>The samples to evaluate.</summary>
         private readonly Queue<Sample> m_samples = new();
         private readonly LinkedList<AlarmTransition> m_transitions = new();
         private TaskCompletionSource<bool>? m_idle;
-        private long m_sampleCount;
         private bool m_evaluating;
         private bool m_reporting;
         private bool m_disposed;
