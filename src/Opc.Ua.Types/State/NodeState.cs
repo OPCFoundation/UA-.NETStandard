@@ -2836,12 +2836,18 @@ namespace Opc.Ua
             SubtreeWalk walk = SubtreeWalk.Rent();
             try
             {
-                HashSet<NodeState>? targets = null;
-                PushChildrenAndNotifierTargets(context, this, walk, ref targets);
+                walk.MarkVisited(this);
+                walk.PushNotifierTargets(this);
+                walk.PushChildren(context, this, revisit: false);
                 while (walk.TryPop(out NodeState node, out _))
                 {
+                    if (!walk.MarkVisited(node))
+                    {
+                        continue;
+                    }
                     node.ChangeEventMonitorCount(areEventsMonitored);
-                    PushChildrenAndNotifierTargets(context, node, walk, ref targets);
+                    walk.PushNotifierTargets(node);
+                    walk.PushChildren(context, node, revisit: false);
                 }
             }
             finally
@@ -3483,9 +3489,23 @@ namespace Opc.Ua
                         if (node.TryGetNotificationExecutor(out _))
                         {
                             // the node keeps its notification admission while its own
-                            // descendants are visited.
-                            await node.ClearChangeMasksAsync(context, true, cancellationToken)
-                                .ConfigureAwait(false);
+                            // descendants are visited, so this call is nested. Continue a
+                            // deep nesting on the stack of another thread.
+                            if (HasSufficientStack())
+                            {
+                                await node.ClearChangeMasksAsync(context, true, cancellationToken)
+                                    .ConfigureAwait(false);
+                            }
+                            else
+                            {
+                                await node.ClearSubtreeOnAnotherStackAsync(context, cancellationToken)
+                                    .ConfigureAwait(false);
+                            }
+                            if (!HasSufficientStack())
+                            {
+                                // the nested calls complete each other on one stack.
+                                await Task.Yield();
+                            }
                             continue;
                         }
                         if (walk.PushChildren(context, node, revisit: true))
@@ -3507,6 +3527,17 @@ namespace Opc.Ua
             }
 
             await ReportChangeMasksAsync(context, cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Clears the change masks of this node and its descendants on a thread pool thread. A
+        /// separate method, so the closure over the arguments is only allocated when it is needed.
+        /// </summary>
+        private Task ClearSubtreeOnAnotherStackAsync(ISystemContext context, CancellationToken cancellationToken)
+        {
+            return Task.Run(
+                () => ClearChangeMasksAsync(context, true, cancellationToken).AsTask(),
+                CancellationToken.None);
         }
 
         /// <summary>
@@ -3890,7 +3921,7 @@ namespace Opc.Ua
                 {
                     if (!childrenVisited)
                     {
-                        if (node.OverridesDelete())
+                        if (IsOverridden((Action<ISystemContext>)node.Delete))
                         {
                             // the override decides what happens to the node and its children.
                             node.Delete(context);
@@ -3911,15 +3942,6 @@ namespace Opc.Ua
             }
 
             CompleteDelete(context);
-        }
-
-        /// <summary>
-        /// Whether a derived class overrides <see cref="Delete"/>.
-        /// </summary>
-        private bool OverridesDelete()
-        {
-            Action<ISystemContext> delete = Delete;
-            return delete.Method.DeclaringType != typeof(NodeState);
         }
 
         /// <summary>

@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.Tests;
 
@@ -224,6 +225,149 @@ namespace Opc.Ua.Types.Tests.State
             Assert.That(reachedBeforeReturn, Is.True);
         }
 
+        [Test]
+        public async Task ClearChangeMasksAsyncReachesTheEndOfADeepChainWithExecutorsAsync()
+        {
+            List<BaseObjectState> chain = CreateChain();
+            int active = 0;
+            int activeAtTheEnd = 0;
+            var executor = new NodeWriteOperationExecutor(
+                operation => operation(),
+                (operation, ct) => operation(ct),
+                async (operation, ct) =>
+                {
+                    Interlocked.Increment(ref active);
+                    try
+                    {
+                        await operation(ct).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        Interlocked.Decrement(ref active);
+                    }
+                });
+            foreach (BaseObjectState node in chain)
+            {
+                node.BindWriteOperationExecutor(executor, asynchronousChangeMaskNotifications: true);
+            }
+            var visited = new List<NodeState>();
+            chain[0].OnStateChanged = (_, node, _) => visited.Add(node);
+            chain[^1].OnStateChanged = (_, node, _) =>
+            {
+                visited.Add(node);
+                activeAtTheEnd = Volatile.Read(ref active);
+            };
+
+            await chain[0].ClearChangeMasksAsync(m_context, true).ConfigureAwait(false);
+
+            NodeState[] expected = [chain[^1], chain[0]];
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(visited, Is.EqualTo(expected));
+                // every ancestor keeps its admission while its descendants are visited.
+                Assert.That(activeAtTheEnd, Is.EqualTo(kDepth));
+                Assert.That(active, Is.Zero);
+            }
+        }
+
+        [Test]
+        public void ConditionRefreshVisitsNodesReachedByChildrenAndNotifiersOnce()
+        {
+            BaseObjectState root = CreateNotifierGraph(out List<BaseObjectState> nodes);
+            var visited = new List<string>();
+            foreach (BaseObjectState node in nodes)
+            {
+                node.OnConditionRefresh = (_, source, _) => visited.Add(source.SymbolicName);
+            }
+
+            root.ConditionRefresh(m_context, [], true);
+
+            string[] expected = ["Root", "A", "Shared", "B"];
+            Assert.That(visited, Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void EventMonitoringCountsNodesReachedByChildrenAndNotifiersOnce()
+        {
+            BaseObjectState root = CreateNotifierGraph(out List<BaseObjectState> nodes);
+
+            root.SetAreEventsMonitored(m_context, true, true);
+            Assert.That(nodes.All(node => node.AreEventsMonitored), Is.True);
+
+            // a node counted more than once would still be monitored after one decrement.
+            foreach (BaseObjectState node in nodes)
+            {
+                node.SetAreEventsMonitored(m_context, false, false);
+            }
+            Assert.That(nodes.Any(node => node.AreEventsMonitored), Is.False);
+        }
+
+        [Test]
+        public void ConditionRefreshReadsNotifiersAfterTheChildrenWereRefreshed()
+        {
+            var calls = new List<string>();
+            var root = new RefreshObjectState(null, calls) { SymbolicName = "Root" };
+            var child = new RefreshObjectState(root, calls) { SymbolicName = "Child" };
+            var removed = new RefreshObjectState(null, calls) { SymbolicName = "Removed" };
+            var added = new RefreshObjectState(null, calls) { SymbolicName = "Added" };
+            root.AddChild(child);
+            root.AddNotifier(m_context, ReferenceTypeIds.HasNotifier, false, removed);
+            child.OnConditionRefresh = (_, _, _) =>
+            {
+                root.RemoveNotifier(m_context, removed, false);
+                root.AddNotifier(m_context, ReferenceTypeIds.HasNotifier, false, added);
+            };
+
+            root.ConditionRefresh(m_context, [], true);
+
+            string[] expected = ["Root", "Child", "Added"];
+            Assert.That(calls, Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void ConditionRefreshOverrideSeesTheEventsOfItsDescendantsAfterTheBaseCall()
+        {
+            var root = new BaseObjectState(null) { SymbolicName = "Root" };
+            var custom = new CountingRefreshObjectState(root) { SymbolicName = "Custom" };
+            var middle = new BaseObjectState(custom) { SymbolicName = "Middle" };
+            var nested = new CountingRefreshObjectState(middle) { SymbolicName = "Nested" };
+            var leaf = new BaseObjectState(nested) { SymbolicName = "Leaf" };
+            root.AddChild(custom);
+            custom.AddChild(middle);
+            middle.AddChild(nested);
+            nested.AddChild(leaf);
+            middle.OnConditionRefresh = (_, _, events) => events.Add(Mock.Of<IFilterTarget>());
+            leaf.OnConditionRefresh = (_, _, events) => events.Add(Mock.Of<IFilterTarget>());
+
+            root.ConditionRefresh(m_context, [], true);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(custom.EventsAfterBase, Is.EqualTo(2));
+                Assert.That(nested.EventsAfterBase, Is.EqualTo(2));
+            }
+        }
+
+        /// <summary>
+        /// Root has the children A and B. Shared is a child of A and a notifier target of Root
+        /// and B; Shared has Root as its notifier target, which closes a cycle.
+        /// </summary>
+        private BaseObjectState CreateNotifierGraph(out List<BaseObjectState> nodes)
+        {
+            var root = new BaseObjectState(null) { SymbolicName = "Root" };
+            var a = new BaseObjectState(root) { SymbolicName = "A" };
+            var b = new BaseObjectState(root) { SymbolicName = "B" };
+            var shared = new BaseObjectState(a) { SymbolicName = "Shared" };
+            root.AddChild(a);
+            root.AddChild(b);
+            a.AddChild(shared);
+            root.AddNotifier(m_context, ReferenceTypeIds.HasNotifier, false, shared);
+            b.AddNotifier(m_context, ReferenceTypeIds.HasNotifier, false, shared);
+            shared.AddNotifier(m_context, ReferenceTypeIds.HasNotifier, false, root);
+            nodes = [root, a, b, shared];
+            return root;
+        }
+
         private static List<BaseObjectState> CreateChain()
         {
             var chain = new List<BaseObjectState>(kDepth) { new(null) { SymbolicName = "Root" } };
@@ -310,6 +454,20 @@ namespace Opc.Ua.Types.Tests.State
                 GetChildren(context, children);
                 LeafDeletedBeforeReturn = children.All(
                     child => child is CustomDeleteObjectState { DeleteCalls: 1 });
+            }
+        }
+
+        private sealed class CountingRefreshObjectState(NodeState? parent) : BaseObjectState(parent)
+        {
+            public int EventsAfterBase { get; private set; }
+
+            public override void ConditionRefresh(
+                ISystemContext context,
+                List<IFilterTarget> events,
+                bool includeChildren)
+            {
+                base.ConditionRefresh(context, events, includeChildren);
+                EventsAfterBase = events.Count;
             }
         }
 

@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
 
@@ -74,6 +76,85 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Is.False);
                 Assert.That(sibling.StatusCode, Is.EqualTo(StatusCodes.Good));
             }
+        }
+
+        [Test]
+        public async Task AddNodesDepthDoesNotCountNodesOfOtherNodeManagersAsync()
+        {
+            using Harness h = CreateHarness(allowNodeManagement: true);
+            h.Manager.MaxAddNodesDepth = 2;
+            ushort ns = h.Manager.NamespaceIndexes[0];
+            var foreign = new BaseObjectState(null)
+            {
+                NodeId = new NodeId("Foreign", 0),
+                BrowseName = new QualifiedName("Foreign")
+            };
+            var root = new BaseObjectState(foreign)
+            {
+                NodeId = new NodeId("LocalRoot", ns),
+                BrowseName = new QualifiedName("LocalRoot", ns),
+                ReferenceTypeId = ReferenceTypeIds.HasComponent
+            };
+            foreign.AddChild(root);
+            await h.Manager.AddPredefinedNodeAsyncPublic(h.Context, root).ConfigureAwait(false);
+
+            (ServiceResult result2, NodeId level2) = await h.Manager
+                .AddNodeAsync(h.OperationContext, CreateChainItem(h, root.NodeId, 1)).ConfigureAwait(false);
+            (ServiceResult result3, _) = await h.Manager
+                .AddNodeAsync(h.OperationContext, CreateChainItem(h, level2, 2)).ConfigureAwait(false);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(result2.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(result3.StatusCode, Is.EqualTo(StatusCodes.BadReferenceNotAllowed));
+            }
+        }
+
+        [Test]
+        public async Task AddNodesDepthIsCheckedAfterAnEditInProgressAsync()
+        {
+            using Harness h = CreateHarness(allowNodeManagement: true);
+            h.Manager.MaxAddNodesDepth = 2;
+            ushort ns = h.Manager.NamespaceIndexes[0];
+            var root = new BaseObjectState(null)
+            {
+                NodeId = new NodeId("EditedRoot", ns),
+                BrowseName = new QualifiedName("EditedRoot", ns),
+                TypeDefinitionId = ObjectTypeIds.BaseObjectType
+            };
+            var parent = new BaseObjectState(root)
+            {
+                NodeId = new NodeId("EditedParent", ns),
+                BrowseName = new QualifiedName("EditedParent", ns),
+                ReferenceTypeId = ReferenceTypeIds.HasComponent,
+                TypeDefinitionId = ObjectTypeIds.BaseObjectType
+            };
+            root.AddChild(parent);
+            using var editStarted = new ManualResetEventSlim();
+            using var continueEdit = new ManualResetEventSlim();
+            h.Manager.BeforeRegistration = _ =>
+            {
+                editStarted.Set();
+                continueEdit.Wait(TimeSpan.FromSeconds(30));
+            };
+
+            var edit = Task.Run(() => h.Manager.AddPredefinedNodeSynchronouslyPublic(root));
+            Task<(ServiceResult result, NodeId addedNodeId)> add;
+            try
+            {
+                Assert.That(editStarted.Wait(TimeSpan.FromSeconds(30)), Is.True);
+                // the edit holds the gate and has not registered the parent yet.
+                add = h.Manager.AddNodeAsync(h.OperationContext, CreateChainItem(h, parent.NodeId, 1)).AsTask();
+                Assert.That(add.IsCompleted, Is.False);
+            }
+            finally
+            {
+                continueEdit.Set();
+                await edit.ConfigureAwait(false);
+            }
+
+            (ServiceResult result, _) = await add.ConfigureAwait(false);
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadReferenceNotAllowed));
         }
 
         [Test]

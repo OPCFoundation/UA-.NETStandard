@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading;
 
 namespace Opc.Ua
@@ -10,48 +11,40 @@ namespace Opc.Ua
     public abstract partial class NodeState
     {
         /// <summary>
-        /// Adds the children of a node, and optionally the targets of its forward notifiers,
-        /// to a walk which visits the children first.
+        /// Whether a virtual method of a node is overridden. Where that cannot be determined, the
+        /// method counts as overridden, so that no override is skipped.
         /// </summary>
-        /// <param name="context">The system context.</param>
-        /// <param name="node">The node whose descendants are visited next.</param>
-        /// <param name="walk">The walk.</param>
-        /// <param name="targets">
-        /// The notifier targets the walk already reached. A target is visited once, so a cycle
-        /// of notifiers ends the walk.
-        /// </param>
-        private static void PushChildrenAndNotifierTargets(
-            ISystemContext context,
-            NodeState node,
-            SubtreeWalk walk,
-            ref HashSet<NodeState>? targets)
+        /// <param name="method">A delegate for the virtual method of the node.</param>
+        private static bool IsOverridden(Delegate method)
         {
-            // Fast path: if m_notifiersLock has never been published, no AddNotifier
-            // has ever run on this node, so m_notifiers must be null.  The Volatile
-            // read pairs with the full-barrier CAS in GetOrCreateNotifiersLock(), which
-            // is always called before any write to m_notifiers, so the observation is
-            // race-free.
-            Lock? nl = Volatile.Read(ref node.m_notifiersLock);
-            if (nl != null)
+            try
             {
-                lock (nl)
-                {
-                    for (int ii = (node.m_notifiers?.Count ?? 0) - 1; ii >= 0; ii--)
-                    {
-                        Notifier notifier = node.m_notifiers![ii];
-                        if (!notifier.IsInverse && notifier.Node != null)
-                        {
-                            targets ??= new HashSet<NodeState>(new NodeIdentityComparer());
-                            if (targets.Add(notifier.Node))
-                            {
-                                walk.Push(notifier.Node);
-                            }
-                        }
-                    }
-                }
+                return method.Method.DeclaringType != typeof(NodeState);
             }
+            catch (NotSupportedException)
+            {
+                return true;
+            }
+        }
 
-            walk.PushChildren(context, node, revisit: false);
+        /// <summary>
+        /// Whether the current thread has enough stack left for another nested operation.
+        /// </summary>
+        private static bool HasSufficientStack()
+        {
+#if NETSTANDARD2_1_OR_GREATER || NET
+            return RuntimeHelpers.TryEnsureSufficientExecutionStack();
+#else
+            try
+            {
+                RuntimeHelpers.EnsureSufficientExecutionStack();
+                return true;
+            }
+            catch (InsufficientExecutionStackException)
+            {
+                return false;
+            }
+#endif
         }
 
         /// <summary>
@@ -90,6 +83,11 @@ namespace Opc.Ua
                 }
                 walk.m_children.Clear();
                 walk.m_pending.Clear();
+                if (walk.m_visited?.Count > kMaxCachedNodes)
+                {
+                    walk.m_visited = null;
+                }
+                walk.m_visited?.Clear();
                 t_cached = walk;
             }
 
@@ -138,6 +136,46 @@ namespace Opc.Ua
             }
 
             /// <summary>
+            /// Adds the targets of the forward notifiers of a node, so that the first target is
+            /// visited next.
+            /// </summary>
+            public void PushNotifierTargets(NodeState node)
+            {
+                // Fast path: if m_notifiersLock has never been published, no AddNotifier
+                // has ever run on this node, so m_notifiers must be null.  The Volatile
+                // read pairs with the full-barrier CAS in GetOrCreateNotifiersLock(), which
+                // is always called before any write to m_notifiers, so the observation is
+                // race-free.
+                Lock? nl = Volatile.Read(ref node.m_notifiersLock);
+                if (nl == null)
+                {
+                    return;
+                }
+                lock (nl)
+                {
+                    for (int ii = (node.m_notifiers?.Count ?? 0) - 1; ii >= 0; ii--)
+                    {
+                        Notifier notifier = node.m_notifiers![ii];
+                        if (!notifier.IsInverse && notifier.Node != null)
+                        {
+                            m_pending.Add((notifier.Node, false));
+                        }
+                    }
+                }
+            }
+
+            /// <summary>
+            /// Marks a node as visited. Needed where a node can be reached more than once: as a
+            /// child and through notifiers, which may also form a cycle.
+            /// </summary>
+            /// <returns>False when the walk already visited the node.</returns>
+            public bool MarkVisited(NodeState node)
+            {
+                m_visited ??= new HashSet<NodeState>(new NodeIdentityComparer());
+                return m_visited.Add(node);
+            }
+
+            /// <summary>
             /// Takes the next node.
             /// </summary>
             /// <param name="node">The node to visit.</param>
@@ -172,24 +210,26 @@ namespace Opc.Ua
 
             private readonly List<BaseInstanceState> m_children = [];
             private readonly List<(NodeState Node, bool ChildrenVisited)> m_pending = [];
+            private HashSet<NodeState>? m_visited;
         }
 
         /// <summary>
         /// A condition refresh of a node and its descendants.
         /// </summary>
         /// <remarks>
-        /// <see cref="ConditionRefresh"/> is virtual, so the walk calls it for every node and the
-        /// base implementation only adds the descendants of the node being visited to the walk.
+        /// <see cref="ConditionRefresh"/> is virtual. The walk calls an override, whose call of the
+        /// base implementation refreshes the descendants of that node before it returns, so only
+        /// nested overrides use the stack. Those nested refreshes share the set of visited nodes.
         /// </remarks>
         private sealed class ConditionRefreshWalk
         {
-            public ConditionRefreshWalk(List<IFilterTarget> events)
+            private ConditionRefreshWalk(List<IFilterTarget> events)
             {
                 m_events = events;
             }
 
             /// <summary>
-            /// Refreshes the descendants of a node.
+            /// Refreshes the descendants of a node and the targets of its notifiers.
             /// </summary>
             public static void RefreshDescendants(
                 ISystemContext context,
@@ -198,24 +238,21 @@ namespace Opc.Ua
             {
                 ConditionRefreshWalk? outer = t_current;
                 if (outer != null &&
-                    ReferenceEquals(outer.m_visited, node) &&
+                    ReferenceEquals(outer.m_override, node) &&
                     ReferenceEquals(outer.m_events, events))
                 {
-                    outer.m_visited = null;
-                    PushChildrenAndNotifierTargets(context, node, outer.m_walk, ref outer.m_targets);
+                    // the base call of the override the outer walk is calling.
+                    outer.m_override = null;
+                    outer.VisitDescendants(context, node);
                     return;
                 }
 
                 var refresh = new ConditionRefreshWalk(events);
+                refresh.m_visited.Add(node);
                 t_current = refresh;
                 try
                 {
-                    PushChildrenAndNotifierTargets(context, node, refresh.m_walk, ref refresh.m_targets);
-                    while (refresh.m_walk.TryPop(out NodeState next, out _))
-                    {
-                        refresh.m_visited = next;
-                        next.ConditionRefresh(context, events, true);
-                    }
+                    refresh.VisitDescendants(context, node);
                 }
                 finally
                 {
@@ -223,15 +260,66 @@ namespace Opc.Ua
                 }
             }
 
+            private void VisitDescendants(ISystemContext context, NodeState root)
+            {
+                SubtreeWalk walk = SubtreeWalk.Rent();
+                try
+                {
+                    // the notifiers are read after the children were refreshed: a handler of a
+                    // child may change them.
+                    if (!walk.PushChildren(context, root, revisit: true))
+                    {
+                        walk.PushNotifierTargets(root);
+                    }
+                    while (walk.TryPop(out NodeState node, out bool childrenVisited))
+                    {
+                        if (!childrenVisited)
+                        {
+                            if (!m_visited.Add(node))
+                            {
+                                continue;
+                            }
+                            if (IsOverridden((Action<ISystemContext, List<IFilterTarget>, bool>)node.ConditionRefresh))
+                            {
+                                CallOverride(context, node);
+                                continue;
+                            }
+                            node.OnConditionRefresh?.Invoke(context, node, m_events);
+                            if (walk.PushChildren(context, node, revisit: true))
+                            {
+                                continue;
+                            }
+                        }
+                        walk.PushNotifierTargets(node);
+                    }
+                }
+                finally
+                {
+                    SubtreeWalk.Return(walk);
+                }
+            }
+
+            private void CallOverride(ISystemContext context, NodeState node)
+            {
+                m_override = node;
+                try
+                {
+                    node.ConditionRefresh(context, m_events, true);
+                }
+                finally
+                {
+                    m_override = null;
+                }
+            }
+
             [ThreadStatic]
             private static ConditionRefreshWalk? t_current;
 
             private readonly List<IFilterTarget> m_events;
-            private readonly SubtreeWalk m_walk = new();
-            private HashSet<NodeState>? m_targets;
+            private readonly HashSet<NodeState> m_visited = new(new NodeIdentityComparer());
 
-            /// <summary>The node being visited, until its descendants were added to the walk.</summary>
-            private NodeState? m_visited;
+            /// <summary>The node whose override is being called, until it calls the base.</summary>
+            private NodeState? m_override;
         }
     }
 }

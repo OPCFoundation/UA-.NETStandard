@@ -2365,7 +2365,12 @@ namespace Opc.Ua.Server
                 {
                     return true;
                 }
-                ancestor = (ancestor as BaseInstanceState)?.Parent;
+                // a parent of another node manager is not one of the levels.
+                ancestor = (ancestor as BaseInstanceState)?.Parent is { } next &&
+                    PredefinedNodes.TryGetValue(next.NodeId, out NodeState? indexed) &&
+                    ReferenceEquals(indexed, next)
+                    ? next
+                    : null;
             }
             return false;
         }
@@ -2403,14 +2408,6 @@ namespace Opc.Ua.Server
             if (ServiceResult.IsBad(typeDefinitionResult))
             {
                 return (typeDefinitionResult, NodeId.Null);
-            }
-
-            if (ExceedsMaxAddNodesDepth(parentNodeId))
-            {
-                return (ServiceResult.Create(
-                    StatusCodes.BadReferenceNotAllowed,
-                    "The node would be nested more than {0} levels deep.",
-                    MaxAddNodesDepth), NodeId.Null);
             }
 
             BaseInstanceState instance;
@@ -2451,6 +2448,15 @@ namespace Opc.Ua.Server
             // registration refuses an identifier another node took, and a rollback,
             // like a removal, is not gated.
             using var editLease = new EditLease(await EnterEditAsync(cancellationToken).ConfigureAwait(false));
+
+            // checked under the gate: an edit may have moved or replaced the parent.
+            if (ExceedsMaxAddNodesDepth(parentNodeId))
+            {
+                return (ServiceResult.Create(
+                    StatusCodes.BadReferenceNotAllowed,
+                    "The node would be nested more than {0} levels deep.",
+                    MaxAddNodesDepth), NodeId.Null);
+            }
 
             // Resolve target NodeId: honour caller-supplied NodeId when present and
             // valid, otherwise allocate a fresh one from this manager's namespace.
