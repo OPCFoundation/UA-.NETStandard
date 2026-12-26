@@ -300,14 +300,18 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         }
 
         /// <summary>
-        /// Verifies that observed node IDs use their source namespace authority.
+        /// Verifies that observed node IDs use their source namespace authority, and that a
+        /// namespace the projection does not declare is not added to the server.
         /// </summary>
         /// <param name="completeContext">The complete-context flag for this test case.</param>
         /// <param name="missingAuthority">The missing-authority flag for this test case.</param>
-        [TestCase(false, false)]
-        [TestCase(true, false)]
-        [TestCase(false, true)]
-        public async Task ObservedNodeIdsUseTheirSourceNamespaceAuthority(bool completeContext, bool missingAuthority)
+        /// <param name="declared">Whether the projection declares the namespace of the source.</param>
+        [TestCase(false, false, true)]
+        [TestCase(true, false, true)]
+        [TestCase(true, false, false)]
+        [TestCase(false, true, true)]
+        public async Task ObservedNodeIdsUseTheirSourceNamespaceAuthority(
+            bool completeContext, bool missingAuthority, bool declared)
         {
             WotCompiledForm observe = WotProjectionBindingRuntimeTestHarness.Form(
                 WoTBindingCapabilityEnum.ObserveProperty,
@@ -363,10 +367,12 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     }
                     publish(notification);
                     DataValue observed = await ReceiveAsync(values).ConfigureAwait(false);
-                    if (missingAuthority)
+                    if (missingAuthority || !declared)
                     {
                         Assert.That(observed.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdInvalid));
                         Assert.That(observed.WrappedValue.IsNull, Is.True);
+                        await session.FetchNamespaceTablesAsync().ConfigureAwait(false);
+                        Assert.That(session.NamespaceUris.GetIndex("urn:observed-source") >= 0, Is.EqualTo(declared));
                         return;
                     }
                     Assert.That(observed.StatusCode, Is.EqualTo(StatusCodes.UncertainInitialValue));
@@ -383,7 +389,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 {
                     await subscription.DeleteAsync(true).ConfigureAwait(false);
                 }
-            }, dataType: "i=17").ConfigureAwait(false);
+            }, dataType: "i=17", declaredNamespace: declared ? "urn:observed-source" : null).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -663,7 +669,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             IWotProjectionBindingRuntimeFactory? runtimeFactory = null,
             UANode[]? additionalNodes = null,
             Action<Func<ValueTask>>? configureReload = null,
-            bool useRuntimeNodeSet = false)
+            bool useRuntimeNodeSet = false,
+            string? declaredNamespace = null)
         {
             string directory = Path.Combine(Path.GetTempPath(), "wot-observe-" + Guid.NewGuid().ToString("N"));
             var fixture = new ServerFixture<ReferenceServer>(telemetry => new ReferenceServer(telemetry))
@@ -681,7 +688,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     runtimeFactory ?? new WotProjectionBindingRuntimeFactory(channels);
                 Func<ValueTask> reload;
                 Func<ValueTask> remove;
-                WotProjectionDocument projection = CreateProjection(forms, dataType, valueRank, additionalNodes);
+                WotProjectionDocument projection = CreateProjection(
+                    forms, dataType, valueRank, additionalNodes, declaredNamespace: declaredNamespace);
                 if (useRuntimeNodeSet)
                 {
                     var options = new RuntimeNodeSetOptions
@@ -782,7 +790,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             string dataType = "i=6",
             int valueRank = ValueRanks.Scalar,
             UANode[]? additionalNodes = null,
-            ArrayOf<WotBindingPlan> bindingPlans = default)
+            ArrayOf<WotBindingPlan> bindingPlans = default,
+            string? declaredNamespace = null)
         {
             var nodeSet = new UANodeSet
             {
@@ -814,6 +823,10 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     }
                 ]
             };
+            if (declaredNamespace is not null)
+            {
+                nodeSet.NamespaceUris = ["urn:wot-observe", declaredNamespace];
+            }
             if (additionalNodes is not null)
             {
                 nodeSet.Items = [.. nodeSet.Items ?? [], .. additionalNodes];

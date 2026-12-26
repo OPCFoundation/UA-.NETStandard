@@ -136,6 +136,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         {
             var h = new WotProjectionBindingRuntimeTestHarness();
             ushort sourceIndex = h.Builder.Context.NamespaceUris.GetIndexOrAppend("urn:projected-input");
+            h.Builder.Context.NamespaceUris.Append("urn:projected-output");
+            string[] namespaces = h.Builder.Context.NamespaceUris.ToArray();
             MethodState method = h.AddMethod("Reference",
                 [new Argument { Name = "Input", DataType = Ua.DataTypeIds.NodeId, ValueRank = ValueRanks.Scalar }],
                 [new Argument { Name = "Output", DataType = Ua.DataTypeIds.NodeId, ValueRank = ValueRanks.Scalar }]);
@@ -193,6 +195,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Assert.That(outputs[0].TryGetValue(out NodeId output), Is.True);
             Assert.That(NodeId.ToExpandedNodeId(output, h.Builder.Context.NamespaceUris),
                 Is.EqualTo(new ExpandedNodeId("Result", "urn:projected-output")));
+            Assert.That(h.Builder.Context.NamespaceUris.ToArray(), Is.EqualTo(namespaces));
         }
     }
 }

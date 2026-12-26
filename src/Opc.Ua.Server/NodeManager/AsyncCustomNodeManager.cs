@@ -9669,8 +9669,8 @@ namespace Opc.Ua.Server
                     continue;
                 }
 
-                var events = new List<IFilterTarget>();
-                var nodesToRefresh = new List<NodeState>();
+                // each node to refresh with the registration of the item on it.
+                var nodesToRefresh = new List<(NodeState Node, MonitoredNode2? Notifier)>();
 
                 using NodeManagerOperation nodeOperation = BeginNodeManagerOperation();
                 using (await AcquireSemaphoreAsync(m_monitoredItemSemaphore, cancellationToken).ConfigureAwait(false))
@@ -9678,9 +9678,9 @@ namespace Opc.Ua.Server
                     // check for server subscription.
                     if (monitoredItem.NodeId == ObjectIds.Server)
                     {
-                        if (!RootNotifiers.IsEmpty)
+                        foreach (NodeState root in RootNotifiers.Values)
                         {
-                            nodesToRefresh.AddRange(RootNotifiers.Values);
+                            nodesToRefresh.Add((root, FindRefreshNotifier(root, monitoredItem)));
                         }
                     }
                     else
@@ -9694,40 +9694,144 @@ namespace Opc.Ua.Server
                         // get the refresh events.
                         if (monitoredItem.ManagerHandle is { } handle)
                         {
-                            nodesToRefresh.Add(handle.Node);
+                            nodesToRefresh.Add((handle.Node, FindRefreshNotifier(handle.Node, monitoredItem)));
                         }
                     }
                 }
 
-                // block and wait for the refresh.
-                for (int jj = 0; jj < nodesToRefresh.Count; jj++)
+                // the events are admitted only for the session and user of the request.
+                var admission = EventDeliveryAdmission.From(context);
+                var events = new List<IFilterTarget>();
+                foreach ((NodeState node, MonitoredNode2? notifier) in nodesToRefresh)
                 {
-                    nodesToRefresh[jj].ConditionRefresh(systemContext, events, true);
-                }
+                    // block and wait for the refresh.
+                    events.Clear();
+                    node.ConditionRefresh(systemContext, events, true);
 
-                // queue the events.
-                for (int jj = 0; jj < events.Count; jj++)
-                {
-                    // verify if the event can be received by the current monitored item
-                    ServiceResult result = await ValidateEventRolePermissionsAsync(monitoredItem, events[jj], cancellationToken).ConfigureAwait(false);
-                    if (ServiceResult.IsBad(result))
+                    // queue the events through the event delivery engine, with the checks of
+                    // an event reported on the notifier they were collected from.
+                    for (int jj = 0; jj < events.Count; jj++)
                     {
-                        continue;
-                    }
-                    if (MonitoredItemFastPath.TryGetNative(monitoredItem, out EventMonitoredItem? concreteItem))
-                    {
-                        concreteItem.QueueEventIfCurrent(
-                            context.Session, context.NotificationAuthorization, events[jj], null, null);
-                    }
-                    else
-                    {
-                        monitoredItem.QueueEvent(events[jj]);
+                        await EventDeliveryEngine.DeliverAsync(
+                            Server,
+                            this,
+                            events[jj],
+                            monitoredItem,
+                            notifier,
+                            admission,
+                            cancellationToken).ConfigureAwait(false);
                     }
                 }
             }
 
             // all done.
             return ServiceResult.Good;
+        }
+
+        /// <summary>
+        /// The notifier registration that checks the events refreshed from
+        /// <paramref name="node"/> for <paramref name="monitoredItem"/>: the item's registration
+        /// on that notifier (as <see cref="IMonitoredItemManager.SubscribeToEvents"/> makes it
+        /// for a Server subscription), else the notifier its handle links, else null.
+        /// </summary>
+        private MonitoredNode2? FindRefreshNotifier(NodeState node, IEventMonitoredItem monitoredItem)
+        {
+            return FindEventNotifier(node.NodeId, monitoredItem.Id) ?? monitoredItem.ManagerHandle?.MonitoredNode;
+        }
+
+        /// <summary>
+        /// The registration of the all-events item <paramref name="monitoredItem"/> on the
+        /// root notifiers of this node manager: the only one, or the one whose notifier has
+        /// every effective access restriction of the others. A notifier without its own
+        /// AccessRestrictions has the DefaultAccessRestrictions of its namespace, read with the
+        /// subscriber context the delivery check uses. <c>Ambiguous</c> is set when no registration covers
+        /// all restrictions, or when the namespace defaults cannot be read. A registration
+        /// chosen among several comes with the root restrictions it was chosen by, which must
+        /// still hold when the event is queued.
+        /// </summary>
+        internal async ValueTask<(MonitoredNode2? Registration, bool Ambiguous, RootRestrictionSnapshot? Roots)>
+            FindRootEventNotifierAsync(
+            IEventMonitoredItem monitoredItem,
+            CancellationToken cancellationToken)
+        {
+            List<MonitoredNode2>? registrations = null;
+            foreach (NodeState root in RootNotifiers.Values)
+            {
+                if (FindEventNotifier(root.NodeId, monitoredItem.Id) is { } registration)
+                {
+                    (registrations ??= []).Add(registration);
+                }
+            }
+            if (registrations == null)
+            {
+                return (null, false, null);
+            }
+            if (registrations.Count == 1)
+            {
+                return (registrations[0], false, null);
+            }
+            var nodes = new NodeState[registrations.Count];
+            for (int ii = 0; ii < nodes.Length; ii++)
+            {
+                nodes[ii] = registrations[ii].Node;
+            }
+            var snapshot = new RootRestrictionSnapshot(Server, monitoredItem, nodes);
+            var effective = new AccessRestrictionType[registrations.Count];
+            AccessRestrictionType all = AccessRestrictionType.None;
+            OperationContext? operationContext = null;
+            try
+            {
+                ServerSystemContext? systemContext = null;
+                for (int ii = 0; ii < registrations.Count; ii++)
+                {
+                    NodeState node = registrations[ii].Node;
+                    if (node.AccessRestrictions is { } restrictions)
+                    {
+                        effective[ii] = restrictions;
+                    }
+                    else
+                    {
+                        // the subscriber's accepted-channel context, as the delivery check
+                        // reads the namespace defaults with it.
+                        operationContext ??= MonitoredReadAuthorization.CreateContext(monitoredItem);
+                        systemContext ??= new ServerSystemContext(Server, operationContext);
+                        NamespaceDefaultPermissions defaults = await NamespaceDefaultPermissionReader.ReadAsync(
+                            Server, systemContext, node.NodeId.NamespaceIndex, cancellationToken).ConfigureAwait(false);
+                        if (ServiceResult.IsBad(defaults.Status))
+                        {
+                            return (null, true, null);
+                        }
+                        effective[ii] = defaults.DefaultAccessRestrictions;
+                    }
+                    all |= effective[ii];
+                }
+            }
+            finally
+            {
+                operationContext?.Dispose();
+            }
+            snapshot.Complete(effective);
+            for (int ii = 0; ii < registrations.Count; ii++)
+            {
+                if (effective[ii] == all)
+                {
+                    return (registrations[ii], false, snapshot);
+                }
+            }
+            return (null, true, null);
+        }
+
+        /// <summary>
+        /// The <see cref="MonitoredNode2"/> of the notifier <paramref name="notifierId"/> when
+        /// the event item <paramref name="monitoredItemId"/> is registered on it, otherwise null.
+        /// </summary>
+        internal MonitoredNode2? FindEventNotifier(NodeId notifierId, uint monitoredItemId)
+        {
+            return !notifierId.IsNull &&
+                m_monitoredItemManager.MonitoredNodes.TryGetValue(notifierId, out MonitoredNode2? monitoredNode) &&
+                monitoredNode.ContainsEventItem(monitoredItemId)
+                ? monitoredNode
+                : null;
         }
 
         /// <summary>

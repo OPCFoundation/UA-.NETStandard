@@ -469,8 +469,15 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 }
                 IServiceMessageContext sourceContext = response.Context ??
                     new ServiceMessageContext(context.Telemetry, context.EncodeableFactory);
-                var values = response.Outputs.Select(value => WotBindingValueMapper.Translate(
-                    value.WrappedValue, sourceContext, localContext, allowNamespaceGrowth: true)).ToArrayOf();
+                var values = new Variant[response.Outputs.Count];
+                for (int index = 0; index < values.Length; index++)
+                {
+                    if (!WotBindingValueMapper.TryTranslate(
+                        response.Outputs[index].WrappedValue, sourceContext, localContext, out values[index]))
+                    {
+                        return new MethodInvocationResult(StatusCodes.BadNodeIdInvalid);
+                    }
+                }
                 ServiceResult outputStatus = ValidateArguments(context, values, outputs);
                 if (ServiceResult.IsBad(outputStatus))
                 {

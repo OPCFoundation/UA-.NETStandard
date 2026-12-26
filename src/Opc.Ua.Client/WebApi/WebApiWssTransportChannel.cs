@@ -41,7 +41,8 @@ namespace Opc.Ua.Client.WebApi
     /// Bearer authentication rides in the sub-protocol name because
     /// browser WebSocket APIs forbid custom HTTP headers; supply the
     /// token via <see cref="WebApiClientOptions.BearerToken"/> and the
-    /// channel appends it to the negotiated sub-protocol.
+    /// channel includes it in the offer. The peer must select an offered
+    /// protocol before the channel opens.
     /// </para>
     /// </remarks>
     public sealed class WebApiWssTransportChannel : ITransportChannel, ISecureChannel
@@ -181,17 +182,11 @@ namespace Opc.Ua.Client.WebApi
                 SecurityPolicyRegistry = settings.SecurityPolicyRegistry
             };
 
-            string subProtocol = string.IsNullOrEmpty(m_userOptions.BearerToken)
-                ? Profiles.OpcUaWsSubProtocolOpenApi
-                : Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + m_userOptions.BearerToken;
-
-            if (!string.IsNullOrEmpty(m_userOptions.BearerToken))
+            string? bearerToken = m_userOptions.BearerToken;
+            bool hasBearerToken = !string.IsNullOrEmpty(bearerToken);
+            if (hasBearerToken)
             {
-                // Bearer-in-sub-protocol exposes the token to every
-                // TCP intermediary in the 101 handshake (the spec requires
-                // the server to echo the selected sub-protocol). When the
-                // negotiated URL is not wss://, refuse to send the token
-                // in cleartext.
+                // Never send the companion token without TLS, even if the server does not echo it.
                 if (!IsSecureScheme(endpointUrl))
                 {
                     throw ServiceResultException.Create(
@@ -202,8 +197,19 @@ namespace Opc.Ua.Client.WebApi
                 m_logger.WSSOpcuaOpenapiAccesstokenBearerToken();
             }
 
+            bool offerBase = !hasBearerToken || m_userOptions.OfferWssBearerAsCompanion;
+            string? bearerProtocol = hasBearerToken
+                ? Profiles.OpcUaWsSubProtocolOpenApiBearerPrefix + bearerToken
+                : null;
             var ws = new ClientWebSocket();
-            ws.Options.AddSubProtocol(subProtocol);
+            if (offerBase)
+            {
+                ws.Options.AddSubProtocol(Profiles.OpcUaWsSubProtocolOpenApi);
+            }
+            if (bearerProtocol != null)
+            {
+                ws.Options.AddSubProtocol(bearerProtocol);
+            }
 
             if (settings.ClientCertificate != null)
             {
@@ -258,7 +264,8 @@ namespace Opc.Ua.Client.WebApi
                 using var opening = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
                 try
                 {
-                    await connection.OpenAsync(endpointUrl, opening.Token).ConfigureAwait(false);
+                    await connection.OpenAsync(endpointUrl, offerBase, bearerProtocol, opening.Token)
+                        .ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (timeout.IsCancellationRequested && !ct.IsCancellationRequested)
                 {
@@ -575,7 +582,7 @@ namespace Opc.Ua.Client.WebApi
                 Receiver = ReceiveResponsesAsync();
             }
 
-            public async Task OpenAsync(Uri endpointUrl, CancellationToken ct)
+            public async Task OpenAsync(Uri endpointUrl, bool offerBase, string? bearerProtocol, CancellationToken ct)
             {
                 if (!TryBeginOperation())
                 {
@@ -584,8 +591,25 @@ namespace Opc.Ua.Client.WebApi
                 try
                 {
                     using var opening = CancellationTokenSource.CreateLinkedTokenSource(ct, ShutdownToken);
-                    await Socket.ConnectAsync(endpointUrl, opening.Token).ConfigureAwait(false);
+                    try
+                    {
+                        await Socket.ConnectAsync(endpointUrl, opening.Token).ConfigureAwait(false);
+                    }
+                    catch (WebSocketException ex) when (IsSubProtocolError(ex, bearerProtocol))
+                    {
+                        // Do not retain the framework exception: it can include the offered credential.
+                        throw SubProtocolNegotiationFailed();
+                    }
                     opening.Token.ThrowIfCancellationRequested();
+                    string? selected = Socket.SubProtocol;
+                    bool selectedBase = offerBase &&
+                        string.Equals(selected, Profiles.OpcUaWsSubProtocolOpenApi, StringComparison.Ordinal);
+                    bool selectedBearer = bearerProtocol != null &&
+                        string.Equals(selected, bearerProtocol, StringComparison.Ordinal);
+                    if (!selectedBase && !selectedBearer)
+                    {
+                        throw SubProtocolNegotiationFailed();
+                    }
                     Opened.TrySetResult(true);
                 }
                 finally
@@ -1075,6 +1099,33 @@ namespace Opc.Ua.Client.WebApi
                 throw new ObjectDisposedException(nameof(WebApiWssTransportChannel));
             }
         }
+
+        /// <summary>
+        /// Identifies protocol errors even when .NET Framework only reports the offer in the message.
+        /// </summary>
+        internal static bool IsSubProtocolError(WebSocketException error, string? bearerProtocol)
+        {
+            if (error.WebSocketErrorCode == WebSocketError.UnsupportedProtocol)
+            {
+                return true;
+            }
+            if (!string.IsNullOrEmpty(bearerProtocol))
+            {
+                for (Exception? current = error; current != null; current = current.InnerException)
+                {
+                    if (current.Message.IndexOf(bearerProtocol, StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private static ServiceResultException SubProtocolNegotiationFailed() =>
+            ServiceResultException.Create(
+                StatusCodes.BadNotConnected,
+                "WSS OpenAPI subprotocol negotiation failed. The server must select an offered subprotocol.");
 
         private static ServiceResultException BadNotConnected()
         {

@@ -552,8 +552,11 @@ every event. The cache is invalidated when:
 
 If you publish events via your own helper that pushes directly into a
 list of `IEventMonitoredItem`, use
-`EventManager.ReportEventAsync(event, nodeManager, items, ct)` — it
-applies the same per-item permission gate before queueing.
+`EventManager.ReportEventAsync(event, nodeManager, items, ct)`. It
+delivers through the same engine as a live event, so it applies the same
+audit gate, session and channel checks, notifier access restrictions and
+per-item `ReceiveEvents` verdicts (shared with the notifier's cache)
+before queueing. Condition refresh delivers through the same engine.
 
 ### The `Affected` array is NOT filtered
 
