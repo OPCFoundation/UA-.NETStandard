@@ -904,6 +904,41 @@ namespace Opc.Ua.Client.Tests
             Assert.That(ServerUriOf(session), Is.EqualTo(set.Primary.ApplicationUri));
         }
 
+        /// <summary>
+        /// FailoverAsync is refused when the session closes while the target is
+        /// selected, and afterwards.
+        /// </summary>
+        [Test]
+        public async Task FailoverAsyncOnClosingSessionThrowsAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token).ConfigureAwait(false);
+            var handler = new ApplicationRedundancyHandler(set.Primary, set.Backup);
+            await using UaManagedSession session = await set.ConnectAsync(
+                new ServerRedundancyOptions { ProbeMemberServiceLevel = false, ServiceLevelMonitoringInterval = null },
+                timeout.Token,
+                redundancyHandler: handler).ConfigureAwait(false);
+            handler.Active = set.Backup;
+            int selections = 0;
+            handler.Selecting = () =>
+            {
+                selections++;
+                session.StateMachine.RequestClose();
+            };
+
+            for (int call = 0; call < 2; call++)
+            {
+                await Assert.ThatAsync(
+                    () => session.FailoverAsync(ct: timeout.Token),
+                    Throws.TypeOf<ServiceResultException>()
+                        .With.Property(nameof(ServiceResultException.StatusCode))
+                        .EqualTo((StatusCode)StatusCodes.BadInvalidState)).ConfigureAwait(false);
+            }
+
+            Assert.That(selections, Is.EqualTo(1), "A closing session selects no target.");
+            Assert.That(set.Backup.SessionCount, Is.Zero);
+        }
+
         private static string? ServerUriOf(UaManagedSession session)
         {
             return session.ConfiguredEndpoint.Description.Server?.ApplicationUri;
@@ -1008,6 +1043,11 @@ namespace Opc.Ua.Client.Tests
                 set => Volatile.Write(ref m_active, value);
             }
 
+            /// <summary>
+            /// Called before a target is selected.
+            /// </summary>
+            public Action? Selecting { get; set; }
+
             public ValueTask<ServerRedundancyInfo> FetchRedundancyInfoAsync(
                 ISession session,
                 CancellationToken ct = default)
@@ -1023,6 +1063,7 @@ namespace Opc.Ua.Client.Tests
                 ServerRedundancyInfo redundancyInfo,
                 ConfiguredEndpoint currentEndpoint)
             {
+                Selecting?.Invoke();
                 return Active is { } active && active.Endpoint.EndpointUrl != currentEndpoint.EndpointUrl
                     ? active.Endpoint
                     : null;
