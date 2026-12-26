@@ -713,9 +713,12 @@ namespace Opc.Ua.Core.Tests.Stack.Server
 
         private sealed class QueueServer : ServerBase, IServerBase, ISessionlessInvokeServer, IAsyncDisposable
         {
-            void ISessionlessInvokeServer.ValidateSessionlessInvoke(SecureChannelContext secureChannelContext)
+            IServiceRequest ISessionlessInvokeServer.ValidateSessionlessInvoke(
+                SessionlessInvokeRequest envelope,
+                SecureChannelContext secureChannelContext)
             {
                 // accepts every channel
+                return envelope.Request!;
             }
 
             public QueueServer(

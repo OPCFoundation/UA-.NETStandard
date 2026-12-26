@@ -212,6 +212,35 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             Assert.That(RequestHandleReader.FromBinary(damaged), Is.Zero);
         }
 
+        /// <summary>
+        /// The encoding id may also be written in the longer numeric form
+        /// (OPC 10000-6 §5.2.2.9).
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ReadsHandleAfterNumericEncodingId(bool envelope)
+        {
+            ReadRequest read = CreateOversizedRequest(stringAuthenticationToken: true);
+            IServiceRequest request = envelope
+                ? new SessionlessInvokeRequest { ServiceId = DataTypes.ReadRequest, Request = read }
+                : read;
+            byte[] fourByte = BinaryEncoder.EncodeMessage(request, CreateContext(0));
+            Assert.That(fourByte[0], Is.EqualTo(1), "The encoder writes the four byte form.");
+            byte[] numeric = [2, 0, 0, fourByte[2], fourByte[3], 0, 0, .. fourByte.AsSpan(4)];
+
+            Assert.That(RequestHandleReader.FromBinary(numeric), Is.EqualTo(kRequestHandle));
+            for (int length = 0; length < 30; length++)
+            {
+                Assert.That(RequestHandleReader.FromBinary(numeric.AsSpan(0, length).ToArray()), Is.Zero);
+            }
+
+            // the same identifier in another namespace is not the envelope
+            numeric[1] = 1;
+            Assert.That(
+                RequestHandleReader.FromBinary(numeric),
+                envelope ? Is.Not.EqualTo(kRequestHandle) : Is.EqualTo(kRequestHandle));
+        }
+
         [Test]
         public void CreateFaultEchoesRequestHandleOfUndecodedRequest()
         {

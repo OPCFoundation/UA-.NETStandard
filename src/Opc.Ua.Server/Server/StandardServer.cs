@@ -2413,14 +2413,23 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        void ISessionlessInvokeServer.ValidateSessionlessInvoke(SecureChannelContext secureChannelContext)
+        IServiceRequest ISessionlessInvokeServer.ValidateSessionlessInvoke(
+            SessionlessInvokeRequest envelope,
+            SecureChannelContext secureChannelContext)
         {
             ServerInternalData serverInternal = m_serverInternal ??
                 throw new ServiceResultException(StatusCodes.BadServerHalted);
             try
             {
+                // the body is only decoded for a Service that does not need a Session
+                IServiceRequest request = envelope.Request ??
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadServiceUnsupported,
+                        "The Service {0} cannot be invoked without a Session.",
+                        envelope.ServiceId);
                 SessionManager.Require(serverInternal.SessionManager)
                     .ValidateSessionlessInvoke(secureChannelContext);
+                return request;
             }
             catch (ServiceResultException e)
             {

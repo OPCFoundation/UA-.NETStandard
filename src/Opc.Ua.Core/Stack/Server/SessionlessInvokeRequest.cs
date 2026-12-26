@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Buffers;
 
 namespace Opc.Ua
 {
@@ -179,31 +180,42 @@ namespace Opc.Ua
 
             // The indexes are those of the Server when the version is given: the lists are
             // ignored then, and the version is checked when the request is dispatched.
-            if (UrisVersion == 0)
+            if (UrisVersion != 0)
             {
-                ushort[] namespaces = CreateMapping(
-                    decoder.Context.NamespaceUris, NamespaceUris, "namespaceUris");
-                ushort[] servers = CreateMapping(
-                    decoder.Context.ServerUris, ServerUris, "serverUris");
-                switch (decoder)
-                {
-                    case BinaryDecoder binary:
-                        binary.SetIndexMappings(namespaces, servers);
-                        break;
-                    case JsonDecoder json:
-                        json.SetIndexMappings(namespaces, servers);
-                        break;
-                    default:
-                        throw ServiceResultException.Create(
-                            StatusCodes.BadDecodingError,
-                            "A SessionlessInvoke request cannot be decoded from {0}.",
-                            decoder.EncodingType);
-                }
+                Request = ReadBody(decoder);
+                return;
             }
 
+            CheckUriCount(NamespaceUris, "namespaceUris");
+            CheckUriCount(ServerUris, "serverUris");
+            ushort[] namespaces = ArrayPool<ushort>.Shared.Rent(kIndexCount);
+            ushort[] servers = ArrayPool<ushort>.Shared.Rent(kIndexCount);
             try
             {
-                Request = decoder.ReadEncodeable<IServiceRequest>("Body", new ExpandedNodeId(ServiceId));
+                FillMapping(namespaces, decoder.Context.NamespaceUris, NamespaceUris);
+                FillMapping(servers, decoder.Context.ServerUris, ServerUris);
+                SetIndexMappings(decoder, namespaces, servers);
+                Request = ReadBody(decoder);
+            }
+            finally
+            {
+                // the decoder must not use the arrays once they are returned
+                SetIndexMappings(decoder, null, null);
+                ArrayPool<ushort>.Shared.Return(namespaces);
+                ArrayPool<ushort>.Shared.Return(servers);
+            }
+        }
+
+        /// <summary>
+        /// Reads the request of the Service in the body.
+        /// </summary>
+        /// <exception cref="ServiceResultException">The body is not that request.</exception>
+        private IServiceRequest ReadBody(IDecoder decoder)
+        {
+            IServiceRequest request;
+            try
+            {
+                request = decoder.ReadEncodeable<IServiceRequest>("Body", new ExpandedNodeId(ServiceId));
             }
             catch (ServiceResultException e) when (e.StatusCode == StatusCodes.BadDecodingError)
             {
@@ -222,7 +234,8 @@ namespace Opc.Ua
                     ServiceId);
             }
 
-            Request.RequestHeader ??= new RequestHeader();
+            request.RequestHeader ??= new RequestHeader();
+            return request;
         }
 
         /// <inheritdoc/>
@@ -254,15 +267,32 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Maps the indexes used in the envelope to those of the Server.
+        /// Sets the mappings the decoder applies to the indexes it reads.
         /// </summary>
-        /// <param name="table">The table of the Server.</param>
-        /// <param name="uris">The URIs of the envelope, starting with index 1.</param>
-        /// <param name="name">The name of the parameter.</param>
-        /// <returns>The index in <paramref name="table"/> for each index. It covers every index
-        /// the Server uses, so that none keeps its value for lack of a mapping.</returns>
+        /// <exception cref="ServiceResultException">The decoder does not map indexes.</exception>
+        private static void SetIndexMappings(IDecoder decoder, ushort[]? namespaces, ushort[]? servers)
+        {
+            switch (decoder)
+            {
+                case BinaryDecoder binary:
+                    binary.SetIndexMappings(namespaces, servers);
+                    break;
+                case JsonDecoder json:
+                    json.SetIndexMappings(namespaces, servers);
+                    break;
+                default:
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadDecodingError,
+                        "A SessionlessInvoke request cannot be decoded from {0}.",
+                        decoder.EncodingType);
+            }
+        }
+
+        /// <summary>
+        /// Limits the number of URIs in the envelope.
+        /// </summary>
         /// <exception cref="ServiceResultException">There are too many URIs.</exception>
-        private static ushort[] CreateMapping(StringTable table, ArrayOf<string?> uris, string name)
+        private static void CheckUriCount(ArrayOf<string?> uris, string name)
         {
             if (uris.Count > MaxUris)
             {
@@ -273,14 +303,30 @@ namespace Opc.Ua
                     name,
                     MaxUris);
             }
+        }
 
-            ushort[] mapping = new ushort[Math.Max(uris.Count + 1, table.Count)];
-            for (int ii = 1; ii < mapping.Length; ii++)
+        /// <summary>
+        /// Maps the indexes used in the envelope to those of the Server.
+        /// </summary>
+        /// <remarks>
+        /// The decoders keep an index beyond the mapping, so it covers every index: one that is
+        /// kept would name whatever the Server adds to its table later.
+        /// </remarks>
+        /// <param name="mapping">Receives the index in <paramref name="table"/> for each index.</param>
+        /// <param name="table">The table of the Server.</param>
+        /// <param name="uris">The URIs of the envelope, starting with index 1.</param>
+        private static void FillMapping(ushort[] mapping, StringTable table, ArrayOf<string?> uris)
+        {
+            mapping.AsSpan().Fill(UnknownIndex);
+            mapping[0] = 0;
+            for (int ii = 0; ii < uris.Count; ii++)
             {
-                int index = ii <= uris.Count ? table.GetIndex(uris[ii - 1]!) : -1;
-                mapping[ii] = index >= 0 ? (ushort)index : UnknownIndex;
+                int index = table.GetIndex(uris[ii]!);
+                if (index >= 0)
+                {
+                    mapping[ii + 1] = (ushort)index;
+                }
             }
-            return mapping;
         }
 
         /// <summary>
@@ -333,6 +379,11 @@ namespace Opc.Ua
                 return MemberwiseClone();
             }
         }
+
+        /// <summary>
+        /// The number of indexes a NodeId can have.
+        /// </summary>
+        private const int kIndexCount = ushort.MaxValue + 1;
 
         private RequestHeader m_requestHeader = new();
     }

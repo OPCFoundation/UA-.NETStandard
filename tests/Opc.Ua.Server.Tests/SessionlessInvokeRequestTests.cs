@@ -4,6 +4,7 @@
 using System;
 using System.Linq;
 using System.Text;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.Tests;
 
@@ -82,7 +83,8 @@ namespace Opc.Ua.Server.Tests
 
         /// <summary>
         /// An index the envelope does not define, or whose URI is null, empty or not known,
-        /// is no index of the server: it must not address another namespace.
+        /// is no index of the server: it must not address another namespace, also not one the
+        /// server adds later.
         /// </summary>
         [Test]
         public void UndefinedIndexesAddressNoNamespace([Values] bool json)
@@ -100,8 +102,12 @@ namespace Opc.Ua.Server.Tests
                 {
                     NodesToRead =
                     [
-                        .. new ushort[] { 0, 1, 2, 3, ushort.MaxValue }
-                            .Select(ii => new ReadValueId { NodeId = new NodeId("a", ii) })
+                        .. new ushort[] { 0, 1, 2, 3, 7, 40000, ushort.MaxValue }
+                            .Select(ii => new ReadValueId
+                            {
+                                NodeId = new NodeId("a", ii),
+                                DataEncoding = new QualifiedName("b", ii)
+                            })
                     ]
                 });
                 envelope.NamespaceUris = uris;
@@ -111,10 +117,15 @@ namespace Opc.Ua.Server.Tests
                 Assert.That(request.NodesToRead[0].NodeId.NamespaceIndex, Is.Zero);
                 for (int ii = 1; ii < request.NodesToRead.Count; ii++)
                 {
+                    string message = $"index {ii} of [{string.Join(",", uris)}]";
                     Assert.That(
                         request.NodesToRead[ii].NodeId.NamespaceIndex,
-                        Is.GreaterThanOrEqualTo(3),
-                        $"index {ii} of [{string.Join(",", uris)}]");
+                        Is.EqualTo(ushort.MaxValue),
+                        message);
+                    Assert.That(
+                        request.NodesToRead[ii].DataEncoding.NamespaceIndex,
+                        Is.EqualTo(ushort.MaxValue),
+                        message);
                 }
             }
         }
@@ -238,6 +249,92 @@ namespace Opc.Ua.Server.Tests
             context.MaxStringLength = 10;
             envelope.LocaleIds = [new string('x', 11)];
             AssertRefused(() => _ = Decode(envelope, json, context), StatusCodes.BadEncodingLimitsExceeded);
+
+            context = Context();
+            context.MaxMessageSize = 20;
+            AssertRefused(() => _ = Decode(envelope, json, context), StatusCodes.BadEncodingLimitsExceeded);
+        }
+
+        /// <summary>
+        /// A decoder that cannot translate the indexes must not leave them as they are.
+        /// </summary>
+        [Test]
+        public void ADecoderWithoutIndexMappingIsRefused()
+        {
+            var decoder = new Mock<IDecoder>();
+            decoder.Setup(d => d.Context).Returns(Context());
+            decoder.Setup(d => d.ReadUInt32("ServiceId")).Returns(DataTypes.ReadRequest);
+
+            AssertRefused(
+                () => new SessionlessInvokeRequest().Decode(decoder.Object),
+                StatusCodes.BadDecodingError);
+        }
+
+        /// <summary>
+        /// The parameters of a SessionlessInvoke envelope do not hide the park sink, whichever
+        /// of the two is set first.
+        /// </summary>
+        [Test]
+        public void SessionlessInvokeKeepsTheParkSink()
+        {
+            using var lifetime = new RequestLifetime();
+            Assert.That(lifetime.SessionlessInvoke, Is.Null);
+            Assert.That(lifetime.ParkSink, Is.Null);
+
+            var first = new RequestParkSink();
+            var envelope = new SessionlessInvokeParameters(1, default);
+            lifetime.ParkSink = first;
+            lifetime.SessionlessInvoke = envelope;
+            Assert.That(lifetime.SessionlessInvoke, Is.SameAs(envelope));
+            Assert.That(lifetime.ParkSink, Is.SameAs(first));
+
+            var second = new RequestParkSink();
+            lifetime.ParkSink = second;
+            Assert.That(lifetime.SessionlessInvoke, Is.SameAs(envelope));
+            Assert.That(lifetime.ParkSink, Is.SameAs(second));
+
+            envelope.NotifyParked();
+            Assert.That(second.ParkedTask.IsCompleted, Is.True);
+            Assert.That(first.ParkedTask.IsCompleted, Is.False);
+
+            lifetime.SessionlessInvoke = null;
+            Assert.That(lifetime.SessionlessInvoke, Is.Null);
+            Assert.That(lifetime.ParkSink, Is.SameAs(second));
+        }
+
+        [Test]
+        public void ClonesAreEqualAndIndependent()
+        {
+            SessionlessInvokeRequest request = CreateRead();
+            var requestClone = (SessionlessInvokeRequest)request.Clone();
+            Assert.That(requestClone.Request, Is.Not.SameAs(request.Request));
+            Assert.That(requestClone.IsEqual(request), Is.True);
+            Assert.That(request.IsEqual(request), Is.True);
+            Assert.That(request.IsEqual(null), Is.False);
+            requestClone.RequestHeader.RequestHandle++;
+            Assert.That(requestClone.IsEqual(request), Is.False);
+
+            var response = new SessionlessInvokeResponse(new ReadResponse(), includeUris: true);
+            var responseClone = (SessionlessInvokeResponse)response.Clone();
+            Assert.That(responseClone.Response, Is.Not.SameAs(response.Response));
+            Assert.That(responseClone.IsEqual(response), Is.True);
+            Assert.That(response.IsEqual(null), Is.False);
+            responseClone.ResponseHeader.RequestHandle++;
+            Assert.That(responseClone.IsEqual(response), Is.False);
+        }
+
+        /// <summary>
+        /// A response without a numeric type id cannot be sent in the envelope.
+        /// </summary>
+        [Test]
+        public void AResponseWithoutANumericTypeIdIsRefused()
+        {
+            var response = new Mock<IServiceResponse>();
+            response.Setup(r => r.TypeId).Returns(new ExpandedNodeId("response", 1));
+
+            AssertRefused(
+                () => Encode(new SessionlessInvokeResponse(response.Object, includeUris: false), json: false),
+                StatusCodes.BadEncodingError);
         }
 
         /// <summary>

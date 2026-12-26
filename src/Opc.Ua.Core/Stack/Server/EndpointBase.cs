@@ -408,16 +408,12 @@ namespace Opc.Ua
             RequestLifetime requestLifetime)
         {
             var envelope = (SessionlessInvokeRequest)request;
-            if (envelope.Request is not { } serviceRequest ||
-                ServerForContext is not ISessionlessInvokeServer server)
+            if (ServerForContext is not ISessionlessInvokeServer server)
             {
-                throw ServiceResultException.Create(
-                    StatusCodes.BadServiceUnsupported,
-                    "The Service {0} cannot be invoked without a Session.",
-                    envelope.ServiceId);
+                throw new ServiceResultException(StatusCodes.BadServiceUnsupported);
             }
 
-            server.ValidateSessionlessInvoke(secureChannelContext);
+            IServiceRequest serviceRequest = server.ValidateSessionlessInvoke(envelope, secureChannelContext);
 
             ServiceDefinition service = FindService(serviceRequest.TypeId);
             requestLifetime.SessionlessInvoke = new SessionlessInvokeParameters(

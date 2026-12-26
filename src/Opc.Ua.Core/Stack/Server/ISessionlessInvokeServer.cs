@@ -13,10 +13,14 @@ namespace Opc.Ua
         /// Checks that the server accepts an envelope from the channel. It runs before the
         /// Service in the envelope, which checks the caller as for a request without one.
         /// </summary>
+        /// <param name="envelope">The envelope.</param>
         /// <param name="secureChannelContext">The channel the envelope arrived on.</param>
+        /// <returns>The request of the Service to invoke.</returns>
         /// <exception cref="ServiceResultException">Bad_ServiceUnsupported if Session-less
-        /// invocation is not enabled, or Bad_SecurityModeInsufficient if the channel does not
-        /// encrypt.</exception>
-        void ValidateSessionlessInvoke(SecureChannelContext secureChannelContext);
+        /// invocation is not enabled or the Service needs a Session, or
+        /// Bad_SecurityModeInsufficient if the channel does not encrypt.</exception>
+        IServiceRequest ValidateSessionlessInvoke(
+            SessionlessInvokeRequest envelope,
+            SecureChannelContext secureChannelContext);
     }
 }

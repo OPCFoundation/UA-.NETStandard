@@ -493,6 +493,13 @@ namespace Opc.Ua.Server.Tests.Compliance
                         NoneChannel("SessionlessInvokeCounted")).ConfigureAwait(false),
                     StatusCodes.BadSecurityModeInsufficient);
                 Assert.That(Rejected(), Is.EqualTo(requests + 1));
+
+                // a service that needs a session
+                AssertFault(
+                    await InvokeAsync(Envelope(new CreateSubscriptionRequest { RequestHeader = header }, 0))
+                        .ConfigureAwait(false),
+                    StatusCodes.BadServiceUnsupported);
+                Assert.That(Rejected(), Is.EqualTo(requests + 2));
             }).ConfigureAwait(false);
         }
 
@@ -618,6 +625,33 @@ namespace Opc.Ua.Server.Tests.Compliance
                 authenticator.Release();
                 m_server.CurrentInstance.IdentityRegistry.Unregister(authenticator);
             }
+        }
+
+        /// <summary>
+        /// The session manager refuses a service that needs a session for a request that came
+        /// in an envelope, also with the token of a session.
+        /// </summary>
+        [Test]
+        public async Task SessionlessInvokeIsCheckedBySessionManagerAsync()
+        {
+            await WithSessionlessAsync(async header =>
+            {
+                var manager = (SessionManager)m_server.CurrentInstance.SessionManager;
+                foreach (RequestHeader requestHeader in new[] { header, CoreUtils.Clone(m_session.Header)! })
+                {
+                    using var lifetime = new RequestLifetime
+                    {
+                        SessionlessInvoke = new SessionlessInvokeParameters(0, default)
+                    };
+                    await Assert.ThatAsync(
+                        async () => await manager.ValidateRequestAsync(
+                            requestHeader, m_session.Channel, RequestType.CreateSubscription, lifetime)
+                            .ConfigureAwait(false),
+                        Throws.TypeOf<ServiceResultException>()
+                            .With.Property(nameof(ServiceResultException.StatusCode))
+                            .EqualTo(StatusCodes.BadServiceUnsupported)).ConfigureAwait(false);
+                }
+            }).ConfigureAwait(false);
         }
 
         /// <summary>
