@@ -12,10 +12,13 @@ namespace Opc.Ua.Server
     /// </summary>
     /// <remarks>
     /// The recorder's lock guards the fields of the diagnostics structure only. It is a leaf:
-    /// it may be taken under the lock of the subscription, and nothing but the request to
-    /// refresh the diagnostics nodes runs under it. It is never handed out, so a caller cannot
-    /// take part in the server's locking order through it. The nodes are marked dirty inside
-    /// the critical section, so a scan never sees the mark without the change.
+    /// it may be taken under the lock of the subscription, and the recorder itself runs nothing
+    /// but the request to refresh the diagnostics nodes under it. The delegates passed to
+    /// <see cref="Update"/> and <see cref="Read"/>, and so those of the public
+    /// <see cref="Subscription.ReadDiagnostics"/>, also run under it. They must only
+    /// use the diagnostics they are given and must not take another lock or call back into the
+    /// subscription, whose lock comes before this one. The nodes are marked dirty inside the
+    /// critical section, so a scan never sees the mark without the change.
     /// </remarks>
     internal sealed class SubscriptionDiagnosticsRecorder
     {

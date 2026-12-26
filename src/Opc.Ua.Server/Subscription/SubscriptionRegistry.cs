@@ -29,9 +29,10 @@ namespace Opc.Ua.Server
     /// gate -> SessionPublishQueue.m_lock -> Subscription.m_lock, and
     /// gate -> SessionStatusMessageQueues.m_lock -> Subscription.m_lock. A publish queue lock
     /// and the status message lock are never held together, and neither is taken under
-    /// Subscription.m_lock. The other locks of the manager's collaborators
-    /// (<see cref="ConditionRefreshWorker"/>, <see cref="MonitoredItemQuota"/>) are leaves
-    /// that are not taken under the gate.
+    /// Subscription.m_lock. The lock of <see cref="ConditionRefreshWorker"/> is a leaf that
+    /// startup and disposal take under the gate: gate -> ConditionRefreshWorker.m_lock. The
+    /// lock of <see cref="MonitoredItemQuota"/> is not taken under the gate; the item counts
+    /// are read under it: MonitoredItemQuota.m_lock -> Subscription.m_lock.
     /// </para>
     /// <para>Invariants:</para>
     /// <list type="bullet">

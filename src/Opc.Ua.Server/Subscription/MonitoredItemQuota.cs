@@ -12,8 +12,10 @@ namespace Opc.Ua.Server
     /// CreateMonitoredItems calls have reserved within them.
     /// </summary>
     /// <remarks>
-    /// Locking: <c>m_lock</c> guards the reservations. The item counts of the subscriptions,
-    /// which are lock-free, are read under it; no other lock is taken under it.
+    /// Locking: <c>m_lock</c> guards the reservations. <see cref="Reserve"/> reads the item
+    /// counts of the subscriptions under it, and each count takes the lock of its subscription,
+    /// one at a time. The order is <c>m_lock</c> -> Subscription.m_lock, so the quota must not
+    /// be entered under a subscription lock. No other lock is taken under it.
     /// </remarks>
     internal sealed class MonitoredItemQuota
     {
