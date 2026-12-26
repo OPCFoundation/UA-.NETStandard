@@ -498,6 +498,15 @@ uses the replacements:
   alone must omit the companion. Use
   `WebApiClientOptions.OfferWssBearerAsCompanion` only with servers that
   validate the token when selecting plain `opcua+openapi`.
+- **Default headers of generated messages.** Structure fields of generated
+  data types, such as `RequestHeader`, `ResponseHeader` and `View`, create
+  their default value when the property is first read instead of in the
+  constructor. The properties still never return `null` and equality, hash
+  codes, clones and encodings are unchanged. If you extend a generated data
+  type with a partial class, read such a field through its property
+  (`BrowsePath`), not the private backing field (`m_browsePath`), which is
+  `null` until the property is read or set. Assemblies with code from an
+  earlier generator keep working.
 - **Classic subscriptions.** `PublishStatusChanged` is also raised for
   publish responses that carry only a keep-alive. Code that copied
   `DefaultSubscription` now sets its own values; the samples use a 1000 ms

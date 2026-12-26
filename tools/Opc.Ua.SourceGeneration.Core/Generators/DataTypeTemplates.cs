@@ -1601,6 +1601,42 @@ namespace Opc.Ua.SourceGeneration
             """);
 
         /// <summary>
+        /// Property of a structure whose default value is created when it is
+        /// first read. A null backing field means the default value, which is
+        /// also what setting the property to null restores. Concurrent first
+        /// reads return the same instance: the compare-exchange publishes one,
+        /// and a reader that loses, to another reader or to the setter, returns
+        /// the published value.
+        /// </summary>
+        public static readonly TemplateString LazyStructureProperty = TemplateString.Parse(
+            $$"""
+            /// <summary>
+            /// {{Tokens.BrowseName}} property
+            /// </summary>
+            [global::System.Runtime.Serialization.DataMember(
+                Name = "{{Tokens.BrowseNameLiteral}}",
+                IsRequired = {{Tokens.IsRequired}},
+                EmitDefaultValue = {{Tokens.EmitDefaultValue}},
+                Order = {{Tokens.FieldIndex}})]
+            {{Tokens.AccessorSymbol}} {{Tokens.TypeName}} {{Tokens.PropertyName}}
+            {
+                get
+                {
+                    return {{Tokens.FieldName}} ?? CreateDefault();
+
+                    {{Tokens.TypeName}} CreateDefault()
+                    {
+                        {{Tokens.TypeName}} created = {{Tokens.DefaultValue}};
+                        return global::System.Threading.Interlocked.CompareExchange(
+                            ref {{Tokens.FieldName}}, created, null) ?? created;
+                    }
+                }
+                set => {{Tokens.FieldName}} = value;
+            }
+
+            """);
+
+        /// <summary>
         /// Hash property template
         /// </summary>
         public static readonly TemplateString HashProperty = TemplateString.Parse(
@@ -1617,7 +1653,7 @@ namespace Opc.Ua.SourceGeneration
         public static readonly TemplateString AddPropertyToStringBuilder = TemplateString.Parse(
             $$"""
             sb = sb
-                .AppendFormat("{{Tokens.BrowseNameLiteral}}={0}", {{Tokens.FieldName}})
+                .AppendFormat("{{Tokens.BrowseNameLiteral}}={0}", {{Tokens.ValueCode}})
                 .AppendLine();
 
             """);

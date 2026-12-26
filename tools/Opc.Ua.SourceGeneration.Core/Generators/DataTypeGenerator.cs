@@ -791,13 +791,14 @@ namespace Opc.Ua.SourceGeneration
                 return null;
             }
             context.Out.WriteLine(
-                "private {0} {1};",
+                "private {0}{1} {2};",
                 field.DataTypeNode!.GetDotNetTypeName(
                     field.ValueRank,
                     m_context.ModelDesign.TargetNamespace.Value,
                     m_context.ModelDesign.Namespaces,
                     nullable: NullableAnnotation.NullableExceptDataTypes,
                     useMatrixTypeInsteadOfVariant: field.DataTypeNode!.SupportsMatrixOf()),
+                IsLazyStructureField(field) ? "?" : string.Empty,
                 field.GetChildFieldName());
 
             return null;
@@ -1144,9 +1145,13 @@ namespace Opc.Ua.SourceGeneration
                 case BasicDataType.UserDefined:
                     if (IsReusableStructureField(field))
                     {
-                        // Decoded into the instance Initialize() rented for the
-                        // field, which nothing else references, instead of a new
-                        // one that replaces it.
+                        // Decoded into the instance rented for the field, which
+                        // nothing else references, instead of a new one that
+                        // replaces it. Only the binary decoder decodes in place:
+                        // for the others a lazy default is not created at all.
+                        string existing = IsLazyStructureField(field)
+                            ? $"decoder is global::Opc.Ua.BinaryDecoder ? this.{valueName} : null"
+                            : field.GetChildFieldName();
                         context.Out.WriteLine(
                             "{0} = global::Opc.Ua.DecoderExtensions.ReadEncodeableInto<{1}>(decoder, {2}, {3});",
                             valueName,
@@ -1156,7 +1161,7 @@ namespace Opc.Ua.SourceGeneration
                                 m_context.ModelDesign.Namespaces,
                                 nullable: NullableAnnotation.NonNullable),
                             fieldName,
-                            field.GetChildFieldName());
+                            existing);
                         return null;
                     }
                     if (!field.AllowSubTypes)
@@ -1505,18 +1510,27 @@ namespace Opc.Ua.SourceGeneration
                     $"{field.GetFieldsEnumMemberName()}) != 0) ");
             }
 
+            // A field with a lazy default is compared through its property, so
+            // an untouched default equals one that was read or assigned.
+            string left = GetFieldReadAsCode(field);
+            string right = IsLazyStructureField(field)
+                ? field.GetPropertyName()
+                : field.GetChildFieldName();
+
             if (IsFloatingPointScalar(field) ||
                 !field.DataTypeNode!.IsDotNetEqualityComparable(field.ValueRank))
             {
                 context.Out.WriteLine(
-                    "if (!global::Opc.Ua.CoreUtils.IsEqual({0}, value.{0}))",
-                    field.GetChildFieldName());
+                    "if (!global::Opc.Ua.CoreUtils.IsEqual({0}, value.{1}))",
+                    left,
+                    right);
             }
             else
             {
                 context.Out.WriteLine(
-                    "if ({0} != value.{0})",
-                    field.GetChildFieldName());
+                    "if ({0} != value.{1})",
+                    left,
+                    right);
             }
             context.Out.WriteLine("{");
             context.Out.WriteLine("    return false;");
@@ -1599,17 +1613,16 @@ namespace Opc.Ua.SourceGeneration
             context.Out.WriteLine(
                 "{0} = {1};",
                 field.GetChildFieldName(),
-                GetFieldInitializerAsCode(field));
+                IsLazyStructureField(field) ? "null" : GetFieldInitializerAsCode(field));
             return null;
         }
 
         /// <summary>
         /// True for a mandatory scalar field of a pooled structure class that
         /// this model generates, such as the ResponseHeader of a response or
-        /// the NotificationMessage of a PublishResponse. Initialize() rents its
-        /// value from the pool of the field's type and the binary decoder
-        /// decodes into that value, so neither constructing nor decoding nor
-        /// recycling the structure allocates the field.
+        /// the NotificationMessage of a PublishResponse. Its default value is
+        /// rented from the pool of the field's type and the binary decoder
+        /// decodes into that value, so decoding does not replace it.
         /// </summary>
         private bool IsReusableStructureField(Parameter field)
         {
@@ -1630,6 +1643,43 @@ namespace Opc.Ua.SourceGeneration
                 IsGeneratedInThisModel(type) &&
                 !DecodesOnlyPartOfItsFields(type) &&
                 !IsRecursiveStructureField(field);
+        }
+
+        /// <summary>
+        /// True for a mandatory scalar structure field whose default value is
+        /// created when its property is first read, not by <c>Initialize()</c>.
+        /// A null backing field means "the default value": the setter maps null
+        /// to it as well, so there is no other state to tell apart. All generated
+        /// members except <c>Initialize()</c> and the clone read the property,
+        /// never the backing field, so none of them observes the null.
+        /// The other fields keep the default the constructor assigns:
+        /// <list type="bullet">
+        /// <item>those of a value type: its members run on copies of it, and a
+        /// default created in a copy would be lost;</item>
+        /// <item>those whose setter stores null (subtypes allowed) or whose
+        /// default is null (recursive);</item>
+        /// <item>optional fields and union members, which are only read when
+        /// they are present.</item>
+        /// </list>
+        /// </summary>
+        private static bool IsLazyStructureField(Parameter field)
+        {
+            return IsEagerlyConstructedStructure(field) &&
+                !field.IsOptional &&
+                !field.AllowSubTypes &&
+                field.Parent is DataTypeDesign { IsUnion: false, IsValueType: false } &&
+                field.DataTypeNode is DataTypeDesign { IsStructure: true, IsValueType: false } &&
+                !IsRecursiveStructureField(field);
+        }
+
+        /// <summary>
+        /// Returns the code with which generated members read a field.
+        /// </summary>
+        private static string GetFieldReadAsCode(Parameter field)
+        {
+            return IsLazyStructureField(field)
+                ? "this." + field.GetPropertyName()
+                : field.GetChildFieldName();
         }
 
         /// <summary>
@@ -1764,10 +1814,16 @@ namespace Opc.Ua.SourceGeneration
             {
                 return null;
             }
+            // Setting a lazy field to null restores its default value. That is
+            // only certain for an ancestor whose class this model generates.
+            bool setToNull = IsLazyStructureField(field) &&
+                field.Parent is DataTypeDesign ancestor &&
+                IsGeneratedInThisModel(ancestor) &&
+                !ancestor.IsPartOfOpcUaTypesLibrary();
             context.Out.WriteLine(
                 "{0} = {1};",
                 field.GetPropertyName(),
-                GetFieldInitializerAsCode(field));
+                setToNull ? "null!" : GetFieldInitializerAsCode(field));
             return null;
         }
 
@@ -1804,7 +1860,7 @@ namespace Opc.Ua.SourceGeneration
             // .NET Framework double/float.GetHashCode hash the raw bits, so
             // NaNs with different payloads would hash differently. Hash a
             // canonical NaN, as Variant.GetHashCode does.
-            string hashValue = field.GetChildFieldName();
+            string hashValue = GetFieldReadAsCode(field);
             if (field.ValueRank == ValueRank.Scalar &&
                 field.DataTypeNode?.BasicDataType is BasicDataType.Float or BasicDataType.Double)
             {
@@ -1827,6 +1883,10 @@ namespace Opc.Ua.SourceGeneration
 
             if (dataType!.BasicDataType != BasicDataType.Enumeration)
             {
+                if (IsLazyStructureField(field))
+                {
+                    return DataTypeTemplates.LazyStructureProperty;
+                }
                 if (field.DataTypeNode!.BasicDataType == BasicDataType.UserDefined ||
                     field.ValueRank == ValueRank.Array)
                 {
@@ -1885,6 +1945,9 @@ namespace Opc.Ua.SourceGeneration
                 Tokens.FieldName,
                 field.GetChildFieldName());
             context.Template.AddReplacement(
+                Tokens.ValueCode,
+                GetFieldReadAsCode(field));
+            context.Template.AddReplacement(
                 Tokens.IsRequired,
                 isRequired ? "true" : "false");
             context.Template.AddReplacement(
@@ -1895,19 +1958,21 @@ namespace Opc.Ua.SourceGeneration
                 CoreUtils.Format("{0}", context.Index + 1));
             context.Template.AddReplacement(
                 Tokens.DefaultValue,
-                field.DataTypeNode!.GetValueAsCode(
-                    field.ValueRank,
-                    null,
-                    null,
-                    false,
-                    m_context.ModelDesign.TargetNamespace.Value,
-                    m_context.ModelDesign.Namespaces,
-                    m_messageContext,
-                    () => AddXmlInitializerForComplexValue(
-                        field,
+                IsLazyStructureField(field)
+                    ? GetFieldInitializerAsCode(field)
+                    : field.DataTypeNode!.GetValueAsCode(
                         field.ValueRank,
-                        field.DataTypeNode!,
-                        field.DefaultValue)!));
+                        null,
+                        null,
+                        false,
+                        m_context.ModelDesign.TargetNamespace.Value,
+                        m_context.ModelDesign.Namespaces,
+                        m_messageContext,
+                        () => AddXmlInitializerForComplexValue(
+                            field,
+                            field.ValueRank,
+                            field.DataTypeNode!,
+                            field.DefaultValue)!));
             context.Template.AddReplacement(
                 Tokens.Identifier,
                 field.Identifier.ToString(CultureInfo.InvariantCulture));

@@ -51,6 +51,9 @@ namespace Opc.Ua.SourceGeneration
                 driver.GetRunResult().Results[0].GeneratedSources.Select(s => s.SourceText.ToString()));
             Assert.That(generated, Does.Contain("partial class DerivedStruct"));
             Assert.That(generated, Does.Not.Contain("base.ResetForReuse()"));
+            // The setter of a base from another model is not relied upon to turn
+            // null into the default value of an inherited structure field.
+            Assert.That(generated, Does.Contain("Child = new global::Test.PooledA.ChildStruct();"));
             Assert.That(
                 output.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error),
                 Is.Empty,
@@ -135,8 +138,14 @@ namespace Opc.Ua.SourceGeneration
                 <opc:Namespace Name="OpcUa" Prefix="Opc.Ua" XmlNamespace="http://opcfoundation.org/UA/2008/02/Types.xsd">http://opcfoundation.org/UA/</opc:Namespace>
                 <opc:Namespace Name="PooledA" Prefix="Test.PooledA">http://test.org/UA/PooledA/</opc:Namespace>
               </opc:Namespaces>
+              <opc:DataType SymbolicName="ChildStruct" BaseType="ua:Structure">
+                <opc:Fields>
+                  <opc:Field Name="Id" DataType="ua:UInt32" />
+                </opc:Fields>
+              </opc:DataType>
               <opc:DataType SymbolicName="BaseStruct" BaseType="ua:Structure">
                 <opc:Fields>
+                  <opc:Field Name="Child" DataType="ChildStruct" />
                   <opc:Field Name="Make" DataType="ua:String" />
                   <opc:Field Name="Note" DataType="ua:String" IsOptional="true" />
                 </opc:Fields>

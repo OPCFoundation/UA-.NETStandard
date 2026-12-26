@@ -166,6 +166,33 @@ namespace Opc.Ua.Core.Tests.Types.ContentFilter
             Assert.That(filter.Validate().StatusCode, Is.EqualTo(StatusCodes.BadDeadbandFilterInvalid));
         }
 
+        /// <summary>
+        /// The where clause and the browse path are created when they are first read. The
+        /// hand-written part of the types must treat an untouched one as the default value.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void EventFilterWithoutAWhereClauseIsValid(bool setToNull)
+        {
+            var filter = new EventFilter();
+            if (setToNull)
+            {
+                filter.WhereClause = null!;
+            }
+            filter.AddSelectClause(ObjectTypeIds.BaseEventType, QualifiedName.From(BrowseNames.EventId));
+
+            EventFilter.Result result = filter.Validate(m_filterContext);
+
+            Assert.That(ServiceResult.IsGood(result.Status), Is.True);
+            Assert.That(result.WhereClauseResult, Is.Not.Null);
+        }
+
+        [Test]
+        public void AttributeOperandWithoutABrowsePathFormatsAsEmpty()
+        {
+            Assert.That(new AttributeOperand().ToString(null, null), Is.Empty);
+        }
+
         private static EventFilter CreateFilter(int validClauses, int invalidClauses)
         {
             var filter = new EventFilter { WhereClause = new Ua.ContentFilter() };

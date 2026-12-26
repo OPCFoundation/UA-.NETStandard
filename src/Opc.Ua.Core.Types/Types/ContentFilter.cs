@@ -949,12 +949,12 @@ namespace Opc.Ua
             {
                 var buffer = new StringBuilder();
 
-                for (int ii = 0; ii < m_browsePath.Elements.Count; ii++)
+                for (int ii = 0; ii < BrowsePath.Elements.Count; ii++)
                 {
                     buffer.AppendFormat(
                         formatProvider,
                         "/{0}",
-                        m_browsePath.Elements[ii].TargetName);
+                        BrowsePath.Elements[ii].TargetName);
                 }
 
                 return buffer.ToString();

@@ -878,15 +878,6 @@ namespace Opc.Ua
                 return result;
             }
 
-            if (m_whereClause == null)
-            {
-                result.Status = ServiceResult.Create(
-                    StatusCodes.BadEventFilterInvalid,
-                    "EventFilter does not specify any Where Clauses.");
-
-                return result;
-            }
-
             result.Status = ServiceResult.Good;
 
             // validate select clause.
@@ -937,7 +928,7 @@ namespace Opc.Ua
             }
 
             // validate where clause.
-            result.WhereClauseResult = m_whereClause.Validate(context);
+            result.WhereClauseResult = WhereClause.Validate(context);
 
             if (ServiceResult.IsBad(result.WhereClauseResult.Status))
             {

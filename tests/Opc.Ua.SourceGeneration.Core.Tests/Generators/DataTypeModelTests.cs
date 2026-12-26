@@ -180,10 +180,81 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
 
             Assert.That(
                 decodedInPlace.Count(l => l.Contains("\"Plain\"", StringComparison.Ordinal)),
-                Is.EqualTo(1));
+                Is.EqualTo(3),
+                "Holder, AbstractHolder and ValueHolder");
             Assert.That(decodedInPlace, Has.None.Contains("\"OwnOptional\""));
             Assert.That(decodedInPlace, Has.None.Contains("\"InheritedOptional\""));
             Assert.That(decodedInPlace, Has.None.Contains("\"Union\""));
+        }
+
+        /// <summary>
+        /// A mandatory structure field creates its default value on first
+        /// read, whether or not the binary decoder decodes it in place.
+        /// </summary>
+        [TestCase("Plain", "m_plain")]
+        [TestCase("OwnOptional", "m_ownOptional")]
+        [TestCase("InheritedOptional", "m_inheritedOptional")]
+        [TestCase("Union", "m_union")]
+        public void MandatoryStructureFieldHasALazyDefault(string property, string field)
+        {
+            object holder = Create("Holder");
+            Assert.That(Raw(holder, "Holder", field), Is.Null);
+
+            object value = Get(holder, property);
+            Assert.That(value, Is.Not.Null);
+            Assert.That(Raw(holder, "Holder", field), Is.SameAs(value));
+            Assert.That(Get(holder, property), Is.SameAs(value));
+
+            Set(holder, property, null!);
+            Assert.That(Get(holder, property), Is.Not.Null.And.Not.SameAs(value));
+        }
+
+        /// <summary>
+        /// Structures that inherit a field with a lazy default, from a pooled
+        /// and from an abstract base, compare, hash, clone and reset it like
+        /// one that was read or assigned, and recycling creates no default.
+        /// </summary>
+        [TestCase("Holder", "Holder")]
+        [TestCase("FromHolder", "Holder")]
+        [TestCase("FromAbstractHolder", "AbstractHolder")]
+        public void InheritedLazyDefaultBehavesLikeAnAssignedOne(string typeName, string declaringType)
+        {
+            object child = Create("BaseA");
+            IEncodeable untouched = Create(typeName);
+            Assert.That(untouched.IsEqual(Create(typeName, ("Plain", child))), Is.True);
+            Assert.That(
+                Create(typeName).GetHashCode(),
+                Is.EqualTo(Create(typeName, ("Plain", child)).GetHashCode()));
+            Assert.That(
+                Create(typeName).ToString(),
+                Is.EqualTo(Create(typeName, ("Plain", child)).ToString()));
+            object changed = Create("BaseA", ("A", 3));
+            Assert.That(Create(typeName).IsEqual(Create(typeName, ("Plain", changed))), Is.False);
+
+            var clone = (IEncodeable)Create(typeName).Clone();
+            Assert.That(Raw(clone, declaringType, "m_plain"), Is.Null);
+            Assert.That(clone.IsEqual(Create(typeName)), Is.True);
+
+            object first = Rent(typeName);
+            Set(first, "Plain", changed);
+            ((IPooledEncodeable)first).Reuse();
+            Assert.That(Raw(first, declaringType, "m_plain"), Is.Null);
+            object second = Rent(typeName);
+            Assert.That(second, Is.SameAs(first));
+            Assert.That(Get(Get(second, "Plain"), "A"), Is.Zero);
+            Assert.That(Get(changed, "A"), Is.EqualTo(3));
+        }
+
+        /// <summary>
+        /// The members of a value type run on copies of it, so a default that
+        /// is created on first read would be lost: its fields stay eager.
+        /// </summary>
+        [Test]
+        public void ValueTypeKeepsItsEagerDefault()
+        {
+            object holder = Create("ValueHolder");
+            Assert.That(holder.GetType().IsValueType, Is.True);
+            Assert.That(Raw(holder, "ValueHolder", "m_plain"), Is.Not.Null);
         }
 
         /// <summary>
@@ -353,6 +424,18 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
         private static object Get(object instance, string name)
         {
             return instance.GetType().GetProperty(name)!.GetValue(instance)!;
+        }
+
+        /// <summary>
+        /// Reads a backing field without creating its default value.
+        /// </summary>
+        private object? Raw(object instance, string declaringType, string fieldName)
+        {
+            FieldInfo? field = m_assembly
+                .GetType("Test.DT." + declaringType, throwOnError: true)!
+                .GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.That(field, Is.Not.Null, fieldName);
+            return field!.GetValue(instance);
         }
 
         internal static Dictionary<string, string> Generate(
@@ -525,6 +608,26 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                   <opc:Field Name="OwnOptional" DataType="Samples" />
                   <opc:Field Name="InheritedOptional" DataType="OptDerived" />
                   <opc:Field Name="Union" DataType="Choice" />
+                </opc:Fields>
+              </opc:DataType>
+              <opc:DataType SymbolicName="FromHolder" BaseType="Holder">
+                <opc:Fields>
+                  <opc:Field Name="Extra" DataType="ua:Int32" />
+                </opc:Fields>
+              </opc:DataType>
+              <opc:DataType SymbolicName="AbstractHolder" BaseType="ua:Structure" IsAbstract="true">
+                <opc:Fields>
+                  <opc:Field Name="Plain" DataType="BaseA" />
+                </opc:Fields>
+              </opc:DataType>
+              <opc:DataType SymbolicName="FromAbstractHolder" BaseType="AbstractHolder">
+                <opc:Fields>
+                  <opc:Field Name="Extra" DataType="ua:Int32" />
+                </opc:Fields>
+              </opc:DataType>
+              <opc:DataType SymbolicName="ValueHolder" BaseType="ua:Structure" IsValueType="true">
+                <opc:Fields>
+                  <opc:Field Name="Plain" DataType="BaseA" />
                 </opc:Fields>
               </opc:DataType>
               <opc:DataType SymbolicName="NumberChoice" BaseType="ua:Union" IsUnion="true">
