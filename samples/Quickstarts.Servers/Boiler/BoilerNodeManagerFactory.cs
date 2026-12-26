@@ -5,15 +5,21 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.Extensions.Logging;
 using Opc.Ua;
 using Opc.Ua.Server;
+using Opc.Ua.Server.Fluent;
 
 namespace Boiler
 {
     /// <summary>
-    /// The factory class to create the boiler node manager.
+    /// The factory for the node manager of the boilers.
     /// </summary>
+    /// <remarks>
+    /// Shows a node manager without a class of its own: a
+    /// <see cref="FluentNodeManagerFactory"/> takes a definition that loads the Boiler
+    /// model, starts the simulation of every boiler and adds a second boiler. With a
+    /// server builder, pass the definition to <c>AddNodeManager</c> instead.
+    /// </remarks>
     public class BoilerNodeManagerFactory : IAsyncNodeManagerFactory
     {
         /// <inheritdoc/>
@@ -22,88 +28,52 @@ namespace Boiler
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken = default)
         {
-#pragma warning disable CA2000 // ownership of BoilerNodeManager transfers to the caller via the returned ValueTask<IAsyncNodeManager>
-            return new ValueTask<IAsyncNodeManager>(
-                new BoilerNodeManager(server, configuration, [.. NamespacesUris]));
-#pragma warning restore CA2000
+            return m_factory.CreateAsync(server, configuration, cancellationToken);
         }
 
         /// <inheritdoc/>
-        public ArrayOf<string> NamespacesUris
-            => [Namespaces.Boiler, Namespaces.Boiler + "Instance"];
-    }
-
-    /// <summary>
-    /// A node manager for the boiler exposed by the server.
-    /// </summary>
-    public class BoilerNodeManager : AsyncCustomNodeManager
-    {
-        /// <summary>
-        /// Initializes the node manager.
-        /// </summary>
-        public BoilerNodeManager(
-            INodeProviderContext server,
-            ApplicationConfiguration? configuration,
-            string[] namespaceUris)
-            : base(server, configuration!, server.Telemetry.CreateLogger<BoilerNodeManager>(), namespaceUris)
-        {
-            m_namespaceIndex = Context.NamespaceUris.GetIndexOrAppend(namespaceUris[1]);
-
-            // counter identifiers in the boiler instance namespace, which is the
-            // second one this manager owns.
-            NodeIdFactory = NodeIdFactory
-                .WithMode(NodeIdAssignmentMode.Counter)
-                .WithDefaultNamespaceIndex(m_namespaceIndex);
-        }
-
-        /// <inheritdoc/>
-        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
-        {
-            base.DefineAddressSpace(definition);
-            definition.AddNodes(CreatePredefinedNodes);
-            // Upgrades each passive boiler and autostarts its simulation state machine.
-            definition.OnInstanceOf<BoilerState>(
-                new ExpandedNodeId(ObjectTypes.BoilerType, Namespaces.Boiler),
-                (hook, boiler) => StartSimulationAsync(hook.SystemContext, boiler, hook.CancellationToken),
-                static parent => new BoilerState(parent),
-                includeSubtypes: false);
-            definition.Configure(ConfigureAddressSpaceAsync);
-        }
-
-        private NodeStateCollection CreatePredefinedNodes(ISystemContext context)
-        {
-            return new NodeStateCollection().AddBoiler(context);
-        }
+        public ArrayOf<string> NamespacesUris => m_factory.NamespacesUris;
 
         /// <summary>
-        /// Does any initialization required before the address space can be used.
+        /// Describes the address space.
         /// </summary>
-        /// <remarks>
-        /// The externalReferences is an out parameter that allows the node manager to link to nodes
-        /// in other node managers. For example, the 'Objects' node is managed by the server node manager (ServerNodeManager) and
-        /// should have a reference to the root folder node(s) exposed by this node manager.
-        /// </remarks>
-        private async ValueTask ConfigureAddressSpaceAsync(
-            AddressSpaceActivationContext activation,
-            CancellationToken cancellationToken)
+        private static void Define(AddressSpaceDefinitionBuilder definition)
         {
-            await CreateBoilerAsync(SystemContext, 2, cancellationToken).ConfigureAwait(false);
+            definition
+                .AddNodes(static context => new NodeStateCollection().AddBoiler(context))
+                // Upgrades each passive boiler and autostarts its simulation state machine.
+                .OnInstanceOf<BoilerState>(
+                    new ExpandedNodeId(ObjectTypes.BoilerType, Namespaces.Boiler),
+                    static (hook, boiler) => StartSimulationAsync(
+                        hook.SystemContext, boiler, hook.CancellationToken),
+                    static parent => new BoilerState(parent),
+                    includeSubtypes: false)
+                .Configure(static (activation, cancellationToken) =>
+                    CreateBoilerAsync(activation, 2, cancellationToken));
         }
 
         /// <summary>
         /// Creates a boiler and adds it to the address space.
         /// </summary>
-        /// <param name="context">The context to use.</param>
+        /// <param name="activation">The manager that is being activated.</param>
         /// <param name="unitNumber">The unit number for the boiler.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
-        private async ValueTask CreateBoilerAsync(
-            ISystemContext context,
+        private static async ValueTask CreateBoilerAsync(
+            AddressSpaceActivationContext activation,
             int unitNumber,
             CancellationToken cancellationToken)
         {
             var boiler = new BoilerState(null);
 
             string name = Utils.Format("Boiler #{0}", unitNumber);
+
+            // The new nodes get counter identifiers in the boiler instance namespace,
+            // which is the second one this manager owns.
+            ushort instanceNamespaceIndex = activation.NamespaceIndexes[1];
+            ServerSystemContext context = activation.SystemContext.Copy();
+            context.NodeIdFactory = new DefaultNodeIdFactory(
+                NodeIdAssignmentMode.Counter,
+                instanceNamespaceIndex);
 
             // A generated state object is born carrying its own type's NodeId,
             // and Create only replaces that when handed one. Passing the null
@@ -113,11 +83,11 @@ namespace Boiler
             // its children onto fresh instance identifiers.
             context.CreateInstance(
                 boiler,
-                new QualifiedName(name, m_namespaceIndex),
+                new QualifiedName(name, instanceNamespaceIndex),
                 new LocalizedText(name));
 
-            NodeState folder = FindPredefinedNode<NodeState>(
-                ExpandedNodeId.ToNodeId(ObjectIds.Boilers, Context.NamespaceUris)!)!;
+            NodeState folder = activation.NodeManager.FindPredefinedNode<NodeState>(
+                ExpandedNodeId.ToNodeId(ObjectIds.Boilers, activation.SystemContext.NamespaceUris)!)!;
 
             folder.AddReference(Opc.Ua.ReferenceTypeIds.Organizes, false, boiler.NodeId);
             boiler.AddReference(Opc.Ua.ReferenceTypeIds.Organizes, true, folder.NodeId);
@@ -132,7 +102,7 @@ namespace Boiler
             UpdateDisplayName(boiler.CustomController!, unitLabel);
 
             // The BoilerType instance hook autostarts the simulation state machine.
-            await AddressSpace.AddNodeAsync(boiler, cancellationToken).ConfigureAwait(false);
+            await activation.Editor.AddNodeAsync(boiler, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -181,6 +151,9 @@ namespace Boiler
             instance.DisplayName = displayName;
         }
 
-        private readonly ushort m_namespaceIndex;
+        private readonly FluentNodeManagerFactory m_factory = new(
+            Define,
+            Namespaces.Boiler,
+            Namespaces.Boiler + "Instance");
     }
 }

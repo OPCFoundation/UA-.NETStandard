@@ -103,9 +103,9 @@ already provide it.
 `NodeState`-based predefined-node index, the same `NodeHandle`s, the same
 monitored-item managers (`useSamplingGroups`), and a `New`/`NodeIdFactory`
 NodeId policy. The work is mostly renaming overrides to their `*Async`
-equivalents and awaiting what used to be called synchronously. The Boiler
-sample (`samples/Quickstarts.Servers/Boiler/BoilerNodeManager.cs`) was ported
-this way in 2.0.3 and makes a compact before/after reference.
+equivalents and awaiting what used to be called synchronously. The TestData
+sample (`samples/Quickstarts.Servers/TestData/TestDataNodeManager.cs`) is a
+subclass of this kind.
 
 ### Constructor and factory
 
