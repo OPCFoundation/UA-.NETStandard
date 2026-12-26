@@ -25,6 +25,9 @@ a server yet, start with [Getting started](GettingStarted.md).
   - [Managers supplied by server features](#managers-supplied-by-server-features)
   - [Runtime lifecycle provider](#runtime-lifecycle-provider)
     - [Why the lifecycle provider exists](#why-the-lifecycle-provider-exists)
+- [Provider tiers](#provider-tiers)
+  - [Observers and the historian](#observers-and-the-historian)
+  - [Raw provider contract](#raw-provider-contract)
 - [Provider context](#provider-context)
 - [Server vs custom node managers](#server-vs-custom-node-managers)
   - [Storage and data structures](#storage-and-data-structures)
@@ -452,6 +455,77 @@ invalidated. A saved Browse continuation cannot resume after its recorded genera
 closes; the client must start a new Browse to continue. See [Reload modes](#reload-modes) and
 [Continuation points](#continuation-points). If you do not need runtime changes, register the
 manager as a normal startup factory and ignore the provider.
+
+## Provider tiers
+
+Every namespace of a server is served by a node provider. All providers end up
+as an `IAsyncNodeManager` in the routing table, so routing, the permission
+stage, paging, the node manager lifecycle and reloads work the same for all of
+them. Pick the smallest tier that fits:
+
+| Tier | Type | For | You write |
+| :--- | :--- | :--- | :--- |
+| Simple | `SimpleNodeProvider.Create(namespaceUri, nodes => ...)` | a few folders, variables and methods | a builder: `Folder`, `Variable`, `Method` |
+| InMemory | `InMemoryNodeManager` (sealed), or a subclass of `AsyncCustomNodeManager` / `FluentNodeManagerBase` / a generated manager | a `NodeState` address space: NodeSets, companion models, fluent models | an `AddressSpaceDefinition` (`AddNodes`, `OnInstanceOf`, `BindValue`, `BindMethod`, `UseMiddleware`, `Observe`, `UseHistorian`, `Configure`) |
+| Raw | `INodeProvider` hosted with `NodeProviders.CreateFactory(...)` | backends without node objects: aggregating or proxy servers, databases, gateways | resolve, metadata, references and routed `ReadOperation` slices; opt-in write, call, monitoring and reference capabilities |
+
+```csharp
+// simple tier: no subclass, no NodeState code
+server.AddNodeManager(SimpleNodeProvider.Create("urn:example:machine", nodes => nodes
+    .Folder("Machine", machine => machine
+        .Variable("Temperature", Variant.From(21.5))
+        .Variable("Setpoint", Variant.From(20.0), writable: true)
+        .Method("Reset", (context, call) => ResetAsync(call)))));
+
+// in-memory tier: configure a sealed manager through its definition
+server.AddNodeManager(InMemoryNodeManager.CreateFactory(
+    definition => definition
+        .AddNodeSetResource(typeof(Program).Assembly, "Model.NodeSet2.xml")
+        .OnInstanceOf<BoilerState>(BoilerTypeId, (context, boiler) => Bind(boiler))
+        .Observe(new AuditingObserver())
+        .UseHistorian(historian),
+    "urn:example:boiler"));
+
+// raw tier: a backend that answers from its own store
+server.AddNodeManager(NodeProviders.CreateFactory(
+    (context, configuration) => new DatabaseNodeProvider(connectionString),
+    "urn:example:database"));
+```
+
+### Observers and the historian
+
+`definition.Observe(observer)` adds a `NodeManagerObserver`: override the members
+you need to follow the data change items of the manager and closing sessions.
+They run on the request path, so keep them short. A subclass that overrides one
+of the monitoring hooks of `AsyncCustomNodeManager` has to call the base
+implementation, which calls the observers.
+
+`definition.UseHistorian(provider)` sets the historian for all historizing nodes
+of the manager. It takes precedence over the historian registry of the server.
+
+### Raw provider contract
+
+- `ResolveAsync` must not block on I/O for ids it cannot answer cheaply; return an
+  unvalidated handle and let `GetMetadataAsync` return null for unknown nodes.
+- `GetMetadataAsync` feeds routing, permission checks and the target attributes
+  of Browse results (`NodeClass`, `BrowseName`, `DisplayName`,
+  `TypeDefinition`, `RolePermissions`, `AccessLevel`, `Executable`).
+- `GetReferencesAsync` returns every reference of a node, forward and inverse
+  (`HasTypeDefinition` included). The host filters by direction, reference type
+  and node class, pages with BrowseNext and answers TranslateBrowsePathsToNodeIds
+  from the same list, so Browse and path translation always agree.
+  It leaves out targets the user may not browse, so set `RolePermissions` in the
+  metadata of nodes that are not visible to everybody.
+- A Browse of a raw provider's node with a View answers `Bad_ViewIdUnknown`.
+- `ReadAsync` (and `WriteAsync`, `CallAsync` of the capabilities) receive the
+  routed operation slices of the request; set a result or an error on every
+  operation. Permissions are checked before the provider is called, and a call
+  whose method is unknown or no method answers `Bad_MethodInvalid`.
+- Without `IWritableNodeProvider` writes answer `Bad_NotWritable`; without
+  `ICallableNodeProvider` calls fail before they reach the provider; without
+  `IMonitoringNodeProvider` data change monitored items answer
+  `Bad_NotSupported`; history answers `Bad_HistoryOperationUnsupported`; the
+  node management services answer `Bad_UserAccessDenied`.
 
 ## Provider context
 

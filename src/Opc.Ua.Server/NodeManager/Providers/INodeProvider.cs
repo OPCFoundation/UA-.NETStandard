@@ -1,0 +1,252 @@
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
+
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Opc.Ua.Server
+{
+    /// <summary>
+    /// One reference of a node, as a raw provider reports it.
+    /// </summary>
+    /// <param name="ReferenceTypeId">The reference type.</param>
+    /// <param name="IsInverse">Whether the reference is inverse as seen from the node.</param>
+    /// <param name="TargetId">The target; a node of this provider, of another provider, or of another server.</param>
+    public readonly record struct NodeReference(
+        NodeId ReferenceTypeId,
+        bool IsInverse,
+        ExpandedNodeId TargetId);
+
+    /// <summary>
+    /// The raw tier: a provider for a backend that does not keep <see cref="NodeState"/>
+    /// objects (an aggregating or proxy server, a database, a device gateway).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The host wraps the provider in a node manager
+    /// (<see cref="NodeProviders.CreateFactory(Func{INodeProviderContext, ApplicationConfiguration, INodeProvider})"/>)
+    /// so routing, permissions, paging, the node manager lifecycle and namespace
+    /// ownership work as for every other node manager. The provider answers three
+    /// questions about its nodes - does a NodeId exist (<see cref="ResolveAsync"/>), what
+    /// are its attributes (<see cref="GetMetadataAsync"/>, <see cref="ReadAsync"/>) and what
+    /// are its references (<see cref="GetReferencesAsync"/>) - and the host derives
+    /// Browse, BrowseNext and TranslateBrowsePathsToNodeIds from those answers, so the
+    /// three services always agree.
+    /// </para>
+    /// <para>
+    /// Everything else is opt-in: <see cref="IWritableNodeProvider"/>,
+    /// <see cref="ICallableNodeProvider"/>, <see cref="IMonitoringNodeProvider"/> and
+    /// <see cref="IExternalReferenceTarget"/>. An operation for a capability the provider
+    /// does not implement is answered by the host (<c>Bad_NotWritable</c>,
+    /// <c>Bad_NotImplemented</c>, <c>Bad_NotSupported</c>) and never reaches it.
+    /// </para>
+    /// <para>
+    /// The read and write members receive the routed operation slices of the request
+    /// (<see cref="ReadOperation"/>, <see cref="WriteOperation"/>); each operation is
+    /// one of the provider's own nodes, whose permissions the host has checked. The
+    /// provider sets a result or an error on every operation.
+    /// </para>
+    /// </remarks>
+    public interface INodeProvider
+    {
+        /// <summary>
+        /// The namespaces the provider owns; the first is its default namespace.
+        /// </summary>
+        IReadOnlyList<string> NamespaceUris { get; }
+
+        /// <summary>
+        /// Starts the provider: connect to the backend, and declare the references the
+        /// provider needs on nodes of other providers (for example an <c>Organizes</c>
+        /// reference from the Objects folder to the provider's root).
+        /// </summary>
+        /// <param name="context">What the provider may use of the server.</param>
+        /// <param name="references">The set the provider declares its external references in.</param>
+        /// <param name="cancellationToken">Cancels the start.</param>
+        ValueTask StartAsync(
+            INodeProviderContext context,
+            ExternalReferences references,
+            CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Stops the provider and releases the backend.
+        /// </summary>
+        ValueTask StopAsync(CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Returns a handle when the NodeId is one of the provider's nodes, or null.
+        /// </summary>
+        /// <remarks>
+        /// Must not block on I/O for well-formed ids the provider cannot answer
+        /// cheaply: return an unvalidated handle (<see cref="NodeHandle.Validated"/> false)
+        /// and let <see cref="GetMetadataAsync"/> fail for nodes that do not exist.
+        /// </remarks>
+        ValueTask<NodeHandle?> ResolveAsync(NodeId nodeId, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// The attributes the host needs to route, check permissions and describe the
+        /// node in Browse results, or null when the node does not exist.
+        /// </summary>
+        ValueTask<NodeMetadata?> GetMetadataAsync(
+            OperationContext? context,
+            NodeHandle handle,
+            CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Every reference of the node, forward and inverse. The host filters by
+        /// direction, reference type and view, pages the result and fills the target
+        /// attributes.
+        /// </summary>
+        ValueTask<IReadOnlyList<NodeReference>> GetReferencesAsync(
+            OperationContext? context,
+            NodeHandle handle,
+            CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Reads attributes of the provider's nodes.
+        /// </summary>
+        ValueTask ReadAsync(
+            OperationContext context,
+            double maxAge,
+            ReadOnlyMemory<ReadOperation> operations,
+            CancellationToken cancellationToken);
+    }
+
+    /// <summary>
+    /// A raw provider whose nodes can be written.
+    /// </summary>
+    public interface IWritableNodeProvider : INodeProvider
+    {
+        /// <summary>
+        /// Writes attributes of the provider's nodes; sets an error on every operation
+        /// (null or <c>Good</c> for success).
+        /// </summary>
+        ValueTask WriteAsync(
+            OperationContext context,
+            ReadOnlyMemory<WriteOperation> operations,
+            CancellationToken cancellationToken);
+    }
+
+    /// <summary>
+    /// A raw provider whose methods can be called.
+    /// </summary>
+    /// <remarks>
+    /// The host resolves the method of each call to a proxy built from the method's
+    /// metadata, checks the Call permission on the object and the method, and passes
+    /// the calls to <see cref="CallAsync"/>. The provider validates that the method
+    /// belongs to the object and sets a result or an error on every operation.
+    /// </remarks>
+    public interface ICallableNodeProvider : INodeProvider
+    {
+        /// <summary>
+        /// Calls methods of the provider's objects.
+        /// </summary>
+        ValueTask CallAsync(
+            OperationContext context,
+            ReadOnlyMemory<CallOperation> operations,
+            CancellationToken cancellationToken);
+    }
+
+    /// <summary>
+    /// A raw provider that monitors its own nodes (data change monitored items).
+    /// </summary>
+    /// <remarks>
+    /// The members are the routed monitored-item slices of the node manager contract.
+    /// Without this capability the host answers data change monitored items on the
+    /// provider's nodes with <c>Bad_NotSupported</c>.
+    /// </remarks>
+    public interface IMonitoringNodeProvider :
+        INodeProvider,
+        ICreateMonitoredItemsAsyncNodeManager,
+        IModifyMonitoredItemsAsyncNodeManager,
+        IDeleteMonitoredItemsAsyncNodeManager,
+        ISetMonitoringModeAsyncNodeManager,
+        ITransferMonitoredItemsAsyncNodeManager
+    {
+    }
+
+    /// <summary>
+    /// A raw provider that keeps references other providers declare on its nodes.
+    /// </summary>
+    public interface IExternalReferenceTarget
+    {
+        /// <summary>
+        /// Adds the declared references whose source the provider owns.
+        /// </summary>
+        ValueTask AddReferencesAsync(ExternalReferences references, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Removes a reference another provider withdrew.
+        /// </summary>
+        /// <returns>Whether the reference existed.</returns>
+        ValueTask<bool> RemoveReferenceAsync(
+            NodeId sourceId,
+            NodeId referenceTypeId,
+            bool isInverse,
+            ExpandedNodeId targetId,
+            CancellationToken cancellationToken);
+    }
+
+    /// <summary>
+    /// Registers raw providers with a server.
+    /// </summary>
+    public static class NodeProviders
+    {
+        /// <summary>
+        /// A node manager factory that hosts the provider <paramref name="create"/> returns.
+        /// </summary>
+        /// <param name="create">Creates the provider for a host context.</param>
+        /// <param name="namespaceUris">
+        /// The namespaces of the provider, known before it is created (routing needs them).
+        /// </param>
+        /// <exception cref="ArgumentNullException"><paramref name="create"/> is <c>null</c>.</exception>
+        public static IAsyncNodeManagerFactory CreateFactory(
+            Func<INodeProviderContext, ApplicationConfiguration, INodeProvider> create,
+            params string[] namespaceUris)
+        {
+            return new NodeProviderFactory(create ?? throw new ArgumentNullException(nameof(create)), namespaceUris);
+        }
+
+        /// <summary>
+        /// A node manager factory that hosts the provider <paramref name="create"/> returns.
+        /// </summary>
+        /// <exception cref="ArgumentNullException"><paramref name="create"/> is <c>null</c>.</exception>
+        public static IAsyncNodeManagerFactory CreateFactory(
+            Func<INodeProviderContext, ApplicationConfiguration, INodeProvider> create)
+        {
+            return CreateFactory(create, []);
+        }
+
+        /// <summary>
+        /// Hosts a provider in a node manager the server can route to.
+        /// </summary>
+        /// <param name="context">The context the host created.</param>
+        /// <param name="provider">The provider.</param>
+        /// <exception cref="ArgumentNullException">An argument is <c>null</c>.</exception>
+        public static IAsyncNodeManager Host(INodeProviderContext context, INodeProvider provider)
+        {
+            return new NodeProviderNodeManager(
+                context ?? throw new ArgumentNullException(nameof(context)),
+                provider ?? throw new ArgumentNullException(nameof(provider)));
+        }
+
+        private sealed class NodeProviderFactory(
+            Func<INodeProviderContext, ApplicationConfiguration, INodeProvider> create,
+            string[] namespaceUris) : IAsyncNodeManagerFactory
+        {
+            public ArrayOf<string> NamespacesUris => namespaceUris;
+
+            public ValueTask<IAsyncNodeManager> CreateAsync(
+                INodeProviderContext server,
+                ApplicationConfiguration configuration,
+                CancellationToken cancellationToken = default)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                INodeProvider provider = create(server, configuration) ??
+                    throw new InvalidOperationException("The provider factory returned null.");
+                return new ValueTask<IAsyncNodeManager>(Host(server, provider));
+            }
+        }
+    }
+}

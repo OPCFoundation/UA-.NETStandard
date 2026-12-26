@@ -692,6 +692,10 @@ Two leftovers of the old signature still compile and fail at run time:
 The 2.0 classes of the migration package (`CustomNodeManager2` and the others)
 keep their `IServerInternal` constructors and an obsolete `Server` property.
 
+2.1 also adds two provider tiers next to the in-memory node managers, and a way to
+configure those without a subclass. Existing node managers don't have to change.
+See [Provider tiers](../../NodeManagers.md#provider-tiers).
+
 ## Behaviour changes
 
 - Permissions are checked by the dispatcher after routing and before any

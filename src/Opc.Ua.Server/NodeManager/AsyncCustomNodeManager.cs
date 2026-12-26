@@ -7441,8 +7441,8 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Returns the historian provider for a node. The default
-        /// implementation returns <c>null</c>, which causes the dispatcher
-        /// to fall back to the server-wide
+        /// implementation returns the historian of the <see cref="Definition"/>,
+        /// or <c>null</c> when it has none, which causes the dispatcher to fall back to the server-wide
         /// <see cref="IHistorianProviderRegistry"/>.
         /// </summary>
         /// <remarks>
@@ -7456,7 +7456,7 @@ namespace Opc.Ua.Server
         /// </remarks>
         protected virtual IHistorianProvider? GetHistorianProvider(NodeState node)
         {
-            return null;
+            return Definition.Historian;
         }
 
         /// <summary>
@@ -11135,7 +11135,11 @@ namespace Opc.Ua.Server
             NodeHandle handle,
             ISampledDataChangeMonitoredItem monitoredItem)
         {
-            // overridden by the sub-class.
+            IReadOnlyList<NodeManagerObserver> observers = Definition.Observers;
+            for (int ii = 0; ii < observers.Count; ii++)
+            {
+                observers[ii].OnMonitoredItemCreated(context, handle, monitoredItem);
+            }
         }
 
         /// <summary>
@@ -11163,7 +11167,23 @@ namespace Opc.Ua.Server
         /// Same as <see cref="ValidateRolePermissionsAsync"/>. Without <paramref name="describeDenial"/>
         /// a denial may carry the status code only.
         /// </summary>
-        private async ValueTask<ServiceResult> ValidateRolePermissionsCoreAsync(
+        private ValueTask<ServiceResult> ValidateRolePermissionsCoreAsync(
+            OperationContext operationContext,
+            NodeId nodeId,
+            PermissionType requestedPermission,
+            bool describeDenial,
+            CancellationToken cancellationToken)
+        {
+            return ValidateTargetRolePermissionsAsync(
+                Server, operationContext, nodeId, requestedPermission, describeDenial, cancellationToken);
+        }
+
+        /// <summary>
+        /// Checks the permissions of a node of any node manager. A Browse hides the reference targets
+        /// this check denies, so every node manager applies it to the references it returns.
+        /// </summary>
+        internal static async ValueTask<ServiceResult> ValidateTargetRolePermissionsAsync(
+            IServerInternal server,
             OperationContext operationContext,
             NodeId nodeId,
             PermissionType requestedPermission,
@@ -11176,7 +11196,7 @@ namespace Opc.Ua.Server
                 return StatusCodes.Good;
             }
 
-            (NodeHandle? nodeHandle, IAsyncNodeManager? nodeManager, NodeState? node) = await Server.NodeManager
+            (NodeHandle? nodeHandle, IAsyncNodeManager? nodeManager, NodeState? node) = await server.NodeManager
                 .ResolveNodeAsync(operationContext, nodeId, cancellationToken).ConfigureAwait(false);
 
             if (node != null)
@@ -11229,7 +11249,7 @@ namespace Opc.Ua.Server
                 cancellationToken).ConfigureAwait(false);
 
             return NodeManagerRequestValidation.ValidateRolePermissions(
-                Server,
+                server,
                 operationContext,
                 nodeMetadata,
                 requestedPermission);
@@ -11833,8 +11853,10 @@ namespace Opc.Ua.Server
             ISampledDataChangeMonitoredItem monitoredItem,
             CancellationToken cancellationToken = default)
         {
-            // overridden by the sub-class.
-            return new ValueTask();
+            IReadOnlyList<NodeManagerObserver> observers = Definition.Observers;
+            return observers.Count == 0
+                ? default
+                : NotifyMonitoredItemModifiedAsync(observers, context, handle, monitoredItem, cancellationToken);
         }
 
         /// <summary>
@@ -11940,8 +11962,10 @@ namespace Opc.Ua.Server
             ISampledDataChangeMonitoredItem monitoredItem,
             CancellationToken cancellationToken = default)
         {
-            // overridden by the sub-class.
-            return new ValueTask();
+            IReadOnlyList<NodeManagerObserver> observers = Definition.Observers;
+            return observers.Count == 0
+                ? default
+                : NotifyMonitoredItemDeletedAsync(observers, context, handle, monitoredItem, cancellationToken);
         }
 
         /// <summary>
@@ -12140,8 +12164,11 @@ namespace Opc.Ua.Server
             MonitoringMode monitoringMode,
             CancellationToken cancellationToken = default)
         {
-            // overridden by the sub-class.
-            return new ValueTask();
+            IReadOnlyList<NodeManagerObserver> observers = Definition.Observers;
+            return observers.Count == 0
+                ? default
+                : NotifyMonitoringModeChangedAsync(
+                    observers, context, handle, monitoredItem, previousMode, monitoringMode, cancellationToken);
         }
 
         /// <summary>
@@ -12156,7 +12183,98 @@ namespace Opc.Ua.Server
             bool deleteSubscriptions,
             CancellationToken cancellationToken = default)
         {
-            return InvokeSessionClosingHandlersAsync(sessionId, cancellationToken);
+            IReadOnlyList<NodeManagerObserver> observers = Definition.Observers;
+            if (observers.Count == 0)
+            {
+                return InvokeSessionClosingHandlersAsync(sessionId, cancellationToken);
+            }
+            return NotifySessionClosingAsync(context, sessionId, deleteSubscriptions, cancellationToken);
+        }
+
+        private async ValueTask NotifySessionClosingAsync(
+            OperationContext context,
+            NodeId sessionId,
+            bool deleteSubscriptions,
+            CancellationToken cancellationToken)
+        {
+            await InvokeSessionClosingHandlersAsync(sessionId, cancellationToken).ConfigureAwait(false);
+            await NotifyObserversAsync(
+                (observer, ct) => observer.OnSessionClosingAsync(context, sessionId, deleteSubscriptions, ct),
+                cancellationToken).ConfigureAwait(false);
+        }
+
+        private static async ValueTask NotifyMonitoredItemModifiedAsync(
+            IReadOnlyList<NodeManagerObserver> observers,
+            ServerSystemContext context,
+            NodeHandle handle,
+            ISampledDataChangeMonitoredItem monitoredItem,
+            CancellationToken cancellationToken)
+        {
+            for (int ii = 0; ii < observers.Count; ii++)
+            {
+                await observers[ii]
+                    .OnMonitoredItemModifiedAsync(context, handle, monitoredItem, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+        }
+
+        private static async ValueTask NotifyMonitoredItemDeletedAsync(
+            IReadOnlyList<NodeManagerObserver> observers,
+            ServerSystemContext context,
+            NodeHandle handle,
+            ISampledDataChangeMonitoredItem monitoredItem,
+            CancellationToken cancellationToken)
+        {
+            for (int ii = 0; ii < observers.Count; ii++)
+            {
+                await observers[ii]
+                    .OnMonitoredItemDeletedAsync(context, handle, monitoredItem, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+        }
+
+        private static async ValueTask NotifyMonitoringModeChangedAsync(
+            IReadOnlyList<NodeManagerObserver> observers,
+            ServerSystemContext context,
+            NodeHandle handle,
+            ISampledDataChangeMonitoredItem monitoredItem,
+            MonitoringMode previousMode,
+            MonitoringMode monitoringMode,
+            CancellationToken cancellationToken)
+        {
+            for (int ii = 0; ii < observers.Count; ii++)
+            {
+                await observers[ii]
+                    .OnMonitoringModeChangedAsync(
+                        context, handle, monitoredItem, previousMode, monitoringMode, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Calls the observers of the definition in registration order.
+        /// </summary>
+        private ValueTask NotifyObserversAsync(
+            Func<NodeManagerObserver, CancellationToken, ValueTask> notify,
+            CancellationToken cancellationToken)
+        {
+            IReadOnlyList<NodeManagerObserver> observers = Definition.Observers;
+            if (observers.Count == 0)
+            {
+                return default;
+            }
+            return NotifyAllAsync(observers, notify, cancellationToken);
+
+            static async ValueTask NotifyAllAsync(
+                IReadOnlyList<NodeManagerObserver> observers,
+                Func<NodeManagerObserver, CancellationToken, ValueTask> notify,
+                CancellationToken cancellationToken)
+            {
+                for (int ii = 0; ii < observers.Count; ii++)
+                {
+                    await notify(observers[ii], cancellationToken).ConfigureAwait(false);
+                }
+            }
         }
 
         /// <summary>
