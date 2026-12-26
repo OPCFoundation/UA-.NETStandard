@@ -27,7 +27,11 @@ namespace Opc.Ua.Client
         /// <see cref="ConnectionState.Connected"/>.
         /// </summary>
         /// <remarks>
-        /// When the failover fails the session transitions to
+        /// The failover can be requested while the session is connected or
+        /// <see cref="ConnectionState.Reconnecting"/>. A reconnect in progress is
+        /// abandoned, so an application that knows the Server in use is gone does
+        /// not wait for the reconnect policy to give up. The target is then selected
+        /// from the last known redundancy snapshot. When the failover fails the session transitions to
         /// <see cref="ConnectionState.Reconnecting"/> and the reconnect policy
         /// restores it. Cancelling <paramref name="ct"/> stops waiting; a
         /// failover in progress completes.
@@ -41,7 +45,7 @@ namespace Opc.Ua.Client
         /// <exception cref="ServiceResultException">
         /// <see cref="StatusCodes.BadNotSupported"/> when no redundancy handler
         /// is configured, <see cref="StatusCodes.BadInvalidState"/> when the
-        /// session is not connected, <see cref="StatusCodes.BadNothingToDo"/>
+        /// session is neither connected nor reconnecting, <see cref="StatusCodes.BadNothingToDo"/>
         /// when the handler selects no target, or the error of the failed
         /// failover.
         /// </exception>
@@ -50,10 +54,9 @@ namespace Opc.Ua.Client
             ct.ThrowIfCancellationRequested();
             IServerRedundancyHandler handler = m_redundancyHandler ?? throw new ServiceResultException(
                 StatusCodes.BadNotSupported, "A failover requires a server redundancy handler.");
-            if (!StateMachine.IsConnected)
+            if (StateMachine.State is not (ConnectionState.Connected or ConnectionState.Reconnecting))
             {
-                throw new ServiceResultException(
-                    StatusCodes.BadInvalidState, "The managed session can only fail over while it is connected.");
+                throw CreateFailoverStateException();
             }
 
             bool configured = target != null;
@@ -61,14 +64,25 @@ namespace Opc.Ua.Client
                 throw new ServiceResultException(
                     StatusCodes.BadNothingToDo, "The redundancy handler selected no failover target.");
             string peerUri = GetFailoverPeerUri(target, configured);
-            await RunRequestedFailoverAsync(target, peerUri, ct).ConfigureAwait(false);
+            await RunRequestedFailoverAsync(target, peerUri, interruptReconnect: true, ct).ConfigureAwait(false);
+        }
+
+        private static ServiceResultException CreateFailoverStateException()
+        {
+            return new ServiceResultException(
+                StatusCodes.BadInvalidState,
+                "The managed session can only fail over while it is connected or reconnecting.");
         }
 
         private async Task<ConfiguredEndpoint?> SelectFailoverTargetAsync(
             IServerRedundancyHandler handler,
             CancellationToken ct)
         {
-            await RefreshRedundancyInfoBestEffortAsync(ct).ConfigureAwait(false);
+            if (StateMachine.IsConnected || m_redundancyInfo == null)
+            {
+                // While reconnecting this read would only wait for its timeout.
+                await RefreshRedundancyInfoBestEffortAsync(ct).ConfigureAwait(false);
+            }
             await RefreshRedundancyInfoBestEffortAsync(ct, resolveCachedEndpoints: true).ConfigureAwait(false);
             ServerRedundancyInfo? info = m_redundancyInfo;
             return SelectEligibleFailoverTarget(handler, info);
@@ -76,17 +90,27 @@ namespace Opc.Ua.Client
 
         /// <summary>
         /// Runs a failover to <paramref name="target"/> in the Failover state of
-        /// the state machine and waits until the session is connected again.
+        /// the state machine and waits until the session is connected again. With
+        /// <paramref name="interruptReconnect"/> it replaces a reconnect in progress.
         /// </summary>
-        private async Task RunRequestedFailoverAsync(ConfiguredEndpoint target, string peerUri, CancellationToken ct)
+        private async Task RunRequestedFailoverAsync(
+            ConfiguredEndpoint target,
+            string peerUri,
+            bool interruptReconnect,
+            CancellationToken ct)
         {
             var outcome = new TaskCompletionSource<ServiceResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            // Closing the previous session on a Server that is being reconnected to would
+            // delay the failover until that request times out.
+            bool retirePreviousSession = StateMachine.IsConnected;
             if (!StateMachine.RequestFailover(
-                (budget, token) => FailoverToRequestedTargetAsync(target, peerUri, budget, token),
-                outcome))
+                (budget, token) => FailoverToRequestedTargetAsync(
+                    target, peerUri, budget, retirePreviousSession, token),
+                outcome,
+                interruptReconnect))
             {
-                throw new ServiceResultException(
-                    StatusCodes.BadInvalidState, "The managed session can only fail over while it is connected.");
+                throw CreateFailoverStateException();
             }
 
             using (var waiting = CancellationTokenSource.CreateLinkedTokenSource(ct))
@@ -121,13 +145,14 @@ namespace Opc.Ua.Client
             ConfiguredEndpoint target,
             string peerUri,
             IRetryBudget budget,
+            bool retirePreviousSession,
             CancellationToken ct)
         {
             try
             {
                 m_logger.ManagedSessionFailingOverEndpoint(target.EndpointUrl);
                 ServiceResult result = await SwitchToRedundantServerAsync(
-                    target, peerUri, budget, retirePreviousSession: true, ct).ConfigureAwait(false);
+                    target, peerUri, budget, retirePreviousSession, ct).ConfigureAwait(false);
                 if (ServiceResult.IsGood(result))
                 {
                     await RefreshRedundancyInfoBestEffortAsync(ct).ConfigureAwait(false);
@@ -241,7 +266,8 @@ namespace Opc.Ua.Client
             }
 
             m_logger.ManagedSessionServiceLevelFailover(info.ServiceLevel, decision.Reason);
-            await RunRequestedFailoverAsync(target, GetFailoverPeerUri(target, configured: false), ct)
+            await RunRequestedFailoverAsync(
+                target, GetFailoverPeerUri(target, configured: false), interruptReconnect: false, ct)
                 .ConfigureAwait(false);
         }
 

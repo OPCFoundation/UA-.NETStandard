@@ -91,6 +91,14 @@ namespace Opc.Ua.Client
         private ConnectionStateBudgetOperation? m_requestedReconnect;
         private ConnectionStateBudgetOperation? m_requestedFailover;
         private TaskCompletionSource<ServiceResult>? m_requestedFailoverOutcome;
+
+        /// <summary>
+        /// Cancels the reconnect cycle in flight, so that a requested failover
+        /// does not wait for its backoff or attempt. Null outside a cycle.
+        /// </summary>
+#pragma warning disable CA2213 // owned and disposed by the reconnect cycle that publishes it
+        private CancellationTokenSource? m_reconnectCycle;
+#pragma warning restore CA2213
         private readonly Queue<ConnectionStateChangedEventArgs> m_stateChanges = new();
         private bool m_dispatchingStateChanges;
 
@@ -370,6 +378,11 @@ namespace Opc.Ua.Client
         {
             lock (m_lock)
             {
+                if (m_requestedFailover != null)
+                {
+                    // The requested failover supersedes the attempt that asks for the suspension.
+                    return false;
+                }
                 if (m_state != ConnectionState.Connected &&
                     (!IsWorkerFlow || m_state is not (ConnectionState.Connecting or
                         ConnectionState.Reconnecting or ConnectionState.Failover)))
@@ -386,9 +399,10 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
-        /// Starts a failover of the connected session that runs
+        /// Starts a failover of the established session that runs
         /// <paramref name="operation"/> in the <see cref="ConnectionState.Failover"/>
-        /// state. When the operation fails the machine transitions to
+        /// state. With <paramref name="interruptReconnect"/> it also abandons a
+        /// reconnect cycle in progress. When the operation fails the machine transitions to
         /// <see cref="ConnectionState.Reconnecting"/>, so the reconnect policy
         /// restores the session.
         /// </summary>
@@ -398,20 +412,30 @@ namespace Opc.Ua.Client
         /// recovery that follows <paramref name="operation"/>, or cancelled when
         /// the failover does not run to completion.
         /// </param>
-        /// <returns><see langword="false"/> when the session is not connected.</returns>
+        /// <param name="interruptReconnect">
+        /// Whether the failover may start while an established session is reconnecting.
+        /// </param>
+        /// <returns>
+        /// <see langword="false"/> when the session is in a state that does not allow the failover.
+        /// </returns>
         internal bool RequestFailover(
             ConnectionStateBudgetOperation operation,
-            TaskCompletionSource<ServiceResult>? outcome = null)
+            TaskCompletionSource<ServiceResult>? outcome = null,
+            bool interruptReconnect = false)
         {
+            CancellationTokenSource? reconnectCycle;
             lock (m_lock)
             {
                 if (m_worker == null ||
                     m_disposed != 0 ||
-                    m_state != ConnectionState.Connected)
+                    (m_state != ConnectionState.Connected &&
+                        !(interruptReconnect && m_hasConnected && m_state == ConnectionState.Reconnecting)))
                 {
                     return false;
                 }
 
+                reconnectCycle = m_reconnectCycle;
+                m_requestedReconnect = null;
                 m_requestedFailover = operation;
                 m_requestedFailoverOutcome = outcome;
                 m_lastError = null;
@@ -422,6 +446,9 @@ namespace Opc.Ua.Client
                     error: null,
                     reconnectAttempt: 0);
             }
+
+            // Outside the lock: the cancelled attempt can unwind on this stack.
+            CancelIgnoringDisposed(reconnectCycle);
 
             m_trigger.Set();
             DispatchStateChanges();
@@ -456,7 +483,7 @@ namespace Opc.Ua.Client
 
             // Abandon the attempt in flight so the worker observes the Closing
             // state now instead of after the current operation timed out.
-            CancelCloseRequested();
+            CancelIgnoringDisposed(m_closeRequested);
 
             m_trigger.Set();
             DispatchStateChanges();
@@ -573,18 +600,18 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
-        /// Signals the close request to the operation in flight. Best effort:
-        /// the source may already be disposed by a concurrent dispose.
+        /// Signals the operation in flight to stop. Best effort: the source may
+        /// already be disposed because the operation or the machine ended.
         /// </summary>
-        private void CancelCloseRequested()
+        private static void CancelIgnoringDisposed(CancellationTokenSource? source)
         {
             try
             {
-                m_closeRequested.Cancel();
+                source?.Cancel();
             }
             catch (ObjectDisposedException)
             {
-                // The machine is already disposed, nothing is in flight.
+                // Nothing is in flight any more.
             }
         }
 
@@ -748,17 +775,23 @@ namespace Opc.Ua.Client
             m_settled.Reset();
             IRetryBudget budget = GetOrCreateReconnectBudget();
 
-            // A close must not wait for the attempt in flight: against a peer
-            // that accepts the connection but never answers the attempt only
-            // ends when the endpoint's operation timeout expires.
-            using CancellationTokenSource closeAware = CreateCloseAwareTokenSource(ct);
-            CancellationToken attemptCt = closeAware.Token;
+            // A close or a requested failover must not wait for the attempt in
+            // flight: against a peer that accepts the connection but never answers
+            // the attempt only ends when the endpoint's operation timeout expires.
+            using CancellationTokenSource cycle = CreateCloseAwareTokenSource(ct);
+            CancellationToken attemptCt = cycle.Token;
 
             StatusCode lastStatus;
             string? lastAdditionalInfo;
             string? lastMessage;
             lock (m_lock)
             {
+                if (m_state != ConnectionState.Reconnecting)
+                {
+                    // Superseded before the cycle started; the worker was triggered again.
+                    return;
+                }
+                m_reconnectCycle = cycle;
                 lastStatus = m_lastError?.StatusCode ?? StatusCodes.Good;
                 lastAdditionalInfo = m_lastError?.AdditionalInfo;
                 lastMessage = m_lastError?.LocalizedText.Text;
@@ -860,9 +893,16 @@ namespace Opc.Ua.Client
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
-                // A close was requested: abandon the attempt in flight and let
-                // the worker loop handle the Closing state.
-                m_logger.ConnectionStateMachineReconnectAbandonedForClose();
+                // A close or a failover was requested: abandon the attempt in
+                // flight and let the worker loop handle the new state.
+                m_logger.ConnectionStateMachineReconnectAbandoned(m_state);
+            }
+            finally
+            {
+                lock (m_lock)
+                {
+                    m_reconnectCycle = null;
+                }
             }
         }
 
@@ -951,10 +991,9 @@ namespace Opc.Ua.Client
 
             lock (m_lock)
             {
-                // A close requested while the policy ran out wins: overwriting
-                // Closing would skip HandleClosingAsync and lose the close.
-                if (m_state is not ConnectionState.Closing
-                    and not ConnectionState.Closed)
+                // A close or failover requested while the policy ran out wins:
+                // overwriting the state would lose the request.
+                if (m_state == ConnectionState.Reconnecting)
                 {
                     if (failover)
                     {
@@ -1280,6 +1319,11 @@ namespace Opc.Ua.Client
                 {
                     return new ServiceResult(StatusCodes.BadSessionClosed);
                 }
+                if (m_requestedFailover != null)
+                {
+                    // Do not admit services on the Server the requested failover leaves.
+                    return new ServiceResult(StatusCodes.BadRequestCancelledByClient);
+                }
                 m_servicesAvailable = true;
                 m_servicesReady.Set();
             }
@@ -1496,8 +1540,10 @@ namespace Opc.Ua.Client
             Exception? exception);
 
         [LoggerMessage(EventId = ClientEventIds.ConnectionStateMachine + 16, Level = LogLevel.Information,
-            Message = "ConnectionStateMachine: Reconnect attempt abandoned because a close was requested.")]
-        public static partial void ConnectionStateMachineReconnectAbandonedForClose(this ILogger logger);
+            Message = "ConnectionStateMachine: Reconnect attempt abandoned because {State} was requested.")]
+        public static partial void ConnectionStateMachineReconnectAbandoned(
+            this ILogger logger,
+            ConnectionState state);
 
         [LoggerMessage(EventId = ClientEventIds.ConnectionStateMachine + 17, Level = LogLevel.Warning,
             Message = "ConnectionStateMachine: Reconnect budget exhausted after {Attempt} attempts, no failover" +

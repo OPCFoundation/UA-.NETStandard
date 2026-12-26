@@ -290,6 +290,80 @@ channel lease. It keeps local subscription definitions for recovery and delays r
 until `EstimatedReturnTime` or the longer maintenance interval. Transparent mode
 leaves failover to the server set and uses its shared application identity.
 
+### Application-selected failover
+
+When the application, not `ServiceLevel`, knows which server is active (for
+example from data that a control system publishes), implement
+`IServerRedundancyHandler`, turn off the ServiceLevel checks and request the
+switch with `FailoverAsync`:
+
+```csharp
+var handler = new ApplicationHandler(endpointA, endpointB);
+ManagedSession session = await new ManagedSessionBuilder(configuration, telemetry)
+    .UseEndpoint(endpointA)
+    .WithServerRedundancy(handler)
+    .WithServerRedundancyOptions(new ServerRedundancyOptions
+    {
+        ExpectedServerApplicationUri = provisionedServerAUri,
+        ProbeMemberServiceLevel = false,
+        ServiceLevelMonitoringInterval = null
+    })
+    .ConnectAsync(ct);
+
+// The application data now names server B as active.
+handler.Active = endpointB;
+await session.FailoverAsync(ct: ct);
+
+sealed class ApplicationHandler(ConfiguredEndpoint a, ConfiguredEndpoint b) : IServerRedundancyHandler
+{
+    private volatile ConfiguredEndpoint? m_active;
+
+    public ConfiguredEndpoint? Active { get => m_active; set => m_active = value; }
+
+    public ValueTask<ServerRedundancyInfo> FetchRedundancyInfoAsync(
+        ISession session, CancellationToken ct = default)
+        => new(new ServerRedundancyInfo
+        {
+            Mode = RedundancySupport.Hot,
+            RedundantServers = new[] { Member(a), Member(b) }
+        });
+
+    public ConfiguredEndpoint? SelectFailoverTarget(
+        ServerRedundancyInfo redundancyInfo, ConfiguredEndpoint currentEndpoint)
+        => Active is { } active && active.EndpointUrl != currentEndpoint.EndpointUrl ? active : null;
+
+    private static RedundantServer Member(ConfiguredEndpoint endpoint) => new()
+    {
+        // Take the URI from trusted configuration, not from unauthenticated discovery.
+        ServerUri = endpoint.Description.Server.ApplicationUri!,
+        ServerState = ServerState.Running,
+        Endpoint = endpoint
+    };
+}
+```
+
+- `FailoverAsync` works while the session is `Connected` or `Reconnecting`. When
+  the active server is lost, the request abandons the reconnect in progress
+  instead of waiting for the reconnect policy to give up. In any other state,
+  including `Disconnected`, it throws `BadInvalidState`.
+- Return `null` from `SelectFailoverTarget` unless the application data names
+  another server. The session also asks the handler when the reconnect policy
+  is exhausted, and falling back to "the other server" would then move it to a
+  standby. `FailoverAsync` reports `null` as `BadNothingToDo` and leaves a
+  reconnect in progress running.
+- When the failover fails, `FailoverAsync` throws and the session goes back to
+  reconnecting to the previous server.
+- When the failover replaces a reconnect, the session on the previous server is
+  not closed there. If that server is still running, it keeps the session until
+  the session timeout.
+- A service call issued during the switch waits and is then sent to whichever
+  server the session is connected to. An application that must not write to the
+  wrong server has to serialize its writes with the switch.
+- The session moves between the servers. To monitor both servers at the same
+  time, use one session per server.
+
+### Publishing redundancy state from the server
+
 On the server, `AddServerRedundancy` exchanges short-lived
 `ServiceLevel` and `ServerState` observations through the protected shared
 store. Assign each Transparent member a different `CurrentServerId` and

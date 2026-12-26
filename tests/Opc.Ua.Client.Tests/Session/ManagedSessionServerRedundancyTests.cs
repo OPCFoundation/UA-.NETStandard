@@ -820,6 +820,70 @@ namespace Opc.Ua.Client.Tests
         }
 
         /// <summary>
+        /// With the Server in use gone, FailoverAsync does not wait for the reconnect
+        /// policy to give up, and subscriptions continue on the target.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task FailoverAsyncInterruptsReconnectToLostServerAsync(bool useChannelManager)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            await using RedundantSet set = await RedundantSet.StartAsync(timeout.Token).ConfigureAwait(false);
+            await using ClientChannelManager? channels = useChannelManager
+                ? new ClientChannelManager(set.Client.Config, set.Telemetry)
+                : null;
+            var handler = new ApplicationRedundancyHandler(set.Primary, set.Backup);
+            await using UaManagedSession session = await set.ConnectAsync(
+                new ServerRedundancyOptions { ProbeMemberServiceLevel = false, ServiceLevelMonitoringInterval = null },
+                timeout.Token,
+                channelManager: channels,
+                redundancyHandler: handler).ConfigureAwait(false);
+            var recorder = new FailoverNotificationRecorder();
+            ISubscription subscription = session.RequireSubscriptionManager().Add(
+                recorder,
+                OptionsFactory.Create(new Subscriptions.SubscriptionOptions
+                {
+                    PublishingEnabled = true,
+                    PublishingInterval = TimeSpan.FromMilliseconds(100)
+                }));
+            Assert.That(subscription.MonitoredItems.TryAdd(
+                "CurrentTime",
+                OptionsFactory.Create(new Subscriptions.MonitoredItems.MonitoredItemOptions
+                {
+                    StartNodeId = VariableIds.Server_ServerStatus_CurrentTime,
+                    SamplingInterval = TimeSpan.FromMilliseconds(100),
+                    QueueSize = 1
+                }),
+                out _), Is.True);
+            await WaitUntilAsync(() => recorder.Count > 0, timeout.Token).ConfigureAwait(false);
+            ConcurrentQueue<ConnectionState> states = RecordStatesAfterConnect(session);
+
+            await set.Primary.DisposeAsync().ConfigureAwait(false);
+            session.StateMachine.TriggerReconnect();
+            await WaitUntilAsync(
+                () => session.StateMachine.State == ConnectionState.Reconnecting, timeout.Token)
+                .ConfigureAwait(false);
+
+            // The handler names no other Server yet, so the reconnect goes on.
+            await Assert.ThatAsync(
+                () => session.FailoverAsync(ct: timeout.Token),
+                Throws.TypeOf<ServiceResultException>().With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo((StatusCode)StatusCodes.BadNothingToDo)).ConfigureAwait(false);
+            Assert.That(session.StateMachine.State, Is.EqualTo(ConnectionState.Reconnecting));
+
+            handler.Active = set.Backup;
+            await session.FailoverAsync(ct: timeout.Token).ConfigureAwait(false);
+            DateTime switchedAt = DateTime.UtcNow;
+
+            Assert.That(ServerUriOf(session), Is.EqualTo(set.Backup.ApplicationUri));
+            Assert.That(session.StateMachine.State, Is.EqualTo(ConnectionState.Connected));
+            Assert.That(set.Backup.SessionCount, Is.EqualTo(1));
+            Assert.That(states, Has.No.Member(ConnectionState.Disconnected));
+            await WaitUntilAsync(() => recorder.LatestSourceTimestamp > switchedAt, timeout.Token)
+                .ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// FailoverAsync requires a redundancy handler.
         /// </summary>
         [Test]
@@ -930,6 +994,51 @@ namespace Opc.Ua.Client.Tests
                 }
                 await Task.Delay(50, ct).ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// Selects the Server the application names as active, regardless of ServiceLevel.
+        /// </summary>
+        private sealed class ApplicationRedundancyHandler(RedundantMember first, RedundantMember second)
+            : IServerRedundancyHandler
+        {
+            public RedundantMember? Active
+            {
+                get => Volatile.Read(ref m_active);
+                set => Volatile.Write(ref m_active, value);
+            }
+
+            public ValueTask<ServerRedundancyInfo> FetchRedundancyInfoAsync(
+                ISession session,
+                CancellationToken ct = default)
+            {
+                return new ValueTask<ServerRedundancyInfo>(new ServerRedundancyInfo
+                {
+                    Mode = RedundancySupport.Hot,
+                    RedundantServers = new[] { ToServer(first), ToServer(second) }
+                });
+            }
+
+            public ConfiguredEndpoint? SelectFailoverTarget(
+                ServerRedundancyInfo redundancyInfo,
+                ConfiguredEndpoint currentEndpoint)
+            {
+                return Active is { } active && active.Endpoint.EndpointUrl != currentEndpoint.EndpointUrl
+                    ? active.Endpoint
+                    : null;
+            }
+
+            private static RedundantServer ToServer(RedundantMember member)
+            {
+                return new RedundantServer
+                {
+                    ServerUri = member.ApplicationUri,
+                    ServerState = ServerState.Running,
+                    Endpoint = member.Endpoint
+                };
+            }
+
+            private RedundantMember? m_active;
         }
 
         /// <summary>
