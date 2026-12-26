@@ -591,6 +591,60 @@ namespace Opc.Ua.Client.Tests.WebApi
         }
 
         /// <summary>
+        /// The retained JSON fits on its own. The second write must fit with its actual request
+        /// and header, but the two writes do not have to fit in a single message.
+        /// </summary>
+        [TestCase(384, false)]
+        [TestCase(450, false)]
+        [TestCase(560, true)]
+        public async Task ExplicitRelayChecksJsonMessageSizeBeforeFirstBatchAsync(int limit, bool fits)
+        {
+            string payload = new('x', 300);
+            var lengths = new List<long>();
+            using var handler = new StubHandler((request, _) =>
+            {
+                if (request.RequestUri!.AbsolutePath.EndsWith("/call", StringComparison.Ordinal))
+                {
+                    return Task.FromResult(JsonResponse($$$"""
+                        {"ResponseHeader":{"AdditionalHeader":{"UaTypeId":"i=999999","Payload":"{{{payload}}}"}},
+                         "Results":[{}]}
+                        """));
+                }
+                lengths.Add(request.Content!.Headers.ContentLength!.Value);
+                return Task.FromResult(JsonResponse("""{"ResponseHeader":{},"Results":[{}]}"""));
+            });
+            using WebApiTransportChannel channel = await OpenChannelAsync(handler).ConfigureAwait(false);
+            await using Session session = CreateSession(channel, ComplexTypeDelivery.Explicit);
+            session.OperationLimits.MaxNodesPerWrite = 1;
+            CallResponse response = await session.CallAsync(null, [new CallMethodRequest()], CancellationToken.None)
+                .ConfigureAwait(false);
+            ExtensionObject raw = response.ResponseHeader.AdditionalHeader;
+            Assert.That(raw.TryGetAsJson(out string? body), Is.True);
+            Assert.That(Encoding.UTF8.GetByteCount(body!), Is.LessThan(limit));
+            ((ServiceMessageContext)channel.MessageContext).MaxMessageSize = limit;
+            ArrayOf<WriteValue> values =
+            [
+                new WriteValue { Value = new DataValue(new string('a', 180)) },
+                new WriteValue { Value = new DataValue(raw) }
+            ];
+            if (fits)
+            {
+                await session.WriteAsync(null, values, CancellationToken.None).ConfigureAwait(false);
+                Assert.That(lengths, Has.Count.EqualTo(2));
+                Assert.That(lengths[0], Is.LessThanOrEqualTo(384));
+                Assert.That(lengths[1], Is.GreaterThan(450).And.LessThanOrEqualTo(limit));
+            }
+            else
+            {
+                await Assert.ThatAsync(async () => await session.WriteAsync(null, values, CancellationToken.None)
+                    .ConfigureAwait(false), Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+                Assert.That(lengths, Is.Empty);
+            }
+        }
+
+        /// <summary>
         /// SetTriggering shares its batch size across two lists. The first batch has one of each;
         /// the remaining removals must fit the wire array quota before either batch is sent.
         /// </summary>

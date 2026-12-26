@@ -2120,6 +2120,50 @@ namespace Opc.Ua.Client.Subscriptions
         }
 
         /// <summary>
+        /// A terminal Republish failure cannot discard an original admitted while the request was in flight.
+        /// </summary>
+        [TestCase(1)]
+        [TestCase(3)]
+        [CancelAfter(10_000)]
+        public async Task TransferRechecksOriginalOnLastRepublishFailureAsync(int attempts, CancellationToken ct)
+        {
+            var delivery = new FakeNotificationDelivery((message, _) => new ValueTask<NotificationMessage>(message));
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                new FakeTimeProvider(), delivery) { Id = 50 };
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var result = new TaskCompletionSource<RepublishResponse>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            int count = 0;
+            SetupRepublish();
+            m_mockServices.Setup(s => s.RepublishAsync(null, 50, 2, It.IsAny<CancellationToken>()))
+                .Returns(() =>
+                {
+                    if (++count < attempts)
+                    {
+                        throw new ServiceResultException(StatusCodes.BadTimeout);
+                    }
+                    entered.TrySetResult(true);
+                    return new ValueTask<RepublishResponse>(result.Task.WaitAsync(ct));
+                });
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            await sut.RecoverTransferredMessagesAsync([2, 3], ct).ConfigureAwait(false);
+            for (int i = 1; i < attempts; i++)
+            {
+                await sut.OnPublishReceivedAsync(new NotificationMessage { SequenceNumber = 4 }, [], [])
+                    .ConfigureAwait(false);
+            }
+            await entered.Task.WaitAsync(ct).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(2), [2], []).ConfigureAwait(false);
+            result.SetException(new ServiceResultException(
+                attempts == 1 ? StatusCodes.BadMessageNotAvailable : StatusCodes.BadTimeout));
+            await WaitForKeepAliveBarrierAsync(sut, 4).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1, 2, 3 }));
+            Assert.That(m_completion.QueuedAcks.Select(ack => ack.SequenceNumber), Is.EqualTo(sut.DataSequenceNumbers));
+            Assert.That(count, Is.EqualTo(attempts));
+        }
+
+        /// <summary>
         /// A readiness marker must preserve the unprocessed part of a transfer even on a quiet subscription.
         /// </summary>
         [TestCase(false, false)]

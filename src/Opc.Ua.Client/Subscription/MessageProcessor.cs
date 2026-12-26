@@ -2558,6 +2558,7 @@ namespace Opc.Ua.Client.Subscriptions
                         (advertisedIndex < advertised.Length && advertised[advertisedIndex] == sequenceNumber)
                         ? OriginalRecovery.Republish
                         : OriginalRecovery.Unavailable;
+                    int failures = advertisedIndex == 0 ? attempt + 1 : 1;
                     if (TryTakePending(sequenceNumber, out IncomingMessage pending))
                     {
                         // The original already arrived and was buffered
@@ -2568,15 +2569,7 @@ namespace Opc.Ua.Client.Subscriptions
                     }
                     else if (originals != null && originals.Remove(sequenceNumber, out IncomingMessage queued))
                     {
-                        try
-                        {
-                            await DispatchDataMessageAsync(queued, ct, recovery).ConfigureAwait(false);
-                        }
-                        finally
-                        {
-                            ReleaseQueuedBytes(queued.Size);
-                            m_messageCapacity.Release();
-                        }
+                        await DispatchQueuedAsync(queued, recovery).ConfigureAwait(false);
                     }
                     else if (recovery == OriginalRecovery.Unavailable)
                     {
@@ -2587,7 +2580,17 @@ namespace Opc.Ua.Client.Subscriptions
                     }
                     else if (!await TryRepublishAsync(sequenceNumber, sequenceNumber, ct).ConfigureAwait(false))
                     {
-                        if (m_delivery != null && m_lastRepublishFailure == RepublishFailure.Transient)
+                        if (m_delivery != null && m_lastRepublishFailure != RepublishFailure.None &&
+                            (m_lastRepublishFailure != RepublishFailure.Transient ||
+                                failures >= kMaxConsecutiveRepublishFailures) &&
+                            TryTakeLateOriginal(sequenceNumber, out IncomingMessage late))
+                        {
+                            // A Publish admitted during Republish is still usable even when the server
+                            // no longer has a copy. Do not spend another attempt on the same sequence.
+                            m_lastRepublishFailure = RepublishFailure.None;
+                            await DispatchQueuedAsync(late, OriginalRecovery.Unavailable).ConfigureAwait(false);
+                        }
+                        else if (m_delivery != null && m_lastRepublishFailure == RepublishFailure.Transient)
                         {
                             // Advertised-only predecessors have the same ordering requirement as originals.
                             m_retiredSequence = sequenceNumber;
@@ -2607,7 +2610,6 @@ namespace Opc.Ua.Client.Subscriptions
                         }
                         // Charge the completed attempt before considering a readiness-only signal.
                         m_notDispatched.Remove(sequenceNumber);
-                        int failures = advertisedIndex == 0 ? attempt + 1 : 1;
                         if (m_lastRepublishFailure == RepublishFailure.Transient &&
                             failures < kMaxConsecutiveRepublishFailures)
                         {
@@ -2625,6 +2627,39 @@ namespace Opc.Ua.Client.Subscriptions
                 }
                 await DrainPendingMessagesAsync(
                     ct, advanced: LastDataSequenceNumberProcessed != previousDataSequenceNumber).ConfigureAwait(false);
+
+                bool TryTakeLateOriginal(uint sequence, out IncomingMessage original)
+                {
+                    IncomingMessage found = default;
+                    if (m_messages.Count != 0 && IsNewerSequenceNumber(sequence, LastDataSequenceNumberProcessed))
+                    {
+                        m_messages.RemoveWhere(item =>
+                        {
+                            if (found.Message != null || item.IsTransfer || item.Generation != generation ||
+                                item.Message.SequenceNumber != sequence || item.Message.NotificationData.Count == 0)
+                            {
+                                return false;
+                            }
+                            found = item;
+                            return true;
+                        });
+                    }
+                    original = found;
+                    return found.Message != null;
+                }
+
+                async ValueTask DispatchQueuedAsync(IncomingMessage queued, OriginalRecovery recovery)
+                {
+                    try
+                    {
+                        await DispatchDataMessageAsync(queued, ct, recovery).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        ReleaseQueuedBytes(queued.Size);
+                        m_messageCapacity.Release();
+                    }
+                }
 
                 bool RecoveryInterrupted()
                 {

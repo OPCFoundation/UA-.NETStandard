@@ -537,9 +537,11 @@ Raw forwarding requires matching body encoding, profile and namespace/server map
 relay cannot copy Compact JSON into a Verbose Web API request without resolution. Even when the outer ID
 matches, an embedded `NodeId` can mean something different after an index change. Resolve and map the value before
 changing representation. A binary byte string embedded in JSON is not field-wise JSON. JSON and XML writers still
-validate syntax; forwarding does not promise identical whitespace or zero copies. For an opaque JSON
-relay, the client checks the destination's nesting limit before dispatch. This costs an extra pass over
-the request, but avoids sending an earlier batch before discovering an oversized nested body.
+validate syntax; forwarding does not promise identical whitespace or zero copies. For an opaque relay,
+the client checks each planned batch against the destination's encoding limits before dispatch. This
+costs an extra encoding pass, but does not resolve the opaque bodies or require metadata. The check
+reserves space for generated request handles and timestamps, so a message right at the size limit can
+be rejected even if the next actual header would have been shorter.
 
 Materialized writes also reject captured values from a session whose namespace or server indexes have a different
 meaning at the destination. Resolve the value at the source and explicitly map the identifiers before submitting

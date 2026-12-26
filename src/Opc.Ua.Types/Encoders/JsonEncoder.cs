@@ -133,12 +133,6 @@ namespace Opc.Ua
         /// </summary>
         internal JsonEncoderOptions Options => m_options;
 
-        /// <summary>
-        /// Gets the wire batch size for a preflight of a logical request's top-level operation lists.
-        /// Zero means that the request will be sent unchanged.
-        /// </summary>
-        internal uint OperationBatchSize { get; init; }
-
         /// <inheritdoc/>
         public void Dispose()
         {
@@ -2812,11 +2806,6 @@ namespace Opc.Ua
             // Zero means unlimited, as in every other codec.
             if (Context.MaxArrayLength > 0 && length > Context.MaxArrayLength)
             {
-                if (OperationBatchSize > 0 && OperationBatchSize <= Context.MaxArrayLength &&
-                    m_writer.CurrentDepth == 1)
-                {
-                    return;
-                }
                 throw ServiceResultException.Create(
                     StatusCodes.BadEncodingLimitsExceeded,
                     $"MaxArrayLength {Context.MaxArrayLength} < {length}");

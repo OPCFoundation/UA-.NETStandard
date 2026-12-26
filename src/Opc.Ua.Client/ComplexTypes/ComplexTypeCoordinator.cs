@@ -30,6 +30,7 @@ namespace Opc.Ua.Client
             m_clock = clock;
             m_channel = session.TransportChannel;
             string? profile = session.ConfiguredEndpoint.Description.TransportProfileUri;
+            m_bareJson = profile == Profiles.HttpsOpenApiTransport;
             m_format = profile is Profiles.HttpsJsonTransport or Profiles.UaWssJsonTransport or
                 Profiles.HttpsOpenApiTransport or Profiles.WssOpenApiTransport
                 ? EncodingType.Json
@@ -155,15 +156,16 @@ namespace Opc.Ua.Client
             {
                 var walker = new ComplexValueWalker(this, relay: true);
                 walker.Walk(copy);
-                if (walker.HasJsonRelay)
+                if (walker.HasOpaqueRelay)
                 {
-                    // Visitor paths flatten arrays and do not describe the JSON containers around
-                    // an inlined body. Let the wire encoder check the actual shape before batching.
-                    using var encoder = new JsonEncoder(Stream.Null, Source, JsonProfile)
+                    if (batching != null && copy is IServiceRequest service)
                     {
-                        OperationBatchSize = batching == null ? 0 : GetOperationBatchSize(copy, batching)
-                    };
-                    copy.Encode(encoder);
+                        batching.ValidateRelayBatches(service, ValidateRelayMessage, ct);
+                    }
+                    else
+                    {
+                        ValidateRelayMessage(copy);
+                    }
                 }
                 return copy;
             }
@@ -243,44 +245,25 @@ namespace Opc.Ua.Client
             return typed;
         }
 
-        private static uint GetOperationBatchSize(IEncodeable request, SessionClientBatched client)
+        private void ValidateRelayMessage(IEncodeable request)
         {
-            // Only the generated service path goes through SessionClientBatched. Its top-level
-            // lists are operation lists; the request header and individual operations are not split.
-            OperationLimits limits = client.OperationLimits;
-            return request switch
+            if (JsonProfile == null)
             {
-                BrowseNextRequest when client.ServerCapabilities.MaxBrowseContinuationPoints is > 0 and var points =>
-                    limits.MaxNodesPerBrowse == 0 ? points : Math.Min(points, limits.MaxNodesPerBrowse),
-                BrowseRequest or BrowseNextRequest => limits.MaxNodesPerBrowse,
-                TranslateBrowsePathsToNodeIdsRequest => limits.MaxNodesPerTranslateBrowsePathsToNodeIds,
-                RegisterNodesRequest or UnregisterNodesRequest => limits.MaxNodesPerRegisterNodes,
-                ReadRequest => limits.MaxNodesPerRead,
-                WriteRequest => limits.MaxNodesPerWrite,
-                HistoryReadRequest read when read.HistoryReadDetails.TypeId == DataTypeIds.ReadEventDetails ||
-                    read.HistoryReadDetails.TryGetValue(out ReadEventDetails? _) => limits.MaxNodesPerHistoryReadEvents,
-                HistoryReadRequest => limits.MaxNodesPerHistoryReadData,
-                HistoryUpdateRequest update when update.HistoryUpdateDetails.Count > 0 &&
-                    IsEventUpdate(update.HistoryUpdateDetails[0]) => limits.MaxNodesPerHistoryUpdateEvents,
-                HistoryUpdateRequest => limits.MaxNodesPerHistoryUpdateData,
-                CallRequest => limits.MaxNodesPerMethodCall,
-                CreateMonitoredItemsRequest or ModifyMonitoredItemsRequest or SetMonitoringModeRequest or
-                    DeleteMonitoredItemsRequest => limits.MaxMonitoredItemsPerCall,
-                SetTriggeringRequest links when limits.MaxMonitoredItemsPerCall > 0 &&
-                    links.LinksToAdd.Count + links.LinksToRemove.Count > limits.MaxMonitoredItemsPerCall =>
-                    (uint)SessionClientBatched.TriggeringBatches(
-                        links.LinksToAdd.Count, links.LinksToRemove.Count, limits.MaxMonitoredItemsPerCall)
-                        .Max(batch => Math.Max(batch.AddEnd - batch.AddStart, batch.RemoveEnd - batch.RemoveStart)),
-                AddNodesRequest or AddReferencesRequest or DeleteNodesRequest or DeleteReferencesRequest =>
-                    limits.MaxNodesPerNodeManagement,
-                _ => 0
-            };
+                // Stream.Null has no position. The binary encoder needs one to check message size.
+                using var binary = new BinaryEncoder(Source);
+                binary.EncodeMessage(request, request.BinaryEncodingId);
+                return;
+            }
 
-            static bool IsEventUpdate(ExtensionObject first)
+            // REST routes by URL; the other JSON transports include UaTypeId in the message.
+            using var json = new JsonEncoder(Stream.Null, Source, JsonProfile);
+            json.EncodeMessage(request, m_bareJson ? ExpandedNodeId.Null : request.TypeId);
+            // EncodeMessage measures the fields between the root braces. Count those braces too.
+            int length = json.Close();
+            if (Source.MaxMessageSize > 0 && length > Source.MaxMessageSize)
             {
-                return first.TypeId == DataTypeIds.UpdateEventDetails ||
-                    first.TypeId == DataTypeIds.DeleteEventDetails ||
-                    first.TryGetValue(out UpdateEventDetails? _) || first.TryGetValue(out DeleteEventDetails? _);
+                throw ServiceResultException.Create(StatusCodes.BadEncodingLimitsExceeded,
+                    "MaxMessageSize {0} < {1}", Source.MaxMessageSize, length);
             }
         }
 
@@ -523,6 +506,7 @@ namespace Opc.Ua.Client
         private readonly ITransportChannel m_channel;
         private readonly TimeProvider m_clock;
         private readonly EncodingType m_format;
+        private readonly bool m_bareJson;
         private LazyTypeCache m_cache;
         private readonly ComplexValueOrigin m_origin;
         private int m_retired;

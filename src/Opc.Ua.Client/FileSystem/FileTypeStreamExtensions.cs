@@ -287,6 +287,34 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
+        /// Selects the live session for the returned stream and borrows its dispatch binding only for acquisition.
+        /// </summary>
+        /// <typeparam name="T">The initialized file or stream.</typeparam>
+        internal static ValueTask<T> WithFileHandleOwnerAsync<T>(
+            this ISession source, Func<CallOwner, ISession, ValueTask<T>> operation, CancellationToken ct)
+        {
+            ISession session = source is IActiveSessionSource active
+                ? active.Current ?? throw new ServiceResultException(StatusCodes.BadInvalidState)
+                : source;
+            return SessionRequestContext.WithHandleOwnerAsync(session, owner =>
+            {
+                source.ValidateActiveSession(session);
+                return operation(owner, session);
+            }, ct);
+        }
+
+        /// <summary>
+        /// Rejects handoff after a leader change without blocking cleanup on the original owner.
+        /// </summary>
+        internal static void ValidateActiveSession(this ISession source, ISession session)
+        {
+            if (source is IActiveSessionSource active && !ReferenceEquals(active.Current, session))
+            {
+                throw new ServiceResultException(StatusCodes.BadInvalidState);
+            }
+        }
+
+        /// <summary>
         /// Opens on an already captured owner so initialization can use the same binding as Open.
         /// </summary>
         internal static ValueTask<uint> OpenOwnedAsync(

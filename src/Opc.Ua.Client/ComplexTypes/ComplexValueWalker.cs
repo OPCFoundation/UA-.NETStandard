@@ -45,9 +45,9 @@ namespace Opc.Ua.Client
         internal CapturedBodyBudget Budget { get; }
 
         /// <summary>
-        /// Gets whether this request forwards an opaque JSON envelope, including an embedded binary or XML body.
+        /// Gets whether this request forwards an opaque body rather than encoding a typed value.
         /// </summary>
-        internal bool HasJsonRelay { get; private set; }
+        internal bool HasOpaqueRelay { get; private set; }
 
         /// <inheritdoc/>
         public void VisitEncodeable(string fieldName, IEncodeable value)
@@ -101,8 +101,7 @@ namespace Opc.Ua.Client
             if (m_relay)
             {
                 m_owner.ValidateRelay(value);
-                HasJsonRelay |= value.RetainedEnvelopeEncoding == EncodingType.Json ||
-                    value.Encoding == ExtensionObjectEncoding.Json;
+                HasOpaqueRelay = true;
                 return value;
             }
             if (m_replacements != null)

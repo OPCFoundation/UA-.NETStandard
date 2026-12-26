@@ -464,6 +464,89 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         }
 
         /// <summary>
+        /// The wire batches contain one operation each, but the final write contains a nested array.
+        /// </summary>
+        [TestCase(1)]
+        [TestCase(2)]
+        public async Task ExplicitBinaryRelayChecksNestedArrayBeforeBatchingAsync(int maxArrayLength)
+        {
+            await using SessionMock session = SessionMock.Create();
+            session.SetConnected();
+            session.OperationLimits.MaxNodesPerWrite = 1;
+            await using var owner = new ComplexTypeCoordinator(session, s_explicit, TimeProvider.System);
+            ExtensionObject raw = Capture(owner, new BuildInfo { ProductName = "wire" });
+            ((ServiceMessageContext)owner.Source).MaxArrayLength = maxArrayLength;
+            ArrayOf<ExtensionObject> bodies = [raw, raw];
+            var request = new WriteRequest
+            {
+                NodesToWrite =
+                [
+                    new WriteValue { Value = new DataValue(1) },
+                    new WriteValue { Value = new DataValue(raw) },
+                    new WriteValue { Value = new DataValue(Variant.From(bodies)) }
+                ]
+            };
+            if (maxArrayLength == 1)
+            {
+                await Assert.ThatAsync(() => owner.PrepareAsync(request, CancellationToken.None, session).AsTask(),
+                    Throws.TypeOf<ServiceResultException>()
+                        .With.Property(nameof(ServiceResultException.StatusCode))
+                        .EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+            }
+            else
+            {
+                WriteRequest prepared = await owner.PrepareAsync(request, CancellationToken.None, session)
+                    .ConfigureAwait(false);
+                Assert.That(prepared.NodesToWrite.Count, Is.EqualTo(3));
+                Assert.That(prepared.NodesToWrite[2].Value.WrappedValue.GetExtensionObjectArray(), Is.EqualTo(bodies));
+            }
+            Assert.That(request.NodesToWrite.Count, Is.EqualTo(3));
+        }
+
+        /// <summary>
+        /// Compare preflight with a real authenticated binary batch, including the request header.
+        /// </summary>
+        [Test]
+        public async Task ExplicitBinaryRelayChecksCompleteBatchSizeAsync()
+        {
+            await using SessionMock session = SessionMock.Create();
+            session.SetConnected();
+            session.OperationLimits.MaxNodesPerWrite = 1;
+            await using var owner = new ComplexTypeCoordinator(session, s_explicit, TimeProvider.System);
+            ExtensionObject raw = Capture(owner, new BuildInfo { ProductName = "retained" });
+            var request = new WriteRequest
+            {
+                NodesToWrite =
+                [
+                    new WriteValue { Value = new DataValue(1) },
+                    new WriteValue { Value = new DataValue(raw) }
+                ]
+            };
+            var context = (ServiceMessageContext)owner.Source;
+            int lastSize = 0;
+            session.Channel.Setup(c => c.SendRequestAsync(It.IsAny<WriteRequest>(), It.IsAny<CancellationToken>()))
+                .Returns<IServiceRequest, CancellationToken>((batch, _) =>
+                {
+                    lastSize = BinaryEncoder.EncodeMessage(batch, context).Length;
+                    return new ValueTask<IServiceResponse>(new WriteResponse { Results = [StatusCodes.Good] });
+                });
+            await session.WriteAsync(null, request.NodesToWrite, CancellationToken.None).ConfigureAwait(false);
+            Assert.That(raw.TryGetAsBinary(out ByteString body), Is.True);
+            Assert.That(body.Length, Is.LessThan(lastSize - 1));
+            context.MaxMessageSize = lastSize - 1;
+            await Assert.ThatAsync(() => owner.PrepareAsync(request, CancellationToken.None, session).AsTask(),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+            context.MaxMessageSize = lastSize;
+            WriteRequest prepared = await owner.PrepareAsync(request, CancellationToken.None, session)
+                .ConfigureAwait(false);
+            Assert.That(prepared.NodesToWrite.Count, Is.EqualTo(2));
+            Assert.That(prepared.RequestHeader.RequestHandle, Is.Zero);
+            Assert.That(prepared.RequestHeader.AuthenticationToken.IsNull, Is.True);
+        }
+
+        /// <summary>
         /// A retained XML body in a later write must fit the destination's UTF-8 string quota before batching.
         /// </summary>
         [Test]

@@ -185,12 +185,8 @@ namespace Opc.Ua.Client.FileSystem
             bool opened = false;
             try
             {
-                ISession session = Owner.Session is IActiveSessionSource active
-                    ? active.Current ?? throw new ServiceResultException(StatusCodes.BadInvalidState)
-                    : Owner.Session;
-                return await SessionRequestContext.WithHandleOwnerAsync<UaFileStream>(session, async owner =>
+                return await Owner.Session.WithFileHandleOwnerAsync<UaFileStream>(async (owner, session) =>
                 {
-                    ValidateActiveSession(session);
                     uint handle = await Proxy.OpenOwnedAsync(
                         owner, (byte)mode, default, default, allowAdditionalOutputs: false, ct).ConfigureAwait(false);
                     opened = true;
@@ -376,7 +372,7 @@ namespace Opc.Ua.Client.FileSystem
                 }
 
                 owner.Validate();
-                ValidateActiveSession(session);
+                Owner.Session.ValidateActiveSession(session);
                 // The borrowed client expires when initialization returns. The stream needs the live session.
                 FileTypeClient streamProxy = ReferenceEquals(session, Proxy.Session)
                     ? Proxy : new FileTypeClient(session, NodeId, Proxy.Telemetry);
@@ -395,14 +391,6 @@ namespace Opc.Ua.Client.FileSystem
                     await file.CloseAfterFailureAsync(handle).ConfigureAwait(false);
                 }
                 throw;
-            }
-        }
-
-        private void ValidateActiveSession(ISession session)
-        {
-            if (Owner.Session is IActiveSessionSource active && !ReferenceEquals(active.Current, session))
-            {
-                throw new ServiceResultException(StatusCodes.BadInvalidState);
             }
         }
     }
