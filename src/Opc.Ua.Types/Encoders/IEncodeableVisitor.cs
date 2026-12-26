@@ -11,8 +11,6 @@ namespace Opc.Ua
     /// <remarks>
     /// Generated implementations visit Variants, DataValues, ExtensionObjects and child encodeables
     /// present on the wire. Primitive fields, absent optional fields and inactive union arms are skipped.
-    /// When compiling generated source against an older Opc.Ua.Types without this contract, define
-    /// <c>OPCUA_OMIT_APPLICATION_VALUE_VISITORS</c> to omit the additional partial declarations.
     /// </remarks>
     public interface IVisitableEncodeable : IEncodeable
     {
@@ -20,7 +18,7 @@ namespace Opc.Ua
         /// Visits fields in wire order, storing the replacements returned by the visitor.
         /// The visitor controls descent into child encodeables.
         /// </summary>
-        /// <param name="visitor">The visitor to apply to each present application field or element.</param>
+        /// <param name="visitor">The visitor to apply to each present field or element.</param>
         void VisitFields(IEncodeableVisitor visitor);
     }
 
@@ -31,7 +29,7 @@ namespace Opc.Ua
     public interface IEncodeableVisitor
     {
         /// <summary>
-        /// Visits a Variant, including any nested application values it contains.
+        /// Visits a Variant, including any nested encodeable values it contains.
         /// </summary>
         /// <param name="fieldName">The serialized name of the containing field.</param>
         /// <param name="value">The current Variant at this position.</param>

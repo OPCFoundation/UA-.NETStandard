@@ -44,6 +44,8 @@ can then read and write structured values without manually defining each type.
   - [Failure, buffering and limits](#failure-buffering-and-limits)
   - [Tuning and diagnostics](#tuning-and-diagnostics)
   - [Implementation map](#implementation-map)
+    - [Subscription recovery](#subscription-recovery)
+    - [Extending the client](#extending-the-client)
 - [Advanced Usage](#advanced-usage)
   - [Loading Specific Types](#loading-specific-types)
     - [Load a Specific Type](#load-a-specific-type)
@@ -412,7 +414,10 @@ for session-managed discovery, or [Advanced Usage](#advanced-usage) to load spec
 
 ## Lazy complex types in the client
 
-For the implementation sequence and recovery rules, see the [lazy delivery design](LazyComplexTypes.md).
+If a server exposes hundreds of custom types but you read only one `Vector`, the client needs the
+definition of `Vector` and its fields, not the full catalogue. A recorder forwarding the same binary
+value might never need a definition. See the [implementation map](#implementation-map) for the
+service path and [subscription recovery](#subscription-recovery) for what happens after a reconnect.
 
 Select a delivery policy once per session. The policy applies to application structures in service results,
 history pages, events and monitored values. The stack still interprets the service message and its control
@@ -676,6 +681,9 @@ if a codec fails. It shares one lookup for matching bodies but still creates sep
    decoder context for the matching response only.
    As the `IExtensionObjectCapturePolicy`, `ComplexValueOrigin` selects which fields to capture and holds
    the original mapping and a weak reference to the session generation, not a connection.
+   The synchronous decoder stores the type identifier, encoding and owned body in an `ExtensionObject`.
+   Never make service requests inside an encoder or decoder. The receive loop must remain free to process
+   the metadata response.
 2. `ComplexTypeCoordinator` uses `ComplexValueWalker` to collect the next set of opaque bodies. The generated
    field visitors follow active fields, including nested structures, arrays, matrices and method arguments.
    A newly decoded structure can reveal another set of runtime types. Handwritten `IEncodeable` types
@@ -685,11 +693,48 @@ if a codec fails. It shares one lookup for matching bodies but still creates sep
    `ComplexTypeSystem.LoadOnDemandAsync`. Metadata calls use a separate generation-checked client without a
    delivery policy, so a metadata read never starts another round of automatic discovery. When a group fails
    discovery, callers waiting on only part of it can retry those metadata keys without replaying their services.
+   Cancelling one waiter does not cancel a shared lookup. The worker publishes its registration image only
+   after validating the dependencies. A decoder already using that image can finish even after eviction.
+   Apply the [deadline and body count](#tuning-and-diagnostics) to the whole operation, not to each field.
 4. The coordinator converts a private copy and returns it only after all rounds succeed. The session decorator
    lets the subscription engine receive Publish and Republish responses before conversion. The engine can
    then record a recovered sequence number and report any conversion error during ordered dispatch.
    Public `PublishAsync` and `RepublishAsync` calls apply the session's delivery policy before returning. In Explicit
    mode, conversion waits for the application to call `ResolveAsync`.
+
+#### Subscription recovery
+
+In `Materialized` mode, creating a monitored item queues its declared DataType for prefetch. A variable
+declared as `Structure` can still return an unexpected subtype. The subscription worker waits for conversion
+before updating item caches or invoking callbacks. The Publish receive loop continues independently.
+
+If message 2 is waiting for a type when message 3 arrives, do not deliver 3 first. After reconnect the
+old decoder may no longer be usable. Check both the gap buffer and the incoming queue for an original
+before requesting another copy with Republish. An empty transfer list means the server has no copies.
+Reactivation of the same session supplies no list, so the worker can still try Republish. A response
+decoded before reactivation can arrive after it; the live session can recover it without a second activation.
+
+- **Classic:** The worker waits up to 10 seconds for session and channel recovery, including managed reconnect
+  backoff, then tries once in the original delivery slot. With `RepublishAfterTransfer`, a live transfer
+  reserves advertised copies until conversion finishes. If the old decoder fails, the new session requests
+  and decodes the replacement. Buffered successors wait for earlier gaps. After three unsuccessful Republish
+  attempts on a blocking gap, the worker signals `MessagesLost` and advances. The target engine queues the
+  acknowledgement for the same subscription lifetime.
+- **V2:** After a transient failure, the next Publish or keep-alive triggers a retry before newer data.
+  The limit is three attempts per sequence, including advertised sequences with no local original.
+  After exhausting recovery, the worker advances rather than delivering the missing value out of order.
+
+The failure observer receives local conversion errors. The client logs failed Republish calls separately.
+A model refresh alone must not retire file handles or acknowledgements. Bounded queues on both sides mean
+that recovery cannot guarantee lossless delivery.
+
+#### Extending the client
+
+Start with `ComplexTypeModeMatrixTests` for delivery policies, `LazyTypeCacheTests` for discovery and
+`MessageProcessorTests` for ordered delivery. Exercise both a cold and a warm cache. For a mutation, have
+the server return success with an undecodable field. Check the retained response and the number of wire
+calls: a projection error must not replay `Call`, `Write` or `CreateSubscription`. Record issued identifiers
+before observing late cancellation and release unreturned handles only through the issuing session.
 
 ## Advanced Usage
 

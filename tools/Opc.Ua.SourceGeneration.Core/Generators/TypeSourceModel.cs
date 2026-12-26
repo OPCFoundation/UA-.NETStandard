@@ -57,7 +57,7 @@ namespace Opc.Ua.SourceGeneration
         public string? BaseTypeReference { get; set; }
 
         /// <summary>
-        /// The base type already exposes a callable application-value traversal helper.
+        /// The base type already exposes a callable encodeable value traversal helper.
         /// </summary>
         public bool HasAccessibleBaseVisitor { get; set; }
 

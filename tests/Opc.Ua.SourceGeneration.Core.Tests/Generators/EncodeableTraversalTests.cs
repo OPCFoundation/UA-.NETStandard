@@ -28,7 +28,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
         /// Verify the standard service path, including the value-type element of WriteRequest.
         /// </summary>
         [Test]
-        public void StandardServiceModelsExposeApplicationFields()
+        public void StandardServiceModelsExposeEncodeableValueFields()
         {
             string code = GenerateStackTests.GenerateStack(
                 StackGenerationType.Models,
@@ -106,9 +106,8 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
         /// A source-annotated derived type must route inherited init-only properties
         /// through the declaring type, using their serialized names.
         /// </summary>
-        [TestCase(false, TestName = "SourceTypesVisitInheritedInitOnlyAndDeclaredFields")]
-        [TestCase(true, TestName = "LegacyTargetCanOmitTheVisitorContract")]
-        public void SourceTypesVisitInheritedInitOnlyAndDeclaredFields(bool omitVisitor)
+        [Test]
+        public void SourceTypesVisitInheritedInitOnlyAndDeclaredFields()
         {
             var parent = new TypeSourceModel
             {
@@ -154,10 +153,6 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             };
             string generated = TypeSourceGenerator.GenerateBatch(
                 "Test.Source", "TestSource", "urn:test:source", false, [parent, child], [parent, child]);
-            if (omitVisitor)
-            {
-                generated = "#define OPCUA_OMIT_APPLICATION_VALUE_VISITORS\n" + generated;
-            }
             Assembly assembly = DataTypeModelTests.Compile(new Dictionary<string, string>
             {
                 ["Types.g.cs"] = generated,
@@ -178,12 +173,6 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                     """
             });
             Type type = assembly.GetType("Test.Source.Child", throwOnError: true)!;
-            if (omitVisitor)
-            {
-                Assert.That(typeof(IVisitableEncodeable).IsAssignableFrom(type), Is.False);
-                Assert.That(typeof(IEncodeable).IsAssignableFrom(type), Is.True);
-                return;
-            }
             var instance = (IVisitableEncodeable)Activator.CreateInstance(type)!;
             var original = (ArrayOf<DataValue>)type.GetProperty("Values")!.GetValue(instance)!;
             var visitor = new Visitor { Replace = true };

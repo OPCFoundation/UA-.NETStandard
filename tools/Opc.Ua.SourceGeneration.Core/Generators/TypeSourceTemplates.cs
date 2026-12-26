@@ -23,9 +23,7 @@ namespace Opc.Ua.SourceGeneration
             {
                 {{Tokens.ListOfTypes}}
 
-                #if !OPCUA_OMIT_APPLICATION_VALUE_VISITORS
-                {{DataTypeTemplates.ApplicationValueContainers}}
-                #endif
+                {{Tokens.EncodeableValueContainers}}
 
                 {{Tokens.ListOfTypeActivators}}
 

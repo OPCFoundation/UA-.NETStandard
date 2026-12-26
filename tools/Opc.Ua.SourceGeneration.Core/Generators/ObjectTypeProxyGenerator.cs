@@ -733,38 +733,23 @@ namespace Opc.Ua.SourceGeneration
                     output.ValueRank, targetNamespace, namespaces, output.IsOptional) != "global::Opc.Ua.Variant");
             if (typed)
             {
-                context.Out.WriteLine("#if !OPCUA_OMIT_APPLICATION_VALUE_VISITORS");
                 context.Out.WriteLine("    var {0} = base.EnsureTypedOutputsSupported();", typedSession);
-                context.Out.WriteLine("#else");
-                context.Out.WriteLine("    var {0} = base.Session;", typedSession);
-                context.Out.WriteLine("#endif");
             }
 
             if (outputs.Length != 0)
             {
-                context.Out.WriteLine("#if !OPCUA_OMIT_APPLICATION_VALUE_VISITORS");
                 context.Out.WriteLine("    var {0} = await base.CallMethodForProjectionAsync(", completedCall);
                 context.Out.WriteLine("        {0},", typed ? typedSession : "Session");
-                context.Out.WriteLine("#else");
             }
-            if (withStatus)
+            else if (withStatus)
             {
                 context.Out.WriteLine(
-                    "    var ({0}, _outputArguments) = await CallMethodWithStatusAsync(", statusLocal);
-            }
-            else if (outputs.Length > 0)
-            {
-                context.Out.WriteLine(
-                    "    global::Opc.Ua.ArrayOf<global::Opc.Ua.Variant> _outputArguments = await CallMethodAsync(");
+                    "    var ({0}, _) = await CallMethodWithStatusAsync(", statusLocal);
             }
             else
             {
                 context.Out.WriteLine(
                     "    _ = await CallMethodAsync(");
-            }
-            if (outputs.Length != 0)
-            {
-                context.Out.WriteLine("#endif");
             }
             context.Out.WriteLine(
                 "        global::Opc.Ua.ExpandedNodeId.ToNodeId({0}, {1}.MessageContext.NamespaceUris),",
@@ -772,8 +757,7 @@ namespace Opc.Ua.SourceGeneration
             context.Out.WriteLine("        \"{0}\",", methodBrowseNamespaceLiteral);
             context.Out.WriteLine("        \"{0}\",", methodBrowseNameLiteral);
             context.Out.Write("        ct");
-            // Before C# 13 a params collection is an ordinary parameter. An array also works
-            // with the older params Variant[] overload when application visitors are omitted.
+            // Before C# 13 a params collection is an ordinary parameter.
             if (inputs.Length == 0)
             {
                 context.Out.Write(", global::System.Array.Empty<global::Opc.Ua.Variant>()");
@@ -792,7 +776,6 @@ namespace Opc.Ua.SourceGeneration
 
             if (outputs.Length != 0)
             {
-                context.Out.WriteLine("#if !OPCUA_OMIT_APPLICATION_VALUE_VISITORS");
                 context.Out.WriteLine("    var _outputArguments = {0}.Results[0].OutputArguments;", completedCall);
                 if (withStatus)
                 {
@@ -800,7 +783,6 @@ namespace Opc.Ua.SourceGeneration
                 }
                 context.Out.WriteLine("    try");
                 context.Out.WriteLine("    {");
-                context.Out.WriteLine("#endif");
             }
             // Unpack the output arguments and produce the typed return value.
             EmitOutputUnpacking(
@@ -815,7 +797,6 @@ namespace Opc.Ua.SourceGeneration
 
             if (outputs.Length != 0)
             {
-                context.Out.WriteLine("#if !OPCUA_OMIT_APPLICATION_VALUE_VISITORS");
                 context.Out.WriteLine("    }");
                 context.Out.WriteLine("    catch (global::System.Exception {0})", projectionError);
                 context.Out.WriteLine("        when (!({0} is global::System.OutOfMemoryException))", projectionError);
@@ -823,7 +804,6 @@ namespace Opc.Ua.SourceGeneration
                 context.Out.WriteLine("        throw new global::Opc.Ua.MethodOutputException(");
                 context.Out.WriteLine("            {0}, {1});", completedCall, projectionError);
                 context.Out.WriteLine("    }");
-                context.Out.WriteLine("#endif");
             }
             context.Out.WriteLine("}");
         }

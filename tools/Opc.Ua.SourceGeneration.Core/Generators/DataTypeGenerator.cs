@@ -56,11 +56,11 @@ namespace Opc.Ua.SourceGeneration
                 LoadTemplate_ListOfTypes,
                 WriteTemplate_ListOfTypes);
             template.AddReplacement(
-                DataTypeTemplates.ApplicationValueContainers,
-                DataTypeTemplates.ApplicationValueContainer,
+                Tokens.EncodeableValueContainers,
+                DataTypeTemplates.EncodeableValueContainer,
                 datatypes.Where(t =>
                     t.BasicDataType == BasicDataType.UserDefined && !t.IsPartOfOpcUaTypesLibrary()),
-                WriteApplicationValueContainer);
+                WriteEncodeableValueContainer);
             template.AddReplacement(
                 Tokens.ListOfPooledExtensions,
                 datatypes,
@@ -95,7 +95,7 @@ namespace Opc.Ua.SourceGeneration
         /// Emits the same typed visit for model-design and source-annotated fields.
         /// The element callback does not capture the visitor or the container.
         /// </summary>
-        internal static void WriteApplicationValue(
+        internal static void WriteEncodeableValue(
             ITemplateWriter writer,
             string kind,
             string wireName,
@@ -2217,7 +2217,7 @@ namespace Opc.Ua.SourceGeneration
                 !field.DataTypeNode.IsEnumeration;
         }
 
-        private bool WriteApplicationValueContainer(IWriteContext context)
+        private bool WriteEncodeableValueContainer(IWriteContext context)
         {
             var type = (DataTypeDesign)context.Target;
             context.Template.AddReplacement(Tokens.AccessModifier, "public");
@@ -2239,18 +2239,17 @@ namespace Opc.Ua.SourceGeneration
                     break;
                 }
             }
-            Parameter[] fields = [.. hierarchy.SelectMany(GetFields).Where(f => ApplicationValueKind(f) != null)];
+            Parameter[] fields = [.. hierarchy.SelectMany(GetFields).Where(f => EncodeableValueKind(f) != null)];
             if (fields.Length == 0)
             {
                 return false;
             }
             context.Template.AddReplacement(
-                DataTypeTemplates.ApplicationValueFields, fields, fieldContext => WriteApplicationValueField(
-                    fieldContext, type));
+                Tokens.EncodeableValueFields, fields, fieldContext => WriteEncodeableValueField(fieldContext, type));
             return context.Template.Render();
         }
 
-        private static string? ApplicationValueKind(Parameter field)
+        private static string? EncodeableValueKind(Parameter field)
         {
             return IsEncodedAsVariant(field) ? "Variant" : field.DataTypeNode!.BasicDataType switch
             {
@@ -2264,7 +2263,7 @@ namespace Opc.Ua.SourceGeneration
             };
         }
 
-        private TemplateString? WriteApplicationValueField(ILoadContext context, DataTypeDesign type)
+        private TemplateString? WriteEncodeableValueField(ILoadContext context, DataTypeDesign type)
         {
             var field = (Parameter)context.Target;
             var owner = (DataTypeDesign)field.Parent;
@@ -2277,9 +2276,9 @@ namespace Opc.Ua.SourceGeneration
                     ? $"this.SwitchField == {member}"
                     : $"(this.EncodingMask & (uint){member}) != 0";
             }
-            WriteApplicationValue(
+            WriteEncodeableValue(
                 context.Out,
-                ApplicationValueKind(field)!,
+                EncodeableValueKind(field)!,
                 field.Name.AsStringLiteral(),
                 ReferenceEquals(type, owner) ? field.GetChildFieldName() : field.GetPropertyName(),
                 field.ValueRank == ValueRank.Array,

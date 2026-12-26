@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.Client.AliasNames;
 
@@ -283,6 +285,44 @@ namespace Opc.Ua.Client.Tests.AliasNames
                     TypeDefinition = ObjectTypeIds.AliasNameCategoryType
                 };
             }
+        }
+
+        /// <summary>
+        /// The shared browser releases the latest point, not a point consumed by a previous page.
+        /// </summary>
+        [Test]
+        public async Task EnumerateSubCategoriesReleasesOnlyTheCurrentPageOnEarlyExitAsync()
+        {
+            var harness = AliasNameSessionHarness.Create();
+            ByteString first = ByteString.From(1);
+            ByteString second = ByteString.From(2);
+            harness.BrowseHandler = _ => new BrowseResult { ContinuationPoint = first };
+            harness.BrowseNextHandler = point => point == first
+                ? new BrowseResult
+                {
+                    ContinuationPoint = second,
+                    References =
+                    [
+                        new ReferenceDescription
+                        {
+                            NodeId = new ExpandedNodeId(123u, 2),
+                            TypeDefinition = ObjectTypeIds.AliasNameCategoryType
+                        }
+                    ]
+                }
+                : new BrowseResult();
+
+            var client = AliasNameClient.OpenStandardAliases(harness.Session);
+            await using (IAsyncEnumerator<AliasNameSubCategoryInfo> iterator =
+                client.EnumerateSubCategoriesAsync().GetAsyncEnumerator())
+            {
+                Assert.That(await iterator.MoveNextAsync().ConfigureAwait(false), Is.True);
+                Assert.That(harness.BrowseNextRequests, Is.EqualTo(new[] { first }));
+            }
+            Assert.That(harness.BrowseNextRequests, Is.EqualTo(new[] { first, second }));
+            harness.SessionMock.Verify(s => s.BrowseNextAsync(null, true,
+                It.Is<ArrayOf<ByteString>>(points => points.Count == 1 && points[0] == second),
+                CancellationToken.None), Times.Once);
         }
 
         [Test]

@@ -180,8 +180,17 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Assert.That(content, Does.Contain(" ExecuteAsync("));
             Assert.That(content, Does.Contain("int request,"));
             Assert.That(content, Does.Contain("Variant.From(request)"));
-            Assert.That(content, Does.Contain("await CallMethodWithStatusAsync("));
-            Assert.That(content, Does.Contain("await CallMethodAsync("));
+            if (outputCount == 0)
+            {
+                Assert.That(content, Does.Contain("await CallMethodWithStatusAsync("));
+                Assert.That(content, Does.Contain("await CallMethodAsync("));
+            }
+            else
+            {
+                Assert.That(content, Does.Contain("await base.CallMethodForProjectionAsync("));
+                Assert.That(content, Does.Contain("var _callStatus = _completedCall.Results[0].StatusCode;"));
+                Assert.That(content, Does.Not.Contain("await CallMethodWithStatusAsync("));
+            }
             Assert.That(content, Does.Contain($"global::{kTestNamespacePrefix}.MethodIds.FooType_Execute"));
             Assert.That(content, Does.Contain($"\"{kTestNamespaceUri}\","));
             Assert.That(content, Does.Contain("\"Execute\","));
@@ -217,7 +226,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Assert.That(content, Does.Contain("ValueTask<uint> ExecuteAsync("));
             Assert.That(content, Does.Contain("StatusCode CallStatus, uint callStatusOut)> ExecuteWithStatusAsync("));
             Assert.That(content, Does.Contain("int _callStatus,"));
-            Assert.That(content, Does.Contain("var (_callStatus_, _outputArguments)"));
+            Assert.That(content, Does.Contain("var _callStatus_ = _completedCall.Results[0].StatusCode;"));
             Assert.That(content, Does.Contain("return (_callStatus_, _callStatusOut);"));
         }
 
@@ -322,7 +331,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Assert.That(
                 content,
                 Does.Contain($"global::{kTestNamespacePrefix}.MethodIds.FooType_DoIt"));
-            Assert.That(content, Does.Contain("await CallMethodAsync"));
+            Assert.That(content, Does.Contain("await base.CallMethodForProjectionAsync("));
             Assert.That(content, Does.Contain("ConfigureAwait(false)"));
             Assert.That(content, Does.Contain("global::Opc.Ua.NodeId _result;"));
             Assert.That(content, Does.Contain("_outputArguments[0].IsNull"));

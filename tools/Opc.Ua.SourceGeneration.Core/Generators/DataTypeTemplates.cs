@@ -21,9 +21,7 @@ namespace Opc.Ua.SourceGeneration
             {
                 {{Tokens.ListOfTypes}}
 
-                #if !OPCUA_OMIT_APPLICATION_VALUE_VISITORS
-                {{ApplicationValueContainers}}
-                #endif
+                {{Tokens.EncodeableValueContainers}}
 
                 {{Tokens.ListOfPooledExtensions}}
 
@@ -1640,21 +1638,10 @@ namespace Opc.Ua.SourceGeneration
             """);
 
         /// <summary>
-        /// Template token for the additional partial declarations.
-        /// </summary>
-        internal const string ApplicationValueContainers = nameof(ApplicationValueContainers);
-
-        /// <summary>
-        /// Template token for the active fields of a structure.
-        /// </summary>
-        internal const string ApplicationValueFields = nameof(ApplicationValueFields);
-
-        /// <summary>
-        /// Separate from the wire contracts so older targets can omit the traversal API.
         /// Keep assignments in the declaring type so derived types in other assemblies
         /// can visit private and init-only fields through the protected helper.
         /// </summary>
-        internal static readonly TemplateString ApplicationValueContainer = TemplateString.Parse(
+        internal static readonly TemplateString EncodeableValueContainer = TemplateString.Parse(
             $$"""
             {{Tokens.AccessModifier}} partial {{Tokens.NodeClass}} {{Tokens.ClassName}} :
                 global::Opc.Ua.IVisitableEncodeable
@@ -1677,7 +1664,7 @@ namespace Opc.Ua.SourceGeneration
                     global::Opc.Ua.IEncodeableVisitor visitor)
                 {
                     {{Tokens.BaseClassName}}
-                    {{ApplicationValueFields}}
+                    {{Tokens.EncodeableValueFields}}
                 }
             }
             """);

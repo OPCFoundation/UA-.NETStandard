@@ -110,7 +110,7 @@ namespace Opc.Ua.SourceGeneration
                     [type],
                     LoadTemplate_ListOfPartialClasses,
                     WriteTemplate_ListOfPartialClasses);
-                AddApplicationValueContainers(template, [type], IndexVisitorTypes([type]));
+                AddEncodeableValueContainers(template, [type], IndexVisitorTypes([type]));
 
                 template.AddReplacement(
                     Tokens.ListOfTypeActivators,
@@ -165,7 +165,7 @@ namespace Opc.Ua.SourceGeneration
                 allTypes,
                 LoadTemplate_ListOfPartialClasses,
                 WriteTemplate_ListOfPartialClasses);
-            AddApplicationValueContainers(template, allTypes, visitorTypes ?? IndexVisitorTypes(allTypes));
+            AddEncodeableValueContainers(template, allTypes, visitorTypes ?? IndexVisitorTypes(allTypes));
             template.AddReplacement(
                 Tokens.ListOfTypeActivators,
                 allActivators,
@@ -1098,13 +1098,13 @@ namespace Opc.Ua.SourceGeneration
             return (null, null);
         }
 
-        private static void AddApplicationValueContainers(
+        private static void AddEncodeableValueContainers(
             Template template,
             IReadOnlyList<TypeSourceModel> types,
             IReadOnlyDictionary<string, string> visitorTypes)
         {
             template.AddReplacement(
-                DataTypeTemplates.ApplicationValueContainers,
+                Tokens.EncodeableValueContainers,
                 types,
                 LoadContainer,
                 WriteContainer);
@@ -1118,7 +1118,7 @@ namespace Opc.Ua.SourceGeneration
                 }
                 return model.ContainingTypeDeclarations.Count > 0
                     ? TypeSourceTemplates.ContainingType
-                    : DataTypeTemplates.ApplicationValueContainer;
+                    : DataTypeTemplates.EncodeableValueContainer;
             }
 
             bool WriteContainer(IWriteContext context)
@@ -1155,21 +1155,21 @@ namespace Opc.Ua.SourceGeneration
                     Tokens.AccessModifier,
                     model.AccessModifier ?? (model.IsInternal ? "internal" : "public"));
                 context.Template.AddReplacement(
-                    DataTypeTemplates.ApplicationValueFields,
+                    Tokens.EncodeableValueFields,
                     model.Fields,
-                    WriteApplicationValueField);
+                    WriteEncodeableValueField);
                 return context.Template.Render();
             }
         }
 
-        private static TemplateString? WriteApplicationValueField(ILoadContext context)
+        private static TemplateString? WriteEncodeableValueField(ILoadContext context)
         {
             var field = (TypeFieldModel)context.Target;
             string? kind = field.IsEncodeable ? "Encodeable" :
                 field.IsArray || field.IsMatrix ? field.ElementShortTypeName : field.ShortTypeName;
             if (!field.IsEnum && kind is "Variant" or "DataValue" or "ExtensionObject" or "Encodeable")
             {
-                DataTypeGenerator.WriteApplicationValue(
+                DataTypeGenerator.WriteEncodeableValue(
                     context.Out,
                     kind,
                     field.FieldName.AsStringLiteral(),

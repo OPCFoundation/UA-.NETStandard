@@ -10,6 +10,7 @@ using System.Linq;
 using System.Reflection;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Emit;
 using NUnit.Framework;
 
@@ -808,13 +809,10 @@ namespace TestApp.Incremental
         public void DerivedVisitorUsesReferencedBase(bool model, bool legacy)
         {
             var options = new CSharpParseOptions(LanguageVersion.Preview);
-            CSharpParseOptions parentOptions = legacy
-                ? options.WithPreprocessorSymbols("OPCUA_OMIT_APPLICATION_VALUE_VISITORS")
-                : options;
             CSharpCompilation producer = OptimizationLevel.Release.CreateCompilation()
-                .AddSyntaxTrees(CSharpSyntaxTree.ParseText(CompilerUtils.OpcUa, parentOptions));
+                .AddSyntaxTrees(CSharpSyntaxTree.ParseText(CompilerUtils.OpcUa, options));
             GeneratorDriver driver = CSharpGeneratorDriver.Create(new ModelSourceGenerator())
-                .WithUpdatedParseOptions(parentOptions);
+                .WithUpdatedParseOptions(options);
             if (model)
             {
                 driver = driver.AddAdditionalTexts([EmbeddedText.Create("Parent.xml", kVisitorModel)])
@@ -826,11 +824,28 @@ namespace TestApp.Incremental
             }
             else
             {
-                producer = producer.AddSyntaxTrees(CSharpSyntaxTree.ParseText(kVisitorParent, parentOptions));
+                producer = producer.AddSyntaxTrees(CSharpSyntaxTree.ParseText(kVisitorParent, options));
             }
             driver.RunGeneratorsAndUpdateCompilation(
                 producer, out Compilation parent, out ImmutableArray<Diagnostic> diagnostics);
             Assert.That(diagnostics, Is.Empty);
+            if (legacy)
+            {
+                // Simulate a referenced assembly built without traversal, not a generator mode.
+                ClassDeclarationSyntax visitor = parent.SyntaxTrees
+                    .SelectMany(source => source.GetRoot().DescendantNodes())
+                    .OfType<ClassDeclarationSyntax>()
+                    .Single(type => type.Identifier.ValueText == "Parent" &&
+                        type.BaseList?.Types.Any(t => t.Type.ToString() == "global::Opc.Ua.IVisitableEncodeable")
+                            == true);
+                SyntaxTree tree = visitor.SyntaxTree;
+                SyntaxNode root = tree.GetRoot().RemoveNode(visitor, SyntaxRemoveOptions.KeepNoTrivia)!;
+                parent = parent.ReplaceSyntaxTree(tree, tree.WithRootAndOptions(root, options));
+                if (!model)
+                {
+                    parent = parent.AddSyntaxTrees(CSharpSyntaxTree.ParseText(kInaccessibleVisitor, options));
+                }
+            }
             byte[] image = Emit(parent);
 
             CSharpCompilation consumer = OptimizationLevel.Release.CreateCompilation()
@@ -1434,7 +1449,7 @@ namespace TestApp.InitDefaults
         }
 
         /// <summary>
-        /// Source-defined parent with an init-only field and optional legacy traversal overloads.
+        /// Source-defined parent with an init-only field.
         /// </summary>
         private const string kVisitorParent = """
             namespace ParentModel
@@ -1445,10 +1460,22 @@ namespace TestApp.InitDefaults
                 public partial class Parent
                 {
                     public partial Variant Inherited { get; init; }
-            #if OPCUA_OMIT_APPLICATION_VALUE_VISITORS
+                }
+            }
+            """;
+
+        /// <summary>
+        /// Neither candidate is callable with a visitor from another assembly.
+        /// </summary>
+        private const string kInaccessibleVisitor = """
+            namespace ParentModel
+            {
+                using Opc.Ua;
+
+                public partial class Parent
+                {
                     private protected void VisitParentFields(IEncodeableVisitor visitor) { }
                     protected void VisitParentFields(string visitor) { }
-            #endif
                 }
             }
             """;
