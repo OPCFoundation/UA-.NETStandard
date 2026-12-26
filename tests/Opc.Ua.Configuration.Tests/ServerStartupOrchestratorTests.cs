@@ -164,10 +164,14 @@ namespace Opc.Ua.Configuration.Tests
         }
 
         [Test]
-        public void CancellationAfterStartNeverServesClients()
+        public void CancellationAfterStartNeverServesClients([Values] bool startupTaskIgnoresIt)
         {
             using var cts = new CancellationTokenSource();
-            using var host = new TestHost { CancelAt = ("started:False", cts) };
+            using var host = new TestHost
+            {
+                CancelAt = ("started:False", cts),
+                IgnoresCancellation = startupTaskIgnoresIt
+            };
 
             Assert.That(
                 () => new ServerStartupOrchestrator(host).RunAsync(cts.Token),
@@ -252,6 +256,32 @@ namespace Opc.Ua.Configuration.Tests
             Assert.That(() => run, Throws.TypeOf<NotSupportedException>());
         }
 
+        [Test]
+        public async Task StopCanBeCancelledWhileItWaitsForAnotherShutdownAsync()
+        {
+            using var host = new TestHost { FailAt = "started:False" };
+            var stopping = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            host.Application.Setup(a => a.StopAsync(It.IsAny<CancellationToken>()))
+                .Returns(() => new ValueTask(stopping.Task));
+            var orchestrator = new ServerStartupOrchestrator(host);
+            bool serverDisposed = false;
+            Task run = orchestrator.RunWithFailureCleanupAsync(
+                () => serverDisposed = true,
+                CancellationToken.None);
+
+            using var cts = new CancellationTokenSource();
+            Task stop = orchestrator.StopAsync(cts.Token).AsTask();
+            Assert.That(stop.IsCompleted, Is.False);
+            cts.Cancel();
+            Assert.That(() => stop, Throws.InstanceOf<OperationCanceledException>());
+            Assert.That(run.IsCompleted, Is.False, "the shared cleanup goes on");
+
+            stopping.SetResult(true);
+            await orchestrator.StopAsync(CancellationToken.None).ConfigureAwait(false);
+            Assert.That(serverDisposed, Is.True);
+            Assert.That(() => run, Throws.TypeOf<NotSupportedException>());
+        }
+
         /// <summary>
         /// Records each step and fails or cancels at a selected one.
         /// </summary>
@@ -299,6 +329,8 @@ namespace Opc.Ua.Configuration.Tests
 
             public (string Step, CancellationTokenSource Source)? CancelAt { get; init; }
 
+            public bool IgnoresCancellation { get; init; }
+
             public bool HasCertificate { get; init; } = true;
 
             public bool OwnsApplication { get; init; } = true;
@@ -343,7 +375,10 @@ namespace Opc.Ua.Configuration.Tests
             public ValueTask OnServerStartedAsync(CancellationToken ct)
             {
                 Record("started:" + Server.IsAcceptingConnections);
-                ct.ThrowIfCancellationRequested();
+                if (!IgnoresCancellation)
+                {
+                    ct.ThrowIfCancellationRequested();
+                }
                 return default;
             }
 

@@ -66,6 +66,9 @@ namespace Opc.Ua.Configuration
             server.AcceptConnectionsOnStart = m_host.ServeClientsDuringStartupTasks;
             await application.StartAsync(server, stoppingToken).ConfigureAwait(false);
             await m_host.OnServerStartedAsync(stoppingToken).ConfigureAwait(false);
+
+            // The activation is not bound to the token once it has begun.
+            stoppingToken.ThrowIfCancellationRequested();
             await server.StartAcceptingConnectionsAsync(stoppingToken).ConfigureAwait(false);
 
             foreach (string url in m_host.GetListenEndpointUrls(configuration))
@@ -115,6 +118,7 @@ namespace Opc.Ua.Configuration
         /// Stops the application and disposes it when the host owns it. Does nothing
         /// when no application was created. A call during or after another one waits for
         /// that one to finish, so the caller can tear down what the application uses.
+        /// Cancelling <paramref name="cancellationToken"/> ends only that wait.
         /// </summary>
         public ValueTask StopAsync(CancellationToken cancellationToken)
         {
@@ -140,7 +144,7 @@ namespace Opc.Ua.Configuration
             {
                 if (otherShutdown != null)
                 {
-                    await otherShutdown.ConfigureAwait(false);
+                    await otherShutdown.WaitAsync(cancellationToken).ConfigureAwait(false);
                 }
                 return;
             }
