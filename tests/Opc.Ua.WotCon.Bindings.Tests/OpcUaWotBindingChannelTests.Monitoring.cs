@@ -247,7 +247,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         [TestCase("""
             { "type":"number", "minimum":0, "maximum":200, "uav:percentDeadband":5,
               "uav:mapToType":"i=22", "uav:mapByFieldPath":"/x" }
-            """, true)]
+            """, true, TestName = nameof(UnsupportedObserveDoesNotSendCreateMonitoredItemsAsync) + "(MappedPercent)")]
         [Category("CTT-WOTB-PROTOCOL-020")]
         public async Task UnsupportedObserveDoesNotSendCreateMonitoredItemsAsync(string schema, bool enablePercent)
         {
