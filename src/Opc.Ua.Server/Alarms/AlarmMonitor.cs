@@ -568,8 +568,11 @@ namespace Opc.Ua.Server.Alarms
         private bool m_disposed;
         private int m_overloaded;
 
-        // Leads from the synchronous to the asynchronous handler of the same publication.
+        // Ambient (keep): leads from the synchronous to the asynchronous change handler of the same
+        // publication; the public NodeState handlers carry no publication token.
         private readonly AsyncLocal<Sample?> m_publishedInput = new();
+
+        // Ambient (keep): the same for the reference variable.
         private readonly AsyncLocal<Sample?> m_publishedReference = new();
 
         // Used by the evaluation only.
