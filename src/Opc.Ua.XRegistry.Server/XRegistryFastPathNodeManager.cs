@@ -26,7 +26,7 @@ namespace Opc.Ua.XRegistry.Server
         /// <param name="configuration">The application configuration.</param>
         /// <param name="options">The registry server options.</param>
         public XRegistryFastPathNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             XRegistryServerOptions options)
             : base(
@@ -86,7 +86,7 @@ namespace Opc.Ua.XRegistry.Server
                     "A ContentIdProvider is required to publish a seed resource.");
             }
 
-            ushort ns = (ushort)Server.NamespaceUris.GetIndex(m_namespaceUri);
+            ushort ns = (ushort)Context.NamespaceUris.GetIndex(m_namespaceUri);
             ByteString contentId = m_contentIdProvider.ComputeContentId(m_seedFormat, m_seedDocument.Span);
 
             var resource = new BaseDataVariableState(null)

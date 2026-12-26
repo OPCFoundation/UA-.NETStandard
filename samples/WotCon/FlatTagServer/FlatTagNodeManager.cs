@@ -30,7 +30,7 @@ namespace FlatTagServer
 
         /// <inheritdoc/>
         public ValueTask<IAsyncNodeManager> CreateAsync(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken = default)
         {
@@ -56,7 +56,7 @@ namespace FlatTagServer
         /// Initializes the node manager.
         /// </summary>
         public FlatTagNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             FlatTagServerOptions options)
             : base(server, options.SourceNamespaceUri)
         {
@@ -194,7 +194,7 @@ namespace FlatTagServer
             supervision.EventNotifier = EventNotifiers.SubscribeToEvents;
             signals.Add(new SupervisionSignal(
                 SystemContext,
-                Server.Telemetry,
+                Context.Telemetry,
                 supervision,
                 "Cavitation",
                 "CavitationAlarm",
@@ -227,7 +227,7 @@ namespace FlatTagServer
             supervision.EventNotifier = EventNotifiers.SubscribeToEvents;
             signals.Add(new SupervisionSignal(
                 SystemContext,
-                Server.Telemetry,
+                Context.Telemetry,
                 supervision,
                 "MotorOverheat",
                 "MotorOverheatAlarm",

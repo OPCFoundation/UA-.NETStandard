@@ -188,13 +188,31 @@ namespace Opc.Ua.Server
         /// Restore a subscription and its monitored items after a restart from a template
         /// with an explicit <see cref="TimeProvider"/>.
         /// </summary>
-        internal static async ValueTask<Subscription> RestoreAsync(
+        internal static ValueTask<Subscription> RestoreAsync(
             IServerInternal server,
             IStoredSubscription storedSubscription,
             TimeProvider? timeProvider,
             CancellationToken cancellationToken = default)
         {
+            return RestoreAsync(server, storedSubscription, timeProvider, null, cancellationToken);
+        }
+
+        /// <summary>
+        /// Restore a subscription whose queued events are charged to
+        /// <paramref name="eventQueueBudget"/>.
+        /// </summary>
+        internal static async ValueTask<Subscription> RestoreAsync(
+            IServerInternal server,
+            IStoredSubscription storedSubscription,
+            TimeProvider? timeProvider,
+            EventQueueBudget? eventQueueBudget,
+            CancellationToken cancellationToken)
+        {
             var subscription = new Subscription(server, storedSubscription, timeProvider);
+            if (eventQueueBudget != null)
+            {
+                subscription.EventQueueBudget = eventQueueBudget;
+            }
             try
             {
                 await subscription.LoadRetransmissionStateAsync(cancellationToken).ConfigureAwait(false);
@@ -429,8 +447,17 @@ namespace Opc.Ua.Server
                     m_itemsToPublish.Clear();
                     ClearReadyCandidates();
                 }
+                EventQueueBudget.Close();
             }
         }
+
+        /// <summary>
+        /// The memory that the queued events of the subscription may hold. The subscription
+        /// manager sets it before the subscription has monitored items; a subscription created
+        /// without a manager has the default limit.
+        /// </summary>
+        internal EventQueueBudget EventQueueBudget { get; set; } =
+            new(ServerConfiguration.DefaultMaxEventQueueMemoryPerSubscription);
 
         /// <summary>
         /// The session that owns the monitored item.
@@ -992,6 +1019,8 @@ namespace Opc.Ua.Server
             {
                 m_logger.DeleteItemsForSubscriptionFailed(e);
             }
+
+            EventQueueBudget.Close();
 
             if (!m_diagnosticsId.IsNull)
             {
@@ -4296,16 +4325,7 @@ namespace Opc.Ua.Server
                 // build list of items to refresh.
                 try
                 {
-                    foreach (IEventMonitoredItem monitoredItem in monitoredItems)
-                    {
-                        IEventMonitoredItem eventMonitoredItem = monitoredItem;
-
-                        if (eventMonitoredItem != null && eventMonitoredItem.EventFilter != null)
-                        {
-                            // queue start refresh event.
-                            eventMonitoredItem.QueueEvent(e, true);
-                        }
-                    }
+                    QueueRefreshEvent(monitoredItems, e, static () => new RefreshStartEventState(null));
                 }
                 catch
                 {
@@ -4353,15 +4373,7 @@ namespace Opc.Ua.Server
                     e.SetChildValue(systemContext, BrowseNames.ReceiveTime, DateTimeUtc.Now, false);
 
                     // send refresh end event.
-                    for (int ii = 0; ii < monitoredItems.Count; ii++)
-                    {
-                        IEventMonitoredItem monitoredItem = monitoredItems[ii];
-
-                        if (monitoredItem.EventFilter != null)
-                        {
-                            monitoredItem.QueueEvent(e, true);
-                        }
-                    }
+                    QueueRefreshEvent(monitoredItems, e, static () => new RefreshEndEventState(null));
                 }
                 finally
                 {
@@ -4371,6 +4383,57 @@ namespace Opc.Ua.Server
 
                 // TraceState("CONDITION REFRESH");
             }
+        }
+
+        /// <summary>
+        /// Queues a RefreshStartEvent or RefreshEndEvent on the items of a refresh. The items
+        /// with an equal filter share the event fields, like the items of a notifier.
+        /// </summary>
+        /// <param name="monitoredItems">The items to refresh.</param>
+        /// <param name="e">The event.</param>
+        /// <param name="createEvent">Creates an uninitialized event of the same type.</param>
+        private void QueueRefreshEvent(
+            List<IEventMonitoredItem> monitoredItems,
+            BaseEventState e,
+            Func<BaseEventState> createEvent)
+        {
+            ServerSystemContext systemContext = m_server.DefaultSystemContext;
+            EventManager? eventManager = m_server.TryGetEventManager();
+            if (eventManager != null)
+            {
+                e.EventId!.Value = eventManager.CreateRefreshEventId();
+            }
+            var target = new RefreshEventTarget(systemContext, e, createEvent);
+            eventManager?.AdmitRefreshEvent(systemContext, target, e);
+            Dictionary<EventMonitoredItem.SharedEventFilterKey, EventMonitoredItem.SharedEventEvaluation>?
+                evaluations = null;
+
+            foreach (IEventMonitoredItem monitoredItem in monitoredItems)
+            {
+                if (monitoredItem.EventFilter == null)
+                {
+                    continue;
+                }
+
+                if (!MonitoredItemFastPath.TryGetNative(monitoredItem, out EventMonitoredItem? native))
+                {
+                    monitoredItem.QueueEvent(e, true);
+                }
+                else if (native.GetSharedEventFilterKey() is { } key)
+                {
+                    evaluations ??= [];
+                    if (!evaluations.TryGetValue(
+                        key,
+                        out EventMonitoredItem.SharedEventEvaluation? evaluation))
+                    {
+                        evaluation = new EventMonitoredItem.SharedEventEvaluation();
+                        evaluations.Add(key, evaluation);
+                    }
+                    native.QueueSharedEvent(target, key, evaluation, bypassFilter: true);
+                }
+            }
+
+            target.ReleaseEvent();
         }
 
         /// <summary>

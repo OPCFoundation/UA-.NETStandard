@@ -105,7 +105,7 @@ namespace Opc.Ua.Server.Tests.Redundancy
         private sealed class TestNodeManager : AsyncCustomNodeManager
         {
             public TestNodeManager(IServerInternal server, params string[] namespaceUris)
-                : base(server, namespaceUris)
+                : base(server.AsNodeProviderContext(), namespaceUris)
             {
             }
         }

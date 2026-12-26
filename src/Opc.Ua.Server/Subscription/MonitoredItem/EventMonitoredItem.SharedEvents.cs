@@ -65,7 +65,8 @@ namespace Opc.Ua.Server
             IFilterTarget instance,
             SharedEventFilterKey key,
             SharedEventEvaluation evaluation,
-            NodeManagerGeneration? admittedGeneration = null)
+            NodeManagerGeneration? admittedGeneration = null,
+            bool? bypassFilter = null)
         {
             lock (m_lock)
             {
@@ -73,7 +74,7 @@ namespace Opc.Ua.Server
                 t_sharedEvent = new SharedEventScope(this, instance, key, evaluation);
                 try
                 {
-                    QueueAdmittedEvent(instance, admittedGeneration);
+                    QueueAdmittedEvent(instance, admittedGeneration, bypassFilter);
                 }
                 finally
                 {

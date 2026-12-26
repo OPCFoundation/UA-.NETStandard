@@ -814,9 +814,9 @@ namespace Opc.Ua.PADIM.Tests
                 };
                 await fixture.LoadClientConfigurationAsync(Path.Combine(root, "client-pki"));
                 using ISession session = await fixture.ConnectAsync(new Uri(endpoint), SecurityPolicies.None);
-                Assert.That(device.Manager.Server, Is.InstanceOf<IConformanceUnitsManagerProvider>());
+                Assert.That(device.Manager.Context.Services.GetService<IConformanceUnitsManagerProvider>(), Is.Not.Null);
                 IConformanceUnitsManagerProvider managerProvider =
-                    (IConformanceUnitsManagerProvider)device.Manager.Server;
+                    device.Manager.Context.Services.GetService<IConformanceUnitsManagerProvider>()!;
                 ConformanceUnitsManager? catalog = managerProvider.ConformanceUnitsManager;
                 Assert.That(catalog, Is.Not.Null, "The connected host has completed conformance-manager startup.");
                 await AssertPublicationAsync([], [], false);

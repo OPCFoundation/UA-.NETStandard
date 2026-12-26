@@ -653,7 +653,7 @@ namespace Opc.Ua.Server.Tests.RuntimeNodeSet
             var factory = new RuntimeNodeSetNodeManagerFactory(
                 CreateOptions(generation: 2));
             IAsyncNodeManager replacement = await factory
-                .CreateAsync(server, m_fixture.Config)
+                .CreateAsync(server.AsNodeProviderContext(), m_fixture.Config)
                 .ConfigureAwait(false);
             var host = (IDynamicNodeManagerHost)server.NodeManager;
             PreparedNodeManager prepared = await host

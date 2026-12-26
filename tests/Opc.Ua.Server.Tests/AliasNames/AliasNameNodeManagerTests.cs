@@ -83,7 +83,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
             AliasNameNodeManagerOptions? options = null)
         {
             return new AliasNameNodeManager(
-                m_mockServer.Object,
+                m_mockServer.Object.AsNodeProviderContext(),
                 m_configuration,
                 m_store,
                 options ??
@@ -187,7 +187,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
             m_mockServer.As<IAliasNameStoreRegistryProvider>()
                 .SetupGet(provider => provider.AliasNameStoreRegistry).Returns(legacy.Object);
             using var previousAlias = new AliasNameNodeManager(
-                m_mockServer.Object, m_configuration, previousStore,
+                m_mockServer.Object.AsNodeProviderContext(), m_configuration, previousStore,
                 new AliasNameNodeManagerOptions { NamespaceUri = c_namespaceUri, RefreshAliasNodesOnChange = false });
             IAsyncNodeManager previous = replacesAlias ? previousAlias : Mock.Of<IAsyncNodeManager>();
             if (replacesAlias)
@@ -202,7 +202,7 @@ namespace Opc.Ua.Server.Tests.AliasNames
             var preparation = new ChangePreparer(m_mockServer.Object);
             using ChangePreparer.StagingServer facade = preparation.CreateServer();
             await using var candidate = new AliasNameNodeManager(
-                facade, m_configuration, m_store, new AliasNameNodeManagerOptions
+                facade.AsNodeProviderContext(), m_configuration, m_store, new AliasNameNodeManagerOptions
                 {
                     NamespaceUri = c_namespaceUri,
                     MaterializeAliasNodes = false,

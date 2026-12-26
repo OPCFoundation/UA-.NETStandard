@@ -59,7 +59,7 @@ namespace Opc.Ua.Server.Fluent
 
         /// <summary>
         /// When <c>true</c> (default) the generator emits the public
-        /// <c>(IServerInternal, ApplicationConfiguration)</c> constructor.
+        /// <c>(INodeProviderContext, ApplicationConfiguration)</c> constructor.
         /// Set to <c>false</c> for a manager that cannot be built from
         /// those two arguments alone — one that takes a database, a
         /// certificate authority, or any other collaborator — so callers
@@ -67,7 +67,7 @@ namespace Opc.Ua.Server.Fluent
         /// </summary>
         /// <remarks>
         /// <para>
-        /// The <c>protected (IServerInternal, ApplicationConfiguration,
+        /// The <c>protected (INodeProviderContext, ApplicationConfiguration,
         /// string[])</c> constructor is emitted either way. Chain to it
         /// from your own constructor; passing <c>null</c> for its
         /// <c>namespaceUris</c> argument adopts
@@ -80,7 +80,7 @@ namespace Opc.Ua.Server.Fluent
         /// <example>
         /// <code>
         /// public MyNodeManager(
-        ///     IServerInternal server,
+        ///     INodeProviderContext server,
         ///     ApplicationConfiguration configuration,
         ///     IMyDatabase database)
         ///     : this(server, configuration, namespaceUris: null)

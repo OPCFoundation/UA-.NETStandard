@@ -221,7 +221,7 @@ namespace Opc.Ua.Server
 
             RequestReceived(context);
 
-            context.AttachRequestCompletion(this);
+            context.Execution.AttachRequestCompletion(this);
         }
 
         /// <summary>
@@ -294,7 +294,7 @@ namespace Opc.Ua.Server
                     // aborted with the Session it is activating.
                     if (request.RequestId != excludedRequestId &&
                         (request.SessionId == sessionId ||
-                            request.ActivationTargetSessionId == sessionId))
+                            request.Execution.ActivationTargetSessionId == sessionId))
                     {
                         matchingRequests.Add(request);
                     }

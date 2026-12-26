@@ -749,7 +749,7 @@ namespace Opc.Ua.Gds.Tests
         /// <summary>
         /// OPC 10000-12 §7.8.2: writing more than MaxTrustListSize bytes into
         /// the TrustList fails with Bad_RequestTooLarge and leaves the
-        /// TrustList unchanged.
+        /// TrustList unchanged. Exactly MaxTrustListSize bytes are accepted.
         /// </summary>
         [Test]
         [Property("Compliance", "Push Model for Global Certificate and TrustList Management | Err-007")]
@@ -767,14 +767,15 @@ namespace Opc.Ua.Gds.Tests
             ServiceResultException? error = null;
             try
             {
-                byte[] chunk = new byte[256 * 1024];
-                long written = 0;
-                while (written <= maxSize && error == null)
+                long remaining = maxSize;
+                while (remaining > 0)
                 {
-                    error = await CatchAsync(
-                        () => trustList.WriteAsync(handle, chunk.ToByteString()).AsTask()).ConfigureAwait(false);
-                    written += chunk.Length;
+                    byte[] chunk = new byte[Math.Min(remaining, 256 * 1024)];
+                    await trustList.WriteAsync(handle, chunk.ToByteString()).ConfigureAwait(false);
+                    remaining -= chunk.Length;
                 }
+                error = await CatchAsync(
+                    () => trustList.WriteAsync(handle, new byte[1].ToByteString()).AsTask()).ConfigureAwait(false);
             }
             finally
             {

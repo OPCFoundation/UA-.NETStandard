@@ -35,7 +35,7 @@ namespace Opc.Ua.Di.Tests
                 SecurityNone = true
             };
             m_server = await m_fixture.StartAsync().ConfigureAwait(false);
-            m_manager = new PumpNodeManager(m_server.CurrentInstance, m_fixture.Config);
+            m_manager = new PumpNodeManager(m_server.CurrentInstance.AsNodeProviderContext(), m_fixture.Config);
             var externalReferences = new Dictionary<NodeId, IList<IReference>>();
             await m_manager.CreateAddressSpaceAsync(externalReferences).ConfigureAwait(false);
             await m_manager.OnServerReadyAsync().ConfigureAwait(false);

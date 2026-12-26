@@ -32,11 +32,11 @@ namespace Opc.Ua.Di.Tests
         [SetUp]
         public async Task CreateManagerAsync()
         {
-            m_manager = new DiNodeManager(m_fixture.Server.CurrentInstance, m_fixture.Config);
+            m_manager = new DiNodeManager(m_fixture.Server.CurrentInstance.AsNodeProviderContext(), m_fixture.Config);
             await m_manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>())
                 .ConfigureAwait(false);
             m_deviceSet = m_manager.FindPredefinedNode(NodeId.Create(
-                Objects.DeviceSet, DiNodeManager.DiNamespaceUri, m_manager.Server.NamespaceUris))!;
+                Objects.DeviceSet, DiNodeManager.DiNamespaceUri, m_manager.Context.NamespaceUris))!;
         }
 
         [TearDown]
@@ -211,7 +211,7 @@ namespace Opc.Ua.Di.Tests
                 NodeId = Id("GenericRoot"),
                 BrowseName = Name("GenericRoot"),
                 TypeDefinitionId = NodeId.Create(
-                    ObjectTypes.ComponentType, DiNodeManager.DiNamespaceUri, m_manager.Server.NamespaceUris)
+                    ObjectTypes.ComponentType, DiNodeManager.DiNamespaceUri, m_manager.Context.NamespaceUris)
             };
             var child = new BaseObjectState(root)
             {
@@ -253,7 +253,7 @@ namespace Opc.Ua.Di.Tests
         [Test]
         public async Task MissingDeviceSetReturnsFalseWithoutChangingTheDeviceAsync()
         {
-            await using var manager = new DiNodeManager(m_fixture.Server.CurrentInstance, m_fixture.Config);
+            await using var manager = new DiNodeManager(m_fixture.Server.CurrentInstance.AsNodeProviderContext(), m_fixture.Config);
             var device = new DeviceState(null) { NodeId = Id("Unregistered") };
 
             Assert.That(manager.TryEnsureDeviceSetReachability(device), Is.False);

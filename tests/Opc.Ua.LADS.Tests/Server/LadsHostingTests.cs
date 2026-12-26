@@ -39,10 +39,10 @@ namespace Opc.Ua.LADS.Tests.Server
             Assert.That(found, Is.SameAs(device));
             Assert.That(server.Registry.TryGetDevice("Missing", out _), Is.False);
             Assert.That(
-                server.Server.NamespaceUris.GetIndex(Namespaces.LADS),
+                server.Context.NamespaceUris.GetIndex(Namespaces.LADS),
                 Is.GreaterThan(0));
             Assert.That(
-                server.Server.NamespaceUris.GetIndex("urn:opcua-netstandard:lads:instances"),
+                server.Context.NamespaceUris.GetIndex("urn:opcua-netstandard:lads:instances"),
                 Is.GreaterThan(0));
 
             DataValue value = await server.ReadAsync(device.NodeId, Attributes.BrowseName).ConfigureAwait(false);
@@ -60,7 +60,7 @@ namespace Opc.Ua.LADS.Tests.Server
 
             ILadsDevice device = await server.DeviceAsync().ConfigureAwait(false);
 
-            Assert.That(server.Server.NamespaceUris.GetString(device.NodeId.NamespaceIndex), Is.EqualTo(uri));
+            Assert.That(server.Context.NamespaceUris.GetString(device.NodeId.NamespaceIndex), Is.EqualTo(uri));
         }
 
         [Test]

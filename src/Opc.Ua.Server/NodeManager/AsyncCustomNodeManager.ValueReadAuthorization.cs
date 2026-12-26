@@ -393,7 +393,7 @@ namespace Opc.Ua.Server
                 // CA2000: the shared context is owned by the item's entry and never disposed by callers.
 #pragma warning disable CA2000
                 var operationContext = new OperationContext(item, diagnostics);
-                operationContext.EnableWeakSystemContextCache();
+                operationContext.Execution.EnableWeakSystemContextCache();
                 var created = new SubscriberContext(identity, null, null, null, operationContext);
 #pragma warning restore CA2000
                 Volatile.Write(
@@ -424,7 +424,7 @@ namespace Opc.Ua.Server
                 return current.Context;
             }
             OperationContext context = CreateContext(session, diagnostics);
-            context.EnableWeakSystemContextCache();
+            context.Execution.EnableWeakSystemContextCache();
             // the constructor captured identity and epoch together; key the entry on what it captured.
             current = new SubscriberContext(
                 context.UserIdentity, context.NotificationAuthorization, endpoint, secureChannelId, context);
@@ -513,7 +513,7 @@ namespace Opc.Ua.Server
             if (GetEndpoint(session) is not EndpointDescription endpoint)
             {
                 var context = new OperationContext(session, diagnostics);
-                context.DisableDefaultPermissionCache();
+                context.Execution.DisableDefaultPermissionCache();
                 return context;
             }
             var channel = new SecureChannelContext(
@@ -521,7 +521,7 @@ namespace Opc.Ua.Server
             var operationContext = new OperationContext(
                 new RequestHeader { ReturnDiagnostics = (uint)diagnostics },
                 channel, RequestType.Read, RequestLifetime.None, session);
-            operationContext.DisableDefaultPermissionCache();
+            operationContext.Execution.DisableDefaultPermissionCache();
             return operationContext;
         }
 

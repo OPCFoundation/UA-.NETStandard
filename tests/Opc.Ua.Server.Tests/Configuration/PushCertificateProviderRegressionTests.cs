@@ -485,7 +485,7 @@ namespace Opc.Ua.Server.Tests
                 }
             };
             var owner = new ServerNodeManager(
-                server, configuration, server.Telemetry.CreateLogger<ServerConfigurationService>(),
+                server.AsNodeProviderContext(), configuration, server.Telemetry.CreateLogger<ServerConfigurationService>(),
                 timeProvider: null,
                 aliasNameOptions: null,
                 pushConfiguration: new PushConfigurationDependencies

@@ -848,7 +848,7 @@ namespace Opc.Ua.Robotics.Tests
                 };
                 StandardServer server = await m_fixture.StartAsync().ConfigureAwait(false);
                 m_manager = new RobotIntentNodeManager(
-                    server.CurrentInstance,
+                    server.CurrentInstance.AsNodeProviderContext(),
                     m_fixture.Config,
                     new IRobotIntentModelProvider[] { new RobotIntentModelProvider() },
                     new RobotIntentServerOptions(),

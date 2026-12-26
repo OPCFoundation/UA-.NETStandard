@@ -84,7 +84,7 @@ namespace Opc.Ua.Server
             if (points is SessionContinuationPoints session)
             {
                 return session.SaveHistoryAsync(
-                    continuationPoint, context?.HistoryFlow ?? default, cancellationToken);
+                    continuationPoint, context?.Execution.HistoryFlow ?? default, cancellationToken);
             }
             return points.SaveHistoryAsync(
                 RequireContext(context, continuationPoint), continuationPoint, cancellationToken);
@@ -113,7 +113,7 @@ namespace Opc.Ua.Server
         {
             if (SessionContinuationPoints.Resolve(points) is { } session)
             {
-                session.SaveHistory(continuationPoint, context?.HistoryFlow ?? default);
+                session.SaveHistory(continuationPoint, context?.Execution.HistoryFlow ?? default);
                 return true;
             }
             await points.SaveHistoryAsync(
@@ -135,7 +135,7 @@ namespace Opc.Ua.Server
             if (points is SessionContinuationPoints session)
             {
                 return session.RestoreHistoryAsync(
-                    continuationPoint, context?.HistoryFlow ?? default, cancellationToken);
+                    continuationPoint, context?.Execution.HistoryFlow ?? default, cancellationToken);
             }
             return context is null
                 ? new ValueTask<IHistoryContinuationPoint?>((IHistoryContinuationPoint?)null)

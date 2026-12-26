@@ -193,8 +193,8 @@ namespace Opc.Ua.SourceGeneration
                 protected override void InitializeOptionalChildren(
                     global::Opc.Ua.ISystemContext context)
                 {
-                    base.InitializeOptionalChildren(context);
                     {{Tokens.InitializeOptionalChildren}}
+                    base.InitializeOptionalChildren(context);
                 }
 
                 {{Tokens.ListOfFields}}
@@ -307,8 +307,8 @@ namespace Opc.Ua.SourceGeneration
                 protected override void InitializeOptionalChildren(
                     global::Opc.Ua.ISystemContext context)
                 {
-                    base.InitializeOptionalChildren(context);
                     {{Tokens.InitializeOptionalChildren}}
+                    base.InitializeOptionalChildren(context);
                 }
 
                 private async global::System.Threading.Tasks.ValueTask<global::Opc.Ua.ServiceResult>
@@ -505,8 +505,8 @@ namespace Opc.Ua.SourceGeneration
                 protected override void InitializeOptionalChildren(
                     global::Opc.Ua.ISystemContext context)
                 {
-                    base.InitializeOptionalChildren(context);
                     {{Tokens.InitializeOptionalChildren}}
+                    base.InitializeOptionalChildren(context);
                 }
 
                 {{Tokens.ListOfFields}}
@@ -911,7 +911,10 @@ namespace Opc.Ua.SourceGeneration
             """);
 
         /// <summary>
-        /// Initialize optional child
+        /// Initialize optional child. A class initializes its own optional
+        /// children before those of its base class: the base class skips a
+        /// child that is already initialized, and would otherwise give a child
+        /// that the class refines the type of the base declaration.
         /// </summary>
         public static readonly TemplateString InitializeOptionalChild = TemplateString.Parse(
             $$"""

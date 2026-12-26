@@ -399,7 +399,7 @@ namespace Opc.Ua.Server
             if (server.TryGetSourceGenerationRouting() is { EventSources: { } eventSources })
             {
                 NodeManagerRoutingTable.RoutingSnapshot routing =
-                    operationContext?.RoutingSnapshot ?? eventSources.m_nodeManagers.Revision;
+                    operationContext?.Execution.RoutingSnapshot ?? eventSources.m_nodeManagers.Revision;
                 if (routing.TryGetSourceGeneration(nodeManager, out NodeManagerGeneration? generation) ||
                     routing.TryGetSourceGeneration(nodeManager, out generation, includeHidden: true))
                 {
@@ -411,7 +411,7 @@ namespace Opc.Ua.Server
                         "The monitored source does not have a unique registered owner.");
                 }
                 return eventSources.m_nodeManagers.ResolveUnregisteredSource(
-                    nodeManager, operationContext?.RoutingSnapshot);
+                    nodeManager, operationContext?.Execution.RoutingSnapshot);
             }
             return NodeManagerGenerationRegistry.Of(server).GetOrCreate(nodeManager);
         }

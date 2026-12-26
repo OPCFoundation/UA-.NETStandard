@@ -126,7 +126,7 @@ namespace Opc.Ua.LADS.Tests.Integration
                         Guid.NewGuid().ToString("N")[..8]),
                     shortName).ConfigureAwait(false);
                 ApplicationConfiguration configuration = fixture.Config;
-                string endpointUrl = server.Server.EndpointAddresses.First().ToString();
+                string endpointUrl = server.EndpointUrl;
                 EndpointDescription? endpoint = await CoreClientUtils.SelectEndpointAsync(
                     configuration,
                     endpointUrl,

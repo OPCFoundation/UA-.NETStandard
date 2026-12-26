@@ -127,6 +127,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
 
         /// <summary>
         /// Translates a WoT notification into a data value, resolving context-dependent values.
+        /// A value that names a namespace or server that this server does not know is replaced
+        /// with BadNodeIdInvalid.
         /// </summary>
         /// <param name="notification">The WoT notification.</param>
         /// <param name="context">The system context.</param>
@@ -147,8 +149,10 @@ namespace Opc.Ua.WotCon.Server.Materialization
                 }
                 source = fallback;
             }
-            return value.WithWrappedValue(WotBindingValueMapper.Translate(
-                value.WrappedValue, source, context.AsMessageContext(), allowNamespaceGrowth: true));
+            return WotBindingValueMapper.TryTranslate(
+                value.WrappedValue, source, context.AsMessageContext(), out Variant mapped)
+                ? value.WithWrappedValue(mapped)
+                : value.WithWrappedValue(Variant.Null).WithStatus(StatusCodes.BadNodeIdInvalid);
         }
 
         private async Task DisposeCoreAsync(Task pending)

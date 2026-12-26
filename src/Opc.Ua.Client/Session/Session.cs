@@ -2524,6 +2524,9 @@ namespace Opc.Ua.Client
             // get the identity token.
             string securityPolicyUri =
                 m_endpoint.Description.SecurityPolicyUri ?? SecurityPolicies.None;
+            MessageSecurityRules.ThrowIfMismatch(
+                m_endpoint.Description.SecurityMode,
+                securityPolicyUri);
             SecurityPolicyInfo? securityPolicy = m_securityPolicies.GetInfo(securityPolicyUri);
 
             // create the client signature.
@@ -4657,6 +4660,9 @@ namespace Opc.Ua.Client
             await AcquireIdentityUpdateLockAsync(ct).ConfigureAwait(false);
             try
             {
+                MessageSecurityRules.ThrowIfMismatch(
+                    m_endpoint.Description.SecurityMode,
+                    m_endpoint.Description.SecurityPolicyUri);
                 string policy = m_endpoint.Description.SecurityPolicyUri ?? SecurityPolicies.None;
                 CertificateEntry? replacement = policy == SecurityPolicies.None
                     ? null
@@ -6571,7 +6577,7 @@ namespace Opc.Ua.Client
             }
 
             if (tokenSecurityPolicy.Uri == SecurityPolicies.None &&
-                channelSecurityMode != MessageSecurityMode.SignAndEncrypt)
+                !MessageSecurityRules.ProvidesConfidentiality(channelSecurityMode, channelSecurityPolicyUri))
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadSecurityChecksFailed,
@@ -6702,8 +6708,9 @@ namespace Opc.Ua.Client
         /// <see cref="SecurityConfiguration.AllowUnencryptedUserNameTokens"/>.
         /// The password is unprotected when the effective user token security
         /// policy is <see cref="SecurityPolicies.None"/> and the channel does
-        /// not encrypt either. Every path that submits an identity token calls
-        /// this before the token is encoded: the initial activation, a
+        /// not encrypt either. TLS below an HTTPS or WSS endpoint is not message
+        /// security, so it needs the opt-in as well. Every path that submits an
+        /// identity token calls this before the token is encoded: the initial activation, a
         /// re-activation with a changed identity and a reconnect.
         /// </summary>
         /// <param name="identity">The identity about to be activated.</param>
@@ -6718,7 +6725,9 @@ namespace Opc.Ua.Client
         {
             if (identity.TokenType != UserTokenType.UserName ||
                 effectiveTokenPolicyUri != SecurityPolicies.None ||
-                m_endpoint.Description.SecurityMode == MessageSecurityMode.SignAndEncrypt)
+                MessageSecurityRules.ProvidesConfidentiality(
+                    m_endpoint.Description.SecurityMode,
+                    m_endpoint.Description.SecurityPolicyUri))
             {
                 return;
             }
@@ -7371,6 +7380,12 @@ namespace Opc.Ua.Client
             CancellationToken ct,
             bool throwIfConfigurationChangedFromLastLoad = false)
         {
+            // reject before loading: a None policy given as "" or "None" would otherwise
+            // fail with a misleading certificate configuration error.
+            MessageSecurityRules.ThrowIfMismatch(
+                endpoint.Description.SecurityMode,
+                endpoint.Description.SecurityPolicyUri);
+
             endpoint.Description.SecurityPolicyUri ??= SecurityPolicies.None;
             if (endpoint.Description.SecurityPolicyUri == SecurityPolicies.None)
             {

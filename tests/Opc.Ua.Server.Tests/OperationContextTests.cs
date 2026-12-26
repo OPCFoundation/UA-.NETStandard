@@ -120,12 +120,12 @@ namespace Opc.Ua.Server.Tests
             using var context = new OperationContext(
                 new RequestHeader(), null, RequestType.Read, RequestLifetime.None);
 
-            Assert.That(context.CreatedStringTable, Is.Null);
+            Assert.That(context.Execution.CreatedStringTable, Is.Null);
 
             StringTable table = context.StringTable;
             Assert.That(table, Is.Not.Null);
             Assert.That(context.StringTable, Is.SameAs(table));
-            Assert.That(context.CreatedStringTable, Is.SameAs(table));
+            Assert.That(context.Execution.CreatedStringTable, Is.SameAs(table));
 
             var systemContext = new SessionSystemContext(context, NUnitTelemetryContext.Create());
             Assert.That(systemContext.StringTable, Is.SameAs(table));

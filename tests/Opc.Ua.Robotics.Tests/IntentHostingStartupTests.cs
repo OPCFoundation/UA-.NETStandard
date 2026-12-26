@@ -35,7 +35,7 @@ namespace Opc.Ua.Robotics.Tests
                 StandardServer server = await fixture.StartAsync().ConfigureAwait(false);
                 var runner = new StartupProbeRunner();
                 var manager = new RobotIntentNodeManager(
-                    server.CurrentInstance,
+                    server.CurrentInstance.AsNodeProviderContext(),
                     fixture.Config,
                     new IRobotIntentModelProvider[] { new RobotIntentModelProvider() },
                     new RobotIntentServerOptions(),

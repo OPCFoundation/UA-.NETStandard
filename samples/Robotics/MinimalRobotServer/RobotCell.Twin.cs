@@ -89,7 +89,7 @@ namespace Robotics
 
             SystemContext.AssignInstanceChildNodeIds(folder);
             await Manager.AddressSpace.AddNodeAsync(folder, cancellationToken).ConfigureAwait(false);
-            await Server.NodeManager.AddReferencesAsync(
+            await Context.AddressSpace.AddReferencesAsync(
                 Opc.Ua.ObjectIds.ObjectsFolder,
                 [new NodeStateReference(ReferenceTypeIds.Organizes, false, folder.NodeId)],
                 cancellationToken).ConfigureAwait(false);

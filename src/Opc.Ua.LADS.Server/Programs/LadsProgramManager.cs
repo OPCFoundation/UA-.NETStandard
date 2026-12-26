@@ -1251,7 +1251,7 @@ namespace Opc.Ua.LADS.Server
                 .AddTotalRuntime(context)
                 .AddTotalPauseTime(context)
                 .AddEstimatedRuntime(context);
-            node.ApplicationUri!.Value = Runtime.Manager.Server.ServerUris.GetString(0) ?? string.Empty;
+            node.ApplicationUri!.Value = Runtime.Manager.Context.ServerUris.GetString(0) ?? string.Empty;
             node.Description!.Value = new LocalizedText(run.Template.Id + " (" + outcome + ")");
             node.SupervisoryJobId!.Value = run.SupervisoryJobId;
             node.SupervisoryTaskId!.Value = run.SupervisoryTaskId;

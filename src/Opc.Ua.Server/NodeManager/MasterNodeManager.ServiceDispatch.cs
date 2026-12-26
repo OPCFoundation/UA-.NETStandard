@@ -42,7 +42,7 @@ namespace Opc.Ua.Server
         }
 
         /// <inheritdoc/>
-        OperationContext.RoutingScope IRequestRouting.CaptureRequest(OperationContext context)
+        RequestExecutionState.RoutingScope IRequestRouting.CaptureRequest(OperationContext context)
         {
             return m_serviceDispatch.CaptureRouting(context);
         }
@@ -58,7 +58,7 @@ namespace Opc.Ua.Server
             {
                 return;
             }
-            context.PinRouting(m_nodeManagers);
+            context.Execution.PinRouting(m_nodeManagers);
         }
 
         /// <inheritdoc/>
@@ -68,6 +68,15 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken)
         {
             return m_serviceDispatch.GetManagerHandleAsync(context, nodeId, cancellationToken);
+        }
+
+        /// <inheritdoc/>
+        ValueTask<(NodeHandle? Handle, IAsyncNodeManager? NodeManager, NodeState? Node)> IRequestRouting.ResolveNodeAsync(
+            OperationContext context,
+            NodeId nodeId,
+            CancellationToken cancellationToken)
+        {
+            return m_serviceDispatch.ResolveNodeForValidationAsync(context, nodeId, cancellationToken);
         }
 
         /// <inheritdoc/>

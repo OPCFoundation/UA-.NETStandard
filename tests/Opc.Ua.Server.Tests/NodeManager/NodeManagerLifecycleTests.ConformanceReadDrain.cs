@@ -413,7 +413,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 (server, configuration, _) =>
                 {
                     var manager = new GatedConformanceNodeManager(
-                        server, configuration, m_logger, namespaceUri, gate);
+                        server.GetServer(), configuration, m_logger, namespaceUri, gate);
                     created(manager);
                     if (registerPrivateCandidate)
                     {

@@ -73,7 +73,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 });
             var factory = new Mock<IAsyncNodeManagerFactory>();
             factory.Setup(owner => owner.CreateAsync(
-                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
+                It.IsAny<INodeProviderContext>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<IAsyncNodeManager>(probe.Object));
             LifecycleResult publication = await m_server.NodeManagerLifecycle.ApplyAsync(
                 [LifecycleChange.Add(factory.Object)], ct).ConfigureAwait(false);

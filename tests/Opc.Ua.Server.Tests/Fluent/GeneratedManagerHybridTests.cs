@@ -48,7 +48,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             public virtual ArrayOf<string> NamespacesUris => [kPrimaryUri];
 
             public virtual ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
@@ -68,7 +68,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             public override ArrayOf<string> NamespacesUris => [kPrimaryUri, kInstanceUri];
 
             public override ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
@@ -94,7 +94,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             var factory = new CustomFactory();
 
             IAsyncNodeManager created = await factory.CreateAsync(
-                Mock.Of<IServerInternal>(),
+                Mock.Of<IServerInternal>().AsNodeProviderContext(),
                 new ApplicationConfiguration()).ConfigureAwait(false);
 
             Assert.That(created, Is.Not.Null);
@@ -109,7 +109,7 @@ namespace Opc.Ua.Server.Tests.Fluent
             // Must round-trip through the framework interface.
             Assert.That(asInterface.NamespacesUris.Count, Is.EqualTo(2));
             Assert.That(
-                await asInterface.CreateAsync(Mock.Of<IServerInternal>(), new ApplicationConfiguration())
+                await asInterface.CreateAsync(Mock.Of<IServerInternal>().AsNodeProviderContext(), new ApplicationConfiguration())
                     .ConfigureAwait(false),
                 Is.Not.Null);
         }

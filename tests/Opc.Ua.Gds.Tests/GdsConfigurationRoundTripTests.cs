@@ -70,6 +70,18 @@ namespace Opc.Ua.Gds.Tests
             Assert.That(config.UsersDatabaseStorePath,
                 Is.EqualTo("%LocalApplicationData%/OPC/GDS/gdsusersdb.json"));
 
+            // LdsImport
+            Assert.That(config.LdsImport, Is.Not.Null);
+            Assert.That(config.LdsImport!.DiscoveryServerUrls.Count, Is.EqualTo(1));
+            Assert.That(config.LdsImport.DiscoveryServerUrls[0], Is.EqualTo("opc.tcp://localhost:4840"));
+            Assert.That(config.LdsImport.IncludeRegisteredDiscoveryServers, Is.True);
+            Assert.That(config.LdsImport.PollingInterval, Is.EqualTo(30));
+            Assert.That(config.LdsImport.AutoApprove, Is.True);
+            Assert.That(config.LdsImport.MaxRecordsPerDiscoveryServer, Is.EqualTo(50));
+            Assert.That(config.LdsImport.QueryTimeout, Is.EqualTo(5000));
+            Assert.That(config.LdsImport.StateStorePath,
+                Is.EqualTo("%LocalApplicationData%/OPC/GDS/ldsimport.json"));
+
             // KnownHostNames
             Assert.That(config.KnownHostNames.Count, Is.EqualTo(2));
             Assert.That(config.KnownHostNames[0], Is.EqualTo("localhost"));

@@ -115,6 +115,7 @@ Every other row concerns servers.
 | A variable has one value source, a method one call binding | sets `OnSimpleReadValue`, `OnReadValue`, `OnWriteValue` (or their `…Async` forms), `OnCallMethod`, `OnCallMethod2[Async]`, or the generated `OnCall` / `OnCallAsync` of a method state | [Variable value sources and method binding](#variable-value-sources-and-method-binding) |
 | Node managers describe their address space in `DefineAddressSpace` and edit it through `AddressSpace` | overrides `CreateAddressSpaceAsync`, `LoadPredefinedNodesAsync` or `AddBehaviourToPredefinedNodeAsync`, calls `AddPredefinedNodeAsync`, `AddNodeAsync`, `CreateNodeAsync` or `DeleteNodeAsync`, or implements `IPredefinedNodeSubtypeReplacer` | [Declarative address space build](migrate/2.1/node-managers.md#declarative-address-space-build-and-the-address-space-editor) |
 | References to nodes of other node managers are declared in an `ExternalReferences` set | implements `IAsyncNodeManager` directly, overrides `AddReferencesAsync` of a node manager, mocks either, or calls `MasterNodeManager.CreateExternalReference` | [References across node managers](migrate/2.1/node-managers.md#references-across-node-managers) |
+| Node managers receive an `INodeProviderContext` instead of `IServerInternal` | implements `IAsyncNodeManagerFactory`, constructs or derives from a node manager, or uses `manager.Server` | [Provider context](migrate/2.1/node-managers.md#provider-context) |
 | One `ServerNodeManager` replaces `CoreNodeManager`, `DiagnosticsNodeManager` and `ConfigurationNodeManager` | subclasses or calls those managers, serves nodes in namespace 1 without registering it, or mocks `IServerInternal` | [One ServerNodeManager](#one-servernodemanager-replaces-the-system-node-managers) |
 | A custom master handle lookup is an explicit opt-in | overrides `MasterNodeManager.GetManagerHandleAsync` | [Custom handle lookup](#custom-handle-lookup-on-the-master-node-manager) |
 | The server `MonitoredItem` is split into data-change and event items | creates, subclasses, implements or mocks server monitored items, or overrides `OnMonitoredItemAttachedAsync` / `OnMonitoredItemDetachedAsync` | [Server monitored items](#server-monitored-items) |
@@ -467,6 +468,36 @@ uses the replacements:
   `AddSessionlessInvocation`; otherwise the server returns
   `Bad_ServiceUnsupported` or `Bad_SessionIdInvalid`. See
   [Session-less invocation](SessionlessInvocation.md).
+- **WSS OpenAPI bearer offers.** Custom authentication handlers must
+  implement `IWssBearerTokenHandler` and report the validated token's
+  expiry. A saved `access_token` alone no longer qualifies.
+  Built-in JWT bearer handlers need no changes. If the listener uses a
+  custom `IHttpContextAccessor`, implement or register `IWssRequestContextIsolation`
+  so callbacks can see the isolated request. Otherwise the listener refuses
+  bearer upgrades. To pass trusted items to validation, call
+  `CaptureWssPreAuthenticationItem` before authentication; request items
+  are not imported automatically. Custom handlers using the default
+  identity mapper must supply a consistent, non-local `Claim.Issuer`
+  for identity and permission claims, even without an `iss` claim. Supply
+  a stable subject or name, or configure `SubjectClaim` to identify the user.
+  The listener returns HTTP 403 if the mapper returns no identity or an
+  anonymous one. Claims transformations must preserve a stable subject
+  and the actual issuer of identity and permission claims. Do not assign
+  the token issuer to locally created grants.
+  In isolated callbacks, use `ITlsHandshakeFeature.NegotiatedCipherSuite`;
+  the obsolete algorithm and strength properties throw `NotSupportedException`.
+  See [Web API](WebApi.md).
+- **WSS OpenAPI protocol selection.** The client now fails with
+  `BadNotConnected` if the server selects no subprotocol or one the client
+  did not offer. Configure the server to select an offered protocol.
+  If an existing client offers both `opcua+openapi` and a bearer companion,
+  selecting OpenAPI now requires validation of that companion regardless
+  of offer order. Plain OpenAPI is not an unauthenticated fallback. Use
+  TLS (`wss://`), enable a bearer validation scheme on the listener and
+  supply a valid token. Clients that intend to use header authentication
+  alone must omit the companion. Use
+  `WebApiClientOptions.OfferWssBearerAsCompanion` only with servers that
+  validate the token when selecting plain `opcua+openapi`.
 - **Classic subscriptions.** `PublishStatusChanged` is also raised for
   publish responses that carry only a keep-alive. Code that copied
   `DefaultSubscription` now sets its own values; the samples use a 1000 ms
@@ -481,6 +512,21 @@ uses the replacements:
   `IAsyncNodeManager` that wraps another manager no longer shares that
   manager's generation, cleanup or monitored-item ownership through
   `SyncNodeManager`; it is a separate manager.
+- **History page limits.** Modified and processed HistoryReads are paged to the
+  message size limit, as raw reads are. A custom historian provider should
+  honor the new `PageLimit` of `HistorianModifiedReadRequest` and
+  `HistorianProcessedReadRequest`; `MaxValues` keeps its meaning. Without it,
+  pages that exceed the limit are refused, as before. See
+  [Modified history](HistoricalAccess.md#modified-history).
+- **Event delivery.** `EventManager.ReportEventAsync` and
+  `AsyncCustomNodeManager.ConditionRefreshAsync` deliver through the same
+  engine as an event reported on a notifier, so they apply the same checks.
+  An audit event needs auditing on and a confidential channel (SignAndEncrypt,
+  HTTPS or WSS). A session that no `SessionManager` created gets no event.
+  The notifier's `AccessRestrictions` apply, as does `ReceiveEvents` on the
+  EventType and the SourceNode. For an item bound to a notifier, that
+  notifier's node manager checks the role permissions. The `nodeManager`
+  argument of `ReportEventAsync` checks only items that monitor no notifier.
 - **File system storage limits.** A mounted or bound file system now limits
   the size of a file (256 MiB), its total size (1 GiB) and its number of
   entries (10,000). Set `MaxFileSize`, `MaxTotalBytes` and
@@ -515,6 +561,13 @@ uses the replacements:
   no event reports `Bad_NoData` for the node instead of `Bad_NoEntryExists`; the
   result of each event id stays `Bad_NoEntryExists`. A custom
   `IHistorianDataProvider.DeleteRawAsync` should return `Bad_NoData` as well.
+- **Event queue memory.** The events queued for monitored items are limited to
+  64 MB per subscription and 512 MB for the server
+  (`ServerConfiguration.MaxEventQueueMemoryPerSubscription` and
+  `MaxEventQueueMemory`, `0` for no limit). Beyond that, events are discarded
+  and reported as an event queue overflow, even when a queue holds fewer events
+  than its revised queue size. Durable subscriptions are not limited. See
+  [Server scalability](ServerScalability.md#configuration).
 - **XML decoder.** `XmlDecoder.Options` is fixed at construction.
 - **JSON.** `NodeId`, `ExpandedNodeId`, `ExtensionObject` and `Variant` no longer
   carry a `[JsonConstructor]`: it was on the removed `object` constructors.
@@ -524,6 +577,20 @@ uses the replacements:
 - **Malformed values.** A `Variant` whose payload does not match its
   `TypeInfo`, and an `ExtensionObject` with a body but no type id, can no
   longer be built through the public API.
+- **WoT values with unknown namespaces.** A value, action output or event that a
+  WoT Connectivity server receives from a device no longer adds namespace or
+  server URIs to the tables of the server. A read or observed value that needs an
+  unknown URI is `BadNodeIdInvalid`, an action fails with that status, and a field
+  of a re-emitted event has it. A forwarded event (`TransparentForwarding`) is
+  rejected. The namespaces that the forms of a Thing Description name are known.
+  Declare all others that a device uses in the Thing Description,
+  see [namespaces of device values](WotBindings.md#property-observation-and-contextual-values).
+  `WotBindingValueMapper.Translate` ignores `allowNamespaceGrowth`; the overload
+  that has it is obsolete.
+- **Event identities of projected events.** Projected WoT events no longer use
+  `EventIdentityAdmissionOptions.MaxEventIdentities`. They have the separate limit
+  `MaxProjectedEventIdentities` (default 65,536), which the event declarations
+  share equally.
 
 ### Node manager service contract
 
@@ -660,7 +727,7 @@ and return it from an `IMainNodeManagerFactory`:
 ```csharp
 public sealed class MyServerNodeManager : ServerNodeManager
 {
-    public MyServerNodeManager(IServerInternal server, ApplicationConfiguration configuration)
+    public MyServerNodeManager(INodeProviderContext server, ApplicationConfiguration configuration)
         : base(
               server,
               configuration,
@@ -677,7 +744,7 @@ public sealed class MyMainNodeManagerFactory(ApplicationConfiguration configurat
 {
     public IServerNodeManager CreateServerNodeManager()
     {
-        return new MyServerNodeManager(server, configuration);
+        return new MyServerNodeManager(server.AsNodeProviderContext(), configuration);
     }
 }
 

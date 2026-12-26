@@ -6,7 +6,7 @@ namespace Opc.Ua.Server
     /// <summary>
     /// Computes cheap lower bounds of the binary encoded size of service results, which
     /// the response byte budget of a service call is charged with
-    /// (<see cref="OperationContext.TryChargeResponse(long)"/>).
+    /// (<see cref="RequestExecutionState.TryChargeResponse(long)"/>).
     /// </summary>
     /// <remarks>
     /// Every estimate is at most the encoded size, so a budget equal to the message size
@@ -58,11 +58,17 @@ namespace Opc.Ua.Server
             4 + (4 + HistoryContinuationPointSize) + (4 + 1 + 4) + 4;
 
         /// <summary>
+        /// The bytes a modified history page adds to the framing of its result: the length
+        /// of the modification infos array.
+        /// </summary>
+        public const int HistoryModifiedDataFramingSize = 4;
+
+        /// <summary>
         /// The response byte budget of a HistoryRead: the message size limit less the
         /// framing of the response and of each of its results, so that history pages that
         /// fit the budget are sent with their continuation points. Zero (no budget) when
         /// <paramref name="maxMessageSize"/> is zero, and -1 when the framing alone
-        /// exceeds the limit (<see cref="OperationContext.StartExhaustedResponseBudget"/>).
+        /// exceeds the limit (<see cref="RequestExecutionState.StartExhaustedResponseBudget"/>).
         /// </summary>
         /// <remarks>
         /// When the client asks for operation diagnostics, an empty diagnostic info is
@@ -71,13 +77,16 @@ namespace Opc.Ua.Server
         public static int GetHistoryReadResponseBudget(
             int maxMessageSize,
             int resultCount,
-            bool returnsOperationDiagnostics = false)
+            bool returnsOperationDiagnostics = false,
+            bool returnsModifiedValues = false)
         {
             if (maxMessageSize <= 0)
             {
                 return 0;
             }
-            int resultFraming = HistoryReadResultFramingSize + (returnsOperationDiagnostics ? 1 : 0);
+            int resultFraming = HistoryReadResultFramingSize +
+                (returnsOperationDiagnostics ? 1 : 0) +
+                (returnsModifiedValues ? HistoryModifiedDataFramingSize : 0);
             long budget = maxMessageSize - HistoryReadResponseFramingSize -
                 ((long)resultCount * resultFraming);
             // the deficit is not clamped away: the continuation point bytes that complete

@@ -59,13 +59,9 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         [Test]
         [CancelAfter(120000)]
         [Property("Compliance", "Security Basic 128Rsa15 | 004")]
-        [Property("Compliance", "Security Basic 128Rsa15 | 005")]
         [Property("Compliance", "Security Basic 256 | 004")]
-        [Property("Compliance", "Security Basic 256 | 005")]
         [Property("Compliance", "Security Aes128 Sha256 | 004")]
-        [Property("Compliance", "Security Aes128 Sha256 | 005")]
         [Property("Compliance", "Security Aes256 Sha256 | 004")]
-        [Property("Compliance", "Security Aes256 Sha256 | 005")]
         public async Task IdleSessionlessChannelsAreReclaimedSoALegitimateClientConnectsAsync(
             CancellationToken ct)
         {

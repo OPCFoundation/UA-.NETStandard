@@ -56,7 +56,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 creating = CreateSubscriptionAndEventMonitoredItemAsync(services, ObjectIds.Server);
                 OperationContext admitted = await entered.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
-                Assert.That(admitted.RoutingPinMatchesSnapshot, Is.True);
+                Assert.That(admitted.Execution.RoutingPinMatchesSnapshot, Is.True);
                 Assert.That(server.EventManager.GetMonitoredItems(), Is.Empty,
                     "Publication must reconcile before the admitted request creates its actual event item.");
                 TrackingLifecycleNodeManager? current = null;

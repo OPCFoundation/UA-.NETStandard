@@ -1068,7 +1068,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         private sealed class AuthoringTestManager : FluentNodeManagerBase
         {
             public AuthoringTestManager(Action<INodeManagerBuilder> configure)
-                : base(CreateMockServer(), kNamespaceUri)
+                : base(CreateMockServer().AsNodeProviderContext(), kNamespaceUri)
             {
                 m_configure = configure;
             }

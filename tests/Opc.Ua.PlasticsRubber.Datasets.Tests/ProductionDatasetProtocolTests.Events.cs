@@ -764,7 +764,7 @@ namespace Opc.Ua.PlasticsRubber.Datasets.Tests
             /// Registers only the namespaces used by the generated test instance.
             /// </summary>
             internal DatasetSecurityOwner(IServerInternal server)
-                : base(server, "urn:dataset-security:instances", Di.Namespaces.OpcUaDi, Namespaces.PlasticsRubber)
+                : base(server.AsNodeProviderContext(), "urn:dataset-security:instances", Di.Namespaces.OpcUaDi, Namespaces.PlasticsRubber)
             {
             }
         }

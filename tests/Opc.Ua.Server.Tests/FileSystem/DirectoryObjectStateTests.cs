@@ -65,7 +65,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
             m_manager?.Dispose();
             Mock<IServerInternal> mockServer = DeterministicServerMock.Create(out _);
             mockServer.Setup(s => s.Telemetry).Returns(m_telemetry);
-            m_manager = new FileSystemNodeManager(mockServer.Object, new ApplicationConfiguration(), provider);
+            m_manager = new FileSystemNodeManager(mockServer.Object.AsNodeProviderContext(), new ApplicationConfiguration(), provider);
             m_sessionId = new NodeId("directory-session", 0);
             var session = new Mock<ISession>();
             session.Setup(s => s.Id).Returns(m_sessionId);

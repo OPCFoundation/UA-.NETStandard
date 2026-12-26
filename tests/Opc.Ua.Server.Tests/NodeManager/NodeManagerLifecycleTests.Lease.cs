@@ -33,7 +33,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 .Callback(AssertDependencies).Returns(default(ValueTask));
             manager.As<IDisposable>().Setup(value => value.Dispose()).Callback(AssertDependencies);
             var factory = new Mock<IAsyncNodeManagerFactory>();
-            factory.Setup(value => value.CreateAsync(It.IsAny<IServerInternal>(),
+            factory.Setup(value => value.CreateAsync(It.IsAny<INodeProviderContext>(),
                 It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(manager.Object);
             RequireRegistration(
@@ -76,7 +76,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 return default;
             });
             var factory = new Mock<IAsyncNodeManagerFactory>();
-            factory.Setup(value => value.CreateAsync(It.IsAny<IServerInternal>(),
+            factory.Setup(value => value.CreateAsync(It.IsAny<INodeProviderContext>(),
                 It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(manager.Object);
             LifecycleResult publicationResult1 = await CommitChangeAsync(
@@ -685,12 +685,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             ReadinessLifecycleNodeManager? manager = null;
             var factory = new Mock<IAsyncNodeManagerFactory>();
-            factory.Setup(value => value.CreateAsync(It.IsAny<IServerInternal>(),
+            factory.Setup(value => value.CreateAsync(It.IsAny<INodeProviderContext>(),
                     It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
-                .Returns((IServerInternal server, ApplicationConfiguration configuration, CancellationToken _) =>
+                .Returns((INodeProviderContext server, ApplicationConfiguration configuration, CancellationToken _) =>
                 {
                     manager = new ReadinessLifecycleNodeManager(
-                        server, configuration, m_logger, kFirstRegistrationValue)
+                        server.GetServer(), configuration, m_logger, kFirstRegistrationValue)
                     {
                         ReadinessCallback = async _ =>
                         {

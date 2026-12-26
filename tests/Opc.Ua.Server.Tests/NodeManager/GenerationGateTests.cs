@@ -696,8 +696,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var table = new NodeManagerRoutingTable();
             using var context = new OperationContext(
                 new RequestHeader(), null, RequestType.Read, RequestLifetime.None);
-            context.PinRouting(table);
-            AddressSpaceEpoch epoch = context.RoutingSnapshot!.Epoch;
+            context.Execution.PinRouting(table);
+            AddressSpaceEpoch epoch = context.Execution.RoutingSnapshot!.Epoch;
 
             async Task ExecuteFailedServiceAsync()
             {
@@ -731,7 +731,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(
                 failure,
                 Is.TypeOf(cancel ? typeof(TaskCanceledException) : typeof(InvalidOperationException)));
-            Assert.That(context.HasRoutingPin, Is.False);
+            Assert.That(context.Execution.HasRoutingPin, Is.False);
             Assert.That(epoch.ActiveCount, Is.Zero);
         }
 
@@ -756,11 +756,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     start.Wait();
                     try
                     {
-                        context.PinRouting(table);
+                        context.Execution.PinRouting(table);
                     }
                     catch (ObjectDisposedException)
                     {
-                        Assert.That(context.HasRoutingPin, Is.False);
+                        Assert.That(context.Execution.HasRoutingPin, Is.False);
                     }
                 });
                 operations[ii * 2 + 1] = Task.Run(() =>
@@ -776,8 +776,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(table.Revision.Epoch.ActiveCount, Is.Zero);
             foreach (OperationContext context in contexts)
             {
-                Assert.That(context.HasRoutingPin, Is.False);
-                Assert.That(context.RoutingSnapshot, Is.Null);
+                Assert.That(context.Execution.HasRoutingPin, Is.False);
+                Assert.That(context.Execution.RoutingSnapshot, Is.Null);
             }
         }
 

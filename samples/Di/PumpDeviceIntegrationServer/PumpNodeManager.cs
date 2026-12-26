@@ -53,7 +53,7 @@ namespace Pumps
         /// DI-hosting integration.
         /// </summary>
         public PumpNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration)
             : this(server, configuration, postSetupRunner: null, options: null)
         {
@@ -64,7 +64,7 @@ namespace Pumps
         /// participates in the DI hosting post-setup pipeline.
         /// </summary>
         public PumpNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             IDiPostSetupRunner? postSetupRunner,
             IOptions<PumpDeviceIntegrationOptions>? options = null)
@@ -255,7 +255,7 @@ namespace Pumps
             NodeState? deviceSet = PredefinedNodes.FindById(NodeId.Create(
                 Opc.Ua.Di.Objects.DeviceSet,
                 DiNamespaceUri,
-                Server.NamespaceUris));
+                Context.NamespaceUris));
             if (deviceSet == null)
             {
                 m_logger.DiDeviceSetNotFound(pumpBrowseName.Name);
@@ -517,7 +517,7 @@ namespace Pumps
 
         /// <inheritdoc/>
         public ValueTask<IAsyncNodeManager> CreateAsync(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken = default)
         {

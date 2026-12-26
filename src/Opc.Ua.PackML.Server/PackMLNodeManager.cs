@@ -18,7 +18,7 @@ namespace Opc.Ua.PackML.Server
         /// Creates an owner using explicit providers and configuration.
         /// </summary>
         public PackMLNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             PackMLServerOptions options)
             : base(server, configuration, GetNamespaces(options))

@@ -510,12 +510,12 @@ namespace Opc.Ua.History.Tests
             public ArrayOf<string> NamespacesUris => [TestNamespaceUri];
 
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
 #pragma warning disable CA2000 // Ownership transfers to the server node-manager lifecycle.
-                var nodeManager = new EventHistoryNodeManager(server, configuration);
+                var nodeManager = new EventHistoryNodeManager(server.GetServer(), configuration);
 #pragma warning restore CA2000
                 return new ValueTask<IAsyncNodeManager>(nodeManager);
             }
@@ -526,7 +526,7 @@ namespace Opc.Ua.History.Tests
             public EventHistoryNodeManager(
                 IServerInternal server,
                 ApplicationConfiguration configuration)
-                : base(server, configuration, TestNamespaceUri)
+                : base(server.AsNodeProviderContext(), configuration, TestNamespaceUri)
             {
                 m_provider = new InMemoryHistorianProvider();
             }

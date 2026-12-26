@@ -4,6 +4,7 @@
 using System;
 using System.Threading.Tasks;
 using NUnit.Framework;
+using Opc.Ua.Server;
 using Opc.Ua.Pumps.Server;
 using Opc.Ua.Pumps.Server.Builders;
 
@@ -111,7 +112,7 @@ namespace Opc.Ua.Pumps.Tests
 
             Assert.Throws<ArgumentNullException>(
                 () => new PumpsNodeManager(
-                    fixture.Server,
+                    fixture.Server.AsNodeProviderContext(),
                     fixture.Configuration,
                     (PumpsServerOptions)null!));
         }

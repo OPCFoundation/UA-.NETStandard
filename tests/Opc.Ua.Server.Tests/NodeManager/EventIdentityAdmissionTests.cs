@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Moq;
@@ -689,6 +690,89 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 StatusCodes.BadSecurityChecksFailed);
             GC.KeepAlive(retained);
             GC.KeepAlive(refresh);
+        }
+
+        /// <summary>
+        /// When optional admission runs out of capacity, the events that follow are not tracked
+        /// any more: they cause no exception, and later admission stays unavailable.
+        /// </summary>
+        [Test]
+        public void ExhaustedOptionalAdmissionStopsTrackingEvents()
+        {
+            const int capacity = 16;
+            using var fixture = new IdentityFixture(capacity);
+            BaseEventState[] live = NewLiveEvents(fixture, capacity);
+            BaseEventState next = Event(s_id);
+            int exceptions = 0;
+            int thread = Environment.CurrentManagedThreadId;
+            void OnException(object? sender, FirstChanceExceptionEventArgs e)
+            {
+                if (Environment.CurrentManagedThreadId == thread)
+                {
+                    exceptions++;
+                }
+            }
+
+            AppDomain.CurrentDomain.FirstChanceException += OnException;
+            try
+            {
+                for (int ii = 0; ii < 100; ii++)
+                {
+                    fixture.Manager.AdmitEvent(fixture.Context, next);
+                }
+            }
+            finally
+            {
+                AppDomain.CurrentDomain.FirstChanceException -= OnException;
+            }
+
+            Assert.That(exceptions, Is.LessThanOrEqualTo(1));
+            Assert.That(fixture.Manager.EventIdentityAdmissionStatus, Is.EqualTo(StatusCodes.BadNotSupported));
+            AssertStatus(() => fixture.Manager.ReserveEventIdentity(s_otherId, new Origin()).Dispose(),
+                StatusCodes.BadNotSupported);
+            GC.KeepAlive(live);
+        }
+
+        /// <summary>
+        /// Required admission rejects every new event while the capacity is used up by live
+        /// events, still admits the live ones, and recovers when they are gone.
+        /// </summary>
+        [Test]
+        public void ExhaustedRequiredAdmissionRejectsUntilCapacityIsReclaimed()
+        {
+            using var fixture = new IdentityFixture(4);
+            EnableAdmission(fixture);
+            RejectWhileExhausted(fixture, 4);
+            CollectUnownedTargets();
+
+            Assert.DoesNotThrow(() => fixture.Manager.AdmitEvent(fixture.Context, Event(s_otherId)));
+            Assert.That(fixture.Manager.EventIdentityAdmissionStatus, Is.EqualTo(StatusCodes.Good));
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void RejectWhileExhausted(IdentityFixture fixture, int capacity)
+        {
+            BaseEventState[] live = NewLiveEvents(fixture, capacity);
+            for (int ii = 0; ii < 3; ii++)
+            {
+                AssertStatus(() => fixture.Manager.AdmitEvent(fixture.Context, Event(s_otherId)),
+                    StatusCodes.BadTooManyOperations);
+                foreach (BaseEventState e in live)
+                {
+                    fixture.Manager.AdmitEvent(fixture.Context, e);
+                }
+            }
+        }
+
+        private static BaseEventState[] NewLiveEvents(IdentityFixture fixture, int count)
+        {
+            BaseEventState[] live = [.. Enumerable.Range(0, count)
+                .Select(_ => Event(Uuid.NewUuid().ToByteString()))];
+            foreach (BaseEventState e in live)
+            {
+                fixture.Manager.AdmitEvent(fixture.Context, e);
+            }
+            return live;
         }
 
         private static void EnableAdmission(IdentityFixture fixture)

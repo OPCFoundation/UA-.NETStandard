@@ -421,7 +421,7 @@ namespace Opc.Ua.WotCon.Tests
                 };
 
                 Manager = new WotConnectivityNodeManager(
-                    MockServer.Object, m_configuration, m_options);
+                    MockServer.Object.AsNodeProviderContext(), m_configuration, m_options);
             }
 
             public Mock<IServerInternal> MockServer { get; }

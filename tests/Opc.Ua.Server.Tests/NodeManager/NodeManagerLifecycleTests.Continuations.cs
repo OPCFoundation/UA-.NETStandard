@@ -249,7 +249,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             bool capturedCurrentView = false;
             owner.Manager.ValidateNodeCallback = (context, _, _) =>
             {
-                capturedCurrentView = context.OperationContext!.RoutingSnapshot!
+                capturedCurrentView = context.OperationContext!.Execution.RoutingSnapshot!
                     .VisibleNamespaceManagers[added.NamespaceIndex].Contains(
                         added.Manager);
                 return default;

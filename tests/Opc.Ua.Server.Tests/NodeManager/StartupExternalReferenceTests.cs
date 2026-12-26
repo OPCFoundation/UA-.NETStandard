@@ -191,7 +191,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             /// <inheritdoc/>
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {

@@ -66,8 +66,8 @@ namespace Opc.Ua.Server
                 // the outputs stay referenced until the response is sent: a call whose
                 // results exceed the response byte budget keeps none of them.
                 if (context != null &&
-                    context.ResponseBytesRemaining >= 0 &&
-                    !context.TryChargeResponse(ResponseSizeEstimator.Estimate(outputs)))
+                    context.Execution.ResponseBytesRemaining >= 0 &&
+                    !context.Execution.TryChargeResponse(ResponseSizeEstimator.Estimate(outputs)))
                 {
                     return StatusCodes.BadResponseTooLarge;
                 }

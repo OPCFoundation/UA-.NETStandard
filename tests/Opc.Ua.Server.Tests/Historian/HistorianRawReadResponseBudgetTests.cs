@@ -45,7 +45,7 @@ namespace Opc.Ua.Server.Tests.Historian
             ReadRawModifiedDetails details = CreateDetails(uint.MaxValue);
 
             OperationContext operation = h.SystemContext.OperationContext!;
-            operation.StartResponseBudget(kBudget);
+            operation.Execution.StartResponseBudget(kBudget);
             var first = new HistoryReadResult();
             ServiceResult error = await ReadAsync(h, variable, nodeId, ByteString.Empty, details, first);
 
@@ -56,8 +56,8 @@ namespace Opc.Ua.Server.Tests.Historian
             // each value is a 1024 element Double array with a source timestamp:
             // 1 + (1 + 4 + 8192) + 8 bytes, seven of them fit 64 KiB.
             Assert.That(firstPage.Count, Is.EqualTo(7));
-            Assert.That(operation.ResponseBudgetExceeded, Is.False);
-            Assert.That(kBudget - operation.ResponseBytesRemaining, Is.EqualTo(7 * 8206));
+            Assert.That(operation.Execution.ResponseBudgetExceeded, Is.False);
+            Assert.That(kBudget - operation.Execution.ResponseBytesRemaining, Is.EqualTo(7 * 8206));
 
             // page through the rest, each page with a budget of its own.
             var seen = new List<int>();
@@ -66,7 +66,7 @@ namespace Opc.Ua.Server.Tests.Historian
             int pages = 1;
             while (!continuationPoint.IsEmpty)
             {
-                operation.StartResponseBudget(kBudget);
+                operation.Execution.StartResponseBudget(kBudget);
                 var next = new HistoryReadResult();
                 error = await ReadAsync(h, variable, nodeId, continuationPoint, details, next);
                 Assert.That(ServiceResult.IsGood(error), Is.True);
@@ -100,8 +100,8 @@ namespace Opc.Ua.Server.Tests.Historian
             ReadRawModifiedDetails details = CreateDetails(uint.MaxValue);
 
             OperationContext operation = h.SystemContext.OperationContext!;
-            operation.StartResponseBudget(kBudget);
-            Assert.That(operation.TryChargeResponse(kBudget - 100), Is.True);
+            operation.Execution.StartResponseBudget(kBudget);
+            Assert.That(operation.Execution.TryChargeResponse(kBudget - 100), Is.True);
             var first = new HistoryReadResult();
             ServiceResult error = await ReadAsync(h, variable, nodeId, ByteString.Empty, details, first);
 
@@ -109,9 +109,9 @@ namespace Opc.Ua.Server.Tests.Historian
             Assert.That(first.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(first.ContinuationPoint.IsEmpty, Is.False);
             Assert.That(GetValues(first).Count, Is.Zero);
-            Assert.That(operation.ResponseBytesRemaining, Is.EqualTo(100));
+            Assert.That(operation.Execution.ResponseBytesRemaining, Is.EqualTo(100));
 
-            operation.StartResponseBudget(kBudget);
+            operation.Execution.StartResponseBudget(kBudget);
             var next = new HistoryReadResult();
             error = await ReadAsync(h, variable, nodeId, first.ContinuationPoint, details, next);
 
@@ -136,12 +136,12 @@ namespace Opc.Ua.Server.Tests.Historian
             ReadRawModifiedDetails details = CreateDetails(uint.MaxValue);
 
             OperationContext operation = h.SystemContext.OperationContext!;
-            operation.StartResponseBudget(4096);
+            operation.Execution.StartResponseBudget(4096);
             ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
                 async () => await ReadAsync(h, variable, nodeId, ByteString.Empty, details, new HistoryReadResult())))!;
 
             Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadResponseTooLarge));
-            Assert.That(operation.ResponseBudgetExceeded, Is.True);
+            Assert.That(operation.Execution.ResponseBudgetExceeded, Is.True);
         }
 
         /// <summary>
@@ -187,7 +187,7 @@ namespace Opc.Ua.Server.Tests.Historian
             BaseDataVariableState variable = CreateVariable(nodeId);
 
             OperationContext operation = h.SystemContext.OperationContext!;
-            operation.StartResponseBudget(ResponseSizeEstimator.GetHistoryReadResponseBudget(maxMessageSize, 1));
+            operation.Execution.StartResponseBudget(ResponseSizeEstimator.GetHistoryReadResponseBudget(maxMessageSize, 1));
             var result = new HistoryReadResult();
             ServiceResult error = await ReadAsync(
                 h, variable, nodeId, ByteString.Empty, CreateDetails(uint.MaxValue), result);
@@ -231,7 +231,7 @@ namespace Opc.Ua.Server.Tests.Historian
             BaseDataVariableState variable = CreateVariable(nodeId);
 
             OperationContext operation = h.SystemContext.OperationContext!;
-            operation.StartResponseBudget(ResponseSizeEstimator.GetHistoryReadResponseBudget(maxMessageSize, 1));
+            operation.Execution.StartResponseBudget(ResponseSizeEstimator.GetHistoryReadResponseBudget(maxMessageSize, 1));
             var result = new HistoryReadResult();
             ServiceResult error = await ReadAsync(
                 h, variable, nodeId, ByteString.Empty, CreateDetails(uint.MaxValue), result);
@@ -274,13 +274,13 @@ namespace Opc.Ua.Server.Tests.Historian
             NodeId nodeId = h.SeedValues(1, _ => new Variant(ByteString.From(new byte[65436])));
 
             OperationContext operation = h.SystemContext.OperationContext!;
-            operation.StartResponseBudget(ResponseSizeEstimator.GetHistoryReadResponseBudget(maxMessageSize, 2));
+            operation.Execution.StartResponseBudget(ResponseSizeEstimator.GetHistoryReadResponseBudget(maxMessageSize, 2));
             var empty = new HistoryReadResult();
             ServiceResult error = await ReadAsync(
                 h, CreateVariable(emptyNodeId), emptyNodeId, ByteString.Empty, CreateDetails(uint.MaxValue), empty);
             Assert.That(ServiceResult.IsGood(error), Is.True);
             Assert.That(empty.ContinuationPoint.IsEmpty, Is.True);
-            Assert.That(operation.ResponseBudgetUnused, Is.True);
+            Assert.That(operation.Execution.ResponseBudgetUnused, Is.True);
 
             var result = new HistoryReadResult();
             error = await ReadAsync(
@@ -322,7 +322,7 @@ namespace Opc.Ua.Server.Tests.Historian
             ReadRawModifiedDetails details = CreateDetails(uint.MaxValue);
 
             OperationContext operation = h.SystemContext.OperationContext!;
-            operation.StartResponseBudget(kBudget);
+            operation.Execution.StartResponseBudget(kBudget);
             // a smaller value that does not fit either warms up the code path, without
             // filling the array pool with the buffers a large string would rent.
             await Assert.ThatAsync(
@@ -331,7 +331,7 @@ namespace Opc.Ua.Server.Tests.Historian
                 Throws.TypeOf<ServiceResultException>()
                     .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadResponseTooLarge));
 #if NET
-            operation.StartResponseBudget(kBudget);
+            operation.Execution.StartResponseBudget(kBudget);
             long before = GC.GetAllocatedBytesForCurrentThread();
             ValueTask<ServiceResult> read = ReadAsync(h, variable, nodeId, ByteString.Empty, details, new HistoryReadResult());
             Assert.That(read.IsCompleted, Is.True, "the in-memory read completes synchronously");
@@ -370,7 +370,7 @@ namespace Opc.Ua.Server.Tests.Historian
             BaseDataVariableState variable = CreateVariable(nodeId);
 
             OperationContext operation = h.SystemContext.OperationContext!;
-            operation.StartResponseBudget(kBudget);
+            operation.Execution.StartResponseBudget(kBudget);
             var result = new HistoryReadResult();
             ServiceResult error = await ReadAsync(
                 h, variable, nodeId, ByteString.Empty, CreateDetails(uint.MaxValue), result);
@@ -481,11 +481,11 @@ namespace Opc.Ua.Server.Tests.Historian
             int budget = ResponseSizeEstimator.GetHistoryReadResponseBudget(maxMessageSize, resultCount);
             if (budget < 0)
             {
-                operation.StartExhaustedResponseBudget();
+                operation.Execution.StartExhaustedResponseBudget();
             }
             else
             {
-                operation.StartResponseBudget(budget);
+                operation.Execution.StartResponseBudget(budget);
             }
         }
 

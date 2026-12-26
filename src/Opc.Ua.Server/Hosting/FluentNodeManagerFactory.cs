@@ -36,7 +36,7 @@ namespace Opc.Ua.Server.Hosting
         public ArrayOf<string> NamespacesUris { get; }
 
         public ValueTask<IAsyncNodeManager> CreateAsync(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken = default)
         {
@@ -61,7 +61,7 @@ namespace Opc.Ua.Server.Hosting
     internal sealed class FluentNodeManager : FluentNodeManagerBase
     {
         public FluentNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             ILogger logger,
             string namespaceUri,

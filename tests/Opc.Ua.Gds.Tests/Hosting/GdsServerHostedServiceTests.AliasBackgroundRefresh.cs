@@ -76,7 +76,7 @@ namespace Opc.Ua.Gds.Tests.Hosting
                     "The contributor must stay registered until the background source read drains."));
 
             await using var manager = new ApplicationsNodeManager(
-                server.Object,
+                server.Object.AsNodeProviderContext(),
                 new ApplicationConfiguration(telemetry),
                 database.Object,
                 new StubCertificateRequest(),

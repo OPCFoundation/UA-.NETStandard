@@ -1414,7 +1414,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 {
                     throw new ServiceResultException(StatusCodes.BadInvalidArgument);
                 }
-                applicationId = m_applications.RegisterApplication(record);
+                applicationId = LdsRegistrationImporter.Maintain(
+                    m_applications, record.ApplicationUri, () => m_applications.RegisterApplication(record));
                 if (applicationId.IsNull)
                 {
                     throw new ServiceResultException(StatusCodes.BadInvalidState);

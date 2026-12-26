@@ -749,10 +749,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             async Task DispatchAsync(NodeManagerDecisionContext decision, CancellationToken token)
             {
-                using var context = new OperationContext(new RequestHeader(), null, requestType, RequestLifetime.None)
-                {
-                    PublicationDecision = decision
-                };
+                using var context = new OperationContext(new RequestHeader(), null, requestType, RequestLifetime.None);
+                context.Execution.PublicationDecision = decision;
                 Task dispatch = requestType switch
                 {
                     RequestType.AddNodes => master.AddNodesAsync(context, [], token).AsTask(),

@@ -28,7 +28,7 @@ namespace Opc.Ua.Robotics.Server
         /// <summary>
         /// Creates a standalone Robot Intent node manager.
         /// </summary>
-        public RobotIntentNodeManager(IServerInternal server, ApplicationConfiguration configuration)
+        public RobotIntentNodeManager(INodeProviderContext server, ApplicationConfiguration configuration)
             : this(
                 server,
                 configuration,
@@ -41,7 +41,7 @@ namespace Opc.Ua.Robotics.Server
         /// Creates a standalone Robot Intent node manager with explicit services.
         /// </summary>
         public RobotIntentNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             ArrayOf<IRobotIntentModelProvider> providers,
             RobotIntentServerOptions options,
@@ -411,7 +411,7 @@ namespace Opc.Ua.Robotics.Server
             RobotIntentRootState root = global::Opc.Ua.RobotIntent.OpcUaRobotIntentExtensions
                 .CreateInstanceOfRobotIntentRootType(
                     SystemContext,
-                    Server.ServerObject,
+                    Context.ServerObject,
                     browseName);
             root.ReferenceTypeId = global::Opc.Ua.ReferenceTypeIds.HasComponent;
             root.CreateOrReplaceControllers(SystemContext, null);
@@ -616,7 +616,7 @@ namespace Opc.Ua.Robotics.Server
 
         private void PublishServerProfiles()
         {
-            ServerObjectState? serverObject = Server?.ServerObject;
+            ServerObjectState? serverObject = Context.ServerObject;
             BaseVariableState? profileArray = serverObject?.ServerCapabilities?.ServerProfileArray;
             if (profileArray == null)
             {

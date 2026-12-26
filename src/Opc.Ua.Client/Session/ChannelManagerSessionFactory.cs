@@ -477,6 +477,9 @@ namespace Opc.Ua.Client
                     messageContext.Telemetry.CreateLogger<ChannelManagerSessionFactory>());
             }
 
+            MessageSecurityRules.ThrowIfMismatch(
+                endpoint.Description.SecurityMode,
+                endpoint.Description.SecurityPolicyUri);
             string securityPolicyUri = endpoint.Description.SecurityPolicyUri ?? SecurityPolicies.None;
             if (securityPolicyUri != SecurityPolicies.None)
             {

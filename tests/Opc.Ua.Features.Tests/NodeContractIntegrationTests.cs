@@ -483,12 +483,12 @@ namespace Opc.Ua.Features.Tests
             public ArrayOf<string> NamespacesUris => ["urn:tests:live-node-contracts"];
 
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
                 return new ValueTask<IAsyncNodeManager>(new TestableAsyncCustomNodeManager(
-                    server, configuration, server.Telemetry.CreateLogger<TestableAsyncCustomNodeManager>(),
+                    server.GetServer(), configuration, server.Telemetry.CreateLogger<TestableAsyncCustomNodeManager>(),
                     "urn:tests:live-node-contracts"));
             }
         }
@@ -498,11 +498,11 @@ namespace Opc.Ua.Features.Tests
             public ArrayOf<string> NamespacesUris => ["urn:tests:reloadable-async-metadata"];
 
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
-                return new ValueTask<IAsyncNodeManager>(new ReloadableValueManager(server, configuration, provider));
+                return new ValueTask<IAsyncNodeManager>(new ReloadableValueManager(server.GetServer(), configuration, provider));
             }
         }
 
@@ -512,7 +512,7 @@ namespace Opc.Ua.Features.Tests
                 IServerInternal server,
                 ApplicationConfiguration configuration,
                 IFileSystemProvider provider)
-                : base(server, configuration, "urn:tests:reloadable-async-metadata")
+                : base(server.AsNodeProviderContext(), configuration, "urn:tests:reloadable-async-metadata")
             {
                 m_provider = provider;
             }

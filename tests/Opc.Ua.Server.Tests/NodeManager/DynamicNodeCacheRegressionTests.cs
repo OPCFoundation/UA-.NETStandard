@@ -88,7 +88,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// Creates a node manager whose dynamic caches can be populated and queried directly.
             /// </summary>
             public CacheHooks(IServerInternal server)
-                : base(server, NullLogger.Instance, "urn:tests:dynamic-node-cache")
+                : base(server.AsNodeProviderContext(), NullLogger.Instance, "urn:tests:dynamic-node-cache")
             {
             }
 

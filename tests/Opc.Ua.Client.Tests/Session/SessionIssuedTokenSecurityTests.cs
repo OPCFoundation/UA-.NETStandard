@@ -21,7 +21,8 @@ namespace Opc.Ua.Client.Tests
         [TestCase(MessageSecurityMode.Sign, SecurityPolicies.None)]
         [TestCase(MessageSecurityMode.None, "None")]
         [TestCase(MessageSecurityMode.Sign, "None")]
-        public void ValidateIssuedTokenPolicyRejectsNonePolicyWithoutSignAndEncrypt(
+        [TestCase(MessageSecurityMode.SignAndEncrypt, SecurityPolicies.None)]
+        public void ValidateIssuedTokenPolicyRejectsNonePolicyWithoutEncryptedChannel(
             MessageSecurityMode channelSecurityMode,
             string tokenSecurityPolicy)
         {
@@ -74,7 +75,7 @@ namespace Opc.Ua.Client.Tests
             string effectivePolicyUri = Session.ValidateIssuedTokenPolicy(
                 CreateIdentity(Profiles.JwtUserToken, "issued"),
                 CreatePolicy(tokenSecurityPolicy),
-                SecurityPolicies.None,
+                SecurityPolicies.Basic256Sha256,
                 MessageSecurityMode.SignAndEncrypt,
                 SecurityPolicies.Default);
 

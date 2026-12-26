@@ -139,12 +139,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public ArrayOf<string> NamespacesUris => [EventHistoryNodeManager.NamespaceUri];
 
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
 #pragma warning disable CA2000 // Ownership of the node manager is transferred to the server.
-                var nodeManager = new EventHistoryNodeManager(server, configuration);
+                var nodeManager = new EventHistoryNodeManager(server.GetServer(), configuration);
 #pragma warning restore CA2000
                 created(nodeManager);
                 return new ValueTask<IAsyncNodeManager>(nodeManager);
@@ -160,7 +160,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public const string NotifierName = "Notifier";
 
             public EventHistoryNodeManager(IServerInternal server, ApplicationConfiguration configuration)
-                : base(server, configuration, NamespaceUri)
+                : base(server.AsNodeProviderContext(), configuration, NamespaceUri)
             {
             }
 

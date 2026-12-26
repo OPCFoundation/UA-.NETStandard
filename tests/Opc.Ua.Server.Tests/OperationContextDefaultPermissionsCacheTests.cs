@@ -35,20 +35,20 @@ namespace Opc.Ua.Server.Tests
                 }
             }.ToArrayOf();
 
-            Assert.That(operation.TryGetDefaultPermissions(2, out _), Is.False);
+            Assert.That(operation.Execution.TryGetDefaultPermissions(2, out _), Is.False);
 
-            operation.SetDefaultPermissions(new NamespaceDefaultPermissions(
+            operation.Execution.SetDefaultPermissions(operation, new NamespaceDefaultPermissions(
                 2, AccessRestrictionType.EncryptionRequired, roles, default));
-            operation.SetDefaultPermissions(new NamespaceDefaultPermissions(
+            operation.Execution.SetDefaultPermissions(operation, new NamespaceDefaultPermissions(
                 3, AccessRestrictionType.None, default, default));
 
-            Assert.That(operation.TryGetDefaultPermissions(2, out NamespaceDefaultPermissions ns2), Is.True);
+            Assert.That(operation.Execution.TryGetDefaultPermissions(2, out NamespaceDefaultPermissions ns2), Is.True);
             Assert.That(ns2.DefaultAccessRestrictions, Is.EqualTo(AccessRestrictionType.EncryptionRequired));
             Assert.That(ns2.DefaultRolePermissions.Count, Is.EqualTo(1));
-            Assert.That(operation.TryGetDefaultPermissions(3, out NamespaceDefaultPermissions ns3), Is.True);
+            Assert.That(operation.Execution.TryGetDefaultPermissions(3, out NamespaceDefaultPermissions ns3), Is.True);
             Assert.That(ns3.DefaultAccessRestrictions, Is.EqualTo(AccessRestrictionType.None));
             Assert.That(ns3.DefaultRolePermissions.IsNull, Is.True);
-            Assert.That(operation.TryGetDefaultPermissions(4, out _), Is.False);
+            Assert.That(operation.Execution.TryGetDefaultPermissions(4, out _), Is.False);
         }
 
         /// <summary>
@@ -64,25 +64,25 @@ namespace Opc.Ua.Server.Tests
             using OperationContext first = CreateOperation(RequestType.Read);
             using OperationContext second = CreateOperation(RequestType.Read);
 
-            first.SetDefaultPermissions(shared);
-            second.SetDefaultPermissions(shared);
-            second.SetDefaultPermissions(new NamespaceDefaultPermissions(
+            first.Execution.SetDefaultPermissions(first, shared);
+            second.Execution.SetDefaultPermissions(second, shared);
+            second.Execution.SetDefaultPermissions(second, new NamespaceDefaultPermissions(
                 3, AccessRestrictionType.None, default, default));
-            second.SetDefaultPermissions(new NamespaceDefaultPermissions(
+            second.Execution.SetDefaultPermissions(second, new NamespaceDefaultPermissions(
                 2, AccessRestrictionType.EncryptionRequired, default, default));
 
-            Assert.That(first.TryGetDefaultPermissions(2, out NamespaceDefaultPermissions a), Is.True);
+            Assert.That(first.Execution.TryGetDefaultPermissions(2, out NamespaceDefaultPermissions a), Is.True);
             Assert.That(a.DefaultAccessRestrictions, Is.EqualTo(AccessRestrictionType.SigningRequired));
-            Assert.That(first.TryGetDefaultPermissions(3, out _), Is.False);
-            Assert.That(second.TryGetDefaultPermissions(2, out NamespaceDefaultPermissions b), Is.True);
+            Assert.That(first.Execution.TryGetDefaultPermissions(3, out _), Is.False);
+            Assert.That(second.Execution.TryGetDefaultPermissions(2, out NamespaceDefaultPermissions b), Is.True);
             Assert.That(b.DefaultAccessRestrictions, Is.EqualTo(AccessRestrictionType.EncryptionRequired));
-            Assert.That(second.TryGetDefaultPermissions(3, out NamespaceDefaultPermissions c), Is.True);
+            Assert.That(second.Execution.TryGetDefaultPermissions(3, out NamespaceDefaultPermissions c), Is.True);
             Assert.That(c.NamespaceIndex, Is.EqualTo(3));
 
             NamespaceDefaultPermissionReader.Invalidate();
             using OperationContext third = CreateOperation(RequestType.Read);
-            third.SetDefaultPermissions(shared);
-            Assert.That(third.TryGetDefaultPermissions(2, out _), Is.False);
+            third.Execution.SetDefaultPermissions(third, shared);
+            Assert.That(third.Execution.TryGetDefaultPermissions(2, out _), Is.False);
         }
 
         /// <summary>
@@ -130,10 +130,10 @@ namespace Opc.Ua.Server.Tests
         {
             using OperationContext operation = CreateOperation(RequestType.Unknown);
 
-            operation.SetDefaultPermissions(new NamespaceDefaultPermissions(
+            operation.Execution.SetDefaultPermissions(operation, new NamespaceDefaultPermissions(
                 2, AccessRestrictionType.EncryptionRequired, default, default));
 
-            Assert.That(operation.TryGetDefaultPermissions(2, out _), Is.False);
+            Assert.That(operation.Execution.TryGetDefaultPermissions(2, out _), Is.False);
         }
 
         /// <summary>
@@ -146,23 +146,23 @@ namespace Opc.Ua.Server.Tests
             using OperationContext operation = CreateOperation(RequestType.Read);
             for (ushort ii = 0; ii < 300; ii++)
             {
-                operation.SetDefaultPermissions(new NamespaceDefaultPermissions(
+                operation.Execution.SetDefaultPermissions(operation, new NamespaceDefaultPermissions(
                     ii, RestrictionsOf(ii), default, default));
             }
 
             for (ushort ii = 0; ii < 300; ii++)
             {
-                Assert.That(operation.TryGetDefaultPermissions(ii, out NamespaceDefaultPermissions entry), Is.True);
+                Assert.That(operation.Execution.TryGetDefaultPermissions(ii, out NamespaceDefaultPermissions entry), Is.True);
                 Assert.That(entry.NamespaceIndex, Is.EqualTo(ii));
                 Assert.That(entry.DefaultAccessRestrictions, Is.EqualTo(RestrictionsOf(ii)));
             }
 
-            Assert.That(operation.TryGetDefaultPermissions(300, out _), Is.False);
+            Assert.That(operation.Execution.TryGetDefaultPermissions(300, out _), Is.False);
 
             NamespaceDefaultPermissionReader.Invalidate();
 
-            Assert.That(operation.TryGetDefaultPermissions(1, out _), Is.False);
-            Assert.That(operation.TryGetDefaultPermissions(200, out _), Is.False);
+            Assert.That(operation.Execution.TryGetDefaultPermissions(1, out _), Is.False);
+            Assert.That(operation.Execution.TryGetDefaultPermissions(200, out _), Is.False);
         }
 
         /// <summary>
@@ -177,7 +177,7 @@ namespace Opc.Ua.Server.Tests
             Parallel.For(0, 64_000, new ParallelOptions { MaxDegreeOfParallelism = 8 }, ii =>
             {
                 ushort namespaceIndex = (ushort)(ii % 160);
-                if (operation.TryGetDefaultPermissions(namespaceIndex, out NamespaceDefaultPermissions entry))
+                if (operation.Execution.TryGetDefaultPermissions(namespaceIndex, out NamespaceDefaultPermissions entry))
                 {
                     if (entry.NamespaceIndex != namespaceIndex ||
                         entry.DefaultAccessRestrictions != RestrictionsOf(namespaceIndex))
@@ -188,14 +188,14 @@ namespace Opc.Ua.Server.Tests
                     return;
                 }
 
-                operation.SetDefaultPermissions(new NamespaceDefaultPermissions(
+                operation.Execution.SetDefaultPermissions(operation, new NamespaceDefaultPermissions(
                     namespaceIndex, RestrictionsOf(namespaceIndex), default, default));
             });
 
             Assert.That(mismatches, Is.Zero);
             for (ushort ii = 0; ii < 160; ii++)
             {
-                Assert.That(operation.TryGetDefaultPermissions(ii, out _), Is.True);
+                Assert.That(operation.Execution.TryGetDefaultPermissions(ii, out _), Is.True);
             }
         }
 
@@ -206,18 +206,18 @@ namespace Opc.Ua.Server.Tests
         public void DisablingTheCacheDropsEntries()
         {
             using OperationContext operation = CreateOperation(RequestType.Read);
-            operation.SetDefaultPermissions(new NamespaceDefaultPermissions(
+            operation.Execution.SetDefaultPermissions(operation, new NamespaceDefaultPermissions(
                 2, AccessRestrictionType.None, default, default));
-            operation.SetDefaultPermissions(new NamespaceDefaultPermissions(
+            operation.Execution.SetDefaultPermissions(operation, new NamespaceDefaultPermissions(
                 100, AccessRestrictionType.None, default, default));
 
-            operation.DisableDefaultPermissionCache();
-            operation.SetDefaultPermissions(new NamespaceDefaultPermissions(
+            operation.Execution.DisableDefaultPermissionCache();
+            operation.Execution.SetDefaultPermissions(operation, new NamespaceDefaultPermissions(
                 3, AccessRestrictionType.None, default, default));
 
-            Assert.That(operation.TryGetDefaultPermissions(2, out _), Is.False);
-            Assert.That(operation.TryGetDefaultPermissions(100, out _), Is.False);
-            Assert.That(operation.TryGetDefaultPermissions(3, out _), Is.False);
+            Assert.That(operation.Execution.TryGetDefaultPermissions(2, out _), Is.False);
+            Assert.That(operation.Execution.TryGetDefaultPermissions(100, out _), Is.False);
+            Assert.That(operation.Execution.TryGetDefaultPermissions(3, out _), Is.False);
         }
 
         private static AccessRestrictionType RestrictionsOf(ushort namespaceIndex)

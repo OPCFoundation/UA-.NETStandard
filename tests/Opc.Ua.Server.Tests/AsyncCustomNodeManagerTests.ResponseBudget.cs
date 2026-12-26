@@ -37,7 +37,7 @@ namespace Opc.Ua.Server.Tests
                     requests[ii] = new CallMethodRequest { ObjectId = owner.NodeId, MethodId = method.NodeId };
                 }
                 using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
-                context.StartResponseBudget(maxMessageSize);
+                context.Execution.StartResponseBudget(maxMessageSize);
 
                 ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(
                     async () => await dispatcher.CallAsync(context, requests).ConfigureAwait(false));
@@ -60,7 +60,7 @@ namespace Opc.Ua.Server.Tests
             await using (dispatcher.ConfigureAwait(false))
             {
                 using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
-                context.StartResponseBudget(maxMessageSize);
+                context.Execution.StartResponseBudget(maxMessageSize);
 
                 (ArrayOf<CallMethodResult> results, _) = await dispatcher.CallAsync(
                     context,
@@ -93,7 +93,7 @@ namespace Opc.Ua.Server.Tests
             await using (dispatcher.ConfigureAwait(false))
             {
                 using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
-                context.StartResponseBudget(maxMessageSize);
+                context.Execution.StartResponseBudget(maxMessageSize);
 
                 ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(
                     async () => await dispatcher.BrowseAsync(
@@ -116,7 +116,7 @@ namespace Opc.Ua.Server.Tests
             await using (dispatcher.ConfigureAwait(false))
             {
                 using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
-                context.StartResponseBudget(maxMessageSize);
+                context.Execution.StartResponseBudget(maxMessageSize);
 
                 (ArrayOf<BrowseResult> results, _) = await dispatcher.BrowseAsync(
                     context, new ViewDescription(), 0, [CreateBrowseDescription(parent.NodeId)]).ConfigureAwait(false);
@@ -145,7 +145,7 @@ namespace Opc.Ua.Server.Tests
                     await BrowseFirstPagesAsync(dispatcher, parent).ConfigureAwait(false);
                 using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
                 // the first two pages fit, the third does not.
-                context.StartResponseBudget((int)((2 * pageSize) + (pageSize / 2)));
+                context.Execution.StartResponseBudget((int)((2 * pageSize) + (pageSize / 2)));
 
                 ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(
                     async () => await dispatcher.BrowseNextAsync(context, false, points).ConfigureAwait(false));
@@ -171,7 +171,7 @@ namespace Opc.Ua.Server.Tests
                 (ArrayOf<ByteString> points, long pageSize) =
                     await BrowseFirstPagesAsync(dispatcher, parent).ConfigureAwait(false);
                 using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
-                context.StartResponseBudget((int)((3 * pageSize) + (pageSize / 2)));
+                context.Execution.StartResponseBudget((int)((3 * pageSize) + (pageSize / 2)));
 
                 (ArrayOf<BrowseResult> results, _) =
                     await dispatcher.BrowseNextAsync(context, false, points).ConfigureAwait(false);
@@ -212,18 +212,18 @@ namespace Opc.Ua.Server.Tests
         public void ResponseBudgetRefusesChargesPastTheLimit()
         {
             using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
-            Assert.That(context.TryChargeResponse(long.MaxValue), Is.True);
-            Assert.That(context.ResponseBytesRemaining, Is.EqualTo(-1));
+            Assert.That(context.Execution.TryChargeResponse(long.MaxValue), Is.True);
+            Assert.That(context.Execution.ResponseBytesRemaining, Is.EqualTo(-1));
 
-            context.StartResponseBudget(100);
-            Assert.That(context.TryChargeResponse(60), Is.True);
-            Assert.That(context.TryChargeResponse(40), Is.True);
-            Assert.That(context.ResponseBytesRemaining, Is.Zero);
-            Assert.That(context.ResponseBudgetExceeded, Is.False);
-            Assert.That(context.TryChargeResponse(1), Is.False);
-            Assert.That(context.ResponseBudgetExceeded, Is.True);
-            Assert.That(context.TryChargeResponse(0), Is.False);
-            Assert.That(context.ResponseBytesRemaining, Is.Zero);
+            context.Execution.StartResponseBudget(100);
+            Assert.That(context.Execution.TryChargeResponse(60), Is.True);
+            Assert.That(context.Execution.TryChargeResponse(40), Is.True);
+            Assert.That(context.Execution.ResponseBytesRemaining, Is.Zero);
+            Assert.That(context.Execution.ResponseBudgetExceeded, Is.False);
+            Assert.That(context.Execution.TryChargeResponse(1), Is.False);
+            Assert.That(context.Execution.ResponseBudgetExceeded, Is.True);
+            Assert.That(context.Execution.TryChargeResponse(0), Is.False);
+            Assert.That(context.Execution.ResponseBytesRemaining, Is.Zero);
         }
 
         /// <summary>
@@ -241,7 +241,7 @@ namespace Opc.Ua.Server.Tests
             await using (dispatcher.ConfigureAwait(false))
             {
                 using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
-                context.StartResponseBudget(maxMessageSize);
+                context.Execution.StartResponseBudget(maxMessageSize);
 
                 ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(
                     async () => await dispatcher.ReadAsync(
@@ -266,7 +266,7 @@ namespace Opc.Ua.Server.Tests
             await using (dispatcher.ConfigureAwait(false))
             {
                 using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
-                context.StartResponseBudget(maxMessageSize);
+                context.Execution.StartResponseBudget(maxMessageSize);
 
                 (ArrayOf<DataValue> values, _) = await dispatcher.ReadAsync(
                     context, 0, TimestampsToReturn.Both, nodesToRead).ConfigureAwait(false);
@@ -278,7 +278,7 @@ namespace Opc.Ua.Server.Tests
                     Assert.That(values[ii].WrappedValue.TryGetValue(out ArrayOf<double> array), Is.True);
                     Assert.That(array.Count, Is.EqualTo(1024));
                 }
-                Assert.That(context.ResponseBudgetExceeded, Is.False);
+                Assert.That(context.Execution.ResponseBudgetExceeded, Is.False);
 
                 using var unlimited = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
                 var twice = new ReadValueId[2 * nodesToRead.Count];
@@ -298,7 +298,7 @@ namespace Opc.Ua.Server.Tests
                     Assert.That(all[ii].WrappedValue.TryGetValue(out ArrayOf<double> array), Is.True);
                     Assert.That(array.Count, Is.EqualTo(1024));
                 }
-                Assert.That(unlimited.ResponseBytesRemaining, Is.EqualTo(-1));
+                Assert.That(unlimited.Execution.ResponseBytesRemaining, Is.EqualTo(-1));
             }
         }
 
@@ -324,11 +324,11 @@ namespace Opc.Ua.Server.Tests
             var values = new DataValue[nodeCount];
             var errors = new ServiceResult[nodeCount];
             using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
-            context.StartResponseBudget(maxMessageSize);
+            context.Execution.StartResponseBudget(maxMessageSize);
 
             await manager.ReadAsync(context, 0, nodesToRead, values, errors).ConfigureAwait(false);
 
-            Assert.That(context.ResponseBudgetExceeded, Is.False);
+            Assert.That(context.Execution.ResponseBudgetExceeded, Is.False);
             // each value is 1 + (1 + 4 + 8192) bytes: the 128th passes 1 MiB.
             Assert.That(manager.Validations, Is.EqualTo(128));
         }
@@ -341,23 +341,23 @@ namespace Opc.Ua.Server.Tests
         public void ResponseBudgetIsUnusedUntilTheFirstCharge()
         {
             using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
-            Assert.That(context.ResponseBudgetUnused, Is.False);
+            Assert.That(context.Execution.ResponseBudgetUnused, Is.False);
 
-            context.StartResponseBudget(100);
-            Assert.That(context.ResponseBudgetUnused, Is.True);
-            Assert.That(context.ResponseBytesRemaining, Is.EqualTo(100));
-            Assert.That(context.TryChargeResponse(0), Is.True);
-            Assert.That(context.ResponseBudgetUnused, Is.True);
-            Assert.That(context.TryChargeResponse(10), Is.True);
-            Assert.That(context.ResponseBudgetUnused, Is.False);
-            Assert.That(context.ResponseBytesRemaining, Is.EqualTo(90));
+            context.Execution.StartResponseBudget(100);
+            Assert.That(context.Execution.ResponseBudgetUnused, Is.True);
+            Assert.That(context.Execution.ResponseBytesRemaining, Is.EqualTo(100));
+            Assert.That(context.Execution.TryChargeResponse(0), Is.True);
+            Assert.That(context.Execution.ResponseBudgetUnused, Is.True);
+            Assert.That(context.Execution.TryChargeResponse(10), Is.True);
+            Assert.That(context.Execution.ResponseBudgetUnused, Is.False);
+            Assert.That(context.Execution.ResponseBytesRemaining, Is.EqualTo(90));
 
-            context.StartResponseBudget(int.MaxValue);
-            Assert.That(context.ResponseBudgetUnused, Is.True);
-            Assert.That(context.ResponseBytesRemaining, Is.EqualTo(int.MaxValue - 1L));
-            Assert.That(context.TryChargeResponse(long.MaxValue), Is.False);
-            Assert.That(context.ResponseBudgetUnused, Is.False);
-            Assert.That(context.ResponseBudgetExceeded, Is.True);
+            context.Execution.StartResponseBudget(int.MaxValue);
+            Assert.That(context.Execution.ResponseBudgetUnused, Is.True);
+            Assert.That(context.Execution.ResponseBytesRemaining, Is.EqualTo(int.MaxValue - 1L));
+            Assert.That(context.Execution.TryChargeResponse(long.MaxValue), Is.False);
+            Assert.That(context.Execution.ResponseBudgetUnused, Is.False);
+            Assert.That(context.Execution.ResponseBudgetExceeded, Is.True);
         }
 
         /// <summary>
@@ -397,7 +397,7 @@ namespace Opc.Ua.Server.Tests
         }
 
 
-        private MasterNodeManager CreateDispatcher(ITestNodeManager manager)
+        private MasterNodeManager CreateDispatcher(ITestNodeManager manager, params IAsyncNodeManager[] others)
         {
             m_mockServer.Setup(server => server.Telemetry).Returns(NUnitTelemetryContext.Create());
             var serverNodeManager = new Mock<IServerNodeManager>();
@@ -407,7 +407,7 @@ namespace Opc.Ua.Server.Tests
             factory.Setup(value => value.CreateServerNodeManager())
                 .Returns(serverNodeManager.Object);
             m_mockServer.Setup(server => server.MainNodeManagerFactory).Returns(factory.Object);
-            var dispatcher = new MasterNodeManager(m_mockServer.Object, m_configuration, manager);
+            var dispatcher = new MasterNodeManager(m_mockServer.Object, m_configuration, [manager, .. others]);
             m_mockServer.Setup(server => server.NodeManager).Returns(dispatcher);
             return dispatcher;
         }
@@ -540,7 +540,7 @@ namespace Opc.Ua.Server.Tests
                 ApplicationConfiguration configuration,
                 Microsoft.Extensions.Logging.ILogger logger,
                 string namespaceUri)
-                : base(server, configuration, logger, namespaceUri)
+                : base(server.AsNodeProviderContext(), configuration, logger, namespaceUri)
             {
             }
 

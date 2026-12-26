@@ -29,7 +29,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
             m_provider = new Mock<IFileSystemProvider>(MockBehavior.Strict);
             m_provider.SetupGet(value => value.MountName).Returns("BoundedDirectory");
             m_manager = new FileSystemNodeManager(
-                server.Object, new ApplicationConfiguration(), m_provider.Object);
+                server.Object.AsNodeProviderContext(), new ApplicationConfiguration(), m_provider.Object);
             m_directory = new DirectoryObjectState(
                 m_manager.SystemContext,
                 FileSystemNodeId.BuildRoot(m_manager.NamespaceIndex),

@@ -63,8 +63,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(context.Session, Is.SameAs(subscriber.Session.Object));
                 Assert.That(context.UserIdentity, Is.SameAs(subscriber.Identity));
                 Assert.That(context.ChannelContext?.EndpointDescription, Is.SameAs(subscriber.Endpoint));
-                Assert.That(context.GetSystemContext(template), Is.SameAs(
-                    MonitoredReadAuthorization.GetSubscriberContext(second).GetSystemContext(template)));
+                OperationContext secondContext = MonitoredReadAuthorization.GetSubscriberContext(second);
+                Assert.That(context.Execution.GetSystemContext(context, template), Is.SameAs(
+                    secondContext.Execution.GetSystemContext(secondContext, template)));
             }
         }
 
@@ -97,7 +98,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     IMonitoredItem item = iteration % 2 == 0 ? first : second;
                     OperationContext context = MonitoredReadAuthorization.GetSubscriberContext(item);
                     int index = iteration % templateCount;
-                    ServerSystemContext copy = context.GetSystemContext(templates[index]);
+                    ServerSystemContext copy = context.Execution.GetSystemContext(context, templates[index]);
                     ServerSystemContext? firstCopy = System.Threading.Interlocked.CompareExchange(
                         ref copies[index],
                         copy,
@@ -183,8 +184,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using (queues)
             {
                 var template = new ServerSystemContext(server.Object);
-                ServerSystemContext beforeCopy = before.GetSystemContext(template);
-                ServerSystemContext afterCopy = after.GetSystemContext(template);
+                ServerSystemContext beforeCopy = before.Execution.GetSystemContext(before, template);
+                ServerSystemContext afterCopy = after.Execution.GetSystemContext(after, template);
 
                 Assert.That(afterCopy, Is.Not.SameAs(beforeCopy));
                 Assert.That(afterCopy.OperationContext, Is.SameAs(after));
@@ -244,7 +245,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
         {
             var owner = new object();
             var template = new ServerSystemContext(server) { SystemHandle = owner };
-            ServerSystemContext copy = context.GetSystemContext(template);
+            ServerSystemContext copy = context.Execution.GetSystemContext(context, template);
             Assert.That(copy.SystemHandle, Is.SameAs(owner));
             return (new WeakReference(template), new WeakReference(copy), new WeakReference(owner));
         }

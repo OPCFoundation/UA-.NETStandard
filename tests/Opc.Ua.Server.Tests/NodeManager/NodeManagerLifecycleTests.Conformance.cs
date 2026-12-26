@@ -36,7 +36,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 (server, configuration, _) =>
                 {
                     var manager = new ConformanceReadProbeNodeManager(
-                        server,
+                        server.GetServer(),
                         configuration,
                         logger,
                         namespaceUri);

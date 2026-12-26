@@ -121,7 +121,7 @@ namespace Opc.Ua.GranulateDrying.Tests
             ];
             foreach (string uri in namespaces)
             {
-                Assert.That(m_host.Runtime.Manager.Server.NodeManager.AsyncNodeManagers.Count(
+                Assert.That(m_host.Runtime.Manager.Context.AddressSpace.Providers.Count(
                     owner => owner.NamespaceUris != null && owner.NamespaceUris.Contains(uri)), Is.EqualTo(1), uri);
             }
         }

@@ -439,7 +439,7 @@ namespace Opc.Ua.Server.Tests
             var routing = (IRequestRouting)master;
             routing.PinRequest(context);
             await routing.GetManagerHandleAsync(context, nodeId, CancellationToken.None).ConfigureAwait(false);
-            NodeManagerRoutingTable.RoutingSnapshot snapshot = context.RoutingSnapshot
+            NodeManagerRoutingTable.RoutingSnapshot snapshot = context.Execution.RoutingSnapshot
                 ?? throw new InvalidOperationException("The read did not capture routes.");
             return (new WeakReference<OperationContext>(context),
                 new WeakReference<NodeManagerRoutingTable.RoutingSnapshot>(snapshot));
@@ -456,7 +456,7 @@ namespace Opc.Ua.Server.Tests
             using var context = new OperationContext(
                 new RequestHeader(), null, RequestType.Read, RequestLifetime.None);
             ((IRequestRouting)manager).PinRequest(context);
-            return context.RoutingSnapshot?.TypeTree
+            return context.Execution.RoutingSnapshot?.TypeTree
                 ?? throw new InvalidOperationException("The read operation did not capture a type image.");
         }
     }

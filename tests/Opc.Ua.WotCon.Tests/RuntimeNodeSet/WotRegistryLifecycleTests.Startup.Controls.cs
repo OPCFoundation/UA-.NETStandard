@@ -236,13 +236,13 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                 var readyFactory = new Mock<IAsyncNodeManagerFactory>();
                 readyFactory.SetupGet(factory => factory.NamespacesUris).Returns([Opc.Ua.WotCon.Namespaces.WotCon]);
                 readyFactory.Setup(factory => factory.CreateAsync(
-                    It.IsAny<IServerInternal>(),
+                    It.IsAny<INodeProviderContext>(),
                     It.IsAny<ApplicationConfiguration>(),
-                    It.IsAny<CancellationToken>())).Returns((IServerInternal server,
+                    It.IsAny<CancellationToken>())).Returns((INodeProviderContext server,
                         ApplicationConfiguration configuration, CancellationToken _) =>
                     {
                         readyOwner = new ReadyCoOwnerNodeManager(
-                            server, configuration, Opc.Ua.WotCon.Namespaces.WotCon);
+                            server.GetServer(), configuration, Opc.Ua.WotCon.Namespaces.WotCon);
                         return new ValueTask<IAsyncNodeManager>(readyOwner);
                     });
                 await m_server.NodeManagerLifecycle.ApplyAsync([LifecycleChange.Add(readyFactory.Object)])
@@ -780,11 +780,11 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
             /// <param name="configuration">The application configuration.</param>
             /// <param name="cancellationToken">The cancellation token supplied by the caller.</param>
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
-                return new ValueTask<IAsyncNodeManager>(new StartupReadinessNodeManager(server, configuration, this));
+                return new ValueTask<IAsyncNodeManager>(new StartupReadinessNodeManager(server.GetServer(), configuration, this));
             }
 
             private const string kNamespaceUri = "urn:wot:e2e:startup-probe";
@@ -794,7 +794,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
             private sealed class StartupReadinessNodeManager(
                 IServerInternal server,
                 ApplicationConfiguration configuration,
-                StartupReadinessProbe owner) : AsyncCustomNodeManager(server, configuration, kNamespaceUri),
+                StartupReadinessProbe owner) : AsyncCustomNodeManager(server.AsNodeProviderContext(), configuration, kNamespaceUri),
                 INodeManagerReadinessNotification
             {
                 /// <summary>
@@ -837,7 +837,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
             IServerInternal server,
             ApplicationConfiguration configuration,
             string namespaceUri) : AsyncCustomNodeManager(
-                server, configuration, samplingPolicy: ValueSamplingPolicy.Always, namespaceUri);
+                server.AsNodeProviderContext(), configuration, samplingPolicy: ValueSamplingPolicy.Always, namespaceUri);
 
         private sealed class StartupRuntimeProbe(
             bool fail = false,

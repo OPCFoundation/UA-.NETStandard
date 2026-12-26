@@ -48,7 +48,7 @@ namespace Opc.Ua.Server
         public IServerNodeManager CreateServerNodeManager()
         {
             return new ServerNodeManager(
-                m_server,
+                m_server.AsNodeProviderContext(),
                 m_applicationConfiguration,
                 m_server.Telemetry.CreateLogger<ServerNodeManager>(),
                 timeProvider: null,

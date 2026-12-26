@@ -1100,7 +1100,7 @@ namespace Opc.Ua.Server.Tests
             /// Initializes the isolated manager against deterministic server services.
             /// </summary>
             public PermissionTestNodeManager(IServerInternal server)
-                : base(server, "urn:opcfoundation:tests:configuration-permissions")
+                : base(server.AsNodeProviderContext(), "urn:opcfoundation:tests:configuration-permissions")
             {
             }
         }
@@ -3488,7 +3488,7 @@ namespace Opc.Ua.Server.Tests
             IServerInternal serverInternal = m_server.CurrentInstance;
             var coordinator = new PushConfigurationTransactionCoordinator(serverInternal.Telemetry);
             var manager = new ServerNodeManager(
-                serverInternal,
+                serverInternal.AsNodeProviderContext(),
                 m_fixture.Config,
                 serverInternal.Telemetry.CreateLogger<ServerConfigurationService>(),
                 timeProvider: timeProvider,

@@ -639,7 +639,7 @@ namespace Opc.Ua.Server.Tests.Historian
             public IDisposable BeginHistoryRequest(ArrayOf<HistoryReadValueId> nodesToRead)
             {
                 IDisposable request = ContinuationPoints.BeginHistoryRequest(nodesToRead);
-                SystemContext.OperationContext!.HistoryFlow = SessionContinuationPoints.HistoryFlow.ForRequest(request);
+                SystemContext.OperationContext!.Execution.HistoryFlow = SessionContinuationPoints.HistoryFlow.ForRequest(request);
                 return request;
             }
 

@@ -363,7 +363,7 @@ namespace Opc.Ua.Scales.Tests
                 };
                 StandardServer server = await m_fixture.StartAsync();
                 Manager = composed
-                    ? new MachineryNodeManager(server.CurrentInstance, m_fixture.Config,
+                    ? new MachineryNodeManager(server.CurrentInstance.AsNodeProviderContext(), m_fixture.Config,
                         [
                             new ScalesMachineryModelProvider(),
                             new PumpsMachineryModelProvider(),
@@ -374,7 +374,7 @@ namespace Opc.Ua.Scales.Tests
                             Parts = MachineryParts.BuildingBlocks,
                             InstanceNamespaceUri = "urn:tests:scales:composed:instances"
                         })
-                    : new ScalesNodeManager(server.CurrentInstance, m_fixture.Config);
+                    : new ScalesNodeManager(server.CurrentInstance.AsNodeProviderContext(), m_fixture.Config);
                 await Manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>());
                 Runtime = Manager.CreateScalesRuntime();
             }

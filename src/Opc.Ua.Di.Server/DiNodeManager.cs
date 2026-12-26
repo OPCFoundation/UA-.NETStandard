@@ -119,7 +119,7 @@ namespace Opc.Ua.Di.Server
         /// (non-<c>AddOpcUaDi</c>) wiring.
         /// </summary>
         public DiNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration)
             : this(server, configuration, postSetupRunner: null)
         {
@@ -133,7 +133,7 @@ namespace Opc.Ua.Di.Server
         /// <see cref="DiNodeManager"/> and every subclass.
         /// </summary>
         public DiNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             Hosting.IDiPostSetupRunner? postSetupRunner)
             : base(
@@ -166,7 +166,7 @@ namespace Opc.Ua.Di.Server
         /// <see cref="DiNodeManagerFactory"/>.
         /// </param>
         public DiNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             Hosting.IDiPostSetupRunner? postSetupRunner,
             ArrayOf<IDiModelProvider> providers)
@@ -187,7 +187,7 @@ namespace Opc.Ua.Di.Server
         /// namespace is always appended last.
         /// </param>
         protected DiNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             params string[] additionalNamespaceUris)
             : this(server, configuration, postSetupRunner: null, additionalNamespaceUris)
@@ -201,7 +201,7 @@ namespace Opc.Ua.Di.Server
         /// injected through their factory.
         /// </summary>
         protected DiNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             Hosting.IDiPostSetupRunner? postSetupRunner,
             params string[] additionalNamespaceUris)
@@ -214,7 +214,7 @@ namespace Opc.Ua.Di.Server
         /// Providers are loaded after the owner's predefined model collection.
         /// </summary>
         protected DiNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             Hosting.IDiPostSetupRunner? postSetupRunner,
             ArrayOf<IDiModelProvider> providers,
@@ -291,14 +291,14 @@ namespace Opc.Ua.Di.Server
         /// The namespace index of the DI model.
         /// </summary>
         public ushort DiNamespaceIndex =>
-            (ushort)Server.NamespaceUris.GetIndex(DiNamespaceUri);
+            (ushort)Context.NamespaceUris.GetIndex(DiNamespaceUri);
 
         /// <summary>
         /// The server-owned namespace index used for runtime-created
         /// device and topology instance NodeIds.
         /// </summary>
         public ushort InstanceNamespaceIndex =>
-            (ushort)Server.NamespaceUris.GetIndex(m_instanceNamespaceUri);
+            (ushort)Context.NamespaceUris.GetIndex(m_instanceNamespaceUri);
 
         /// <summary>
         /// The namespace index companion runtimes composed into this manager create their
@@ -406,7 +406,7 @@ namespace Opc.Ua.Di.Server
         protected internal bool TryAddToMachinesFolder(BaseInstanceState instance)
         {
             return TryOrganizeUnder(NodeId.Create(
-                1001u, "http://opcfoundation.org/UA/Machinery/", Server.NamespaceUris), instance);
+                1001u, "http://opcfoundation.org/UA/Machinery/", Context.NamespaceUris), instance);
         }
 
         /// <summary>
@@ -442,7 +442,7 @@ namespace Opc.Ua.Di.Server
                 node.GetChildren(SystemContext, children);
                 foreach (BaseInstanceState child in children)
                 {
-                    if (Server.TypeTree.IsTypeOf(
+                    if (Context.TypeTree.IsTypeOf(
                         child.ReferenceTypeId, Opc.Ua.Types.ReferenceTypeIds.HierarchicalReferences))
                     {
                         if (ReferenceEquals(child, target))
@@ -460,7 +460,7 @@ namespace Opc.Ua.Di.Server
                 foreach (IReference reference in references)
                 {
                     if (reference.IsInverse || reference.TargetId.IsAbsolute ||
-                        !Server.TypeTree.IsTypeOf(
+                        !Context.TypeTree.IsTypeOf(
                             reference.ReferenceTypeId, Opc.Ua.Types.ReferenceTypeIds.HierarchicalReferences))
                     {
                         continue;
@@ -501,7 +501,7 @@ namespace Opc.Ua.Di.Server
                 throw new ArgumentNullException(nameof(device));
             }
             NodeState? deviceSet = FindPredefinedNode(NodeId.Create(
-                Opc.Ua.Di.Objects.DeviceSet, DiNamespaceUri, Server.NamespaceUris));
+                Opc.Ua.Di.Objects.DeviceSet, DiNamespaceUri, Context.NamespaceUris));
             if (deviceSet == null)
             {
                 return false;
@@ -510,7 +510,7 @@ namespace Opc.Ua.Di.Server
             NodeState ancestor = device;
             var visited = new HashSet<NodeState>();
             while (ancestor is BaseInstanceState instance && instance.Parent != null &&
-                Server.TypeTree.IsTypeOf(
+                Context.TypeTree.IsTypeOf(
                     instance.ReferenceTypeId, Opc.Ua.Types.ReferenceTypeIds.HierarchicalReferences) &&
                 visited.Add(ancestor))
             {
@@ -540,9 +540,9 @@ namespace Opc.Ua.Di.Server
         /// </summary>
         private bool IsDiComponent(BaseInstanceState instance)
         {
-            return instance is ComponentState || Server.TypeTree.IsTypeOf(
+            return instance is ComponentState || Context.TypeTree.IsTypeOf(
                 instance.TypeDefinitionId,
-                NodeId.Create(Opc.Ua.Di.ObjectTypes.ComponentType, DiNamespaceUri, Server.NamespaceUris));
+                NodeId.Create(Opc.Ua.Di.ObjectTypes.ComponentType, DiNamespaceUri, Context.NamespaceUris));
         }
 
         /// <summary>
@@ -653,7 +653,7 @@ namespace Opc.Ua.Di.Server
         protected override void OnPredefinedNodeRemoved(ISystemContext context, NodeState node)
         {
             NodeState? deviceSet = FindPredefinedNode(NodeId.Create(
-                Opc.Ua.Di.Objects.DeviceSet, DiNamespaceUri, Server.NamespaceUris));
+                Opc.Ua.Di.Objects.DeviceSet, DiNamespaceUri, Context.NamespaceUris));
             if (deviceSet != null)
             {
                 deviceSet.RemoveReference(Opc.Ua.Types.ReferenceTypeIds.Organizes, false, node.NodeId);
@@ -754,7 +754,7 @@ namespace Opc.Ua.Di.Server
             var deviceSetId = NodeId.Create(
                 Opc.Ua.Di.Objects.DeviceSet,
                 DiNamespaceUri,
-                Server.NamespaceUris);
+                Context.NamespaceUris);
 
             return PredefinedNodes.TryGetValue(deviceSetId, out NodeState? parent)
                 ? parent
@@ -909,7 +909,7 @@ namespace Opc.Ua.Di.Server
             NodeId deviceSetId = NodeId.Create(
                 Opc.Ua.Di.Objects.DeviceSet,
                 DiNamespaceUri,
-                Server.NamespaceUris);
+                Context.NamespaceUris);
             device.ReferenceTypeId = effectiveParent.NodeId == deviceSetId
                 ? Opc.Ua.Types.ReferenceTypeIds.Organizes
                 : Opc.Ua.Types.ReferenceTypeIds.HasComponent;
@@ -1381,7 +1381,7 @@ namespace Opc.Ua.Di.Server
             NodeId deviceSetId = NodeId.Create(
                 Opc.Ua.Di.Objects.DeviceSet,
                 DiNamespaceUri,
-                Server.NamespaceUris);
+                Context.NamespaceUris);
 
             return PredefinedNodes.ContainsKey(deviceSetId);
         }

@@ -937,7 +937,7 @@ namespace Quickstarts.ReferenceServer
 
             /// <inheritdoc/>
             public async ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {

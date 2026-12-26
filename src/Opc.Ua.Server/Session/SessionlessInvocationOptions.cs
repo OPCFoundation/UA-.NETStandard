@@ -28,6 +28,10 @@ namespace Opc.Ua.Server
     /// be encrypted (SignAndEncrypt), or HTTPS, so the token is not exposed;
     /// </item>
     /// <item>
+    /// otherwise the validated bearer identity of an OpenAPI WebSocket
+    /// (OPC 10000-6 Table 81), when the upgrade supplied one;
+    /// </item>
+    /// <item>
     /// otherwise an anonymous user, when <see cref="AllowAnonymous"/> is set
     /// and application authentication through the SecureChannel is
     /// sufficient (§6.3.1).
@@ -45,7 +49,8 @@ namespace Opc.Ua.Server
     {
         /// <summary>
         /// Gets or sets whether an Access Token carried in
-        /// <c>RequestHeader.authenticationToken</c> is accepted. Defaults to
+        /// <c>RequestHeader.authenticationToken</c> or as the default identity
+        /// of a bearer-authenticated OpenAPI WebSocket is accepted. Defaults to
         /// <see langword="true"/>.
         /// </summary>
         public bool AcceptAccessTokens { get; set; } = true;

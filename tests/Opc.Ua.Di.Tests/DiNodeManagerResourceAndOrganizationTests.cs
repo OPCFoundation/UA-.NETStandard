@@ -286,7 +286,7 @@ namespace Opc.Ua.Di.Tests
         }
 
         private static DiNodeManager CreateManager() =>
-            new(CreateServer().Object, Configuration());
+            new(CreateServer().Object.AsNodeProviderContext(), Configuration());
 
         private static OrganizationManager CreateOrganizationManager() =>
             new(CreateServer().Object, Configuration());
@@ -324,7 +324,7 @@ namespace Opc.Ua.Di.Tests
         /// </summary>
         private sealed class OrganizationManager(
             IServerInternal server,
-            ApplicationConfiguration configuration) : DiNodeManager(server, configuration)
+            ApplicationConfiguration configuration) : DiNodeManager(server.AsNodeProviderContext(), configuration)
         {
             /// <summary>
             /// Indexes a test node in this manager.

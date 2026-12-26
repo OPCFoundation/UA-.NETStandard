@@ -196,10 +196,10 @@ namespace Opc.Ua.Server.Tests.Hosting
             var factory = new Mock<IAsyncNodeManagerFactory>(MockBehavior.Strict);
             factory.SetupGet(value => value.NamespacesUris).Returns(["urn:hosting:cleanup-lifecycle"]);
             factory.Setup(value => value.CreateAsync(
-                    It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
-                .Returns((IServerInternal server, ApplicationConfiguration configuration, CancellationToken _) =>
+                    It.IsAny<INodeProviderContext>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
+                .Returns((INodeProviderContext server, ApplicationConfiguration configuration, CancellationToken _) =>
                 {
-                    manager = new CleanupLifecycleNodeManager(server, configuration, lifecycle!);
+                    manager = new CleanupLifecycleNodeManager(server.GetServer(), configuration, lifecycle!);
                     return new ValueTask<IAsyncNodeManager>(manager);
                 });
             HostedServerFixture fixture = await HostedServerFixture.StartAsync(services =>
@@ -227,7 +227,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             Assert.That(manager.CleanupObservedShutdown, Is.True);
             Assert.Throws<InvalidOperationException>(() => _ = lifecycle!.IsShuttingDown);
             factory.Verify(value => value.CreateAsync(
-                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()),
+                It.IsAny<INodeProviderContext>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()),
                 Times.Once);
         }
 
@@ -803,7 +803,7 @@ namespace Opc.Ua.Server.Tests.Hosting
         /// <param name="lifecycle">The injected hosted lifecycle.</param>
         private sealed class CleanupLifecycleNodeManager(
             IServerInternal server, ApplicationConfiguration configuration, INodeManagerLifecycle lifecycle)
-            : AsyncCustomNodeManager(server, configuration, NullLogger.Instance, "urn:hosting:cleanup-lifecycle")
+            : AsyncCustomNodeManager(server.AsNodeProviderContext(), configuration, NullLogger.Instance, "urn:hosting:cleanup-lifecycle")
         {
             /// <summary>
             /// Gets the number of cleanup attempts.

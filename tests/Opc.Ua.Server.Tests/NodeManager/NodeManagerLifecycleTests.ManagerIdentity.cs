@@ -1301,13 +1301,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             /// <inheritdoc/>
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 Configuration = configuration;
-                Created = new EqualNodeOwnerManager(server, configuration, namespaceUri);
+                Created = new EqualNodeOwnerManager(server.GetServer(), configuration, namespaceUri);
                 return new ValueTask<IAsyncNodeManager>(Created);
             }
         }
@@ -1324,7 +1324,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 IServerInternal server,
                 ApplicationConfiguration configuration,
                 string namespaceUri)
-                : base(server, configuration, NullLogger.Instance, namespaceUri)
+                : base(server.AsNodeProviderContext(), configuration, NullLogger.Instance, namespaceUri)
             {
                 First = new EqualReferenceNode("equal-first", NamespaceIndexes[0]);
                 Second = new EqualReferenceNode("equal-second", NamespaceIndexes[0]);
@@ -1399,12 +1399,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             /// <inheritdoc/>
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                Created = new EqualSharedSourceManager(server, configuration, namespaceUri, sourceNamespaceUri);
+                Created = new EqualSharedSourceManager(server.GetServer(), configuration, namespaceUri, sourceNamespaceUri);
                 return new ValueTask<IAsyncNodeManager>(Created);
             }
         }
@@ -1422,7 +1422,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 ApplicationConfiguration configuration,
                 string namespaceUri,
                 string sourceNamespaceUri)
-                : base(server, configuration, NullLogger.Instance, namespaceUri, sourceNamespaceUri)
+                : base(server.AsNodeProviderContext(), configuration, NullLogger.Instance, namespaceUri, sourceNamespaceUri)
             {
                 Source = new FolderState(null)
                 {
@@ -1605,12 +1605,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             /// <inheritdoc/>
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                Created = new EqualLifecycleManager(server, configuration, namespaceUri, target);
+                Created = new EqualLifecycleManager(server.GetServer(), configuration, namespaceUri, target);
                 return new ValueTask<IAsyncNodeManager>(Created);
             }
         }
@@ -1623,7 +1623,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             ApplicationConfiguration configuration,
             string namespaceUri,
             NodeId target)
-            : AsyncCustomNodeManager(server, configuration, NullLogger.Instance, namespaceUri)
+            : AsyncCustomNodeManager(server.AsNodeProviderContext(), configuration, NullLogger.Instance, namespaceUri)
         {
             /// <inheritdoc/>
             protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)

@@ -118,7 +118,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             NodeManagerRoutingTable.RoutingSnapshot previous = table.Revision;
             using var context = new OperationContext(
                 new RequestHeader(), null, RequestType.Read, RequestLifetime.None);
-            context.PinRouting(table);
+            context.Execution.PinRouting(table);
             var initializedTypes = new TypeTable(new NamespaceTable());
             var initializedFactory = (EncodeableFactory)EncodeableFactory.Create();
             using NodeManagerRoutingTable.PreparedRoutes routes = PrepareRoutingCandidate(table, candidate);
@@ -196,7 +196,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 "Neither publication nor a later write may reveal an unrelated hidden owner.");
             Assert.That(table.GetReadImage(firstPermanent),
                 mutation == "Clear" ? Is.Null : Is.SameAs(readImage));
-            using (context.CaptureRouting(table))
+            using (context.Execution.CaptureRouting(context, table))
             {
                 Assert.That(CreateReadImageSource(table, firstPermanent).Object.GetReadImage(context, firstPermanent),
                     Is.SameAs(readImage));

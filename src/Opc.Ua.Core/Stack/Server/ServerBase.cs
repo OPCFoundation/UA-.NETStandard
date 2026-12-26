@@ -2216,6 +2216,15 @@ namespace Opc.Ua
                     continue;
                 }
 
+                if (MessageSecurityRules.IsMismatch(
+                    securityPolicy.SecurityMode,
+                    securityPolicy.SecurityPolicyUri))
+                {
+                    throw ServiceResultException.ConfigurationError(
+                        "The server security mode {0} requires a security policy other than None.",
+                        securityPolicy.SecurityMode);
+                }
+
                 using CertificateEntry instanceEntry =
                     CertificateManager.AcquireApplicationCertificateBySecurityPolicy(
                         securityPolicy.SecurityPolicyUri!)

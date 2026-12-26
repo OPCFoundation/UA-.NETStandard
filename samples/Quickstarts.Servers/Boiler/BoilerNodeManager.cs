@@ -18,7 +18,7 @@ namespace Boiler
     {
         /// <inheritdoc/>
         public ValueTask<IAsyncNodeManager> CreateAsync(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             CancellationToken cancellationToken = default)
         {
@@ -42,12 +42,12 @@ namespace Boiler
         /// Initializes the node manager.
         /// </summary>
         public BoilerNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration? configuration,
             string[] namespaceUris)
             : base(server, configuration!, server.Telemetry.CreateLogger<BoilerNodeManager>(), namespaceUris)
         {
-            m_namespaceIndex = Server.NamespaceUris.GetIndexOrAppend(namespaceUris[1]);
+            m_namespaceIndex = Context.NamespaceUris.GetIndexOrAppend(namespaceUris[1]);
 
             // counter identifiers in the boiler instance namespace, which is the
             // second one this manager owns.
@@ -117,7 +117,7 @@ namespace Boiler
                 new LocalizedText(name));
 
             NodeState folder = FindPredefinedNode<NodeState>(
-                ExpandedNodeId.ToNodeId(ObjectIds.Boilers, Server.NamespaceUris)!)!;
+                ExpandedNodeId.ToNodeId(ObjectIds.Boilers, Context.NamespaceUris)!)!;
 
             folder.AddReference(Opc.Ua.ReferenceTypeIds.Organizes, false, boiler.NodeId);
             boiler.AddReference(Opc.Ua.ReferenceTypeIds.Organizes, true, folder.NodeId);

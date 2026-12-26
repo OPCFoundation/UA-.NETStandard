@@ -170,7 +170,8 @@ namespace Opc.Ua.ECM.Server
         internal bool IsDisposed => Volatile.Read(ref m_disposed) != 0;
 
         /// <summary>Gets the server associated with this binding's system context.</summary>
-        internal IServerInternal? Server => (m_context as ServerSystemContext)?.Server;
+        internal INodeProviderContext? Server =>
+            (m_context as ServerSystemContext)?.Server is { } server ? server.AsNodeProviderContext() : null;
 
         /// <summary>
         /// Publishes a coherent provider snapshot, including dynamic mode characteristics.

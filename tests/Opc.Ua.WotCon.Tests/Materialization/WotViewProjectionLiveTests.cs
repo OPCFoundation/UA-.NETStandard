@@ -683,9 +683,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             var factory = new Mock<IAsyncNodeManagerFactory>(MockBehavior.Strict);
             factory.SetupGet(value => value.NamespacesUris).Returns(["urn:opcfoundation:test:unrelated-view-owner"]);
             factory.Setup(value => value.CreateAsync(
-                It.IsAny<IServerInternal>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
-                .Returns((IServerInternal server, ApplicationConfiguration _, CancellationToken _) =>
-                    new ValueTask<IAsyncNodeManager>(new UnrelatedNodeManager(server)));
+                It.IsAny<INodeProviderContext>(), It.IsAny<ApplicationConfiguration>(), It.IsAny<CancellationToken>()))
+                .Returns((INodeProviderContext server, ApplicationConfiguration _, CancellationToken _) =>
+                    new ValueTask<IAsyncNodeManager>(new UnrelatedNodeManager(server.GetServer())));
             await using (IPreparedChanges unrelated =
                 await m_server.NodeManagerLifecycle.PrepareAsync([LifecycleChange.Add(factory.Object)])
                     .ConfigureAwait(false))
@@ -898,7 +898,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         /// </summary>
         /// <param name="server">The native server that owns the generation.</param>
         private sealed class UnrelatedNodeManager(IServerInternal server)
-            : AsyncCustomNodeManager(server, "urn:opcfoundation:test:unrelated-view-owner")
+            : AsyncCustomNodeManager(server.AsNodeProviderContext(), "urn:opcfoundation:test:unrelated-view-owner")
         {
         }
     }

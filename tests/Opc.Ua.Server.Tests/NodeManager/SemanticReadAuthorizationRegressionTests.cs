@@ -489,7 +489,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             /// </summary>
             public AsynchronousManager(IServerInternal server, bool samplingGroups)
                 : base(
-                    server,
+                    server.AsNodeProviderContext(),
                     new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() },
                     samplingGroups ? ValueSamplingPolicy.Always : ValueSamplingPolicy.Never, NullLogger.Instance, DeterministicServerMock.TestNamespaceUri)
             {

@@ -94,7 +94,7 @@ namespace Opc.Ua.AutoID.Tests
             server.SetupGet(value => value.Telemetry).Returns(context.Telemetry);
             server.SetupGet(value => value.NodeManager).Returns(master.Object);
             server.SetupGet(value => value.DefaultSystemContext).Returns(new ServerSystemContext(server.Object));
-            await using var owner = new AutoIdNodeManager(server.Object, new ApplicationConfiguration
+            await using var owner = new AutoIdNodeManager(server.Object.AsNodeProviderContext(), new ApplicationConfiguration
             {
                 ApplicationUri = "urn:autoid-security:instances",
                 ServerConfiguration = new ServerConfiguration()

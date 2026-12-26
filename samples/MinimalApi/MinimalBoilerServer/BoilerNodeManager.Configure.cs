@@ -60,7 +60,7 @@ namespace Boiler
             builder
                 .Node(ExpandedNodeId.ToNodeId(
                     VariableIds.Boilers_Boiler__1_PipeX001_FTX001_Output,
-                    Server.NamespaceUris))
+                    Context.NamespaceUris))
                 .OnRead(GeneratePipeFlow);
 
             // (3) New typed IVariableBuilder<T> via the absolute NodeId
@@ -70,7 +70,7 @@ namespace Boiler
             builder
                 .Variable<double>(ExpandedNodeId.ToNodeId(
                     VariableIds.Boilers_Boiler__1_FCX001_Measurement,
-                    Server.NamespaceUris))
+                    Context.NamespaceUris))
                 .OnRead(GenerateInputFlow);
 
             // (4) New typed async IVariableBuilder<T> overload — the
@@ -82,14 +82,14 @@ namespace Boiler
             builder
                 .Variable<double>(ExpandedNodeId.ToNodeId(
                     VariableIds.Boilers_Boiler__1_PipeX002_FTX002_Output,
-                    Server.NamespaceUris))
+                    Context.NamespaceUris))
                 .OnRead(GenerateOutputFlowAsync);
 
             // (5) TypeDefinitionId addressing — robust for well-known
             // singletons, independent of browse-path layout.
             builder
-                .NodeFromTypeId(ExpandedNodeId.ToNodeId(ObjectTypeIds.BoilerType, Server.NamespaceUris))
-                .OnNodeAdded((context, node) => Server.Telemetry.CreateLogger<BoilerNodeManager>()
+                .NodeFromTypeId(ExpandedNodeId.ToNodeId(ObjectTypeIds.BoilerType, Context.NamespaceUris))
+                .OnNodeAdded((context, node) => Context.Telemetry.CreateLogger<BoilerNodeManager>()
                     .BoilerInstanceMaterialized(node.NodeId, node.BrowseName));
         }
 
@@ -171,7 +171,7 @@ namespace Boiler
             // method call path through AsyncCustomNodeManager.CallAsync.
             await Task.Yield();
             cancellationToken.ThrowIfCancellationRequested();
-            Server.Telemetry.CreateLogger<BoilerNodeManager>()
+            Context.Telemetry.CreateLogger<BoilerNodeManager>()
                 .BoilerSimulationHalted();
         }
 

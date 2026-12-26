@@ -96,6 +96,15 @@ namespace Opc.Ua.Server.Historian
         public uint MaxValues { get; init; }
 
         /// <summary>
+        /// Maximum number of values the provider should emit in this page, in addition to
+        /// <see cref="MaxValues"/> and the provider's own page size. Zero means no further
+        /// limit. The framework sets it to the values the rest of the response can hold, so
+        /// it differs between the pages of one read and is not a quota: a page that leaves
+        /// values out because of it has to carry a resume token.
+        /// </summary>
+        public uint PageLimit { get; init; }
+
+        /// <summary>
         /// True for forward-in-time reads, false for reverse.
         /// </summary>
         public bool IsForward { get; init; }
@@ -178,6 +187,15 @@ namespace Opc.Ua.Server.Historian
         /// Maximum values returned per page. Zero means no provider limit.
         /// </summary>
         public uint MaxValues { get; init; }
+
+        /// <summary>
+        /// Maximum number of values the provider should emit in this page, in addition to
+        /// <see cref="MaxValues"/> and the provider's own page size. Zero means no further
+        /// limit. The framework sets it to the values the rest of the response can hold, so
+        /// it differs between the pages of one read and is not a quota: a page that leaves
+        /// values out because of it has to carry a resume token.
+        /// </summary>
+        public uint PageLimit { get; init; }
 
         /// <summary>
         /// Aggregate configuration overrides (Part 11 §5.2.6.4).

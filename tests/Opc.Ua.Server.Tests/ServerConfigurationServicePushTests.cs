@@ -2212,7 +2212,7 @@ namespace Opc.Ua.Server.Tests
                 ];
 
                 using var serverNodeManager = new ServerNodeManager(
-                    serverInternal,
+                    serverInternal.AsNodeProviderContext(),
                     configuration,
                     serverInternal.Telemetry.CreateLogger<ServerConfigurationService>(),
                     timeProvider: null,
@@ -2416,7 +2416,7 @@ namespace Opc.Ua.Server.Tests
             IPushConfigurationTransactionCoordinator? coordinator)
         {
             return new ServerNodeManager(
-                serverInternal,
+                serverInternal.AsNodeProviderContext(),
                 configuration,
                 serverInternal.Telemetry.CreateLogger<ServerConfigurationService>(),
                 timeProvider: null,

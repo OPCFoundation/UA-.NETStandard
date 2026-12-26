@@ -60,7 +60,7 @@ namespace Opc.Ua.Server.RuntimeNodeSet
         /// is torn down.
         /// </param>
         internal RuntimeNodeSetNodeManager(
-            IServerInternal server,
+            INodeProviderContext server,
             ApplicationConfiguration configuration,
             ILogger logger,
             string[] modelNamespaceUris,

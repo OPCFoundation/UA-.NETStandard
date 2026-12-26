@@ -16,7 +16,7 @@ namespace Opc.Ua.PubSub.Server
     /// </summary>
     public sealed class ServerMethodActionHandler : IPubSubActionHandler
     {
-        private readonly IMasterNodeManager m_nodeManager;
+        private readonly IAddressSpaceDirectory m_nodeManager;
         private readonly NodeId m_objectId;
         private readonly NodeId m_methodId;
         private readonly IUserIdentity m_serviceIdentity;
@@ -25,7 +25,7 @@ namespace Opc.Ua.PubSub.Server
         /// <summary>
         /// Initializes a new <see cref="ServerMethodActionHandler"/>.
         /// </summary>
-        /// <param name="nodeManager">Master node manager used to call the Method.</param>
+        /// <param name="nodeManager">The address space of the server, used to call the Method.</param>
         /// <param name="method">PublishedActionMethod metadata to bind.</param>
         /// <param name="telemetry">Telemetry context.</param>
         /// <param name="serviceIdentity">
@@ -38,7 +38,7 @@ namespace Opc.Ua.PubSub.Server
         /// specific principal instead of bypassing user-auth/role mapping.
         /// </param>
         public ServerMethodActionHandler(
-            IMasterNodeManager nodeManager,
+            IAddressSpaceDirectory nodeManager,
             ActionMethodDataType method,
             ITelemetryContext telemetry,
             IUserIdentity? serviceIdentity = null)

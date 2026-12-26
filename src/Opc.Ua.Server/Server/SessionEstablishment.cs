@@ -295,7 +295,7 @@ namespace Opc.Ua.Server
 
                 // create the session. The session manager marks the Session as not
                 // validated before it publishes it, so nothing reads it as validated.
-                context.ClientCertificateErrorAccepted = clientCertificateErrorAccepted;
+                context.Execution.ClientCertificateErrorAccepted = clientCertificateErrorAccepted;
                 CreateSessionResult result = await Opc.Ua.Server.SessionManager.Require(Runtime.Server.SessionManager).CreateSessionAsync(
                         context,
                         instanceCertificate,

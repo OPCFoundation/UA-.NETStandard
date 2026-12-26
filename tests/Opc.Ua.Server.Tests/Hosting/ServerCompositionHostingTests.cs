@@ -1734,11 +1734,11 @@ namespace Opc.Ua.Server.Tests.Hosting
             public MarkerNodeManager Manager { get; private set; } = null!;
 
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
-                Manager = new MarkerNodeManager(server, configuration, NamespaceUri, 51);
+                Manager = new MarkerNodeManager(server.GetServer(), configuration, NamespaceUri, 51);
                 return new ValueTask<IAsyncNodeManager>(Manager);
             }
         }
@@ -1753,14 +1753,14 @@ namespace Opc.Ua.Server.Tests.Hosting
             public MarkerNodeManager Manager { get; private set; } = null!;
 
             public ValueTask<IAsyncNodeManager> CreateAsync(
-                IServerInternal server,
+                INodeProviderContext server,
                 ApplicationConfiguration configuration,
                 CancellationToken cancellationToken = default)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 CreateCount++;
                 Configuration = configuration;
-                Manager = new MarkerNodeManager(server, configuration, namespaceUri, marker);
+                Manager = new MarkerNodeManager(server.GetServer(), configuration, namespaceUri, marker);
                 return new ValueTask<IAsyncNodeManager>(Manager);
             }
 
@@ -1774,7 +1774,7 @@ namespace Opc.Ua.Server.Tests.Hosting
             IServerInternal server,
             ApplicationConfiguration configuration,
             string namespaceUri,
-            int marker) : AsyncCustomNodeManager(server, configuration, NullLogger.Instance, namespaceUri)
+            int marker) : AsyncCustomNodeManager(server.AsNodeProviderContext(), configuration, NullLogger.Instance, namespaceUri)
         {
             public bool Disposed { get; private set; }
 

@@ -77,9 +77,9 @@ namespace Pumps
             }
             try
             {
-                ushort ns = (ushort)Server.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
+                ushort ns = (ushort)Context.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
                 NodeState? deviceSet = PredefinedNodes.FindById(NodeId.Create(
-                    Opc.Ua.Di.Objects.DeviceSet, DiNamespaceUri, Server.NamespaceUris));
+                    Opc.Ua.Di.Objects.DeviceSet, DiNamespaceUri, Context.NamespaceUris));
                 if (deviceSet == null)
                 {
                     return;
@@ -91,7 +91,7 @@ namespace Pumps
                 NodeId pumpTypeId = NodeId.Create(
                     Opc.Ua.Pumps.ObjectTypes.PumpType,
                     Opc.Ua.Pumps.Namespaces.Pumps,
-                    Server.NamespaceUris);
+                    Context.NamespaceUris);
                 // Not dynamic: the configured pump set is fixed by --pumps N at
                 // start-up, and the dynamic add/remove path is already demonstrated
                 // by the ProductionLine. Declaring it dynamic here would also make
@@ -142,9 +142,9 @@ namespace Pumps
             }
             try
             {
-                ushort ns = (ushort)Server.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
+                ushort ns = (ushort)Context.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
                 NodeState? deviceSet = PredefinedNodes.FindById(NodeId.Create(
-                    Opc.Ua.Di.Objects.DeviceSet, DiNamespaceUri, Server.NamespaceUris));
+                    Opc.Ua.Di.Objects.DeviceSet, DiNamespaceUri, Context.NamespaceUris));
                 if (deviceSet == null)
                 {
                     return;

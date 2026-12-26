@@ -75,7 +75,7 @@ namespace Opc.Ua.Server.Tests
             ReadResultBuffer buffer = ReadResultBuffer.CreateUnpooled(nodesToRead.Length);
             DataValue[] values = buffer.Values;
             using var context = new OperationContext(session, DiagnosticsMasks.None);
-            context.StartResponseBudget(1);
+            context.Execution.StartResponseBudget(1);
 
             ServiceResultException error = (await Assert.ThrowsAsync<ServiceResultException>(
                 async () => await dispatcher.ReadPooledAsync(

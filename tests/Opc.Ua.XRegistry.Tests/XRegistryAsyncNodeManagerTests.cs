@@ -922,9 +922,9 @@ namespace Opc.Ua.XRegistry.Tests
                 .CreateServer(options.RegistryNamespaceUri).Object;
             return managerKind switch
             {
-                "registration" => new XRegistryRegistrationNodeManager(server, null!, options),
-                "fast-path" => new XRegistryFastPathNodeManager(server, null!, options),
-                "federation" => new XRegistryFederationNodeManager(server, null!, options),
+                "registration" => new XRegistryRegistrationNodeManager(server.AsNodeProviderContext(), null!, options),
+                "fast-path" => new XRegistryFastPathNodeManager(server.AsNodeProviderContext(), null!, options),
+                "federation" => new XRegistryFederationNodeManager(server.AsNodeProviderContext(), null!, options),
                 _ => throw new ArgumentOutOfRangeException(nameof(managerKind))
             };
         }
@@ -962,7 +962,7 @@ namespace Opc.Ua.XRegistry.Tests
             IServerInternal server,
             XRegistryServerOptions options,
             Func<NodeState, CancellationToken, ValueTask<NodeState>> beforeAdd)
-            : XRegistryRegistrationNodeManager(server, null!, options)
+            : XRegistryRegistrationNodeManager(server.AsNodeProviderContext(), null!, options)
         {
             protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
             {
@@ -975,7 +975,7 @@ namespace Opc.Ua.XRegistry.Tests
             IServerInternal server,
             XRegistryServerOptions options,
             Func<NodeState, CancellationToken, ValueTask<NodeState>> beforeAdd)
-            : XRegistryFastPathNodeManager(server, null!, options)
+            : XRegistryFastPathNodeManager(server.AsNodeProviderContext(), null!, options)
         {
             protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
             {
@@ -988,7 +988,7 @@ namespace Opc.Ua.XRegistry.Tests
             IServerInternal server,
             XRegistryServerOptions options,
             Func<NodeState, CancellationToken, ValueTask<NodeState>> beforeAdd)
-            : XRegistryFederationNodeManager(server, null!, options)
+            : XRegistryFederationNodeManager(server.AsNodeProviderContext(), null!, options)
         {
             protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
             {
@@ -999,7 +999,7 @@ namespace Opc.Ua.XRegistry.Tests
 
         private sealed class DelayedRegistrationNodeManager(
             IServerInternal server,
-            XRegistryServerOptions options) : XRegistryRegistrationNodeManager(server, null!, options)
+            XRegistryServerOptions options) : XRegistryRegistrationNodeManager(server.AsNodeProviderContext(), null!, options)
         {
             public TaskCompletionSource<bool> LoadEntered { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -31,8 +31,8 @@ namespace Opc.Ua.Server.Tests
             ServerSystemContext template = CreateTemplate();
             using OperationContext operation = CreateOperation();
 
-            ServerSystemContext first = operation.GetSystemContext(template);
-            ServerSystemContext second = operation.GetSystemContext(template);
+            ServerSystemContext first = operation.Execution.GetSystemContext(operation, template);
+            ServerSystemContext second = operation.Execution.GetSystemContext(operation, template);
 
             Assert.That(second, Is.SameAs(first));
             Assert.That(first, Is.Not.SameAs(template));
@@ -49,9 +49,9 @@ namespace Opc.Ua.Server.Tests
             ServerSystemContext templateB = CreateTemplate(systemHandle: "B");
             using OperationContext operation = CreateOperation();
 
-            ServerSystemContext a1 = operation.GetSystemContext(templateA);
-            ServerSystemContext b1 = operation.GetSystemContext(templateB);
-            ServerSystemContext a2 = operation.GetSystemContext(templateA);
+            ServerSystemContext a1 = operation.Execution.GetSystemContext(operation, templateA);
+            ServerSystemContext b1 = operation.Execution.GetSystemContext(operation, templateB);
+            ServerSystemContext a2 = operation.Execution.GetSystemContext(operation, templateA);
 
             Assert.That(a1.SystemHandle, Is.EqualTo("A"));
             Assert.That(b1.SystemHandle, Is.EqualTo("B"));
@@ -80,7 +80,7 @@ namespace Opc.Ua.Server.Tests
             Parallel.For(0, 30000, ii =>
             {
                 ServerSystemContext template = templates[ii % templates.Length];
-                ServerSystemContext copy = operation.GetSystemContext(template);
+                ServerSystemContext copy = operation.Execution.GetSystemContext(operation, template);
                 if (!Equals(copy.SystemHandle, template.SystemHandle) ||
                     !ReferenceEquals(copy.OperationContext, operation))
                 {
@@ -90,7 +90,7 @@ namespace Opc.Ua.Server.Tests
 
             Assert.That(mismatches, Is.Zero);
             Assert.That(
-                templates.Select(t => operation.GetSystemContext(t).SystemHandle),
+                templates.Select(t => operation.Execution.GetSystemContext(operation, t).SystemHandle),
                 Is.EqualTo(new object[] { "A", "B", "C" }));
         }
 
@@ -110,7 +110,7 @@ namespace Opc.Ua.Server.Tests
 
             for (int index = 0; index < templateCount; index++)
             {
-                copies[index] = operation.GetSystemContext(templates[index]);
+                copies[index] = operation.Execution.GetSystemContext(operation, templates[index]);
             }
 
             for (int round = 0; round < 4; round++)
@@ -118,7 +118,7 @@ namespace Opc.Ua.Server.Tests
                 for (int position = 0; position < templateCount; position++)
                 {
                     int index = round % 2 == 0 ? templateCount - position - 1 : position;
-                    Assert.That(operation.GetSystemContext(templates[index]), Is.SameAs(copies[index]));
+                    Assert.That(operation.Execution.GetSystemContext(operation, templates[index]), Is.SameAs(copies[index]));
                 }
             }
         }
@@ -150,7 +150,7 @@ namespace Opc.Ua.Server.Tests
             Parallel.For(0, templateCount * 1000, iteration =>
             {
                 int index = iteration % templateCount;
-                ServerSystemContext copy = operation.GetSystemContext(templates[index]);
+                ServerSystemContext copy = operation.Execution.GetSystemContext(operation, templates[index]);
                 ServerSystemContext? first = System.Threading.Interlocked.CompareExchange(
                     ref copies[index],
                     copy,
@@ -245,14 +245,14 @@ namespace Opc.Ua.Server.Tests
             using OperationContext operation = CreateOperation();
             ServerSystemContext firstTemplate = CreateTemplate(systemHandle: "first");
             ServerSystemContext secondTemplate = CreateTemplate(systemHandle: "second");
-            ServerSystemContext first = operation.GetSystemContext(firstTemplate);
-            ServerSystemContext second = operation.GetSystemContext(secondTemplate);
-            operation.PinRouting(new NodeManagerRoutingTable());
+            ServerSystemContext first = operation.Execution.GetSystemContext(operation, firstTemplate);
+            ServerSystemContext second = operation.Execution.GetSystemContext(operation, secondTemplate);
+            operation.Execution.PinRouting(new NodeManagerRoutingTable());
 
             using (Assert.EnterMultipleScope())
             {
-                Assert.That(operation.GetSystemContext(firstTemplate), Is.SameAs(first));
-                Assert.That(operation.GetSystemContext(secondTemplate), Is.SameAs(second));
+                Assert.That(operation.Execution.GetSystemContext(operation, firstTemplate), Is.SameAs(first));
+                Assert.That(operation.Execution.GetSystemContext(operation, secondTemplate), Is.SameAs(second));
             }
         }
 
@@ -272,7 +272,7 @@ namespace Opc.Ua.Server.Tests
             ) retention = CreateOperationReferences(pinRouting);
             try
             {
-                retention.Operation.EnableWeakSystemContextCache();
+                retention.Operation.Execution.EnableWeakSystemContextCache();
                 CollectGarbage();
                 using (Assert.EnterMultipleScope())
                 {
@@ -337,8 +337,8 @@ namespace Opc.Ua.Server.Tests
                 RequestLifetime.None,
                 secondIdentity);
 
-            ServerSystemContext firstCopy = firstOperation.GetSystemContext(template);
-            ServerSystemContext secondCopy = secondOperation.GetSystemContext(template);
+            ServerSystemContext firstCopy = firstOperation.Execution.GetSystemContext(firstOperation, template);
+            ServerSystemContext secondCopy = secondOperation.Execution.GetSystemContext(secondOperation, template);
 
             Assert.Multiple(() =>
             {
@@ -370,7 +370,7 @@ namespace Opc.Ua.Server.Tests
             var copies = new ServerSystemContext[templateCount];
             for (int index = 0; index < templateCount; index++)
             {
-                copies[index] = operation.GetSystemContext(templates[index]);
+                copies[index] = operation.Execution.GetSystemContext(operation, templates[index]);
             }
 
             long allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
@@ -380,7 +380,7 @@ namespace Opc.Ua.Server.Tests
                 for (int position = 0; position < templateCount; position++)
                 {
                     int index = round % 2 == 0 ? position : templateCount - position - 1;
-                    ServerSystemContext copy = operation.GetSystemContext(templates[index]);
+                    ServerSystemContext copy = operation.Execution.GetSystemContext(operation, templates[index]);
                     if (!ReferenceEquals(copies[index], copy))
                     {
                         additionalCopies++;
@@ -392,12 +392,12 @@ namespace Opc.Ua.Server.Tests
 
             using OperationContext singleOperation = CreateOperation();
             ServerSystemContext singleTemplate = CreateTemplate(systemHandle: "single");
-            ServerSystemContext singleCopy = singleOperation.GetSystemContext(singleTemplate);
+            ServerSystemContext singleCopy = singleOperation.Execution.GetSystemContext(singleOperation, singleTemplate);
             long singleAllocatedBefore = GC.GetAllocatedBytesForCurrentThread();
             int singleCopyChanges = 0;
             for (int iteration = 0; iteration < templateCount * rounds; iteration++)
             {
-                if (!ReferenceEquals(singleCopy, singleOperation.GetSystemContext(singleTemplate)))
+                if (!ReferenceEquals(singleCopy, singleOperation.Execution.GetSystemContext(singleOperation, singleTemplate)))
                 {
                     singleCopyChanges++;
                 }
@@ -428,17 +428,17 @@ namespace Opc.Ua.Server.Tests
             ServerSystemContext firstTemplate = CreateTemplate(systemHandle: "first");
             ServerSystemContext retiredTemplate = CreateTemplate(systemHandle: "retired");
             OperationContext operation = CreateOperation(pinRouting);
-            using OperationContext.RoutingScope scope = borrowRouting
-                ? operation.CaptureRouting(new NodeManagerRoutingTable())
+            using RequestExecutionState.RoutingScope scope = borrowRouting
+                ? operation.Execution.CaptureRouting(operation, new NodeManagerRoutingTable())
                 : default;
             if (weak)
             {
-                operation.EnableWeakSystemContextCache();
+                operation.Execution.EnableWeakSystemContextCache();
             }
-            operation.GetSystemContext(firstTemplate);
-            ServerSystemContext retiredCopy = operation.GetSystemContext(retiredTemplate);
+            operation.Execution.GetSystemContext(operation, firstTemplate);
+            ServerSystemContext retiredCopy = operation.Execution.GetSystemContext(operation, retiredTemplate);
             ServerSystemContext replacement = CreateTemplate(systemHandle: "replacement");
-            ServerSystemContext replacementCopy = operation.GetSystemContext(replacement);
+            ServerSystemContext replacementCopy = operation.Execution.GetSystemContext(operation, replacement);
 
             Assert.That(replacementCopy, Is.Not.SameAs(retiredCopy));
             Assert.That(replacementCopy.SystemHandle, Is.EqualTo("replacement"));
@@ -459,8 +459,8 @@ namespace Opc.Ua.Server.Tests
             OperationContext operation = CreateOperation(pinRouting);
             ServerSystemContext firstTemplate = CreateTemplate(systemHandle: "first");
             ServerSystemContext cachedTemplate = CreateTemplate(systemHandle: "cached");
-            ServerSystemContext firstCopy = operation.GetSystemContext(firstTemplate);
-            ServerSystemContext cachedCopy = operation.GetSystemContext(cachedTemplate);
+            ServerSystemContext firstCopy = operation.Execution.GetSystemContext(operation, firstTemplate);
+            ServerSystemContext cachedCopy = operation.Execution.GetSystemContext(operation, cachedTemplate);
 
             return (
                 operation,
@@ -499,7 +499,7 @@ namespace Opc.Ua.Server.Tests
                 RequestLifetime.None);
             if (pinRouting)
             {
-                operation.PinRouting(new NodeManagerRoutingTable());
+                operation.Execution.PinRouting(new NodeManagerRoutingTable());
             }
             return operation;
         }

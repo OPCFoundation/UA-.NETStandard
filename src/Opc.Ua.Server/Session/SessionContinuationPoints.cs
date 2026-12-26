@@ -871,7 +871,7 @@ namespace Opc.Ua.Server
                 continuationPoint?.Dispose();
                 throw new ArgumentNullException(nameof(context));
             }
-            return SaveHistoryAsync(continuationPoint, context.HistoryFlow, cancellationToken);
+            return SaveHistoryAsync(continuationPoint, context.Execution.HistoryFlow, cancellationToken);
         }
 
         /// <summary>
@@ -1100,7 +1100,7 @@ namespace Opc.Ua.Server
                 throw new ArgumentNullException(nameof(context));
             }
             return RestoreHistoryCoreAsync(
-                continuationPoint, readScope: null, context.HistoryFlow, cancellationToken);
+                continuationPoint, readScope: null, context.Execution.HistoryFlow, cancellationToken);
         }
 
         /// <summary>

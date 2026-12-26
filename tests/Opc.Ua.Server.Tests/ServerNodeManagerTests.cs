@@ -67,7 +67,7 @@ namespace Opc.Ua.Server.Tests
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
 
-            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(), config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -99,7 +99,7 @@ namespace Opc.Ua.Server.Tests
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
 
-            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(), config, NullLogger.Instance);
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             BaseVariableState profiles = manager.FindPredefinedNode<BaseVariableState>(
                 VariableIds.Server_ServerCapabilities_ServerProfileArray);
@@ -135,7 +135,7 @@ namespace Opc.Ua.Server.Tests
             };
             SetupServerMock();
 
-            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(), config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -158,7 +158,7 @@ namespace Opc.Ua.Server.Tests
             };
             SetupServerMock();
 
-            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(), config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -179,7 +179,7 @@ namespace Opc.Ua.Server.Tests
             };
             SetupServerMock();
 
-            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(), config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -213,7 +213,7 @@ namespace Opc.Ua.Server.Tests
             ISubscription outSub = subMock.Object;
             m_subscriptionManagerMock.Setup(m => m.TryGetSubscription(It.IsAny<uint>(), out outSub!)).Returns(true);
 
-            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(), config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -255,7 +255,7 @@ namespace Opc.Ua.Server.Tests
             ISubscription? outSub = null;
             m_subscriptionManagerMock.Setup(m => m.TryGetSubscription(It.IsAny<uint>(), out outSub!)).Returns(false);
 
-            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(), config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -287,7 +287,7 @@ namespace Opc.Ua.Server.Tests
             ISubscription outSub = subMock.Object;
             m_subscriptionManagerMock.Setup(m => m.TryGetSubscription(It.IsAny<uint>(), out outSub!)).Returns(true);
 
-            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(), config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -335,7 +335,7 @@ namespace Opc.Ua.Server.Tests
             ISubscription? outSub = null;
             m_subscriptionManagerMock.Setup(m => m.TryGetSubscription(It.IsAny<uint>(), out outSub!)).Returns(false);
 
-            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(), config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -368,7 +368,7 @@ namespace Opc.Ua.Server.Tests
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
 
-            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(), config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -393,7 +393,7 @@ namespace Opc.Ua.Server.Tests
             SetupServerMock();
 
             using var manager = new ServerNodeManager(
-                m_serverMock.Object,
+                m_serverMock.Object.AsNodeProviderContext(),
                 config,
                 NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
@@ -423,7 +423,7 @@ namespace Opc.Ua.Server.Tests
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
 
-            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(), config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -442,7 +442,7 @@ namespace Opc.Ua.Server.Tests
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
 
-            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(), config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -498,7 +498,7 @@ namespace Opc.Ua.Server.Tests
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
 
-            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(), config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -559,7 +559,7 @@ namespace Opc.Ua.Server.Tests
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
 
-            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(), config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -658,7 +658,7 @@ namespace Opc.Ua.Server.Tests
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
 
-            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(), config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -726,7 +726,7 @@ namespace Opc.Ua.Server.Tests
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
 
-            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(), config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -783,7 +783,7 @@ namespace Opc.Ua.Server.Tests
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
 
-            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(), config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -862,7 +862,7 @@ VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
 
-            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(), config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -1005,7 +1005,7 @@ VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
 
-            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(), config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -1077,7 +1077,7 @@ VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
         {
             SetupServerMock();
             var configuration = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
-            using var manager = new ServerNodeManager(m_serverMock.Object, configuration, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(), configuration, NullLogger.Instance);
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             NodeId owner = restored ? NodeId.Null : new NodeId("former-owner", 1);
             NodeId id = await manager.Diagnostics.CreateSubscriptionDiagnosticsAsync(
@@ -1119,7 +1119,7 @@ VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
             var config = new ApplicationConfiguration { ServerConfiguration = new ServerConfiguration() };
             SetupServerMock();
 
-            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(), config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -1319,7 +1319,7 @@ VariableIds.Server_ServerDiagnostics_SubscriptionDiagnosticsArray);
             m_serverMock.Setup(s => s.MonitoredItemQueueFactory)
                 .Returns(queueFactory);
 
-            using var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            using var manager = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(), config, NullLogger.Instance);
             var externalRefs = new Dictionary<NodeId, IList<IReference>>();
             await manager.CreateAddressSpaceAsync(externalRefs).ConfigureAwait(false);
 
@@ -1531,7 +1531,7 @@ TimestampsToReturn.Both,
             SetupServerMock();
             m_serverMock.Setup(s => s.CurrentState).Returns(currentState);
 
-            var manager = new ServerNodeManager(m_serverMock.Object, config, NullLogger.Instance);
+            var manager = new ServerNodeManager(m_serverMock.Object.AsNodeProviderContext(), config, NullLogger.Instance);
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             ServerObjectState serverObject = manager.FindPredefinedNode<ServerObjectState>(ObjectIds.Server);
             m_serverMock.Setup(s => s.ServerObject).Returns(serverObject);

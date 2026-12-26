@@ -467,7 +467,7 @@ namespace Opc.Ua.Server
                     default,
                     null,
                     true),
-                context.OperationContext?.RoutingSnapshot);
+                context.OperationContext?.Execution.RoutingSnapshot);
         }
     }
 }

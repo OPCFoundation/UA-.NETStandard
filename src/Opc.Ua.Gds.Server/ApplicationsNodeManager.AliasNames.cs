@@ -139,7 +139,7 @@ namespace Opc.Ua.Gds.Server
             // A read started later (UpdateApplication) supersedes this one,
             // whichever finishes first.
             long version = NextAliasReadVersion(applicationId);
-            ApplicationRecordDataType? application = m_database.GetApplication(applicationId);
+            ApplicationRecordDataType? application = GetAliasNameApplication(applicationId);
             if (!IsAliasNameSource(application))
             {
                 await UpdateAliasNameNodesAsync(a => a.RemoveSource(applicationId), cancellationToken)
@@ -173,7 +173,7 @@ namespace Opc.Ua.Gds.Server
                 a =>
                 {
                     if (!IsCurrentAliasRead(applicationId, version) ||
-                        !IsAliasNameSource(m_database.GetApplication(applicationId)))
+                        !IsAliasNameSource(GetAliasNameApplication(applicationId)))
                     {
                         return false;
                     }
@@ -188,6 +188,17 @@ namespace Opc.Ua.Gds.Server
                     application!.ApplicationUri, snapshot.Categories.Count, snapshot.Aliases.Count);
             }
             return true;
+        }
+
+        /// <summary>
+        /// Returns a record whose DiscoveryUrls the GDS may connect to. A record
+        /// imported from a LocalDiscoveryServer without approval is none.
+        /// </summary>
+        private ApplicationRecordDataType? GetAliasNameApplication(NodeId applicationId)
+        {
+            return LdsRegistrationImporter is { } importer
+                ? importer.GetReviewedApplication(applicationId)
+                : m_database.GetApplication(applicationId);
         }
 
         private long NextAliasReadVersion(NodeId applicationId)

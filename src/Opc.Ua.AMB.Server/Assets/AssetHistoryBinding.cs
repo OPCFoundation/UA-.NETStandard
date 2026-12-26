@@ -19,10 +19,10 @@ namespace Opc.Ua.AMB.Server.Assets
         /// <summary>
         /// Creates a capture owner for the asset's existing namespace manager.
         /// </summary>
-        private AssetHistoryBinding(AssetHandle handle, IServerInternal server, IHistorianProvider provider)
+        private AssetHistoryBinding(AssetHandle handle, INodeProviderContext server, IHistorianProvider provider)
         {
             m_handle = handle;
-            m_registry = ((IHistorianRegistryProvider)server).HistorianRegistry as IHistorianNodeBindingRegistry
+            m_registry = server.Services.GetService<IHistorianRegistryProvider>()!.HistorianRegistry as IHistorianNodeBindingRegistry
                 ?? throw ConfigurationError("AMB history requires atomic scoped-node historian bindings.");
             m_builder = new HistorianBuilder(server);
             m_builder.UseProvider(provider, provisionNodes: false);
@@ -39,7 +39,7 @@ namespace Opc.Ua.AMB.Server.Assets
         /// </summary>
         public static async ValueTask<AssetHistoryBinding?> CreateAsync(
             AssetHandle handle,
-            IServerInternal server,
+            INodeProviderContext server,
             AssetHistoryOptions? options,
             CancellationToken cancellationToken)
         {
