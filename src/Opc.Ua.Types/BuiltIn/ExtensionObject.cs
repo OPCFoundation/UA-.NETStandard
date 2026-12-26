@@ -949,6 +949,13 @@ namespace Opc.Ua
                 throw new ServiceResultException(StatusCodes.BadEncodingError,
                     "An opaque ExtensionObject cannot be relabeled or rebased.");
             }
+            // XML captures store the UTF-8 length of OuterXml, including when embedded in Binary.
+            if (Raw.Encoding == ExtensionObjectEncoding.Xml &&
+                context.MaxStringLength > 0 && m_length > context.MaxStringLength)
+            {
+                throw new ServiceResultException(
+                    StatusCodes.BadEncodingLimitsExceeded, "Retained XML body exceeds MaxStringLength.");
+            }
             CheckSize(context);
         }
 

@@ -1055,16 +1055,16 @@ namespace Opc.Ua.Gds.Client
                         StatusCodes.BadDecodingError, "CloseAndUpdate returned invalid configuration outputs."));
                 }
 
-                if (StatusCode.IsUncertain(update.StatusCode))
-                {
-                    return new ConfigurationFileUpdateResult(
-                        ConfigurationFileUpdateOutcome.OutcomeUnknown, newVersion, updateId, updateResults,
-                        update.StatusCode);
-                }
                 if (ContainsBadTargetResult(updateResults))
                 {
                     return new ConfigurationFileUpdateResult(
                         ConfigurationFileUpdateOutcome.Rejected, newVersion, updateId, updateResults,
+                        update.StatusCode);
+                }
+                if (StatusCode.IsUncertain(update.StatusCode))
+                {
+                    return new ConfigurationFileUpdateResult(
+                        ConfigurationFileUpdateOutcome.OutcomeUnknown, newVersion, updateId, updateResults,
                         update.StatusCode);
                 }
 

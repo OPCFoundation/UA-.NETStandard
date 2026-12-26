@@ -49,14 +49,16 @@ namespace Opc.Ua.Client
 
         private async ValueTask<TResponse> ExecuteDeliveryAsync<TRequest, TResponse>(
             TRequest request,
-            Func<ISessionClientMethods, TRequest, CancellationToken, ValueTask<TResponse>> send,
+            bool useDefaults,
+            Func<ISessionClientMethods, TRequest, bool, CancellationToken, ValueTask<TResponse>> send,
             CancellationToken ct)
             where TRequest : class, IServiceRequest
             where TResponse : class, IServiceResponse
         {
             ComplexTypeCoordinator coordinator = m_session.GetComplexTypes();
             TRequest prepared = await coordinator.PrepareAsync(request, ct).ConfigureAwait(false);
-            TResponse response = await send(m_session.GetBatchClient(coordinator), prepared, ct).ConfigureAwait(false);
+            TResponse response = await send(m_session.GetBatchClient(coordinator), prepared, useDefaults, ct)
+                .ConfigureAwait(false);
             return await CompleteDeliveryAsync(coordinator, prepared, response, ct).ConfigureAwait(false);
         }
 

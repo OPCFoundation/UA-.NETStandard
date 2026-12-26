@@ -70,12 +70,8 @@ namespace Opc.Ua.Client
                 throw new ArgumentException("Specify both Open and Close method identifiers or neither.",
                     nameof(closeId));
             }
-            return AcquireHandleAsync(file, closeId, owner =>
-            {
-                FileTypeClient proxy = file.Session is IActiveSessionSource
-                    ? new FileTypeClient(owner.Client, file.ObjectId, file.Telemetry) : file;
-                return OpenOnOwnerAsync(owner, proxy, mode, openId, closeId, allowAdditionalOutputs, ct);
-            }, ct);
+            return SessionRequestContext.WithHandleOwnerAsync(file.Session,
+                owner => file.OpenOwnedAsync(owner, mode, openId, closeId, allowAdditionalOutputs, ct), ct);
         }
 
         /// <summary>
@@ -291,18 +287,31 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
+        /// Opens on an already captured owner so initialization can use the same binding as Open.
+        /// </summary>
+        internal static ValueTask<uint> OpenOwnedAsync(
+            this FileTypeClient file, CallOwner owner, byte mode, NodeId openId, NodeId closeId,
+            bool allowAdditionalOutputs, CancellationToken ct)
+        {
+            FileTypeClient proxy = file.Session is IActiveSessionSource
+                ? new FileTypeClient(owner.Client, file.ObjectId, file.Telemetry) : file;
+            return AcquireHandleAsync(owner, file.ObjectId, closeId,
+                () => OpenOnOwnerAsync(owner, proxy, mode, openId, closeId, allowAdditionalOutputs, ct));
+        }
+
+        /// <summary>
         /// Opens a trust list using the same ownership and compensation rules as a regular file.
         /// </summary>
         internal static ValueTask<uint> OpenWithMasksOwnedAsync(
             this TrustListTypeClient file, uint masks, CancellationToken ct)
         {
-            return AcquireHandleAsync(file, default, owner =>
+            return SessionRequestContext.WithHandleOwnerAsync(file.Session, owner =>
             {
                 var proxy = new TrustListTypeClient(owner.Client, file.ObjectId, file.Telemetry)
                 {
                     ValidateOwner = owner.IsCurrent
                 };
-                return proxy.OpenWithMasksAsync(masks, ct);
+                return AcquireHandleAsync(owner, file.ObjectId, default, () => proxy.OpenWithMasksAsync(masks, ct));
             }, ct);
         }
 
@@ -468,27 +477,22 @@ namespace Opc.Ua.Client
             }
         }
 
-        private static ValueTask<uint> AcquireHandleAsync(
-            FileTypeClient file, NodeId closeId, Func<CallOwner, ValueTask<uint>> open,
-            CancellationToken ct)
+        private static async ValueTask<uint> AcquireHandleAsync(
+            CallOwner owner, NodeId fileId, NodeId closeId, Func<ValueTask<uint>> open)
         {
-            return SessionRequestContext.WithHandleOwnerAsync<uint>(file.Session, async owner =>
+            try
             {
-                try
+                return await open().ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IReceivedCallFailure failure &&
+                TryGetReceivedCall(ex, out CallMethodResult? result))
+            {
+                if (result.OutputArguments.Count > 0 && result.OutputArguments[0].TryGetValue(out uint handle))
                 {
-                    return await open(owner).ConfigureAwait(false);
+                    await CloseUndeliveredHandleAsync(owner, fileId, handle, failure, closeId).ConfigureAwait(false);
                 }
-                catch (Exception ex) when (ex is IReceivedCallFailure failure &&
-                    TryGetReceivedCall(ex, out CallMethodResult? result))
-                {
-                    if (result.OutputArguments.Count > 0 && result.OutputArguments[0].TryGetValue(out uint handle))
-                    {
-                        await CloseUndeliveredHandleAsync(owner, file.ObjectId, handle, failure, closeId)
-                            .ConfigureAwait(false);
-                    }
-                    throw;
-                }
-            }, ct);
+                throw;
+            }
         }
 
         private static async ValueTask<uint> OpenOnOwnerAsync(

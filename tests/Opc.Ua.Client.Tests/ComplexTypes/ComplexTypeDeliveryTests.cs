@@ -439,6 +439,43 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
         }
 
         /// <summary>
+        /// A retained XML body in a later write must fit the destination's UTF-8 string quota before batching.
+        /// </summary>
+        [Test]
+        public async Task ExplicitWriteChecksXmlByteLengthBeforeBatchingAsync()
+        {
+            await using SessionMock session = SessionMock.Create();
+            session.SetConnected();
+            session.OperationLimits.MaxNodesPerWrite = 1;
+            await using var owner = new ComplexTypeCoordinator(session, s_explicit, TimeProvider.System);
+            var argument = new Argument { Name = "\u00e9\u00e9" };
+            XmlElement xml = EncodeableObject.EncodeXml(argument, owner.Source);
+            using var encoder = new BinaryEncoder(owner.Source);
+            encoder.WriteVariant(null, Variant.From(new ExtensionObject(argument.XmlEncodingId, xml)));
+            using var decoder = new BinaryDecoder(encoder.CloseAndReturnBuffer()!, owner.Origin.Create(owner.Source));
+            ExtensionObject raw = decoder.ReadVariant(null).GetExtensionObject();
+            var request = new WriteRequest
+            {
+                NodesToWrite =
+                [
+                    new WriteValue { Value = new DataValue(1) },
+                    new WriteValue { Value = new DataValue(raw) }
+                ]
+            };
+            var destination = (ServiceMessageContext)owner.Source;
+            int byteLength = System.Text.Encoding.UTF8.GetByteCount(xml.OuterXml!);
+            destination.MaxStringLength = byteLength - 1;
+            await Assert.ThatAsync(() => owner.PrepareAsync(request, CancellationToken.None).AsTask(),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo(StatusCodes.BadEncodingLimitsExceeded))
+                .ConfigureAwait(false);
+            destination.MaxStringLength = byteLength;
+            WriteRequest prepared = await owner.PrepareAsync(request, CancellationToken.None).ConfigureAwait(false);
+            Assert.That(prepared.NodesToWrite[1].Value.WrappedValue.GetExtensionObject(), Is.EqualTo(raw));
+        }
+
+        /// <summary>
         /// A copied DataValue must not share mutable children reached through arrays or matrices of Variants.
         /// </summary>
         [TestCase(false)]

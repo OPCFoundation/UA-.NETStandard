@@ -159,7 +159,8 @@ namespace Opc.Ua.SourceGeneration
                 .Select(p => (p.Name, Field: p.Name.ToUpperCamelCase())).ToArray();
             string assignments = string.Join("\n", fields.Skip(1).Select(p =>
                 $"            request.{p.Field} = {p.Name};"));
-            string arguments = string.Join(", ", fields.Select(p => $"prepared.{p.Field}"));
+            string arguments = string.Join(", ", fields.Skip(1).Select(p => $"prepared.{p.Field}")
+                .Prepend("useDefaults ? null : prepared.RequestHeader"));
             output.AppendLine($$"""
                     /// <inheritdoc/>
                     public {{signature}}
@@ -167,7 +168,8 @@ namespace Opc.Ua.SourceGeneration
                         var request = new global::Opc.Ua.{{request}}();
                         request.RequestHeader = {{header}} ?? request.RequestHeader;
             {{assignments}}
-                        return ExecuteDeliveryAsync(request, static (next, prepared, token) =>
+                        return ExecuteDeliveryAsync(request, requestHeader == null,
+                            static (next, prepared, useDefaults, token) =>
                             next.{{method.Name}}({{arguments}}, token), ct);
                     }
 

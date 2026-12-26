@@ -70,7 +70,9 @@ namespace Opc.Ua.SourceGeneration
             {
                 Assert.That(session[name].ToString(), Does.Contain($"base.{name}(")
                     .And.Contain($"m_serviceAdapter.{name}("));
-                Assert.That(adapter[name].ToString(), Does.Contain($"next.{name}(prepared.RequestHeader"));
+                Assert.That(adapter[name].ToString(), Does
+                    .Contain("ExecuteDeliveryAsync(request, requestHeader == null,")
+                    .And.Contain($"next.{name}(useDefaults ? null : prepared.RequestHeader"));
             }
             INamedTypeSymbol subscriptions = contract.AllInterfaces.Single(
                 i => i.Name == "ISubscriptionServiceSetClientMethods");

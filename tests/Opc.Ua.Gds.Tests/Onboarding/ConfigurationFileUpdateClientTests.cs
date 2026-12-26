@@ -344,6 +344,29 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         }
 
         /// <summary>
+        /// An explicit target rejection takes precedence over an Uncertain aggregate method status.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task UncertainUpdateWithRejectedTargetIsRejectedAsync(bool failHeaders)
+        {
+            await using var fixture = new UpdateFixture
+            {
+                FailHeaders = failHeaders,
+                UpdateStatus = StatusCodes.Uncertain,
+                TargetStatus = StatusCodes.BadNotSupported
+            };
+            await fixture.ConnectAsync().ConfigureAwait(false);
+
+            ConfigurationFileUpdateResult result = await fixture.UpdateAsync().ConfigureAwait(false);
+
+            Assert.That(result.Outcome, Is.EqualTo(ConfigurationFileUpdateOutcome.Rejected));
+            Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Uncertain));
+            Assert.That(result.UpdateResults[0], Is.EqualTo(StatusCodes.BadNotSupported));
+            Assert.That(fixture.SecondCalls, Is.Empty);
+        }
+
+        /// <summary>
         /// A successful update or confirmation keeps the exact status returned by the last method.
         /// </summary>
         [TestCase(false, false)]
@@ -730,6 +753,11 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             public StatusCode UpdateStatus { get; set; } = StatusCodes.Good;
 
             /// <summary>
+            /// Gets the status returned for the individual update target.
+            /// </summary>
+            public StatusCode TargetStatus { get; init; } = StatusCodes.Good;
+
+            /// <summary>
             /// Returns a malformed version in an otherwise completed update.
             /// </summary>
             public bool MalformedVersion { get; init; }
@@ -978,7 +1006,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     {
                         throw new ServiceResultException(UpdateStatus);
                     }
-                    outputs = [Variant.From(ArrayOf.Wrapped<StatusCode>(StatusCodes.Good)),
+                    outputs = [Variant.From(ArrayOf.Wrapped<StatusCode>(TargetStatus)),
                         MalformedVersion ? Variant.From("invalid-version") : Variant.From(8u),
                         Variant.From(RequiresConfirmation ? UpdateId : Uuid.Empty)];
                 }

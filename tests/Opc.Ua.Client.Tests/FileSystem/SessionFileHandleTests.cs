@@ -67,6 +67,109 @@ namespace Opc.Ua.Client.Tests.FileSystem
         }
 
         /// <summary>
+        /// Neither the position query nor cleanup may use a replacement, and a stale position cannot be handed off.
+        /// </summary>
+        [Test]
+        public async Task OpenAppendRejectsReplacementBeforeHandoffAsync([Values] bool afterOpen)
+        {
+            await using var fixture = new SessionRequestContextTestContext();
+            Script(fixture, overrideResult: (method, _) =>
+            {
+                if (method.MethodId == (afterOpen ? MethodIds.FileType_Open : MethodIds.FileType_GetPosition))
+                {
+                    fixture.Recreate();
+                }
+                return method.MethodId == MethodIds.FileType_GetPosition
+                    ? new CallMethodResult { OutputArguments = [Variant.From(20UL)] } : null;
+            });
+            var client = FileSystemClient.OpenServerFileSystem(fixture.ManagedSession);
+            var file = new UaFileInfo(client, s_file, new QualifiedName("log.bin"));
+
+            ServiceResultException? failure = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await file.OpenAppendAsync().ConfigureAwait(false)).ConfigureAwait(false);
+
+            Assert.That(failure!.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+            NodeId[] expected = afterOpen
+                ? [MethodIds.FileType_Open] : [MethodIds.FileType_Open, MethodIds.FileType_GetPosition];
+            Assert.That(Methods(fixture), Is.EqualTo(expected));
+        }
+
+        /// <summary>
+        /// A position projection failure retains the actual handle's cleanup result without adopting a replacement.
+        /// </summary>
+        [Test]
+        public async Task OpenAppendPreservesPositionFailureDuringCleanupAsync([Values] bool replace)
+        {
+            await using var fixture = new SessionRequestContextTestContext();
+            var failure = new MethodOutputException(
+                new CallResponse { Results = [new CallMethodResult { OutputArguments = [Variant.From(999u)] }] },
+                new ServiceResultException(StatusCodes.BadDecodingError));
+            Script(fixture, overrideResult: (method, _) =>
+            {
+                if (method.MethodId == MethodIds.FileType_GetPosition)
+                {
+                    if (replace)
+                    {
+                        fixture.Recreate();
+                    }
+                    throw failure;
+                }
+                return method.MethodId == MethodIds.FileType_Close
+                    ? new CallMethodResult { StatusCode = StatusCodes.BadNotFound } : null;
+            });
+            var client = FileSystemClient.OpenServerFileSystem(fixture.ManagedSession);
+            var file = new UaFileInfo(client, s_file, new QualifiedName("log.bin"));
+
+            MethodOutputException? thrown = await Assert.ThrowsAsync<MethodOutputException>(
+                async () => await file.OpenAppendAsync().ConfigureAwait(false)).ConfigureAwait(false);
+
+            Assert.That(thrown, Is.SameAs(failure));
+            Assert.That(failure.CleanupResult!.StatusCode,
+                Is.EqualTo(replace ? StatusCodes.BadInvalidState : StatusCodes.BadNotFound));
+            NodeId[] expected = replace
+                ? [MethodIds.FileType_Open, MethodIds.FileType_GetPosition]
+                : [MethodIds.FileType_Open, MethodIds.FileType_GetPosition, MethodIds.FileType_Close];
+            Assert.That(Methods(fixture), Is.EqualTo(expected));
+            if (!replace)
+            {
+                var close = (CallRequest)fixture.Requests[2];
+                Assert.That(close.MethodsToCall[0].InputArguments[0], Is.EqualTo(Variant.From(kHandle)));
+            }
+        }
+
+        /// <summary>
+        /// Stream operations outlive initialization without keeping the managed service gate locked.
+        /// </summary>
+        [Test]
+        public async Task OpenAppendHandsOffWritableStreamAsync()
+        {
+            await using var fixture = new SessionRequestContextTestContext();
+            Script(fixture, overrideResult: (method, _) => method.MethodId == MethodIds.FileType_GetPosition
+                ? new CallMethodResult { OutputArguments = [Variant.From(20UL)] } : null);
+            var client = FileSystemClient.OpenServerFileSystem(fixture.ManagedSession);
+            var file = new UaFileInfo(client, s_file, new QualifiedName("log.bin"));
+
+            UaFileStream stream = await file.OpenAppendAsync().ConfigureAwait(false);
+            await using (stream.ConfigureAwait(false))
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                using (await fixture.ServiceGate.WriterLockAsync(timeout.Token).ConfigureAwait(false))
+                {
+                    Assert.That(stream.Position, Is.EqualTo(20));
+                    Assert.That(stream.Length, Is.EqualTo(20));
+                }
+                using var source = new MemoryStream([42]);
+                await source.CopyToAsync(stream).ConfigureAwait(false);
+                Assert.That(stream.Position, Is.EqualTo(21));
+            }
+            Assert.That(Methods(fixture), Is.EqualTo(
+            [
+                MethodIds.FileType_Open, MethodIds.FileType_GetPosition,
+                MethodIds.FileType_Write, MethodIds.FileType_Close
+            ]));
+        }
+
+        /// <summary>
         /// Short reads are drained, the exact byte bound is accepted, and the terminal status is retained.
         /// </summary>
         [Test]
