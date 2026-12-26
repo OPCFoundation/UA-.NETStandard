@@ -467,6 +467,41 @@ namespace Opc.Ua.Client.Tests.ModelChange
         }
 
         /// <summary>
+        /// Standalone tracking refreshes the private type image before observers run,
+        /// without retiring the generation used by an open handle.
+        /// </summary>
+        [Test]
+        public async Task StandaloneModelChangeRefreshesMetadataWithoutRetiringHandlesAsync()
+        {
+            await using SessionMock transport = SessionMock.Create();
+            transport.SetConnected();
+            await using SessionRequestContext context = transport.CreateRequestContext(owner: null);
+            var session = (Client.Session)context.Session;
+            session.ConfigureComplexTypes(new LazyComplexTypeOptions { Delivery = ComplexTypeDelivery.Explicit });
+            ComplexTypeCoordinator coordinator = session.GetComplexTypes();
+            await using SessionRequestContext handle = session.CreateRequestContext(owner: null);
+
+            // A late registration distinguishes a refreshed image without triggering a lookup.
+            Assert.That(session.Factory.TryGetEncodeableType(DataTypeIds.Range, out IEncodeableType? codec), Is.True);
+            var affected = new NodeId(987654u);
+            session.Factory.Builder.AddEncodeableType(affected, codec!).Commit();
+            Assert.That(coordinator.RegistrationsCurrent, Is.False);
+
+            var fake = new FakeStreamingSubscription();
+            await using var tracker = new ModelChangeTracker(fake, session.NodeCache, namespaceTables: session);
+            bool refreshed = false;
+            tracker.ModelChanged += (_, _) => refreshed = coordinator.RegistrationsCurrent;
+            await tracker.StartTrackingAsync();
+            await fake.WaitForSubscribeAsync();
+            fake.Push(CreateGeneralModelChangeNotification(affected, DataTypeIds.Range));
+            await fake.QuiesceAsync();
+
+            Assert.That(refreshed, Is.True);
+            Assert.That(session.GetComplexTypes(), Is.SameAs(coordinator));
+            Assert.That(handle.Invalidated.IsCompleted, Is.False);
+        }
+
+        /// <summary>
         /// The tracker invalidates the affected node and refreshes namespaces without replacing the raw event data.
         /// </summary>
         [Test]

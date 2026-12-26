@@ -2686,24 +2686,35 @@ namespace Opc.Ua.Client.Subscriptions
 
                 async ValueTask CollectThroughAsync(uint successor, bool includeSuccessor = true)
                 {
-                    uint previous = LastDataSequenceNumberProcessed;
-                    if (m_delivery == null || m_messages.Count == 0 || !IsNewerSequenceNumber(successor, previous))
+                    if (m_delivery == null || m_messages.Count == 0)
                     {
                         return;
                     }
-                    CollectOriginals(includeSuccessor ? successor : successor == 1 ? uint.MaxValue : successor - 1);
-                    if (originals == null || originals.Count == 0 || GetNextSequenceNumber(previous) == successor)
+                    uint through = includeSuccessor ? successor : successor == 1 ? uint.MaxValue : successor - 1;
+                    while (IsNewerSequenceNumber(successor, LastDataSequenceNumberProcessed))
                     {
-                        return;
-                    }
-                    uint[] earlier = [.. originals.Keys.Where(number =>
-                        IsNewerSequenceNumber(number, previous) && IsNewerSequenceNumber(successor, number))];
-                    foreach (uint number in SortAscendingWrapAware(earlier))
-                    {
-                        if (originals.Remove(number, out IncomingMessage queued))
+                        // Each awaited conversion can admit another original. Select only the
+                        // earliest predecessor, then merge ingress again before moving the gate.
+                        CollectOriginals(through);
+                        uint previous = LastDataSequenceNumberProcessed;
+                        if (originals == null || originals.Count == 0 ||
+                            (previous != 0 && GetNextSequenceNumber(previous) == successor))
                         {
-                            await DispatchQueuedAsync(queued, OriginalRecovery.Unavailable).ConfigureAwait(false);
+                            return;
                         }
+                        uint next = successor;
+                        foreach (uint number in originals.Keys)
+                        {
+                            if (IsNewerSequenceNumber(number, previous) && IsNewerSequenceNumber(next, number))
+                            {
+                                next = number;
+                            }
+                        }
+                        if (next == successor || !originals.Remove(next, out IncomingMessage queued))
+                        {
+                            return;
+                        }
+                        await DispatchQueuedAsync(queued, OriginalRecovery.Unavailable).ConfigureAwait(false);
                     }
                 }
 

@@ -2205,6 +2205,49 @@ namespace Opc.Ua.Client.Subscriptions
         }
 
         /// <summary>
+        /// A second predecessor may arrive while the worker is converting the first one.
+        /// </summary>
+        [Test]
+        [CancelAfter(10_000)]
+        public async Task TransferRechecksPredecessorsAfterEachConversionAsync(CancellationToken ct)
+        {
+            var republishing = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var result = new TaskCompletionSource<RepublishResponse>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            var converting = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var delivery = new FakeNotificationDelivery(async (message, token) =>
+            {
+                if (message.SequenceNumber == 2)
+                {
+                    converting.TrySetResult(true);
+                    await release.Task.WaitAsync(token).ConfigureAwait(false);
+                }
+                return message;
+            });
+            m_mockServices.Setup(s => s.RepublishAsync(null, 50, 4, It.IsAny<CancellationToken>()))
+                .Returns(() =>
+                {
+                    republishing.TrySetResult(true);
+                    return new ValueTask<RepublishResponse>(result.Task.WaitAsync(ct));
+                });
+            await using var sut = new TestMessageProcessor(m_mockServices.Object, m_completion, m_telemetry,
+                new FakeTimeProvider(), delivery) { Id = 50 };
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(1), [1], []).ConfigureAwait(false);
+            await m_completion.WaitForQueuedAckAsync(1).WaitAsync(ct).ConfigureAwait(false);
+            await sut.RecoverTransferredMessagesAsync([4], ct).ConfigureAwait(false);
+            await republishing.Task.WaitAsync(ct).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(2), [2], []).ConfigureAwait(false);
+            result.SetResult(new RepublishResponse { NotificationMessage = BuildDataChangeMessage(4) });
+            await converting.Task.WaitAsync(ct).ConfigureAwait(false);
+            await sut.OnPublishReceivedAsync(BuildDataChangeMessage(3), [3], []).ConfigureAwait(false);
+            release.SetResult(true);
+            await m_completion.WaitForQueuedAckAsync(4).WaitAsync(ct).ConfigureAwait(false);
+            Assert.That(sut.DataSequenceNumbers, Is.EqualTo(new uint[] { 1, 2, 3, 4 }));
+            Assert.That(m_completion.QueuedAcks.Select(a => a.SequenceNumber), Is.EqualTo(sut.DataSequenceNumbers));
+        }
+
+        /// <summary>
         /// A successor admitted during conversion of its predecessor does not need a second wire copy.
         /// </summary>
         [Test]

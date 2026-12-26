@@ -97,7 +97,7 @@ namespace Opc.Ua.Subscriptions.Classic.Tests
             MethodInfo processTransfer = typeof(Subscription).GetMethod(
                 "ProcessTransferredSequenceNumbers", BindingFlags.Instance | BindingFlags.NonPublic)!;
 
-            processTransfer.Invoke(subscription, [Session, available]);
+            processTransfer.Invoke(subscription, [Session, available, true]);
 
             Assert.That(subscription.AvailableSequenceNumbers.ToArray(), Is.EquivalentTo(available.ToArray()!));
         }

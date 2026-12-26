@@ -259,6 +259,114 @@ namespace Opc.Ua.Client.Tests
         }
 
         /// <summary>
+        /// An in-place transfer can evict a queued original without changing the session object.
+        /// Reactivation supplies no inventory, and a later transfer can reserve the copy again.
+        /// </summary>
+        [TestCase(false, false, false)]
+        [TestCase(false, true, false)]
+        [TestCase(true, false, false)]
+        [TestCase(false, false, true)]
+        [TestCase(false, true, true)]
+        [TestCase(true, false, true)]
+        [CancelAfter(10_000)]
+        public async Task ClassicInPlaceTransferUsesLatestAvailabilityAsync(
+            bool reactivate, bool transferAgain, bool alreadyRecovering, CancellationToken ct)
+        {
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var completed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var received = new ConcurrentQueue<uint>();
+            var errors = new ConcurrentQueue<ComplexTypeDeliveryFailedEventArgs>();
+            ISession session = BuildSessionMock();
+            using var subscription = new Subscription(NUnitTelemetryContext.Create())
+            {
+                Session = session,
+                RepublishAfterTransfer = true,
+                NotificationMessageHandler = new NotificationMessageCallback(message =>
+                {
+                    received.Enqueue(message.Acknowledgement.SequenceNumber);
+                    if (message.Acknowledgement.SequenceNumber == 3)
+                    {
+                        completed.TrySetResult(true);
+                    }
+                })
+            };
+            await subscription.CreateAsync(ct).ConfigureAwait(false);
+            Mock<ISession> mock = Mock.Get(session);
+            mock.SetupGet(s => s.Subscriptions).Returns([]);
+            mock.Setup(s => s.RemoveTransferredSubscription(subscription)).Returns(true);
+            mock.Setup(s => s.AddSubscription(subscription)).Returns(true);
+            mock.Setup(s => s.RepublishAsync(null, subscription.Id, 2, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new RepublishResponse { NotificationMessage = BuildDataMessage(2) });
+            if (alreadyRecovering)
+            {
+                mock.SetupGet(s => s.Reconnecting).Returns(() =>
+                {
+                    entered.TrySetResult(true);
+                    return !release.Task.IsCompleted;
+                });
+            }
+            NotificationMessage original = BuildDataMessage(2);
+            var delivery = new FakeNotificationDelivery(async (message, token) =>
+            {
+                if (message.SequenceNumber == 1 && !alreadyRecovering)
+                {
+                    entered.TrySetResult(true);
+                    await release.Task.WaitAsync(token).ConfigureAwait(false);
+                }
+                if (ReferenceEquals(message, original))
+                {
+                    throw new ServiceResultException(new NotificationConversionError(
+                        new ServiceResultException(StatusCodes.BadInvalidState), [], generationRetired: true));
+                }
+                return message;
+            })
+            {
+                Failed = errors.Enqueue
+            };
+            AcknowledgementScope scope = subscription.GetAcknowledgementScope();
+            subscription.SaveMessageInCache([1], BuildDataMessage(1), scope, delivery);
+            try
+            {
+                if (!alreadyRecovering)
+                {
+                    await entered.Task.WaitAsync(ct).ConfigureAwait(false);
+                }
+                subscription.SaveMessageInCache([1, 2], original, scope, delivery);
+                subscription.SaveMessageInCache([1, 2, 3], BuildDataMessage(3), scope, delivery);
+                await entered.Task.WaitAsync(ct).ConfigureAwait(false);
+                if (reactivate)
+                {
+                    Assert.That(await subscription.TransferAsync(session, subscription.Id, [], ct)
+                        .ConfigureAwait(false), Is.True);
+                }
+                else
+                {
+                    (bool moved, _) = await subscription.TransferWithAcknowledgementsAsync(
+                        session, subscription.Id, [], true, ct).ConfigureAwait(false);
+                    Assert.That(moved, Is.True);
+                }
+                if (transferAgain)
+                {
+                    (bool moved, ArrayOf<uint> immediate) = await subscription.TransferWithAcknowledgementsAsync(
+                        session, subscription.Id, [2, 3], true, ct).ConfigureAwait(false);
+                    Assert.That(moved, Is.True);
+                    Assert.That(immediate.Count, Is.Zero);
+                }
+            }
+            finally
+            {
+                release.TrySetResult(true);
+            }
+            await completed.Task.WaitAsync(ct).ConfigureAwait(false);
+            bool recover = reactivate || transferAgain;
+            mock.Verify(s => s.RepublishAsync(null, subscription.Id, 2, It.IsAny<CancellationToken>()),
+                recover ? Times.Once() : Times.Never());
+            Assert.That(received, Is.EqualTo(recover ? new uint[] { 1, 2, 3 } : [1, 3]));
+            Assert.That(errors.Select(e => e.Message.SequenceNumber), Is.EqualTo(recover ? Array.Empty<uint>() : [2]));
+        }
+
+        /// <summary>
         /// A transfer reserves the server copy while the old decoder is in flight. Only the new session
         /// may recover it, and its replacement must reach the callback before the next original.
         /// </summary>

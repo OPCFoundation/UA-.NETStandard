@@ -112,7 +112,6 @@ namespace Opc.Ua.Client
                     }
                     m_modelChangeTracker = new ModelChangeTracker(
                         manager, this, NodeCache, m_logger, namespaceTables: this);
-                    m_modelChangeTracker.ModelChanged += OnComplexTypeModelChanged;
                 }
                 m_modelChangeTrackingEnabled = true;
                 tracker = m_modelChangeTracker;
@@ -159,7 +158,10 @@ namespace Opc.Ua.Client
             }
         }
 
-        private void OnComplexTypeModelChanged(object? sender, ModelChangedEventArgs e)
+        /// <summary>
+        /// Drops discovered definitions on the current physical session without retiring its handles.
+        /// </summary>
+        internal void InvalidateTypeMetadata()
         {
             m_session?.InvalidateTypeMetadata();
         }
@@ -177,10 +179,6 @@ namespace Opc.Ua.Client
             {
                 tracker = m_modelChangeTracker;
                 streaming = m_defaultStreaming;
-                if (tracker != null)
-                {
-                    tracker.ModelChanged -= OnComplexTypeModelChanged;
-                }
                 m_modelChangeTracker = null;
                 m_defaultStreaming = null;
                 m_modelChangeTrackingEnabled = false;

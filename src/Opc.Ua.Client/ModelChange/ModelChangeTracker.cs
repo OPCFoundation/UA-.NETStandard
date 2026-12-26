@@ -520,6 +520,26 @@ namespace Opc.Ua.Client.ModelChange
                 m_logger.ModelChangeTrackerFailedInvalidateCache(ex);
             }
 
+            // The dedicated tracker can receive the same session through both facets.
+            // Refresh its private definitions once, even if node cache invalidation failed.
+            try
+            {
+                switch (m_acknowledgements as ISession ?? m_namespaceTables as ISession)
+                {
+                    case Session session:
+                        session.InvalidateTypeMetadata();
+                        break;
+                    case ManagedSession managed:
+                        managed.InvalidateTypeMetadata();
+                        break;
+                }
+            }
+            catch (Exception ex)
+            {
+                succeeded = false;
+                m_logger.ModelChangeTrackerFailedInvalidateCache(ex);
+            }
+
             try
             {
                 ModelChanged?.Invoke(this,

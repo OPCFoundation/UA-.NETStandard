@@ -1792,8 +1792,9 @@ namespace Opc.Ua.Client
             // (e.g. ReactivateSubscriptionsAsync adopts the session's own
             // subscriptions), so a failed adoption must never delete the
             // server subscription here.
-            (bool transferred, _) = await TransferWithAcknowledgementsAsync(
-                session, id, availableSequenceNumbers, false, ct).ConfigureAwait(false);
+            (bool transferred, _) = await TransferCoreAsync(
+                session, id, availableSequenceNumbers, deleteOnDefinitiveFailure: false,
+                hasTransferResult: !availableSequenceNumbers.IsEmpty, ct).ConfigureAwait(false);
             return transferred;
         }
 
@@ -1809,11 +1810,24 @@ namespace Opc.Ua.Client
         /// when it definitively cannot be adopted, so it does not live on as
         /// an orphan. Transient failures never delete it.</param>
         /// <param name="ct">The cancellation token.</param>
-        internal async Task<(bool Transferred, ArrayOf<uint> Acknowledgements)> TransferWithAcknowledgementsAsync(
+        internal Task<(bool Transferred, ArrayOf<uint> Acknowledgements)> TransferWithAcknowledgementsAsync(
             ISession session,
             uint id,
             ArrayOf<uint> availableSequenceNumbers,
             bool deleteOnDefinitiveFailure,
+            CancellationToken ct)
+        {
+            // Unlike reactivation, TransferSubscriptions supplies an authoritative list even when empty.
+            return TransferCoreAsync(
+                session, id, availableSequenceNumbers, deleteOnDefinitiveFailure, hasTransferResult: true, ct);
+        }
+
+        private async Task<(bool Transferred, ArrayOf<uint> Acknowledgements)> TransferCoreAsync(
+            ISession session,
+            uint id,
+            ArrayOf<uint> availableSequenceNumbers,
+            bool deleteOnDefinitiveFailure,
+            bool hasTransferResult,
             CancellationToken ct)
         {
             using Activity? activity = CachedActivitySource.StartActivity();
@@ -1991,7 +2005,8 @@ namespace Opc.Ua.Client
             ArrayOf<uint> acknowledgements;
             try
             {
-                acknowledgements = ProcessTransferredSequenceNumbers(session, availableSequenceNumbers);
+                acknowledgements = ProcessTransferredSequenceNumbers(
+                    session, availableSequenceNumbers, hasTransferResult);
                 if (sourceDetached && releasedAcknowledgements.Count != 0)
                 {
                     if (session is Session targetSession)
@@ -2877,7 +2892,9 @@ namespace Opc.Ua.Client
         /// <param name="target">The session that now owns the retransmission queue.</param>
         /// <param name="availableSequenceNumbers">The list of available sequence
         /// numbers on the server.</param>
-        private ArrayOf<uint> ProcessTransferredSequenceNumbers(ISession target, ArrayOf<uint> availableSequenceNumbers)
+        /// <param name="hasTransferResult">Whether the server supplied a retransmission queue inventory.</param>
+        private ArrayOf<uint> ProcessTransferredSequenceNumbers(
+            ISession target, ArrayOf<uint> availableSequenceNumbers, bool hasTransferResult)
         {
             lock (m_cache)
             {
@@ -2898,9 +2915,10 @@ namespace Opc.Ua.Client
                             entry.RepublishStatus = default;
                             entry.RepublishFailures = 0;
                         }
-                        if (entry.Delivery != null && (entry.Materializing || entry.Message != null) &&
-                            entry.Claim == IdClaim)
+                        if (hasTransferResult && entry.Delivery != null &&
+                            (entry.Materializing || entry.Message != null) && entry.Claim == IdClaim)
                         {
+                            entry.HasTransferResult = true;
                             entry.RepublishOwner = null;
                             (undelivered ??= [])[entry.SequenceNumber] = entry;
                         }
@@ -4402,7 +4420,7 @@ namespace Opc.Ua.Client
                 lock (m_cache)
                 {
                     generation = m_republishGeneration;
-                    session = entry.RepublishOwner ?? source;
+                    session = entry.HasTransferResult ? entry.RepublishOwner : source;
                     if (ct.IsCancellationRequested || m_disposed || entry.Claim != IdClaim ||
                         IsIdClaimSuperseded || Id != subscriptionId ||
                         (failure is not NotificationConversionError { GenerationRetired: true } &&
@@ -4412,14 +4430,16 @@ namespace Opc.Ua.Client
                     }
                 }
                 (NotificationMessage? replacement, INotificationDelivery delivery) =
-                    await RepublishForDeliveryAsync(session, subscriptionId, entry, started, ct).ConfigureAwait(false);
+                    await RepublishForDeliveryAsync(session, subscriptionId, entry, generation, started, ct)
+                        .ConfigureAwait(false);
                 lock (m_cache)
                 {
                     if (generation == m_republishGeneration && Volatile.Read(ref m_transfersInProgress) == 0)
                     {
                         return (replacement, delivery, FinishMaterialization(entry));
                     }
-                    if ((entry.RepublishOwner == null && Volatile.Read(ref m_transfersInProgress) == 0) ||
+                    if ((entry.HasTransferResult && entry.RepublishOwner == null &&
+                        Volatile.Read(ref m_transfersInProgress) == 0) ||
                         m_timeProvider.GetElapsedTime(started).TotalMilliseconds >= kRepublishMessageExpiredTimeout)
                     {
                         return (null, entry.Delivery!, FinishMaterialization(entry));
@@ -4430,7 +4450,8 @@ namespace Opc.Ua.Client
 
         private async ValueTask<(NotificationMessage? Message, INotificationDelivery Delivery)>
             RepublishForDeliveryAsync(
-                ISession? session, uint subscriptionId, IncomingMessage entry, long started, CancellationToken ct)
+                ISession? session, uint subscriptionId, IncomingMessage entry, int generation,
+                long started, CancellationToken ct)
         {
             INotificationDelivery delivery = entry.Delivery!;
             uint sequenceNumber = entry.SequenceNumber;
@@ -4457,7 +4478,9 @@ namespace Opc.Ua.Client
                     }
                     await m_timeProvider.Delay(TimeSpan.FromMilliseconds(100), ct).ConfigureAwait(false);
                 }
+                // A transfer can finish while waiting for recovery and reuse the same Session instance.
                 if (ct.IsCancellationRequested || m_disposed || !ReferenceEquals(session, Session) ||
+                    generation != Volatile.Read(ref m_republishGeneration) ||
                     entry.Claim != IdClaim || IsIdClaimSuperseded || Id != subscriptionId)
                 {
                     return (null, delivery);
@@ -5000,6 +5023,8 @@ namespace Opc.Ua.Client
             public AcknowledgementScope? AcknowledgementScope;
             public INotificationDelivery? Delivery;
             public bool Materializing;
+            // Once a transfer has supplied an inventory, a null owner means no copy was reserved.
+            public bool HasTransferResult;
             public volatile ISession? RepublishOwner;
             public bool NotifySession;
             public long Claim;

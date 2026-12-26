@@ -151,8 +151,10 @@ namespace Opc.Ua.Client
                 // ReadValueId has no application fields. The caller's header is copied at the batch boundary.
                 return request;
             }
+            bool relay = Options.Delivery == ComplexTypeDelivery.Explicit;
+            long started = relay ? 0 : m_clock.GetTimestamp();
             var copy = (T)request.Clone();
-            if (Options.Delivery == ComplexTypeDelivery.Explicit)
+            if (relay)
             {
                 var walker = new ComplexValueWalker(this, relay: true);
                 walker.Walk(copy);
@@ -169,7 +171,7 @@ namespace Opc.Ua.Client
                 }
                 return copy;
             }
-            await ConvertAsync(copy, new ComplexValueWalker(this, relay: false), ct).ConfigureAwait(false);
+            await ConvertAsync(copy, new ComplexValueWalker(this, relay: false), started, ct).ConfigureAwait(false);
             ThrowIfRetired();
             if (copy is CreateMonitoredItemsRequest create)
             {
@@ -193,6 +195,7 @@ namespace Opc.Ua.Client
                 {
                     return original;
                 }
+                long started = m_clock.GetTimestamp();
                 if (original is PublishResponse publish)
                 {
                     NotificationDelivery.DetachDeferredBodies(publish.NotificationMessage);
@@ -203,7 +206,7 @@ namespace Opc.Ua.Client
                 }
                 walker = new ComplexValueWalker(this, relay: false);
                 var copy = (T)original.Clone();
-                await ConvertAsync(copy, walker, ct).ConfigureAwait(false);
+                await ConvertAsync(copy, walker, started, ct).ConfigureAwait(false);
                 ThrowIfRetired();
                 return copy;
             }
@@ -234,8 +237,9 @@ namespace Opc.Ua.Client
         internal async ValueTask<ExtensionObject> ResolveAsync(ExtensionObject raw, CancellationToken ct)
         {
             ThrowIfRetired();
+            long started = m_clock.GetTimestamp();
             var root = new CallMethodResult { OutputArguments = [Variant.From(raw)] };
-            await ConvertAsync(root, new ComplexValueWalker(this, relay: false), ct).ConfigureAwait(false);
+            await ConvertAsync(root, new ComplexValueWalker(this, relay: false), started, ct).ConfigureAwait(false);
             ThrowIfRetired();
             if (!root.OutputArguments[0].TryGetValue(out ExtensionObject typed) ||
                 !typed.TryGetValue(out IEncodeable? _))
@@ -314,18 +318,19 @@ namespace Opc.Ua.Client
             return true;
         }
 
-        private async ValueTask ConvertAsync(IEncodeable copy, ComplexValueWalker walker, CancellationToken ct)
+        private async ValueTask ConvertAsync(
+            IEncodeable copy, ComplexValueWalker walker, long started, CancellationToken ct)
         {
             walker.Walk(copy);
             if (walker.Bodies.Count == 0)
             {
                 return;
             }
-            long started = m_clock.GetTimestamp();
             CancellationTokenSource? deadline = null;
             CancellationTokenSource? linked = null;
             try
             {
+                CheckDeadline();
                 for (int round = 0; walker.Bodies.Count != 0; round++)
                 {
                     if (round >= MaxNestingLevels)
@@ -333,7 +338,6 @@ namespace Opc.Ua.Client
                         throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,
                             "Too many nested complex value frontiers.");
                     }
-                    ct.ThrowIfCancellationRequested();
                     var results = new ExtensionObject[walker.Bodies.Count];
                     if (results.Length == 1 || HasSingleWireType(walker.Bodies))
                     {
@@ -345,10 +349,7 @@ namespace Opc.Ua.Client
                                 .ConfigureAwait(false);
                         for (int i = 0; i < results.Length; i++)
                         {
-                            if (i != 0)
-                            {
-                                CheckDeadline();
-                            }
+                            CheckDeadline();
                             results[i] = Decode(owner, image, walker, i);
                         }
                         ValidateSource(owner, cache);
@@ -360,19 +361,20 @@ namespace Opc.Ua.Client
                         {
                             ComplexTypeCoordinator owner = group.Key.Owner;
                             ArrayOf<ExpandedNodeId> ids = [.. group.Select(i => walker.Bodies[i].TypeId).Distinct()];
-                            CancellationToken token = DiscoveryToken();
                             LazyTypeCache cache = owner.GetCache();
                             IServiceMessageContext image = await cache
-                                .EnsureAsync(ids, group.Key.Encoding, token).ConfigureAwait(false);
+                                .EnsureAsync(ids, group.Key.Encoding, DiscoveryToken()).ConfigureAwait(false);
                             foreach (int i in group)
                             {
-                                token.ThrowIfCancellationRequested();
+                                CheckDeadline();
                                 results[i] = Decode(owner, image, walker, i);
                             }
                             ValidateSource(owner, cache);
                         }
                     }
+                    CheckDeadline();
                     walker.Walk(copy, results);
+                    CheckDeadline();
                     walker.Walk(copy);
                     CheckDeadline();
                 }
@@ -389,28 +391,29 @@ namespace Opc.Ua.Client
                 m_cache.ResolutionDuration.Record(m_clock.GetElapsedTime(started).TotalMilliseconds);
             }
 
-            void CheckDeadline()
+            TimeSpan CheckDeadline()
             {
                 ct.ThrowIfCancellationRequested();
-                if (m_clock.GetElapsedTime(started) >= Options.ResolutionTimeout)
+                TimeSpan remaining = Options.ResolutionTimeout - m_clock.GetElapsedTime(started);
+                if (remaining <= TimeSpan.Zero)
                 {
                     throw new ServiceResultException(StatusCodes.BadTimeout, "Complex value resolution timed out.");
                 }
+                return remaining;
             }
 
             CancellationToken DiscoveryToken()
             {
-                if (linked == null)
+                TimeSpan remaining = CheckDeadline();
+                if (deadline == null)
                 {
-                    TimeSpan remaining = Options.ResolutionTimeout - m_clock.GetElapsedTime(started);
-                    if (remaining <= TimeSpan.Zero)
-                    {
-                        throw new ServiceResultException(StatusCodes.BadTimeout, "Complex value resolution timed out.");
-                    }
                     deadline = m_clock.CreateCancellationTokenSource(remaining);
-                    linked = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
+                    if (ct.CanBeCanceled)
+                    {
+                        linked = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
+                    }
                 }
-                return linked.Token;
+                return linked?.Token ?? deadline.Token;
             }
         }
 

@@ -691,6 +691,10 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                             response.Results[index], index, response.DiagnosticInfos,
                             response.ResponseHeader);
                     }
+                    if (error != null)
+                    {
+                        m_context.ReportServiceDeliveryFailure(error);
+                    }
                 }
             }
 
@@ -765,6 +769,10 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                         {
                             ReplayTriggeringLinksAfterRecreate(monitoredItems[index].Item);
                         }
+                    }
+                    if (error != null)
+                    {
+                        m_context.ReportServiceDeliveryFailure(error);
                     }
                 }
             }

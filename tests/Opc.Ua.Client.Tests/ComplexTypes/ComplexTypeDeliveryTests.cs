@@ -4,6 +4,7 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.Client.TestFramework;
@@ -17,6 +18,71 @@ namespace Opc.Ua.Client.Tests.ComplexTypes
     [Category("Client")]
     public sealed class ComplexTypeDeliveryTests
     {
+        /// <summary>
+        /// Neither cloning nor the first inspection may grant a new deadline for discovery.
+        /// </summary>
+        [Test]
+        public async Task SlowInitialVisitTimesOutBeforeDiscoveryAsync()
+        {
+            await using SessionMock session = SessionMock.Create();
+            session.SetConnected();
+            var clock = new FakeTimeProvider();
+            await using var owner = new ComplexTypeCoordinator(session, s_materialized, clock);
+            var response = new Mock<IServiceResponse>();
+            var copy = new Mock<IServiceResponse>();
+            var raw = new ExtensionObject(new ExpandedNodeId(999999u), ByteString.From(1, 2));
+            copy.As<IVisitableEncodeable>().Setup(c => c.VisitFields(It.IsAny<IEncodeableVisitor>()))
+                .Callback<IEncodeableVisitor>(visitor =>
+                {
+                    clock.Advance(s_materialized.ResolutionTimeout - TimeSpan.FromSeconds(1));
+                    visitor.VisitExtensionObject("Payload", raw);
+                });
+            response.Setup(r => r.Clone()).Returns(() =>
+            {
+                clock.Advance(TimeSpan.FromSeconds(1));
+                return copy.Object;
+            });
+
+            ComplexTypeDeliveryException? error = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                async () => await owner.DeliverAsync(response.Object, CancellationToken.None).ConfigureAwait(false))
+                .ConfigureAwait(false);
+            Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadTimeout));
+            Assert.That(error.Response, Is.SameAs(response.Object));
+            Assert.That(error.Paths[0], Does.EndWith(".Payload"));
+            session.Channel.Verify(c => c.SendRequestAsync(
+                It.IsAny<IServiceRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        /// <summary>
+        /// A cached outer value and its nested body still share the initial inspection's deadline.
+        /// </summary>
+        [Test]
+        public async Task CachedRequestFrontiersShareInitialVisitDeadlineAsync()
+        {
+            await using SessionMock session = SessionMock.Create();
+            session.SetConnected();
+            var clock = new FakeTimeProvider();
+            await using var owner = new ComplexTypeCoordinator(session, s_materialized, clock);
+            ExtensionObject body = Capture(owner, new HistoryData
+            {
+                DataValues = [new DataValue(new ExtensionObject(new BuildInfo()))]
+            });
+            var request = new Mock<IVisitableEncodeable>();
+            var copy = new Mock<IVisitableEncodeable>();
+            request.Setup(r => r.Clone()).Returns(copy.Object);
+            copy.Setup(c => c.VisitFields(It.IsAny<IEncodeableVisitor>()))
+                .Callback<IEncodeableVisitor>(visitor =>
+                {
+                    clock.Advance(TimeSpan.FromSeconds(2));
+                    body = visitor.VisitExtensionObject("Payload", body);
+                });
+
+            await Assert.ThatAsync(() => owner.PrepareAsync(request.Object, CancellationToken.None).AsTask(),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadTimeout))
+                .ConfigureAwait(false);
+        }
+
         /// <summary>
         /// A protocol container in a Variant is itself application data. Resolving the outer
         /// body must also convert its nested values and leave the original reusable.
