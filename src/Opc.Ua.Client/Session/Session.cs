@@ -1892,6 +1892,10 @@ namespace Opc.Ua.Client
 
                 try
                 {
+                    // A cancelled open must not wait for a Server that no longer answers.
+                    using CancellationTokenSource? closeTimeout = ct.IsCancellationRequested
+                        ? new CancellationTokenSource(s_cancelledOpenCloseTimeout)
+                        : null;
                     if (IsServerSessionRetained)
                     {
                         // The fence blocks the regular close, but this attempt created the
@@ -1901,8 +1905,8 @@ namespace Opc.Ua.Client
                     }
                     else
                     {
-                        await serviceClient.CloseSessionAsync(null, false, CancellationToken.None)
-                            .ConfigureAwait(false);
+                        await serviceClient.CloseSessionAsync(
+                            null, false, closeTimeout?.Token ?? CancellationToken.None).ConfigureAwait(false);
                     }
                 }
                 catch (Exception e)
@@ -3860,6 +3864,12 @@ namespace Opc.Ua.Client
             bool resetReconnect = false;
             bool publishingPaused = false;
             bool reused = false;
+
+            // A channel recovery that is still activating this session on the Server being
+            // left would refuse the switch or change the session while it runs.
+            using IDisposable? abandonedRecovery = expectedPeerUri == null
+                ? null
+                : await AbandonChannelRecoveryAsync(oldManagedLease, ct).ConfigureAwait(false);
             await m_reconnectLock.WaitAsync(ct).ConfigureAwait(false);
             try
             {
@@ -3922,6 +3932,7 @@ namespace Opc.Ua.Client
                         Reconnecting = false;
                         resetReconnect = false;
                         m_reconnectLock.Release();
+                        abandonedRecovery?.Dispose();
                         await ReconnectManagedChannelAsync(manager, oldManagedLease, budget, ct, connection)
                             .ConfigureAwait(false);
                         return;
@@ -4220,6 +4231,7 @@ namespace Opc.Ua.Client
                 }
 
                 managedLeaseActivated = true;
+                Volatile.Write(ref m_channelReactivationSkipped, false);
                 if (newManagedLease != null &&
                     oldManagedLease != null &&
                     !ReferenceEquals(oldManagedLease, newManagedLease) &&
@@ -5117,6 +5129,7 @@ namespace Opc.Ua.Client
                         manager.OnSessionReactivated();
                         manager.RecordReactivatedValueRefresh();
                     }
+                    Volatile.Write(ref m_channelReactivationSkipped, false);
                     Reconnecting = false;
                     resetReconnect = false;
                     m_reconnectLock.Release();
@@ -8095,6 +8108,7 @@ namespace Opc.Ua.Client
         /// teardown continues without blocking.
         /// </summary>
         private static readonly TimeSpan s_keepAliveStopTimeout = TimeSpan.FromSeconds(5);
+        private static readonly TimeSpan s_cancelledOpenCloseTimeout = TimeSpan.FromSeconds(1);
 
         private sealed class RecoveryDiscoveryClient(ITransportChannel channel, ITelemetryContext telemetry)
             : DiscoveryClient(channel, telemetry)

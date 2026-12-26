@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -209,6 +210,16 @@ namespace Opc.Ua.Client
                 return ParticipantReconnectResult.Reactivated;
             }
 
+            return await RunChannelRecoveryAsync(
+                channel,
+                token => ReactivateParticipantAsync(channel, recoveryClient, token), ct).ConfigureAwait(false);
+        }
+
+        private async ValueTask<ParticipantReconnectResult> ReactivateParticipantAsync(
+            IManagedTransportChannel channel,
+            SessionClient? recoveryClient,
+            CancellationToken ct)
+        {
             if (RequiresSessionRecreation(recoveryClient?.TransportChannel ?? channel))
             {
                 return ParticipantReconnectResult.RequiresSessionRecreate;
@@ -329,9 +340,140 @@ namespace Opc.Ua.Client
             CancellationToken ct)
         {
             using var client = new RecoverySessionClient(this, recoveryChannel);
-            await RecreateInPlaceCoreAsync(
-                endpoint: null, connection: null, channel, budget: null, ct, recoveryClient: client)
-                .ConfigureAwait(false);
+            await RunChannelRecoveryAsync(
+                channel,
+                async token =>
+                {
+                    await RecreateInPlaceCoreAsync(
+                        endpoint: null, connection: null, channel, budget: null, token, recoveryClient: client)
+                        .ConfigureAwait(false);
+                    return ParticipantReconnectResult.Reactivated;
+                },
+                ct).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Whether the channel manager last recovered the channel without reactivating
+        /// this session on it, because the session was switching to another Server.
+        /// </summary>
+        internal bool ChannelReactivationSkipped => Volatile.Read(ref m_channelReactivationSkipped);
+
+        /// <summary>
+        /// Runs a recovery callback of the channel manager so that a switch to another
+        /// Server can abandon it with <see cref="AbandonChannelRecoveryAsync"/>.
+        /// </summary>
+        /// <remarks>
+        /// An abandoned callback reports success: the channel is fine for the other sessions
+        /// that share it, and a failure would make the manager reconnect it for them again.
+        /// </remarks>
+        private async ValueTask<ParticipantReconnectResult> RunChannelRecoveryAsync(
+            IManagedTransportChannel channel,
+            Func<CancellationToken, ValueTask<ParticipantReconnectResult>> recover,
+            CancellationToken ct)
+        {
+            using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var callback = new ChannelRecoveryCallback(cancellation);
+            lock (m_channelRecoveryCallbacks)
+            {
+                if (ReferenceEquals(m_abandonedRecoveryChannel, channel))
+                {
+                    Volatile.Write(ref m_channelReactivationSkipped, true);
+                    return ParticipantReconnectResult.Reactivated;
+                }
+                m_channelRecoveryCallbacks.Add(callback);
+            }
+            try
+            {
+                ParticipantReconnectResult result = await recover(cancellation.Token).ConfigureAwait(false);
+                if (!callback.Abandoned || ct.IsCancellationRequested)
+                {
+                    return result;
+                }
+            }
+            catch (Exception exception) when (
+                callback.Abandoned && !ct.IsCancellationRequested && exception is not OutOfMemoryException)
+            {
+                // The switch that abandoned the callback replaces its outcome.
+            }
+            finally
+            {
+                lock (m_channelRecoveryCallbacks)
+                {
+                    m_channelRecoveryCallbacks.Remove(callback);
+                }
+                callback.Completed.TrySetResult(true);
+            }
+            Volatile.Write(ref m_channelReactivationSkipped, true);
+            return ParticipantReconnectResult.Reactivated;
+        }
+
+        /// <summary>
+        /// Cancels the recovery callbacks of this session, waits until they no longer change
+        /// it and keeps new ones for <paramref name="channel"/>, the one being left, out until
+        /// the result is disposed. The recovery of other sessions on the channel continues.
+        /// </summary>
+        private async Task<IDisposable> AbandonChannelRecoveryAsync(
+            IManagedTransportChannel? channel,
+            CancellationToken ct)
+        {
+            ChannelRecoveryCallback[] callbacks;
+            lock (m_channelRecoveryCallbacks)
+            {
+                m_abandonedRecoveryChannel = channel;
+                callbacks = [.. m_channelRecoveryCallbacks];
+                foreach (ChannelRecoveryCallback callback in callbacks)
+                {
+                    callback.Abandoned = true;
+                }
+            }
+            var abandonment = new ChannelRecoveryAbandonment(this);
+            try
+            {
+                foreach (ChannelRecoveryCallback callback in callbacks)
+                {
+                    try
+                    {
+                        await callback.Cancellation.CancelAsync().ConfigureAwait(false);
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        // The callback finished in the meantime.
+                    }
+                    await callback.Completed.Task.WaitAsync(ct).ConfigureAwait(false);
+                }
+                return abandonment;
+            }
+            catch
+            {
+                abandonment.Dispose();
+                throw;
+            }
+        }
+
+        private sealed class ChannelRecoveryCallback(CancellationTokenSource cancellation)
+        {
+            public CancellationTokenSource Cancellation { get; } = cancellation;
+
+            public TaskCompletionSource<bool> Completed { get; } =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public volatile bool Abandoned;
+        }
+
+        private sealed class ChannelRecoveryAbandonment(Session owner) : IDisposable
+        {
+            public void Dispose()
+            {
+                if (Interlocked.Exchange(ref m_disposed, 1) == 0)
+                {
+                    lock (owner.m_channelRecoveryCallbacks)
+                    {
+                        owner.m_abandonedRecoveryChannel = null;
+                    }
+                }
+            }
+
+            private int m_disposed;
         }
 
         /// <inheritdoc/>
@@ -491,12 +633,29 @@ namespace Opc.Ua.Client
             private int m_disposed;
         }
 
-        private static async ValueTask ReconnectManagedChannelAsync(
+        private async ValueTask ReconnectManagedChannelAsync(
             IClientChannelManager manager,
             IManagedTransportChannel channel,
             IRetryBudget? budget,
             CancellationToken ct,
             ITransportWaitingConnection? connection = null)
+        {
+            await RunManagedChannelReconnectAsync(manager, channel, budget, connection, ct).ConfigureAwait(false);
+            if (ChannelReactivationSkipped)
+            {
+                // Joined a recovery that began while a switch to another Server kept this
+                // session out, so the channel is ready but the session is not active on it.
+                await RunManagedChannelReconnectAsync(manager, channel, budget, connection: null, ct)
+                    .ConfigureAwait(false);
+            }
+        }
+
+        private static async ValueTask RunManagedChannelReconnectAsync(
+            IClientChannelManager manager,
+            IManagedTransportChannel channel,
+            IRetryBudget? budget,
+            ITransportWaitingConnection? connection,
+            CancellationToken ct)
         {
             if (connection != null)
             {
@@ -566,6 +725,13 @@ namespace Opc.Ua.Client
         private int m_reconnectLockInterrupts;
         private int m_subscriptionRecoveryDeferrals;
         private ChannelRecoveryOwner? m_channelRecoveryOwner;
+        private readonly List<ChannelRecoveryCallback> m_channelRecoveryCallbacks = [];
+
+        /// <summary>
+        /// The channel a switch to another Server is leaving. Switches run one at a time.
+        /// </summary>
+        private IManagedTransportChannel? m_abandonedRecoveryChannel;
+        private bool m_channelReactivationSkipped;
         private bool m_boundChannelReconnect;
         private TimeSpan? m_channelReconnectTimeout;
         private uint m_requestedChannelSessionTimeout;

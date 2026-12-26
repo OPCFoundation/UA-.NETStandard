@@ -992,18 +992,82 @@ namespace Opc.Ua.Client.Tests.ManagedSession
                 Is.False,
                 "Only a caller that opts in interrupts a reconnect.");
             var outcome = new TaskCompletionSource<ServiceResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            bool? interruptedReconnect = null;
             Assert.That(
                 sm.RequestFailover(
-                    (_, _) => Task.FromResult(ServiceResult.Good), outcome, interruptReconnect: true),
+                    (_, _) =>
+                    {
+                        interruptedReconnect = sm.FailoverInterruptedReconnect;
+                        return Task.FromResult(ServiceResult.Good);
+                    },
+                    outcome,
+                    interruptReconnect: true),
                 Is.True);
             ServiceResult result = await outcome.Task.WaitAsync(timeout.Token);
             await sm.WaitForConnectedAsync(timeout.Token);
+
+            Assert.That(interruptedReconnect, Is.True);
+
+            Assert.That(sm.RequestFailover((_, _) =>
+            {
+                interruptedReconnect = sm.FailoverInterruptedReconnect;
+                return Task.FromResult(ServiceResult.Good);
+            }), Is.True);
+            await sm.WaitForConnectedAsync(timeout.Token);
+
+            Assert.That(interruptedReconnect, Is.False, "The session was connected.");
 
             Assert.That(ServiceResult.IsGood(result), Is.True);
             Assert.That(sm.State, Is.EqualTo(ConnectionState.Connected));
             Assert.That(sm.AreServicesAvailable, Is.True);
             Assert.That(reconnects, Is.EqualTo(duringBackoff ? 0 : 1));
             Assert.That(recorder.HasVisited(ConnectionState.Disconnected), Is.False);
+        }
+
+        /// <summary>
+        /// The caller of a manual reconnect learns that a failover replaced it, whether
+        /// or not its operation had started.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task RequestedFailoverReportsSupersededManualReconnectAsync(bool duringBackoff)
+        {
+            var policy = new ReconnectPolicy
+            {
+                Strategy = BackoffStrategy.Constant,
+                InitialDelay = duringBackoff ? TimeSpan.FromHours(1) : TimeSpan.Zero,
+                MaxDelay = TimeSpan.FromHours(1),
+                JitterFactor = 0.0
+            };
+            await using ConnectionStateMachine sm = CreateMachine(policy);
+            sm.ConnectAsync = _ => Task.FromResult(ServiceResult.Good);
+            sm.Start();
+            sm.RequestConnect();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await sm.WaitForConnectedAsync(timeout.Token);
+            var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var superseded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Assert.That(sm.RequestReconnect(
+                async (_, ct) =>
+                {
+                    started.TrySetResult(true);
+                    await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                    return ServiceResult.Good;
+                },
+                superseded: superseded), Is.True);
+            if (!duringBackoff)
+            {
+                await started.Task.WaitAsync(timeout.Token);
+            }
+            Assert.That(superseded.Task.IsCompleted, Is.False);
+
+            Assert.That(
+                sm.RequestFailover((_, _) => Task.FromResult(ServiceResult.Good), interruptReconnect: true),
+                Is.True);
+            await sm.WaitForConnectedAsync(timeout.Token);
+
+            Assert.That(superseded.Task.IsCompleted, Is.True);
+            Assert.That(started.Task.IsCompleted, Is.EqualTo(!duringBackoff));
         }
 
         /// <summary>

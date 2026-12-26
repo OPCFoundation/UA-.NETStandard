@@ -1060,13 +1060,23 @@ namespace Opc.Ua.Client
             // An explicit reconnect always runs, even after a channel recovery, until a
             // reconnect that started after this request completed.
             Interlocked.Increment(ref m_explicitReconnectRequests);
-            if (!StateMachine.RequestReconnect(operation))
+            TaskCompletionSource<bool>? superseded = operation == null
+                ? null
+                : new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!StateMachine.RequestReconnect(operation, superseded: superseded))
             {
                 Interlocked.Decrement(ref m_explicitReconnectRequests);
                 throw new ServiceResultException(
                     StatusCodes.BadInvalidState, "The managed session cannot start the requested reconnect.");
             }
             await StateMachine.WaitForConnectedAsync(ct).ConfigureAwait(false);
+            if (superseded?.Task.IsCompleted == true)
+            {
+                // Connected, but not through the connection or channel the caller supplied.
+                throw new ServiceResultException(
+                    StatusCodes.BadRequestCancelledByClient,
+                    "A failover to another server replaced the requested reconnect.");
+            }
         }
 
         /// <inheritdoc/>
@@ -3498,6 +3508,7 @@ namespace Opc.Ua.Client
             long mark = Interlocked.Read(ref m_reconnectTriggerMark);
             return mark != NoReconnectTrigger &&
                 Interlocked.Read(ref m_channelSessionReactivations) > mark &&
+                !session.ChannelReactivationSkipped &&
                 !session.ChannelRecoveryInProgress &&
                 session.ManagedChannel?.State == ChannelState.Ready;
         }

@@ -298,7 +298,9 @@ example from data that a control system publishes), implement
 switch with `FailoverAsync`:
 
 ```csharp
-var handler = new ApplicationHandler(endpointA, endpointB);
+// Provision the ApplicationUris with the application; do not take them from discovery.
+var handler = new ApplicationHandler(
+    (endpointA, provisionedServerAUri), (endpointB, provisionedServerBUri));
 ManagedSession session = await new ManagedSessionBuilder(configuration, telemetry)
     .UseEndpoint(endpointA)
     .WithServerRedundancy(handler)
@@ -314,7 +316,9 @@ ManagedSession session = await new ManagedSessionBuilder(configuration, telemetr
 handler.Active = endpointB;
 await session.FailoverAsync(ct: ct);
 
-sealed class ApplicationHandler(ConfiguredEndpoint a, ConfiguredEndpoint b) : IServerRedundancyHandler
+sealed class ApplicationHandler(
+    (ConfiguredEndpoint Endpoint, string ServerUri) a,
+    (ConfiguredEndpoint Endpoint, string ServerUri) b) : IServerRedundancyHandler
 {
     private volatile ConfiguredEndpoint? m_active;
 
@@ -332,12 +336,12 @@ sealed class ApplicationHandler(ConfiguredEndpoint a, ConfiguredEndpoint b) : IS
         ServerRedundancyInfo redundancyInfo, ConfiguredEndpoint currentEndpoint)
         => Active is { } active && active.EndpointUrl != currentEndpoint.EndpointUrl ? active : null;
 
-    private static RedundantServer Member(ConfiguredEndpoint endpoint) => new()
+    private static RedundantServer Member((ConfiguredEndpoint Endpoint, string ServerUri) member) => new()
     {
-        // Take the URI from trusted configuration, not from unauthenticated discovery.
-        ServerUri = endpoint.Description.Server.ApplicationUri!,
+        // The target's certificate is checked against this URI.
+        ServerUri = member.ServerUri,
         ServerState = ServerState.Running,
-        Endpoint = endpoint
+        Endpoint = member.Endpoint
     };
 }
 ```
@@ -345,7 +349,9 @@ sealed class ApplicationHandler(ConfiguredEndpoint a, ConfiguredEndpoint b) : IS
 - `FailoverAsync` works while the session is `Connected` or `Reconnecting`. When
   the active server is lost, the request abandons the reconnect in progress
   instead of waiting for the reconnect policy to give up. In any other state,
-  including `Disconnected`, it throws `BadInvalidState`.
+  including `Disconnected`, it throws `BadInvalidState`. A `ReconnectAsync` call
+  with a supplied connection or channel that the failover replaces throws
+  `BadRequestCancelledByClient`.
 - Return `null` from `SelectFailoverTarget` unless the application data names
   another server. The session also asks the handler when the reconnect policy
   is exhausted, and falling back to "the other server" would then move it to a

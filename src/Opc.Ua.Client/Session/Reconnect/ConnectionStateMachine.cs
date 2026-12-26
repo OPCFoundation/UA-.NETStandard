@@ -91,6 +91,8 @@ namespace Opc.Ua.Client
         private ConnectionStateBudgetOperation? m_requestedReconnect;
         private ConnectionStateBudgetOperation? m_requestedFailover;
         private TaskCompletionSource<ServiceResult>? m_requestedFailoverOutcome;
+        private TaskCompletionSource<bool>? m_requestedReconnectSuperseded;
+        private bool m_failoverInterruptedReconnect;
 
         /// <summary>
         /// Cancels the reconnect cycle in flight, so that a requested failover
@@ -221,6 +223,13 @@ namespace Opc.Ua.Client
         internal bool IsWorkerFlow => m_inWorkerFlow.Value is { Active: true };
 
         /// <summary>
+        /// Whether the last accepted <see cref="RequestFailover"/> replaced a reconnect
+        /// instead of leaving a connected session. Recorded together with the acceptance,
+        /// so the failover operation does not depend on a state read before the request.
+        /// </summary>
+        internal bool FailoverInterruptedReconnect => Volatile.Read(ref m_failoverInterruptedReconnect);
+
+        /// <summary>
         /// Whether service calls may proceed now, the condition
         /// <see cref="WaitForServiceAvailabilityAsync"/> waits for.
         /// </summary>
@@ -328,7 +337,8 @@ namespace Opc.Ua.Client
 
         internal bool RequestReconnect(
             ConnectionStateBudgetOperation? operation = null,
-            ChannelStateChange? underlyingChannelState = null)
+            ChannelStateChange? underlyingChannelState = null,
+            TaskCompletionSource<bool>? superseded = null)
         {
             lock (m_lock)
             {
@@ -356,6 +366,7 @@ namespace Opc.Ua.Client
                     m_reconnectPolicy.Reset();
                 }
                 m_requestedReconnect = operation;
+                m_requestedReconnectSuperseded = superseded;
                 m_lastError = null;
                 ClearReconnectBudget();
                 m_settled.Reset();
@@ -435,6 +446,13 @@ namespace Opc.Ua.Client
                 }
 
                 reconnectCycle = m_reconnectCycle;
+                bool interruptedReconnect = m_state == ConnectionState.Reconnecting;
+                Volatile.Write(ref m_failoverInterruptedReconnect, interruptedReconnect);
+                if (interruptedReconnect)
+                {
+                    m_requestedReconnectSuperseded?.TrySetResult(true);
+                }
+                m_requestedReconnectSuperseded = null;
                 m_requestedReconnect = null;
                 m_requestedFailover = operation;
                 m_requestedFailoverOutcome = outcome;

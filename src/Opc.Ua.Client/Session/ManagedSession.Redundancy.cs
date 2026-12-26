@@ -30,8 +30,12 @@ namespace Opc.Ua.Client
         /// The failover can be requested while the session is connected or
         /// <see cref="ConnectionState.Reconnecting"/>. A reconnect in progress is
         /// abandoned, so an application that knows the Server in use is gone does
-        /// not wait for the reconnect policy to give up. The target is then selected
-        /// from the last known redundancy snapshot. When the failover fails the session transitions to
+        /// not wait for the reconnect policy to give up; an explicit reconnect with a
+        /// supplied connection or channel then fails with
+        /// <see cref="StatusCodes.BadRequestCancelledByClient"/>. The target is selected
+        /// from the last known redundancy snapshot, and the members are only resolved and
+        /// probed again when that snapshot has no eligible target.
+        /// When the failover fails the session transitions to
         /// <see cref="ConnectionState.Reconnecting"/> and the reconnect policy
         /// restores it. Cancelling <paramref name="ct"/> stops waiting; a
         /// failover in progress completes.
@@ -78,10 +82,17 @@ namespace Opc.Ua.Client
             IServerRedundancyHandler handler,
             CancellationToken ct)
         {
-            if (StateMachine.IsConnected || m_redundancyInfo == null)
+            ServerRedundancyInfo? known = m_redundancyInfo;
+            if (StateMachine.IsConnected || known == null)
             {
-                // While reconnecting this read would only wait for its timeout.
                 await RefreshRedundancyInfoBestEffortAsync(ct).ConfigureAwait(false);
+            }
+            else if (SelectEligibleFailoverTarget(
+                handler, ApplyMemberConnections(known, ConfiguredEndpoint)) is { } target)
+            {
+                // The Server in use is gone, so reading it would only wait for a timeout, and
+                // resolving and probing every member would delay a switch that can start now.
+                return target;
             }
             await RefreshRedundancyInfoBestEffortAsync(ct, resolveCachedEndpoints: true).ConfigureAwait(false);
             ServerRedundancyInfo? info = m_redundancyInfo;
@@ -100,13 +111,8 @@ namespace Opc.Ua.Client
             CancellationToken ct)
         {
             var outcome = new TaskCompletionSource<ServiceResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-
-            // Closing the previous session on a Server that is being reconnected to would
-            // delay the failover until that request times out.
-            bool retirePreviousSession = StateMachine.IsConnected;
             if (!StateMachine.RequestFailover(
-                (budget, token) => FailoverToRequestedTargetAsync(
-                    target, peerUri, budget, retirePreviousSession, token),
+                (budget, token) => FailoverToRequestedTargetAsync(target, peerUri, budget, token),
                 outcome,
                 interruptReconnect))
             {
@@ -145,9 +151,11 @@ namespace Opc.Ua.Client
             ConfiguredEndpoint target,
             string peerUri,
             IRetryBudget budget,
-            bool retirePreviousSession,
             CancellationToken ct)
         {
+            // Closing the previous session on a Server that is being reconnected to would
+            // delay the failover until that request times out.
+            bool retirePreviousSession = !StateMachine.FailoverInterruptedReconnect;
             try
             {
                 m_logger.ManagedSessionFailingOverEndpoint(target.EndpointUrl);
