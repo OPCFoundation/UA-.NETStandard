@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Xml;
@@ -224,6 +225,151 @@ namespace Opc.Ua.Types.Tests.Encoders
             Assert.That(value.TryGetValue(out XmlElement element), Is.True);
             // The XmlParser writes the innermost element as an empty element.
             Assert.That(CountElements(element.OuterXml!), Is.EqualTo(10));
+        }
+
+        [Test]
+        public void BinaryDecoderRejectsXmlElementNestedDeeperThanTheLimit()
+        {
+            object input = EncodeOnLargeStack(
+                Codec.Binary,
+                new Variant(XmlElement.From(CreateNestedXml(20000))));
+
+            AssertDecodeExceedsLimits(Codec.Binary, input);
+        }
+
+        [TestCase("utf-8")]
+        [TestCase("utf-16")]
+        public void BinaryDecoderRejectsDeepXmlElementWhateverEncodingItDeclares(string encoding)
+        {
+            // A reader of the text ignores the declaration, so a wrong one must
+            // not hide the depth.
+            object input = EncodeOnLargeStack(
+                Codec.Binary,
+                new Variant(XmlElement.From(
+                    "<?xml version=\"1.0\" encoding=\"" + encoding + "\"?>" + CreateNestedXml(20000))));
+
+            AssertDecodeExceedsLimits(Codec.Binary, input);
+        }
+
+        [Test]
+        public void JsonDecoderRejectsXmlElementNestedDeeperThanTheLimit()
+        {
+            string input = "{\"Value\":{\"UaType\":16,\"Value\":\"" + CreateNestedXml(20000) + "\"}}";
+
+            AssertDecodeExceedsLimits(Codec.Json, input);
+        }
+
+        [TestCase(88901u)]
+        [TestCase(4712u)]
+        public void BinaryDecoderRejectsXmlExtensionObjectBodyNestedDeeperThanTheLimit(uint typeId)
+        {
+            // 88901 is a registered type whose body is decoded, 4712 is an
+            // unknown type whose body is kept as raw XML.
+            object input = EncodeOnLargeStack(
+                Codec.Binary,
+                new Variant(new ExtensionObject(
+                    new ExpandedNodeId(typeId, 0),
+                    XmlElement.From(CreateHolderXml(20000)))));
+
+            AssertDecodeExceedsLimits(Codec.Binary, input);
+        }
+
+        [Test]
+        public void JsonDecoderRejectsXmlExtensionObjectBodyNestedDeeperThanTheLimit()
+        {
+            // The JsonDecoder serialized the DOM of the body, which is
+            // quadratic in the depth: 300000 levels took more than a minute.
+            string input = "{\"Value\":{\"UaTypeId\":\"i=88901\",\"UaEncoding\":2,\"UaBody\":\"" +
+                CreateHolderXml(20000) + "\"}}";
+
+            ServiceMessageContext context = CreateContext(null);
+            context.MaxStringLength = 0;
+            ServiceResultException sre = RunOnThread(
+                kOneMegabyte,
+                () =>
+                {
+                    using var decoder = new JsonDecoder(input, context);
+                    decoder.ReadEncodeableAsExtensionObject<Holder>("Value");
+                });
+
+            Assert.That(sre, Is.Not.Null);
+            Assert.That(sre.StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+        }
+
+        [Test]
+        public void ExtensionObjectDecodesDeepXmlBodyOnFirstUseWithoutOverflowingTheStack()
+        {
+            // A body that did not come from a decoder is not depth checked. Its
+            // unknown content is skipped, which must not recurse either.
+            var extension = new ExtensionObject(
+                new ExpandedNodeId(88901, 0),
+                XmlElement.From(CreateHolderXml(20000)));
+
+            bool decoded = false;
+            ServiceResultException sre = RunOnThread(
+                kOneMegabyte,
+                () => decoded = extension.TryGetValue(out Holder? _, CreateContext(null)));
+
+            Assert.That(sre, Is.Null);
+            Assert.That(decoded, Is.True);
+        }
+
+        [TestCase(0, true)]
+        [TestCase(1, false)]
+        public void BinaryDecoderBoundsXmlElementDepthAtTheLimit(int beyond, bool accepted)
+        {
+            // the variant takes one nesting level, the root element is depth 0.
+            string xml = CreateNestedXml(DefaultEncodingLimits.MaxEncodingNestingLevels + beyond);
+            object input = EncodeOnLargeStack(Codec.Binary, new Variant(XmlElement.From(xml)));
+
+            Variant value = default;
+            ServiceResultException sre = RunOnThread(
+                kOneMegabyte,
+                () => value = Decode(Codec.Binary, Shape.VariantArray, input, CreateContext(null)));
+
+            if (accepted)
+            {
+                Assert.That(sre, Is.Null);
+                Assert.That(value.TryGetValue(out XmlElement element), Is.True);
+                Assert.That(element.OuterXml, Is.EqualTo(xml));
+            }
+            else
+            {
+                Assert.That(sre, Is.Not.Null);
+                Assert.That(sre.StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+            }
+        }
+
+        [Test]
+        public void BinaryDecoderAcceptsWideXmlElement()
+        {
+            // many elements, but not nested: the limit is on the depth.
+            string xml = "<r>" + string.Concat(Enumerable.Repeat("<a></a>", 5000)) + "</r>";
+            object input = EncodeOnLargeStack(Codec.Binary, new Variant(XmlElement.From(xml)));
+
+            Variant value = Decode(Codec.Binary, Shape.VariantArray, input, CreateContext(null));
+
+            Assert.That(value.TryGetValue(out XmlElement element), Is.True);
+            Assert.That(element.OuterXml, Is.EqualTo(xml));
+        }
+
+        private static void AssertDecodeExceedsLimits(Codec codec, object input)
+        {
+            // only the depth limit may reject the input.
+            ServiceMessageContext context = CreateContext(null);
+            context.MaxStringLength = 0;
+
+            ServiceResultException sre = RunOnThread(
+                kOneMegabyte,
+                () => Decode(codec, Shape.VariantArray, input, context));
+
+            Assert.That(sre, Is.Not.Null);
+            Assert.That(sre.StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+        }
+
+        private static string CreateHolderXml(int depth)
+        {
+            return "<Holder>" + CreateNestedXml(depth) + "</Holder>";
         }
 
         private static int CountElements(string xml)

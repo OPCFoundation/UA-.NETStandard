@@ -3046,7 +3046,9 @@ namespace Opc.Ua
                                         {
                                             break;
                                         }
-                                        using var decoder = new XmlDecoder(xmlElement, Context);
+                                        // read the text, not the DOM: OuterXml of a DOM
+                                        // element is quadratic in its nesting depth.
+                                        using var decoder = new XmlDecoder(xml, Context);
                                         decoder.InheritDecodingState(
                                             m_namespaceMappings,
                                             m_serverMappings,
@@ -4302,6 +4304,9 @@ namespace Opc.Ua
         {
             if (TryGetStringFromElement(element, out string? xmlString))
             {
+                EncodingLimits.CheckXmlElementDepth(
+                    xmlString,
+                    EncodingLimits.GetMaxXmlElementDepth(Context, (uint)m_stack.Count));
                 value = new XmlElement(xmlString);
                 return true;
             }

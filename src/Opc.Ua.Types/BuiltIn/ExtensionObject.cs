@@ -338,7 +338,9 @@ namespace Opc.Ua
                 return default;
             }
 
-            using var decoder = new XmlDecoder(xmlElement, messageContext);
+            // read the text, not the DOM: OuterXml of a DOM element is quadratic
+            // in its nesting depth.
+            using var decoder = new XmlDecoder(xml, messageContext);
             decoder.PushNamespace(xmlElement.NamespaceURI);
             try
             {
